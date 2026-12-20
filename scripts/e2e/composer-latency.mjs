@@ -112,7 +112,13 @@ try {
         })
       })
       document.addEventListener('input', (event) => {
-        if (!event.target?.closest?.('.ProseMirror') || !current) return
+        if (
+          !event.target?.closest?.(
+            '[data-block-id][contenteditable="true"], [data-appearance-part="editor-viewport"]',
+          ) ||
+          !current
+        )
+          return
         current.handler = performance.now() - current.started
       })
       window.__tasks_observer = new PerformanceObserver((list) => {

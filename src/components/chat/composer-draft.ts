@@ -19,6 +19,7 @@ import {
 import type { MarkExpand, PageCapabilities } from '@theorem/automerge-editorjs'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { List, PhrasingContent, Root, RootContent } from 'mdast'
+import { CHECKED_ATTR } from './composer-registration'
 import {
   BLOCK_SEPARATOR,
   linkHref,
@@ -386,6 +387,18 @@ export class ComposerDraft {
       this.reset(text)
       return
     }
+    const lastKind = blockView(this.session.doc, last).kind
+    if (!(this.capabilities.kinds.get(lastKind)?.textBearing ?? true)) {
+      this.session.batch('draft:insert', (tx) => {
+        tx.createBlock(
+          newBlockId(),
+          { kind: DEFAULT_KIND, text },
+          null,
+          { at: 'last' },
+        )
+      })
+      return
+    }
     const model = blockText(this.session, last)
     const written = model !== '' && !/\s$/u.test(model) ? ` ${text}` : text
     this.session.batch('draft:insert', (tx) => {
@@ -399,7 +412,11 @@ export class ComposerDraft {
     const roots = childIds(this.session, null)
     const last = roots.at(-1)
     const emptying =
-      last !== undefined && blockText(this.session, last).trim() === ''
+      last !== undefined &&
+      (this.capabilities.kinds.get(blockView(this.session.doc, last).kind)
+        ?.textBearing ??
+        true) &&
+      blockText(this.session, last).trim() === ''
     this.session.batch('draft:code', (tx) => {
       tx.createBlock(id, { kind: 'code', text: '' }, null, { at: 'last' })
       if (emptying) tx.trashBlock(last)
@@ -649,8 +666,11 @@ function blockOf(node: RootContent): DraftBlockSpec | undefined {
 
 function listOf(list: List): DraftBlockSpec | undefined {
   const ordered = list.ordered === true
+  const isChecklist =
+    !ordered && list.children.some((item) => typeof item.checked === 'boolean')
   const lines: string[] = []
   const marks: ProjectionMark[] = []
+  const flags: boolean[] = []
   let at = 0
   for (const item of list.children) {
     const text: string[] = []
@@ -661,10 +681,11 @@ function listOf(list: List): DraftBlockSpec | undefined {
       text.push(inline.text)
       itemMarks.push(...inline.marks)
     }
-    if (text.length === 0) continue
+    if (text.length === 0 && !isChecklist) continue
     const body = text.join('\n')
     if (lines.length > 0) at += 1
     lines.push(body)
+    flags.push(item.checked === true)
     for (const mark of itemMarks)
       marks.push({
         ...mark,
@@ -674,6 +695,14 @@ function listOf(list: List): DraftBlockSpec | undefined {
     at += body.length
   }
   if (lines.length === 0) return undefined
+  if (isChecklist) {
+    return {
+      kind: 'checklist',
+      text: lines.join('\n'),
+      attrs: { [CHECKED_ATTR]: flags },
+      marks,
+    }
+  }
   return {
     kind: 'list',
     text: lines.join('\n'),
@@ -700,14 +729,20 @@ function inlineOf(nodes: readonly PhrasingContent[]): {
         marks.push({ start, end: text.length, mark: 'code', value: true })
         break
       case 'strong':
-      case 'emphasis': {
+      case 'emphasis':
+      case 'delete': {
         const inner = inlineOf(node.children)
         text += inner.text
         marks.push(...shift(inner.marks, start))
         marks.push({
           start,
           end: text.length,
-          mark: node.type === 'strong' ? 'bold' : 'italic',
+          mark:
+            node.type === 'strong'
+              ? 'bold'
+              : node.type === 'emphasis'
+                ? 'italic'
+                : 'strike',
           value: true,
         })
         break

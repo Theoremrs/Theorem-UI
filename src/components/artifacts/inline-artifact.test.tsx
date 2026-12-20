@@ -66,7 +66,8 @@ test('Ask from a modal artifact collapses it before focusing the composer', asyn
   const composer = document.createElement('div')
   composer.className = 'aui-composer-input'
   const input = document.createElement('div')
-  input.className = 'ProseMirror'
+  input.className = 'theorem-composer-engine'
+  input.setAttribute('data-appearance-part', 'editor-viewport')
   input.tabIndex = 0
   Object.defineProperty(input, 'checkVisibility', { value: () => true })
   composer.append(input)
@@ -102,7 +103,8 @@ test('Ask keeps a hosted artifact’s workspace open while the composer takes fo
   const composer = document.createElement('div')
   composer.className = 'aui-composer-input'
   const input = document.createElement('div')
-  input.className = 'ProseMirror'
+  input.className = 'theorem-composer-engine'
+  input.setAttribute('data-appearance-part', 'editor-viewport')
   input.tabIndex = 0
   Object.defineProperty(input, 'checkVisibility', { value: () => true })
   composer.append(input)

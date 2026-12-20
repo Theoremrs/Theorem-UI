@@ -685,7 +685,9 @@ if (STORY) {
         (item) => item.textContent?.trim() ?? '',
       ),
       composer: Boolean(
-        document.querySelector('.aui-composer-input .ProseMirror'),
+        document.querySelector(
+          '.aui-composer-input [data-appearance-part="editor-viewport"]',
+        ),
       ),
     }
   })

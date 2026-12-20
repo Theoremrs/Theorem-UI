@@ -190,7 +190,11 @@ test('text without published blocks stays provisional and has no identity', asyn
   await waitFor(() =>
     container.querySelector('[data-block-state="provisional"]'),
   )
-  expect(container.querySelector('[data-block-id]')).toBeNull()
+  expect(
+    container.querySelector(
+      '[data-slot="aui_assistant-message-content"] [data-block-id]',
+    ),
+  ).toBeNull()
   expect(container.textContent).toContain('Second idea')
 })
 

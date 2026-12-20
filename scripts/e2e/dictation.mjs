@@ -98,7 +98,9 @@ await page.waitForTimeout(6_000)
 
 // The transcript must be in the composer (interim or committed).
 const draft = await page.evaluate(() => {
-  const el = document.querySelector('.aui-composer-input .ProseMirror')
+  const el = document.querySelector(
+    '.aui-composer-input [data-appearance-part="editor-viewport"]',
+  )
   return el ? el.textContent : ''
 })
 console.log('composer draft:', JSON.stringify(draft))

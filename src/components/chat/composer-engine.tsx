@@ -53,6 +53,7 @@ import { caretOffsets, setCaretOffset } from './composer-dom'
 import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
 import {
   ComposerDraft,
+  DEFAULT_KIND,
   applyDraftOperations,
   blockText,
   childIds,
@@ -285,11 +286,15 @@ export function ComposerEngine({
         retire()
         return
       }
-      // A restored draft can land while Editor.js is opening: the binding read
-      // its initial blocks before that replacement. Draw the page as it stands
-      // now, through the same reset path a thread switch uses.
-      draft.session.replaceDocument(draft.session.doc)
+      // A restored draft can land while Editor.js is opening: redraw the page
+      // as it stands now once mountPage is subscribed.
+      draftRef.current = draft
       bridgeRef.current = binding
+      if (live.current.value !== draft.text) {
+        draft.reset(live.current.value)
+      } else {
+        draft.session.replaceDocument(draft.session.doc)
+      }
       // Every authored transaction reaches the composer as its projection. The
       // projection is the draft's own, block by block: an edit renders the
       // block it touched.
@@ -411,6 +416,7 @@ export function ComposerEngine({
   const write = (text: string): HTMLElement | null => {
     const draft = draftRef.current
     if (draft === null || text === '') return null
+    bridgeRef.current?.flush()
     const element = activeBlock(holder.current)
     const block = element?.dataset.blockId
     if (element === null || block === undefined) {
@@ -451,6 +457,7 @@ export function ComposerEngine({
   const pasteCode = (code: PastedCode) => {
     const draft = draftRef.current
     if (draft === null) return
+    bridgeRef.current?.flush()
     const element = activeBlock(holder.current)
     let created: string
     try {
@@ -476,6 +483,7 @@ export function ComposerEngine({
     (char: string, item: TriggerItem, onInserted: () => void) => {
       const draft = draftRef.current
       const trigger = popover?.getTriggers().get(char)
+      bridgeRef.current?.flush()
       const element = activeBlock(holder.current)
       if (draft === null || !trigger?.matcher || element === null) return false
       if (trigger.behavior?.kind !== 'directive') return false
@@ -566,6 +574,7 @@ export function ComposerEngine({
     const insert = (event: Event) => {
       const draft = draftRef.current
       if (draft === null || live.current.isDisabled) return
+      bridgeRef.current?.flush()
       const text = (event as CustomEvent<string | null>).detail
       if (text == null) {
         const created = draft.openCodeBlock()
@@ -578,9 +587,7 @@ export function ComposerEngine({
         return
       }
       if (!text) return
-      const model = draft.text
-      const written = model !== '' && !/\s$/u.test(model) ? ` ${text}` : text
-      draft.insert(written)
+      draft.insert(text)
       callbacks.current.focusEnd()
     }
     const paste = (event: Event) => {
@@ -649,6 +656,7 @@ export function ComposerEngine({
   const openFence = (block: string, language: string) => {
     const draft = draftRef.current
     if (draft === null) return
+    bridgeRef.current?.flush()
     const session = draft.session
     const text = blockText(session, block)
     const ops: DraftOperation[] = [
@@ -683,6 +691,7 @@ export function ComposerEngine({
   const split = () => {
     const draft = draftRef.current
     if (draft === null) return
+    bridgeRef.current?.flush()
     const caret = here(draft)
     if (caret === null) return
     const block = caret.block
@@ -719,7 +728,10 @@ export function ComposerEngine({
     // (the code block's language search, its copy button) is not the text: its
     // keys are its own, and Enter in one must not implicitly submit the form.
     const target = event.target as Element | null
-    const typing = target?.closest('[contenteditable="true"]') ?? null
+    const typing =
+      target === host
+        ? host
+        : (target?.closest('[contenteditable="true"]') ?? null)
     if (typing === null || !host.contains(typing)) {
       if (event.key === 'Enter' && target?.matches('input, textarea') === true)
         event.preventDefault()
@@ -738,7 +750,23 @@ export function ComposerEngine({
         if (block !== undefined) {
           const parent = parentOf(draft.session, block)
           const index = childIds(draft.session, parent).indexOf(block)
-          const next = childIds(draft.session, parent)[index + 1]
+          let next = childIds(draft.session, parent)[index + 1]
+          if (next === undefined) {
+            const created = newBlockId()
+            try {
+              draft.session.batch('code:after', (tx) => {
+                tx.createBlock(
+                  created,
+                  { kind: DEFAULT_KIND, text: '' },
+                  parent,
+                  { at: 'after', block },
+                )
+              })
+              next = created
+            } catch {
+              next = undefined
+            }
+          }
           const after =
             next === undefined
               ? null
@@ -813,9 +841,10 @@ export function ComposerEngine({
     event.preventDefault()
     event.stopPropagation()
     sentFromHere.current = inCode
-    // A fence word still being typed is the block's, not the view's: the send
-    // reads the model, so it is written before the message is taken.
+    // Flush pending DOM edits and any fence word still being typed before the
+    // form submission reads the draft model.
     if (inCode) codeSurfaceOf(element)?.settle()
+    bridgeRef.current?.flush()
     event.currentTarget.closest('form')?.requestSubmit()
   }
 
@@ -850,10 +879,13 @@ export function ComposerEngine({
       pasteCode(code)
       return
     }
-    // A long paste into the message goes in as an attachment.
-    if (!takes || !takesPastedText(composer.attachmentAccept)) return
-    if (!isLongPaste(text)) {
-      // A short paste is the editor's own text edit, at the caret.
+    // A long paste into the message goes in as an attachment when plain-text
+    // attachments are accepted; otherwise (or for a short paste) write inline.
+    if (
+      !takes ||
+      !takesPastedText(composer.attachmentAccept) ||
+      !isLongPaste(text)
+    ) {
       event.preventDefault()
       event.stopPropagation()
       write(text)
@@ -861,7 +893,11 @@ export function ComposerEngine({
     }
     event.preventDefault()
     event.stopPropagation()
-    const on = (event.target as Element).closest('[data-block-id]')
+    const host = holder.current
+    const on =
+      target === host
+        ? host.querySelector('[data-block-id]')
+        : (event.target as Element).closest('[data-block-id]')
     if (on === null) {
       // Not over a block (the shell's padding): the text goes to the draft.
       write(text)

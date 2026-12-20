@@ -257,7 +257,9 @@ export function installComposerSelection(
     const range = resolve(held)
     address.field.value = range === null ? '' : addressOf(range)
     address.error.hidden = true
+    address.error.removeAttribute('role')
     delete address.root.dataset.invalid
+    address.root.setAttribute('role', 'dialog')
     address.root.hidden = false
     place(address.root, boxOf(held))
     editing = held
@@ -272,7 +274,9 @@ export function installComposerSelection(
     const held = editing
     editing = null
     address.root.hidden = true
+    address.root.removeAttribute('role')
     address.error.hidden = true
+    address.error.removeAttribute('role')
     delete address.root.dataset.invalid
     if (held === null) return
     if (keepSelection) {
@@ -323,6 +327,7 @@ export function installComposerSelection(
     const href = linkAddress(address.field.value)
     if (href === undefined) {
       address.root.dataset.invalid = 'true'
+      address.error.setAttribute('role', 'alert')
       address.error.hidden = false
       address.field.focus()
       return
@@ -330,7 +335,9 @@ export function installComposerSelection(
     const held = editing
     editing = null
     address.root.hidden = true
+    address.root.removeAttribute('role')
     address.error.hidden = true
+    address.error.removeAttribute('role')
     delete address.root.dataset.invalid
     if (held !== null) apply(held, 'link', href)
     refresh()
@@ -427,7 +434,6 @@ function buildAddress(owner: Document): {
   const root = owner.createElement('div')
   root.className = 'composer-link'
   root.style.position = 'fixed'
-  root.setAttribute('role', 'dialog')
   root.setAttribute('aria-label', 'Link address')
   root.hidden = true
   const field = owner.createElement('input')
@@ -439,7 +445,6 @@ function buildAddress(owner: Document): {
   field.spellcheck = false
   const error = owner.createElement('p')
   error.className = 'composer-link__error'
-  error.setAttribute('role', 'alert')
   error.textContent = 'A link is an http, https or mailto address.'
   error.hidden = true
   root.append(field, error)

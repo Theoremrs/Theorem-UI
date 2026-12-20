@@ -104,11 +104,14 @@ async function open() {
   runs = 0
   send.mockClear()
   const { container } = await render(<Harness />)
-  const editor = await waitFor(() =>
-    container.querySelector<HTMLElement>(
-      '.ProseMirror[aria-label="Message input"]',
-    ),
-  )
+  const editor = await waitFor(() => {
+    const box = container.querySelector<HTMLElement>(
+      '[role="textbox"][aria-label="Message input"]',
+    )
+    return box?.querySelector('[data-block-id][contenteditable="true"]')
+      ? box
+      : null
+  })
   await act(async () => {
     runtime.thread.append('Start the work')
   })
@@ -116,11 +119,16 @@ async function open() {
   return { container, editor }
 }
 
+const blocksText = (editor: HTMLElement) =>
+  [...editor.querySelectorAll<HTMLElement>('[data-block-id]')]
+    .map((block) => block.textContent)
+    .join('\n')
+
 async function draft(editor: HTMLElement, text: string) {
   await act(async () => {
     runtime.thread.composer.setText(text)
   })
-  await waitFor(() => editor.textContent === text)
+  await waitFor(() => blocksText(editor) === text)
 }
 
 const key = (editor: HTMLElement, init: KeyboardEventInit) =>
@@ -153,7 +161,7 @@ test('Enter and Cmd+Enter in the editor send into the running response, one mess
     'run-1',
     'Use the smaller design',
   ])
-  await waitFor(() => editor.textContent === '')
+  await waitFor(() => blocksText(editor) === '')
   expect(runtime.thread.composer.getState().text).toBe('')
 
   // A second message while the first is still listed: the queue takes both.
@@ -179,6 +187,6 @@ test('Shift+Enter during a running response edits the document without sending',
   await key(editor, { shiftKey: true })
   expect(send).toHaveBeenCalledTimes(0)
   expect(runs).toBe(1)
-  expect(editor.querySelectorAll('br:not(.ProseMirror-trailingBreak)')).toHaveLength(1)
+  expect(editor.querySelectorAll('[data-block-id]')).toHaveLength(2)
   expect(runtime.thread.composer.getState().text).toContain('Keep writing')
 })

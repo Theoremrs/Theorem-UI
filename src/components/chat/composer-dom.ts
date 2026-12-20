@@ -93,6 +93,12 @@ export function setCaretOffset(root: HTMLElement, offset: number): void {
     }
     remaining -= length
   }
+  const last = nodes[nodes.length - 1]!
+  const range = doc.createRange()
+  range.setStart(last, last.data.length)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
 }
 
 /** The one replaced range between two strings, in the code surface's terms. */

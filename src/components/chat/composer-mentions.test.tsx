@@ -20,6 +20,7 @@ import { Thread } from '../assistant-ui/elements/thread.aui'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import type { Binding, IndexItem } from '@/components/index/contract'
+import { setCaretOffset } from './composer-dom'
 import { useComposerReferences } from './composer-references'
 import {
   MENTION_FORMATTER,
@@ -103,7 +104,9 @@ function Harness() {
 
 async function mount() {
   const view = await render(<Harness />)
-  await waitFor(() => view.container.querySelector('.ProseMirror'))
+  await waitFor(() =>
+    view.container.querySelector('[data-block-id][contenteditable="true"]'),
+  )
   await waitFor(() => !client.isFetching())
   await act(() => new Promise((resolve) => setTimeout(resolve)))
   return view
@@ -114,10 +117,19 @@ const inputOf = (container: HTMLElement) =>
 
 async function type(input: HTMLElement, value: string) {
   await act(async () => {
-    const line = input.querySelector('p')!
+    const line = input.querySelector<HTMLElement>(
+      '[data-block-id][contenteditable="true"]',
+    )!
     line.textContent = value
-    window.getSelection()!.collapse(line.firstChild, value.length)
-    input.dispatchEvent(
+    setCaretOffset(line, value.length)
+    line.dispatchEvent(
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: value,
+      }),
+    )
+    line.dispatchEvent(
       new InputEvent('input', {
         bubbles: true,
         inputType: 'insertText',
@@ -125,6 +137,7 @@ async function type(input: HTMLElement, value: string) {
       }),
     )
     await Bun.sleep(10)
+    setCaretOffset(line, value.length)
   })
 }
 
@@ -134,9 +147,19 @@ const press = (
   modifiers: KeyboardEventInit = {},
 ) =>
   act(async () => {
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key, bubbles: true, ...modifiers }),
+    const target =
+      input.querySelector<HTMLElement>(
+        '[data-block-id][contenteditable="true"]',
+      ) ?? input
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      }),
     )
+    await Bun.sleep(10)
   })
 
 const NOOR = {
@@ -453,8 +476,17 @@ describe('the @ list in the composer', () => {
     await waitFor(() => !options().length)
     expect(keys()).toEqual(['person:noor'])
     await act(async () => {
-      input.querySelector('p')!.textContent = ''
-      input.dispatchEvent(
+      const line = input.querySelector<HTMLElement>(
+        '[data-block-id][contenteditable="true"]',
+      )!
+      line.textContent = ''
+      line.dispatchEvent(
+        new InputEvent('beforeinput', {
+          bubbles: true,
+          inputType: 'deleteContent',
+        }),
+      )
+      line.dispatchEvent(
         new InputEvent('input', { bubbles: true, inputType: 'deleteContent' }),
       )
       await Bun.sleep(10)

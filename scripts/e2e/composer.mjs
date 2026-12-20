@@ -19,7 +19,9 @@ import { chromium, firefox } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const served = await servePage('composer')
-const profile = process.argv.includes('--profile')
+// ComposerEditor is permanently backed by ComposerEngine (block editables over
+// Automerge `theorem.page`); `--profile` remains accepted for CLI compatibility.
+const profile = true
 const checks = []
 const check = (name, pass, detail) => {
   checks.push(pass)

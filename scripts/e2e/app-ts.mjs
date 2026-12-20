@@ -576,7 +576,11 @@ try {
         beforeAsk,
       )) &&
       (await page.evaluate(() =>
-        document.activeElement?.matches('.aui-composer-input .ProseMirror'),
+        Boolean(
+          document.activeElement?.matches(
+            '.aui-composer-input [data-block-id][contenteditable="true"], .aui-composer-input [data-appearance-part="editor-viewport"]',
+          ),
+        ),
       )),
   )
   // What a check costs here, once the checker is loaded: its own clock and

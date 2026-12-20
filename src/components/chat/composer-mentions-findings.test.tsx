@@ -170,7 +170,9 @@ function Harness() {
 
 async function mount() {
   const view = await render(<Harness />)
-  await waitFor(() => view.container.querySelector('.ProseMirror'))
+  await waitFor(() =>
+    view.container.querySelector('[data-block-id][contenteditable="true"]'),
+  )
   await waitFor(() => !client.isFetching())
   await act(() => new Promise((resolve) => setTimeout(resolve)))
   return view
@@ -181,10 +183,21 @@ const inputOf = (container: HTMLElement) =>
 
 async function type(input: HTMLElement, value: string) {
   await act(async () => {
-    const line = input.querySelector('p')!
+    const line = input.querySelector<HTMLElement>(
+      '[data-block-id][contenteditable="true"]',
+    )!
     line.textContent = value
-    window.getSelection()!.collapse(line.firstChild, value.length)
-    input.dispatchEvent(
+    if (line.firstChild) {
+      window.getSelection()!.collapse(line.firstChild, value.length)
+    }
+    line.dispatchEvent(
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: value,
+      }),
+    )
+    line.dispatchEvent(
       new InputEvent('input', {
         bubbles: true,
         inputType: 'insertText',

@@ -153,7 +153,7 @@ export function askAbout(reference: ComposerReference) {
  */
 export function focusComposer(): boolean {
   const composers = document.querySelectorAll<HTMLElement>(
-    '.aui-composer-input .ProseMirror',
+    '.aui-composer-input [data-block-id][contenteditable="true"], .aui-composer-input [data-appearance-part="editor-viewport"]',
   )
   for (const composer of composers) {
     const shown =

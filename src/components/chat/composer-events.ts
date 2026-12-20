@@ -25,7 +25,8 @@ const editorIn = (from: Element | null) =>
     ?.querySelector('.theorem-composer')
 
 /** The element a caret sits in, once an editor has taken the text. */
-const CARET_TARGET = '[data-appearance-part="editor-viewport"], .ProseMirror'
+const CARET_TARGET =
+  '[data-block-id][contenteditable="true"], [data-appearance-part="editor-viewport"]'
 
 /** Inserts text at the end of the draft, or opens an empty code block there. */
 export function insertInComposer(from: Element | null, text?: string) {

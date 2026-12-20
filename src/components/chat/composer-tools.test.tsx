@@ -23,6 +23,7 @@ import {
 } from '@tanstack/react-router'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { buttonNamed, cleanup, render, waitFor } from '../../../test/blocks/render'
+import { setCaretOffset } from './composer-dom'
 import {
   codingTurnOptions,
   planningTurnOptions,
@@ -165,7 +166,9 @@ async function mount(harness: ReactNode) {
   })
   await router.load()
   const view = await render(<RouterProvider router={router} />)
-  await waitFor(() => view.container.querySelector('.ProseMirror'))
+  await waitFor(() =>
+    view.container.querySelector('[data-block-id][contenteditable="true"]'),
+  )
   await waitFor(() => !client.isFetching())
   // Query results reach React on the next tick, after the cache has settled.
   await act(() => new Promise((resolve) => setTimeout(resolve)))
@@ -180,14 +183,32 @@ const sentText = (message: AppendMessage) =>
 const inputOf = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[aria-label="Message input"]')!
 
+const blocksText = (input: HTMLElement) =>
+  [...input.querySelectorAll<HTMLElement>('[data-block-id]')]
+    .map((block) => block.textContent)
+    .join('\n')
+
 /** Types into the editor as a person does: its line holds the text and the caret ends up after it. */
 async function type(input: HTMLElement, value: string) {
   await act(async () => {
-    const line = input.querySelector('p')!
+    const line = input.querySelector<HTMLElement>(
+      '[data-block-id][contenteditable="true"]',
+    )!
     line.textContent = value
-    window.getSelection()!.collapse(line.firstChild, value.length)
-    input.dispatchEvent(
-      new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }),
+    setCaretOffset(line, value.length)
+    line.dispatchEvent(
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: value,
+      }),
+    )
+    line.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: value,
+      }),
     )
     // The editor reads what was typed from the page a moment later.
     await Bun.sleep(10)
@@ -196,7 +217,19 @@ async function type(input: HTMLElement, value: string) {
 
 const press = (input: HTMLElement, key: string, modifiers: KeyboardEventInit = {}) =>
   act(async () => {
-    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...modifiers }))
+    const target =
+      input.querySelector<HTMLElement>(
+        '[data-block-id][contenteditable="true"]',
+      ) ?? input
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      }),
+    )
+    await Bun.sleep(10)
   })
 
 const options = () => [
@@ -295,12 +328,26 @@ test('an action command runs and strips its trigger text, leaving no chip', asyn
 test('a slash typed at the end of bold text still lists and picks a tool', async () => {
   const { container } = await mount(<Harness text="**hello**" sent={[]} />)
   const input = inputOf(container)
-  const bold = await waitFor(() => input.querySelector('strong'))
+  const bold = await waitFor(() =>
+    input.querySelector<HTMLElement>('[data-mark="bold"]'),
+  )
   await act(async () => {
-    bold.firstChild!.textContent = 'hello /rec'
-    window.getSelection()!.collapse(bold.firstChild, 'hello /rec'.length)
-    input.dispatchEvent(
-      new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ' /rec' }),
+    bold.textContent = 'hello /rec'
+    setCaretOffset(bold, 'hello /rec'.length)
+    const line = bold.closest<HTMLElement>('[data-block-id]')!
+    line.dispatchEvent(
+      new InputEvent('beforeinput', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: ' /rec',
+      }),
+    )
+    line.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: ' /rec',
+      }),
     )
     await Bun.sleep(10)
   })
@@ -312,7 +359,10 @@ test('a slash typed at the end of bold text still lists and picks a tool', async
   await waitFor(() => !options().length)
   expect(composerText()).toContain(':tool[recall]')
   expect(composerText()).not.toContain('/rec')
-  expect(input.querySelector('strong')!.textContent).toStartWith('hello :tool[recall]')
+  const boldText = [...input.querySelectorAll('[data-mark="bold"]')]
+    .map((el) => el.textContent)
+    .join('')
+  expect(boldText).toStartWith('hello :tool[recall]')
 })
 
 test('Ctrl+Enter submits the document even while a slash suggestion is open', async () => {
@@ -405,7 +455,7 @@ for (const method of ['click', 'Ctrl+Enter'] as const) {
     })
     expect(sentText(sent[0]!)).toBe('Compare Chrome and Firefox')
     expect(composerText()).toBe('')
-    expect(input.textContent).toBe('')
+    expect(blocksText(input)).toBe('')
   })
 }
 
@@ -420,7 +470,7 @@ test('blank composer stays disabled, and Shift+Enter starts a new line without s
   await press(input, 'Enter')
   expect(sent).toHaveLength(0)
   expect(composerText()).toBe('')
-  expect(input.textContent).toBe('')
+  expect(blocksText(input)).toBe('')
   await type(input, 'Draft')
   await act(async () => {
     input.dispatchEvent(
@@ -432,9 +482,9 @@ test('blank composer stays disabled, and Shift+Enter starts a new line without s
     )
   })
   expect(sent).toHaveLength(0)
-  // The line break is in the editor; an empty last line is not part of the message.
-  expect(input.querySelector('p br')).not.toBeNull()
-  expect(composerText()).toBe('Draft')
+  // Shift+Enter splits a new line block in the editor; the message carries the draft text.
+  expect(input.querySelectorAll('[data-block-id]')).toHaveLength(2)
+  expect(composerText().trim()).toBe('Draft')
 })
 
 test('the arrow keys move through the tools, and Escape closes the list and keeps the text', async () => {

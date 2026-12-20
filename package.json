@@ -3,6 +3,9 @@
   "private": true,
   "packageManager": "bun@1.4.3",
   "type": "module",
+  "workspaces": [
+    "packages/editorjs-cn"
+  ],
   "imports": {
     "#/*": "./src/*"
   },
@@ -92,6 +95,7 @@
     "@automerge/automerge": "https://github.com/nteract/automerge/releases/download/js/automerge-3.5.0-nteract.1/automerge-automerge-3.5.0-nteract.1.tgz",
     "@base-ui/react": "^1.9.0",
     "@chenglou/pretext": "^1.0.0",
+    "@codemirror/commands": "6.11.1",
     "@codemirror/lang-html": "6.4.12",
     "@codemirror/lang-javascript": "6.2.5",
     "@codemirror/lang-json": "6.0.2",
@@ -103,6 +107,7 @@
     "@cosmos.gl/graph": "3.5.1",
     "@dagrejs/dagre": "3.1.1",
     "@dimforge/rapier2d-compat": "0.21.0",
+    "@editorjs/editorjs": "2.31.7",
     "@dnd-kit/accessibility": "3.1.1",
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/modifiers": "9.0.0",
@@ -131,9 +136,6 @@
     "@luma.gl/engine": "9.3.6",
     "@luma.gl/shadertools": "9.3.6",
     "@luma.gl/webgl": "9.3.6",
-    "@milkdown/crepe": "7.22.3",
-    "@milkdown/kit": "7.22.3",
-    "@milkdown/react": "7.22.3",
     "@moritzrs/mdast-util-ofm-callout": "0.0.1",
     "@moritzrs/micromark-extension-ofm-callout": "0.0.1",
     "@neon/auth": "0.8.2",
@@ -146,7 +148,6 @@
     "@paper-design/shaders": "0.0.82",
     "@parcel/watcher": "2.6.0",
     "@pierre/diffs": "1.6.1",
-    "@prosemirror-adapter/react": "0.5.5",
     "@puckeditor/core": "0.24.0",
     "@radix-ui/react-use-size": "1.1.5",
     "@rustyreddb/browser": "file:vendor/rustyreddb-browser-0.2.0.tgz",
@@ -193,6 +194,7 @@
     "diff": "9.0.0",
     "dockview-react": "8.6.1",
     "dompurify": "3.4.17",
+    "editorjs-cn": "workspace:*",
     "elkjs": "^0.12.1",
     "esbuild-wasm": "0.28.2",
     "fdir": "6.5.0",
@@ -235,8 +237,6 @@
     "picomatch": "4.0.7",
     "playcanvas": "2.24.3",
     "pretty-bytes": "7.2.0",
-    "prosemirror-autocomplete": "0.4.3",
-    "prosemirror-search": "1.1.1",
     "pyodide": "314.0.7",
     "quickjs-emscripten-core": "0.32.0",
     "react": "^19.2.0",
@@ -277,7 +277,6 @@
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-neutral": "0.7.17",
     "@better-auth/oauth-provider": "1.7.12",
-    "@editorjs/editorjs": "2.31.7",
     "@floating-ui/core": "1.8.0",
     "@happy-dom/global-registrator": "21.0.3",
     "@napi-rs/canvas": "1.0.11",
@@ -344,7 +343,6 @@
     "@paper-design/shaders@0.0.82": "patches/@paper-design%2Fshaders@0.0.82.patch",
     "@pierre/diffs@1.6.1": "patches/@pierre%2Fdiffs@1.6.1.patch",
     "nitro@3.0.260903-beta": "patches/nitro@3.0.260903-beta.patch",
-    "@milkdown/components@7.22.3": "patches/@milkdown%2Fcomponents@7.22.3.patch",
     "@vscode/vscode-languagedetection@1.0.23": "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch"
   }
 }
