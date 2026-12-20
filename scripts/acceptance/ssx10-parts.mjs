@@ -687,30 +687,49 @@ async function viewIsolation(h, request) {
       await h.waitForProductRuntime(page, '/spaces')
       const { spaceId } = await projectSpace(page)
       const child = await page.evaluate((sid) => window.__theoremProductRuntime.createChildSpace(sid, 'SSX10-A03 second space'), spaceId)
-      const a = await createPartCanvas(page, { title: 'SSX10-A03 canvas A', spaceId, part: probePart(), at: { x: 0, y: 0 }, width: NODE_WIDTH, nodeId: NODE_ID })
-      const b = await createPartCanvas(page, { title: 'SSX10-A03 canvas B', spaceId: child.spaceId, part: probePart(), at: { x: 40, y: 20 }, width: NODE_WIDTH, nodeId: NODE_ID })
-      trace.add('create-canvases', { a: a.patchId, b: b.patchId, spaceA: spaceId, spaceB: child.spaceId, note: 'A part is held inline by one canvas node; canvas B holds its own copy of the same source.' })
+      // One native media upload, referenced by two input nodes. Creating
+      // two inline FeatureScript parts would test forks, not placements.
+      const { model, url, digest } = await page.evaluate(async () => {
+        const rt = window.__theoremProductRuntime
+        const obj = [
+          'v 0 0 0', 'v 4 0 0', 'v 0 3 0', 'v 0 0 2',
+          'f 1 3 2', 'f 1 2 4', 'f 1 4 3', 'f 2 3 4', '',
+        ].join('\n')
+        const model = await rt.parts.upload(new File([obj], 'pyramid.obj', { type: 'model/obj' }))
+        if (model.body.at !== 'ref' || !model.body.uri.startsWith('asset:'))
+          throw new Error('Expected a stored model reference')
+        return { model, url: rt.parts.assetUrl(model.body.uri), digest: rt.sha256Hex(obj) }
+      })
+      const placement = { model, width: NODE_WIDTH, nodeId: NODE_ID }
+      const a = await createPartCanvas(page, { ...placement, title: 'SSX10-A03 canvas A', spaceId, at: { x: 0, y: 0 } })
+      const b = await createPartCanvas(page, { ...placement, title: 'SSX10-A03 canvas B', spaceId: child.spaceId, at: { x: 40, y: 20 } })
+      trace.add('create-canvases', { a: a.patchId, b: b.patchId, spaceA: spaceId, spaceB: child.spaceId, model, digest })
+      const renderedModel = { tilted: true, revision: url }
 
       await openCanvas(h, page, a.patchId, { viewport: { x: 520, y: 260, zoom: 1 } })
       await focusCanvas(page)
       await page.keyboard.press('Alt+KeyH')
-      await settledFrame(page, a.patchId, { tilted: true })
+      await settledFrame(page, a.patchId, renderedModel)
       const aBefore = await viewRecord(page, a, spaceId)
       trace.add('a-before', aBefore)
 
       await openCanvas(h, page, b.patchId, { viewport: { x: 480, y: 240, zoom: 1 } })
       await focusCanvas(page)
       await page.keyboard.press('Alt+KeyS')
-      await settledFrame(page, b.patchId, { tilted: true })
+      await settledFrame(page, b.patchId, renderedModel)
       const bBefore = await viewRecord(page, b, child.spaceId)
       trace.add('b-before', bBefore)
+      for (const owner of [aBefore, bBefore]) {
+        if (owner.object_id !== model.body.uri || owner.source_sha256 !== digest)
+          throw new Error('Stored placement does not resolve to the uploaded model bytes and ID')
+      }
 
       await openCanvas(h, page, a.patchId)
-      await settledFrame(page, a.patchId, { tilted: true })
+      await settledFrame(page, a.patchId, renderedModel)
       const mountBefore = await mountId(page, a.patchId)
       const ground = await emptyGround(page)
       await orbitWithMouse(page, ground, c.orbit_degrees)
-      await settledFrame(page, a.patchId, { tilted: true })
+      await settledFrame(page, a.patchId, renderedModel)
       const aAfter = await viewRecord(page, a, spaceId)
       trace.add('a-orbited', aAfter)
       // The explicit save: a camera bookmark for A's view, written to the server.
@@ -739,22 +758,11 @@ async function viewIsolation(h, request) {
       )
       trace.add('save-camera-bookmark', { revision: saved.record.revision, bookmark: saved.saved })
 
-      // B, untouched, read from its own view state.
-      const bAfter = await page.evaluate(
-        ({ viewId }) => {
-          const rt = window.__theoremProductRuntime
-          const camera = rt.world.camera(viewId)
-          return { camera, lens: rt.world.lensOf(camera), view: rt.world.viewState(viewId) }
-        },
-        { viewId: viewIdOf(b.patchId) },
-      )
-      const bAfterRecord = {
-        ...bBefore,
-        camera_angles: [bAfter.camera.yawDeg, bAfter.camera.pitchDeg],
-        projection: bAfter.camera.projection,
-        lens_degrees: bAfter.lens,
-        selection: bAfter.view ? bAfter.view.selection : bBefore.selection,
-      }
+      // Read the other placement back through its own mounted canvas. The
+      // first navigation may have disposed its scoped selection store.
+      await openCanvas(h, page, b.patchId)
+      await settledFrame(page, b.patchId, renderedModel)
+      const bAfterRecord = await viewRecord(page, b, child.spaceId)
       trace.add('b-after', bAfterRecord)
 
       // Destroy A's mount, forget its camera on this device, then reopen A on its saved view.
@@ -779,8 +787,9 @@ async function viewIsolation(h, request) {
         },
         { spaceId, viewId: viewIdOf(a.patchId) },
       )
+      if (!reopenedFrom.found) throw new Error('Saved camera is missing after remount')
       trace.add('reopen-saved-view-from-server', reopenedFrom)
-      await settledFrame(page, a.patchId, { tilted: true })
+      await settledFrame(page, a.patchId, renderedModel)
       const aReopened = await viewRecord(page, a, spaceId)
       const mountAfter = await mountId(page, a.patchId)
       trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter })
@@ -1152,6 +1161,28 @@ async function keyboardSelectPart(page) {
   }
   await page.keyboard.press('Enter')
   await page.waitForTimeout(150)
+}
+
+/** Mount the same persisted patch and model layer the spatial scenarios inspect. */
+export async function openProfilePart(page, waitForProductRuntime, title) {
+  await waitForProductRuntime(page, '/spaces')
+  const { spaceId } = await projectSpace(page)
+  const made = await createPartCanvas(page, {
+    title, spaceId, part: probePart(), at: { x: 0, y: 0 }, width: NODE_WIDTH, nodeId: NODE_ID,
+  })
+  await openCanvas({ waitForProductRuntime }, page, made.patchId, {
+    viewport: { x: 520, y: 260, zoom: 1 },
+  })
+  await focusCanvas(page)
+  await page.keyboard.press('Alt+KeyH')
+  await settledFrame(page, made.patchId, { tilted: true })
+  await keyboardSelectPart(page)
+  const viewId = viewIdOf(made.patchId)
+  await page.waitForFunction(
+    ({ viewId, nodeId }) => window.__theoremProductRuntime.world.viewState(viewId)?.selection.includes(nodeId),
+    { viewId, nodeId: NODE_ID },
+  )
+  return { patchId: made.patchId, nodeId: NODE_ID, viewId }
 }
 
 async function fallbackState(page, made, owner, draft) {

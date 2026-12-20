@@ -18,6 +18,7 @@ import { useComposer } from '@/components/canvas/composer-state'
 import { useShell } from '@/components/shell/shell-state'
 import { useAppearance } from '@/lib/appearance'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { assetUrl, isStoredAsset, upload } from '@/lib/patch/assets'
 import { createPatch, sendPatch } from '@/lib/patch/api'
 import {
   drawnFrame,
@@ -57,6 +58,7 @@ import {
 } from '@/lib/spatial-xanadu/spatial-core'
 import { artifactStore } from './artifact-store'
 import { mutate, theorem } from './client'
+import { uploadFile } from './imports'
 import { createNote, fetchNote, noteKey, saveNote } from './notes'
 import { theoremJson } from './passthrough'
 import { closeReview, createReview, openReview } from './reviews'
@@ -94,16 +96,29 @@ async function readPartOwner(patchId: string, nodeId: string) {
   const item = Array.isArray(items) ? items[0] : undefined
   const part = item ? readPart(item) : undefined
   const ui = (node?.ui ?? {}) as Record<string, JsonValue>
+  // Stored models have a server-issued identity independent of their
+  // placements. An inline part remains owned by its particular input node.
+  const asset = item?.body.at === 'ref' && isStoredAsset(item.body.uri)
+    ? item.body.uri
+    : undefined
   const value = item?.body.at === 'inline' ? item.body.value : null
+  let digest = value === null ? null : sha256Hex(canonicalJsonString(value))
+  if (asset) {
+    const url = assetUrl(asset)
+    if (!url) throw new Error('Missing stored model URL')
+    const file = await fetch(url, { cache: 'no-store' })
+    if (!file.ok) throw new Error(`Model readback failed (${file.status})`)
+    digest = sha256Hex(new Uint8Array(await file.arrayBuffer()))
+  }
   return {
     patch_id: patchId,
     node_id: nodeId,
-    object_id: `patch:${patchId}#${nodeId}`,
+    object_id: asset ?? `patch:${patchId}#${nodeId}`,
     /** The canvas's revision on the server: every edit to the canvas moves it. */
     patch_revision: view.revision,
     /** The part's own revision: the kernel key of exactly this script and parameters. */
     part_revision: part ? partKey(part) : null,
-    source_sha256: value === null ? null : sha256Hex(canonicalJsonString(value)),
+    source_sha256: digest,
     source: value,
     parameters: Object.fromEntries(
       (part?.parameters ?? []).map((p) => [p.name, p.value]),
@@ -132,7 +147,7 @@ export function SpatialRuntimeBridge({
         threadId:
           threadId ??
           useShell.getState().chatThreadId ??
-          aui.threadListItem?.().getState?.()?.remoteId,
+          aui.threadListItem().getState().remoteId,
       }),
       queryClient,
       aui,
@@ -151,12 +166,13 @@ export function SpatialRuntimeBridge({
       createDefaultSpatialCamera,
       sha256Hex,
       // Notes & Reviews
+      uploadFile,
       createNote: (markdown = '# Note\n') => createNote(markdown),
       getCachedNote: (docId: string) => queryClient.getQueryData(noteKey(docId)),
       openReview,
       closeReview,
-      createReview: (threadId: string, input: CreateReviewInput) =>
-        createReview(queryClient, threadId, input),
+      createReview: (targetThread: string, input: CreateReviewInput) =>
+        createReview(queryClient, targetThread, input),
       // Spaces
       projectSeed,
       loadSpace: (seed: Parameters<typeof loadSpace>[1]) =>
@@ -211,21 +227,22 @@ export function SpatialRuntimeBridge({
         kind: PART_KIND,
         partKey,
         sendPatch,
-        /** A new canvas in a Space holding one part at a place on its graph. */
+        upload,
+        assetUrl,
+        /** Place an inline part or an existing model reference on a new canvas. */
         createPartCanvas: async (params: {
           title: string
           spaceId?: string
-          part: Part
           at: { x: number; y: number }
           width?: number
           nodeId?: string
-        }) => {
+        } & ({ part: Part } | { model: Item })) => {
           const view = await createPatch({
             title: params.title,
             ...(params.spaceId ? { space_id: params.spaceId } : {}),
           })
           const nodeId = params.nodeId ?? 'part'
-          const item: Item = {
+          const item: Item = 'model' in params ? params.model : {
             kind: PART_KIND,
             body: {
               at: 'inline',
@@ -324,7 +341,7 @@ export function SpatialRuntimeBridge({
             const { [viewId]: _gone, ...cameras } = state.cameras
             return { cameras }
           })
-          globalThis.localStorage?.removeItem(`theorem.patch.world.${viewId}`)
+          globalThis.localStorage.removeItem(`theorem.patch.world.${viewId}`)
         },
         drawnFrame,
         pickFenced,

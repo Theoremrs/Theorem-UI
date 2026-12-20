@@ -43,6 +43,7 @@ export function WorldViewControls({
           <button
             key={name}
             type="button"
+            data-cdf-role={name === 'home' ? 'focus-indicator' : undefined}
             aria-label={full}
             aria-pressed={pressed}
             onClick={() => onView(name)}
@@ -54,6 +55,8 @@ export function WorldViewControls({
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-separator" />
         <button
           type="button"
+          data-cdf-role="primary-action"
+          aria-keyshortcuts="Alt+P"
           aria-label="Parallel projection"
           aria-pressed={camera.projection === 'orthographic'}
           onClick={() => onView('projection')}

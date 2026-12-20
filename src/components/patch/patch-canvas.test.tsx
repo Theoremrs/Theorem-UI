@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { dispatchCdfSurfaceCommand, getCdfSurfaceCommandAudit } from '@/lib/cdf/surface-commands'
+import { cameraOf } from '@/lib/patch/world'
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
@@ -87,6 +89,35 @@ const namedButton = (element: Element | null, name: string) =>
   )
 
 describe('patch canvas', () => {
+  test('Alt+P and the graph command share only the visible canvas camera', async () => {
+    const { container, store } = await mount()
+    const surface = container.querySelector<HTMLElement>('[data-cdf-role-surface="graph"]')!
+    // The DOM test host has no layout. Simulate a mounted, then hidden pane.
+    let visible = true
+    Object.defineProperty(surface, 'offsetParent', { get: () => visible ? container : null })
+    const initial = cameraOf('patch-view:c1')
+    const other = cameraOf('patch-view:c2')
+    const revision = store.getState().view?.revision
+    await act(async () => {
+      surface.focus()
+      surface.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyP', key: 'p', altKey: true, bubbles: true, cancelable: true,
+      }))
+    })
+    const command = getCdfSurfaceCommandAudit('graph')!
+    expect(command.lastKeyboardCommandId).toBe(command.commandId)
+    expect(cameraOf('patch-view:c1').projection).not.toBe(initial.projection)
+    await act(async () => {
+      expect(dispatchCdfSurfaceCommand(command.commandId).ok).toBe(true)
+    })
+    expect(getCdfSurfaceCommandAudit('graph')?.lastAgentCommandId).toBe(command.commandId)
+    expect(cameraOf('patch-view:c1')).toEqual(initial)
+    expect(cameraOf('patch-view:c2')).toEqual(other)
+    expect(store.getState().view?.revision).toBe(revision)
+    visible = false
+    expect(dispatchCdfSurfaceCommand(command.commandId).ok).toBe(false)
+  })
+
   test('a transformer shows what it needs to be used; its settings mark opens the rest, all from its spec', async () => {
     const { store, nodeEl } = await mount()
     const generate = nodeEl('g')!

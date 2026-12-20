@@ -21,7 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { runSsx10OnParts } from './ssx10-parts.mjs'
+import { openProfilePart, runSsx10OnParts } from './ssx10-parts.mjs'
 
 const ORIGIN = process.env.THEOREM_ACCEPTANCE_ORIGIN || 'http://localhost:3142'
 const STORAGE_STATE = process.env.THEOREM_ACCEPTANCE_STORAGE_STATE || ''
@@ -636,11 +636,42 @@ async function runScenario(request) {
     // =========================================================================
     // CDF12-A05: Independent profile & density controls on real signed-in app
     // =========================================================================
+    // The canvas has no assistant prose. Measure the mounted response in
+    // the same signed-in browser context, only on our disposable stack.
+    async function openScriptedChat(page) {
+      if (process.env.THEOREM_ACCEPTANCE_DISPOSABLE_SCRIPTED !== '1') {
+        throw new Error('Profile probes require the disposable scripted stack')
+      }
+      await waitForProductRuntime(page, '/')
+      const expectedModel = 'fixture/scripted'
+      const catalog = await page.evaluate(async () =>
+        (await fetch('/api/chat/v1/models')).json(),
+      )
+      if (catalog.defaultRef !== expectedModel || catalog.defaultError) {
+        throw new Error('Expected the disposable scripted model catalog')
+      }
+      const picker = page.locator('[data-model-picker-trigger]').first()
+      await picker.click()
+      await page.getByRole('option', { name: /^scripted\b/i }).click()
+      await page.waitForFunction(async (ref) => {
+        const response = await fetch('/api/chat/v1/preferences')
+        return response.ok && (await response.json()).defaultModel === ref
+      }, expectedModel)
+      if ((await picker.getAttribute('aria-label')) !== 'Model: scripted') {
+        throw new Error('Unexpected model for the profile probe')
+      }
+      const input = page.getByRole('textbox', { name: 'Message input', exact: true })
+      await input.fill('Write a sentence about a bracket.')
+      await input.press('Enter')
+      await page.waitForSelector('[data-appearance-recipe="prose"]:visible')
+    }
+
     if (scenarioId === 'CDF12-A05') {
       const context = await openSignedInProductContext(browser)
       const spacesPage = await context.newPage()
       const settingsPage = await context.newPage()
-      await waitForProductRuntime(spacesPage, '/spaces')
+      const chatPage = await context.newPage()
+      await openScriptedChat(chatPage)
       await settingsPage.goto(`${ORIGIN}/settings/appearance`, {
         waitUntil: 'domcontentloaded',
       })
@@ -658,85 +689,42 @@ async function runScenario(request) {
         const trace = []
         const ownerReadbacks = []
 
-        const seeded = await spacesPage.evaluate(
-          async ({ draft, textScale, initialDensity }) => {
-            const rt = window.__theoremProductRuntime
-            const { projectId } = rt.getContext()
-            const seed = rt.projectSeed(projectId, 'Project Space')
-            const cadDoc = await rt.createCadDocument({
-              title: 'CDF12-A05 Flange Bracket',
-              solidKind: 'flange-bracket',
-              declaredUnit: 'mm',
-            })
-            const placed = await rt.placeCadDocumentOnSpace({
-              seed,
-              cadDocumentId: cadDoc.documentId,
-              label: cadDoc.title,
-            })
-            rt.useCanvasView
-              .getState()
-              .setSurfaceMode(seed.spaceId, 'spatial-3d')
-            rt.aui.composer().setText(draft)
-            rt.useComposer.getState().setDraft(draft)
-            rt.useComposer
-              .getState()
-              .setAttachments(['att:cdf12-spec-pdf', 'att:cadrs-step'])
-            rt.useAppearance.getState().loadSelection({
-              preset: 'calm',
-              overrides: {
-                cdfProfileId: 'cdf12-fixture-v1',
-                density: initialDensity,
-                scales: { content: textScale, ui: 1, code: 1 },
-              },
-            })
-            return {
-              spaceId: seed.spaceId,
-              documentId: cadDoc.documentId,
-              placementId: placed.placementId,
-            }
-          },
-          {
-            draft: draftText,
-            textScale: c.text_scale,
-            initialDensity: c.densities[0],
-          },
-        )
-
-        await spacesPage.waitForFunction(
-          () => Boolean(window.__theoremSpatialViews?.get()),
-          null,
-          { timeout: 30_000 },
-        )
-        await spacesPage.evaluate((pid) => {
-          window.__theoremSpatialViews.get()?.selectPlacement(pid)
-        }, seeded.placementId)
+        const seeded = await openProfilePart(spacesPage, waitForProductRuntime, 'CDF12-A05 Bracket')
+        await spacesPage.evaluate((draft) => {
+          const rt = window.__theoremProductRuntime
+          rt.aui.composer().setText(draft)
+          rt.useComposer.getState().setDraft(draft)
+          rt.useComposer
+            .getState()
+            .setAttachments(['att:cdf12-spec-pdf', 'att:cadrs-step'])
+        }, draftText)
         await settleFrames(spacesPage)
 
         const states = []
         for (let stepIdx = 0; stepIdx < c.densities.length; stepIdx++) {
           const density = c.densities[stepIdx]
-          await spacesPage.evaluate(
-            ({ d, scale }) => {
-              const rt = window.__theoremProductRuntime
-              rt.useAppearance.getState().loadSelection({
-                preset: 'calm',
-                overrides: {
-                  cdfProfileId: 'cdf12-fixture-v1',
-                  density: d,
-                  scales: { content: scale, ui: 1, code: 1 },
-                },
-              })
-            },
-            { d: density, scale: c.text_scale },
-          )
-          // Reload/re-read appearance on settingsPage so real SettingsSection layout reflects the same selection
+          for (const page of [spacesPage, chatPage]) {
+            await page.evaluate(
+              ({ density, scale }) => {
+                window.__theoremProductRuntime.useAppearance.getState().loadSelection({
+                  preset: 'calm',
+                  overrides: {
+                    cdfProfileId: 'cdf12-fixture-v1',
+                    density,
+                    scales: { content: scale, ui: 1, code: 1 },
+                  },
+                })
+              },
+              { density, scale: c.text_scale },
+            )
+            await settleFrames(page)
+          }
+          // Read the persisted profile in Settings, independently of the setter.
           await settingsPage.reload({ waitUntil: 'domcontentloaded' })
-          await settingsPage.waitForSelector(
-            '[data-appearance-spacing-role="settings-section"]',
-            { timeout: 30_000 },
-          )
-          await settleFrames(spacesPage)
+          await settingsPage.waitForSelector('[data-appearance-spacing-role="settings-section"]')
           await settleFrames(settingsPage)
+          const fontSize = await chatPage.locator('[data-appearance-recipe="prose"]:visible').last()
+            .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
 
           const sectionGapMeasurement = await settingsPage.evaluate(() => {
             const sections = [
@@ -754,48 +742,37 @@ async function runScenario(request) {
                 return r1.top - r0.bottom
               }
             }
-            return parseFloat(
-              getComputedStyle(document.documentElement).getPropertyValue(
-                '--appearance-gap-group',
-              ),
-            )
+            throw new Error('No settings section with two mounted rows')
           })
 
           const stepObs = await spacesPage.evaluate(
-            async ({ docId, measuredGroupGap }) => {
+            async ({ patchId, nodeId, viewId, measuredGroupGap, bodyFontSize }) => {
               const rt = window.__theoremProductRuntime
-              const freshDoc = await rt.fetchCadDocument(docId)
-              const view = window.__theoremSpatialViews.get()
-              const sel = view?.getSelection()
-              const proseEl = document.querySelector(
-                '[data-appearance-recipe="prose"]',
-              )
-              const bodyFontSize = parseFloat(
-                getComputedStyle(proseEl).fontSize,
-              )
+              const owner = await rt.parts.readPart(patchId, nodeId)
+              const view = rt.world.viewState(viewId)
               const app = rt.useAppearance.getState().appearance
               const auiText = rt.aui.composer().getState().text
               const compState = rt.useComposer.getState()
               return {
                 state: {
-                  object_id: freshDoc.documentId,
-                  domain_source_sha256: freshDoc.cadObject.sourceSha256,
+                  object_id: owner.object_id,
+                  domain_source_sha256: owner.source_sha256,
                   density: app.density,
                   body_font_size: bodyFontSize,
                   group_gap: measuredGroupGap,
-                  draft: auiText || compState.draft,
-                  selection_ids: sel?.placementId ? [sel.placementId] : [],
+                  draft: auiText,
+                  selection_ids: view.selection,
                   attachments: [...compState.attachments],
                   profile_revision: `${app.cdfProfileId}@${app.cdfProfileRevision}`,
                 },
                 readback: {
-                  documentId: freshDoc.documentId,
-                  serverRevision: freshDoc.serverRevision,
-                  sourceSha256: freshDoc.cadObject.sourceSha256,
+                  patchId, nodeId,
+                  serverRevision: owner.patch_revision,
+                  sourceSha256: owner.source_sha256,
                 },
               }
             },
-            { docId: seeded.documentId, measuredGroupGap: sectionGapMeasurement },
+            { ...seeded, measuredGroupGap: sectionGapMeasurement, bodyFontSize: fontSize },
           )
 
           states.push(stepObs.state)
@@ -859,7 +836,7 @@ async function runScenario(request) {
     if (scenarioId === 'CDF12-A06') {
       const context = await openSignedInProductContext(browser)
       const page = await context.newPage()
-      await waitForProductRuntime(page, '/')
+      await openScriptedChat(page)
 
       // Configure cdf12-fixture-v1 at content scale 1.0 (16px prose)
       await page.evaluate(() => {
@@ -876,6 +853,20 @@ async function runScenario(request) {
       })
       await settleFrames(page)
 
+      // The review owner snapshots uploaded images for each option.
+      // Use this disposable account's actual shell before and after the shortcut.
+      const options = []
+      async function captureOption(id, title) {
+        const bytes = await page.screenshot({ type: 'png' })
+        const uploadId = await page.evaluate(async ({ id, image }) => {
+          const rt = window.__theoremProductRuntime
+          const file = new File([Uint8Array.fromBase64(image)], `${id}.png`, { type: 'image/png' })
+          const uploaded = await rt.uploadFile(rt.getContext().projectId, file)
+          return uploaded.uploadId
+        }, { id, image: bytes.toString('base64') })
+        options.push({ id, title, shots: [{ uploadId }] })
+      }
+
       const measureSurfaceOnPage = async (
         surfaceKey,
         keyboardShortcut,
@@ -891,6 +882,7 @@ async function runScenario(request) {
         }, surfaceKey)
         await settleFrames(page)
 
+        if (surfaceKey === 'shell') await captureOption('before', 'Before shortcut')
         const t0 = await page.evaluate(
           (sKey) =>
             window.__theoremCdfSurfaceCommands.getSurfaceState(sKey)
@@ -900,13 +892,16 @@ async function runScenario(request) {
 
         // Shortcuts ignore keys typed into a text field (the composer takes
         // focus on load), so move focus to the page first, as a person would.
-        await page.evaluate(() => {
-          const active = document.activeElement
-          if (active instanceof HTMLElement) active.blur()
-        })
+        if (surfaceKey !== 'graph') {
+          await page.evaluate(() => {
+            const active = document.activeElement
+            if (active instanceof HTMLElement) active.blur()
+          })
+        }
         await page.keyboard.press(keyboardShortcut)
         await settleFrames(page)
 
+        if (surfaceKey === 'shell') await captureOption('after', 'After shortcut')
         const afterKey = await page.evaluate(
           (sKey) => window.__theoremCdfSurfaceCommands.getSurfaceState(sKey),
           surfaceKey,
@@ -951,7 +946,12 @@ async function runScenario(request) {
               role === 'surface' &&
               root.getAttribute('data-cdf-role') === 'surface'
                 ? root
-                : root.querySelector(`[data-cdf-role="${role}"]`)
+                : [...root.querySelectorAll(`[data-cdf-role="${role}"]`)].find(
+                    (item) => item.closest('[data-cdf-role-surface]') === root &&
+                      item.checkVisibility() && item.getClientRects().length > 0,
+                  )
+            // Report only actual bindings. The evaluator checks the full set.
+            if (!el) continue
             const entry = {
               bounds: rectOf(el),
               profile_id: profileOf(el),
@@ -986,6 +986,7 @@ async function runScenario(request) {
       for (const c of cases) {
         const trace = []
         const surfaces = {}
+        options.length = 0
 
         // 1. `shell` + 2. `chat` + 3. `review` (ComparePane opened in DockShell on `/`)
         surfaces.shell = await measureSurfaceOnPage(
@@ -1001,20 +1002,17 @@ async function runScenario(request) {
 
         // Open ComparePane (`review`) in the real desktop DockShell on a review
         // the server created for this thread.
-        const a06ReviewId = await page.evaluate(async () => {
+        const a06ReviewId = await page.evaluate(async (options) => {
           const rt = window.__theoremProductRuntime
           const { threadId } = rt.getContext()
           if (!threadId) throw new Error('A06 needs an open thread for the review')
           const review = await rt.createReview(threadId, {
             title: 'CDF 1.2 Surface Comparison',
-            options: [
-              { title: 'Calm Opaque Workbench', baseline: true, shots: [] },
-              { title: 'Expressive Matte Glass', shots: [] },
-            ],
+            options,
           })
           rt.openReview(review.reviewId)
           return review.reviewId
-        })
+        }, options)
         surfaces.review = await measureSurfaceOnPage(
           'review',
           'Alt+Shift+KeyE',
@@ -1025,29 +1023,26 @@ async function runScenario(request) {
           a06ReviewId,
         )
 
-        // 4. `notebook` on `/notes`
-        await waitForProductRuntime(page, '/notes')
+        // An empty notebook has no page tab or inspector controls.
+        const note = await page.evaluate(() =>
+          window.__theoremProductRuntime.createNote('# Profile check\n'),
+        )
+        await waitForProductRuntime(page, `/notes/${encodeURIComponent(note.documentId)}`)
+        await page.waitForSelector('[data-notes-workspace] [data-tab]')
         surfaces.notebook = await measureSurfaceOnPage(
           'notebook',
           'Alt+Shift+KeyI',
           trace,
         )
 
-        // 5. `graph` (`SpaceSpatialView`) on `/spaces`
-        await waitForProductRuntime(page, '/spaces')
-        await page.evaluate(() => {
-          const rt = window.__theoremProductRuntime
-          const { projectId } = rt.getContext()
-          const seed = rt.projectSeed(projectId, 'Project Space')
-          rt.useCanvasView
-            .getState()
-            .setSurfaceMode(seed.spaceId, 'spatial-3d')
-        })
-        await page.waitForSelector('[data-cdf-role-surface="graph"]', {
-          timeout: 30_000,
-        })
-        await page.focus('[data-cdf-role-surface="graph"]')
-        surfaces.graph = await measureSurfaceOnPage('graph', 'KeyG', trace)
+        // 5. A graph on the mounted patch canvas. An absent role surface
+        // remains absent from the observation and fails the coverage oracle.
+        await openProfilePart(page, waitForProductRuntime, 'CDF12-A06 Graph')
+        const graph = page.locator('[data-cdf-role-surface="graph"]')
+        if (await graph.isVisible()) {
+          await graph.focus()
+          surfaces.graph = await measureSurfaceOnPage('graph', 'Alt+KeyP', trace)
+        }
 
         const png = await page.screenshot({ type: 'png' })
         const ev = [

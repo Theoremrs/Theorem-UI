@@ -196,6 +196,7 @@ export const Composer: FC<{
               // frame is told to keep its own content clear of it (D3).
               data-runtime-exclusion=""
               data-appearance-part="composer"
+              data-cdf-role="focus-indicator"
               data-appearance-radius-role="composer"
               data-surface-role="composer"
               data-material={surface}
@@ -570,6 +571,7 @@ export const ComposerPrimaryActions: FC<{
             // The plane carries the accent under an ink outline.
             className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
+            data-cdf-role="primary-action"
             data-appearance-radius-role="control"
             {...appearancePair('primary', 'composer')}
             aria-label={

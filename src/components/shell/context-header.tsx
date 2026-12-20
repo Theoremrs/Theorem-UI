@@ -80,7 +80,7 @@ const DOT: Record<ContextTone, string> = {
 }
 
 const TITLE =
-  'block w-full min-w-0 truncate text-[13px] leading-[18px] font-semibold text-ink'
+  'block w-full min-w-0 truncate text-md leading-tight font-semibold text-ink'
 
 /** The name, as a field: it reads as the title until it is clicked into. */
 function TitleField({
@@ -100,6 +100,7 @@ function TitleField({
   }
   return (
     <input
+      data-cdf-role="body"
       aria-label={`${kind} name`}
       value={draft ?? title}
       placeholder={untitled}
@@ -224,7 +225,7 @@ export function ContextHeader({
               rename={model.rename}
             />
           ) : (
-            <h2 id={heading} title={shown} className={TITLE}>
+            <h2 data-cdf-role="body" id={heading} title={shown} className={TITLE}>
               {shown}
             </h2>
           )}

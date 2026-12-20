@@ -180,7 +180,7 @@ function NoteTab({
       data-pinned={pinned || undefined}
       className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
-      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate">
+      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate text-md">
         {title}
       </span>
       {note && (

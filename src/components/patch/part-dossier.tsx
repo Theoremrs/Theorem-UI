@@ -190,7 +190,7 @@ export function useScrub({
     const was = held.current
     if (!was) return
     held.current = null
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
+    event.currentTarget.releasePointerCapture(event.pointerId)
     if (was.to !== was.from) onCommit(was.to)
     onLive(null)
   }
@@ -271,7 +271,9 @@ function Row({
         style={{ touchAction: 'none' }}
         {...scrub}
       >
-        <Text size="sm" color={hot ? 'primary' : 'secondary'}>{name}</Text>
+        <span data-cdf-role="body" className={hot ? 'text-md text-ink' : 'text-md text-ink-muted'}>
+          {name}
+        </span>
       </span>
       <NumberInput
         label={name}

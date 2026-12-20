@@ -2,7 +2,7 @@
 
 Spec: `docs/specs/design-spatial-xanadu-2026-12-10/`. Branch `gemini/semantic-preview-display-ac06-20261209` (PR #214).
 
-Commit `befae662` corrected the code the first pass had already touched. Everything listed below was either never built or was built against the reference fixture and then removed or blocked. Nothing here is done.
+Commit `befae662` corrected the code the first pass had already touched. Everything listed below was either never built or was built against the reference fixture and then removed or blocked. The list records the original scope. The dated acceptance notes below track subsequent probe work.
 
 ## Owners the work goes through
 
@@ -30,10 +30,29 @@ Commit `befae662` corrected the code the first pass had already touched. Everyth
 
 ## Acceptance
 
-- Rework the blocked probes against real owners. Each one's reason is in `BLOCKED_SCENARIOS` in `scripts/acceptance/cdf12-ssx10-adapter.mjs`:
-  - CDF12-A05: drive the composer draft and a Space selection in the real shell.
-  - CDF12-A06: drive real shell, chat, notebook, graph and review surfaces, not story specimens.
-  - SSX10-A02 to A06: follow from owner items 1 to 5 above.
+### Spaces integration, 2026-12-20
+
+Signed-in diagnostic runs on the disposable scripted stack with engine
+`85ab59804b67` and the staged, lock-verified spatial package exercised these
+bounded probes individually.
+
+- CDF12-A05 preserved the unsent draft and selected input node. Assistant prose
+  measured 20 px while the Settings gap changed from 12 to 8 and back to 12 px.
+- CDF12-A06 measured four roles on each of shell, chat, notebook, review and
+  graph. Each reported 16 px body text and a false → true → false transition
+  from keyboard and agent commands on one owner. Alt+P uses the visible
+  graph's projection. The note and uploaded review images belong to the test tenant.
+- SSX10-A03 exercised two references to one stored OBJ model. The native asset
+  ID and the bytes read from the server bind the source. Independent inline
+  FeatureScript inputs are separate objects even with identical source.
+  The two-canvas probe does not establish shared editing of inline parts.
+
+Keep the full release gates. Repeat on the qualified pair and retain the
+manifest's residual checks, including flow, reconnect and placement removal.
+The disposable stack does not verify hosted persistence or old-client compatibility.
+
+### Remaining work from the original inventory
+
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.
 - Recordings for interaction probes, and owner-reviewed renders of the product 3D view on the local stack. The current spatial renders are of the fixture and are named `reference-studio-fixture-*.png`.
 - Human review of the Settings appearance page and the 3D view.
