@@ -116,6 +116,16 @@ after reload. The existing A05 continuity and A06 five-surface oracles and the
 manifest residuals still apply. Full portal/component coverage, native parity
 and AC12 release authorization remain open.
 
+The disposable signed-in run on UI `06be75014ac1555b777f952a559687f1f267524c`,
+engine `85ab59804b67`, and spatial release `2c5e4d0c3f0ba611b1395334f920f152`
+passed one bounded case each for CDF12-A05 and CDF12-A06. In A05, the root
+stayed comfortable at 12 px while the out-of-subtree Expressive Select used
+compact spacing at 8 px. Settings section geometry followed the same 12 to
+8 px change and the popup measured 252 px wide. Reload restored the committed
+root, then a pinned imported child reloaded at compact density and 1.25 UI
+scale with its receipt. The local diagnostic report and mounted evidence are
+in `/tmp/spaces-cdf12-final.41vk5k`. Full criteria were unrun.
+
 ### Remaining work from the original inventory
 
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.
