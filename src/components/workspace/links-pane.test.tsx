@@ -17,6 +17,7 @@ import {
 } from '../../../test/workspace'
 
 void mock.module('@/components/icons', () => ({
+  painted: () => () => null,
   Icon: new Proxy({}, { get: () => () => null }),
 }))
 const { LinksPane } = await import('./links-pane')
