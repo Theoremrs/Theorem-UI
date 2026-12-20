@@ -204,6 +204,16 @@ pub enum CompletionPayload {
     TableViews(crate::table::TableViews),
     /// `tableViewOpen`, `tableViewSave`, `tableViewLoad`.
     TableView(Box<crate::table::TableViewAnswer>),
+    /// `lineageOpen`, `lineageSince`.
+    Lineage(Box<crate::lineage::Lineage>),
+    /// `lineageShow`, `lineageCompare`.
+    LineageShown(Box<crate::lineage::LineageShown>),
+    /// `lineageWithout`.
+    LineagePreview(Box<crate::lineage::LineagePreview>),
+    /// `lineageRecompute`.
+    LineageWorked(crate::lineage::LineageWorked),
+    /// `lineageApply`: the receipt.
+    LineageApplied(crate::lineage::LineageApplied),
     /// `languageRename`: the plan `languageApplyPlan` applies.
     LanguagePlan(LanguagePlan),
     /// `runStart`: the handle `runStop` and `runPoll` take.

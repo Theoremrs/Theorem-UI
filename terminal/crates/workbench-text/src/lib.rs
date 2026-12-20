@@ -8,6 +8,7 @@
 //! * [`recovery`]: the words and decisions for local state, recovered edits
 //!   and revoked access that every panel over a document shares.
 //! * [`render`]: draw a session into a ratatui buffer.
+//! * [`words`]: sentences, numbers and dates in as many cells as there are.
 //!
 //! The crate is pure Rust with no terminal backend and no browser bindings,
 //! so it runs in tests on the host and builds for `wasm32-unknown-unknown`.
@@ -21,6 +22,7 @@ pub mod recovery;
 pub mod render;
 pub mod session;
 pub mod visible;
+pub mod words;
 
 pub use change::{ChangeError, ScalarChange, TextChange};
 pub use coords::{Coords, LineCol, Snap, Unit};

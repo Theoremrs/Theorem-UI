@@ -573,6 +573,10 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("workbench.layout.minimal", "Layout: Minimal", Focus),
             ActionDescriptor::new("workbench.table", "Open as a table", Focus)
                 .requires(crate::table::TABLES),
+            ActionDescriptor::new("workbench.lineage", "How did this get here?", Focus)
+                .requires(crate::lineage::LINEAGE),
+            ActionDescriptor::new("workbench.ledger", "Open as a history", Focus)
+                .requires(crate::lineage::LINEAGE),
         ]
         .into_iter()
         .chain(crate::external::actions())

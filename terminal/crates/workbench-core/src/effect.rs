@@ -11,6 +11,9 @@ use strum::EnumDiscriminants;
 
 use crate::draft::SourceReference;
 use crate::ids::{Actor, EffectId, Generation, ResourceRef, Revision};
+use crate::lineage::{
+    LineageApply, LineageOne, LineageSeen, LineageTarget, LineageTwo, LineageWithout,
+};
 use crate::table::{
     TableImportAsk, TablePageAsk, TableRef, TableViewExport, TableViewLoad, TableViewRef,
     TableViewSave, TableViewUse,
@@ -39,6 +42,8 @@ pub enum Owner {
     Studio,
     /// Tables: their rows, the results brought back and the saved views.
     Table,
+    /// How things came to be what they are, read from what is recorded.
+    Lineage,
     /// A run's delegations: what each changed, before and after.
     Delegations,
     /// Clipboard and other browser services.
@@ -375,6 +380,26 @@ pub enum EffectBody {
     /// Forget a saved view. Intent `Destroy`.
     TableViewForget(TableViewRef),
 
+    // Lineage. The owner reads the histories that exist; it keeps none.
+    /// How something came to be what it is, answered by `lineage`.
+    LineageOpen(LineageTarget),
+    /// What one change did, answered by `lineageShown`.
+    LineageShow(LineageOne),
+    /// What differs between two, answered by `lineageShown`.
+    LineageCompare(LineageTwo),
+    /// What would be without some changes, answered by `lineagePreview`.
+    /// Nothing is kept.
+    LineageWithout(LineageWithout),
+    /// Work out again what a change made, answered by `lineageWorked`.
+    LineageRecompute(LineageOne),
+    /// Write what was previewed over the text it was previewed over, answered
+    /// by `lineageApplied`. Asked twice with one request, it happens once.
+    LineageApply(LineageApply),
+    /// What changed since somebody last looked, answered by `lineage`.
+    LineageSince,
+    /// The person has seen it. The next `lineageSince` begins there.
+    LineageSeen(LineageSeen),
+
     // Delegations (what a run's delegation changed)
     /// The files a delegation changed. Accepted with `delegationChanges`.
     DelegationChanges(DelegationRef),
@@ -391,10 +416,15 @@ impl EffectKind {
     /// Whether an agent's action may not emit this kind: the person's own
     /// decision, which an agent may propose but not carry out.
     pub fn human_only(self) -> bool {
-        // Both remove something a person kept.
+        // They remove something a person kept, put an older text over the one
+        // that is there, or say what the person has seen.
         matches!(
             self,
-            Self::DocumentHistoryRestore | Self::TableForget | Self::TableViewForget
+            Self::DocumentHistoryRestore
+                | Self::TableForget
+                | Self::TableViewForget
+                | Self::LineageApply
+                | Self::LineageSeen
         )
     }
 
@@ -458,6 +488,8 @@ impl EffectKind {
             TableOpen | TableLeave | TablePage | TableList | TableForget | TableImportPreview
             | TableImport | TableViewList | TableViewOpen | TableViewSave | TableViewLoad
             | TableViewExport | TableViewForget => Owner::Table,
+            LineageOpen | LineageShow | LineageCompare | LineageWithout | LineageRecompute
+            | LineageApply | LineageSince | LineageSeen => Owner::Lineage,
             ClipboardWrite | ClipboardRead => Owner::Host,
         }
     }

@@ -23,7 +23,7 @@ use theorem_workbench_core::registry::{
     BodyKind, CellSize, PanelDescriptor, Placement, Registry, RegistryError,
 };
 use theorem_workbench_core::semantics::Role;
-use theorem_workbench_core::table::{TABLE_KIND, TABLES, VIEW_ACTION};
+use theorem_workbench_core::table::{LIST_ACTION, TABLE_KIND, TABLES, VIEW_ACTION};
 use theorem_workbench_core::{OpenTarget, PanelFactories};
 
 /// The kind the panel registers under.
@@ -32,9 +32,9 @@ pub const KIND: &str = TABLE_KIND;
 /// The panel's actions, by id. `input` and `option` are what an agent gives; a person is
 /// asked for them in the pane.
 pub mod actions {
-    use super::VIEW_ACTION;
+    use super::{LIST_ACTION, VIEW_ACTION};
 
-    pub const OPEN: &str = "table.open";
+    pub const OPEN: &str = LIST_ACTION;
     /// `option`: the key of the row.
     pub const PICK: &str = "table.pick";
     /// `input`: which rows, such as `peri_au < 0.5`.

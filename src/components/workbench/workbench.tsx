@@ -35,6 +35,7 @@ import { deliverReducedMotion, languagePortFor } from './mount-wiring'
 import { createRunPort } from '@/lib/workbench/run/port'
 import { createStudioRunsPort } from '@/lib/workbench/studio-runs/port'
 import { createTablesPort } from '@/lib/workbench/tables/port'
+import { createLineagePort } from '@/lib/workbench/lineage/port'
 import { createSearchPort } from '@/lib/workbench/search/port'
 import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
@@ -777,6 +778,7 @@ export function Workbench({
           run: createRunPort(runner),
           studio: createStudioRunsPort(environment),
           tables: createTablesPort(environment),
+          lineage: createLineagePort(environment),
           search: createSearchPort(search),
           conversation: createConversationPort({
             conversation,

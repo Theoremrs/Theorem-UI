@@ -11,12 +11,16 @@ use theorem_workbench_core::semantics::{Node, NodeAction, Role};
 use theorem_workbench_core::table::{
     TableColumn, TableDerived, TableLink, TablePickState, TableRow, TableValueKind, TableView,
 };
+use theorem_workbench_core::theme::Tone;
 use theorem_workbench_text::field::FieldStyles;
 use theorem_workbench_text::visible::visible;
+use theorem_workbench_text::words::{
+    self, clip, count, fit, grouped, pack, short, stamp, whole, width, wrap,
+};
 
 use super::{Asking, Col, Ending, GUTTER, Opening, Over, TablePanel};
 use crate::rows;
-use crate::text::{count, difference, fit, grouped, pack, short, stamp, whole, width, wrap};
+use crate::text::difference;
 use crate::{actions, descriptor};
 
 /// The most lines a sentence at the foot takes from the rows.
@@ -33,61 +37,17 @@ pub(super) struct Lay {
     pub foot: Rect,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tone {
-    Plain,
-    Quiet,
-    Strong,
-    Warning,
-    Problem,
-}
+type Lines = words::Lines<Tone>;
 
-impl Tone {
-    fn style(self, cx: &ViewCtx) -> Style {
-        match self {
-            Self::Plain => cx.theme.text,
-            Self::Quiet => cx.theme.muted,
-            Self::Strong => cx.theme.section_heading,
-            Self::Warning => cx.theme.warning,
-            Self::Problem => cx.theme.error,
-        }
-    }
-}
-
-/// Lines of text, wrapped to the pane.
-struct Lines {
-    width: u16,
-    out: Vec<(String, Tone)>,
-}
-
-impl Lines {
-    fn new(width: u16) -> Self {
-        Self { width, out: vec![] }
-    }
-
-    fn put(&mut self, tone: Tone, text: &str) {
-        let text = visible(text);
-        self.out
-            .extend(wrap(&text, self.width).into_iter().map(|line| (line, tone)));
-    }
-
-    /// A heading with a blank line before it.
-    fn head(&mut self, text: &str) {
-        if !self.out.is_empty() {
-            self.out.push((String::new(), Tone::Plain));
-        }
-        self.put(Tone::Strong, text);
-    }
+/// A heading with a blank line before it.
+fn head(lines: &mut Lines, text: &str) {
+    lines.apart(Tone::Plain);
+    lines.put(Tone::Strong, text);
 }
 
 /// `words` in at most [`SAID`] lines.
 fn said(words: &str, width: u16) -> Vec<String> {
-    let mut lines = wrap(words, width);
-    if lines.len() > SAID {
-        let rest = lines.split_off(SAID - 1).join(" ");
-        lines.push(fit(&rest, usize::from(width)));
-    }
-    lines
+    clip(words, width, SAID)
 }
 
 fn kind(kind: TableValueKind) -> &'static str {
@@ -123,7 +83,7 @@ fn provenance(lines: &mut Lines, derived: &TableDerived) {
     for note in &derived.notes {
         lines.put(Tone::Warning, note);
     }
-    lines.head("Made from");
+    head(lines, "Made from");
     let keyed = source
         .key
         .as_ref()
@@ -138,7 +98,7 @@ fn provenance(lines: &mut Lines, derived: &TableDerived) {
         Tone::Quiet,
         &format!("revision {}", short(&source.revision)),
     );
-    lines.head("The exported file");
+    head(lines, "The exported file");
     lines.put(
         Tone::Plain,
         &format!("{}: {}", export.file, count(export.rows, "row")),
@@ -149,11 +109,14 @@ fn provenance(lines: &mut Lines, derived: &TableDerived) {
         &format!("revision {}", short(&export.revision)),
     );
     if let Some(recipe) = &derived.recipe {
-        lines.head(if recipe.incomplete {
-            "How it was made, in part"
-        } else {
-            "How it was made"
-        });
+        head(
+            lines,
+            if recipe.incomplete {
+                "How it was made, in part"
+            } else {
+                "How it was made"
+            },
+        );
         lines.put(Tone::Plain, &format!("{} ({})", recipe.name, recipe.file));
         for step in &recipe.steps {
             lines.put(Tone::Plain, &format!("- {step}"));
@@ -477,7 +440,7 @@ impl TablePanel {
             Some(Over::Migration { view, .. }) => view_in_words(&mut lines, view),
             Some(Over::Views) | None => {}
         }
-        lines.out
+        lines.done()
     }
 
     /// Every column by its name, the hidden ones too, then the computations.
@@ -530,7 +493,7 @@ impl TablePanel {
         }
         let wide = |at: usize| table.iter().map(|row| width(&row[at])).max().unwrap_or(0);
         let wide = [wide(0), wide(1), wide(2), wide(3)];
-        let beside = wide.iter().sum::<usize>() + 6 <= usize::from(lines.width);
+        let beside = wide.iter().sum::<usize>() + 6 <= usize::from(lines.width());
         for (at, row) in table.iter().enumerate() {
             let tone = match at {
                 0 => Tone::Quiet,
@@ -547,7 +510,7 @@ impl TablePanel {
                     }
                 });
                 let line = cells.collect::<Vec<_>>().join("  ");
-                lines.out.push((line, tone));
+                lines.line(tone, line);
             } else if at > 0 {
                 let [name, first, second, apart] = row;
                 lines.put(tone, &format!("{name}: {first} and {second}, {apart}"));
@@ -562,7 +525,7 @@ impl TablePanel {
                 let when = stamp(derived.made_at_ms);
                 lines.put(Tone::Plain, &format!("Brought back {when}."));
                 provenance(lines, derived);
-                lines.head("The table");
+                head(lines, "The table");
             }
             None => lines.put(Tone::Plain, &format!("The file {}", info.table)),
         }
@@ -577,7 +540,7 @@ impl TablePanel {
         let pins = self.good.iter().flat_map(|good| &good.pins);
         for (at, pin) in pins.enumerate() {
             if at == 0 {
-                lines.head("Pinned computations");
+                head(lines, "Pinned computations");
             }
             lines.put(Tone::Plain, &format!("{} = {}", pin.name, pin.expression));
             if let Some(of) = self.receipts.iter().find(|of| of.name == pin.name) {
@@ -591,7 +554,7 @@ impl TablePanel {
         }
         if let Some(memory) = &self.memory {
             let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / 1_048_576.0);
-            lines.head("Memory");
+            head(lines, "Memory");
             lines.put(
                 Tone::Plain,
                 &format!(
@@ -640,7 +603,7 @@ impl TablePanel {
         buf.set_style(area, cx.theme.text.patch(cx.theme.bg));
         let lay = self.lay(area);
         let wide = usize::from(area.width);
-        let style = self.status_parts().1.style(cx);
+        let style = cx.theme.tone(self.status_parts().1);
         put(buf, lay.status, self.status_lines(area).iter(), style);
         if let Opening::Failed(why) = &self.opening {
             let height = usize::from(lay.rows.height);
@@ -652,18 +615,18 @@ impl TablePanel {
         } else if self.over.is_some() {
             let title = fit(&self.over_title(), wide);
             if lay.head.height > 0 {
-                buf.set_string(area.x, lay.head.y, title, Tone::Strong.style(cx));
+                buf.set_string(area.x, lay.head.y, title, cx.theme.tone(Tone::Strong));
             }
             let lines = self.over_lines(area.width);
             let shown = lines.iter().skip(self.line);
             for (y, (text, tone)) in (lay.rows.y..lay.rows.bottom()).zip(shown) {
-                buf.set_stringn(area.x, y, text, wide, tone.style(cx));
+                buf.set_stringn(area.x, y, text, wide, cx.theme.tone(*tone));
             }
         } else if self.info.is_some() {
             self.draw_rows(&lay, buf, cx);
         }
         let (strip, tone) = self.strip(area.width);
-        put(buf, lay.strip, strip.iter(), tone.style(cx));
+        put(buf, lay.strip, strip.iter(), cx.theme.tone(tone));
         self.draw_foot(lay.foot, buf, cx);
     }
 
@@ -811,7 +774,7 @@ impl TablePanel {
         }
         let Some(entry) = &self.entry else {
             let (lines, tone) = self.foot(area.width);
-            return put(buf, area, lines.iter(), tone.style(cx));
+            return put(buf, area, lines.iter(), cx.theme.tone(tone));
         };
         let (label, example, hint) = Self::question(&entry.asking);
         let at = Self::typed_at(&entry.asking, area);
@@ -890,7 +853,7 @@ impl TablePanel {
             let lines = self.listed();
             let all = lines.len() as u64;
             let items = lines.into_iter().enumerate().map(|(at, (text, _))| {
-                let mut node = item(
+                let mut node = Node::item(
                     &format!("line/{at}"),
                     &text,
                     Rect::default(),
@@ -900,7 +863,7 @@ impl TablePanel {
                 node
             });
             let items: Vec<Node> = items.collect();
-            children.push(listing("list", name, lay.rows, &items));
+            children.push(Node::list("list", name, lay.rows, &items));
             under = items;
         } else if self.over.is_some() {
             let lines = self.over_lines(area.width);
@@ -909,7 +872,7 @@ impl TablePanel {
             children.push(place.with_text(&text.join("\n")));
         } else if self.info.is_some() {
             let items = self.row_nodes(&lay);
-            children.push(listing("rows", "Rows", lay.rows, &items));
+            children.push(Node::list("rows", "Rows", lay.rows, &items));
             under = items;
         }
         children.extend(self.buttons());
@@ -956,7 +919,7 @@ impl TablePanel {
                 );
                 let at = Rect::new(lay.rows.x, y, lay.rows.width, 1);
                 let id = format!("row/{}", row.row);
-                let mut node = item(&id, &name, at, (place, self.rows.matched));
+                let mut node = Node::item(&id, &name, at, (place, self.rows.matched));
                 let pick = self.pick.as_ref();
                 node.state.selected = pick.is_some_and(|pick| rows::is(pick, row, revision));
                 Some(node)
@@ -1031,21 +994,4 @@ fn aligned(text: &str, wide: u16, number: bool) -> String {
     let text = fit(text, wide);
     let pad = " ".repeat(wide.saturating_sub(width(&text)));
     if number { pad + &text } else { text + &pad }
-}
-
-/// A line of a list, and its place among how many.
-fn item(id: &str, name: &str, area: Rect, (at, all): (u64, u64)) -> Node {
-    let mut node = Node::new(id, Role::ListItem, name, area);
-    // Past what these can count, neither is said rather than one that is wrong.
-    if let (Ok(at), Ok(all)) = (u16::try_from(at + 1), u16::try_from(all)) {
-        node.pos_in_set = Some(at);
-        node.set_size = Some(all);
-    }
-    node
-}
-
-fn listing(id: &str, name: &str, area: Rect, items: &[Node]) -> Node {
-    let mut node = Node::new(id, Role::List, name, area);
-    node.children = items.iter().map(|item| item.id.clone()).collect();
-    node
 }

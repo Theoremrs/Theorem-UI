@@ -198,7 +198,34 @@ pub struct Roles {
     pub brand: Style,
 }
 
+/// How a sentence of a panel is meant, for a panel that writes words before it
+/// knows its colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Quiet,
+    /// A heading.
+    Strong,
+    Warning,
+    Problem,
+    /// A line that is new, and one that is gone.
+    Added,
+    Removed,
+}
+
 impl Theme {
+    pub fn tone(&self, tone: Tone) -> Style {
+        match tone {
+            Tone::Plain => self.text,
+            Tone::Quiet => self.muted,
+            Tone::Strong => self.section_heading,
+            Tone::Warning => self.warning,
+            Tone::Problem => self.error,
+            Tone::Added => self.added_line,
+            Tone::Removed => self.removed_line,
+        }
+    }
+
     /// A theme with no colors, telling the roles apart by modifier only. For
     /// tests and for a host that has not supplied one yet.
     pub fn plain() -> Self {

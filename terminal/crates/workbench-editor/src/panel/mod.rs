@@ -862,6 +862,11 @@ impl Panel for EditorPanel {
         matches!(self.phase, Phase::Ready(_))
     }
 
+    fn picked_lines(&self) -> Option<(u32, u32)> {
+        let session = &self.doc()?.session;
+        crate::place::lines_of(&crate::place::reference(&self.path, session))
+    }
+
     fn holds_escape(&self) -> bool {
         self.history_open() || self.text_entry()
     }

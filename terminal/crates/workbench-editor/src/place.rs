@@ -84,6 +84,17 @@ pub fn reference_of(
     }
 }
 
+/// The lines `reference` is of, from 1, both included.
+pub fn lines_of(reference: &SourceReference) -> Option<(u32, u32)> {
+    let Range { start, end } = reference.range.as_ref()?;
+    // One that ends at the start of a line ends on the line before it.
+    let last = match end.character {
+        0 if end.line > start.line => end.line,
+        _ => end.line + 1,
+    };
+    Some((start.line + 1, last))
+}
+
 /// The scalar offset of `start` counted in `unit` from the start of `session`'s
 /// text, clamped to its end and moved to the character it falls in.
 pub fn follow_offset(session: &EditSession, start: u32, unit: CoordinateUnit) -> usize {

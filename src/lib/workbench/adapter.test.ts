@@ -156,6 +156,29 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
   tableViewLoad: { file: 'a.json', table: 'orbits.csv', migrate: false },
   tableViewExport: { view: 'v1', file: 'a.json' },
   tableViewForget: { view: 'v1' },
+  lineageOpen: { what: 'file:a.md', lines: [3, 3] },
+  lineageShow: { target: { what: 'file:a.md' }, change: 'git:1' },
+  lineageCompare: {
+    target: { what: 'file:a.md' },
+    from: 'git:1',
+    to: 'git:2',
+  },
+  lineageWithout: {
+    target: { what: 'file:a.md' },
+    without: ['git:1'],
+    choices: [],
+  },
+  lineageRecompute: { target: { what: 'ledger:a.json' }, change: 'e2' },
+  lineageApply: {
+    target: { what: 'file:a.md' },
+    without: ['git:1'],
+    choices: ['before'],
+    from: 'a',
+    to: 'b',
+    request: 'q1',
+  },
+  lineageSince: undefined,
+  lineageSeen: { cursor: 'c1' },
   searchQuery: {
     query: 'q',
     regex: false,
@@ -298,7 +321,9 @@ const OWNER_OF = (kind: EffectKind) =>
                               ? 'studio'
                               : kind.startsWith('table')
                                 ? 'tables'
-                                : 'clipboard'
+                                : kind.startsWith('lineage')
+                                  ? 'lineage'
+                                  : 'clipboard'
 
 const WS = { type: 'workspace', workspace: 'w1' } as const
 const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
@@ -417,6 +442,7 @@ async function setup(
     'run',
     'studio',
     'tables',
+    'lineage',
     'search',
     'conversation',
     'artifacts',
@@ -1000,6 +1026,7 @@ describe('owners that do not exist yet', () => {
         'run',
         'studio',
         'tables',
+        'lineage',
         'search',
         'conversation',
         'artifacts',

@@ -22,6 +22,7 @@ pub mod host;
 pub mod icons;
 pub mod ids;
 pub mod keys;
+pub mod lineage;
 pub mod model;
 pub mod msg;
 pub mod notice;

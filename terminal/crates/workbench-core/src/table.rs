@@ -25,6 +25,9 @@ pub const TABLES: &str = "tables.open";
 /// The action that uses a saved view, by its id after this.
 pub(crate) const VIEW_USE: &str = "table.view/";
 
+/// Shows the tables that were brought back, beside any that is open.
+pub const LIST_ACTION: &str = "table.open";
+
 /// The table panel's own action for it: `option` is the id.
 pub const VIEW_ACTION: &str = "table.view";
 

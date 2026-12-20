@@ -4898,6 +4898,20 @@ fn add_selection_with_nothing_selected_refers_the_carets_line() {
 }
 
 #[test]
+fn the_picked_lines_are_those_of_the_selection_or_of_the_caret() {
+    let (mut rig, _) = with_chat("one\ntwo\nthree\n");
+    let picked = |rig: &Rig| rig.m.panel(&rig.id).expect("mounted").picked_lines();
+    assert_eq!(picked(&rig), Some((1, 1)));
+    rig.key(Key::Down);
+    assert_eq!(picked(&rig), Some((2, 2)));
+    // As far as the start of the third line is the second line and no more.
+    rig.mods(Key::Down, Mods::SHIFT);
+    assert_eq!(picked(&rig), Some((2, 2)));
+    rig.mods(Key::Right, Mods::SHIFT);
+    assert_eq!(picked(&rig), Some((2, 3)));
+}
+
+#[test]
 fn add_selection_is_cut_to_a_bounded_excerpt_but_names_the_whole_range() {
     let long = "x".repeat(10_000);
     let (mut rig, refs) = with_chat(&format!("{long}\n"));

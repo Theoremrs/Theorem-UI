@@ -52,6 +52,7 @@ export type LanguagePort = OwnerPort<Of<'language'>>
 export type RunPort = OwnerPort<Of<'run'>>
 export type StudioRunsPort = OwnerPort<Of<'studioRun'>>
 export type TablesPort = OwnerPort<Of<'table'>>
+export type LineagePort = OwnerPort<Of<'lineage'>>
 export type AppearancePort = OwnerPort<Of<'appearance'>>
 export type SearchPort = OwnerPort<Of<'search'>>
 export type ThreadsPort = OwnerPort<Of<'threads'>>
@@ -159,6 +160,8 @@ export interface AdapterOptions {
   studio?: StudioRunsPort
   /** The workspace's tables, which the host reads. */
   tables?: TablesPort
+  /** How things in the workspace came to be what they are, which the host reads from what is recorded. */
+  lineage?: LineagePort
   search?: SearchPort
   conversation?: ConversationPort
   /** The account's projects and threads. */
@@ -1463,6 +1466,16 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       case 'tableViewForget':
         return route('tables', options.tables, effect, requestId)
 
+      case 'lineageOpen':
+      case 'lineageShow':
+      case 'lineageCompare':
+      case 'lineageWithout':
+      case 'lineageRecompute':
+      case 'lineageApply':
+      case 'lineageSince':
+      case 'lineageSeen':
+        return route('lineage', options.lineage, effect, requestId)
+
       case 'searchQuery':
       case 'searchCancel':
         return route('search', options.search, effect, requestId)
@@ -1706,6 +1719,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     options.run,
     options.studio,
     options.tables,
+    options.lineage,
     options.search,
     options.conversation,
     options.threads,

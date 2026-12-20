@@ -1,0 +1,18 @@
+[package]
+name = "theorem-workbench-lineage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The history panel of the Theo Web terminal workbench: how something came to be what it is, what would be without a change, and what changed since somebody last looked."
+
+[dependencies]
+theorem-workbench-core = { path = "../workbench-core" }
+# Sentences in as many cells as there are, and untrusted text spelled out before it is shown.
+theorem-workbench-text = { path = "../workbench-text" }
+ratatui = { version = "0.30.1", default-features = false }
+serde_json = "1"
+# KeyInput, Key and Mods in PanelMsg::Key.
+keybinds = "0.2"
+
+[dev-dependencies]
+theorem-workbench-dock = { path = "../workbench-dock" }

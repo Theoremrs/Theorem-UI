@@ -166,6 +166,11 @@ pub enum ResourceRef {
         workspace: String,
         table: String,
     },
+    /// How something of a workspace came to be what it is.
+    Lineage {
+        workspace: String,
+        target: crate::lineage::LineageTarget,
+    },
 }
 
 /// The kind of resource a panel kind binds to, without the ids.
@@ -187,6 +192,7 @@ pub enum ResourceKind {
     Delegation,
     Studio,
     Table,
+    Lineage,
 }
 
 impl ResourceRef {
@@ -202,7 +208,8 @@ impl ResourceRef {
             | Self::Revision { workspace, .. }
             | Self::Untitled { workspace, .. }
             | Self::Studio { workspace, .. }
-            | Self::Table { workspace, .. } => Some(workspace),
+            | Self::Table { workspace, .. }
+            | Self::Lineage { workspace, .. } => Some(workspace),
             Self::None
             | Self::Conversation { .. }
             | Self::Project { .. }
@@ -226,6 +233,7 @@ impl ResourceRef {
             Self::Delegation { .. } => ResourceKind::Delegation,
             Self::Studio { .. } => ResourceKind::Studio,
             Self::Table { .. } => ResourceKind::Table,
+            Self::Lineage { .. } => ResourceKind::Lineage,
         }
     }
 }

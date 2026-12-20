@@ -1223,6 +1223,32 @@ impl Model {
             }
             return vec![];
         }
+        // The list of the tables that were brought back, not whichever table is
+        // open.
+        if id.as_str() == crate::table::LIST_ACTION {
+            self.open_target(OpenTarget::Table {
+                workspace: self.workspace.workspace.clone(),
+                table: String::new(),
+            });
+            if let Some(owner) = self.focus_owner() {
+                self.rest_picker_for_focus(&owner);
+                self.note_acted(&owner);
+            }
+            return vec![];
+        }
+        // What changed since the person last looked, whatever histories are
+        // open.
+        if id.as_str() == crate::lineage::SINCE_ACTION {
+            self.open_target(OpenTarget::Lineage {
+                workspace: self.workspace.workspace.clone(),
+                target: crate::lineage::LineageTarget::news(),
+            });
+            if let Some(owner) = self.focus_owner() {
+                self.rest_picker_for_focus(&owner);
+                self.note_acted(&owner);
+            }
+            return vec![];
+        }
         if id.as_str() == "ide.open" {
             self.focus_or_open(&kind);
             if let Some(owner) = self.focus_owner()
@@ -2517,10 +2543,16 @@ impl Model {
             ("appearance", _) => {
                 self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
             }
-            ("table", _) => {
+            (what @ ("table" | "lineage" | "ledger"), _) => {
                 let panel =
                     on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
-                match self.table_file(panel.as_ref()) {
+                let panel = panel.as_ref();
+                let found = match what {
+                    "table" => self.table_file(panel),
+                    "lineage" => self.lineage_of(panel),
+                    _ => self.ledger_file(panel),
+                };
+                match found {
                     Ok(target) => {
                         self.open_target(target);
                     }
@@ -3376,6 +3408,7 @@ impl Model {
                             | ResourceRef::Delegation { .. }
                             | ResourceRef::Studio { .. }
                             | ResourceRef::Table { .. }
+                            | ResourceRef::Lineage { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())

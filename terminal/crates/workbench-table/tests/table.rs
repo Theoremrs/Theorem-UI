@@ -1357,6 +1357,23 @@ fn tables_that_were_brought_back_are_listed_and_opened() {
 }
 
 #[test]
+fn the_list_of_them_is_a_pane_of_its_own_beside_an_open_table() {
+    let mut bench = Bench::showing(orbits());
+    let table = bench.pane();
+    bench.act(actions::OPEN);
+    let asked = bench.one();
+    assert!(matches!(asked.body, Body::TableList));
+    let tables = vec![aggregate(&bench.owner, "mean.csv")];
+    let unreadable = vec![];
+    bench.accept(&asked, Payload::TableList(TableList { tables, unreadable }));
+    assert_ne!(bench.pane().0, table.0);
+    bench.says("mean.csv  1 row  worked out from orbits.csv");
+    bench.hides("O-01");
+    // The table that was open is still open.
+    assert!(bench.m.panel(&table).is_some());
+}
+
+#[test]
 fn every_size_draws_inside_itself_and_keeps_the_key_in_view() {
     let mut bench = Bench::showing(orbits());
     for over in ["", "d", "v"] {

@@ -24,6 +24,7 @@ import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createRunPort } from '@/lib/workbench/run/port'
 import { createStudioRunsPort } from '@/lib/workbench/studio-runs/port'
 import { createTablesPort } from '@/lib/workbench/tables/port'
+import { createLineagePort } from '@/lib/workbench/lineage/port'
 import { createScmPort } from '@/lib/workbench/scm/port'
 import { createSearchPort } from '@/lib/workbench/search/port'
 import type { Effect, Inbound } from '@/lib/workbench/wire'
@@ -363,6 +364,7 @@ export function PanelSurface({
           run: createRunPort(runner),
           studio: createStudioRunsPort(environment),
           tables: createTablesPort(environment),
+          lineage: createLineagePort(environment),
           search: createSearchPort(search),
           artifacts: createArtifactsPort(projectId),
           delegations: createDelegationsPort(delegations),

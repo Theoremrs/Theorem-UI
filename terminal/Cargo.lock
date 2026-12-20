@@ -2106,6 +2106,7 @@ dependencies = [
  "theorem-workbench-dock",
  "theorem-workbench-editor",
  "theorem-workbench-ide",
+ "theorem-workbench-lineage",
  "theorem-workbench-markdown",
  "theorem-workbench-markdown-panel",
  "theorem-workbench-panels",
@@ -2146,6 +2147,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "theorem-workbench-lineage"
+version = "0.1.0"
+dependencies = [
+ "keybinds",
+ "ratatui",
+ "serde_json",
+ "theorem-workbench-core",
+ "theorem-workbench-dock",
+ "theorem-workbench-text",
 ]
 
 [[package]]
@@ -2236,11 +2249,9 @@ dependencies = [
  "keybinds",
  "ratatui",
  "serde_json",
- "textwrap",
  "theorem-workbench-core",
  "theorem-workbench-dock",
  "theorem-workbench-text",
- "unicode-width",
 ]
 
 [[package]]
@@ -2254,6 +2265,7 @@ dependencies = [
  "ropey",
  "serde",
  "serde_json",
+ "textwrap",
  "thiserror 2.0.21",
  "unicode-segmentation",
  "unicode-width",

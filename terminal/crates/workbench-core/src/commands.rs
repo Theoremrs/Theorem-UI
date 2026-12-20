@@ -194,6 +194,8 @@ impl Model {
                 .is_none()
                 .then(|| "No drawer is open.".to_owned()),
             "workbench.table" => self.table_file(target).err(),
+            "workbench.lineage" => self.lineage_of(target).err(),
+            "workbench.ledger" => self.ledger_file(target).err(),
             "panel.rename" => target
                 .is_none()
                 .then(|| "Focus a tab to name it first.".to_owned()),

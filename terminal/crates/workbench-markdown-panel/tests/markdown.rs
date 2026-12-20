@@ -3412,6 +3412,21 @@ fn add_selection_counts_columns_in_utf16_units_for_multibyte_and_astral_text() {
 }
 
 #[test]
+fn the_picked_lines_are_those_of_the_caret_in_every_mode() {
+    let (mut rig, _) = with_chat("# One\n\ntwo\nthree\n\nfour\n");
+    let picked = |rig: &Rig| rig.m.panel(&rig.id).expect("mounted").picked_lines();
+    for _ in 0..3 {
+        rig.key(Key::Down);
+    }
+    assert_eq!(picked(&rig), Some((4, 4)));
+    // The caret is in the block that is open now, at the same line.
+    rig.alt('1');
+    assert_eq!(picked(&rig), Some((4, 4)));
+    rig.mods(Key::Up, Mods::SHIFT);
+    assert_eq!(picked(&rig), Some((3, 4)));
+}
+
+#[test]
 fn add_selection_with_nothing_selected_refers_the_carets_line() {
     let (mut rig, refs) = with_chat("one\ntwo\nthree\n");
     rig.key(Key::Down);

@@ -1,0 +1,3275 @@
+{
+  "after": [
+    {
+      "answer": {
+        "after": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+        "again": false,
+        "atMs": 1797739902224,
+        "before": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+        "change": "here:r-1",
+        "path": "notes.md",
+        "request": "r-1",
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "from": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+        "request": "r-1",
+        "target": {
+          "what": "file:notes.md"
+        },
+        "to": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.apply"
+    },
+    {
+      "answer": {
+        "after": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+        "again": true,
+        "atMs": 1797739902224,
+        "before": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+        "change": "here:r-1",
+        "path": "notes.md",
+        "request": "r-1",
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "from": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+        "request": "r-1",
+        "target": {
+          "what": "file:notes.md"
+        },
+        "to": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.apply"
+    },
+    {
+      "answer": {
+        "applies": true,
+        "changes": [
+          {
+            "actor": "Ada",
+            "after": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "atMs": 1797638400000,
+            "cursor": "7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "fields": [],
+            "follows": false,
+            "how": "committed",
+            "id": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Write the notes"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:e857096d1730993c968f8a051d5c5ff3e8640c7a",
+            "atMs": 1797642000000,
+            "before": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "cursor": "4ba0025a8ebf409160e9ef543290184df129ae02",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 4ba0025a8ebf409160e9ef543290184df129ae02",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [
+              "git:7abde47a9aad765a997f38da286c8f5e7ade6172"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say it is the closest of all"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:6012d2edcd01ee03b2957813df5942b2ec62a23d",
+            "atMs": 1797645600000,
+            "before": "blob:e857096d1730993c968f8a051d5c5ff3e8640c7a",
+            "cursor": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [
+              "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say how long a run is"
+          },
+          {
+            "actor": "local",
+            "after": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+            "atMs": 1797739902224,
+            "before": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+            "early": false,
+            "epoch": "",
+            "evidence": "receipt r-1",
+            "fields": [],
+            "follows": false,
+            "how": "recorded",
+            "id": "here:r-1",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "r-1",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "patch",
+              "why": "Both texts were kept with the receipt."
+            },
+            "source": "here",
+            "standing": "sound",
+            "title": "Taken out: Say it is the closest of all"
+          },
+          {
+            "actor": "",
+            "after": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2",
+            "before": "a0e6e3da215e6eb7fb6c16e4cac0d660c5a868c90d33b101f49c5ed37d398601",
+            "early": false,
+            "epoch": "",
+            "evidence": "the file on disk",
+            "fields": [],
+            "follows": true,
+            "how": "seen",
+            "id": "disk",
+            "inputs": [],
+            "kind": "set",
+            "note": "It is the text that was put back here left.",
+            "object": "notes.md",
+            "op": "",
+            "parents": [
+              "here:r-1"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "observed",
+              "why": "Only what came of it was seen."
+            },
+            "source": "disk",
+            "standing": "sound",
+            "title": "Not committed"
+          }
+        ],
+        "notes": [],
+        "objects": [],
+        "scope": "",
+        "sources": [
+          {
+            "how": "committed",
+            "name": "git",
+            "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+          },
+          {
+            "how": "recorded",
+            "name": "here",
+            "through": ""
+          },
+          {
+            "how": "seen",
+            "name": "disk",
+            "through": ""
+          }
+        ],
+        "target": {
+          "what": "file:notes.md"
+        },
+        "title": "notes.md"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "added",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "added",
+            "number": 8,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 9,
+            "text": "Nobody checked this."
+          }
+        ],
+        "more": 0,
+        "notes": [
+          "There was no file before."
+        ]
+      },
+      "arguments": {
+        "change": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs of one year each."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "Five runs of one year each."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "here:r-1",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "Five runs of one year each."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 9,
+            "text": "Nobody checked this."
+          },
+          {
+            "mark": "added",
+            "number": 9,
+            "text": "Checked by hand."
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "disk",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    }
+  ],
+  "news": [
+    {
+      "answer": {
+        "cursor": "f2ca55c1d577f7b0176ae6a5171f5e23985301424b805f74bdee4a6529a6b5e5",
+        "first": false,
+        "history": {
+          "applies": false,
+          "changes": [
+            {
+              "actor": "Ada",
+              "atMs": 1797645600000,
+              "cursor": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+              "early": false,
+              "epoch": "",
+              "evidence": "commit 232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+              "fields": [
+                {
+                  "after": "changed",
+                  "before": null,
+                  "name": "notes.md"
+                },
+                {
+                  "after": "changed",
+                  "before": null,
+                  "name": "plan.md"
+                }
+              ],
+              "follows": false,
+              "how": "committed",
+              "id": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+              "inputs": [],
+              "kind": "set",
+              "note": "",
+              "object": "",
+              "op": "commit",
+              "parents": [],
+              "records": 1,
+              "replay": {
+                "class": "snapshot",
+                "why": "Git keeps the text before and after."
+              },
+              "source": "git",
+              "standing": "sound",
+              "title": "Say how long a run is"
+            },
+            {
+              "actor": "",
+              "after": "text:1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+              "early": false,
+              "epoch": "",
+              "evidence": "the file on disk",
+              "fields": [],
+              "follows": true,
+              "how": "seen",
+              "id": "disk:notes.md",
+              "inputs": [],
+              "kind": "set",
+              "note": "",
+              "object": "notes.md",
+              "op": "",
+              "parents": [
+                "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+              ],
+              "records": 1,
+              "replay": {
+                "class": "observed",
+                "why": "Only what came of it was seen."
+              },
+              "source": "disk",
+              "standing": "sound",
+              "title": "Changed, not committed"
+            }
+          ],
+          "notes": [],
+          "objects": [],
+          "scope": "",
+          "sources": [
+            {
+              "how": "committed",
+              "name": "git",
+              "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+            },
+            {
+              "how": "seen",
+              "name": "disk",
+              "through": ""
+            }
+          ],
+          "target": {
+            "what": "workspace"
+          },
+          "title": "Since you last looked"
+        },
+        "sinceMs": 1797739897462
+      },
+      "arguments": {},
+      "operation": "changes.since"
+    },
+    {
+      "answer": {
+        "cursor": "f2ca55c1d577f7b0176ae6a5171f5e23985301424b805f74bdee4a6529a6b5e5"
+      },
+      "arguments": {
+        "cursor": "f2ca55c1d577f7b0176ae6a5171f5e23985301424b805f74bdee4a6529a6b5e5"
+      },
+      "operation": "changes.seen"
+    },
+    {
+      "answer": {
+        "cursor": "f2ca55c1d577f7b0176ae6a5171f5e23985301424b805f74bdee4a6529a6b5e5",
+        "first": false,
+        "history": {
+          "applies": false,
+          "changes": [],
+          "notes": [],
+          "objects": [],
+          "scope": "",
+          "sources": [
+            {
+              "how": "committed",
+              "name": "git",
+              "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+            }
+          ],
+          "target": {
+            "what": "workspace"
+          },
+          "title": "Since you last looked"
+        },
+        "sinceMs": 1797739901784
+      },
+      "arguments": {},
+      "operation": "changes.since"
+    }
+  ],
+  "notes": [
+    {
+      "answer": {
+        "applies": true,
+        "changes": [
+          {
+            "actor": "Ada",
+            "after": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "atMs": 1797638400000,
+            "cursor": "7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "fields": [],
+            "follows": false,
+            "how": "committed",
+            "id": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Write the notes"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:e857096d1730993c968f8a051d5c5ff3e8640c7a",
+            "atMs": 1797642000000,
+            "before": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "cursor": "4ba0025a8ebf409160e9ef543290184df129ae02",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 4ba0025a8ebf409160e9ef543290184df129ae02",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [
+              "git:7abde47a9aad765a997f38da286c8f5e7ade6172"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say it is the closest of all"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:6012d2edcd01ee03b2957813df5942b2ec62a23d",
+            "atMs": 1797645600000,
+            "before": "blob:e857096d1730993c968f8a051d5c5ff3e8640c7a",
+            "cursor": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [
+              "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say how long a run is"
+          },
+          {
+            "actor": "",
+            "after": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+            "before": "a0e6e3da215e6eb7fb6c16e4cac0d660c5a868c90d33b101f49c5ed37d398601",
+            "early": false,
+            "epoch": "",
+            "evidence": "the file on disk",
+            "fields": [],
+            "follows": true,
+            "how": "seen",
+            "id": "disk",
+            "inputs": [],
+            "kind": "set",
+            "note": "Who wrote it is not known.",
+            "object": "notes.md",
+            "op": "",
+            "parents": [
+              "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "observed",
+              "why": "Only what came of it was seen."
+            },
+            "source": "disk",
+            "standing": "sound",
+            "title": "Not committed"
+          }
+        ],
+        "notes": [],
+        "objects": [],
+        "scope": "",
+        "sources": [
+          {
+            "how": "committed",
+            "name": "git",
+            "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+          },
+          {
+            "how": "seen",
+            "name": "disk",
+            "through": ""
+          }
+        ],
+        "target": {
+          "what": "file:notes.md"
+        },
+        "title": "notes.md"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "added",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "added",
+            "number": 8,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 9,
+            "text": "Nobody checked this."
+          }
+        ],
+        "more": 0,
+        "notes": [
+          "There was no file before."
+        ]
+      },
+      "arguments": {
+        "change": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs of one year each."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 9,
+            "text": "Nobody checked this."
+          },
+          {
+            "mark": "added",
+            "number": 9,
+            "text": "Checked by hand."
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "disk",
+        "target": {
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "applies": true,
+        "changes": [
+          {
+            "actor": "Ada",
+            "after": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "atMs": 1797638400000,
+            "cursor": "7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "fields": [],
+            "follows": false,
+            "how": "committed",
+            "id": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Write the notes"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:e857096d1730993c968f8a051d5c5ff3e8640c7a",
+            "atMs": 1797642000000,
+            "before": "blob:8a7b7e0b20531ab7e0d96b0906fb3735abd89233",
+            "cursor": "4ba0025a8ebf409160e9ef543290184df129ae02",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 4ba0025a8ebf409160e9ef543290184df129ae02",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "notes.md",
+            "op": "commit",
+            "parents": [
+              "git:7abde47a9aad765a997f38da286c8f5e7ade6172"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say it is the closest of all"
+          }
+        ],
+        "notes": [],
+        "objects": [],
+        "scope": "",
+        "sources": [
+          {
+            "how": "committed",
+            "name": "git",
+            "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+          }
+        ],
+        "target": {
+          "lines": [
+            5,
+            5
+          ],
+          "what": "file:notes.md"
+        },
+        "title": "notes.md"
+      },
+      "arguments": {
+        "target": {
+          "lines": [
+            5,
+            5
+          ],
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "added",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "added",
+            "number": 8,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 9,
+            "text": "Nobody checked this."
+          }
+        ],
+        "more": 0,
+        "notes": [
+          "There was no file before."
+        ]
+      },
+      "arguments": {
+        "change": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+        "target": {
+          "lines": [
+            5,
+            5
+          ],
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+        "target": {
+          "lines": [
+            5,
+            5
+          ],
+          "what": "file:notes.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 1,
+            "text": "# Orbit notes"
+          },
+          {
+            "mark": "same",
+            "number": 2,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 3,
+            "text": "Five runs, one AU across."
+          },
+          {
+            "mark": "added",
+            "number": 3,
+            "text": "Five runs of one year each."
+          },
+          {
+            "mark": "same",
+            "number": 4,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 5,
+            "text": "The closest pass is 0.28 AU."
+          },
+          {
+            "mark": "added",
+            "number": 5,
+            "text": "The closest pass of all is 0.28 AU."
+          },
+          {
+            "mark": "same",
+            "number": 6,
+            "text": ""
+          },
+          {
+            "mark": "same",
+            "number": 7,
+            "text": "Every run starts at its farthest."
+          },
+          {
+            "mark": "same",
+            "number": 8,
+            "text": ""
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "from": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+        "target": {
+          "what": "file:notes.md"
+        },
+        "to": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+      },
+      "operation": "changes.compare"
+    },
+    {
+      "answer": {
+        "corrections": [],
+        "notes": [],
+        "text": {
+          "clashes": [],
+          "from": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+          "lines": [
+            {
+              "mark": "place",
+              "number": 2,
+              "text": ""
+            },
+            {
+              "mark": "same",
+              "number": 2,
+              "text": ""
+            },
+            {
+              "mark": "same",
+              "number": 3,
+              "text": "Five runs of one year each."
+            },
+            {
+              "mark": "same",
+              "number": 4,
+              "text": ""
+            },
+            {
+              "mark": "removed",
+              "number": 5,
+              "text": "The closest pass of all is 0.28 AU."
+            },
+            {
+              "mark": "added",
+              "number": 5,
+              "text": "The closest pass is 0.28 AU."
+            },
+            {
+              "mark": "same",
+              "number": 6,
+              "text": ""
+            },
+            {
+              "mark": "same",
+              "number": 7,
+              "text": "Every run starts at its farthest."
+            },
+            {
+              "mark": "same",
+              "number": 8,
+              "text": ""
+            }
+          ],
+          "more": 0,
+          "to": "571b7a72333fcb7d1966104cf6a02009f5014476d4df7910fa13ae3d678431f2"
+        },
+        "touched": [],
+        "values": [],
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "target": {
+          "what": "file:notes.md"
+        },
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.without"
+    },
+    {
+      "answer": {
+        "corrections": [],
+        "notes": [],
+        "text": {
+          "clashes": [],
+          "from": "1978826f946a804bd1eb5aacf1b6cd448f781c6ae26f6d8dca251140af9d00cc",
+          "lines": [
+            {
+              "mark": "place",
+              "number": 1,
+              "text": ""
+            },
+            {
+              "mark": "same",
+              "number": 1,
+              "text": "# Orbit notes"
+            },
+            {
+              "mark": "same",
+              "number": 2,
+              "text": ""
+            },
+            {
+              "mark": "removed",
+              "number": 3,
+              "text": "Five runs of one year each."
+            },
+            {
+              "mark": "added",
+              "number": 3,
+              "text": "Five runs, one AU across."
+            },
+            {
+              "mark": "same",
+              "number": 4,
+              "text": ""
+            },
+            {
+              "mark": "removed",
+              "number": 5,
+              "text": "The closest pass of all is 0.28 AU."
+            },
+            {
+              "mark": "added",
+              "number": 5,
+              "text": "The closest pass is 0.28 AU."
+            },
+            {
+              "mark": "same",
+              "number": 6,
+              "text": ""
+            },
+            {
+              "mark": "same",
+              "number": 7,
+              "text": "Every run starts at its farthest."
+            },
+            {
+              "mark": "same",
+              "number": 8,
+              "text": ""
+            }
+          ],
+          "more": 0,
+          "to": "00566c3e0c1b264b1f8bea7e06cd7535f363feac1d2074d85514f46d7c6fe7b4"
+        },
+        "touched": [],
+        "values": [],
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+          "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "target": {
+          "what": "file:notes.md"
+        },
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+          "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+        ]
+      },
+      "operation": "changes.without"
+    }
+  ],
+  "plan": [
+    {
+      "answer": {
+        "applies": true,
+        "changes": [
+          {
+            "actor": "Ada",
+            "after": "blob:1e7a2799a5c9a3ef995dea7a7a5164093ad9d27a",
+            "atMs": 1797638400000,
+            "cursor": "7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "fields": [],
+            "follows": false,
+            "how": "committed",
+            "id": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "plan.md",
+            "op": "commit",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Write the notes"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:7b029f7d4bf29f344b45f4a0f158cebb1517e44a",
+            "atMs": 1797642000000,
+            "before": "blob:1e7a2799a5c9a3ef995dea7a7a5164093ad9d27a",
+            "cursor": "4ba0025a8ebf409160e9ef543290184df129ae02",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 4ba0025a8ebf409160e9ef543290184df129ae02",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "plan.md",
+            "op": "commit",
+            "parents": [
+              "git:7abde47a9aad765a997f38da286c8f5e7ade6172"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say it is the closest of all"
+          },
+          {
+            "actor": "Ada",
+            "after": "blob:99529eb5915f8dcf365314316b8c7894f07bb314",
+            "atMs": 1797645600000,
+            "before": "blob:7b029f7d4bf29f344b45f4a0f158cebb1517e44a",
+            "cursor": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "early": false,
+            "epoch": "",
+            "evidence": "commit 232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "fields": [],
+            "follows": true,
+            "how": "committed",
+            "id": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "plan.md",
+            "op": "commit",
+            "parents": [
+              "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "Git keeps the text before and after."
+            },
+            "source": "git",
+            "standing": "sound",
+            "title": "Say how long a run is"
+          }
+        ],
+        "notes": [],
+        "objects": [],
+        "scope": "",
+        "sources": [
+          {
+            "how": "committed",
+            "name": "git",
+            "through": "232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265"
+          }
+        ],
+        "target": {
+          "what": "file:plan.md"
+        },
+        "title": "plan.md"
+      },
+      "arguments": {
+        "target": {
+          "what": "file:plan.md"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "Nothing is planned."
+          }
+        ],
+        "more": 0,
+        "notes": [
+          "There was no file before."
+        ]
+      },
+      "arguments": {
+        "change": "git:7abde47a9aad765a997f38da286c8f5e7ade6172",
+        "target": {
+          "what": "file:plan.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 1,
+            "text": "Nothing is planned."
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "Fly on Monday."
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:4ba0025a8ebf409160e9ef543290184df129ae02",
+        "target": {
+          "what": "file:plan.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [
+          {
+            "mark": "place",
+            "number": 1,
+            "text": ""
+          },
+          {
+            "mark": "removed",
+            "number": 1,
+            "text": "Fly on Monday."
+          },
+          {
+            "mark": "added",
+            "number": 1,
+            "text": "Fly on Tuesday."
+          }
+        ],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "git:232a7d406e9bd3df0e2fc7c6f3bf500f6a75c265",
+        "target": {
+          "what": "file:plan.md"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "corrections": [],
+        "notes": [],
+        "text": {
+          "clashes": [
+            {
+              "before": "Nothing is planned.\n",
+              "choice": null,
+              "line": 1,
+              "now": "Fly on Tuesday.\n"
+            }
+          ],
+          "from": "13576ec95eaf7334437c8fead1d1a87fe3cdbccece9c2dc36b5f0b9941caa746",
+          "lines": [],
+          "more": 0,
+          "to": null
+        },
+        "touched": [],
+        "values": [],
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "target": {
+          "what": "file:plan.md"
+        },
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.without"
+    },
+    {
+      "answer": {
+        "corrections": [],
+        "notes": [
+          "Nothing of it is in the file any more."
+        ],
+        "text": {
+          "clashes": [
+            {
+              "before": "Nothing is planned.\n",
+              "choice": "now",
+              "line": 1,
+              "now": "Fly on Tuesday.\n"
+            }
+          ],
+          "from": "13576ec95eaf7334437c8fead1d1a87fe3cdbccece9c2dc36b5f0b9941caa746",
+          "lines": [],
+          "more": 0,
+          "to": "13576ec95eaf7334437c8fead1d1a87fe3cdbccece9c2dc36b5f0b9941caa746"
+        },
+        "touched": [],
+        "values": [],
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [
+          "now"
+        ],
+        "target": {
+          "what": "file:plan.md"
+        },
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.without"
+    },
+    {
+      "answer": {
+        "corrections": [],
+        "notes": [],
+        "text": {
+          "clashes": [
+            {
+              "before": "Nothing is planned.\n",
+              "choice": "before",
+              "line": 1,
+              "now": "Fly on Tuesday.\n"
+            }
+          ],
+          "from": "13576ec95eaf7334437c8fead1d1a87fe3cdbccece9c2dc36b5f0b9941caa746",
+          "lines": [
+            {
+              "mark": "place",
+              "number": 1,
+              "text": ""
+            },
+            {
+              "mark": "removed",
+              "number": 1,
+              "text": "Fly on Tuesday."
+            },
+            {
+              "mark": "added",
+              "number": 1,
+              "text": "Nothing is planned."
+            }
+          ],
+          "more": 0,
+          "to": "a2e98c01a1de94f00fed047271a9552f6159837f0e1c76653a91d0c061fd2052"
+        },
+        "touched": [],
+        "values": [],
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "arguments": {
+        "choices": [
+          "before"
+        ],
+        "target": {
+          "what": "file:plan.md"
+        },
+        "without": [
+          "git:4ba0025a8ebf409160e9ef543290184df129ae02"
+        ]
+      },
+      "operation": "changes.without"
+    }
+  ],
+  "readings": [
+    {
+      "answer": {
+        "applies": false,
+        "changes": [
+          {
+            "actor": "Ada",
+            "after": "r1",
+            "atMs": 1797638400000,
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "log",
+            "fields": [
+              {
+                "after": 41,
+                "before": null,
+                "name": "kelvin"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "r1",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "reading",
+            "op": "set",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "lab",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "Ada",
+            "after": "r2",
+            "atMs": 1797638100000,
+            "cursor": "1",
+            "early": true,
+            "epoch": "1",
+            "evidence": "log",
+            "fields": [
+              {
+                "after": 82,
+                "before": null,
+                "name": "double"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "r2",
+            "inputs": [
+              "r1"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "report",
+            "op": "set",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "computation",
+              "engine": "theorem.expression/1",
+              "why": ""
+            },
+            "source": "desk",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "",
+            "early": false,
+            "epoch": "1",
+            "evidence": "",
+            "fields": [],
+            "follows": false,
+            "how": "listed",
+            "id": "gap:1",
+            "inputs": [],
+            "kind": "gap",
+            "note": "Records 2 to 3 of lab are missing.",
+            "object": "",
+            "op": "",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "missing",
+              "why": ""
+            },
+            "source": "lab",
+            "standing": "missing",
+            "title": ""
+          },
+          {
+            "actor": "Ada",
+            "after": "r5",
+            "atMs": 1797638400000,
+            "cursor": "4",
+            "early": false,
+            "epoch": "1",
+            "evidence": "log",
+            "fields": [
+              {
+                "after": 12,
+                "before": null,
+                "name": "kelvin"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "r5",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "other",
+            "op": "set",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "lab",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "Ada",
+            "after": "d1",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "log",
+            "fields": [],
+            "follows": false,
+            "how": "listed",
+            "id": "d1",
+            "inputs": [],
+            "kind": "set",
+            "note": "Two different records have this id.",
+            "object": "copy",
+            "op": "set",
+            "parents": [],
+            "records": 2,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "twice",
+            "standing": "disputed",
+            "title": ""
+          }
+        ],
+        "notes": [],
+        "objects": [
+          {
+            "change": "r1",
+            "fields": [
+              {
+                "after": 41,
+                "before": null,
+                "name": "kelvin"
+              }
+            ],
+            "name": "reading"
+          },
+          {
+            "change": "r2",
+            "fields": [
+              {
+                "after": 82,
+                "before": null,
+                "name": "double"
+              }
+            ],
+            "name": "report"
+          },
+          {
+            "change": "r5",
+            "fields": [
+              {
+                "after": 12,
+                "before": null,
+                "name": "kelvin"
+              }
+            ],
+            "name": "other"
+          }
+        ],
+        "scope": "demo.readings",
+        "sources": [
+          {
+            "how": "listed",
+            "name": "desk",
+            "through": "1"
+          },
+          {
+            "how": "listed",
+            "name": "lab",
+            "through": "4"
+          },
+          {
+            "how": "listed",
+            "name": "twice",
+            "through": "1"
+          }
+        ],
+        "target": {
+          "what": "ledger:readings.json"
+        },
+        "title": "readings.json"
+      },
+      "arguments": {
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "kelvin",
+            "from": null,
+            "object": "reading",
+            "to": 41
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "r1",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "double",
+            "from": null,
+            "object": "report",
+            "to": 82
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "r2",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "gap:1",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "kelvin",
+            "from": null,
+            "object": "other",
+            "to": 12
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "r5",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "d1",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "atMs": 1797739897586,
+        "change": "r2",
+        "results": [
+          {
+            "computed": 82.0,
+            "field": "double",
+            "recorded": 82,
+            "same": true
+          }
+        ]
+      },
+      "arguments": {
+        "change": "r2",
+        "target": {
+          "what": "ledger:readings.json"
+        }
+      },
+      "operation": "changes.recompute"
+    }
+  ],
+  "walk": [
+    {
+      "answer": {
+        "applies": false,
+        "changes": [
+          {
+            "actor": "life",
+            "after": "e1",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e1",
+            "fields": [
+              {
+                "after": "14:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "e1",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "walk",
+            "op": "op-e1",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "calendar",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "life",
+            "after": "e3",
+            "before": "e1",
+            "cursor": "2",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e3",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": "14:00",
+                "name": "time"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e3",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "walk",
+            "op": "op-e3",
+            "parents": [
+              "e1"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "calendar",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e2",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e2",
+            "fields": [
+              {
+                "after": "teal",
+                "before": null,
+                "name": "ink"
+              },
+              {
+                "after": "14:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "e2",
+            "inputs": [
+              "e1"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "poster",
+            "op": "op-e2",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "The result was recorded, not how it was worked out."
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e4",
+            "before": "e2",
+            "cursor": "2",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e4",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": "14:00",
+                "name": "time"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e4",
+            "inputs": [
+              "e3"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "poster",
+            "op": "op-e4",
+            "parents": [
+              "e2"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "The result was recorded, not how it was worked out."
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e5",
+            "before": "e4",
+            "cursor": "3",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e5",
+            "fields": [
+              {
+                "after": "violet",
+                "before": "teal",
+                "name": "ink"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e5",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "poster",
+            "op": "op-e5",
+            "parents": [
+              "e4"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "life",
+            "after": "e6",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e6",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "e6",
+            "inputs": [
+              "e3"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "draft",
+            "op": "op-e6",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "The result was recorded, not how it was worked out."
+            },
+            "source": "mail",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "person",
+            "after": "e7",
+            "cursor": "2",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e7",
+            "fields": [
+              {
+                "after": 12,
+                "before": null,
+                "name": "delivered"
+              },
+              {
+                "after": "sent-12",
+                "before": null,
+                "name": "receipt"
+              },
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e7",
+            "inputs": [
+              "e6"
+            ],
+            "kind": "receipt",
+            "note": "",
+            "object": "sent",
+            "op": "op-e7",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "observed",
+              "why": "It went out. Reading this sends nothing."
+            },
+            "source": "mail",
+            "standing": "sound",
+            "title": ""
+          }
+        ],
+        "notes": [],
+        "objects": [
+          {
+            "change": "e3",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "walk"
+          },
+          {
+            "change": "e5",
+            "fields": [
+              {
+                "after": "violet",
+                "before": null,
+                "name": "ink"
+              },
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "poster"
+          },
+          {
+            "change": "e6",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "draft"
+          },
+          {
+            "change": "e7",
+            "fields": [
+              {
+                "after": 12,
+                "before": null,
+                "name": "delivered"
+              },
+              {
+                "after": "sent-12",
+                "before": null,
+                "name": "receipt"
+              },
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "sent"
+          }
+        ],
+        "scope": "demo.house-walk",
+        "sources": [
+          {
+            "how": "listed",
+            "name": "calendar",
+            "through": "2"
+          },
+          {
+            "how": "listed",
+            "name": "design",
+            "through": "3"
+          },
+          {
+            "how": "listed",
+            "name": "mail",
+            "through": "2"
+          }
+        ],
+        "target": {
+          "what": "ledger:walk.json"
+        },
+        "title": "walk.json"
+      },
+      "arguments": {
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": null,
+            "object": "walk",
+            "to": "14:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e1",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": "14:00",
+            "object": "walk",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e3",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "ink",
+            "from": null,
+            "object": "poster",
+            "to": "teal"
+          },
+          {
+            "field": "time",
+            "from": null,
+            "object": "poster",
+            "to": "14:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e2",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": "14:00",
+            "object": "poster",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e4",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "ink",
+            "from": "teal",
+            "object": "poster",
+            "to": "violet"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e5",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": null,
+            "object": "draft",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e6",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "delivered",
+            "from": null,
+            "object": "sent",
+            "to": 12
+          },
+          {
+            "field": "receipt",
+            "from": null,
+            "object": "sent",
+            "to": "sent-12"
+          },
+          {
+            "field": "time",
+            "from": null,
+            "object": "sent",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e7",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "applies": false,
+        "changes": [
+          {
+            "actor": "life",
+            "after": "e1",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e1",
+            "fields": [
+              {
+                "after": "14:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "e1",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "walk",
+            "op": "op-e1",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "calendar",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "life",
+            "after": "e3",
+            "before": "e1",
+            "cursor": "2",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e3",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": "14:00",
+                "name": "time"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e3",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "walk",
+            "op": "op-e3",
+            "parents": [
+              "e1"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "calendar",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e2",
+            "cursor": "1",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e2",
+            "fields": [
+              {
+                "after": "teal",
+                "before": null,
+                "name": "ink"
+              },
+              {
+                "after": "14:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "follows": false,
+            "how": "listed",
+            "id": "e2",
+            "inputs": [
+              "e1"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "poster",
+            "op": "op-e2",
+            "parents": [],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "The result was recorded, not how it was worked out."
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e4",
+            "before": "e2",
+            "cursor": "2",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e4",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": "14:00",
+                "name": "time"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e4",
+            "inputs": [
+              "e3"
+            ],
+            "kind": "derive",
+            "note": "",
+            "object": "poster",
+            "op": "op-e4",
+            "parents": [
+              "e2"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": "The result was recorded, not how it was worked out."
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          },
+          {
+            "actor": "design",
+            "after": "e5",
+            "before": "e4",
+            "cursor": "3",
+            "early": false,
+            "epoch": "1",
+            "evidence": "demo/e5",
+            "fields": [
+              {
+                "after": "violet",
+                "before": "teal",
+                "name": "ink"
+              }
+            ],
+            "follows": true,
+            "how": "listed",
+            "id": "e5",
+            "inputs": [],
+            "kind": "set",
+            "note": "",
+            "object": "poster",
+            "op": "op-e5",
+            "parents": [
+              "e4"
+            ],
+            "records": 1,
+            "replay": {
+              "class": "snapshot",
+              "why": ""
+            },
+            "source": "design",
+            "standing": "sound",
+            "title": ""
+          }
+        ],
+        "notes": [
+          "2 records have nothing to do with poster."
+        ],
+        "objects": [
+          {
+            "change": "e3",
+            "fields": [
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "walk"
+          },
+          {
+            "change": "e5",
+            "fields": [
+              {
+                "after": "violet",
+                "before": null,
+                "name": "ink"
+              },
+              {
+                "after": "15:00",
+                "before": null,
+                "name": "time"
+              }
+            ],
+            "name": "poster"
+          }
+        ],
+        "scope": "demo.house-walk",
+        "sources": [
+          {
+            "how": "listed",
+            "name": "calendar",
+            "through": "2"
+          },
+          {
+            "how": "listed",
+            "name": "design",
+            "through": "3"
+          },
+          {
+            "how": "listed",
+            "name": "mail",
+            "through": "2"
+          }
+        ],
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        },
+        "title": "walk.json"
+      },
+      "arguments": {
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.of"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": null,
+            "object": "walk",
+            "to": "14:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e1",
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": "14:00",
+            "object": "walk",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e3",
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "ink",
+            "from": null,
+            "object": "poster",
+            "to": "teal"
+          },
+          {
+            "field": "time",
+            "from": null,
+            "object": "poster",
+            "to": "14:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e2",
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "time",
+            "from": "14:00",
+            "object": "poster",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e4",
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "ink",
+            "from": "teal",
+            "object": "poster",
+            "to": "violet"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": []
+      },
+      "arguments": {
+        "change": "e5",
+        "target": {
+          "object": "poster",
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.show"
+    },
+    {
+      "answer": {
+        "fields": [
+          {
+            "field": "ink",
+            "from": "teal",
+            "object": "poster",
+            "to": "violet"
+          },
+          {
+            "field": "time",
+            "from": "14:00",
+            "object": "poster",
+            "to": "15:00"
+          }
+        ],
+        "lines": [],
+        "more": 0,
+        "notes": [
+          "Made from e1, then from nothing."
+        ]
+      },
+      "arguments": {
+        "from": "e2",
+        "target": {
+          "what": "ledger:walk.json"
+        },
+        "to": "e5"
+      },
+      "operation": "changes.compare"
+    },
+    {
+      "answer": {
+        "corrections": [
+          {
+            "change": "e7",
+            "object": "sent",
+            "receipt": "sent-12",
+            "why": "sent-12: it said time 15:00, and draft would say 14:00."
+          }
+        ],
+        "notes": [],
+        "touched": [
+          {
+            "became": "follows",
+            "change": "e4"
+          },
+          {
+            "became": "same",
+            "change": "e5"
+          },
+          {
+            "became": "follows",
+            "change": "e6"
+          },
+          {
+            "became": "recorded",
+            "change": "e7"
+          }
+        ],
+        "values": [
+          {
+            "became": "restored",
+            "field": "time",
+            "now": "15:00",
+            "object": "walk",
+            "why": "It is as it was before.",
+            "without": "14:00"
+          },
+          {
+            "became": "same",
+            "field": "ink",
+            "now": "violet",
+            "object": "poster",
+            "why": "",
+            "without": "violet"
+          },
+          {
+            "became": "follows",
+            "field": "time",
+            "now": "15:00",
+            "object": "poster",
+            "why": "It follows e3.",
+            "without": "14:00"
+          },
+          {
+            "became": "follows",
+            "field": "time",
+            "now": "15:00",
+            "object": "draft",
+            "why": "It follows e3.",
+            "without": "14:00"
+          },
+          {
+            "became": "recorded",
+            "field": "delivered",
+            "now": 12,
+            "object": "sent",
+            "why": "It went out, and stays as it was recorded.",
+            "without": 12
+          },
+          {
+            "became": "recorded",
+            "field": "receipt",
+            "now": "sent-12",
+            "object": "sent",
+            "why": "It went out, and stays as it was recorded.",
+            "without": "sent-12"
+          },
+          {
+            "became": "recorded",
+            "field": "time",
+            "now": "15:00",
+            "object": "sent",
+            "why": "It went out, and stays as it was recorded.",
+            "without": "15:00"
+          }
+        ],
+        "without": [
+          "e3"
+        ]
+      },
+      "arguments": {
+        "choices": [],
+        "target": {
+          "what": "ledger:walk.json"
+        },
+        "without": [
+          "e3"
+        ]
+      },
+      "operation": "changes.without"
+    },
+    {
+      "arguments": {
+        "choices": [],
+        "target": {
+          "what": "ledger:walk.json"
+        },
+        "without": [
+          "e7"
+        ]
+      },
+      "operation": "changes.without",
+      "refusal": {
+        "code": "not_removable",
+        "reason": "What went out cannot be taken back here. A correction is a new message."
+      }
+    },
+    {
+      "arguments": {
+        "change": "e4",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.recompute",
+      "refusal": {
+        "code": "not_reproducible",
+        "reason": "The result was recorded, not how it was worked out."
+      }
+    },
+    {
+      "arguments": {
+        "change": "e1",
+        "target": {
+          "what": "ledger:walk.json"
+        }
+      },
+      "operation": "changes.recompute",
+      "refusal": {
+        "code": "not_reproducible",
+        "reason": "Somebody set this. There is nothing to work out."
+      }
+    }
+  ]
+}

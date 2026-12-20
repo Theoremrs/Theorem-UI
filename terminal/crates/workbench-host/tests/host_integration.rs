@@ -13,7 +13,7 @@ use theorem_workbench_core::{
     ActionId, Actor, Button, Composition, DockMsg, HostMessage, Msg, OpenTarget, Pointer,
     PointerKind,
     completion::{Completion, CompletionPayload, DocumentOpened, Outcome},
-    effect::{Effect, EffectKind},
+    effect::{Effect, EffectBody, EffectKind},
     ids::{ResourceRef, Revision},
     keys::Platform,
     registry::Capabilities,
@@ -1264,6 +1264,58 @@ fn history_host(nonce: &str, opens_revisions: bool) -> HostCore {
     connect_workspace(&mut host, "ws-notes");
     let _ = host.step(Rect::new(0, 0, 120, 36), CellMetrics::new(8.0, 16.0));
     host
+}
+
+#[test]
+fn how_a_line_got_here_is_asked_from_the_open_file() {
+    let area = Rect::new(0, 0, 160, 44);
+    let cell = CellMetrics::new(8.0, 16.0);
+    let mut host = history_host("nonce-lineage", true);
+    let act = |host: &mut HostCore, id: &str| {
+        let mut fx = host.update(Msg::Action {
+            id: ActionId::new(id),
+            actor: Actor::Human,
+        });
+        fx.extend(host.step(area, cell).effects);
+        fx
+    };
+    let mut fx = host.open_direct_editable("ws-notes", "Orbit notes.md", false);
+    fx.extend(host.step(area, cell).effects);
+    let open = fx.iter().find(|e| e.kind() == EffectKind::DocumentOpen);
+    let open = open.expect("the file is asked for");
+    let answer = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+        .with_revision(Revision::Seq(0))
+        .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+            text: "# Orbit notes\n\nFive runs.\n".into(),
+            revision: Revision::Seq(0),
+            saved_revision: Some(Revision::Seq(0)),
+            dirty: false,
+            read_only: None,
+            pending: vec![],
+        }));
+    let _ = host.update(Msg::Completion(answer));
+    let _ = host.step(area, cell);
+    let _ = host.press(Some(KeyInput::new(Key::Down, Mods::NONE)), None);
+    let _ = host.press(Some(KeyInput::new(Key::Down, Mods::NONE)), None);
+
+    // Nobody here knows histories, and nothing is asked.
+    let fx = act(&mut host, "workbench.lineage");
+    assert!(!has_effect(&fx, EffectKind::LineageOpen), "{fx:?}");
+
+    let _ = host.update(Msg::Host(HostMessage::CapabilitiesChanged {
+        capabilities: Capabilities::of(["files", "documents", "changes.of"]),
+    }));
+    let fx = act(&mut host, "workbench.lineage");
+    let asked = fx.iter().filter_map(|e| match &e.body {
+        EffectBody::LineageOpen(target) => Some((target.what.as_str(), target.lines)),
+        _ => None,
+    });
+    let asked: Vec<_> = asked.collect();
+    assert_eq!(asked, [("file:Orbit notes.md", Some((3, 3)))], "{fx:?}");
+    assert!(screen(&host, area).contains("How Orbit notes.md got here"));
+    // What is new is another history, whatever is open.
+    let fx = act(&mut host, "lineage.open");
+    assert!(has_effect(&fx, EffectKind::LineageSince), "{fx:?}");
 }
 
 #[test]

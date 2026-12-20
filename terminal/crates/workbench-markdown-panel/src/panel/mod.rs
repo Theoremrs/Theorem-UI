@@ -34,10 +34,11 @@ use theorem_workbench_core::stale::Binding;
 use theorem_workbench_core::{Composition, Ctx, EmitError, Panel, PanelMsg, TabLabel, ViewCtx};
 use theorem_workbench_editor::compare::Compare;
 use theorem_workbench_editor::{
-    EditorStyles, Mark, OwnerSync, SourceView, TokenState, follow_offset, reference, reference_of,
+    EditorStyles, Mark, OwnerSync, SourceView, TokenState, follow_offset, lines_of, reference,
+    reference_of,
 };
 use theorem_workbench_markdown::{Anchor, MarkdownDoc, MarkdownMode, MarkdownViewState};
-use theorem_workbench_text::{EditSession, OpId, Snap, Unit, recovery};
+use theorem_workbench_text::{EditSession, OpId, Unit, recovery};
 
 use crate::Drafts;
 use crate::actions::Choice;
@@ -475,24 +476,13 @@ impl MarkdownPanel {
     /// What the person has selected, as a reference for the conversation: the
     /// selection of the text, or of the open block placed in the document, or
     /// else the line the caret is on.
-    pub(super) fn selection_reference(&mut self) -> Option<SourceReference> {
-        let path = self.path.clone();
-        let d = self.doc_mut()?;
-        let md = d.md.get_mut();
-        let block_start = md.open_range().map(|r| {
-            md.session()
-                .coords()
-                .to_scalar(r.start, Unit::Utf8, Snap::Backward)
-                .unwrap_or(0)
-        });
-        if let Some(start) = block_start
-            && let Some(s) = md.block_session()
-        {
-            let (a, b) = s.selection().unwrap_or((s.cursor(), s.cursor()));
-            let (a, b) = (start + a, start + b);
-            return Some(reference_of(&path, md.session(), a, b));
-        }
-        Some(reference(&path, md.session()))
+    pub(super) fn selection_reference(&self) -> Option<SourceReference> {
+        let md = self.doc()?.md.borrow();
+        let Some((start, s)) = md.open_text() else {
+            return Some(reference(&self.path, md.session()));
+        };
+        let (a, b) = s.selection().unwrap_or((s.cursor(), s.cursor()));
+        Some(reference_of(&self.path, md.session(), start + a, start + b))
     }
 
     /// Take the workspace the root names. The first one the panel sees is the
@@ -664,6 +654,10 @@ impl Panel for MarkdownPanel {
 
     fn text_entry(&self) -> bool {
         self.doc().is_some_and(|d| self.typing(d))
+    }
+
+    fn picked_lines(&self) -> Option<(u32, u32)> {
+        lines_of(&self.selection_reference()?)
     }
 
     fn holds_escape(&self) -> bool {

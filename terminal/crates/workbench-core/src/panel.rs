@@ -24,6 +24,7 @@ use crate::host::{HostMessage, ProgramReport};
 use crate::ids::{
     ActionId, Actor, EffectId, EffectIds, PanelInstanceId, ResourceRef, WorkspaceIdentity,
 };
+use crate::lineage::LineageTarget;
 use crate::queue::SourceQueues;
 use crate::registry::{Capabilities, PickerRow};
 use crate::semantics::Node;
@@ -132,6 +133,12 @@ pub enum OpenTarget {
     /// A file read as a table, or a table that was brought back from another
     /// program, in a pane of the main region. A `table` pane serves it.
     Table { workspace: String, table: String },
+    /// How something came to be what it is, or what changed since somebody
+    /// last looked, in a pane of the main region. A `lineage` pane serves it.
+    Lineage {
+        workspace: String,
+        target: LineageTarget,
+    },
 }
 
 impl OpenTarget {
@@ -205,6 +212,10 @@ impl OpenTarget {
                 workspace: workspace.clone(),
                 table: table.clone(),
             },
+            Self::Lineage { workspace, target } => ResourceRef::Lineage {
+                workspace: workspace.clone(),
+                target: target.clone(),
+            },
         }
     }
 
@@ -224,6 +235,7 @@ impl OpenTarget {
                 | Self::Studio { .. }
                 | Self::StudioView { .. }
                 | Self::Table { .. }
+                | Self::Lineage { .. }
         )
     }
 
@@ -243,6 +255,7 @@ impl OpenTarget {
             Self::SideChat { .. } => "side-chat",
             Self::Studio { .. } | Self::StudioView { .. } => "studio",
             Self::Table { .. } => "table",
+            Self::Lineage { .. } => crate::lineage::LINEAGE_KIND,
         }
     }
 
@@ -299,6 +312,9 @@ impl OpenTarget {
             Self::Table { workspace, table } => {
                 serde_json::json!({ "workspace": workspace, "table": table })
             }
+            Self::Lineage { workspace, target } => {
+                serde_json::json!({ "workspace": workspace, "target": target })
+            }
             Self::Terminal {
                 workspace,
                 session,
@@ -342,6 +358,11 @@ impl OpenTarget {
             // The name of a table that was brought back is its owner's to say.
             Self::Table { table, .. } if table.starts_with(crate::table::DERIVED) => "Table".into(),
             Self::Table { table, .. } => last_part(table),
+            Self::Lineage { target, .. } if target.is_news() => "What changed".into(),
+            Self::Lineage { target, .. } => match target.path() {
+                Some(path) => format!("How {} got here", last_part(path)),
+                None => "How this got here".into(),
+            },
         }
     }
 
@@ -368,6 +389,10 @@ impl OpenTarget {
                 format!("another view of the Studio view \"{view}\"")
             }
             Self::Table { table, .. } => format!("the table \"{table}\""),
+            Self::Lineage { target, .. } => match target.path() {
+                Some(path) => format!("the history of \"{path}\""),
+                None => "a history".into(),
+            },
         }
     }
 }
@@ -897,6 +922,13 @@ pub trait Panel {
     /// mounts late.
     fn wants_diagnostics(&self) -> bool {
         false
+    }
+
+    /// The lines of its file that the person picked, from 1, both included:
+    /// what is asked when somebody wants to know how it got there. The line of
+    /// the caret when nothing is selected.
+    fn picked_lines(&self) -> Option<(u32, u32)> {
+        None
     }
 
     /// Whether the panel would act on this chord in its current state, for

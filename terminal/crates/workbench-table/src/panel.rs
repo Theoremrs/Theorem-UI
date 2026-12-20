@@ -31,10 +31,11 @@ use theorem_workbench_core::table::{
 use theorem_workbench_core::{Ctx, OpenTarget, Panel, PanelMsg, PanelPointer, ViewCtx};
 use theorem_workbench_text::field::Field;
 use theorem_workbench_text::visible::visible;
+use theorem_workbench_text::words::width;
 
 use crate::actions;
 use crate::rows::{self, PAGE, Rows, page_of};
-use crate::text::{pairs, parameters, width};
+use crate::text::{pairs, parameters};
 
 /// The widths a column is given until somebody changes it.
 const WIDTHS: (u16, u16) = (4, 32);

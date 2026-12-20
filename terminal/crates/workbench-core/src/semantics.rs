@@ -233,6 +233,25 @@ impl Node {
         }
     }
 
+    /// A line of a list, and its place among how many, from 0.
+    pub fn item(id: &str, name: &str, rect: ratatui::layout::Rect, (at, all): (u64, u64)) -> Self {
+        let mut node = Self::new(id, Role::ListItem, name, rect);
+        // Past what these can count, neither is said rather than one that is
+        // wrong.
+        if let (Ok(at), Ok(all)) = (u16::try_from(at + 1), u16::try_from(all)) {
+            node.pos_in_set = Some(at);
+            node.set_size = Some(all);
+        }
+        node
+    }
+
+    /// A list of `items`, which are put into the tree beside it.
+    pub fn list(id: &str, name: &str, rect: ratatui::layout::Rect, items: &[Self]) -> Self {
+        let mut node = Self::new(id, Role::List, name, rect);
+        node.children = items.iter().map(|item| item.id.clone()).collect();
+        node
+    }
+
     /// The node with `text` as what it shows, cut at a character boundary to
     /// [`MAX_NODE_TEXT`] bytes, with an ellipsis when it was cut.
     pub fn with_text(mut self, text: &str) -> Self {
