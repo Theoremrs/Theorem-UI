@@ -1,4 +1,4 @@
-// SOURCING: @dnd-kit/core and @dnd-kit/sortable (the list's drag to move a section, with its keyboard sensor), the editor views registry for the focused note's ProseMirror document, doc-model's headings and moveSection, and the tools registry (notes-tools) for the pane
+// SOURCING: @dnd-kit/core and @dnd-kit/sortable (the list's drag to move a section, with its keyboard sensor), the page editors registry for the focused note's page (page/page-editors), its headings and section move (page/page-headings), and the tools registry (notes-tools) for the pane
 import {
   DndContext,
   KeyboardSensor,
@@ -15,13 +15,14 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { EditorView } from '@milkdown/kit/prose/view'
-import { focusAt } from '../commands/anchors'
-import { dropIndex, headingsOf, moveSection } from '../editor-plugins/doc-model'
-import type { Heading } from '../editor-plugins/doc-model'
-import { useEditorView } from '../editor-plugins/editor-views'
+import { focusBlock } from '../commands/anchors'
+import { headingAt } from '../commands/references'
 import { registerNotesTool } from '../notes-tools'
 import type { NotesTool, ToolSubject } from '../notes-tools'
+import { usePageEditor } from '../page/page-editors'
+import type { PageEditor } from '../page/page-editors'
+import { headingsOf, moveSection } from '../page/page-headings'
+import type { Heading } from '../page/page-headings'
 import { APP_KIND } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 
@@ -41,7 +42,7 @@ function Row({
     isDragging,
     attributes,
     listeners,
-  } = useSortable({ id: heading.key })
+  } = useSortable({ id: heading.id })
   return (
     <li
       ref={setNodeRef}
@@ -69,37 +70,28 @@ function Row({
   )
 }
 
-/** Moves the section of the heading `activeKey` to where `overKey` is, as one change; false when it does not move. */
-export function dragSection(
-  view: EditorView,
-  activeKey: string,
-  overKey: string,
-) {
-  const headings = headingsOf(view.state.doc)
-  const from = headings.findIndex((h) => h.key === activeKey)
-  const to = headings.findIndex((h) => h.key === overKey)
-  if (from < 0 || to < 0 || from === to) return false
-  const tr = moveSection(view.state, from, dropIndex(headings, from, to))
-  if (tr) view.dispatch(tr)
-  return !!tr
-}
+/** Moves the section of the heading `from` to where the heading `over` is, as one change. */
+export const dragSection = (editor: PageEditor, from: string, over: string) =>
+  editor.edit('move section', (session) => {
+    moveSection(session, from, over)
+  })
 
 /** The focused note's headings as a tree: click to jump, drag to move a heading with its section. */
 export function OutlineTool({ subject }: { subject: ToolSubject }) {
-  const view = useEditorView(subject.paneId)
+  const editor = usePageEditor(subject.paneId)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   )
-  if (!view) return null
-  const headings = headingsOf(view.state.doc)
-  const cursor = view.state.selection.from
-  const current = headings.filter((h) => h.pos < cursor).at(-1)?.key
+  if (!editor) return null
+  const headings = headingsOf(editor.page())
+  const current = headingAt(editor)?.id
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (over) dragSection(view, String(active.id), String(over.id))
+    if (over && over.id !== active.id)
+      dragSection(editor, String(active.id), String(over.id))
   }
 
   return (
@@ -109,16 +101,16 @@ export function OutlineTool({ subject }: { subject: ToolSubject }) {
       onDragEnd={onDragEnd}
     >
       <SortableContext
-        items={headings.map((h) => h.key)}
+        items={headings.map((h) => h.id)}
         strategy={verticalListSortingStrategy}
       >
         <ul aria-label="Outline" className="flex flex-col gap-0.5 p-2">
           {headings.map((heading) => (
             <Row
-              key={heading.key}
+              key={heading.id}
               heading={heading}
-              current={heading.key === current}
-              onJump={() => focusAt(view, heading.pos)}
+              current={heading.id === current}
+              onJump={() => focusBlock(editor, heading.id)}
             />
           ))}
         </ul>

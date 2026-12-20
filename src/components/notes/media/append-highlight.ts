@@ -1,8 +1,18 @@
-// SOURCING: lib/theorem/notes (fetchNote, editNote, noteKey: the one write path a note's body takes, saved with If-Match and merged on a conflict) and @tanstack/react-query's cache, where an open editor of the same body reads its text.
+// SOURCING: lib/theorem/notes (fetchNote, editNote, noteKey, isPageNote: a legacy body's one write path,
+// saved with If-Match and merged on a conflict), components/notes/page/page-edit (editPageNote: a page
+// body's, as page operations on the page its editor shows), ./page-highlights, and @tanstack/react-query's
+// cache, where an open editor of the same body reads its text.
 import type { QueryClient } from '@tanstack/react-query'
-import { editNote, fetchNote, noteKey } from '@/lib/theorem/notes'
+import { editPageNote } from '@/components/notes/page/page-edit'
+import { newBlockId } from '@/lib/pages/markdown-blocks'
+import { editNote, fetchNote, isPageNote, noteKey } from '@/lib/theorem/notes'
 import { withHighlight } from './highlights'
 import type { Highlight } from './highlights'
+import {
+  appendHighlightBlock,
+  appendSection,
+  pageHolds,
+} from './page-highlights'
 
 /** The body of a media object, held in the shared note cache. */
 const body = (queryClient: QueryClient, documentId: string) =>
@@ -19,6 +29,12 @@ export async function appendHighlight(
   highlight: Highlight,
 ) {
   const note = await body(queryClient, bodyId)
+  if (isPageNote(note)) {
+    await editPageNote(bodyId, 'highlight', (session, capabilities) =>
+      appendHighlightBlock(session, capabilities, highlight),
+    )
+    return
+  }
   editNote(queryClient, bodyId, withHighlight(note.markdown, highlight))
 }
 
@@ -30,6 +46,13 @@ export async function appendOnce(
   text: string,
 ) {
   const note = await body(queryClient, bodyId)
+  if (isPageNote(note)) {
+    return editPageNote(bodyId, heading, (session) => {
+      if (pageHolds(session.doc, text)) return false
+      appendSection(session, heading, text, newBlockId)
+      return true
+    })
+  }
   if (note.markdown.includes(text.slice(0, 200))) return false
   const base = note.markdown.replace(/\s+$/, '')
   editNote(

@@ -571,7 +571,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
         ...doc.layout,
         notes: [
           ...(doc.layout.notes ?? []),
-          { id, text: '', width: 240, height: 140, ...note },
+          { id, width: 240, height: 140, ...note },
         ],
       })
     }),

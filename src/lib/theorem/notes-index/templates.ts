@@ -1,4 +1,4 @@
-// SOURCING: the SDK's schema.templates client for the schema register's template application route, the SDK's files().search for the templates of a class (the `[template_for:Class]` property operator of the Files search), createRecord and createNote for the copy a template is saved as (as objects/views/duplicate makes copies), declareObjectType (records/api) to set a class's default, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Schema register additions" (templates).
+// SOURCING: the SDK's schema.templates client for the schema register's template application route, the SDK's files().search for the templates of a class (the `[template_for:Class]` property operator of the Files search), createRecord and copyNote (importNote for a legacy note) for the copy a template is saved as (as objects/views/duplicate makes copies), declareObjectType (records/api) to set a class's default, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Schema register additions" (templates).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createRecord, declareObjectType } from '@/components/records/api'
 import type { ObjectType } from '@/components/records/contract'
@@ -9,7 +9,9 @@ import type { ObjectEntry } from '@/lib/objects/library'
 import { mutate, theorem } from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import {
-  createNote,
+  copyNote,
+  importNote,
+  isPageNote,
   fetchNote,
   noteLibraryKey,
   primeNote,
@@ -137,7 +139,10 @@ export async function saveAsTemplate(
   const className = entry.cls.type.name_singular
   if (entry.documentId && entry.cls.native === 'page') {
     const source = await fetchNote(entry.documentId)
-    const note = await createNote(withTemplateFor(source.markdown, className))
+    // A page keeps its blocks; pages hold no properties yet, so `template_for` waits on the server (plan §20).
+    const note = isPageNote(source)
+      ? await copyNote(source)
+      : await importNote(withTemplateFor(source.markdown, className))
     if (client) {
       primeNote(client, note)
       void client.invalidateQueries({ queryKey: noteLibraryKey })

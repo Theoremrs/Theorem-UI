@@ -1,17 +1,24 @@
 // SOURCING: @tanstack/react-query (the object's fields and body, through lib/theorem/notes-index/media and lib/theorem/notes), the Files link index's useBacklinks and documentIdOf (notes-index/links, notes-index/resolve), and the PDF handler's annotation layer. The body is a Documents v2 document: this view lays the object around it and takes it as a slot, so the note editor shows and edits it as it does any note.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import * as A from '@automerge/automerge'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import { useEffect, useMemo, useRef } from 'react'
-import type { ReactNode, RefObject } from 'react'
+import type { MouseEvent, ReactNode, RefObject } from 'react'
 import { useBacklinks } from '@/lib/theorem/notes-index/links'
 import { documentIdOf } from '@/lib/theorem/notes-index/resolve'
 import { textOf, useMediaRecord } from '@/lib/theorem/notes-index/media'
 import type { MediaRecord } from '@/lib/theorem/notes-index/media'
-import { useNote } from '@/lib/theorem/notes'
+import { isPageNote, useNote } from '@/lib/theorem/notes'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { appendHighlight, appendOnce } from './append-highlight'
-import { focusHighlightBlock, useHighlightJump } from './highlight-blocks'
+import {
+  blockIdOf,
+  focusHighlightBlock,
+  useHighlightJump,
+} from './highlight-blocks'
 import { mintBlockId, parseHighlights } from './highlights'
 import { useMediaPageRequest } from './media-page-request'
+import { pageHighlights } from './page-highlights'
 import { MediaViewer } from './media-viewer'
 
 const HIDDEN = new Set(['extracted_text', 'summary', 'body', 'class'])
@@ -136,10 +143,13 @@ export function useMediaAnnotations(
   const queryClient = useQueryClient()
   const bodyId = record?.body
   const note = useNote(bodyId ?? '', !!bodyId)
-  const highlights = useMemo(
-    () => parseHighlights(note.data?.markdown ?? ''),
-    [note.data?.markdown],
-  )
+  const highlights = useMemo(() => {
+    const data = note.data
+    // A page body's highlights are its blocks; a legacy body's are its Markdown's callouts.
+    if (data?.canonical && isPageNote(data))
+      return pageHighlights(A.load<PageRoot>(data.canonical))
+    return parseHighlights(data?.markdown ?? '')
+  }, [note.data])
   // A pressed highlight block jumps the PDF to its page.
   const pressed = useHighlightJump((state) => state.jump)
   // A hit from search asks for its page the same way.
@@ -159,8 +169,15 @@ export function useMediaAnnotations(
     : undefined
   const onOpenMark = (id: string) =>
     bodyRoot?.current && focusHighlightBlock(bodyRoot.current, id)
+  // Pressing a highlight in the body goes to what it marks; the press still places the cursor.
+  const onPressBody = (event: MouseEvent) => {
+    const id = blockIdOf(event.target)
+    if (id !== undefined && highlights.some((h) => h.id === id))
+      useHighlightJump.setState({ jump: { id } })
+  }
   return {
     note,
+    onPressBody,
     pdf: {
       marks: highlights.flatMap(({ id, text, page }) =>
         page ? [{ id, text, page }] : [],
@@ -200,7 +217,10 @@ export function MediaObjectView({
   const record = useMediaRecord(path).data
   const bodyId = record?.body
   const bodyRoot = useRef<HTMLDivElement>(null)
-  const { note, pdf, reader } = useMediaAnnotations(record, bodyRoot)
+  const { note, pdf, reader, onPressBody } = useMediaAnnotations(
+    record,
+    bodyRoot,
+  )
 
   // The transcript lands in the body, once, when ingest has written it.
   const transcript =
@@ -217,7 +237,9 @@ export function MediaObjectView({
       {properties && <Properties record={record} />}
       <MediaAnalysis record={record} />
       <MediaBacklinks path={path} />
-      <div ref={bodyRoot}>{bodyId && body?.(bodyId)}</div>
+      <div ref={bodyRoot} onClick={onPressBody}>
+        {bodyId && body?.(bodyId)}
+      </div>
     </article>
   )
 }

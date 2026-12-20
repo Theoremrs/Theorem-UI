@@ -1,0 +1,618 @@
+// SOURCING: React's `createPortal` and `useSyncExternalStore` over `KindSlots` (./kind-tools); the block
+// registry's fields for image (`upload_id`, `caption`), embed (`url`, derived `provider`), table (`rows`,
+// `with_headings`), attachment (`upload_id`, `name`, derived `size` and `mime`), bookmark (`url`, derived
+// `title`, `description` and `image`) and the projection kinds (immutable `source`, derived `body`);
+// `NoteImage` and `EmbedBlock` for an upload's bytes, mime for a file name's type; `asUrl` for an address; the artifact renderer the Notes
+// projection table installs (`PROJECTION_RENDERERS`, `projectionRendererFor`).
+//
+// Each view draws what the page holds and writes through the page owner (`write`, one undo step each).
+// What a write builds on is read from the page when it is made (`read`), never from what the view was
+// drawn with: a view is redrawn after Editor.js resolves its update, so a click can land on the previous
+// drawing.
+
+import mime from 'mime'
+import { useContext, useMemo, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import type { ExecuteResult } from 'editorjs-cn/controller'
+import { Icon } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { useNote } from '@/lib/theorem/notes'
+import { imageSource } from '@/lib/theorem/uploads'
+import { cn } from '@/lib/utils'
+import {
+  PROJECTION_RENDERERS,
+  projectionRendererFor,
+} from '../engine/projection-renderers'
+import type { ProjectionReference } from '../engine/projection'
+import { EmbedBlock, NoteImage } from '../kinds/embed-block'
+import { asUrl } from '../kinds/pickers'
+import { EmbeddedNoteAncestorsContext, NoteEditor } from '../note-editor'
+import type { KindSlot, KindSlots } from './kind-tools'
+
+type Attrs = Readonly<Record<string, unknown>>
+
+export interface KindWrites {
+  /** The block's attributes as the page holds them now. */
+  read: (blockId: string) => Attrs
+  /**
+   * A view's own attribute write through the page owner (one undo step, refused with the owner's reason).
+   * The binding keeps the view rather than redrawing it.
+   */
+  write: (blockId: string, attrs: Record<string, unknown>) => ExecuteResult
+}
+
+/** Every Notes-kind block the editor shows, drawn in its own block's element. */
+export function KindPortals({
+  slots,
+  writes,
+}: {
+  slots: KindSlots
+  writes: KindWrites
+}) {
+  const list = useSyncExternalStore(
+    slots.subscribe,
+    slots.snapshot,
+    slots.snapshot,
+  )
+  return list.map((slot) =>
+    createPortal(
+      <KindView
+        slot={slot}
+        writes={writes}
+        onWritten={() => slots.update(slot.key, writes.read(slot.blockId))}
+      />,
+      slot.element,
+      String(slot.key),
+    ),
+  )
+}
+
+export function KindView({
+  slot,
+  writes,
+  onWritten,
+}: {
+  slot: KindSlot
+  writes: KindWrites
+  /** After the view's own write: the binding keeps the view (and its focus), so React redraws it. */
+  onWritten?: () => void
+}) {
+  const [refusal, setRefusal] = useState<string>()
+  const write = (attrs: Record<string, unknown>) => {
+    const result = writes.write(slot.blockId, attrs)
+    setRefusal(result.status === 'refused' ? result.message : undefined)
+    if (result.status === 'accepted') onWritten?.()
+  }
+  const view = (() => {
+    switch (slot.kind) {
+      case 'image':
+        return <ImageView slot={slot} write={write} />
+      case 'embed':
+        return <EmbedView slot={slot} write={write} />
+      case 'attachment':
+        return <AttachmentView slot={slot} write={write} />
+      case 'bookmark':
+        return <BookmarkView slot={slot} write={write} />
+      case 'table':
+        return (
+          <TableView
+            slot={slot}
+            write={write}
+            read={() => writes.read(slot.blockId)}
+          />
+        )
+      default:
+        return <ProjectionView slot={slot} />
+    }
+  })()
+  return (
+    <div className="page-kind__view my-1" data-kind={slot.kind}>
+      {view}
+      {refusal === undefined ? null : (
+        <p role="alert" className="mt-1 text-xs text-destructive">
+          {refusal}
+        </p>
+      )}
+    </div>
+  )
+}
+
+const text = (value: unknown): string =>
+  typeof value === 'string' ? value : ''
+
+/** A text field written when the person leaves it or presses Enter, and only when it changed. */
+function FieldInput({
+  value,
+  label,
+  placeholder,
+  className,
+  onCommit,
+}: {
+  value: string
+  label: string
+  placeholder?: string
+  className?: string
+  onCommit: (next: string) => void
+}) {
+  return (
+    <input
+      aria-label={label}
+      placeholder={placeholder}
+      defaultValue={value}
+      className={cn(
+        'w-full bg-transparent text-sm outline-none placeholder:text-ink-muted',
+        className,
+      )}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          event.currentTarget.value = value
+          event.currentTarget.blur()
+        }
+      }}
+      onBlur={(event) => {
+        const next = event.currentTarget.value
+        if (next !== value) onCommit(next)
+      }}
+    />
+  )
+}
+
+function ImageView({
+  slot,
+  write,
+}: {
+  slot: KindSlot
+  write: (attrs: Record<string, unknown>) => void
+}) {
+  const uploadId = text(slot.attrs.upload_id)
+  const caption = text(slot.attrs.caption)
+  return (
+    <figure className="flex flex-col gap-1">
+      {uploadId === '' ? (
+        <span className="text-xs text-ink-muted">This image is unavailable.</span>
+      ) : (
+        <NoteImage
+          src={imageSource(uploadId)}
+          alt={caption}
+          className="max-h-[32rem] max-w-full rounded-md object-contain"
+        />
+      )}
+      {slot.readOnly ? (
+        caption === '' ? null : (
+          <figcaption className="text-xs text-ink-muted">{caption}</figcaption>
+        )
+      ) : (
+        <FieldInput
+          value={caption}
+          label="Caption"
+          placeholder="Add a caption"
+          className="text-xs text-ink-muted"
+          onCommit={(next) => write({ caption: next === '' ? null : next })}
+        />
+      )}
+    </figure>
+  )
+}
+
+function EmbedView({
+  slot,
+  write,
+}: {
+  slot: KindSlot
+  write: (attrs: Record<string, unknown>) => void
+}) {
+  const url = text(slot.attrs.url)
+  const provider = text(slot.attrs.provider)
+  let host = url
+  try {
+    host = new URL(url).host
+  } catch {
+    // Not an address the page could have admitted; shown as written.
+  }
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2">
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-2 text-sm hover:underline"
+      >
+        <Icon.Link className="size-4 shrink-0 text-ink-muted" aria-hidden />
+        <span className="truncate">{provider === '' ? host : `${provider} · ${host}`}</span>
+      </a>
+      {slot.readOnly ? null : (
+        <FieldInput
+          value={url}
+          label="Address"
+          placeholder="https://"
+          className="text-xs text-ink-muted"
+          onCommit={(next) => {
+            const address = asUrl(next)
+            if (address !== undefined) write({ url: address })
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
+ * A file. Its type and size are the server's to fill in; until they are there, the type is read from the
+ * file's name, which is what picks its viewer.
+ */
+function AttachmentView({
+  slot,
+  write,
+}: {
+  slot: KindSlot
+  write: (attrs: Record<string, unknown>) => void
+}) {
+  const uploadId = text(slot.attrs.upload_id)
+  const name = text(slot.attrs.name)
+  const size = slot.attrs.size
+  // The viewer reads the file again when this changes: it must not on every redraw.
+  const type = text(slot.attrs.mime) || (mime.getType(name) ?? undefined)
+  const bytes = typeof size === 'number' ? size : undefined
+  const embed = useMemo(
+    () => ({
+      kind: 'file',
+      id: uploadId,
+      title: name === '' ? 'File' : name,
+      mime: type,
+      size: bytes,
+    }),
+    [uploadId, name, type, bytes],
+  )
+  return (
+    <div className="flex flex-col gap-1">
+      {uploadId === '' ? (
+        <span className="text-xs text-ink-muted">This file is unavailable.</span>
+      ) : (
+        <EmbedBlock embed={embed} />
+      )}
+      {slot.readOnly ? null : (
+        <FieldInput
+          value={name}
+          label="File name"
+          placeholder="Name this file"
+          className="text-xs text-ink-muted"
+          onCommit={(next) => write({ name: next === '' ? null : next })}
+        />
+      )}
+    </div>
+  )
+}
+
+/** A web page. What the server has read of it is shown when it is there; its address always is. */
+function BookmarkView({
+  slot,
+  write,
+}: {
+  slot: KindSlot
+  write: (attrs: Record<string, unknown>) => void
+}) {
+  const url = text(slot.attrs.url)
+  // Another writer's address is opened only when it is one the web opens.
+  const address = asUrl(url)
+  const description = text(slot.attrs.description)
+  const image = text(slot.attrs.image)
+  return (
+    <div className="flex flex-col gap-1">
+      {address === undefined ? (
+        <span className="text-xs text-ink-muted">
+          {url === '' ? 'This bookmark has no address.' : url}
+        </span>
+      ) : (
+        <EmbedBlock
+          embed={{
+            kind: 'link',
+            id: address,
+            title: text(slot.attrs.title) || undefined,
+          }}
+        />
+      )}
+      {image === '' ? null : (
+        <NoteImage
+          src={image}
+          alt=""
+          className="max-h-48 max-w-full rounded-md object-cover"
+        />
+      )}
+      {description === '' ? null : (
+        <p className="text-xs text-ink-muted">{description}</p>
+      )}
+      {slot.readOnly ? null : (
+        <FieldInput
+          value={url}
+          label="Address"
+          placeholder="https://"
+          className="text-xs text-ink-muted"
+          onCommit={(next) => {
+            const changed = asUrl(next)
+            if (changed !== undefined) write({ url: changed })
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** A table's grid as the page holds it: rows of cell text, at least one cell. */
+export function tableRows(value: unknown): string[][] {
+  const rows = Array.isArray(value)
+    ? value.map((row) => (Array.isArray(row) ? row.map(text) : []))
+    : []
+  const width = Math.max(1, ...rows.map((row) => row.length))
+  const grid = rows.length === 0 ? [[]] : rows
+  return grid.map((row) => [
+    ...row,
+    ...Array.from({ length: width - row.length }, () => ''),
+  ])
+}
+
+/** The grid a new table starts with. */
+export const NEW_TABLE: Readonly<Record<string, unknown>> = {
+  rows: [
+    ['', ''],
+    ['', ''],
+  ],
+  with_headings: true,
+}
+
+function TableView({
+  slot,
+  write,
+  read,
+}: {
+  slot: KindSlot
+  write: (attrs: Record<string, unknown>) => void
+  read: () => Attrs
+}) {
+  const rows = tableRows(slot.attrs.rows)
+  const headings = slot.attrs.with_headings === true
+  // Each change is made to the grid the page holds when it is made.
+  const change = (edit: (grid: string[][]) => string[][]) =>
+    write({ rows: edit(tableRows(read().rows)) })
+  const width = rows[0]?.length ?? 1
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r}>
+                {row.map((cell, c) => {
+                  const Cell = headings && r === 0 ? 'th' : 'td'
+                  return (
+                    <Cell
+                      key={c}
+                      className={cn(
+                        'border border-border px-2 py-1 text-left align-top',
+                        Cell === 'th' && 'font-medium',
+                      )}
+                    >
+                      {slot.readOnly ? (
+                        cell
+                      ) : (
+                        <FieldInput
+                          value={cell}
+                          label={`Row ${r + 1}, column ${c + 1}`}
+                          onCommit={(next) =>
+                            change((grid) =>
+                              grid.map((line, at) =>
+                                at === r
+                                  ? line.map((old, col) => (col === c ? next : old))
+                                  : line,
+                              ),
+                            )
+                          }
+                        />
+                      )}
+                    </Cell>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {slot.readOnly ? null : (
+        <div className="flex flex-wrap gap-1">
+          <TableButton
+            onClick={() =>
+              change((grid) => [...grid, grid[0]!.map(() => '')])
+            }
+          >
+            Add row
+          </TableButton>
+          <TableButton
+            onClick={() => change((grid) => grid.map((line) => [...line, '']))}
+          >
+            Add column
+          </TableButton>
+          <TableButton
+            disabled={rows.length <= 1}
+            onClick={() =>
+              change((grid) => (grid.length > 1 ? grid.slice(0, -1) : grid))
+            }
+          >
+            Remove row
+          </TableButton>
+          <TableButton
+            disabled={width <= 1}
+            onClick={() =>
+              change((grid) =>
+                grid[0]!.length > 1 ? grid.map((line) => line.slice(0, -1)) : grid,
+              )
+            }
+          >
+            Remove column
+          </TableButton>
+          <TableButton
+            aria-pressed={headings}
+            onClick={() =>
+              write({ with_headings: !(read().with_headings === true) })
+            }
+          >
+            Header row
+          </TableButton>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TableButton({
+  children,
+  ...props
+}: {
+  children: ReactNode
+  onClick: () => void
+  disabled?: boolean
+  'aria-pressed'?: boolean
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="h-6 px-2 text-xs text-ink-muted"
+      // The click is the table's, not a reason for Editor.js to move the caret.
+      onMouseDown={(event) => event.preventDefault()}
+      {...props}
+    >
+      {children}
+    </Button>
+  )
+}
+
+/** The one projection this build draws with an installed renderer: a saved artifact, read by its owner. */
+const ArtifactRenderer = projectionRendererFor(
+  PROJECTION_RENDERERS,
+  'theorem.block.artifact',
+)
+
+const PROJECTION_LABEL: Readonly<Record<string, string>> = {
+  record_table: 'Record table',
+  encode_view: 'Encode view',
+  canvas: 'Canvas',
+  thread: 'Conversation',
+  transclusion: 'From a note',
+  collection_view: 'Collection',
+  artifact: 'Artifact',
+}
+
+/** The registry's reference text (`{ type, id, ... }` as JSON), or nothing when it is not one. */
+export function referenceOf(source: unknown): ProjectionReference | undefined {
+  let value: unknown = source
+  if (typeof source === 'string') {
+    try {
+      value = JSON.parse(source)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (typeof record.type !== 'string' || typeof record.id !== 'string')
+    return undefined
+  return value as ProjectionReference
+}
+
+function TransclusionLiveView({
+  reference,
+  fallback,
+}: {
+  reference: ProjectionReference
+  fallback: ReactNode
+}) {
+  const ancestors = useContext(EmbeddedNoteAncestorsContext)
+  const cyclic = ancestors.has(reference.id)
+  const note = useNote(cyclic ? '' : reference.id)
+  const record = reference as unknown as Record<string, unknown>
+  const heading =
+    typeof record.heading === 'string' && record.heading
+      ? record.heading
+      : undefined
+  const block =
+    typeof record.block === 'string' && record.block
+      ? record.block
+      : typeof record.blockId === 'string' && record.blockId
+        ? record.blockId
+        : undefined
+  if (cyclic || !note.data) return <>{fallback}</>
+  const slice = block
+    ? { block }
+    : heading
+      ? { heading, lockSectionRootHeading: true }
+      : undefined
+  return (
+    <div
+      data-transclusion-live={reference.id}
+      className="rounded-lg border border-border bg-card/30 p-3"
+    >
+      <NoteEditor note={note.data} slice={slice} />
+    </div>
+  )
+}
+
+/**
+ * A block whose content is read from elsewhere. A live unpinned transclusion of another note opens a live
+ * editor over that note (or its slice); a pinned transclusion stays strictly read-only at its pinned
+ * snapshot; a saved artifact uses its installed renderer; the rest show what the page holds.
+ */
+function ProjectionView({ slot }: { slot: KindSlot }) {
+  const reference = referenceOf(slot.attrs.source)
+  if (
+    ArtifactRenderer !== undefined &&
+    slot.kind === 'artifact' &&
+    reference?.type === 'artifact'
+  )
+    return <ArtifactRenderer reference={reference} />
+  const body = text(slot.attrs.body)
+  const pinnedRevision =
+    typeof reference?.pinnedRevision === 'string' &&
+    reference.pinnedRevision !== ''
+      ? reference.pinnedRevision
+      : undefined
+  const named =
+    reference === undefined
+      ? text(slot.attrs.source)
+      : `${reference.type} ${reference.id}`
+  const fallback = (
+    <div
+      className="rounded-md border border-dashed border-border px-3 py-2"
+      {...(pinnedRevision !== undefined
+        ? { 'data-pinned-revision': pinnedRevision }
+        : {})}
+    >
+      <div className="flex items-center gap-2 text-xs text-ink-muted">
+        <span>
+          {PROJECTION_LABEL[slot.kind] ?? slot.kind}
+          {named === '' ? null : (
+            <span className="ml-1 font-mono">{named}</span>
+          )}
+        </span>
+        {pinnedRevision === undefined ? null : (
+          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+            Pinned at revision {pinnedRevision}
+          </span>
+        )}
+      </div>
+      {body === '' ? null : (
+        <div className="mt-1 whitespace-pre-wrap text-sm">{body}</div>
+      )}
+    </div>
+  )
+  if (
+    slot.kind === 'transclusion' &&
+    reference?.type === 'document' &&
+    pinnedRevision === undefined &&
+    !slot.readOnly
+  ) {
+    return <TransclusionLiveView reference={reference} fallback={fallback} />
+  }
+  return fallback
+}

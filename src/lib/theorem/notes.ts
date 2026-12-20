@@ -15,6 +15,18 @@ import type { QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'
+import * as A from '@automerge/automerge'
+import { pageCapabilities } from '@theorem/automerge-editorjs'
+import type {
+  PageCapabilities,
+  PageDocument,
+  PageRoot,
+  RegistrationLike,
+} from '@theorem/automerge-editorjs'
+import { buildPage } from '@/lib/pages/markdown-blocks'
+import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { pageFromMarkdown } from '@/lib/pages/note-markdown'
+import { copyPage, pageTitle } from '@/lib/pages/page-copy'
 import { contentDigest, encodeNote, mergeText } from './note-canonical'
 import { noteLabel } from './note-kinds'
 import { refreshEntries, vaultPathOf } from './notes-index/resolve'
@@ -56,6 +68,22 @@ export type Note = {
 /** Theorem adds `retired` to the summary; a server without it has no Trash. */
 export const isRetired = (summary: Theorem.DocumentSummary) =>
   (summary as { retired?: boolean }).retired === true
+
+/**
+ * Whether a note is a page (`automerge/1`): its canonical bytes carry Automerge's
+ * file signature, the test the server applies.
+ */
+export function isPageNote(note: Pick<Note, 'canonical'>): boolean {
+  const bytes = note.canonical
+  return (
+    bytes !== undefined &&
+    bytes.length >= 4 &&
+    bytes[0] === 0x85 &&
+    bytes[1] === 0x6f &&
+    bytes[2] === 0x4a &&
+    bytes[3] === 0x83
+  )
+}
 
 export const noteKey = (documentId: string) =>
   ['theorem', 'note', documentId] as const
@@ -121,21 +149,109 @@ async function writeBody(
   }
 }
 
+let noteRegistration: Promise<RegistrationLike> | undefined
+
+function registration(): Promise<RegistrationLike> {
+  noteRegistration ??= theorem()
+    .documents.blocks({ schema: SCHEMA })
+    .then((answer) => answer as unknown as RegistrationLike)
+    .catch((error: unknown) => {
+      noteRegistration = undefined
+      throw error
+    })
+  return noteRegistration
+}
+
+const newNoteActor = () => `note-${crypto.randomUUID()}`
+
+async function noteCapabilities(): Promise<PageCapabilities> {
+  return pageCapabilities(await registration())
+}
+
+/** A new note's opening blocks: `title` as a level-1 heading, then `text` as a paragraph when there is any. */
+export function titledBlocks(title: string, text = ''): BlockSpec[] {
+  const heading: BlockSpec = {
+    kind: 'heading',
+    text: title,
+    attrs: { level: 1 },
+  }
+  return text.trim() === '' ? [heading] : [heading, { kind: 'paragraph', text }]
+}
+
+async function writePage(page: PageDocument): Promise<Note> {
+  const canonical = A.save(page)
+  const title = pageTitle(page)
+  const body: Theorem.DocumentWriteBody = {
+    title,
+    documentKind: KIND,
+    canonical: {
+      placement: 'inline',
+      bytesBase64: toBase64(canonical),
+      size: canonical.length,
+      digest: await contentDigest(canonical),
+    },
+    markdownProjection: '',
+  }
+  const { document } = await mutate((headers) =>
+    theorem().documents.create({
+      ...headers,
+      schema: SCHEMA,
+      idempotencyKey: headers['Idempotency-Key'],
+      body,
+    }),
+  )
+  return {
+    documentId: document.documentId,
+    title: document.title,
+    markdown: '',
+    savedMarkdown: '',
+    revision: document.revision,
+    canonical,
+    documentKind: KIND,
+    editable: true,
+    origin: document.origin,
+    retired: false,
+  }
+}
+
+/** A new note from Markdown written elsewhere: a `.md` file, a paste, an agent's answer. */
+export async function importNote(markdown: string): Promise<Note> {
+  const capabilities = await noteCapabilities()
+  return writePage(pageFromMarkdown(newNoteActor(), markdown, capabilities))
+}
+
+/** A new note holding a copy of a page note's blocks, its title block ending in `titleSuffix`. */
+export async function copyNote(source: Note, titleSuffix = ''): Promise<Note> {
+  if (!source.canonical || !isPageNote(source))
+    throw new Error('Only a page note is copied block for block.')
+  const capabilities = await noteCapabilities()
+  const page = A.load<PageRoot>(source.canonical)
+  return writePage(
+    copyPage(newNoteActor(), page, capabilities, { titleSuffix }),
+  )
+}
+
 /**
- * Creates a note. Markdown is parsed into page blocks by Theorem's own Files
- * transaction, so a heading, list or mark is a real block in the mounted
- * editor rather than literal text in one paragraph. A blank note has no
- * Markdown to parse, so it is created directly as a page with one empty
- * paragraph: the block editor mounts on it and typing works immediately.
+ * Creates a note from either structured `BlockSpec[]` or Markdown text.
+ * - `createNote()` / `createNote('')` / `createNote([])`: creates a page with one empty paragraph.
+ * - `createNote(blocks)`: builds a page directly from structured `BlockSpec[]`.
+ * - `createNote(markdown)`: parses Markdown into page blocks through Theorem's native Files transaction.
  */
-export async function createNote(markdown: string): Promise<Note> {
-  if (markdown.trim() !== '') {
+export async function createNote(
+  input: string | readonly BlockSpec[] = '',
+): Promise<Note> {
+  if (Array.isArray(input)) {
+    if (input.length > 0) {
+      const capabilities = await noteCapabilities()
+      return writePage(buildPage(newNoteActor(), input, capabilities, 'create'))
+    }
+  } else if (typeof input === 'string' && input.trim() !== '') {
     const { documents } = await mutate((headers) =>
       theorem().documents.transactMany({
         ...headers,
         schema: SCHEMA,
         idempotencyKey: headers['Idempotency-Key'],
-        documents: [{ create: { markdown } }],
+        documents: [{ create: { markdown: input } }],
       }),
     )
     const created = documents[0]

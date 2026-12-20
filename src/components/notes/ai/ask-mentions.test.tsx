@@ -1,12 +1,10 @@
-// SOURCING: bun:test with the workspace render harness, a real ProseMirror view (editor-plugins/test-doc) under the markup host, and window.fetch answering Theorem's documents list and message routes as lib/documents/asks.test does. NP-AI-02: `@Proj` in the Ask popover offers "Project Alpha"; picking it holds a chip and sends the object as a context reference.
+// SOURCING: bun:test with the workspace render harness, PageAskPopover, and window.fetch answering Theorem's documents list and message routes as lib/documents/asks.test does. NP-AI-02: `@Proj` in the Ask popover offers "Project Alpha"; picking it holds a chip and sends the object as a context reference.
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render, settle, waitFor } from '../../../../test/workspace'
-import { AskPopover } from '@/components/handlers/markdown/ask-popover'
-import { createMarkupHost } from '@/components/handlers/markdown/markup-host'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import { useDocumentAsks } from '@/lib/documents/ask-store'
-import { docOf, p, viewOf } from '../editor-plugins/test-doc'
+import { PageAskPopover } from './page-ask-popover'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -94,16 +92,17 @@ const typeInto = (input: HTMLInputElement, value: string) =>
 test('NP-AI-02: typing @Proj in the Ask popover offers Project Alpha; picking it holds a chip and sends the context reference', async () => {
   const sends: Send[] = []
   serve(sends)
-  const { view } = viewOf(docOf(p('The whole passage.')))
-  const host = createMarkupHost()
-  host.update(view)
   useDocumentAsks.getState().setThread('note-ai02', 'thread-ai02')
-  host.store.setState({
-    asking: { from: 1, to: 10, at: { x: 10, y: 10 }, mode: 'ask' },
-  })
   await render(
-    <AskPopover
-      host={host}
+    <PageAskPopover
+      asking={{
+        id: 'ask-1',
+        mode: 'ask',
+        quote: { exact: 'The whole' },
+        excerpt: { part: 'selected text', text: 'The whole', at: 0 },
+        text: 'The whole passage.',
+        at: { x: 10, y: 10 },
+      }}
       file={{
         key: 'note-ai02',
         projectId: 'project-1',
@@ -111,7 +110,7 @@ test('NP-AI-02: typing @Proj in the Ask popover offers Project Alpha; picking it
         path: 'note.md',
         title: 'Note',
       }}
-      onAsked={() => {}}
+      onClose={() => {}}
     />,
   )
   const input = await waitFor(() =>

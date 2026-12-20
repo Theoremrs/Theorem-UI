@@ -3408,6 +3408,120 @@
   color: var(--ink);
 }
 
+/* A callout, in the page editor and in a note read outside it. The tone is named
+   in words above the text; the colour only repeats it. */
+.page-callout {
+  --callout-tone: var(--link);
+  margin-block: 4px;
+  padding: 6px 12px;
+  border-inline-start: 3px solid var(--callout-tone);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--callout-tone) 8%, transparent);
+}
+
+.page-callout[data-tone='tip'] {
+  --callout-tone: var(--teal);
+}
+
+.page-callout[data-tone='warning'] {
+  --callout-tone: var(--ochre);
+}
+
+.page-callout[data-tone='caution'] {
+  --callout-tone: var(--error-ink);
+}
+
+.page-callout .page-callout__tone {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* A wide formula or diagram scrolls in its own box, never the note. */
+.page-code-preview {
+  overflow-x: auto;
+}
+
+/* A live object's reference is one quiet line until the cursor is in it. */
+.page-code-block:has(> .page-code-preview--embed):not(:focus-within)
+  > .page-code {
+  max-height: 2lh;
+  overflow: hidden;
+  opacity: 0.55;
+}
+
+/* Heading fold disclosure chevrons and non-mutating Find & Replace highlights. */
+.note-page-holder .ce-block__content {
+  position: relative;
+}
+
+.note-page-holder .note-fold-chevron {
+  position: absolute;
+  inset-inline-start: -1.35rem;
+  inset-block-start: 0.25em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.note-page-holder .ce-block.note-folded .note-fold-chevron,
+.note-page-holder .ce-block.note-foldable:hover .note-fold-chevron,
+.note-page-holder .note-fold-chevron:focus-visible {
+  opacity: 0.85;
+}
+
+::highlight(note-find-matches) {
+  background-color: color-mix(in oklab, #f59e0b 32%, transparent);
+  color: inherit;
+}
+
+::highlight(note-find-active) {
+  background-color: color-mix(in oklab, #f59e0b 68%, transparent);
+  color: inherit;
+}
+
+.note-page-holder .ce-block.note-agent-edited .ce-block__content {
+  padding-inline-start: 0.5rem;
+  border-inline-start: 2px solid color-mix(in oklab, var(--ink-muted) 45%, transparent);
+}
+
+.note-page-holder .note-task-chip,
+.note-page-holder .note-agent-badge {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 0.2em;
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding-inline: 0.45rem;
+  border: 1px solid var(--line-separator);
+  border-radius: 9999px;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-page-holder .note-task-chip:hover,
+.note-page-holder .note-agent-badge:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
 /* What a note holds: the same card in the editor, a read-only note and on the
    canvas. Crepe's reset outranks utilities inside the editor. */
 .theorem-block-card,

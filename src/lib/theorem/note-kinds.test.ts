@@ -136,3 +136,33 @@ describe('embeds', () => {
     })
   })
 })
+
+describe('the Markdown the server writes for a block', () => {
+  test('a callout and a toggle go by their words, not by the marker', () => {
+    expect(noteLabel('> [!WARNING]\n> Back up **first**\n')).toBe(
+      'Back up first',
+    )
+    expect(noteLabel('> [!toggle]- Details\n>\n> Inside\n')).toBe('Details')
+    expect(noteLabel('> [!NOTE]\n\nAfter')).toBe('After')
+  })
+
+  test('a file or a bookmark on its own is what the note holds', () => {
+    expect(noteShape('[paper.pdf](u9 "attachment")\n').body).toEqual({
+      type: 'embed',
+      embed: {
+        kind: 'file',
+        id: 'u9',
+        title: 'paper.pdf',
+        mime: 'application/pdf',
+      },
+    })
+    expect(
+      noteShape('[An article](https://a.example "bookmark")\n').body,
+    ).toEqual({
+      type: 'embed',
+      embed: { kind: 'link', id: 'https://a.example', title: 'An article' },
+    })
+    expect(noteLabel('[paper.pdf](u9 "attachment")\n')).toBe('paper.pdf')
+    expect(noteShape('[paper](u9 "a title")\n').body.type).not.toBe('embed')
+  })
+})

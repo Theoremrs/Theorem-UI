@@ -1,0 +1,269 @@
+// Notes' own kinds in the page editor, end to end: a page holding an image, a table and a transclusion,
+// opened by `NotePageEditor` over the test pages server, drawn by `PageKindTool` through `KindPortals`,
+// and edited through the page owner until the server holds the change.
+import { afterEach, describe, expect, test } from 'bun:test'
+import * as A from '@automerge/automerge'
+import { blockView, createBlock, createPage } from '@theorem/automerge-editorjs'
+import { act } from 'react'
+import { cleanup, render, waitFor } from '../../../../test/workspace'
+import { pagesServer } from '@/lib/sync/automerge/test-pages'
+import type { PagesServer } from '@/lib/sync/automerge/test-pages'
+import type { Note } from '@/lib/theorem/notes'
+import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
+import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
+import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import { NOTE_KINDS } from './kind-tools'
+import { referenceOf, tableRows } from './kind-views'
+import { NotePageEditor } from './note-page-editor'
+import type { RegistrationLike } from '@theorem/automerge-editorjs'
+import {
+  closeEngineDocuments as closePageDocuments,
+  openEngineDocument as openPageDocument,
+} from '../engine/document'
+import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
+
+const DOCUMENT = 'note-kinds-ui'
+
+function depsFor(server: PagesServer): PageDocumentDeps {
+  const database = memoryDatabase(new Map())
+  return {
+    sync: {
+      routes: server,
+      store: (account) =>
+        createLocalStore({ directory: account, account, open: async () => database }),
+      scope: async () => ({ account: 't1:p1', tenant: 't1' }),
+    },
+    registration: async () => registrationJson as unknown as RegistrationLike,
+    csrfToken: async () => server.csrf,
+  }
+}
+
+function page() {
+  return A.change(createPage('seed'), (doc) => {
+    createBlock(doc, 'p1', { kind: 'paragraph', text: 'Body' }, null, { at: 'last' })
+    createBlock(doc, 'img', { kind: 'image', attrs: { upload_id: 'u1', caption: 'A cat' } }, null, { at: 'last' })
+    createBlock(
+      doc,
+      'tbl',
+      { kind: 'table', attrs: { rows: [['Name', 'Age'], ['Ada', '36']], with_headings: true } },
+      null,
+      { at: 'last' },
+    )
+    createBlock(
+      doc,
+      'tx',
+      {
+        kind: 'transclusion',
+        attrs: { source: JSON.stringify({ type: 'document', id: 'doc-2' }), body: 'Quoted text' },
+      },
+      null,
+      { at: 'last' },
+    )
+  })
+}
+
+function filesPage() {
+  return A.change(createPage('seed'), (doc) => {
+    createBlock(
+      doc,
+      'file',
+      { kind: 'attachment', attrs: { upload_id: 'u9', name: 'paper.pdf', size: 2048, mime: 'application/pdf' } },
+      null,
+      { at: 'last' },
+    )
+    createBlock(
+      doc,
+      'web',
+      {
+        kind: 'bookmark',
+        attrs: { url: 'https://a.example/x', title: 'An article', description: 'What it says' },
+      },
+      null,
+      { at: 'last' },
+    )
+    createBlock(doc, 'bad', { kind: 'bookmark', attrs: { url: 'javascript:alert(1)' } }, null, { at: 'last' })
+  })
+}
+
+function noteOf(server: PagesServer, editable = true): Note {
+  return {
+    documentId: DOCUMENT,
+    title: 'Note',
+    markdown: 'Body',
+    savedMarkdown: 'Body',
+    revision: { position: 1n, contentDigest: 'sha256:x' },
+    canonical: A.save(server.doc),
+    documentKind: 'authored',
+    editable,
+    origin: { kind: 'user_authored' } as Note['origin'],
+    retired: false,
+  }
+}
+
+const view = (container: HTMLElement, id: string) =>
+  container.querySelector<HTMLElement>(`.ce-block[data-id="${id}"] .page-kind__view`)
+
+async function commit(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    input.focus()
+    input.value = value
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    input.blur()
+  })
+}
+
+async function open(editable = true, held = page(), ready = 'tx') {
+  const server = pagesServer({ documentId: DOCUMENT, page: held })
+  const deps = depsFor(server)
+  const { container } = await render(<NotePageEditor note={noteOf(server, editable)} deps={deps} />)
+  await waitFor(() => view(container, ready))
+  return { server, container, deps }
+}
+
+afterEach(async () => {
+  cleanup()
+  await closePageDocuments()
+})
+
+describe("Notes' own kinds in the page editor", () => {
+  test('each is drawn from what the page holds, by its own view', async () => {
+    const { container, deps } = await open()
+    // The owner names their tools as the binding does, so the controls act on them.
+    const opened = await openPageDocument(DOCUMENT, deps)
+    expect(opened.owner.capabilities({ id: 'tbl', tool: 'pageKind_table' })).toMatchObject({
+      kind: 'table',
+      editable: true,
+    })
+    const caption = view(container, 'img')!.querySelector<HTMLInputElement>('input[aria-label="Caption"]')
+    expect(caption?.value).toBe('A cat')
+    const table = view(container, 'tbl')!
+    expect([...table.querySelectorAll('th input')].map((cell) => (cell as HTMLInputElement).value)).toEqual([
+      'Name',
+      'Age',
+    ])
+    expect([...table.querySelectorAll('td input')].map((cell) => (cell as HTMLInputElement).value)).toEqual([
+      'Ada',
+      '36',
+    ])
+    const projection = view(container, 'tx')!
+    expect(projection.textContent).toContain('From a note')
+    expect(projection.textContent).toContain('document doc-2')
+    expect(projection.textContent).toContain('Quoted text')
+    expect(projection.querySelector('input')).toBeNull()
+  })
+
+  test("a table cell and an image caption are written through the owner and reach the server", async () => {
+    const { server, container } = await open()
+    const table = view(container, 'tbl')!
+    const cell = table.querySelector<HTMLInputElement>('td input')!
+    await commit(cell, 'Grace')
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[0] === 'Grace', { timeout: 5000 })
+    expect(tableRows(blockView(server.doc, 'tbl').attrs.rows)).toEqual([
+      ['Name', 'Age'],
+      ['Grace', '36'],
+    ])
+    // The view's own write keeps the view (Editor.js does not redraw it); React draws the page's grid in it.
+    await waitFor(() => table.querySelectorAll('tr').length === 2 && cell.value === 'Grace')
+    expect(view(container, 'tbl')).toBe(table)
+    const addRow = [...table.querySelectorAll('button')].find((button) => button.textContent === 'Add row')!
+    act(() => addRow.click())
+    await waitFor(() => table.querySelectorAll('tr').length === 3)
+    expect(view(container, 'tbl')).toBe(table)
+    const caption = view(container, 'img')!.querySelector<HTMLInputElement>('input[aria-label="Caption"]')!
+    await commit(caption, 'A dog')
+    await waitFor(() => blockView(server.doc, 'img').attrs.caption === 'A dog', { timeout: 5000 })
+  })
+
+  test('adding a row builds on the grid the page holds, not the one first drawn', async () => {
+    const { server, container, deps } = await open()
+    // The editor's own open page: what another writer in this tab (a highlight, a restore) changes.
+    const opened = await openPageDocument(DOCUMENT, deps)
+    const addRow = [...view(container, 'tbl')!.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Add row',
+    )!
+    act(() => {
+      // The page changes, and the drawing still on screen (Editor.js redraws it later) is pressed.
+      opened.owner.setAttrs('tbl', { rows: [['Name', 'Age'], ['Grace', '36']] })
+      addRow.click()
+    })
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows).length === 3, { timeout: 5000 })
+    expect(tableRows(blockView(server.doc, 'tbl').attrs.rows)).toEqual([
+      ['Name', 'Age'],
+      ['Grace', '36'],
+      ['', ''],
+    ])
+  })
+
+  test('a file and a bookmark show what the server read, and only their own fields are written', async () => {
+    const { server, container } = await open(true, filesPage(), 'bad')
+    const file = view(container, 'file')!
+    expect(file.querySelector<HTMLInputElement>('input[aria-label="File name"]')?.value).toBe('paper.pdf')
+    const web = view(container, 'web')!
+    expect(web.textContent).toContain('An article')
+    expect(web.textContent).toContain('What it says')
+    // An address the web does not open is shown as words, never as a link.
+    expect(view(container, 'bad')!.querySelector('a[href^="javascript"]')).toBeNull()
+    expect(view(container, 'bad')!.textContent).toContain('javascript:alert(1)')
+    await commit(file.querySelector<HTMLInputElement>('input[aria-label="File name"]')!, 'thesis.pdf')
+    await waitFor(() => blockView(server.doc, 'file').attrs.name === 'thesis.pdf', { timeout: 5000 })
+    await commit(web.querySelector<HTMLInputElement>('input[aria-label="Address"]')!, 'javascript:alert(2)')
+    await commit(web.querySelector<HTMLInputElement>('input[aria-label="Address"]')!, 'b.example')
+    await waitFor(() => String(blockView(server.doc, 'web').attrs.url).startsWith('https://b.example'), {
+      timeout: 5000,
+    })
+    expect(blockView(server.doc, 'file').attrs).toMatchObject({ upload_id: 'u9', size: 2048, mime: 'application/pdf' })
+    expect(blockView(server.doc, 'web').attrs).toMatchObject({ title: 'An article', description: 'What it says' })
+  })
+
+  test('a note the person may not edit draws them without a single input', async () => {
+    const { container } = await open(false)
+    await waitFor(() => view(container, 'tbl')?.querySelector('td')?.textContent === 'Ada')
+    for (const id of ['img', 'tbl', 'tx']) expect(view(container, id)?.querySelector('input')).toBeNull()
+    expect(view(container, 'img')?.querySelector('figcaption')?.textContent).toBe('A cat')
+  })
+
+  test('the owner and the binding agree on every Notes kind, and references are read as stored', () => {
+    for (const kind of NOTE_KINDS) {
+      expect((registrationJson as { blocks: Array<{ kind: string }> }).blocks.some((b) => b.kind === kind)).toBe(true)
+    }
+    expect(referenceOf('{"type":"artifact","id":"a1"}')).toEqual({ type: 'artifact', id: 'a1' })
+    expect(referenceOf('not json')).toBeUndefined()
+    expect(tableRows([['a'], ['b', 'c']])).toEqual([
+      ['a', ''],
+      ['b', 'c'],
+    ])
+    expect(tableRows(undefined)).toEqual([['']])
+  })
+
+  test('a transclusion with pinnedRevision stays strictly read-only even when the target note is cached and editable', async () => {
+    const pinnedDoc = A.change(createPage('seed'), (doc) => {
+      createBlock(
+        doc,
+        'tx-pinned',
+        {
+          kind: 'transclusion',
+          attrs: {
+            source: JSON.stringify({
+              type: 'document',
+              id: 'doc-target',
+              heading: 'Setup',
+              pinnedRevision: '42',
+            }),
+            body: 'Frozen setup snapshot',
+          },
+        },
+        null,
+        { at: 'last' },
+      )
+    })
+    const { container } = await open(true, pinnedDoc, 'tx-pinned')
+    const projection = view(container, 'tx-pinned')!
+    expect(
+      projection.querySelector('[data-pinned-revision="42"]'),
+    ).not.toBeNull()
+    expect(projection.textContent).toContain('Pinned at revision 42')
+    expect(projection.textContent).toContain('Frozen setup snapshot')
+    expect(projection.querySelector('[data-transclusion-live]')).toBeNull()
+    expect(projection.querySelector('[contenteditable="true"]')).toBeNull()
+  })
+})

@@ -541,11 +541,11 @@ describe('the canonical document, read back independently', () => {
     const harness = await mount((session) => {
       session.addBlock({ id: 'a', parent: null, kind: 'paragraph', text: '' })
     })
-    writeKind(harness.doc, blockAt(harness, 0), 'callout', 'kept')
+    writeKind(harness.doc, blockAt(harness, 0), 'undeclared_widget', 'kept')
     const element = editableOf(harness, blockAt(harness, 0))
     expect(element.textContent).toBe('kept')
     expect(element.contentEditable).toBe('false')
-    expect(outline(harness)[0]?.attrs.kind).toBe('callout')
+    expect(outline(harness)[0]?.attrs.kind).toBe('undeclared_widget')
   })
 })
 

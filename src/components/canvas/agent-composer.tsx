@@ -31,7 +31,7 @@ import type {
 } from '@/lib/theorem/canvas-agent'
 import type { Theorem } from '@/lib/theorem/client'
 import { describeError } from '@/lib/theorem/client'
-import { createNote, noteKey, primeNote } from '@/lib/theorem/notes'
+import { importNote, noteKey, primeNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
   editSpace,
@@ -296,7 +296,7 @@ function ComposerBody({
         setRun({ phase: 'answered', text: answer, parts, threadId })
         return
       }
-      const note = await createNote(
+      const note = await importNote(
         resultMarkdown(answer, label, sources, threadId),
       )
       primeNote(queryClient, note)

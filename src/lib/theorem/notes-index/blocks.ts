@@ -95,7 +95,11 @@ export async function fetchSection(
 }
 
 /** What an embed shows of a note: one block, a heading's section, or everything. */
-export type Slice = { heading?: string; block?: string }
+export type Slice = {
+  heading?: string
+  headingBlockId?: string
+  block?: string
+}
 
 /** The blocks a slice of a note holds, read through the block routes. */
 export async function readSlice(

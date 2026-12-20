@@ -52,10 +52,15 @@ export type LatestRun = {
 
 export type Waypoint = { x: number; y: number }
 
-/** A note carries text, has no ports, and is not part of the program. */
+/**
+ * A note on the canvas: a page document (`documentId`) placed here, with no
+ * ports, and not part of the program. `text` is a note kept in the layout
+ * before notes here were pages; it is read until the note is first written in.
+ */
 export type CanvasNote = {
   id: string
-  text: string
+  documentId?: string
+  text?: string
   x: number
   y: number
   width: number

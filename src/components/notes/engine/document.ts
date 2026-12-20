@@ -24,7 +24,20 @@
 // an import, never a local change, so a note that arrived from another client
 // cannot be undone as if it were typed here, and is never pushed back.
 import * as A from '@automerge/automerge'
-import { decodeHeads, loadPage, PageSession } from '@theorem/automerge-editorjs'
+import {
+  decodeHeads,
+  loadPage,
+  pageCapabilities,
+  PageSession,
+} from '@theorem/automerge-editorjs'
+import type {
+  PageCapabilities,
+  RegistrationLike,
+} from '@theorem/automerge-editorjs'
+import { capturedRegistration } from '../../../../packages/document-engine/src/captured'
+import { pageOwner } from '@/lib/pages/editorcn-owner'
+import type { PageOwner, SyncReport } from '@/lib/pages/editorcn-owner'
+import { NOTE_KINDS } from '../page/kind-tools'
 import {
   createSync,
   decodeHead,
@@ -48,7 +61,7 @@ import type {
 } from '@/lib/sync/document-transport'
 import type { Outcome } from '@/lib/workbench/environment/result'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
-import { bootstrap } from '@/lib/theorem/client'
+import { bootstrap, theorem } from '@/lib/theorem/client'
 import { contentDigest } from '@/lib/theorem/note-canonical'
 import { useNoteStatus } from '@/lib/theorem/notes'
 import type { SaveStatus } from '@/lib/theorem/notes'
@@ -124,6 +137,8 @@ export interface EngineDocumentDeps {
   readonly sync: NoteSyncDeps
   /** A CSRF token, asked for per commit because it expires. */
   readonly csrfToken: () => Promise<string>
+  /** Optional block registration provider (`GET /api/documents/v2/blocks`); defaults to capturedRegistration when omitted in unit tests. */
+  readonly registration?: () => Promise<RegistrationLike>
   /** Reports the note's save status where the Notes surface shows it. */
   readonly status?: (documentId: string, status: SaveStatus) => void
   /**
@@ -145,6 +160,8 @@ export interface EngineDocumentDeps {
 export class NoteEngineDocument {
   readonly documentId: string
   readonly session: PageSession
+  readonly capabilities: PageCapabilities
+  readonly owner: PageOwner
 
   private readonly deps: EngineDocumentDeps
   /** This note's outbox, its frozen pushes and its status: the shared sync core. */
@@ -187,17 +204,23 @@ export class NoteEngineDocument {
   private draining: Promise<void> = Promise.resolve()
   private stopUpdates: (() => void) | undefined
   private stopReachable: (() => void) | undefined
+  private readonly ownerSyncListeners = new Set<(report: SyncReport) => void>()
+  private lastSyncReport: SyncReport = { pendingLocal: 0, refusal: null }
   private disposed = false
 
   private constructor(
     documentId: string,
     session: PageSession,
+    capabilities: PageCapabilities,
+    owner: PageOwner,
     sync: Sync,
     deps: EngineDocumentDeps,
     openedRevision: SyncRevision | undefined,
   ) {
     this.documentId = documentId
     this.session = session
+    this.capabilities = capabilities
+    this.owner = owner
     this.sync = sync
     this.deps = deps
     this.openedRevision = openedRevision
@@ -207,7 +230,13 @@ export class NoteEngineDocument {
     documentId: string,
     deps: EngineDocumentDeps,
   ): Promise<NoteEngineDocument> {
-    const scope = await deps.sync.scope()
+    const [scope, registration] = await Promise.all([
+      deps.sync.scope(),
+      deps.registration
+        ? deps.registration()
+        : Promise.resolve(capturedRegistration() as unknown as RegistrationLike),
+    ])
+    const capabilities = pageCapabilities(registration, NOTE_KINDS)
     // One account's records: the store, and the copy this device may have kept.
     const store = borrowed(deps.sync.store(scope.account))
     const transport = createDocumentTransport({
@@ -224,6 +253,7 @@ export class NoteEngineDocument {
       scope,
       documentId,
     )
+    const owner = pageOwner({ session, capabilities })
     // One page as the core's `crdt` payload kind: the Automerge adapter reads
     // and applies to the live page session, and the SDK transport is the only
     // way its bytes leave or arrive. A core's `dispose` closes its store, and
@@ -238,6 +268,8 @@ export class NoteEngineDocument {
     const note = new NoteEngineDocument(
       documentId,
       session,
+      capabilities,
+      owner,
       sync,
       deps,
       revision,
@@ -296,6 +328,15 @@ export class NoteEngineDocument {
     this.committed.add(listener)
     return () => {
       this.committed.delete(listener)
+    }
+  }
+
+  /** Subscribe a mounted editor's `PageOwner` to live sync pending/refusal updates. */
+  subscribeOwnerSync(listener: (report: SyncReport) => void): () => void {
+    this.ownerSyncListeners.add(listener)
+    listener(this.lastSyncReport)
+    return () => {
+      this.ownerSyncListeners.delete(listener)
     }
   }
 
@@ -556,8 +597,29 @@ export class NoteEngineDocument {
     }
   }
 
+  /** Keep the EditorCN page owner informed of pending outbox batches and server admission refusals. */
+  private syncOwner(): void {
+    const state = this.sync.state()
+    const pendingLocal =
+      state.segments.count +
+      this.pending.length +
+      (state.inflight !== undefined ? 1 : 0)
+    const refusal =
+      state.status === 'refused' && state.refused !== undefined
+        ? {
+            code: state.refused.code,
+            reason: state.refused.reason,
+          }
+        : null
+    const report: SyncReport = { pendingLocal, refusal }
+    this.lastSyncReport = report
+    this.owner.sync(report)
+    for (const listener of this.ownerSyncListeners) listener(report)
+  }
+
   /** Reads an operation's answer into the note's status; false when it was not accepted. */
   private record(done: Outcome<SyncState>): boolean {
+    this.syncOwner()
     if (done.outcome === 'accepted') {
       // The record as it stands NOW, not as the operation left it: an edit that
       // landed while an answer was in flight is newer than that answer, and a
@@ -645,6 +707,8 @@ export class NoteEngineDocument {
     this.clearRetry()
     this.stopUpdates?.()
     this.stopReachable?.()
+    this.ownerSyncListeners.clear()
+    this.owner.dispose()
     // In-memory-only edits go with an explicit account disposal (sign-out or an
     // account switch). A pane close keeps them; this is not one.
     this.pending = []
@@ -923,6 +987,19 @@ function requireAccount(account: string) {
     throw new Error('The account changed while opening this note.')
 }
 
+let cachedBlocksRegistration: Promise<RegistrationLike> | undefined
+
+function appBlocksRegistration(): Promise<RegistrationLike> {
+  cachedBlocksRegistration ??= theorem()
+    .documents.blocks({ schema: DOCUMENT_SCHEMA })
+    .then((answer) => answer as unknown as RegistrationLike)
+    .catch(() => {
+      cachedBlocksRegistration = undefined
+      return capturedRegistration()
+    })
+  return cachedBlocksRegistration
+}
+
 /** The app's own dependencies: the SDK's document routes and CSRF bootstrap. */
 function appDeps(): EngineDocumentDeps {
   return {
@@ -933,6 +1010,7 @@ function appDeps(): EngineDocumentDeps {
       store: noteStore,
       scope: appSyncScope,
     },
+    registration: appBlocksRegistration,
     csrfToken: async () => (await bootstrap()).csrfToken,
     // The same status the Markdown editor's saves report, so the note's chip
     // speaks for this editor too. `error` is the one status that asks the note's

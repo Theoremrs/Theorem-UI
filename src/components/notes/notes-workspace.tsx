@@ -36,9 +36,8 @@ import { APP_KIND, useNote } from '@/lib/theorem/notes'
 import { setWorkspaceRole } from '@/lib/workspace-role'
 import { useAnchors, useAnchorScroll } from './commands/anchors'
 import { installDefaultNotesCommands } from './commands/defaults'
-import { useFoldMemory } from './commands/pane-view-state'
 import { restoreScroll } from './commands/pane-scroll'
-import { FindBar } from './editor-plugins/find-bar'
+import { FindBar } from './page/page-find-bar'
 import { installOutlineTool } from './outline/outline-tool'
 import { NoteLinks } from './peek/note-links'
 import { PeekLayer } from './peek/peek-layer'
@@ -150,7 +149,6 @@ function NotePane({
   useEffect(() => {
     restoreScroll(api.id)
   }, [api.id])
-  useFoldMemory(api.id)
   useAnchorScroll(params.documentId, api.id)
   return (
     <NoteLinks paneId={api.id}>

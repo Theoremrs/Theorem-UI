@@ -1,12 +1,10 @@
-// SOURCING: NoteEditor over useNote for a record's `document` field (the page body of a note, merged as a note is), the tasks lane's TaskDetails, ReminderControl and ContextTasks; the notes shelf's Style (notes/page-style) for the page's width and text size; after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
-import { useDebouncer } from '@tanstack/react-pacer'
+// SOURCING: NoteEditor over useNote for a record's `document` field (the page body of a note, merged as a note is), the tasks lane's TaskDetails, ReminderControl and ContextTasks; the notes shelf's Style (notes/page-style) for the page's width and text size; after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; a record's first page is a new note (createNote) its `document` field then names, the field declared through useDeclareObjectType when the type has none
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useRef, useState } from 'react'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
 import { isEditable } from '@/components/records/fields'
 import {
-  pageFieldOf,
   parseRecordItemId,
-  presentationOf,
   recordTitle,
   objectTypeByName,
   titleKey,
@@ -25,15 +23,13 @@ import { TaskDetails } from '@/components/notes/tasks/task-details'
 import { ReminderControl, remindable } from '@/components/notes/tasks/reminders'
 import { describeError } from '@/lib/theorem/client'
 import { HostObjectContext } from '@/components/notes/queries/query-block'
-import { useNote } from '@/lib/theorem/notes'
+import { NoteExcerpt } from '@/components/notes/note-excerpt'
+import { createNote, primeNote, useNote } from '@/lib/theorem/notes'
+import { refreshLibrary } from '@/lib/theorem/note-library'
 import { isMediaClass } from '@/lib/theorem/notes-index/media'
 import { isTaskType } from '@/lib/theorem/notes-index/tasks'
-import { theoremLinkApi } from '@/components/notes/editor/link-api'
-import {
-  objectClass,
-  notesExtension,
-  withNotesExtension,
-} from '@/lib/objects/classes'
+import { useNotesVault } from '@/lib/theorem/notes-index/paths'
+import { objectClass, notesExtension } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { cn } from '@/lib/utils'
 import { QueryPanel } from '@/components/notes/queries/query-page'
@@ -49,13 +45,6 @@ import {
   RecordProperties,
   useInspector,
 } from './object-inspector'
-
-// Crepe is large; a record page loads it with its body.
-const MarkdownBlocks = lazy(() =>
-  import('@/components/notes/note-editor').then((m) => ({
-    default: m.MarkdownBlocks,
-  })),
-)
 
 // Record bodies are documents (NP-MODEL-02): a field of kind `document` holds
 // a Documents v2 document id, and the page edits that document as a note.
@@ -79,17 +68,14 @@ const filled = (value: unknown) =>
 /**
  * A record of any class as a page: its name, its properties, and a page to
  * write in. `inspector` false leaves the inspector to the place around the
- * page (the notes workspace's shelf); `toolsKey` names the workspace pane, so
- * its tools act in the page.
+ * page (the notes workspace's shelf).
  */
 export function ObjectPage({
   objectRef,
   inspector: beside = true,
-  toolsKey,
 }: {
   objectRef: string
   inspector?: boolean
-  toolsKey?: string
 }) {
   const model = useDataModel()
   const parsed = parseRecordItemId(objectRef)
@@ -134,7 +120,6 @@ export function ObjectPage({
     chosenWidth ?? (notesExtension(type).layout === 'wide' ? 'wide' : 'prose')
   // One object may differ from its class (Capacities lets it).
   const layout = chosenLayout ?? notesExtension(type).pageLayout ?? 'standard'
-  const page = pageFieldOf(type)
   const documentField = type.fields.find(isDocumentField)
   const documentId = documentField
     ? String(entry.record.values[documentField.key] ?? '')
@@ -245,38 +230,26 @@ export function ObjectPage({
               )}
               {type.name_singular === 'query' && <QueryPanel entry={entry} />}
               {mediaPath ? (
-                <MediaBody
-                  path={mediaPath}
-                  documentId={documentId}
-                  toolsKey={toolsKey}
-                />
-              ) : documentId ? (
-                <DocumentBody
-                  key={documentId}
-                  documentId={documentId}
-                  toolsKey={toolsKey}
-                />
+                <MediaBody path={mediaPath} documentId={documentId} />
               ) : (
-                <PageBody
-                  key={page?.key ?? 'page'}
+                <RecordBody
+                  key={entry.record.id}
                   entry={entry}
                   type={type}
-                  field={page}
-                  toolsKey={toolsKey}
+                  field={documentField}
+                  documentId={documentId}
                 />
               )}
               {!isTaskType(type) && !type.system && (
                 <ContextTasks recordId={entry.record.id} />
               )}
-              {fields
-                .filter((f) => isBody(f) && f !== page)
-                .map((field) => (
-                  <BodyField
-                    key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
-                    entry={entry}
-                    field={field}
-                  />
-                ))}
+              {fields.filter(isBody).map((field) => (
+                <BodyField
+                  key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
+                  entry={entry}
+                  field={field}
+                />
+              ))}
             </HostObjectContext>
           }
         />
@@ -351,106 +324,88 @@ function TitleField({
   )
 }
 
-/** The field a type gets when its first object is written in. */
-function declarePage(
+/** The page field a class gets when its first record is written in; `body` is the key the server reads. */
+async function declareBody(
   type: ObjectType,
   declare: ReturnType<typeof useDeclareObjectType>,
 ) {
   const key = fieldKeyFor(
-    'Page',
+    'Body',
     type.fields.map((f) => f.key),
   )
-  const input = withField(type, {
-    key,
-    label: 'Page',
-    field_type: { kind: 'long_text' },
-    required: false,
-    system: false,
+  await declare.mutateAsync({
+    input: withField(type, {
+      key,
+      label: 'Body',
+      field_type: { kind: 'document' },
+      required: false,
+      system: false,
+    }),
+    anchor: type.content_anchor,
   })
-  return declare
-    .mutateAsync({
-      input: {
-        ...input,
-        extensions: withNotesExtension(type, {
-          presentation: { ...presentationOf(type), body: key },
-        }),
-      },
-      anchor: type.content_anchor,
-    })
-    .then(() => key)
+  return key
 }
 
 /**
- * What an object says in its own words, in the editor a note's page uses.
- * A system type's page is read-only and shows only when it holds something.
+ * What a record says in its own words: its page, in the editor every note uses. A record without one offers
+ * to start it, so opening a record never makes a page nobody writes in.
  */
-function PageBody({
+function RecordBody({
   entry,
   type,
   field,
-  toolsKey,
+  documentId,
 }: {
   entry: RecordEntry
   type: ObjectType
   field: FieldSpec | undefined
-  toolsKey?: string
+  documentId: string
 }) {
-  const saved = field ? String(entry.record.values[field.key] ?? '') : ''
-  // While the page is open its editor holds the text (MarkdownBlocks is
-  // controlled); a save coming back never replaces what is being typed.
-  const [text, setText] = useState(saved)
-  const editable = field ? isEditable(field) : !type.system
+  const queryClient = useQueryClient()
   const update = useUpdateRecord(type)
   const declare = useDeclareObjectType()
-  const [failed, setFailed] = useState<unknown>()
-  const key = useRef(field?.key)
-  const declaring = useRef<Promise<string>>(undefined)
-
-  // The debouncer runs the latest render's callback; leaving the page
-  // writes what was typed last.
-  const save = useDebouncer(
-    async (markdown: string) => {
-      try {
-        if (!key.current) {
-          declaring.current ??= declarePage(type, declare)
-          key.current = await declaring.current
-        }
-        setFailed(undefined)
-        update.mutate({
-          id: entry.record.id,
-          patch: { [key.current]: markdown },
-        })
-      } catch (error) {
-        declaring.current = undefined
-        setFailed(error)
+  // Kept across a failed link, so a second try links the page already made.
+  const made = useRef<string>(undefined)
+  const start = useMutation({
+    mutationFn: async () => {
+      const key = field?.key ?? (await declareBody(type, declare))
+      if (made.current === undefined) {
+        const note = await createNote()
+        primeNote(queryClient, note)
+        made.current = note.documentId
+        void refreshLibrary(queryClient)
       }
+      await update.mutateAsync({
+        id: entry.record.id,
+        patch: { [key]: made.current },
+      })
+      return made.current
     },
-    { wait: 600, onUnmount: (debouncer) => debouncer.flush() },
-  )
-
-  if (!editable && !saved) return null
-  const error = failed ?? update.error
+  })
+  // The class may be read again after its new field lands; the page just made opens without waiting for it.
+  const opened = documentId || start.data
+  if (opened)
+    return (
+      <DocumentBody
+        key={opened}
+        documentId={opened}
+        autoFocus={start.isSuccess}
+      />
+    )
+  if (type.system || field?.system) return null
   return (
-    <section
-      aria-label="Page"
-      className="flex flex-col"
-      onBlur={() => save.flush()}
-    >
-      <Suspense fallback={<div className="min-h-40" />}>
-        <MarkdownBlocks
-          markdown={text}
-          editable={editable}
-          onChange={(markdown) => {
-            setText(markdown)
-            save.maybeExecute(markdown)
-          }}
-          toolsFor={toolsKey}
-          className="note-page record-page"
-        />
-      </Suspense>
-      {error != null && (
+    <section aria-label="Page" className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        disabled={start.isPending}
+        onClick={() => start.mutate()}
+        className="-mx-2 min-h-9 rounded-md px-2 text-start text-[15px] leading-7 text-ink-muted outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        {start.isPending ? 'Making a page…' : 'Start writing…'}
+      </button>
+      {start.error && (
         <p role="alert" className="text-sm wrap-anywhere text-error-ink">
-          {describeError(error)}
+          {describeError(start.error)}
         </p>
       )}
     </section>
@@ -462,27 +417,17 @@ function PageBody({
  * what Theorem read out of it, its backlinks, and its body to take notes in,
  * where highlights land. Without a vault yet, the body alone.
  */
-function MediaBody({
-  path,
-  documentId,
-  toolsKey,
-}: {
-  path: string
-  documentId: string
-  toolsKey?: string
-}) {
-  const client = theoremLinkApi.useVault()
+function MediaBody({ path, documentId }: { path: string; documentId: string }) {
+  const client = useNotesVault()
   if (!client)
-    return documentId ? (
-      <DocumentBody documentId={documentId} toolsKey={toolsKey} />
-    ) : null
+    return documentId ? <DocumentBody documentId={documentId} /> : null
   return (
     <Suspense fallback={<div className="min-h-40" />}>
       <MediaObjectView
         path={path}
         client={client}
         properties={false}
-        body={(id) => <DocumentBody documentId={id} toolsKey={toolsKey} />}
+        body={(id) => <DocumentBody documentId={id} />}
       />
     </Suspense>
   )
@@ -491,10 +436,10 @@ function MediaBody({
 /** A record's body: its document, edited with the editor a note's page uses. */
 function DocumentBody({
   documentId,
-  toolsKey,
+  autoFocus,
 }: {
   documentId: string
-  toolsKey?: string
+  autoFocus?: boolean
 }) {
   const note = useNote(documentId)
   if (note.isPending) return <div className="min-h-40" aria-busy="true" />
@@ -509,7 +454,7 @@ function DocumentBody({
       <Suspense fallback={<div className="min-h-40" />}>
         <NoteEditor
           note={note.data}
-          toolsKey={toolsKey}
+          autoFocus={autoFocus}
           className="note-page record-page"
         />
       </Suspense>
@@ -523,7 +468,7 @@ function BodyField({ entry, field }: { entry: RecordEntry; field: FieldSpec }) {
     return (
       <section className="flex flex-col gap-1.5">
         <h2 className="text-sm font-medium text-ink-muted">{field.label}</h2>
-        <p className="text-[15px] leading-7 whitespace-pre-wrap">{saved}</p>
+        <NoteExcerpt markdown={saved} />
       </section>
     )
   return <EditableBody entry={entry} field={field} saved={saved} />

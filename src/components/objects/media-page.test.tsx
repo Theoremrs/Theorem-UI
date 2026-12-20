@@ -18,7 +18,7 @@ import {
   FIXTURE_TYPE,
 } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
-import { theoremLinkApi } from '@/components/notes/editor/link-api'
+import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import {
   filesRoutes,
   queries,
@@ -49,7 +49,6 @@ class StillObserver {
   unobserve() {}
   disconnect() {}
 }
-const useVault = theoremLinkApi.useVault
 const vault = fakeWorkspace({}).client
 beforeAll(() => {
   page.setURL('http://localhost:3000/')
@@ -59,7 +58,6 @@ beforeAll(() => {
       get: () => value,
     })
   window.ResizeObserver = StillObserver
-  Object.assign(theoremLinkApi, { useVault: () => vault })
 })
 afterAll(() => {
   page.setURL('about:blank')
@@ -69,7 +67,6 @@ afterAll(() => {
     else
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
   window.ResizeObserver = realObserver
-  Object.assign(theoremLinkApi, { useVault })
 })
 
 let server: ReturnType<typeof createFixtureServer>
@@ -130,7 +127,9 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
   const scrolled = spyOn(Element.prototype, 'scrollIntoView')
   const { container } = await mountAt('/', () => (
     <QueryClientProvider client={client}>
-      <ObjectPage objectRef={`record:Person/${row.id}`} />
+      <NotesVaultContext value={vault}>
+        <ObjectPage objectRef={`record:Person/${row.id}`} />
+      </NotesVaultContext>
     </QueryClientProvider>
   ))
   const media = await waitFor(() =>

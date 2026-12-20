@@ -26,17 +26,9 @@ import type { ObjectEntry } from '@/lib/objects/library'
 import { objectClass } from '@/lib/objects/classes'
 import { dataViewSpec, queryFromSpec } from '@/lib/objects/views'
 import type { LibraryQuery } from '@/lib/objects/views'
-import { parseEmbed } from '@/lib/theorem/embeds'
-import { rendererFor } from '@/components/notes/blocks/registry'
-import type { NoteTools } from '@/components/notes/note-tools'
+import { EmbedBlock } from '@/components/notes/kinds/embed-block'
 import { DescribeQueryForm, describeRequest } from './describe-query'
-import {
-  HostObjectContext,
-  QUERY_BLOCK,
-  QueryBlock,
-  QueryPickerHost,
-  registerQueryBlock,
-} from './query-block'
+import { HostObjectContext, QueryBlock } from './query-block'
 import { QueryPanel } from './query-page'
 
 const page = (
@@ -239,33 +231,15 @@ describe('NP-QUERY-06: this object', () => {
 })
 
 describe('NP-QUERY-03: a saved query is an object', () => {
-  test('it embeds in a note: the block is installed, drawn by the fence, and inserted from a picker of saved queries', async () => {
-    const off = registerQueryBlock()
-    try {
-      expect(rendererFor('query')).toBe(QueryBlock)
-      savedViews = [BOOKS, savedView('q-2', 'Open tasks', library())]
-      const inserted: string[] = []
-      const tools = {
-        insertMarkdown: (markdown: string) => inserted.push(markdown),
-      } as unknown as NoteTools
-      const view = await mountAt('/', () => <QueryPickerHost />)
-      await act(async () => QUERY_BLOCK.insert(tools))
-      await click(
-        await waitFor(() => document.querySelector('[role="option"]')),
-      )
-      // Opened on the first saved query.
-      const fence = inserted[0]!
-      const embed = parseEmbed(fence.split('\n')[1]!)
-      expect(embed).toMatchObject({
-        kind: 'query',
-        id: 'q-books',
-        title: 'Reading list',
-      })
-      expect(embed!.block).toBeTruthy()
-      void view
-    } finally {
-      off()
-    }
+  test('a note that holds one draws its results', async () => {
+    savedViews = [BOOKS]
+    runAnswer = ANSWER
+    const view = await mountAt('/', () => (
+      <EmbedBlock
+        embed={{ kind: 'query', id: 'q-books', title: 'Reading list' }}
+      />
+    ))
+    await waitFor(() => view.container.textContent.includes('Piranesi'))
   })
 
   test('Pin puts the Query object in Favorites, made the first time, and the results show on its page', async () => {

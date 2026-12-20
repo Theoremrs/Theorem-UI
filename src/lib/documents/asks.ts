@@ -20,9 +20,6 @@ import type { Theorem } from '@/lib/theorem/client'
 import { pickedModel } from '@/lib/theorem/models'
 import { tailRun } from '@/lib/theorem/runtime'
 import type { ChatModelRunResult } from '@assistant-ui/react'
-import type { Node as ProseNode } from '@milkdown/kit/prose/model'
-import { fromBase64 } from '@/lib/blocks/state'
-import { noteMarkdown } from '@/lib/theorem/note-canonical'
 import { splitFrontmatter } from '@/components/handlers/markdown/frontmatter'
 import { useDocumentAsks } from './ask-store'
 import type { Ask } from './ask-store'
@@ -39,11 +36,10 @@ export type AskedNote = {
   title: string
   /** The note's text as the agent quotes it. */
   text: string
-  /** Immutable editor content captured at Ask, compared with the canonical source before pinning. */
+  /** Immutable editor state captured at Ask, checked against the saved canonical source before pinning. */
   documentSource?: {
     documentId: string
-    doc: ProseNode
-    parse: (markdown: string) => ProseNode
+    matchesSaved: (savedBody: string) => boolean
   }
 }
 
@@ -171,43 +167,6 @@ async function recoverSend(key: string) {
   return runId ? ask.id : undefined
 }
 
-/**
- * A document's blocks without the empty paragraphs an editor keeps after its
- * last block (Milkdown's trailing plugin, after an embed or a code block), which
- * Markdown does not hold; nothing before them moves, so a selection is the same.
- */
-function blocksOf(doc: ProseNode) {
-  const blocks: ProseNode[] = []
-  doc.forEach((block) => blocks.push(block))
-  while (blocks.at(-1)?.isTextblock && blocks.at(-1)!.content.size === 0)
-    blocks.pop()
-  return blocks
-}
-
-/** Nodes whose `id` an editor derives from their text after load (Milkdown's heading ids). */
-const DERIVED_ID = new Set(['heading'])
-
-/** Node equality that leaves out attributes Markdown does not hold. */
-function sameNode(a: ProseNode, b: ProseNode): boolean {
-  if (a.isText || b.isText) return a.eq(b)
-  const markup = DERIVED_ID.has(a.type.name)
-    ? a.hasMarkup(b.type, { ...b.attrs, id: a.attrs.id }, b.marks)
-    : a.sameMarkup(b)
-  if (!markup || a.childCount !== b.childCount) return false
-  for (let index = 0; index < a.childCount; index++)
-    if (!sameNode(a.child(index), b.child(index))) return false
-  return true
-}
-
-const sameContent = (a: ProseNode, b: ProseNode) => {
-  const ours = blocksOf(a)
-  const saved = blocksOf(b)
-  return (
-    ours.length === saved.length &&
-    ours.every((block, index) => sameNode(block, saved[index]!))
-  )
-}
-
 async function canonicalSource(note: AskedNote, signal: AbortSignal) {
   const source = note.documentSource
   if (!source) return undefined
@@ -215,14 +174,9 @@ async function canonicalSource(note: AskedNote, signal: AbortSignal) {
     { documentId: source.documentId, schema: 'theorem-document/2' },
     { abortSignal: signal },
   )
-  const markdown =
-    snapshot.canonical.placement === 'inline'
-      ? noteMarkdown(fromBase64(snapshot.canonical.bytesBase64))
-      : undefined
-  if (
-    markdown === undefined ||
-    !sameContent(source.doc, source.parse(splitFrontmatter(markdown).body))
-  )
+  // The server's reading of the saved document (a page's Markdown projection), not the canonical bytes.
+  const markdown = snapshot.markdownProjection
+  if (!source.matchesSaved(splitFrontmatter(markdown).body))
     throw new Error(
       'The selected note differs from its saved document. Save or refresh the note, then select the passage again.',
     )

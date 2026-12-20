@@ -1,4 +1,4 @@
-// SOURCING: none — bun:test over happy-dom, the CRM's in-memory register (components/crm/fixture, with a Task class added) behind window.fetch and installFakeTheorem for the Files and reminders routes, and a real EditorView for the live task plugin. One test per acceptance ID: NP-TASK-02, NP-TASK-03, NP-TASK-04, NP-TASK-05, NP-TASK-06
+// SOURCING: none — bun:test over happy-dom, the CRM's in-memory register (components/crm/fixture, with a Task class added) behind window.fetch and installFakeTheorem for the Files and reminders routes. One test per acceptance ID: NP-TASK-03, NP-TASK-04, NP-TASK-05, NP-TASK-06
 import {
   afterAll,
   afterEach,
@@ -7,9 +7,6 @@ import {
   expect,
   test,
 } from 'bun:test'
-import { Schema } from '@milkdown/kit/prose/model'
-import { EditorState } from '@milkdown/kit/prose/state'
-import { EditorView } from '@milkdown/kit/prose/view'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import {
@@ -40,19 +37,11 @@ import {
   taskOf,
   todayFilter,
 } from '@/lib/theorem/notes-index/tasks'
-import type { TaskView } from '@/lib/theorem/notes-index/tasks'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { OccurrenceLog, RecurrenceEditor } from './recurrence-editor'
 import { buildRule, describeRule, parseRule } from './recurrence'
 import { ReminderControl } from './reminders'
 import { ContextTasks, DayTasks } from './task-list'
-import { useNotesCommands } from '../commands/registry'
-import { trackViews } from '../editor-plugins/editor-views'
-import { useNotesWorkspace } from '../notes-workspace-state'
-import { installTaskCommands } from './task-commands'
-import { convertTodoCommand, taskLivePlugin } from './task-live-plugin'
-import type { TaskLiveHost } from './task-live-plugin'
-import { useTaskLive } from './use-task-live'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -257,170 +246,6 @@ test("NP-TASK-04: a task dated today shows in today's note, and a context object
   await waitFor(() => text(context.container).includes('Brief Noor'))
   expect(text(context.container)).not.toContain('Call Rosa')
 })
-
-// --------------------------------------------------------------- NP-TASK-02
-
-const schema = new Schema({
-  nodes: {
-    doc: { content: 'block+' },
-    paragraph: { group: 'block', content: 'text*', toDOM: () => ['p', 0] },
-    bullet_list: {
-      group: 'block',
-      content: 'list_item+',
-      toDOM: () => ['ul', 0],
-    },
-    list_item: {
-      content: 'paragraph',
-      attrs: { checked: { default: null } },
-      toDOM: () => ['li', 0],
-    },
-    text: {},
-  },
-})
-const todo = (value: string, checked: boolean | null = false) =>
-  schema.node('list_item', { checked }, [
-    schema.node('paragraph', null, [schema.text(value)]),
-  ])
-const mount = (items: string[], host: TaskLiveHost) => {
-  const dom = document.createElement('div')
-  document.body.append(dom)
-  const view: EditorView = new EditorView(dom, {
-    state: EditorState.create({
-      doc: schema.node('doc', null, [
-        schema.node(
-          'bullet_list',
-          null,
-          items.map((i) => todo(i)),
-        ),
-      ]),
-      plugins: [taskLivePlugin(host)],
-    }),
-    dispatchTransaction: (tr) => view.updateState(view.state.apply(tr)),
-  })
-  return view
-}
-const doing: TaskView = {
-  id: 'task:1',
-  title: 'call Rosa',
-  status: 'Doing',
-  category: 'in_progress',
-  priority: 3,
-  date: '2026-11-30',
-  deadline: '2026-12-05',
-  context: [],
-  occurrences: [],
-}
-
-test('NP-TASK-02: a converted to-do shows its task live in the note, with status, priority, date and deadline, and ticking it completes the task', () => {
-  const toggled: string[] = []
-  const view = mount(['call Rosa ^abc123', 'plain to-do'], {
-    taskFor: (id) => (id === 'abc123' ? doing : undefined),
-    subscribe: () => () => undefined,
-    toggle: (t) => toggled.push(t.id),
-    open: () => undefined,
-    convert: () => undefined,
-  })
-  const live = view.dom.querySelectorAll('[data-task-live]')
-  expect(live).toHaveLength(1)
-  expect(live[0]!.textContent).toContain('Doing')
-  expect(live[0]!.textContent).toContain('High')
-  expect(live[0]!.textContent).toContain('2026-11-30')
-  expect(live[0]!.textContent).toContain('Due 2026-12-05')
-  live[0]!.querySelector<HTMLElement>('[aria-label="Complete task"]')!.click()
-  expect(toggled).toEqual(['task:1'])
-})
-
-test('NP-TASK-02: converting a to-do gives its block an id and makes a Task whose source names that block', async () => {
-  const converted: Array<{ text: string; blockId: string }> = []
-  const view = mount(['call Rosa'], {
-    taskFor: () => undefined,
-    subscribe: () => () => undefined,
-    toggle: () => undefined,
-    open: () => undefined,
-    convert: (t) => converted.push(t),
-  })
-  view.dispatch(
-    view.state.tr.setSelection(
-      (await import('@milkdown/kit/prose/state')).TextSelection.create(
-        view.state.doc,
-        4,
-      ),
-    ),
-  )
-  const host: TaskLiveHost = {
-    taskFor: () => undefined,
-    subscribe: () => () => undefined,
-    toggle: () => undefined,
-    open: () => undefined,
-    convert: (t) => converted.push(t),
-  }
-  expect(convertTodoCommand(host)(view.state, view.dispatch)).toBe(true)
-  const [made] = converted
-  expect(made!.text).toBe('call Rosa')
-  expect(made!.blockId).toMatch(/^[a-z0-9]{6}$/)
-  expect(view.state.doc.textContent).toBe(`call Rosa ^${made!.blockId}`)
-
-  // Through the hook: the record is created with the block as its source and
-  // then shows live in the note.
-  let live: ReturnType<typeof useTaskLive> | undefined
-  function Probe() {
-    live = useTaskLive('doc:note1')
-    return null
-  }
-  await mountAt('/', () => <Probe />)
-  await act(async () =>
-    live!.host.convert({ text: 'call Rosa', blockId: 'k3x9ab' }),
-  )
-  await waitFor(() => verbs('create_one').length > 0)
-  expect(verbs('create_one')[0]!.input).toMatchObject({
-    title: 'call Rosa',
-    status: 'To do',
-    source: 'doc:doc:note1#^k3x9ab',
-  })
-  await waitFor(() => live!.host.taskFor('k3x9ab'))
-})
-
-test("NP-TASK-02: Convert to task is a Notes command that converts the to-do at the cursor of the active pane's editor", async () => {
-  const { TextSelection } = await import('@milkdown/kit/prose/state')
-  const converted: Array<{ text: string; blockId: string }> = []
-  const host: TaskLiveHost = {
-    taskFor: () => undefined,
-    subscribe: () => () => undefined,
-    toggle: () => undefined,
-    open: () => undefined,
-    convert: (t) => converted.push(t),
-  }
-  const pane = document.createElement('div')
-  pane.dataset.notePane = 'note:doc1'
-  document.body.append(pane)
-  const view: EditorView = new EditorView(pane, {
-    state: EditorState.create({
-      doc: schema.node('doc', null, [
-        schema.node('bullet_list', null, [todo('call Rosa')]),
-      ]),
-      plugins: [taskLivePlugin(host), trackViews()],
-    }),
-    dispatchTransaction: (tr) => view.updateState(view.state.apply(tr)),
-  })
-  view.dispatch(
-    view.state.tr.setSelection(TextSelection.create(view.state.doc, 4)),
-  )
-  useNotesWorkspace.setState({ active: 'note:doc1' })
-  installTaskCommands()
-  const command = useNotesCommands.getState().commands.get('notes.convert-todo')
-  expect(command?.label).toBe('Convert to task')
-  expect(command!.run({ queryClient: new QueryClient() })).toBe(true)
-  expect(converted).toHaveLength(1)
-  expect(converted[0]!.text).toBe('call Rosa')
-  expect(view.state.doc.textContent).toBe(`call Rosa ^${converted[0]!.blockId}`)
-  // With no active editor the command does nothing.
-  useNotesWorkspace.setState({ active: undefined })
-  expect(command!.run({ queryClient: new QueryClient() })).toBe(false)
-  view.destroy()
-  pane.remove()
-})
-
-// --------------------------------------------------------------- NP-TASK-05
 
 test('NP-TASK-05: the recurrence editor writes the RRULE, and the occurrence log lists what was completed and skipped, with the verbs for the next one', async () => {
   expect(buildRule({ freq: 'WEEKLY', interval: 1, days: ['MO'] })).toBe(

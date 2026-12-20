@@ -20,7 +20,6 @@ import { fileShape } from '@/lib/theorem/note-kinds'
 import { attentionLabel, useOrganizedViews } from '@/lib/theorem/organization'
 import { useImageUrl } from '@/lib/theorem/uploads'
 import { cn } from '@/lib/utils'
-import { rendererFor } from '../blocks/registry'
 import { uploadClient } from './upload-client'
 
 const MediaPanel = lazy(async () => ({
@@ -36,6 +35,13 @@ const PdfPanel = lazy(async () => ({
 }))
 const PdfCard = lazy(async () => ({
   default: (await import('@/components/handlers/pdf/pdf-handler')).PdfCard,
+}))
+
+const CollectionBlock = lazy(async () => ({
+  default: (await import('../blocks/collection-block')).CollectionBlock,
+}))
+const QueryBlock = lazy(async () => ({
+  default: (await import('../queries/query-block')).QueryBlock,
 }))
 
 /** What blocks with their own controls mark, so the editor leaves their events alone. */
@@ -354,21 +360,31 @@ export function EmbedBlock({
     case 'space':
       return <SpaceBlock embed={embed} fill={fill} />
     default: {
-      const Render = rendererFor(embed.kind)
-      // eslint-disable-next-line react-hooks/static-components -- the registry returns each installed block's module-level renderer.
-      if (Render && !preview) return <Render embed={embed} />
-      // A kind no installed block draws keeps its reference, readable.
-      return (
+      // A kind nothing here draws keeps its reference, readable.
+      const card = (
         <div className={cn(CARD, fill && 'h-full')} data-missing-renderer="">
           <Icon.Link className="size-4 shrink-0 text-ink-muted" />
           <Details title={embed.title ?? embed.id} detail={embed.kind} />
         </div>
       )
+      const Live =
+        embed.kind === 'collection'
+          ? CollectionBlock
+          : embed.kind === 'query'
+            ? QueryBlock
+            : undefined
+      return Live && !preview ? (
+        <Suspense fallback={card}>
+          <Live embed={embed} />
+        </Suspense>
+      ) : (
+        card
+      )
     }
   }
 }
 
-/** A data fence's rows. Static, so Crepe's preview can take it as markup too. */
+/** A data fence's rows. */
 export function DataTable({ csv }: { csv: string }) {
   const { names, rows } = parseDelimited(csv)
   return (

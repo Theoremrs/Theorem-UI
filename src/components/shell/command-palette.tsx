@@ -53,7 +53,12 @@ import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
 import { useMediaHits } from '@/lib/theorem/notes-index/media'
 import { useNoteHits } from '@/lib/theorem/notes-index/search'
 import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
-import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
+import {
+  createNote,
+  noteLibraryKey,
+  primeNote,
+  titledBlocks,
+} from '@/lib/theorem/notes'
 import {
   projectOfPatch,
   usePatchList,
@@ -197,7 +202,7 @@ function useGroups(
         run: () => {
           const aside = takeBeside()
           close()
-          void createNote(`# ${needle}\n`).then((note) => {
+          void createNote(titledBlocks(needle)).then((note) => {
             primeNote(queryClient, note)
             void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
             if (

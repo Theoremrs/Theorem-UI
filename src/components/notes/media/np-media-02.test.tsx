@@ -1,4 +1,4 @@
-// SOURCING: bun:test over the real MediaObjectView with a real PDF (pdf.js on @napi-rs/canvas, as the PDF handler's tests draw it), the highlight block plugin in a ProseMirror editor, and the shared note cache the body is held in
+// SOURCING: bun:test over the real MediaObjectView with a real PDF (pdf.js on @napi-rs/canvas, as the PDF handler's tests draw it), and the shared note cache the body is held in
 import {
   afterAll,
   afterEach,
@@ -16,16 +16,10 @@ import { mockCanvas } from '../../../../test/canvas'
 import { mockLayout } from '../../../../test/layout'
 import { cleanup, click, waitFor } from '../../../../test/blocks/render'
 import { fakeWorkspace } from '../../../../test/workspace'
-import { highlightBlocks, useHighlightJump } from './highlight-blocks'
+import { useHighlightJump } from './highlight-blocks'
 import { useMediaPageRequest } from './media-page-request'
 import { mintBlockId, parseHighlights, withHighlight } from './highlights'
-import {
-  editorWith,
-  filesRoutes,
-  queries,
-  renderWith,
-  seedNote,
-} from './media-test-kit'
+import { filesRoutes, queries, renderWith, seedNote } from './media-test-kit'
 
 const PDF = await Bun.file(
   new URL(
@@ -74,31 +68,9 @@ describe('NP-MEDIA-02 highlight blocks', () => {
     // Deleting the block deletes the highlight.
     expect(parseHighlights('Notes\n')).toEqual([])
   })
-
-  test('pressing a highlight block names its page, so the PDF jumps to it', async () => {
-    const { view, host, schema } = editorWith([highlightBlocks()])
-    const callout = schema.node(
-      'callout',
-      { kind: 'highlight', title: 'Page 2' },
-      [schema.node('paragraph', null, [schema.text('a sentence ^k3x9ab')])],
-    )
-    await act(async () => {
-      view.dispatch(view.state.tr.insert(view.state.doc.content.size, callout))
-    })
-    const block = host.querySelector<HTMLElement>(
-      '[data-highlight-id="k3x9ab"]',
-    )!
-    expect(block.dataset.highlightPage).toBe('2')
-    await act(async () => {
-      block.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(useHighlightJump.getState().jump).toEqual({ id: 'k3x9ab', page: 2 })
-    view.destroy()
-    host.remove()
-  })
 })
 
-/** The PDF object's page, with its body listing each highlight block by id. */
+/** The PDF object's page, with its body drawing each highlight's block as Editor.js does. */
 async function pdfObject(client: ReturnType<typeof queries>) {
   const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView')
   const view = await renderWith(
@@ -111,7 +83,7 @@ async function pdfObject(client: ReturnType<typeof queries>) {
           {parseHighlights(
             client.getQueryData<Note>(noteKey(id))!.markdown,
           ).map((h) => (
-            <div key={h.id} data-highlight-id={h.id}>
+            <div key={h.id} className="ce-block" data-id={h.id}>
               {h.text}
             </div>
           ))}
@@ -177,9 +149,7 @@ test('NP-MEDIA-02: selecting text in the PDF adds a highlight block, and its mar
   await click(mark)
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
   expect(scrollIntoView.mock.contexts[0]).toBe(
-    container.querySelector(
-      `div[data-body] [data-highlight-id="${highlight!.id}"]`,
-    ),
+    container.querySelector(`div[data-body] [data-id="${highlight!.id}"]`),
   )
 
   // Deleting the block removes the mark.
@@ -216,7 +186,7 @@ test('NP-MEDIA-02: pressing a highlight block in the body scrolls the PDF to its
   await waitFor(() => container.textContent.includes('2 pages'))
   scrollTo.mockClear()
   await act(async () => {
-    useHighlightJump.setState({ jump: { id: 'abc123', page: 2 } })
+    container.querySelector<HTMLElement>('[data-id="abc123"]')!.click()
   })
   // Page 2 starts below page 1 and the gap between them.
   const top = await waitFor(() =>

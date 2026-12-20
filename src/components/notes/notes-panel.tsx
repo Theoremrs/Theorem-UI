@@ -98,7 +98,7 @@ import {
   stepKeys,
 } from './note-drop'
 import type { DropStep } from './note-drop'
-import { createNote, primeNote, useNoteStatus } from '@/lib/theorem/notes'
+import { importNote, primeNote, useNoteStatus } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { ClassIcon } from '@/components/objects/class-icon'
 import { openPane, useNewObject } from '@/components/objects/object-actions'
@@ -129,10 +129,8 @@ import { useWorkspaces } from '@/lib/workspace/workspaces'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
 import { useRecordAudio } from './media/record-audio'
-import { installTaskCommands } from './tasks/task-commands'
 
 installBookmarks()
-installTaskCommands()
 installTypeChange()
 installProperties()
 
@@ -175,7 +173,7 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const queryClient = useQueryClient()
   // Markdown files dropped on the notes make a note each.
   const dropFiles = useMutation({
-    mutationFn: (files: File[]) => importMarkdownFiles(files, createNote),
+    mutationFn: (files: File[]) => importMarkdownFiles(files, importNote),
     onSuccess: (notes) => {
       for (const note of notes) primeNote(queryClient, note)
       void refreshLibrary(queryClient)
@@ -1270,7 +1268,10 @@ function SectionsMenu({
                                 <span className="min-w-0 flex-1 truncate">
                                   {into.name}
                                   {isFiled && (
-                                    <span className="sr-only"> (filed here)</span>
+                                    <span className="sr-only">
+                                      {' '}
+                                      (filed here)
+                                    </span>
                                   )}
                                 </span>
                               </ContextMenu.CheckboxItem>

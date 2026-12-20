@@ -36,12 +36,23 @@ export function syncDirectory(account: string): string {
  * and a pane closing must not close it under them.
  */
 const stores = new Map<string, LocalStore>()
+let storeOverrideForTests: ((account: string) => LocalStore) | undefined
+
+/** Test seam for harnesses without browser OPFS/Workers (e.g. `fakeVault({ pages: true })`). */
+export function setNoteStoreForTests(
+  factory: ((account: string) => LocalStore) | undefined,
+): void {
+  storeOverrideForTests = factory
+  stores.clear()
+}
 
 /** The account's store, opened on first use. */
 export function noteStore(account: string): LocalStore {
   const held = stores.get(account)
   if (held !== undefined) return held
-  const store = createLocalStore({ directory: syncDirectory(account), account })
+  const store = storeOverrideForTests
+    ? storeOverrideForTests(account)
+    : createLocalStore({ directory: syncDirectory(account), account })
   stores.set(account, store)
   return store
 }

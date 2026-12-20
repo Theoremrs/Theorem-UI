@@ -1,9 +1,5 @@
-// SOURCING: none — bun:test support for the media lane's tests: a QueryClient around a view, the Files routes a media object reads (properties, backlinks, entries), and a one-paragraph ProseMirror editor with the wikiEmbed node, which is what paste and drop reach.
+// SOURCING: none — bun:test support for the media lane's tests: a QueryClient around a view, and the Files routes a media object reads (properties, backlinks, entries).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Schema } from '@milkdown/kit/prose/model'
-import type { Plugin } from '@milkdown/kit/prose/state'
-import { EditorState } from '@milkdown/kit/prose/state'
-import { EditorView } from '@milkdown/kit/prose/view'
 import type { ReactNode } from 'react'
 import { primeNote } from '@/lib/theorem/notes'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
@@ -89,39 +85,3 @@ export function seedNote(
     retired: false,
   } as unknown as Note)
 }
-
-const schema = new Schema({
-  nodes: {
-    doc: { content: 'block+' },
-    paragraph: { group: 'block', content: 'inline*', toDOM: () => ['p', 0] },
-    text: { group: 'inline' },
-    wikiEmbed: {
-      group: 'inline',
-      inline: true,
-      atom: true,
-      attrs: { value: { default: '' }, alias: { default: null } },
-      toDOM: (node) => ['span', { 'data-wiki-embed': node.attrs.value }],
-    },
-    callout: {
-      group: 'block',
-      content: 'block+',
-      attrs: { kind: { default: 'note' }, title: { default: null } },
-      toDOM: () => ['div', { 'data-callout': '' }, 0],
-    },
-  },
-})
-
-/** A ProseMirror editor holding `text`, with the plugins under test. */
-export function editorWith(plugins: Plugin[], text = '') {
-  const host = document.createElement('div')
-  document.body.append(host)
-  const doc = schema.node('doc', null, [
-    schema.node('paragraph', null, text ? [schema.text(text)] : []),
-  ])
-  const view = new EditorView(host, {
-    state: EditorState.create({ doc, plugins }),
-  })
-  return { view, host, schema }
-}
-
-export { schema as editorSchema }

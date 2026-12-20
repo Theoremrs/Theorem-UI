@@ -1,4 +1,4 @@
-// SOURCING: lib/theorem/notes (fetchNote and createNote: a copy is a new Documents v2 document made from the source's Markdown, which carries its frontmatter properties) and components/records/api createRecord (the register's create_one with the source's values) for a record; context-actions' registerContextAction so Duplicate is one menu item on every surface that names an object. NP-TYPE-03
+// SOURCING: lib/theorem/notes (fetchNote and copyNote: a copy of a page is a new Documents v2 page holding the source's blocks; a legacy note is copied from its Markdown through importNote) and components/records/api createRecord (the register's create_one with the source's values) for a record; context-actions' registerContextAction so Duplicate is one menu item on every surface that names an object. NP-TYPE-03
 import type { QueryClient } from '@tanstack/react-query'
 import { createRecord } from '@/components/records/api'
 import { recordItemId } from '@/components/records/model'
@@ -6,8 +6,10 @@ import { registerContextAction } from '@/components/context-actions/context-acti
 import { Icon } from '@/components/icons'
 import type { ObjectEntry, ObjectRef } from '@/lib/objects/library'
 import {
-  createNote,
+  copyNote,
   fetchNote,
+  importNote,
+  isPageNote,
   noteLibraryKey,
   primeNote,
 } from '@/lib/theorem/notes'
@@ -34,7 +36,7 @@ export const bindDuplicate = (client: QueryClient) => {
 
 /**
  * A copy of an object under a new id. A Page is created from the source's
- * text; a record from its values through create_one, its name marked "copy".
+ * blocks; a record from its values through create_one, its name marked "copy".
  * The source and the links to it are not touched.
  */
 export async function duplicateEntry(
@@ -43,7 +45,10 @@ export async function duplicateEntry(
 ): Promise<ObjectRef> {
   if (entry.documentId && entry.cls.native === 'page') {
     const source = await fetchNote(entry.documentId)
-    const note = await createNote(copyMarkdown(source.markdown))
+    // A page is copied block for block; a legacy note only has its Markdown to give.
+    const note = isPageNote(source)
+      ? await copyNote(source, COPY)
+      : await importNote(copyMarkdown(source.markdown))
     if (client) {
       primeNote(client, note)
       void client.invalidateQueries({ queryKey: noteLibraryKey })

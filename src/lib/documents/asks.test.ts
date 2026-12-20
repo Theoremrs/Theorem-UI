@@ -15,9 +15,6 @@ import type { ObjectEntry } from '@/lib/objects/library'
 import { askAbout, resumeAsks, stopAsk, writeNote } from './asks'
 import { entryReference } from './mentions'
 import type { AskedNote } from './asks'
-import { Schema } from '@milkdown/kit/prose/model'
-import { encodeNote } from '@/lib/theorem/note-canonical'
-import { toBase64 } from '@/lib/blocks/state'
 
 type Send = { key: string; text: string; contextReferences: unknown }
 
@@ -32,22 +29,9 @@ let documentReads: string[] = []
 let documentPosition = 17
 let documentFailure = false
 let savedMarkdown = 'The whole note.'
-const schema = new Schema({
-  nodes: {
-    doc: { content: '(paragraph | heading)+' },
-    paragraph: { content: 'text*' },
-    heading: { content: 'text*', attrs: { id: { default: '' } } },
-    text: {},
-  },
-})
-const parse = (text: string) =>
-  schema.node('doc', null, [
-    schema.node('paragraph', null, text ? schema.text(text) : undefined),
-  ])
 const documentSource = (text = 'The whole note.') => ({
   documentId: 'document-42',
-  doc: parse(text),
-  parse,
+  matchesSaved: (saved: string) => saved.trim() === text.trim(),
 })
 /** How the next sends are answered, in place of a run. */
 let refusals: Response[] = []
@@ -104,11 +88,9 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
         documentKind: 'authored',
         revision: { position: documentPosition, contentDigest: 'hash' },
       },
-      canonical: {
-        placement: 'inline',
-        bytesBase64: toBase64(encodeNote(savedMarkdown)),
-      },
-      markdownProjection: 'STALE PROJECTION MUST NOT BE USED',
+      // A page's projection is the server's reading of its blocks; the bytes themselves are not parsed here.
+      canonical: { placement: 'inline', bytesBase64: '' },
+      markdownProjection: savedMarkdown,
     })
   }
   if (path.endsWith('/events')) {
@@ -298,37 +280,9 @@ test('frontmatter does not change the saved prose selection', async () => {
   ])
 })
 
-test('the empty paragraph an editor keeps after a last block is not an unsaved edit', async () => {
-  const note = {
-    ...aNote(),
-    documentSource: {
-      ...documentSource(),
-      doc: schema.node('doc', null, [
-        schema.node('paragraph', null, schema.text('The whole note.')),
-        schema.node('paragraph'),
-      ]),
-    },
-  }
-  const id = ask(note, 'Explain')
-  await settled(note, id, 'done')
-  expect(sends).toHaveLength(1)
-})
-
-test('a heading id the editor derived from its text is not an unsaved edit', async () => {
-  savedMarkdown = '# Leverage points'
-  const heading = (id: string) =>
-    schema.node('heading', { id }, schema.text('Leverage points'))
-  const note = {
-    ...aNote(),
-    documentSource: {
-      documentId: 'document-42',
-      doc: schema.node('doc', null, [heading('leverage-points')]),
-      parse: (markdown: string) =>
-        schema.node('doc', null, [
-          markdown.startsWith('# ') ? heading('') : parse(markdown).child(0),
-        ]),
-    },
-  }
+test('trailing whitespace in the saved body is not an unsaved edit', async () => {
+  savedMarkdown = 'The whole note.\n\n'
+  const note = { ...aNote(), documentSource: documentSource() }
   const id = ask(note, 'Explain')
   await settled(note, id, 'done')
   expect(sends).toHaveLength(1)

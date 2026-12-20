@@ -5,27 +5,74 @@ import type { Components, ExtraProps } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
+import mime from 'mime'
 import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram'
 import { Icon } from '@/components/icons'
 import { EMBED_LANGUAGE, parseEmbed } from '@/lib/theorem/embeds'
+import type { EmbedRef } from '@/lib/theorem/embeds'
+import { imageSource } from '@/lib/theorem/uploads'
 import { cn } from '@/lib/utils'
 import { DataTable, EmbedBlock, NoteImage } from './kinds/embed-block'
+import { isTitledBlock, remarkNoteBlocks } from './note-blocks-reader'
 
-const REMARK = [remarkGfm, remarkMath]
+const REMARK = [remarkGfm, remarkMath, remarkNoteBlocks]
 const REHYPE = [rehypeKatex]
 
 /** Embeds inside an excerpt collapse to a chip; a card inside a card would recurse. */
 function EmbedChip({ source }: { source: string }) {
   const ref = parseEmbed(source)
+  return <Chip name={ref?.title ?? ref?.id ?? 'Embed'} />
+}
+
+function Chip({ name }: { name: string }) {
   return (
     <span className="not-prose inline-flex items-center gap-1 rounded-md bg-frame px-1.5 py-0.5 text-xs text-ink-muted">
       <Icon.Link className="size-3" />
-      {ref?.title ?? ref?.id ?? 'Embed'}
+      {name}
     </span>
   )
 }
 
+/** The file or web page a titled link stands for, from the link and the words it was written over. */
+function titledEmbed(
+  kind: 'attachment' | 'bookmark',
+  node: ExtraProps['node'],
+): EmbedRef {
+  const href = node?.properties.href
+  const id = typeof href === 'string' ? href : ''
+  const words = node?.children[0]
+  const title = words?.type === 'text' ? words.value : undefined
+  return kind === 'bookmark'
+    ? { kind: 'link', id, title: title === id ? undefined : title }
+    : {
+        kind: 'file',
+        id,
+        title,
+        mime: mime.getType(title ?? '') ?? undefined,
+      }
+}
+
+/** The server's Markdown names an uploaded image by its id alone. */
+const ExcerptImage: Components['img'] = ({ src, alt }) => (
+  <NoteImage
+    src={typeof src === 'string' ? imageSource(src) : undefined}
+    alt={alt}
+    className="max-w-full rounded-md"
+  />
+)
+
 const flat: Components = {
+  img: ExcerptImage,
+  a({ node, title, children, ...props }) {
+    if (!isTitledBlock(title))
+      return (
+        <a title={title} {...props}>
+          {children}
+        </a>
+      )
+    const embed = titledEmbed(title, node)
+    return <Chip name={embed.title ?? embed.id} />
+  },
   code({ className, children, ...props }) {
     if (className === `language-${EMBED_LANGUAGE}`)
       return <EmbedChip source={String(children)} />
@@ -52,6 +99,17 @@ function fenceOf(node: ExtraProps['node']) {
 }
 
 const live: Components = {
+  a({ node, title, children, ...props }) {
+    return isTitledBlock(title) ? (
+      <div className="not-prose my-2">
+        <EmbedBlock embed={titledEmbed(title, node)} />
+      </div>
+    ) : (
+      <a title={title} {...props}>
+        {children}
+      </a>
+    )
+  },
   pre({ node, children, ...props }) {
     const fence = fenceOf(node)
     if (fence?.language === 'mermaid')
@@ -69,13 +127,7 @@ const live: Components = {
     }
     return <pre {...props}>{children}</pre>
   },
-  img: ({ src, alt }) => (
-    <NoteImage
-      src={typeof src === 'string' ? src : undefined}
-      alt={alt}
-      className="max-w-full rounded-md"
-    />
-  ),
+  img: ExcerptImage,
 }
 
 export function NoteExcerpt({

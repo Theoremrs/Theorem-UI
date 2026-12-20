@@ -1,9 +1,12 @@
-// SOURCING: the context-action registry (./context-actions) filled with what Theorem UI already does: a page's note tools for formatting (notes/note-tools), the clipboard, useOpenObject for Open, useUpdateRecord with the class's board field for Move (the same update a board drag makes), and the canvas composer (canvas/composer-state) with CANVAS_ACTIONS for the Theorem group. Each default is a contribution like any other; nothing reads them by name.
+// SOURCING: the context-action registry (./context-actions) filled with what Theorem UI already does: a page's editor for formatting (notes/page/page-editors), the clipboard, useOpenObject for Open, useUpdateRecord with the class's board field for Move (the same update a board drag makes), and the canvas composer (canvas/composer-state) with CANVAS_ACTIONS for the Theorem group. Each default is a contribution like any other; nothing reads them by name.
 import {
+  ArrowRightLeft,
   ArrowUpRight,
   Bold,
+  CheckSquare,
   Columns2,
   Copy,
+  FileSymlink,
   Italic,
   Link2,
   Lightbulb,
@@ -18,13 +21,11 @@ import {
   copyText,
   referenceAt,
 } from '@/components/notes/commands/references'
-import {
-  useEditorViews,
-  viewOfPane,
-} from '@/components/notes/editor-plugins/editor-views'
-import { useNoteTools } from '@/components/notes/note-tools'
-import type { NoteMark } from '@/components/notes/note-tools'
 import { useNoteView } from '@/components/notes/note-view'
+import {
+  pageEditorIn,
+  runPageAction,
+} from '@/components/notes/page/page-editors'
 import { useUpdateRecord } from '@/components/records/queries'
 import { boardField } from '@/lib/objects/classes'
 import { registerContextAction } from './context-actions'
@@ -36,9 +37,6 @@ import type {
 
 const hasContext = (t: ContextTarget) =>
   t.sources.length > 0 || t.records.length > 0
-
-const toolsOf = (t: ContextTarget) =>
-  t.toolsKey ? useNoteTools.getState().tools[t.toolsKey] : undefined
 
 /** Opens the composer on exactly the target's documents and records. */
 function compose({ target, anchor }: ContextActionEnv, start?: string) {
@@ -52,11 +50,10 @@ function compose({ target, anchor }: ContextActionEnv, start?: string) {
 }
 
 /** The editor of the pane a page action was opened in. */
-const pageView = (t: ContextTarget) =>
-  viewOfPane(useEditorViews.getState().views, t.toolsKey)
+const pageEditor = (t: ContextTarget) => pageEditorIn(t.toolsKey)
 
 const mark = (
-  id: NoteMark,
+  id: 'bold' | 'italic',
   label: string,
   icon: ContextAction['icon'],
   order: number,
@@ -66,8 +63,12 @@ const mark = (
   label,
   icon,
   order,
-  applies: (t) => t.origin === 'page' && !!t.quote && !!toolsOf(t),
-  run: ({ target }) => toolsOf(target)?.toggleMark(id),
+  applies: (t) =>
+    t.origin === 'page' &&
+    !!t.quote &&
+    !!pageEditor(t)?.controller.getState().editable,
+  run: ({ target }) =>
+    void runPageAction(pageEditor(target), `mark:${id}`, target.selection),
 })
 
 const theorem = (
@@ -120,7 +121,6 @@ function MoveItems({
 export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
   mark('bold', 'Bold', Bold, 10),
   mark('italic', 'Italic', Italic, 20),
-  mark('link', 'Link', Link2, 30),
   {
     id: 'edit.copy',
     group: 'edit',
@@ -129,6 +129,54 @@ export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
     order: 40,
     applies: (t) => !!t.quote,
     run: ({ target }) => void navigator.clipboard.writeText(target.quote!),
+  },
+  {
+    id: 'edit.convertToTask',
+    group: 'edit',
+    label: 'Convert to task',
+    icon: CheckSquare,
+    order: 42,
+    applies: (t) =>
+      t.origin === 'page' &&
+      !!pageEditor(t)?.controller.getState().editable,
+    run: ({ target }) =>
+      void runPageAction(
+        pageEditor(target),
+        'structure:convert-to-task',
+        target.selection,
+      ),
+  },
+  {
+    id: 'edit.turnIntoPage',
+    group: 'edit',
+    label: 'Turn into Page',
+    icon: FileSymlink,
+    order: 45,
+    applies: (t) =>
+      t.origin === 'page' &&
+      !!pageEditor(t)?.controller.getState().editable,
+    run: ({ target }) =>
+      void runPageAction(
+        pageEditor(target),
+        'structure:turn-into-page',
+        target.selection,
+      ),
+  },
+  {
+    id: 'edit.moveBlocks',
+    group: 'edit',
+    label: 'Move to…',
+    icon: ArrowRightLeft,
+    order: 46,
+    applies: (t) =>
+      t.origin === 'page' &&
+      !!pageEditor(t)?.controller.getState().editable,
+    run: ({ target }) =>
+      void runPageAction(
+        pageEditor(target),
+        'structure:move-to-note',
+        target.selection,
+      ),
   },
   {
     id: 'edit.move',
@@ -183,7 +231,7 @@ export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
       const documentId =
         target.entry?.documentId ?? target.sources[0]?.documentId
       if (!documentId) return void copyText(target.entry!.ref)
-      void copyText(referenceAt(documentId, pageView(target)))
+      void copyText(referenceAt(documentId, pageEditor(target)))
     },
   },
   {
@@ -193,10 +241,10 @@ export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
     icon: Link2,
     order: 45,
     applies: (t) =>
-      t.origin === 'page' && !!pageView(t) && t.sources.length === 1,
+      t.origin === 'page' && !!pageEditor(t) && t.sources.length === 1,
     run: ({ target }) =>
       void copyText(
-        blockReferenceAt(target.sources[0]!.documentId, pageView(target)!),
+        blockReferenceAt(target.sources[0]!.documentId, pageEditor(target)!),
       ),
   },
   {

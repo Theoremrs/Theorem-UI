@@ -89,7 +89,7 @@ export function linkBlock(url: string, title?: string): PickedBlock {
   return { title: title || host, markdown: embedFence(embed), shape: 'link' }
 }
 
-function LinkPrompt({
+export function LinkPrompt({
   open,
   onOpenChange,
   onPick,

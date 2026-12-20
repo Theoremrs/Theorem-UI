@@ -1,21 +1,45 @@
 // SOURCING: stories/fake-theorem (the fetch the real SDK client runs against), node:crypto (the sha256 Files reports as a content hash), lib/theorem/note-canonical (encodeNote for a snapshot, mergeText as theorem-files merge_text) and note-blocks (splitBlocks, the blocks Theorem reads out of Markdown). Test support: a Theorem in memory that keeps the Files rules for a note body (PUT /content under If-Match, a merge onto the head when the base is an earlier text, 412 for a base it never held) and the contract's block and section reads and several-document transaction.
+import * as A from '@automerge/automerge'
+import {
+  PageSession,
+  encodeHeads,
+  pageCapabilities,
+} from '@theorem/automerge-editorjs'
+import type { PageDocument } from '@theorem/automerge-editorjs'
 import { createHash } from 'node:crypto'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
+import { setNoteStoreForTests } from '@/components/notes/engine/sync'
+import { pageFromMarkdown } from '@/lib/pages/note-markdown'
 import { encodeNote, mergeText } from '@/lib/theorem/note-canonical'
 import { splitBlocks } from '@/lib/theorem/note-blocks'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
+import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
+import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
+import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+
+const CAPABILITIES = pageCapabilities(
+  registrationJson,
+)
 
 const toBase64 = (bytes: Uint8Array) =>
   btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
 
+const fromBase64 = (text: string) =>
+  Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+
 const hashOf = (markdown: string) =>
   createHash('sha256').update(markdown).digest('hex')
+
+const sha256Digest = (bytes: Uint8Array) =>
+  `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 
 type Stored = {
   markdown: string
   position: number
   path: string
+  /** Canonical Automerge page when `options.pages` is enabled. */
+  page?: PageDocument
   /** Every text the note has held, by hash: a base the server can merge from. */
   held: Map<string, string>
   /** An origin other than a person's own, as Theorem records it. */
@@ -38,7 +62,10 @@ const json = (status: number, body: unknown) =>
 /** What Files answers when a write's base is not one the note ever held. */
 const refused = () => json(412, { title: 'Precondition failed' })
 
-export function fakeVault(seed: Record<string, string>) {
+export function fakeVault(
+  seed: Record<string, string>,
+  options: { pages?: boolean } = {},
+) {
   const notes = new Map<string, Stored>()
   const log: Write[] = []
   let made = 0
@@ -46,6 +73,9 @@ export function fakeVault(seed: Record<string, string>) {
     note.markdown = markdown
     note.position += 1
     note.held.set(hashOf(markdown), markdown)
+    if (options.pages) {
+      note.page = pageFromMarkdown('server', markdown, CAPABILITIES)
+    }
   }
   const add = (id: string, markdown: string) => {
     const note: Stored = {
@@ -62,8 +92,18 @@ export function fakeVault(seed: Record<string, string>) {
   const idAt = (path: string) =>
     [...notes].find(([, note]) => note.path === path)?.[0]
   const markdownOf = (id: string) => notes.get(id)!.markdown
+  const bytesOf = (id: string): Uint8Array => {
+    const note = notes.get(id)!
+    if (options.pages) {
+      note.page ??= pageFromMarkdown('server', note.markdown, CAPABILITIES)
+      return A.save(note.page)
+    }
+    return encodeNote(note.markdown)
+  }
   const summary = (id: string) => {
     const note = notes.get(id)!
+    const bytes = bytesOf(id)
+    const digest = sha256Digest(bytes)
     return {
       documentId: id,
       title: note.markdown
@@ -71,7 +111,14 @@ export function fakeVault(seed: Record<string, string>) {
         .replace(/^#+\s*/, '')
         .slice(0, 120),
       documentKind: 'authored',
+      actors: [],
+      collectionIds: [],
+      createdPosition: 0,
+      updatedPosition: note.position,
+      projectionDigest: digest,
       readOnly: false,
+      legacyReadOnly: false,
+      retired: false,
       origin: note.origin ?? {
         kind: 'user_authored',
         actorId: 'p',
@@ -79,7 +126,7 @@ export function fakeVault(seed: Record<string, string>) {
       },
       revision: {
         position: note.position,
-        contentDigest: `sha256:${note.position}`,
+        contentDigest: digest,
       },
       schema: 'theorem-document/2',
     }
@@ -111,14 +158,16 @@ export function fakeVault(seed: Record<string, string>) {
       attributes: {},
     }))
   const snapshot = (id: string) => {
-    const bytes = encodeNote(markdownOf(id))
+    const bytes = bytesOf(id)
+    const digest = sha256Digest(bytes)
     return {
+      schema: 'theorem-document/2',
       summary: summary(id),
       canonical: {
         placement: 'inline',
         bytesBase64: toBase64(bytes),
         size: bytes.length,
-        digest: 'sha256:x',
+        digest,
       },
       markdownProjection: markdownOf(id),
       blocks: blocksOf(id),
@@ -162,9 +211,64 @@ export function fakeVault(seed: Record<string, string>) {
   const hooks: { beforeWrite?: () => void | Promise<void> } = {}
 
   const routes: FakeRoutes = {
-    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+    'GET /api/chat/v1/bootstrap': () => ({
+      csrfToken: 'csrf',
+      tenantId: 't',
+      principalId: 'p1',
+    }),
+    'GET /api/documents/v2/blocks': () => registrationJson,
     'GET /api/documents/v2/documents/:id': ({ id }) =>
       notes.has(id!) ? snapshot(id!) : json(404, { title: 'No such note' }),
+    'GET /api/documents/v2/documents/:id/snapshot': ({ id }) =>
+      notes.has(id!) ? snapshot(id!) : json(404, { title: 'No such note' }),
+    'GET /api/documents/v2/documents/:id/updates': ({ id }) => {
+      if (!notes.has(id!)) return json(404, { title: 'No such note' })
+      const note = notes.get(id!)!
+      if (options.pages) {
+        note.page ??= pageFromMarkdown('server', note.markdown, CAPABILITIES)
+      }
+      const cursor = note.page
+        ? toBase64(encodeHeads(A.getHeads(note.page)))
+        : ''
+      return {
+        schema: 'theorem-document/2',
+        documentId: id!,
+        revision: summary(id!).revision,
+        versionVectorBase64: cursor,
+        updateBase64: '',
+      }
+    },
+    'POST /api/documents/v2/documents/:id/transactions': async ({ id }, request) => {
+      if (!notes.has(id!)) return json(404, { title: 'No such note' })
+      const note = notes.get(id!)!
+      const previousRevision = summary(id!).revision
+      const body = (await request.json()) as {
+        idempotencyKey?: string
+        updatesBase64?: string[]
+      }
+      if (options.pages) {
+        note.page ??= pageFromMarkdown('server', note.markdown, CAPABILITIES)
+        const session = new PageSession(note.page)
+        for (const chunk of body.updatesBase64 ?? []) {
+          if (chunk) session.importRemote(fromBase64(chunk))
+        }
+        note.page = session.doc
+      }
+      note.position += 1
+      const docSummary = summary(id!)
+      return {
+        schema: 'theorem-document/2',
+        idempotencyKey: body.idempotencyKey ?? 'tx-1',
+        document: docSummary,
+        previousRevision,
+        memoryProjection: {
+          memoryDocId: `mem-${id!}`,
+          derivationRef: `deriv-${note.position}`,
+          contentAddress: docSummary.projectionDigest,
+          projectionDigest: docSummary.projectionDigest,
+        },
+      }
+    },
     'GET /api/files/v1/entries': () => ({
       schema: 'theorem-files/1',
       entries: [...notes.keys()].map(entry),
@@ -276,7 +380,21 @@ export function fakeVault(seed: Record<string, string>) {
     },
     install: (extra: FakeRoutes = {}) => {
       refreshEntries()
-      return installFakeTheorem({ ...routes, ...extra })
+      if (options.pages) {
+        const database = memoryDatabase()
+        setNoteStoreForTests((account) =>
+          createLocalStore({
+            directory: account,
+            account,
+            open: async () => database,
+          }),
+        )
+      }
+      const uninstall = installFakeTheorem({ ...routes, ...extra })
+      return () => {
+        if (options.pages) setNoteStoreForTests(undefined)
+        uninstall()
+      }
     },
   }
 }

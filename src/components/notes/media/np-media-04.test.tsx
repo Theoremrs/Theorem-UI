@@ -45,7 +45,7 @@ test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body
           {parseHighlights(
             client.getQueryData<Note>(noteKey(id))!.markdown,
           ).map((h) => (
-            <div key={h.id} data-highlight-id={h.id}>
+            <div key={h.id} className="ce-block" data-id={h.id}>
               {h.text}
             </div>
           ))}
@@ -92,9 +92,7 @@ test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body
   expect(mark.textContent).toBe('quick brown fox')
   await click(mark)
   expect(scrolled.mock.contexts[0]).toBe(
-    container.querySelector(
-      `[data-body] [data-highlight-id="${highlight!.id}"]`,
-    ),
+    container.querySelector(`[data-body] [data-id="${highlight!.id}"]`),
   )
   scrolled.mockRestore()
 })

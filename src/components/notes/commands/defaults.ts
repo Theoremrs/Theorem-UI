@@ -1,10 +1,7 @@
-// SOURCING: the Notes command registry (./registry) filled with what Notes already does: the workspace store (open, Back, Forward, pin), the editor views and find state (editor-plugins), the note library's create (lib/theorem/notes), references and the peek. Each default is a command like any other
+// SOURCING: the Notes command registry (./registry) filled with what Notes already does: the workspace store (open, Back, Forward, pin), the page editors (page/page-editors), the note library's create (lib/theorem/notes), references and the peek. Each default is a command like any other
 import { noteLibraryKey, createNote, primeNote } from '@/lib/theorem/notes'
 import { useInspector } from '@/components/objects/object-inspector'
 import { useClosedTools } from '../notes-tools'
-import { useEditorViews, viewOfPane } from '../editor-plugins/editor-views'
-import { useFindBar } from '../editor-plugins/find'
-import { foldAt, foldKey, toggleFold } from '../editor-plugins/folding'
 import {
   documentOfPane,
   goHistory,
@@ -13,6 +10,8 @@ import {
   setPinned,
   useNotesWorkspace,
 } from '../notes-workspace-state'
+import { pageEditorIn } from '../page/page-editors'
+import { useFindBar } from '../page/page-find-bar'
 import { peekFocusedLink } from '../peek/note-links'
 import { blockReferenceAt, copyText, referenceAt } from './references'
 import { registerNotesCommand } from './registry'
@@ -21,7 +20,7 @@ import { useShortcutsDialog } from './shortcuts-state'
 
 const active = () => useNotesWorkspace.getState().active
 const api = () => useNotesWorkspace.getState().api
-const viewHere = () => viewOfPane(useEditorViews.getState().views, active())
+const editorHere = () => pageEditorIn(active())
 const documentHere = () => {
   const pane = active()
   return pane ? documentOfPane(pane) : undefined
@@ -34,7 +33,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     defaultKey: 'Mod+Alt+Shift+N',
     keywords: 'create page',
     run: ({ queryClient }) => {
-      void createNote('').then((note) => {
+      void createNote().then((note) => {
         primeNote(queryClient, note)
         void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
         useNotesWorkspace
@@ -67,7 +66,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     defaultKey: 'Mod+F',
     run: () => {
       const pane = active()
-      if (!pane || !viewHere()) return false
+      if (!pane || !editorHere()) return false
       useFindBar.getState().show(pane, false)
     },
   },
@@ -77,7 +76,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     defaultKey: 'Mod+H',
     run: () => {
       const pane = active()
-      if (!pane || !viewHere()) return false
+      if (!pane || !editorHere()) return false
       useFindBar.getState().show(pane, true)
     },
   },
@@ -106,10 +105,8 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     label: 'Fold or unfold at cursor',
     defaultKey: 'Mod+Alt+[',
     run: () => {
-      const view = viewHere()
-      const key = view && foldAt(view.state)
-      if (!view || !key) return false
-      view.dispatch(view.state.tr.setMeta(foldKey, toggleFold(key)))
+      const editor = editorHere()
+      return Boolean(editor?.toggleFoldAtCursor?.())
     },
   },
   {
@@ -124,7 +121,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     run: () => {
       const document = documentHere()
       if (!document) return false
-      void copyText(referenceAt(document, viewHere()))
+      void copyText(referenceAt(document, editorHere()))
     },
   },
   {
@@ -132,9 +129,9 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
     label: 'Copy link to block',
     run: () => {
       const document = documentHere()
-      const view = viewHere()
-      if (!document || !view) return false
-      void copyText(blockReferenceAt(document, view))
+      const editor = editorHere()
+      if (!document || !editor) return false
+      void copyText(blockReferenceAt(document, editor))
     },
   },
   {

@@ -52,6 +52,8 @@ import { Icon } from '@/components/icons'
 import { BLOCK_CONTROLS } from '@/components/notes/kinds/embed-block'
 import { linkBlock, useBlockPickers } from '@/components/notes/kinds/pickers'
 import type { PickedBlock } from '@/components/notes/kinds/pickers'
+import { cardTarget } from '@/components/notes/blocks/card-target'
+import { useAnchors } from '@/components/notes/commands/anchors'
 import { useNoteView } from '@/components/notes/note-view'
 import { useContextMenu } from '@/components/context-actions/context-actions'
 import type { ContextTarget } from '@/components/context-actions/context-actions'
@@ -67,7 +69,7 @@ import type { CanvasSource } from '@/lib/theorem/canvas-agent'
 import type { Theorem } from '@/lib/theorem/client'
 import { describeError } from '@/lib/theorem/client'
 import { noteHolding, noteShape, starterFor } from '@/lib/theorem/note-kinds'
-import { createNote, noteKey, primeNote } from '@/lib/theorem/notes'
+import { createNote, importNote, noteKey, primeNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
   connectOp,
@@ -118,6 +120,9 @@ import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
 
+/** A note's editor inside a card (notes/page/note-page-editor): what is pressed there is its own. */
+const NOTE_EDITOR = '[data-note-page]'
+
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
 installJsonCanvasActions()
 
@@ -153,7 +158,10 @@ const GROUP_HEADER = 60
 /** Between new cards: a group can frame the lower one and still clear the upper. */
 const NEW_CARD_GAP = GROUP_HEADER + 24
 
-function nodesFrom(space: Theorem.Space): CanvasNode[] {
+function nodesFrom(
+  space: Theorem.Space,
+  onBindNoteTarget?: (placementId: string, nextRef: string) => void,
+): CanvasNode[] {
   const groups = space.groups ?? []
   const frames = new Map(groups.map((group) => [group.id, group]))
   return [
@@ -183,7 +191,16 @@ function nodesFrom(space: Theorem.Space): CanvasNode[] {
           {
             ...base,
             type: 'note',
-            data: { documentId: placement.object.id, spaceId: space.id },
+            data: {
+              documentId: placement.object.id,
+              spaceId: space.id,
+              ...(onBindNoteTarget !== undefined
+                ? {
+                    onBindTarget: (nextRef: string) =>
+                      onBindNoteTarget(placement.id, nextRef),
+                  }
+                : {}),
+            },
           },
         ]
       if (placement.target === 'space')
@@ -404,7 +421,16 @@ function Surface({
       ? arriving
       : undefined
     setNodes(
-      nodesFrom(space).map((node): CanvasNode => {
+      nodesFrom(space, (placementId, nextRef) => {
+        editSpace(queryClient, spaceId, (currentSpace) => ({
+          ...currentSpace,
+          placements: (currentSpace.placements ?? []).map((p) =>
+            p.id === placementId && isNotePlacement(p)
+              ? { ...p, object: { ...p.object, id: nextRef } }
+              : p,
+          ),
+        }))
+      }).map((node): CanvasNode => {
         const now =
           current.get(node.id) ?? current.get(minted.get(node.id) ?? '')
         const selected = arrived ? node.id === arrived : !!now?.selected
@@ -632,7 +658,7 @@ function Surface({
   ) => {
     setProblem(undefined)
     try {
-      const note = await createNote(markdown)
+      const note = await (markdown === '' ? createNote() : importNote(markdown))
       primeNote(queryClient, note)
       place(note.documentId, at, size, type)
     } catch (error) {
@@ -774,7 +800,7 @@ function Surface({
     const element = (event.target as Element).closest('.react-flow__node')
     const quote = element ? selectedTextIn(element) : undefined
     // In the editor without a selection, the browser's own menu stays.
-    if (!quote && (event.target as Element).closest('.milkdown')) return
+    if (!quote && (event.target as Element).closest(NOTE_EDITOR)) return
     event.preventDefault()
     const selection = selectedIds()
     openMenu(
@@ -824,14 +850,19 @@ function Surface({
       return
     }
     if (!placement || !isNotePlacement(placement)) return
-    const note = queryClient.getQueryData<Note>(noteKey(placement.object.id))
+    const { documentId, slice } = cardTarget(placement.object.id)
+    const note = queryClient.getQueryData<Note>(noteKey(documentId))
     if (
       note?.editable &&
-      noteShape(note.markdown).body.type === 'text' &&
+      (Boolean(slice) || noteShape(note.markdown).body.type === 'text') &&
       flow.getZoom() >= EDIT_ZOOM
     )
       useCanvasView.setState({ editing: id })
-    else useNoteView.getState().open(placement.object.id)
+    else {
+      const fragment = slice?.block ? `^${slice.block}` : slice?.heading
+      if (fragment) useAnchors.getState().request(documentId, fragment)
+      useNoteView.getState().open(documentId)
+    }
   }
 
   const stopTyping = () => {
@@ -853,7 +884,7 @@ function Surface({
     if (
       (event.key === 'ContextMenu' ||
         (event.shiftKey && event.key === 'F10')) &&
-      !target.closest('.milkdown, input, textarea')
+      !target.closest(`${NOTE_EDITOR}, input, textarea`)
     ) {
       const ids = selectedIds()
       if (!ids.length) return
@@ -865,12 +896,14 @@ function Surface({
       return
     }
     if (event.key === 'Escape' && editing) {
-      // Crepe's slash menu takes its own Escape first.
-      if (!document.querySelector('.milkdown-slash-menu[data-show="true"]'))
-        stopTyping()
+      // The note editor's own menus take their Escape first.
+      if (!event.defaultPrevented) stopTyping()
       return
     }
-    if (event.key !== 'Enter' || target.closest('.milkdown, input, textarea'))
+    if (
+      event.key !== 'Enter' ||
+      target.closest(`${NOTE_EDITOR}, input, textarea`)
+    )
       return
     const ids = selectedIds()
     if (!ids.length) return
@@ -961,7 +994,9 @@ function Surface({
         // Inside the editor a double-click selects a word, and a viewer's
         // controls keep theirs.
         if (
-          (event.target as Element).closest(`.milkdown, [${BLOCK_CONTROLS}]`)
+          (event.target as Element).closest(
+            `${NOTE_EDITOR}, [${BLOCK_CONTROLS}]`,
+          )
         )
           return
         activate(node.id)

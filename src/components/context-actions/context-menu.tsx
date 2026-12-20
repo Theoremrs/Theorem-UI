@@ -22,12 +22,10 @@ import type { ContextAction, ContextActionEnv } from './context-actions'
 import { installDefaultContextActions } from './defaults'
 import { installExportContextAction } from '@/components/notes/io/export-actions'
 import { installPublishing } from '@/components/notes/publish/install'
-import { registerQueryBlock } from '@/components/notes/queries/query-block'
 
 installDefaultContextActions()
 installExportContextAction()
 installPublishing()
-registerQueryBlock()
 
 /**
  * The one context menu, mounted once in the shell. A surface opens it with

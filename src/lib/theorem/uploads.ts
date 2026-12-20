@@ -16,6 +16,21 @@ export const uploadContentPath = (uploadId: string) =>
 export const isUploadPath = (url: string) =>
   url.startsWith(`${BASE}/`) && url.endsWith('/content')
 
+/** The upload an address reads, when it is an upload's own; undefined for any other address. */
+export const uploadIdOf = (url: string): string | undefined =>
+  isUploadPath(url)
+    ? decodeURIComponent(url.slice(`${BASE}/`.length, -'/content'.length))
+    : undefined
+
+/**
+ * Where an image block's `upload_id` is read from. The server's Markdown names an upload by its id alone,
+ * and an image written with an address keeps the address there.
+ */
+export const imageSource = (uploadId: string): string =>
+  /^[a-z][a-z\d+.-]*:|\//i.test(uploadId)
+    ? uploadId
+    : uploadContentPath(uploadId)
+
 /** What file notes may hold. Theorem checks each by its magic bytes as well. */
 export const MEDIA_ACCEPT =
   'image/png,image/jpeg,image/webp,image/gif,application/pdf,audio/*,video/mp4,video/webm,video/quicktime'

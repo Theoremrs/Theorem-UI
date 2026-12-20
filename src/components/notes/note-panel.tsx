@@ -1,11 +1,11 @@
-// SOURCING: NoteEditor (Milkdown Crepe), page-context's meta and Related rows, ui/button, the shared context menu (context-actions) for selected text, @tanstack/react-query via useNote and the Space cache; a saved artifact through the artifact registry's ArtifactView over saved-artifact's document head, laid out as artifact-panel lays one out
+// SOURCING: NoteEditor (the note's page in Editor.js), page-context's meta and Related rows, ui/button, the shared context menu (context-actions) for selected text, @tanstack/react-query via useNote and the Space cache; a saved artifact through the artifact registry's ArtifactView over saved-artifact's document head, laid out as artifact-panel lays one out
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { fillsPanel } from '@/components/artifacts/artifact-registry'
 import { ArtifactView } from '@/components/artifacts/artifact-renderers'
 import { useDocumentArtifact } from '@/components/artifacts/saved-artifact'
-import { noteSource, useComposer } from '@/components/canvas/composer-state'
+import { noteSource } from '@/components/canvas/composer-state'
 import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -25,6 +25,7 @@ import { useOpenPeriodic } from './daily/use-periodic'
 import { NoteEditor } from './note-editor'
 import { PageMeta, PageRelated } from './page-context'
 import { NoteProperties } from './properties/note-properties'
+import { pageEditorIn } from './page/page-editors'
 import { usePageStyle } from './page-style'
 
 const STATUS_LABEL = {
@@ -68,15 +69,6 @@ function placementOf(
 }
 
 export { noteSource }
-
-/** The caret's viewport point, where a slash-menu request opens the composer. */
-export function caretPoint() {
-  const selection = window.getSelection()
-  const rect = selection?.rangeCount
-    ? selection.getRangeAt(0).getBoundingClientRect()
-    : undefined
-  return { x: rect?.left ?? 0, y: rect?.bottom ?? 0 }
-}
 
 /** The text selected inside `container`, if any. */
 export function selectedTextIn(container: Element): string | undefined {
@@ -207,27 +199,14 @@ export function NotePanel({
   /** Replaces the read-only notice, for a note the person can still make editable. */
   readOnlyNotice?: ReactNode
   className?: string
-  /** The workspace pane this note is in; that pane's toolbox acts in it. */
+  /** The workspace pane this note is in; that pane's tools act in it. */
   toolsKey?: string
 }) {
   const queryClient = useQueryClient()
   const note = useNote(documentId)
-  const openComposer = useComposer((s) => s.open)
   const page = chrome === 'page'
   const openPeriodic = useOpenPeriodic()
   const style = usePageStyle(documentId)
-
-  const ask = (anchor: { x: number; y: number }, quote?: string) => {
-    // The editor flushes immediately before Ask, ahead of React's next render.
-    const current = queryClient.getQueryData<Note>(noteKey(documentId))
-    if (!current) return
-    openComposer({
-      anchor,
-      sources: [
-        noteSource(current, placementOf(queryClient, documentId), quote),
-      ],
-    })
-  }
 
   // Selected text is the page's target; without a selection (or on a
   // collection's record, which names its own) the browser's own menu stays.
@@ -244,6 +223,8 @@ export function NotePanel({
       records: [],
       quote,
       toolsKey,
+      selection:
+        pageEditorIn(toolsKey)?.controller.captureSelection() ?? undefined,
     }
   })
 
@@ -328,9 +309,6 @@ export function NotePanel({
             {page && <NoteProperties documentId={documentId} />}
             <NoteEditor
               note={note.data}
-              onAsk={() => ask(caretPoint())}
-              toolsKey={toolsKey}
-              margin={page && toolsKey ? { shown: style.margin } : undefined}
               className={
                 page ? 'note-page pt-6' : 'mx-auto max-w-3xl px-2 py-4'
               }

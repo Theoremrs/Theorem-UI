@@ -1,4 +1,4 @@
-// SOURCING: bun:test with the workspace render harness (test/workspace) under a memory router (the conversation rows are links to /c/:thread), window.fetch stubbed per route as explore/link-lists.test does, and the harness's in-memory vault through NotesVaultContext. NP-AI-01 (review), NP-AI-03 (field setting and filled-by mark), NP-AI-04 (conversations in backlinks).
+// SOURCING: bun:test with the workspace render harness (test/workspace) under a memory router (the conversation rows are links to /c/:thread), window.fetch stubbed per route as explore/link-lists.test does, and the harness's in-memory vault through NotesVaultContext. NP-AI-03 (field setting and filled-by mark), NP-AI-04 (conversations in backlinks).
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import {
   createMemoryHistory,
@@ -18,12 +18,8 @@ import {
 import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { FieldSpec } from '@/components/records/contract'
-import type {
-  AgentBlockEdit,
-  AgentFillsField,
-} from '@/lib/theorem/notes-index/ai'
+import type { AgentFillsField } from '@/lib/theorem/notes-index/ai'
 import { BacklinksPane } from '../explore/link-panes'
-import { AgentEditReview } from './agent-edit-review'
 import { AgentFillsControl, FilledByMark } from './agent-fills'
 
 const { happyDOM } = globalThis as unknown as {
@@ -191,31 +187,4 @@ test('NP-AI-03: a value the agent filled says so, and one a person set does not'
   expect(mark.textContent).toBe('Filled by the agent')
   expect(mark.getAttribute('data-filled-by')).toBe('agent')
   expect(container.querySelector('#plain')!.textContent).toBe('')
-})
-
-test('NP-AI-01: the review shows the change and who made it, and Undo reverts that block', async () => {
-  const edit: AgentBlockEdit = {
-    blockId: 'b2',
-    actorId: 'agent:theorem',
-    before: 'A long, wandering paragraph.',
-    after: 'Tight.',
-  }
-  const undone: AgentBlockEdit[] = []
-  let closed = 0
-  const { container } = await render(
-    <AgentEditReview
-      edit={edit}
-      onUndo={(e) => undone.push(e)}
-      onClose={() => closed++}
-    />,
-  )
-  const review = container.querySelector('[data-agent-review="b2"]')!
-  expect(review.textContent).toContain('Agent')
-  expect(review.textContent).toContain('1 line added, 1 line removed')
-  const undo = [...review.querySelectorAll('button')].find(
-    (b) => b.textContent === 'Undo',
-  )!
-  await act(async () => undo.click())
-  expect(undone).toEqual([edit])
-  expect(closed).toBe(1)
 })

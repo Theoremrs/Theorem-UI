@@ -5,8 +5,10 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
+import mime from 'mime'
 import { EMBED_LANGUAGE, embedFence, parseEmbed } from './embeds'
 import type { EmbedRef } from './embeds'
+import { quoteHolder } from './note-holders'
 
 /** The kinds a note starts as without picking anything first. */
 export type NoteKind =
@@ -68,12 +70,12 @@ export const imageBlock = (url: string, alt: string) =>
 export type FileShape = 'image' | 'audio' | 'video' | 'pdf' | 'file'
 
 /** Which viewer a type gets. */
-export function fileShape(mime: string | undefined): FileShape {
-  if (!mime) return 'file'
-  if (mime.startsWith('image/')) return 'image'
-  if (mime.startsWith('audio/')) return 'audio'
-  if (mime.startsWith('video/')) return 'video'
-  if (mime === 'application/pdf') return 'pdf'
+export function fileShape(type: string | undefined): FileShape {
+  if (!type) return 'file'
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('audio/')) return 'audio'
+  if (type.startsWith('video/')) return 'video'
+  if (type === 'application/pdf') return 'pdf'
   return 'file'
 }
 
@@ -114,6 +116,23 @@ function bodyOf(node: RootContent): NoteBody {
       const { url, alt } = only
       return { type: 'image', url, alt: alt ?? '' }
     }
+    // A file or a bookmark, as the server writes one: a link titled with its kind.
+    if (only?.type === 'link') {
+      const { url: id } = only
+      const title = toString(only) || undefined
+      if (only.title === 'attachment')
+        return {
+          type: 'embed',
+          embed: {
+            kind: 'file',
+            id,
+            title,
+            mime: mime.getType(title ?? '') ?? undefined,
+          },
+        }
+      if (only.title === 'bookmark')
+        return { type: 'embed', embed: { kind: 'link', id, title } }
+    }
   }
   return { type: 'text' }
 }
@@ -135,6 +154,16 @@ export function noteLabel(markdown: string): string | undefined {
         ?.trim()
       if (line) return line
       continue
+    }
+    if (node.type === 'blockquote') {
+      // A callout or a toggle is listed by its words, not by the marker they are written under.
+      const holder = quoteHolder(node)
+      const words = holder?.text
+        .map((child) => toString(child))
+        .join('')
+        .trim()
+      if (words) return words.split('\n')[0]
+      if (holder) continue
     }
     const start = node.position?.start.offset ?? 0
     const end = node.position?.end.offset ?? markdown.length

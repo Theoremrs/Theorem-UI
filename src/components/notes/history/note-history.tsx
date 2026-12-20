@@ -70,7 +70,7 @@ export function NoteHistory({ documentId }: { documentId: string }) {
                 size="xs"
                 variant="outline"
                 disabled={restore.isPending}
-                onClick={() => restore.mutate(content.data.markdown)}
+                onClick={() => restore.mutate(content.data)}
               >
                 <Undo2 aria-hidden="true" />
                 Restore revision {chosen}
