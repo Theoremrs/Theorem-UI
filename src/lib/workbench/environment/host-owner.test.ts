@@ -5,6 +5,7 @@ import {
   ANSWER_WITHIN_MS,
   AUTOMATIC_RETRY_WINDOW_MS,
   createHostOwner,
+  createHourlyAllowance,
   MAX_AUTOMATIC_RETRIES,
   MAX_AUTOMATIC_RETRIES_PER_HOUR,
   RECOVERED_AFTER_MS,
@@ -51,7 +52,7 @@ function owner(
     },
     random: () => random,
   }
-  const create = () =>
+  const create = (given: HostOwnerOptions = {}) =>
     createHostOwner(
       async (signal) => {
         const call = asks.push(now - start) - 1
@@ -73,6 +74,7 @@ function owner(
           },
         },
         ...options,
+        ...given,
       },
     )
   return {
@@ -365,6 +367,41 @@ describe('a host that goes away again', () => {
       expect(host.state).toBe(up < 2 * 60_000 - 800 ? 'stopped' : 'up')
     },
   )
+
+  test('one hour holds for every owner that shares it, the first try of one the page made by itself included', async () => {
+    const down = { now: false }
+    const here = owner(() => (down.now ? unavailable() : undefined))
+    const hour = createHourlyAllowance(() => here.now)
+    // A person's own first try is not one of them.
+    const first = here.create({ hour })
+    await here.settle()
+    for (let loss = 0; loss < MAX_AUTOMATIC_RETRIES_PER_HOUR - 2; loss += 1) {
+      first.lost(unavailable())
+      await here.pass(31_000)
+    }
+    expect(first.state).toBe('up')
+    expect(here.asks).toHaveLength(MAX_AUTOMATIC_RETRIES_PER_HOUR - 1)
+
+    // One try is left after the page has opened another, and two of them want it.
+    const second = here.create({ hour, byItself: true })
+    await here.settle()
+    first.lost(unavailable())
+    second.lost(unavailable())
+    await here.pass(MAX_AUTOMATIC_RETRIES * 31_000)
+    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    expect([first.state, second.state].sort()).toEqual(['stopped', 'up'])
+
+    // With none left, the page sends nothing for a third; what a person does still goes out.
+    const third = here.create({ hour, byItself: true })
+    await here.pass(60_000)
+    expect(third.state).toBe('stopped')
+    expect(third.asked).toBe(false)
+    expect(here.asks).toHaveLength(1 + MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    third.retryNow()
+    await here.settle()
+    expect(third.state).toBe('up')
+    expect(hour.spent).toBe(false)
+  })
 
   test('counts as recovered once it has been up for ten minutes', async () => {
     const here = owner(() => undefined)

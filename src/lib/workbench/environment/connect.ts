@@ -22,8 +22,8 @@ import type {
   HostClient,
   LiveLike,
 } from './environment'
-import { workspaceHosts } from './host-owner'
-import type { HostOwnerOptions } from './host-owner'
+import { createHourlyAllowance, workspaceHosts } from './host-owner'
+import type { HostOwnerOptions, HourlyAllowance } from './host-owner'
 import {
   resolveAccountScope,
   resolveAuthorityEpoch,
@@ -516,9 +516,25 @@ export function retireForeignEnvironmentScopes(
   )
 }
 
+const hours = new Map<string, HourlyAllowance>()
+
+/**
+ * One person's hour of automatic tries on this page, for every project and authority epoch together.
+ * Another person has their own, untouched by whoever was here before, and the first person finds theirs
+ * as they left it, so going back and forth brings nobody a fresh one.
+ */
+export function hourOf(account: string): HourlyAllowance {
+  const known = hours.get(account)
+  if (known) return known
+  const hour = createHourlyAllowance()
+  hours.set(account, hour)
+  return hour
+}
+
 /** Disposes and clears all shared environment and `/live` pool entries (for logout and tests). */
 export function resetSharedEnvironmentPools(): void {
   sharedEnvironmentPool.clear()
+  hours.clear()
 }
 
 /**
@@ -528,13 +544,17 @@ export function resetSharedEnvironmentPools(): void {
  */
 export function connectEnvironment(
   projectId: string,
-  { identity }: { identity: SessionBootstrapLike },
+  {
+    identity,
+    byItself,
+  }: { identity: SessionBootstrapLike } & Pick<HostOwnerOptions, 'byItself'>,
 ): Environment<TheoremClient> {
   const workspaceId = workspaceIdOf(projectId)
+  const account = resolveAccountScope(identity)
   return sharedEnvironmentPool.acquire({
     workspaceId,
     scope: {
-      account: resolveAccountScope(identity),
+      account,
       workspaceId,
       authorityEpoch: resolveAuthorityEpoch(identity),
     },
@@ -549,6 +569,7 @@ export function connectEnvironment(
         maxRetries: 0,
       }),
     fetch: (input, init) => window.fetch(input, init),
+    retryOptions: { hour: hourOf(account), byItself },
   })
 }
 

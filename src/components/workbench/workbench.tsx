@@ -646,7 +646,7 @@ export function Workbench({
         surface.arrangement({ type: 'appearance', value }),
       )
 
-      async function build(): Promise<Owners> {
+      async function build(byItself: boolean): Promise<Owners> {
         // Acquire the single shared account- and workspace-scoped runtime so
         // standalone Workbench and independently placed panels share one
         // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
@@ -656,6 +656,7 @@ export function Workbench({
         const shared = await acquireWorkspaceRuntime(projectId, {
           forceBootstrap: again,
           asked: again,
+          byItself,
         })
         const {
           account,
@@ -881,10 +882,10 @@ export function Workbench({
         }
       }
 
-      async function start() {
+      async function start(byItself = false) {
         let owners: Owners
         try {
-          owners = await build()
+          owners = await build(byItself)
         } catch (error) {
           if (disposed) return
           const refused = accessAfter(error)
@@ -905,7 +906,7 @@ export function Workbench({
           // The same account under a new epoch carries on by itself, within the runtime's allowance.
           // Another account did not ask for this workspace, so it is asked first.
           const ended = owners.retirement()
-          if (ended?.reopen) void start()
+          if (ended?.reopen) void start(true)
           else setAccess(ended ?? retirement)
         })
         for (const effect of waiting.splice(0)) owners.perform(effect)

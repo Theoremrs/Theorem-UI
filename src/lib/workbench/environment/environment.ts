@@ -637,6 +637,13 @@ export function createEnvironment<TClient extends HostClient>(
     if (disposed) return
     const liveWasOff = liveOff()
     if (next.state === 'up' || next.state === 'stopped') reconnecting = undefined
+    // Stopped before its first try, which is what would have said why.
+    if (
+      next.state === 'stopped' &&
+      availability.status === 'unavailable' &&
+      availability.cause === 'opening'
+    )
+      setAvailability(failedAvailability(next.error))
     stopped =
       next.state !== 'stopped'
         ? undefined

@@ -14,7 +14,7 @@ import type { FakeSession } from '../../../../test/theorem-server'
 import { bootstrap } from '@/lib/theorem/client'
 import { MAX_AUTOMATIC_REKEYS } from '../workspace-runtime'
 import { connectEnvironment, connectTerminalHost } from './connect'
-import { RECOVERED_AFTER_MS } from './host-owner'
+import { MAX_AUTOMATIC_RETRIES_PER_HOUR, RECOVERED_AFTER_MS } from './host-owner'
 import { op } from './test-host'
 
 const BOOTSTRAP = '/api/chat/v1/bootstrap'
@@ -349,6 +349,96 @@ describe('RW02 · an authority epoch that does not settle', () => {
     expect(here.messageIn()).toBeUndefined()
     expect(here.runtimeOf()).toBeDefined()
   })
+})
+
+describe('RW02 · the one hour a person has on a page', () => {
+  const HOUR = 60 * MINUTES
+  /** Every time the page opened the workspace or connected its stream, after the first. */
+  const triesOf = ({ server }: CodePage) => {
+    const at = server.requests
+      .filter(({ path }) => path.endsWith('/live'))
+      .map((request) => request.at)
+      .slice(1)
+    const mostInAnHour = Math.max(
+      0,
+      ...at.map(
+        (last) => at.filter((t) => t <= last && t > last - HOUR).length,
+      ),
+    )
+    return { count: at.length, mostInAnHour }
+  }
+  /** Cuts the stream, each time once it is back, until the page leaves the host alone. */
+  async function cutStream(here: CodePage, times = 60) {
+    for (let cut = 0; cut < times && !here.messageIn(); cut += 1) {
+      here.server.lives.at(-1)!.end()
+      await here.clock.pass(20_000, 1_000)
+    }
+  }
+
+  test('a new epoch after every ten good minutes brings no other: no hour has more tries, and then it waits for a person', async () => {
+    const here = await open(readySession('alice', 'epoch:0'))
+    const { clock, server } = here
+    await opened(here, 1)
+    await clock.until(() => server.lives.length === 1, 'the stream')
+    for (let epoch = 1; epoch <= 4; epoch += 1) {
+      // Long enough to count as recovered, so the epoch itself may always reopen.
+      await clock.pass(RECOVERED_AFTER_MS + 1_000, 5_000)
+      await cutStream(here, 10)
+      server.session = readySession('alice', `epoch:${epoch}`)
+      await here.focus()
+      await clock.pass(2_000)
+    }
+    expect(triesOf(here)).toEqual({
+      count: MAX_AUTOMATIC_RETRIES_PER_HOUR,
+      mostInAnHour: MAX_AUTOMATIC_RETRIES_PER_HOUR,
+    })
+    expect(here.messageIn()).toBe(
+      'Your workspace access was updated while this was open. Try again to reconnect.',
+    )
+    // Nothing more, however long it is left and whatever the epoch does.
+    for (let epoch = 5; epoch < 10; epoch += 1) {
+      server.session = readySession('alice', `epoch:${epoch}`)
+      await here.focus()
+      await clock.pass(20 * MINUTES, 10_000)
+    }
+    expect(triesOf(here).count).toBe(MAX_AUTOMATIC_RETRIES_PER_HOUR)
+
+    // A person’s word is not one of the hour's, and starts it over.
+    await here.press('Try again')
+    await clock.until(() => here.runtimeOf() && !here.messageIn(), 'it back')
+    await cutStream(here)
+    expect(triesOf(here).count).toBe(2 * MAX_AUTOMATIC_RETRIES_PER_HOUR + 1)
+  }, 60_000)
+
+  test('another person has their own, and it is nobody’s way to a fresh one', async () => {
+    const here = await open(readySession('alice', 'epoch:a'))
+    const { clock, server } = here
+    await opened(here, 1)
+    await clock.until(() => server.lives.length === 1, 'the stream')
+    await cutStream(here)
+    expect(triesOf(here).count).toBe(MAX_AUTOMATIC_RETRIES_PER_HOUR)
+
+    // Bob asks for the workspace himself, and the page mends it for him as often as it did for Alice.
+    server.session = readySession('bob', 'epoch:b')
+    await here.focus()
+    await clock.pass(5_000)
+    expect(triesOf(here).count).toBe(MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    await here.press('Try again')
+    await clock.until(() => here.runtimeOf() && !here.messageIn(), 'Bob’s')
+    await cutStream(here)
+    expect(triesOf(here).count).toBe(2 * MAX_AUTOMATIC_RETRIES_PER_HOUR + 1)
+
+    // Alice is back within the hour. She asks by opening a panel: that is sent, and not mended again.
+    server.session = readySession('alice', 'epoch:a')
+    await bootstrap(true)
+    await here.show()
+    await here.show('panel')
+    await clock.until(() => here.runtimeOf() && !here.messageIn(), 'Alice’s')
+    const before = triesOf(here).count
+    expect(before).toBe(2 * MAX_AUTOMATIC_RETRIES_PER_HOUR + 2)
+    await cutStream(here)
+    expect(triesOf(here).count).toBe(before)
+  }, 60_000)
 })
 
 describe('RW02 · another account, or none', () => {

@@ -25,6 +25,7 @@ import type { DraftStore } from './documents/local'
 import {
   connectEnvironment,
   connectTerminalHost,
+  hourOf,
   resetSharedEnvironmentPools,
   retireForeignEnvironmentScopes,
 } from './environment/connect'
@@ -60,8 +61,9 @@ const DISPOSE_GRACE_MS = 5_000
 /**
  * One account's changing epoch may reopen a workspace by itself this many times. The allowance comes
  * back once its host counts as recovered, or when a person asks again, and an owner that never asked
- * its host costs nothing. Each reopening is a new owner with its own allowance of tries, so a server
- * whose epoch never settles costs a fixed number of opens and then waits for a person.
+ * its host costs nothing. Each reopening is a new owner with its own retries, so a server whose epoch
+ * never settles costs a fixed number of opens and then waits for a person. However often the allowance
+ * comes back, the reopenings and their retries are all tries of that person's one hour (`hourOf`).
  */
 export const MAX_AUTOMATIC_REKEYS = 3
 
@@ -252,6 +254,8 @@ export interface AcquireRuntimeOptions {
   forceBootstrap?: boolean
   /** A person asked for this: the workspace may reopen by itself again after it. */
   asked?: boolean
+  /** The page takes the workspace again by itself: that is one of the person's automatic tries. */
+  byItself?: boolean
 }
 
 let customFactory: WorkspaceRuntimeFactory | undefined
@@ -325,9 +329,10 @@ function createRuntimeEntry(
   authorityEpoch: string,
   projectId: string,
   identity: Theorem.Bootstrap,
+  byItself?: boolean,
 ): RuntimeEntry {
   const directory = checkpointDirectory(account)
-  const environment = connectEnvironment(projectId, { identity })
+  const environment = connectEnvironment(projectId, { identity, byItself })
   const workspaceId = environment.workspaceId
   const store = createLocalStore({ directory, account })
   const checkpoints = createCheckpoints({ directory, account, store })
@@ -455,7 +460,9 @@ function createRuntimeEntry(
         panelWork.delete(ownWork)
       } else if (entry.refCount > 0) {
         const spent = environment.recovered ? 0 : (rekeysSpent.get(ownWork) ?? 0)
-        reopen = spent < MAX_AUTOMATIC_REKEYS
+        reopen =
+          spent < MAX_AUTOMATIC_REKEYS &&
+          !hourOf(environment.scope.account).spent
         if (reopen)
           rekeysSpent.set(ownWork, spent + (environment.asked ? 1 : 0))
       } else {
@@ -553,7 +560,14 @@ export async function acquireWorkspaceRuntime(
 
   let entry = activeEntries.get(key)
   if (!entry) {
-    entry = createRuntimeEntry(key, account, authorityEpoch, projectId, identity)
+    entry = createRuntimeEntry(
+      key,
+      account,
+      authorityEpoch,
+      projectId,
+      identity,
+      options?.byItself,
+    )
     activeEntries.set(key, entry)
   }
   const lease = leaseOf(entry)
@@ -640,19 +654,27 @@ export function useWorkspaceRuntime(
     access: undefined,
     loading: Boolean(projectId) && !provided,
   })
-  const [turn, setTurn] = useState<{ asked: boolean }>({ asked: false })
+  /** Why the workspace is taken again, when it is; the first time for a project is the person's doing. */
+  const [turn, setTurn] = useState<
+    { projectId: string | undefined } & Pick<
+      AcquireRuntimeOptions,
+      'asked' | 'byItself'
+    >
+  >()
 
   useEffect(() => {
     if (provided || !projectId) return
     let active = true
     let lease: WorkspaceRuntime | undefined
+    const { asked = false, byItself = false } =
+      turn?.projectId === projectId ? turn : {}
     const stops: (() => void)[] = []
     queueMicrotask(() => {
       if (active) {
         setState({
           projectId,
           runtime: undefined,
-          access: turn.asked ? RECONNECTING : undefined,
+          access: asked ? RECONNECTING : undefined,
           loading: true,
         })
       }
@@ -664,7 +686,7 @@ export function useWorkspaceRuntime(
       stops.push(
         onSignIn((account) => {
           if (before === undefined || account === before)
-            setTurn({ asked: false })
+            setTurn({ projectId })
           else
             stop({
               code: 'account_changed',
@@ -677,8 +699,9 @@ export function useWorkspaceRuntime(
     // Taken again by itself, it uses the session that already named the new epoch. Asking the server
     // for another one each time would let a changing epoch feed itself.
     void acquireWorkspaceRuntime(projectId, {
-      forceBootstrap: turn.asked,
-      asked: turn.asked,
+      forceBootstrap: asked,
+      asked,
+      byItself,
     }).then(
       (acquired) => {
         if (!active) {
@@ -698,7 +721,7 @@ export function useWorkspaceRuntime(
         stops.push(
           acquired.onAccountRetired((retirement) => {
             if (!active) return
-            if (retirement.reopen) setTurn({ asked: false })
+            if (retirement.reopen) setTurn({ projectId, byItself: true })
             else stop(retirement, acquired.account)
           }),
           acquired.environment.subscribe((event) => {
@@ -726,8 +749,8 @@ export function useWorkspaceRuntime(
   const { runtime: held } = state
   const retry = useCallback(() => {
     if (held && !held.retired) retryWorkspace(held)
-    else setTurn({ asked: true })
-  }, [held])
+    else setTurn({ projectId, asked: true })
+  }, [held, projectId])
 
   if (provided && (!projectId || provided.projectId === projectId)) {
     return { runtime: provided, access: undefined, loading: false, retry }

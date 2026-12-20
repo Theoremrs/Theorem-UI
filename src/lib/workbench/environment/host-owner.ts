@@ -8,14 +8,16 @@ export const MAX_AUTOMATIC_RETRIES = 3
 /** How long one loss may be spent trying, counting only time the page is shown. */
 export const AUTOMATIC_RETRY_WINDOW_MS = 30_000
 /**
- * Automatic retries in any hour, however many losses they follow. A host that answers promptly after a
+ * Automatic tries in any hour, however many losses they follow. A host that answers promptly after a
  * cut is working, so each loss has its own retries: a cut every two minutes for an hour is mended every
- * time. Past that the connection is not usable, and it waits for a person.
+ * time. Past that the connection is not usable, and it waits for a person. One person on one page has
+ * one such hour (`createHourlyAllowance`): another owner, project or authority epoch brings no other.
  */
 export const MAX_AUTOMATIC_RETRIES_PER_HOUR = 30
 /**
  * A host that stayed up this long has recovered for good: a changing authority epoch may reopen it by
- * itself again (`MAX_AUTOMATIC_REKEYS`). The retries above do not wait for it.
+ * itself again (`MAX_AUTOMATIC_REKEYS`), within what is left of the hour. The retries above do not wait
+ * for it.
  */
 export const RECOVERED_AFTER_MS = 10 * 60_000
 /** How long a request that found the workspace closed waits for a try before it is refused. */
@@ -43,6 +45,10 @@ export interface HostOwnerOptions {
   delays?: readonly number[]
   clock?: RetryClock
   visibility?: VisibilityMonitor
+  /** The hour this owner shares with the same person's others; its own unless given. */
+  hour?: HourlyAllowance
+  /** The page made this owner, not a person: its first try is one of the hour's as well. */
+  byItself?: boolean
 }
 
 const PAGE_CLOCK: RetryClock = {
@@ -60,6 +66,31 @@ const PAGE_VISIBILITY: VisibilityMonitor = {
     document.addEventListener('visibilitychange', handler)
     return () => document.removeEventListener('visibilitychange', handler)
   },
+}
+
+/** What is left of `MAX_AUTOMATIC_RETRIES_PER_HOUR`, for all the owners that share it. */
+export interface HourlyAllowance {
+  readonly spent: boolean
+  /** One try the page makes without a person, just before it is sent. */
+  spend: () => void
+  /** A person asked: the hour starts over. */
+  renew: () => void
+}
+
+export function createHourlyAllowance(
+  now: RetryClock['now'] = PAGE_CLOCK.now,
+): HourlyAllowance {
+  let tries: number[] = []
+  return {
+    get spent() {
+      tries = tries.filter((at) => at > now() - HOUR_MS)
+      return tries.length >= MAX_AUTOMATIC_RETRIES_PER_HOUR
+    },
+    spend: () => void tries.push(now()),
+    renew() {
+      tries = []
+    },
+  }
 }
 
 /** Where the host stands: being asked, up, about to be asked again, or left alone until a person asks. */
@@ -122,7 +153,9 @@ export interface HostOwner {
  *   `AUTOMATIC_RETRY_WINDOW_MS` of foreground time, and never before a `Retry-After`;
  * - an absent host or a refusal is not tried again;
  * - losing a host that was up starts again, but never with more than `MAX_AUTOMATIC_RETRIES` in any
- *   `AUTOMATIC_RETRY_WINDOW_MS` or `MAX_AUTOMATIC_RETRIES_PER_HOUR` in any hour.
+ *   `AUTOMATIC_RETRY_WINDOW_MS`;
+ * - whatever made the try necessary, the page sends at most `MAX_AUTOMATIC_RETRIES_PER_HOUR` in any hour
+ *   without a person. Only a first try that a person's own act called for is not counted.
  */
 export function createHostOwner(
   ask: (signal: AbortSignal) => Promise<void>,
@@ -132,6 +165,7 @@ export function createHostOwner(
   const delays = options.delays?.length ? options.delays : RETRY_DELAYS
   const clock = options.clock ?? PAGE_CLOCK
   const visibility = options.visibility ?? PAGE_VISIBILITY
+  const hour = options.hour ?? createHourlyAllowance(clock.now)
 
   let current: HostState = { state: 'trying' }
   let disposed = false
@@ -140,7 +174,7 @@ export function createHostOwner(
   /** Since the host was last up, or a person asked. */
   let retries = 0
   let spentMs = 0
-  /** When each automatic retry of the last hour was made. */
+  /** When each automatic retry of the last `AUTOMATIC_RETRY_WINDOW_MS` was made. */
   let retriedAt: number[] = []
   let upSince = 0
   /** Set while the page is shown and the host is being tried or waited for. */
@@ -213,9 +247,20 @@ export function createHostOwner(
   }
 
   function startByItself() {
-    const now = clock.now()
-    if (asked)
-      retriedAt = [...retriedAt.filter((at) => at > now - HOUR_MS), now]
+    wait = undefined
+    if (asked || options.byItself) {
+      // Read at the last moment: another owner of the same person may have used the rest since.
+      if (hour.spent) {
+        stop(
+          current.state === 'waiting'
+            ? current.error
+            : new Error('This page has asked for the workspace too often.'),
+        )
+        return
+      }
+      hour.spend()
+    }
+    if (asked) retriedAt = [...recentRetries(), clock.now()]
     start()
   }
 
@@ -243,14 +288,14 @@ export function createHostOwner(
     )
   }
 
-  const retriedIn = (ms: number) =>
-    retriedAt.filter((at) => at > clock.now() - ms).length
+  const recentRetries = () =>
+    retriedAt.filter((at) => at > clock.now() - AUTOMATIC_RETRY_WINDOW_MS)
   /** The retries this loss has used, or the last half minute has when that is more. */
-  const used = () => Math.max(retries, retriedIn(AUTOMATIC_RETRY_WINDOW_MS))
+  const used = () => Math.max(retries, recentRetries().length)
   const spent = () =>
     used() >= MAX_AUTOMATIC_RETRIES ||
     spentMs >= AUTOMATIC_RETRY_WINDOW_MS ||
-    retriedIn(HOUR_MS) >= MAX_AUTOMATIC_RETRIES_PER_HOUR
+    hour.spent
 
   /** How long until the next automatic retry, or undefined when there is none. */
   function retryIn(error: unknown): number | undefined {
@@ -357,6 +402,7 @@ export function createHostOwner(
       count()
       renew()
       retriedAt = []
+      hour.renew()
       if (inFlight) return
       watch()
       pause()
