@@ -2470,6 +2470,59 @@ fn diagnostics_mark_the_gutter_and_the_caret_lines_message_is_in_the_status() {
 }
 
 #[test]
+fn a_person_who_asks_while_a_check_is_on_its_way_is_answered_by_that_one() {
+    let mut rig = Rig::opened("bad\n");
+    let check = one(&rig.tick(), EffectKind::LanguageDiagnostics);
+    let asked = rig.mods(Key::Char('x'), Mods::ALT);
+    none_of(&asked, EffectKind::LanguageDiagnostics);
+    assert!(!rig.status().contains("in flight"), "{}", rig.status());
+    rig.answer(
+        &check,
+        Outcome::Accepted,
+        Some(CompletionPayload::LanguageDiagnostics(
+            LanguageDiagnostics {
+                revision: Some(1),
+                session_epoch: None,
+                content_hash: None,
+                full: true,
+                findings: vec![finding(0, 3, Severity::Error, "bad is undefined")],
+            },
+        )),
+    );
+    assert!(
+        rig.status().contains("error: bad is undefined"),
+        "{}",
+        rig.status()
+    );
+    // With none on its way, the same key asks.
+    let again = rig.mods(Key::Char('x'), Mods::ALT);
+    one(&again, EffectKind::LanguageDiagnostics);
+}
+
+#[test]
+fn a_check_refused_while_the_typing_was_on_its_way_says_so_only_until_it_is_asked_again() {
+    let mut rig = Rig::opened("ba\n");
+    rig.key(Key::End);
+    let typed = the_edit(&rig.send(Msg::Text("d".into())));
+    none_of(
+        &rig.mods(Key::Char('x'), Mods::ALT),
+        EffectKind::LanguageDiagnostics,
+    );
+    let refusal = "Wait until the owner has accepted the edits.";
+    assert!(rig.status().contains(refusal), "{}", rig.status());
+    rig.accept(&typed, 2);
+    diagnostics(
+        &mut rig,
+        2,
+        vec![finding(0, 3, Severity::Error, "bad is undefined")],
+    );
+    rig.mods(Key::Char('x'), Mods::ALT);
+    let said = rig.status();
+    assert!(!said.contains(refusal), "{said}");
+    assert!(said.contains("error: bad is undefined"), "{said}");
+}
+
+#[test]
 fn diagnostics_for_another_revision_are_not_applied_and_are_asked_for_again() {
     let mut rig = Rig::opened("ok\n");
     let fx = rig.tick();

@@ -1712,7 +1712,7 @@ impl TheoPanel {
 
     /// Give the composer an input and carry out what it asks for.
     /// Put a reference into the draft, and say so, or say why it was not.
-    fn refer(&mut self, reference: SourceReference) {
+    fn refer(&mut self, reference: SourceReference) -> Result<(), String> {
         let name = reference
             .label
             .clone()
@@ -1723,12 +1723,19 @@ impl TheoPanel {
         } else {
             self.composer.borrow_mut().add_reference(reference)
         };
-        let text = match said {
-            Ok(()) if cut => format!("added the first {EXCERPT_LIMIT} characters of {name}"),
-            Ok(()) => format!("added {name} to the message"),
-            Err(why) => format!("not added: {name}: {why}"),
+        let (text, done) = match said {
+            Ok(()) if cut => (
+                format!("added the first {EXCERPT_LIMIT} characters of {name}"),
+                Ok(()),
+            ),
+            Ok(()) => (format!("added {name} to the message"), Ok(())),
+            Err(why) => {
+                let text = format!("not added: {name}: {why}");
+                (text.clone(), Err(text))
+            }
         };
         self.session.borrow_mut().notify(text);
+        done
     }
 
     fn compose(&mut self, input: ComposerInput, cx: &mut Ctx) -> bool {
@@ -3712,7 +3719,13 @@ impl Panel for TheoPanel {
             // "Add selection to chat" from another panel: the same reference
             // the person's own `@` insertion makes, at the draft's caret. The
             // keyboard stays where it is; the pane says what happened.
-            PanelMsg::Reference(reference) => self.refer(reference),
+            // This pane may be behind another, so a refusal is the window's
+            // to say too.
+            PanelMsg::Reference(reference) => {
+                if let Err(why) = self.refer(reference) {
+                    cx.refuse(why);
+                }
+            }
             PanelMsg::Focus(focused) => self.composer.borrow_mut().set_window_focused(focused),
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
@@ -3872,11 +3885,6 @@ impl Panel for TheoPanel {
                     let session = self.session.borrow();
                     session.snapshot.running
                         || session.notice.is_some()
-                let brought = self.directory.brought();
-                if brought != std::mem::replace(&mut self.brought, brought) {
-                    self.take_up_draft(None);
-                    cx.invalidate();
-                }
                         || self
                             .pending
                             .iter()
@@ -3906,6 +3914,7 @@ impl Panel for TheoPanel {
             // A message added to the core after this panel was written.
             _ => {}
         }
+            PanelMsg::Workspace(identity) => self.belong_to(&identity.account),
         // The session's draw reads the pending list, and a snapshot read in
         // `adopt` has already refreshed it; keep the two together after any
         // change that is not a snapshot.

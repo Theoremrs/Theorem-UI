@@ -562,6 +562,11 @@ impl EditorPanel {
             }
             return;
         }
+        // Why it could not be done a moment ago is over once it can.
+        let refused = format!("{}: ", choice.descriptor().title);
+        if let Some(d) = self.doc_mut() {
+            d.notice.take_if(|n| n.text.starts_with(&refused));
+        }
         // What acts on the text brings the text back.
         if matches!(
             choice,

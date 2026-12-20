@@ -445,9 +445,15 @@ impl EditorPanel {
     }
 
     /// Ask the owner for the findings, as a person asked (`notice`) or because
-    /// the text changed under a language service that is there.
+    /// the text changed under a language service that is there. A person who
+    /// asks while a check is on its way is answered by that one: the panel
+    /// itself asks after every accepted edit, and a language server may take
+    /// seconds. One that turns out to be about an older text is asked again.
     pub(super) fn check(&mut self, cx: &mut Ctx, notice: bool) {
         let Some(d) = self.doc_mut() else { return };
+        if d.findings.inflight {
+            return;
+        }
         let revision = d.session.accepted_revision();
         d.findings.asked = Some(revision);
         d.findings.inflight = true;

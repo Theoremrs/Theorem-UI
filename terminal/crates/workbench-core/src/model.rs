@@ -79,6 +79,12 @@ pub enum Notice {
     ClosedUnsaved {
         title: String,
     },
+    /// What was referred to is in the draft of a conversation that is not on
+    /// screen now, so its own pane cannot say so.
+    Referred {
+        name: String,
+        conversation: String,
+    },
     /// What a saved arrangement did or could not do.
     Arrangement(crate::arrangement::ArrangementNotice),
 }

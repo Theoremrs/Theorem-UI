@@ -361,8 +361,6 @@ impl EditorPanel {
             Choice::Check => {
                 if !self.language {
                     Some("No language service in this workspace.".to_owned())
-                } else if d.findings.inflight {
-                    Some("A check is already in flight.".to_owned())
                 } else if d.session.has_pending() {
                     Some("Wait until the owner has accepted the edits.".to_owned())
                 } else if d.session.has_conflict() {

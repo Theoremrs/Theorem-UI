@@ -426,9 +426,42 @@ impl Model {
             p.update(PanelMsg::Reference(reference), cx)
         });
     }
+        let name = reference
+            .label
+            .clone()
+            .unwrap_or_else(|| reference.path.clone());
+        let earlier = self.transient.take();
 
     /// A panel asked for another thread to be the open conversation. The
     /// conversation panel is the one that switches (its answer is what names
+        // A refusal is a notice already. What was added is said by the pane
+        // itself, where it can be seen.
+        if self.transient.is_some() {
+            return;
+        }
+        if self.on_screen(&target) {
+            self.transient = earlier;
+            return;
+        }
+        let tab = Self::dock_id(&target);
+        let conversation = self
+            .dock
+            .tab_name(&tab)
+            .or_else(|| self.dock.tab_title(&tab))
+            .unwrap_or(THEO_KIND)
+            .to_owned();
+        self.notify(Notice::Referred { name, conversation });
+    }
+
+    /// Whether `id` is the open tab of a group that is drawn, as the dock is
+    /// now. Without a window there is no screen to miss it on.
+    fn on_screen(&self, id: &PanelInstanceId) -> bool {
+        let Some(vp) = self.viewport else { return true };
+        self.dock
+            .solve(self.dock_area_in(vp.area), vp.metrics)
+            .groups
+            .iter()
+            .any(|g| g.active.as_ref().is_some_and(|a| a.0 == id.as_str()) && !g.body.is_empty())
     /// the thread it now shows), so the ask goes to it, on the same acting
     /// party, and the effect it emits is the panel's own. The focused one, else
     /// the first; none open means there is nothing to switch.

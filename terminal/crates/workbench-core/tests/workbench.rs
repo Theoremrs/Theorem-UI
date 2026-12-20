@@ -47,6 +47,8 @@ struct Log {
     theo_refs: Vec<String>,
     /// Whether the model builds real "theo" panels instead of the placeholder.
     with_theo: bool,
+    /// The conversation panel takes no reference.
+    theo_refuses: bool,
     /// What each "term" panel was sent, by the session it is bound to.
     by_session: Vec<(String, PanelMsg)>,
     /// A "note" panel asks to open a file on every environment message.
@@ -179,6 +181,9 @@ impl Panel for TestPanel {
         }
         if let (PanelMsg::Reference(_), "theo") = (&msg, self.kind) {
             self.log.borrow_mut().theo_refs.push(self.doc.clone());
+            if self.log.borrow().theo_refuses {
+                cx.refuse("not added");
+            }
         }
         match msg {
             // Open, then edit, a document this panel does not show.
@@ -1921,12 +1926,12 @@ fn a_stale_or_mismatched_conversation_snapshot_is_dropped() {
             },
             revision: Revision::Seq(revision),
             conversation_id: id.into(),
+            formerly: None,
             snapshot: "{}".into(),
         })
     };
     send(&mut m, snapshot("t1", 4, "t1")); // older than the pane's
     assert_eq!(m.counters().last_drop, Some(Stale::OlderRevision));
-            formerly: None,
     send(&mut m, snapshot("t1", 9, "t2")); // says it is another conversation
     assert_eq!(m.counters().dropped, 2);
     send(&mut m, snapshot("t2", 9, "t2")); // another thread: not this pane's
@@ -2283,12 +2288,12 @@ fn snapshot(thread: &str, rev: u64) -> Msg {
         },
         revision: Revision::Seq(rev + 10), // the panel accepts 5
         conversation_id: thread.into(),
+        formerly: None,
         snapshot: "{}".into(),
     })
 }
 
 fn snapshots_seen(log: &Shared) -> usize {
-        formerly: None,
     msgs_of(log, "chat")
         .into_iter()
         .filter(|m| matches!(m, PanelMsg::Host(HostMessage::ConversationSnapshot { .. })))
@@ -2310,12 +2315,12 @@ fn a_chat_mounted_after_its_snapshot_is_handed_the_latest_one_without_emitting()
             },
             revision: Revision::Seq(9),
             conversation_id: "other".into(),
+            formerly: None,
             snapshot: "{}".into(),
         }),
     );
     assert_eq!(snapshots_seen(&log), 0, "nobody is bound yet");
     let fx = action(&mut m, "chat.open");
-            formerly: None,
     assert!(fx.is_empty() && log.borrow().emits.is_empty());
     let seen: Vec<_> = msgs_of(&log, "chat")
         .into_iter()
@@ -2330,11 +2335,6 @@ fn a_chat_mounted_after_its_snapshot_is_handed_the_latest_one_without_emitting()
     assert_eq!(snapshots_seen(&log), 1);
 }
 
-#[test]
-fn only_the_newest_conversations_are_kept_and_an_older_snapshot_never_replaces_a_newer() {
-    let (mut m, log) = new_model();
-    send(&mut m, snapshot("t1", 5));
-    send(&mut m, snapshot("t1", 3)); // late and older: ignored
 #[test]
 fn a_conversation_goes_on_under_the_name_it_gets() {
     let (mut m, log) = new_model();
@@ -2366,6 +2366,11 @@ fn a_conversation_goes_on_under_the_name_it_gets() {
     assert_eq!(snapshots_seen(&log), 2);
 }
 
+#[test]
+fn only_the_newest_conversations_are_kept_and_an_older_snapshot_never_replaces_a_newer() {
+    let (mut m, log) = new_model();
+    send(&mut m, snapshot("t1", 5));
+    send(&mut m, snapshot("t1", 3)); // late and older: ignored
     for n in 0..40 {
         send(&mut m, snapshot(&format!("x{n}"), 1));
     }
@@ -6613,6 +6618,60 @@ fn a_reference_with_no_conversation_panel_opens_one_without_taking_the_keyboard(
     assert_eq!(
         excerpts(&references(&log, "theo")),
         ["excerpt-0", "excerpt-1"]
+    );
+}
+
+#[test]
+fn a_reference_to_a_conversation_behind_another_tab_is_said_in_the_window() {
+    let (mut m, log) = new_model_with_theo();
+    in_workspace(&mut m, "w");
+    action(&mut m, "theo.focus");
+    action(&mut m, "note.open");
+    let theo = kinds(&m, "theo")[0].clone();
+    let note = kinds(&m, "note")[0].clone();
+    // Beside the note it is seen, so its own pane says what was added.
+    action(&mut m, "note.focus");
+    let _ = notices(&mut m);
+    ch(&mut m, 'Z');
+    assert!(notices(&mut m).is_empty());
+
+    // In the note's own group it is behind the note.
+    let to = m
+        .dock()
+        .find_panel(&theorem_workbench_dock::PanelId(note.as_str().to_owned()))
+        .unwrap();
+    send(
+        &mut m,
+        Msg::Dock(DockMsg::MoveTab {
+            panel: theo,
+            to,
+            index: None,
+        }),
+    );
+    send(&mut m, Msg::Dock(DockMsg::FocusPanel(note.clone())));
+    let _ = notices(&mut m);
+    ch(&mut m, 'Z');
+    assert_eq!(
+        notices(&mut m),
+        [Notice::Referred {
+            name: "a.md".into(),
+            conversation: "Theo".into(),
+        }]
+    );
+    assert_eq!(
+        m.notice_line().map(|l| l.text).as_deref(),
+        Some("Added a.md to the message to Theo. It is not sent.")
+    );
+    assert_eq!(m.focus().panel.as_ref(), Some(&note));
+    assert_eq!(references(&log, "theo").len(), 2);
+
+    // What the panel would not take is not called added.
+    log.borrow_mut().theo_refuses = true;
+    ch(&mut m, 'Z');
+    let reason = "not added".to_owned();
+    assert_eq!(
+        notices(&mut m),
+        [Notice::Refused(Refusal::Unavailable { reason })]
     );
 }
 

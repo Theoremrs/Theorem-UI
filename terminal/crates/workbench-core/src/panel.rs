@@ -668,7 +668,8 @@ impl Ctx<'_> {
 
     /// Add `reference` to the draft of the conversation of this workspace (the
     /// Theo panel: the focused one, else the first, opened when none is, with
-    /// the keyboard where it was). It arrives there as
+    /// the keyboard where it was; a notice says so where that panel is not on
+    /// screen). It arrives there as
     /// [`PanelMsg::Reference`]. No effect is emitted and nothing is sent: it
     /// only adds a chip to a draft the person still has to send, so an agent's
     /// action may do it. A reference from a panel bound to another workspace

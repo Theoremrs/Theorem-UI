@@ -79,7 +79,7 @@ pub const DEVICE_COPY: &str = "Layout: this device's copy, not your account's";
 /// The words and severity of a notice; `None` for one that is only a standing
 /// fact and has its own persistent line.
 pub(crate) fn describe(notice: &Notice) -> Option<(String, NoticeSeverity)> {
-    use NoticeSeverity::{Error, Info, Warning};
+    use NoticeSeverity::{Error, Info, Success, Warning};
     Some(match notice {
         Notice::Refused(Refusal::Unavailable { reason } | Refusal::InvalidArgs { reason }) => {
             (reason.clone(), Warning)
@@ -125,6 +125,10 @@ pub(crate) fn describe(notice: &Notice) -> Option<(String, NoticeSeverity)> {
         Notice::ClosedUnsaved { title } => (
             format!("Closed {title}. Its unsaved edits are kept."),
             Info,
+        ),
+        Notice::Referred { name, conversation } => (
+            format!("Added {name} to the message to {conversation}. It is not sent."),
+            Success,
         ),
         Notice::Arrangement(told) => return describe_arrangement(told),
     })
