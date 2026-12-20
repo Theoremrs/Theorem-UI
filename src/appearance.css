@@ -65,7 +65,7 @@
   --appearance-prose-measure: var(--appearance-measure-comfortable);
 }
 
-:root[data-density='compact'] {
+:is(:root, [data-cdf-scope])[data-density='compact'] {
   --appearance-gap-related: 0.375rem;
   --appearance-gap-group: 0.75rem;
   --appearance-navigation-min: 1.75rem;
@@ -73,7 +73,7 @@
   --appearance-editor-toolbar-gap: 0.375rem;
 }
 
-:root[data-density='touch'] {
+:is(:root, [data-cdf-scope])[data-density='touch'] {
   --appearance-gap-within: 0.5rem;
   --appearance-gap-related: 0.75rem;
   --appearance-gap-group: 1.5rem;
@@ -83,7 +83,7 @@
 }
 
 @media (pointer: coarse) {
-  :root[data-density]:not([data-density='compact']) {
+  :is(:root, [data-cdf-scope])[data-density]:not([data-density='compact']) {
     --appearance-gap-within: 0.5rem;
     --appearance-gap-related: 0.75rem;
     --appearance-gap-group: 1.5rem;

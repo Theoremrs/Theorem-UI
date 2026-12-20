@@ -252,7 +252,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     disposition: 'migrated',
     acceptanceCases: ['CDF12-A09', 'CDF12-A30'],
     notes:
-      'Mounts inside CDF-scoped DialogContent portal propagating profile identity, density, custom properties, and overscroll-contain.',
+      'Uses DialogContent, which can propagate a supplied profile scope. The organization dialog has no independent mounted-scope witness.',
   },
   {
     id: 'command-menus-dialogs-popovers',
@@ -267,7 +267,7 @@ export const CDF12_SURFACE_LEDGER: readonly CdfSurfaceLedgerEntry[] = [
     disposition: 'migrated',
     acceptanceCases: ['CDF12-A09', 'CDF12-A19', 'CDF12-A23'],
     notes:
-      'All 14 portaled popup primitives propagate scoped CDF profile identity, density, custom properties, and overscroll-contain.',
+      'Settings preview supplies local profile context to its Select popup. Other popup owners require mounted coverage before claiming scoped parity.',
   },
   {
     id: 'pages-and-extensions',

@@ -24,8 +24,8 @@ Commit `befae662` corrected the code the first pass had already touched. Everyth
 ## Composable Design Framework
 
 1. Wire typography and colour recipes into product surfaces. Then migrate the 16 pending rows in `src/lib/cdf/surface-ledger.ts`, and complete the 3 partial rows (settings-appearance, spaces-spatial-surface, command-menus-dialogs-popovers).
-2. Notifications surface: identify its owner (the ledger says "unknown: inventory required").
-3. Scoped portals: only `ChromeMenuPopup` carries the scope (`useCdfPortalScopeStyle`). Dialogs, popovers and toasts still need it.
+2. Notifications are owned by the Toasts and AnchoredToasts managers. Their profile propagation still needs mounted coverage.
+3. Settings now supplies local profile context to its preview, including portaled Select menus. Other popup owners still need mounted coverage.
 4. CDF12-A07 to A30: not started.
 
 ## Acceptance
@@ -101,6 +101,20 @@ margin or discussion, with no placement operation for a PatchCanvas model
 reference in the conversation flow. A third patch or a new upload would leave
 that cross-surface requirement unmeasured. Keep SSX10-A03 and AC12 open.
 AC12 also needs copied pre-existing graph/object evidence and rollback readback.
+
+### Settings profile follow-through
+
+Explicitly selected profiles supply inherited defaults. Personal overrides remain
+separate, and unselected presets retain compatibility defaults. Settings keeps
+working previews out of the committed appearance and storage. Commit and import
+publish only after the storage write succeeds. Reload reconstructs the custom
+registry from the validated original imports in ancestry order.
+
+The signed-in A05 adapter drives the actual Settings preview, reads root and
+portal profile and geometry, tests cancel and reload, and checks a pinned import
+after reload. The existing A05 continuity and A06 five-surface oracles and the
+manifest residuals still apply. Full portal/component coverage, native parity
+and AC12 release authorization remain open.
 
 ### Remaining work from the original inventory
 

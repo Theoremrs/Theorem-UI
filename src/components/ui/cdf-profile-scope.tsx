@@ -6,6 +6,8 @@
 import { createContext, useContext, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { textRecipeProperties, useAppearance } from '@/lib/appearance'
+import type { ResolvedAppearance } from '@/lib/appearance'
+import { paletteTokens } from '../../../scripts/palettes'
 import { resolveCdfProfile } from '@/lib/cdf/profiles'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
 
@@ -14,6 +16,7 @@ type CdfScope = {
   /** The scope's variables, for overlays portaled out of its subtree. */
   style: CSSProperties
   dataAttributes: {
+    'data-cdf-scope': ''
     'data-cdf-profile': string
     'data-cdf-profile-revision': string
     'data-density': ResolvedCdfProfile['density']
@@ -37,21 +40,17 @@ export function useCdfPortalScopeStyle(): CSSProperties | undefined {
   return useContext(CdfProfileScopeContext)?.style
 }
 
-export function mergeCdfPortalStyle<State = unknown>(
+export function mergeCdfPortalStyle<TState = unknown>(
   scopeStyle: CSSProperties | undefined,
   style:
-    | CSSProperties
-    | ((state: State) => CSSProperties | undefined)
-    | undefined,
-): CSSProperties | ((state: State) => CSSProperties) | undefined {
+    CSSProperties | ((state: TState) => CSSProperties | undefined) | undefined,
+): CSSProperties | ((state: TState) => CSSProperties) | undefined {
   if (!scopeStyle) {
     return style as
-      | CSSProperties
-      | ((state: State) => CSSProperties)
-      | undefined
+      CSSProperties | ((state: TState) => CSSProperties) | undefined
   }
   if (typeof style === 'function') {
-    return (state: State) => ({ ...scopeStyle, ...(style(state) ?? {}) })
+    return (state: TState) => ({ ...scopeStyle, ...(style(state) ?? {}) })
   }
   return style ? { ...scopeStyle, ...style } : scopeStyle
 }
@@ -93,17 +92,21 @@ export function cdfScopeVariables(
   // The scope's rhythm binds through appearance.css from `--cdf-group-gap`, where touch
   // and coarse-pointer density still win.
   // The owner's recipes, declared again so they pick up this scope's scales and profile recipes.
-  return { ...vars, ...textRecipeProperties(font, profile) } as CSSProperties
+  return { ...vars, ...textRecipeProperties(font, profile) }
 }
 
 export function CdfProfileScope({
   profileId,
+  enabled = true,
+  appearance,
   instanceOverrides,
   resolved: explicitResolved,
   className,
   children,
 }: {
   profileId?: string
+  enabled?: boolean
+  appearance?: ResolvedAppearance
   instanceOverrides?: CdfProfileValues
   resolved?: ResolvedCdfProfile
   className?: string
@@ -111,9 +114,11 @@ export function CdfProfileScope({
 }) {
   const customProfiles = useAppearance((s) => s.customProfiles)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
-  const font = useAppearance((s) => s.appearance.font)
+  const rootFont = useAppearance((s) => s.appearance.font)
+  const font = appearance ? appearance.font : rootFont
 
   const resolved = useMemo(() => {
+    if (appearance) return appearance.cdfProfile
     if (explicitResolved) return explicitResolved
     if (!profileId && !instanceOverrides) return rootProfile
     return resolveCdfProfile({
@@ -122,6 +127,7 @@ export function CdfProfileScope({
       instanceOverrides,
     })
   }, [
+    appearance,
     explicitResolved,
     profileId,
     instanceOverrides,
@@ -129,28 +135,48 @@ export function CdfProfileScope({
     rootProfile,
   ])
 
-  const scope = useMemo<CdfScope>(
-    () => ({
+  const scope = useMemo<CdfScope>(() => {
+    const style = cdfScopeVariables(resolved, font)
+    if (appearance) {
+      const palette =
+        appearance.palette === 'custom'
+          ? appearance.customPalette
+          : paletteTokens(appearance.palette, appearance.preset === 'calm')
+      if (palette) {
+        for (const [token, light] of Object.entries(palette.light)) {
+          const dark = palette.dark[token] ?? light
+          Object.assign(style, {
+            [`--${token}`]: `light-dark(${light}, ${dark})`,
+          })
+        }
+      }
+      Object.assign(style, {
+        '--appearance-font-text': font
+          ? `${JSON.stringify(font.textFamily)}, var(--font-sans)`
+          : 'var(--font-sans)',
+        '--appearance-font-mono': font?.codeFamily
+          ? `${JSON.stringify(font.codeFamily)}, var(--font-mono)`
+          : 'var(--font-mono)',
+      })
+    }
+    return {
       profile: resolved,
-      style: cdfScopeVariables(resolved, font),
+      style,
       dataAttributes: {
+        'data-cdf-scope': '',
         'data-cdf-profile': resolved.profileId,
         'data-cdf-profile-revision': resolved.profileRevision,
         'data-density': resolved.density,
       },
-    }),
-    [resolved, font],
-  )
+    }
+  }, [resolved, font, appearance])
   const { style } = scope
 
   return (
-    <CdfProfileScopeContext.Provider value={scope}>
+    <CdfProfileScopeContext.Provider value={enabled ? scope : null}>
       <div
-        data-cdf-scope=""
-        data-cdf-profile={resolved.profileId}
-        data-cdf-profile-revision={resolved.profileRevision}
-        data-density={resolved.density}
-        style={style}
+        {...(enabled ? scope.dataAttributes : {})}
+        style={enabled ? style : undefined}
         className={className}
       >
         {children}

@@ -489,3 +489,14 @@ describe('custom CSS', () => {
     }
   })
 })
+
+test('an explicitly selected profile supplies defaults without turning them into personal preferences', () => {
+  const appearance = resolveAppearance({
+    preset: 'calm',
+    overrides: { cdfProfileId: 'cdf12-fixture-v1' },
+  })
+  expect(appearance.scales).toEqual(appearance.cdfProfile.scales)
+  expect(appearance.cdfProfile.origins.density?.sourceLayer).not.toBe(
+    'personal-preference',
+  )
+})

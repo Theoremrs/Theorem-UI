@@ -696,11 +696,10 @@ async function main() {
       return {
         status: 'blocked',
         summary:
-          'Profile ancestry, origins and reset pass at model level. Scoped portals are only checked by finding the hook name in source, and CdfProfileScope is mounted only in a story, so no product portal capture exists; failed-commit recovery is not exercised.',
-        metrics: { portalFilesMentioningHook: portalFiles.length },
+          'Profile ancestry, origins and reset pass at model level. The signed-in A05 adapter exercises the Settings preview portal, while this verifier checks the source bindings and does not execute that capture or the failed-commit subgate.',
         subgates: {
           ancestryAndReset: { status: 'passed', detail: 'resolveCdfProfile / resetProfileOverride' },
-          scopedPortal: { status: 'blocked', detail: 'source text only; no mounted scope in product' },
+          scopedPortal: { status: 'blocked', detail: 'requires the separate signed-in Settings preview capture' },
           failedCommit: { status: 'blocked', detail: 'not exercised' },
         },
       }

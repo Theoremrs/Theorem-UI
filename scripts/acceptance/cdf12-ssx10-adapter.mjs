@@ -787,7 +787,99 @@ async function runScenario(request) {
           })
         }
 
-        const png = await spacesPage.screenshot({ type: 'png' })
+        // Drive the real Settings preview, including a popup rendered outside its DOM subtree.
+        const sectionGap = () => settingsPage
+          .locator('[data-appearance-spacing-role="settings-section"]').first()
+          .evaluate((section) => {
+            const rows = [...section.children].filter((el) => el.getBoundingClientRect().height > 0)
+            return rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().bottom
+          })
+        const committedSectionGap = await sectionGap()
+        await settingsPage.getByRole('button', { name: 'Start preview' }).click()
+        await settingsPage.getByRole('combobox', { name: 'Density' }).click()
+        await settingsPage.getByRole('option', { name: 'Compact', exact: true }).click()
+        await settingsPage.getByRole('combobox', { name: 'Design profile' }).click()
+        await settingsPage.getByRole('option', { name: 'Expressive', exact: false }).first().click()
+        const previewSectionGap = await sectionGap()
+        const profileTrigger = settingsPage.getByRole('combobox', { name: 'Design profile' })
+        await profileTrigger.click()
+        const popup = settingsPage.getByRole('listbox')
+        const scopeWitness = await popup.evaluate((el) => {
+          const portal = el.closest('[data-cdf-scope]')
+          const root = document.documentElement
+          const scope = document.querySelector('[data-cdf-scope]:has([aria-label="Design profile"])')
+          const gap = (node) => parseFloat(getComputedStyle(node).getPropertyValue('--appearance-gap-group'))
+          return {
+            rootProfile: root.dataset.cdfProfile,
+            rootDensity: root.dataset.density,
+            rootGap: gap(root),
+            portalProfile: portal?.dataset.cdfProfile,
+            portalRevision: portal?.dataset.cdfProfileRevision,
+            portalDensity: portal?.dataset.density,
+            portalGap: portal ? gap(portal) : null,
+            scopeGap: scope ? gap(scope) : null,
+            outsideScope: Boolean(scope && portal && !scope.contains(portal)),
+            popupWidth: el.getBoundingClientRect().width,
+          }
+        })
+        if (!scopeWitness.outsideScope || scopeWitness.popupWidth <= 0 ||
+          scopeWitness.rootProfile === scopeWitness.portalProfile ||
+          scopeWitness.rootDensity !== 'comfortable' || scopeWitness.portalDensity !== 'compact' ||
+          !scopeWitness.portalRevision || scopeWitness.portalGap !== scopeWitness.scopeGap ||
+          scopeWitness.portalGap === scopeWitness.rootGap ||
+          Math.abs(previewSectionGap - scopeWitness.portalGap) > 0.5 ||
+          Math.abs(committedSectionGap - scopeWitness.rootGap) > 0.5) {
+          throw new Error(`Settings preview scope mismatch: ${JSON.stringify(scopeWitness)}`)
+        }
+        const previewCapture = await settingsPage.screenshot({ type: 'png' })
+        await settingsPage.keyboard.press('Escape')
+        await settingsPage.getByRole('button', { name: 'Cancel preview' }).click()
+        await settingsPage.getByRole('button', { name: 'Start preview' }).click()
+        await settingsPage.getByRole('combobox', { name: 'Density' }).click()
+        await settingsPage.getByRole('option', { name: 'Compact', exact: true }).click()
+        await settingsPage.reload({ waitUntil: 'domcontentloaded' })
+        await settingsPage.getByRole('button', { name: 'Start preview' }).waitFor()
+        const restored = await settingsPage.locator('html').evaluate((el) => ({
+          profile: el.dataset.cdfProfile, density: el.dataset.density,
+        }))
+        if (restored.profile !== scopeWitness.rootProfile || restored.density !== 'comfortable') {
+          throw new Error('Reload committed speculative Settings changes')
+        }
+        // The continuity probe deliberately installed personal density and scale overrides.
+        // Reset them through Settings before observing the imported profile's defaults.
+        await settingsPage.getByRole('button', { name: 'Reset appearance' }).click()
+        const payload = {
+          schema: 'theorem.cdf-profile/1',
+          id: 'acceptance-settings-child',
+          revision: '1',
+          parentId: scopeWitness.portalProfile,
+          parentRevision: scopeWitness.portalRevision,
+          values: { density: 'compact', scales: { ui: 1.25 } },
+        }
+        await settingsPage.getByText('Custom appearance', { exact: true }).click()
+        await settingsPage.getByLabel('Custom appearance JSON').fill(JSON.stringify(payload))
+        await settingsPage.getByRole('button', { name: 'Apply custom appearance' }).click()
+        await settingsPage.getByText(/Design profile "acceptance-settings-child".*imported/).waitFor()
+        await settingsPage.reload({ waitUntil: 'domcontentloaded' })
+        await settingsPage.getByRole('button', { name: 'Start preview' }).waitFor()
+        const hydrated = await settingsPage.locator('html').evaluate((el, expected) => {
+          const saved = JSON.parse(localStorage.getItem('theorem-ui:appearance'))
+          return {
+            profile: el.dataset.cdfProfile,
+            revision: el.dataset.cdfProfileRevision,
+            density: el.dataset.density,
+            uiScale: parseFloat(getComputedStyle(el).getPropertyValue('--appearance-scale-ui')),
+            receipt: saved.state.profileImports.some(
+              (entry) => entry.accepted && entry.originalPayloadJson === expected,
+            ),
+          }
+        }, JSON.stringify(payload))
+        if (hydrated.profile !== payload.id || hydrated.revision !== payload.revision ||
+          hydrated.density !== payload.values.density || hydrated.uiScale !== 1.25 ||
+          !hydrated.receipt) {
+          throw new Error(`Settings did not restore the imported profile: ${JSON.stringify(hydrated)}`)
+        }
+        trace.push({ scopeWitness, committedSectionGap, previewSectionGap, restored, hydrated })
         const ev = [
           writeEvidenceFile(
             evidenceRoot,
@@ -818,7 +910,7 @@ async function runScenario(request) {
           writeEvidenceFile(
             evidenceRoot,
             `${c.case_id}/capture.png`,
-            png,
+            previewCapture,
             'screenshot',
             collectorId,
           ),

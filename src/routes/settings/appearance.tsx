@@ -1,7 +1,8 @@
 // SOURCING: next-themes (light/dark), lib/palette (colours), lib/appearance (preset, sizes, custom CSS), lib/life/store (the field behind the chat), the shell state (whether the Workspace is a drawer or part of the screen), coss ui SegmentedControl for choices and Switch for on and off, the settings frame
 import { createFileRoute } from '@tanstack/react-router'
 import { useTheme } from 'next-themes'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { Button } from '@/components/ui/button'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import {
@@ -42,6 +43,7 @@ import {
   appearanceOverridesSchema,
   customCssSchema,
   customFontInputSchema,
+  resolveAppearance,
   useAppearance,
 } from '@/lib/appearance'
 import { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } from '@/lib/cdf'
@@ -133,8 +135,19 @@ function WorkspaceSection() {
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
-  const { appearance, overrides, selectPreset, setOverrides, resetOverrides } =
-    useAppearance()
+  const appearanceState = useAppearance()
+  const {
+    selectPreset,
+    setOverrides,
+    resetOverrides,
+    previewSelection,
+    saveError,
+  } = appearanceState
+  const overrides = previewSelection?.overrides ?? appearanceState.overrides
+  const appearance = previewSelection
+    ? resolveAppearance(previewSelection, appearanceState.customProfiles)
+    : appearanceState.appearance
+  useEffect(() => () => useAppearance.getState().cancelPreview(), [])
   const lifeShown = useLifeShown()
   const lifeOverride = useLifeControls((state) => state.shown)
   const lifePlaying = useLifeControls((state) => state.playing)
@@ -142,10 +155,12 @@ export function AppearanceSettings() {
   const [customizingSidebarRows, setCustomizingSidebarRows] = useState(false)
   const reset = () => {
     resetOverrides()
-    setTheme('system')
-    useLifeControls.setState({ shown: undefined })
+    if (!previewSelection && !useAppearance.getState().saveError) {
+      setTheme('system')
+      useLifeControls.setState({ shown: undefined })
+    }
   }
-  return (
+  const page = (
     <SettingsPage
       title="Appearance"
       description="How Theorem looks on this device."
@@ -155,6 +170,7 @@ export function AppearanceSettings() {
         </Button>
       }
     >
+      {saveError && <p role="alert">{saveError}</p>}
       <SettingsSection title="Display">
         <SettingsBox>
           <SettingsRow
@@ -197,7 +213,12 @@ export function AppearanceSettings() {
               items={[
                 ...PALETTES,
                 ...(appearance.customPalette
-                  ? [{ value: 'custom', label: appearance.customPalette.name }]
+                  ? [
+                      {
+                        value: 'custom',
+                        label: appearance.customPalette.name,
+                      },
+                    ]
                   : []),
               ]}
               value={appearance.palette}
@@ -365,7 +386,7 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <SettingsSection title="Design profile">
-        <CdfDesignProfileControls />
+        <CdfDesignProfileControls appearance={appearance} />
       </SettingsSection>
       <SettingsSection
         title="Customize"
@@ -380,9 +401,19 @@ export function AppearanceSettings() {
           mode={theme as AppearanceMode | undefined}
           life={lifeOverride}
           onModeChange={setTheme}
+          disabled={Boolean(previewSelection)}
         />
       </SettingsSection>
     </SettingsPage>
+  )
+  return (
+    <CdfProfileScope
+      className="contents"
+      enabled={Boolean(previewSelection)}
+      appearance={previewSelection ? appearance : undefined}
+    >
+      {page}
+    </CdfProfileScope>
   )
 }
 
@@ -443,13 +474,16 @@ function TextSizeControl({
   )
 }
 
-function CdfDesignProfileControls() {
+function CdfDesignProfileControls({
+  appearance,
+}: {
+  appearance: ReturnType<typeof resolveAppearance>
+}) {
   const {
-    appearance,
     preset,
     overrides,
     customProfiles,
-    previewBackup,
+    previewSelection,
     selectCdfProfile,
     setOverrides,
     beginPreview,
@@ -522,10 +556,10 @@ function CdfDesignProfileControls() {
       </SettingsRow>
       <SettingsRow
         title="Preview"
-        description={previewBackup ? 'Previewing changes.' : undefined}
+        description={previewSelection ? 'Previewing changes.' : undefined}
       >
         <div className="flex flex-wrap items-center gap-2">
-          {previewBackup ? (
+          {previewSelection ? (
             <>
               <Button size="sm" onClick={commitPreview}>
                 Keep changes
@@ -643,10 +677,12 @@ function AppearanceImport({
   mode: currentMode,
   life: currentLife,
   onModeChange,
+  disabled,
 }: {
   selection: AppearanceSelection
   mode: AppearanceMode | undefined
   life: boolean | undefined
+  disabled: boolean
   onModeChange: (mode: AppearanceMode) => void
 }) {
   const [text, setText] = useState<string>()
@@ -668,6 +704,7 @@ function AppearanceImport({
   }
   const documentText = JSON.stringify(documentValue, null, 2)
   const apply = async () => {
+    if (disabled) return
     let candidate: unknown
     try {
       candidate = JSON.parse(text ?? documentText)
@@ -712,7 +749,13 @@ function AppearanceImport({
     const { preset, overrides, mode, life } = parsed.data
     try {
       const calibrated = await calibrateOverrides(overrides)
+      if (useAppearance.getState().previewSelection)
+        throw new Error(
+          'Finish or cancel the preview before importing appearance settings.',
+        )
       useAppearance.getState().loadSelection({ preset, overrides: calibrated })
+      const saveError = useAppearance.getState().saveError
+      if (saveError) throw new Error(saveError)
       if (mode) onModeChange(mode)
       useLifeControls.setState({ shown: life })
       // Resume the live export, but keep edits made while calibration ran.
@@ -746,7 +789,9 @@ function AppearanceImport({
           onChange={(event) => setText(event.currentTarget.value)}
         />
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void apply()}>Apply custom appearance</Button>
+          <Button disabled={disabled} onClick={() => void apply()}>
+            Apply custom appearance
+          </Button>
           <Button
             variant="outline"
             onClick={() => {

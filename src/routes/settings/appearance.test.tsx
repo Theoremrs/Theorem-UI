@@ -46,10 +46,12 @@ test('Settings, Appearance previews a design change and cancel restores the prio
   expect(useAppearance.getState().appearance.cdfProfile.profileId).toBe(
     'theorem-calm-v12',
   )
-  expect(container.querySelector('[aria-label="Design profile"]')).not.toBeNull()
+  expect(
+    container.querySelector('[aria-label="Design profile"]'),
+  ).not.toBeNull()
 
   const startBtn = [...container.querySelectorAll('button')].find(
-    (b) => b.textContent?.trim() === 'Start preview',
+    (b) => b.textContent.trim() === 'Start preview',
   )!
   await click(startBtn)
 
@@ -57,12 +59,121 @@ test('Settings, Appearance previews a design change and cancel restores the prio
   await act(async () => {
     useAppearance.getState().setOverrides({ density: 'compact' })
   })
-  expect(useAppearance.getState().appearance.density).toBe('compact')
+  expect(useAppearance.getState().appearance.density).toBe('comfortable')
+  expect(
+    container.querySelector('[data-cdf-scope]')?.getAttribute('data-density'),
+  ).toBe('compact')
+  expect(
+    JSON.parse(localStorage.getItem('theorem-ui:appearance')!).state.overrides
+      .density,
+  ).toBeUndefined()
 
   const cancelBtn = [...container.querySelectorAll('button')].find(
-    (b) => b.textContent?.trim() === 'Cancel preview',
+    (b) => b.textContent.trim() === 'Cancel preview',
   )!
   await click(cancelBtn)
   expect(useAppearance.getState().appearance.density).toBe('comfortable')
-  expect(useAppearance.getState().previewBackup).toBeNull()
+  expect(useAppearance.getState().previewSelection).toBeNull()
+})
+
+test('appearance imports restore pinned ancestry and keep the prior selection on errors', async () => {
+  const { useAppearance, readSavedAppearance, APPEARANCE_STORAGE_KEY } =
+    await import('@/lib/appearance')
+  const { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } =
+    await import('@/lib/cdf/profiles')
+  const initialAppearance = useAppearance.getState()
+  const before = localStorage.getItem(APPEARANCE_STORAGE_KEY)
+  const parent = {
+    schema: CDF_PROFILE_SCHEMA,
+    id: 'test-local-parent',
+    revision: '2',
+    parentId: 'compat-current',
+    parentRevision: BUILTIN_CDF_PROFILES['compat-current'].revision,
+    values: { density: 'compact', scales: { ui: 1.5 } },
+  }
+  const child = {
+    ...parent,
+    id: 'test-local-child',
+    parentId: parent.id,
+    parentRevision: parent.revision,
+    values: {},
+  }
+  try {
+    useAppearance.getState().resetOverrides()
+    const first = useAppearance
+      .getState()
+      .importCdfProfile(JSON.stringify(parent))
+    expect(first.accepted).toBe(true)
+    expect(
+      useAppearance.getState().importCdfProfile(JSON.stringify(child)).accepted,
+    ).toBe(true)
+    expect(useAppearance.getState().appearance.density).toBe('compact')
+    expect(useAppearance.getState().appearance.scales.ui).toBe(1.5)
+    useAppearance.getState().setOverrides({ density: 'touch' })
+    useAppearance.getState().resetOverrideKey('density')
+    expect(useAppearance.getState().appearance.density).toBe('compact')
+    const restored = readSavedAppearance(localStorage)
+    expect(restored.profileImports[0]).toEqual(first)
+    expect(restored.customProfiles[child.id]?.parentRevision).toBe('2')
+    expect(restored.selection.overrides.cdfProfileId).toBe(child.id)
+    expect(restored.selection.overrides.density).toBeUndefined()
+    const saved = localStorage.getItem(APPEARANCE_STORAGE_KEY)
+    const rejected = useAppearance
+      .getState()
+      .importCdfProfile(JSON.stringify({ ...parent, id: 'compat-current' }))
+    expect(rejected.accepted).toBe(false)
+    expect(
+      useAppearance.getState().importCdfProfile(
+        JSON.stringify({
+          ...parent,
+          id: 'invalid-values',
+          values: { density: 'unknown' },
+        }),
+      ).accepted,
+    ).toBe(false)
+    expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(saved)
+
+    const storageDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      'localStorage',
+    )
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        setItem() {
+          throw new Error('Synthetic storage failure')
+        },
+      },
+    })
+    try {
+      expect(
+        useAppearance
+          .getState()
+          .importCdfProfile(
+            JSON.stringify({ ...parent, id: 'test-write-failure' }),
+          ).accepted,
+      ).toBe(false)
+      expect(
+        useAppearance.getState().customProfiles['test-write-failure'],
+      ).toBeUndefined()
+      const { preset, overrides } = useAppearance.getState()
+      useAppearance.getState().beginPreview({ preset, overrides })
+      useAppearance.getState().setOverrides({ density: 'touch' })
+      useAppearance.getState().commitPreview()
+      expect(useAppearance.getState().appearance.density).toBe('compact')
+      expect(useAppearance.getState().previewSelection?.overrides.density).toBe(
+        'touch',
+      )
+      expect(useAppearance.getState().saveError).toBeTruthy()
+    } finally {
+      if (storageDescriptor)
+        Object.defineProperty(window, 'localStorage', storageDescriptor)
+      else Reflect.deleteProperty(window, 'localStorage')
+    }
+    expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(saved)
+  } finally {
+    useAppearance.setState(initialAppearance, true)
+    if (before === null) localStorage.removeItem(APPEARANCE_STORAGE_KEY)
+    else localStorage.setItem(APPEARANCE_STORAGE_KEY, before)
+  }
 })
