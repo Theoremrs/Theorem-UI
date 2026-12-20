@@ -381,7 +381,7 @@ impl OrbitPanel {
     fn gone(&mut self) {
         self.run = None;
         self.back = None;
-        self.preview = None;
+        self.forget_preview();
         self.entry = None;
         self.ending = None;
         self.lost = None;
@@ -406,6 +406,7 @@ impl OrbitPanel {
             Ask::Names => {}
             Ask::List | Ask::Saved => {
                 self.list = None;
+                self.forget_preview();
                 self.refuse(why, cx);
             }
             Ask::Control
@@ -515,7 +516,7 @@ impl OrbitPanel {
         if let Some(case) = self.run.as_ref().and_then(|run| run.cases.get(self.case)) {
             let mut field = Field::new(&format!("{:.2}", case.eccentricity));
             field.select_all();
-            self.preview = None;
+            self.forget_preview();
             self.entry = Some((Typing::Eccentricity, field));
         }
     }
@@ -544,7 +545,7 @@ impl OrbitPanel {
     }
 
     fn open_list(&mut self, cx: &mut Ctx) {
-        self.preview = None;
+        self.forget_preview();
         self.list = Some(List {
             what: Listed::Runs(None),
             at: 0,
@@ -574,7 +575,8 @@ impl OrbitPanel {
         if run.id == self.id() {
             return self.refuse("That is the run shown here.", cx);
         }
-        (self.list, self.preview) = (None, None);
+        self.list = None;
+        self.forget_preview();
         self.say(format!(
             "Compared with {} on the same day. Press c to stop, S to save what differs.",
             visible(&run.title)
@@ -603,10 +605,16 @@ impl OrbitPanel {
             Key::Down | Key::Char('j') => list.at = (list.at + 1).min(last),
             Key::Home => list.at = 0,
             Key::End => list.at = last,
-            Key::Esc => self.list = None,
+            Key::Esc => {
+                self.list = None;
+                self.forget_preview();
+            }
             Key::Enter if saved => self.preview_picked(cx),
             Key::Char('x') if saved => self.start_forgetting(cx),
-            Key::Char('u') if saved => self.list = None,
+            Key::Char('u') if saved => {
+                self.list = None;
+                self.forget_preview();
+            }
             Key::Enter => self.open_listed(cx),
             Key::Char('c') => {
                 if let Some(run) = self.listed().cloned() {
@@ -676,7 +684,7 @@ impl OrbitPanel {
         let id = match key.key() {
             Key::Enter if self.preview.is_some() => actions::APPLY,
             Key::Esc if self.preview.is_some() => {
-                self.preview = None;
+                self.forget_preview();
                 return self.say("Left as it is. Nothing was made.");
             }
             Key::Left => actions::TURN_LEFT,
@@ -776,6 +784,7 @@ impl OrbitPanel {
                 self.show(&run, true, cx);
             }
             actions::END => {
+                self.forget_preview();
                 let run = self.run.as_ref();
                 self.ending = run.map(|run| Ending::Run(run.id.clone(), run.title.clone()));
             }

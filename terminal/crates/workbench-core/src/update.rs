@@ -1129,17 +1129,17 @@ impl Model {
 
     /// Composition goes to the panel that owns the keyboard. While the picker
     /// is open it owns the keyboard: a committed text is typed into its filter
-    /// and the preedit is not shown.
+    /// and the preedit is not shown. The same holds for a panel that shows no
+    /// preedit: the page sends the text once, as the end of the composition.
     pub(crate) fn on_composition(&mut self, event: Composition) -> Vec<Effect> {
-        if self.picker.holds_keys() {
-            return match event {
-                Composition::End { text } if !text.is_empty() => self.on_text(text, false),
-                _ => vec![],
-            };
-        }
-        match self.focus_owner() {
-            Some(id) => self.send(&id, PanelMsg::Composition(event)),
-            None => vec![],
+        let shown_by = self.focus_owner().filter(|id| {
+            !self.picker.holds_keys()
+                && (self.panels.get(id)).is_some_and(|it| it.panel.takes_composition())
+        });
+        match (shown_by, event) {
+            (Some(id), event) => self.send(&id, PanelMsg::Composition(event)),
+            (None, Composition::End { text }) if !text.is_empty() => self.on_text(text, false),
+            (None, _) => vec![],
         }
     }
 

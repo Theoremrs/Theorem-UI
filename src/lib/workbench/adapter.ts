@@ -324,6 +324,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     stop: () => void
   }
   const terminals = new Map<string, Bound>()
+  /** Terminals being attached: two panes that ask at once share the first one's port. */
+  const attaching = new Map<string, Promise<unknown>>()
   /** `session:epoch:program` of every binding already reported, so an announcement of one this client knows is not repeated. */
   const reported = new Set<string>()
   const bindingKey = (session: string, epoch?: number, program?: number) =>
@@ -1028,14 +1030,20 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     if (!session) return noTerminal(effect.resource)
 
     if (effect.kind === 'terminalAttach') {
+      while (attaching.has(session)) await attaching.get(session)
       const known = terminals.get(session)
       const port = known?.port ?? options.terminal.create()
       const stop = known?.stop ?? follow(port)
-      const done = await port.attach({
+      const asked = port.attach({
         terminalId: session,
         fromOffset: effect.payload.fromOffset,
         attachment: effect.payload.attachment,
       })
+      if (!known) {
+        const over = () => void attaching.delete(session)
+        attaching.set(session, asked.then(over, over))
+      }
+      const done = await asked
       if (done.outcome === 'accepted' && !disposed) {
         terminals.set(session, { port, stop })
         track(port)

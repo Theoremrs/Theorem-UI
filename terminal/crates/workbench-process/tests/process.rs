@@ -1393,6 +1393,28 @@ fn after_a_host_restart_another_program_is_not_called_the_same_one() {
 }
 
 #[test]
+fn a_program_replaced_while_the_link_was_down_is_said_to_be_another_one() {
+    let back = |program: u64| {
+        let mut r = rig();
+        r.live();
+        let mut effects = r.host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: Some("devbox-restarted".into()),
+        });
+        effects.extend(r.tick());
+        let attach = only_attach(&effects);
+        // The word of a host that tells only how this attachment began.
+        r.accept_attach(&attach, opened(2, program, 80, 24, "reattached"));
+        r.screen()
+    };
+    let another = back(2);
+    assert!(another.contains("Program replaced"), "{another}");
+    assert!(!another.contains("The same program"), "{another}");
+    let same = back(1);
+    assert!(!same.contains("Program replaced"), "{same}");
+}
+
+#[test]
 fn serialize_then_restore_attaches_by_identity_and_does_not_relaunch() {
     let mut r = rig();
     r.live();
@@ -4233,6 +4255,23 @@ fn code_start_opens_the_coding_profile_with_the_task_for_the_agent() {
 }
 
 #[test]
+fn an_agent_gives_a_coding_program_a_task_and_neither_an_option_nor_a_command() {
+    for task in [
+        "--dangerously-skip-permissions",
+        "-p do it",
+        "mcp",
+        " login ",
+    ] {
+        let mut m = coding_model(true);
+        let args = serde_json::json!({"input": task, "option": "claude"}).to_string();
+        let (outcome, fx) = act(&mut m, "code.start", None, Some(&args));
+        assert!(fx.is_empty(), "{task}: {fx:?}");
+        refused_with(&outcome, "Say the task in a sentence.");
+        assert_eq!(shells(&m), 0, "{task}");
+    }
+}
+
+#[test]
 fn an_unavailable_coding_profile_is_refused_with_the_reason_and_no_shell_is_left() {
     let mut m = coding_model(false);
     let (outcome, fx) = act(
@@ -4699,6 +4738,67 @@ fn who_types_in_an_agents_terminal_is_said_and_it_is_handed_back_with_a_click() 
         "{}",
         r.screen()
     );
+}
+
+/// A program that asks for the pointer and for the focus, and somebody who clicks, turns the
+/// wheel and leaves the window.
+fn pointed_at(r: &mut Rig) -> Vec<Effect> {
+    let b = r.body();
+    let mut effects = r.click_at(3, 4);
+    effects.extend(r.send(Msg::Pointer(Pointer {
+        kind: PointerKind::Wheel { dx: 0, dy: 1 },
+        x: b.x + 3,
+        y: b.y + 4,
+        mods: Mods::NONE,
+        clicks: 1,
+    })));
+    for focused in [false, true] {
+        effects.extend(r.send(Msg::Focus(focused)));
+        effects.extend(r.tick());
+    }
+    effects
+}
+
+#[test]
+fn looking_at_an_agents_terminal_does_not_take_it_from_the_agent() {
+    const ASKS: &[u8] = b"\x1b[?1000h\x1b[?1006h\x1b[?1004h";
+    // Claimed through this view, and listed by the host as used by a run.
+    let (mut claimed, id) = claimed_rig();
+    claimed.bytes(1, 0, ASKS);
+    let sent = pointed_at(&mut claimed);
+    assert!(sent.is_empty(), "{sent:?}");
+    let (outcome, fx) = send_words(&mut claimed, &id, "run the tests", None);
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }) && fx.len() == 1,
+        "the run still has it: {outcome:?}"
+    );
+
+    let listed = |who: &str| {
+        let mut one = session("s1", TerminalBackend::Herdr);
+        one.agent_input = Some(who.to_owned());
+        listing("w", vec![one])
+    };
+    let mut r = rig();
+    r.live();
+    r.bytes(1, 0, ASKS);
+    r.send(listed("agent"));
+    let sent = pointed_at(&mut r);
+    assert!(sent.is_empty(), "{sent:?}");
+
+    // Once the person types it is theirs, pointer and all.
+    r.typed("x");
+    r.send(listed("human"));
+    let sent = inputs(&pointed_at(&mut r));
+    let sent: Vec<_> = sent.iter().map(|(data, ..)| data.as_str()).collect();
+    let [down, up, wheel, out, back] = sent[..] else {
+        panic!("{sent:?}")
+    };
+    assert!(
+        down.starts_with("\x1b[<0;") && up.ends_with('m'),
+        "{sent:?}"
+    );
+    assert!(wheel.starts_with("\x1b[<6"), "{sent:?}");
+    assert_eq!((out, back), ("\x1b[O", "\x1b[I"));
 }
 
 #[test]

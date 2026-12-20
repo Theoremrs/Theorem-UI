@@ -1642,10 +1642,11 @@ export function createConversation({
           choice,
         })
       } catch (error) {
-        const result = failure(answers, error, true)
-        // A refusal applied nothing, so the person may answer again.
-        if (result.outcome === 'refused') answered.delete(request.approvalId)
-        return result
+        // The person may answer again while the question is still asked: a refusal applied
+        // nothing, and of two answers to one approval the owner takes the first, so one whose
+        // result is unknown is not applied twice either.
+        answered.delete(request.approvalId)
+        return failure(answers, error, true)
       }
       return accepted(answers, { approvalId: request.approvalId })
     },

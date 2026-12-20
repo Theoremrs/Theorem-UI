@@ -160,19 +160,107 @@ impl Draft {
     /// Whether it holds nothing the person would miss.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.references.is_empty() && self.attachments.is_empty()
+        self.text.is_empty()
+            && self.references.is_empty()
+            && self.attachments.is_empty()
+            && self.editing.is_none()
+    }
+
+    /// Reads what [`serialize`](Self::serialize) kept. A plain string is a
+    /// draft with no references.
+    #[must_use]
+    pub fn read(value: &serde_json::Value) -> Option<Self> {
+        let text = value.as_str().or_else(|| value["text"].as_str())?;
+        let len = text.chars().count();
+        let at = |field: &str| {
+            let at = value[field]
+                .as_u64()
+                .and_then(|at| usize::try_from(at).ok());
+            at.map_or(len, |at| at.min(len))
+        };
+        Some(Self {
+            text: text.to_owned(),
+            anchor: at("anchor"),
+            caret: at("caret"),
+            references: serde_json::from_value(value["references"].clone()).unwrap_or_default(),
+            attachments: Vec::new(),
+            editing: value["editing"].as_str().map(str::to_owned),
+        })
+    }
+
+    /// This draft under an `older` one for the same conversation: the words of
+    /// both, once each, with all they refer to.
+    #[must_use]
+    pub fn under(mut self, mut older: Self) -> Self {
+        const BETWEEN: &str = "\n\n";
+        let merge_references =
+            |into: &mut Vec<PlacedReference>, from: Vec<PlacedReference>, shift: usize| {
+                let mut added = false;
+                for mut placed in from {
+                    placed.start += shift;
+                    placed.end += shift;
+                    let overlaps = into
+                        .iter()
+                        .any(|own| own.start < placed.end && placed.start < own.end);
+                    if !overlaps {
+                        into.push(placed);
+                        added = true;
+                    }
+                }
+                if added {
+                    into.sort_by_key(|placed| placed.start);
+                }
+            };
+        older
+            .attachments
+            .retain(|file| self.attachments.iter().all(|own| own.id != file.id));
+        older.attachments.append(&mut self.attachments);
+        self.attachments = std::mem::take(&mut older.attachments);
+        if let Some(after) = self.text.strip_prefix(&older.text)
+            && (older.text.is_empty() || after.is_empty() || after.starts_with(BETWEEN))
+        {
+            merge_references(&mut self.references, older.references, 0);
+            return self;
+        }
+        let whole = older.text.strip_suffix(&self.text);
+        if let Some(before) = whole
+            && (self.text.is_empty() || before.is_empty() || before.ends_with(BETWEEN))
+        {
+            let shift = before.chars().count();
+            merge_references(&mut older.references, self.references, shift);
+            older.attachments = self.attachments;
+            return older;
+        }
+        let before = older.text + BETWEEN;
+        let moved = before.chars().count();
+        for placed in &mut self.references {
+            placed.start += moved;
+            placed.end += moved;
+        }
+        older.references.append(&mut self.references);
+        Self {
+            text: before + &self.text,
+            anchor: self.anchor + moved,
+            caret: self.caret + moved,
+            references: older.references,
+            ..self
+        }
     }
 
     /// What is kept of it between runs, as
     /// [`Composer::restore`](crate::Composer::restore) reads it.
     #[must_use]
     pub fn serialize(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "text": self.text,
             "anchor": self.anchor,
             "caret": self.caret,
             "references": self.references,
-        })
+        });
+        if let Some(editing) = &self.editing {
+            value["editing"] = serde_json::json!(editing);
+        }
+        value
     }
 }
 

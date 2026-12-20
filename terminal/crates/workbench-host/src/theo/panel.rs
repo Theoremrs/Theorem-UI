@@ -694,11 +694,36 @@ enum Kept {
     Saved(Value),
 }
 
+fn editing_message_id(value: &Value) -> Option<String> {
+    value["editingMessageId"].as_str().map(str::to_owned)
+}
+
 impl Kept {
     fn serialize(&self) -> Value {
         match self {
-            Self::Whole(draft, _) => draft.serialize(),
+            Self::Whole(draft, edits) => {
+                let mut value = draft.serialize();
+                if draft.editing.is_some()
+                    && let Some(message_id) = edits
+                {
+                    value["editingMessageId"] = json!(message_id);
+                }
+                value
+            }
             Self::Saved(value) => value.clone(),
+        }
+    }
+
+    fn into_parts(self) -> Option<(Draft, Option<String>)> {
+        match self {
+            Self::Whole(draft, edits) => Some((draft, edits)),
+            Self::Saved(value) => {
+                let edits = editing_message_id(&value);
+                Draft::read(&value).map(|draft| {
+                    let edits = draft.editing.is_some().then_some(edits).flatten();
+                    (draft, edits)
+                })
+            }
         }
     }
 }
@@ -773,20 +798,69 @@ impl Directory {
     }
 
     /// Hold messages kept from an earlier run until their conversations are
-    /// shown. One put away in this run is newer and stays.
+    /// shown. Where a newer message is already kept for the same conversation,
+    /// the older one stays above it.
     pub fn keep_unsent(&self, unsent: impl IntoIterator<Item = (String, Value)>) {
         let mut kept = self.2.borrow_mut();
         for (key, draft) in unsent {
-            kept.by_key.entry(key).or_insert(Kept::Saved(draft));
+            let merged = match kept.by_key.remove(&key) {
+                None => Kept::Saved(draft),
+                Some(Kept::Whole(newer, edits)) => match Draft::read(&draft) {
+                    Some(older) => {
+                        let older_edits = editing_message_id(&draft);
+                        let both = newer.under(older);
+                        let edits = both
+                            .editing
+                            .is_some()
+                            .then(|| edits.or(older_edits))
+                            .flatten();
+                        Kept::Whole(both, edits)
+                    }
+                    None => Kept::Whole(newer, edits),
+                },
+                Some(Kept::Saved(newer_value)) => {
+                    match (Draft::read(&newer_value), Draft::read(&draft)) {
+                        (Some(newer), Some(older)) => {
+                            let both = newer.under(older);
+                            let mut value = both.serialize();
+                            if both.editing.is_some()
+                                && let Some(id) = editing_message_id(&newer_value)
+                                    .or_else(|| editing_message_id(&draft))
+                            {
+                                value["editingMessageId"] = json!(id);
+                            }
+                            Kept::Saved(value)
+                        }
+                        (None, Some(_)) => Kept::Saved(draft),
+                        _ => Kept::Saved(newer_value),
+                    }
+                }
+            };
+            kept.by_key.insert(key, merged);
         }
         kept.brought += 1;
     }
 
+    /// Another message kept there is older, and its words stay above these.
     fn put_away(&self, key: String, draft: Draft, edits: Option<String>) {
-        if !draft.is_empty() {
-            let kept = Kept::Whole(draft, edits);
-            self.2.borrow_mut().by_key.insert(key, kept);
+        if draft.is_empty() && edits.is_none() {
+            return;
         }
+        let mut kept = self.2.borrow_mut();
+        let older = kept.by_key.remove(&key).and_then(Kept::into_parts);
+        let (draft, edits) = match older {
+            Some((older, older_edits)) => {
+                let merged = draft.under(older);
+                let edits = merged
+                    .editing
+                    .is_some()
+                    .then(|| edits.or(older_edits))
+                    .flatten();
+                (merged, edits)
+            }
+            None => (draft, edits),
+        };
+        kept.by_key.insert(key, Kept::Whole(draft, edits));
     }
 
     /// The same, unless another message is kept there already.
@@ -921,6 +995,25 @@ struct Pending {
     draft_key: Option<String>,
     /// The message the draft was an edit of.
     editing: Option<String>,
+    /// What went with the words, to go with them again on a retry.
+    attachments: Vec<AttachmentRef>,
+    references: Vec<SourceReference>,
+}
+
+impl Pending {
+    /// Words alone, on their way.
+    fn words(client_message_id: String, text: String, draft_key: Option<String>) -> Self {
+        Self {
+            client_message_id,
+            text,
+            state: PendingState::Sending,
+            draft: None,
+            draft_key,
+            editing: None,
+            attachments: Vec::new(),
+            references: Vec::new(),
+        }
+    }
 }
 
 /// What an effect in flight was for, so its answer lands on the right thing.
@@ -1054,8 +1147,13 @@ impl Repo {
     }
 }
 
-/// Where a queued row was drawn: the row, its retry and its remove.
-type QueueCells = (Rect, Option<Rect>, Option<Rect>);
+/// Where a queued row was drawn: whose it is, the row, its retry and its remove.
+type QueueCells = (String, Rect, Option<Rect>, Option<Rect>);
+
+/// Why files and references stay behind while a run works.
+const WORDS_ONLY: &str = "a working run takes words only; send files and references as a new turn";
+/// A key that answered an approval and comes again this soon, in milliseconds, is held down.
+const HELD: f64 = 600.0;
 
 /// The most queue rows shown over the composer at once; the rest scroll with the chosen row.
 const MAX_QUEUE_ROWS: usize = 4;
@@ -1145,13 +1243,15 @@ pub(crate) struct TheoPanel {
     /// Whether the queue has the keys (Up and Down choose, Enter sends a failed one again,
     /// Delete removes, Esc gives them back), and the row chosen.
     in_queue: bool,
-    queue_pick: usize,
-    /// Where each shown queue row was drawn, with its retry and remove words, and the index
-    /// of the first one shown.
+    queue_pick: Option<String>,
+    /// Where each shown queue row was drawn, with its retry and remove words.
     queue_cells: RefCell<Vec<QueueCells>>,
-    queue_first: Cell<usize>,
     /// Where the approval region and its Allow and Deny buttons were drawn.
     approval_cells: Cell<(Rect, Rect, Rect)>,
+    /// The approval the last frame asked about: the one a person can answer.
+    approval_shown: RefCell<Option<String>>,
+    /// When a key last answered an approval, or was taken for an answer.
+    answered_at: Option<f64>,
     /// Where each footer item was drawn.
     footer_cells: RefCell<Vec<(FooterItem, Rect)>>,
     repo: Repo,
@@ -1184,6 +1284,10 @@ impl TheoPanel {
         });
         composer.set_prompt('\u{276F}');
         composer.restore(&state["draft"]);
+        let mut editing = composer
+            .is_editing()
+            .then(|| editing_message_id(&state["draft"]))
+            .flatten();
         session.expanded = state["allOutput"].as_bool().unwrap_or(false);
         // How much activity shows is kept with the layout, as the rest of the panel's view is.
         session.activity_control = true;
@@ -1197,11 +1301,19 @@ impl TheoPanel {
         }
         let text = |key: &str| state[key].as_str().unwrap_or_default().to_owned();
         let draft_key = state["draftKey"].as_str().map(str::to_owned);
-        // The state has the message itself: it is not put away any more.
+        // The state has the message itself: it is not put away any more. One
+        // that says something else was typed for the same conversation.
         if let Some(key) = &draft_key
-            && !composer.draft().is_empty()
+            && (!composer.draft().is_empty() || editing.is_some())
+            && let Some((kept, kept_edits)) = directory.take_unsent(key).and_then(Kept::into_parts)
         {
-            directory.take_unsent(key);
+            let both = composer.take().under(kept);
+            editing = both
+                .editing
+                .is_some()
+                .then(|| editing.or(kept_edits))
+                .flatten();
+            composer.put_back(both);
         }
         Self {
             choice: 0,
@@ -1220,7 +1332,7 @@ impl TheoPanel {
             owner: Owner::default(),
             pending: Vec::new(),
             tracked: BTreeMap::new(),
-            editing: None,
+            editing,
             answered: None,
             stale: 0,
             unreadable: false,
@@ -1246,10 +1358,11 @@ impl TheoPanel {
             efforts: Vec::new(),
             dismissed: BTreeSet::new(),
             in_queue: false,
-            queue_pick: 0,
+            queue_pick: None,
             queue_cells: RefCell::new(Vec::new()),
-            queue_first: Cell::new(0),
             approval_cells: Cell::new(Default::default()),
+            approval_shown: RefCell::new(None),
+            answered_at: None,
             footer_cells: RefCell::new(Vec::new()),
             repo: Repo::default(),
             models_asked: None,
@@ -1404,7 +1517,7 @@ impl TheoPanel {
         let Some(key) = keys.find(|key| self.directory.keeps(key)) else {
             return;
         };
-        if !self.composer.borrow().draft().is_empty() {
+        if !self.composer.borrow().draft().is_empty() || self.editing.is_some() {
             return;
         }
         match self.directory.take_unsent(key) {
@@ -1413,7 +1526,12 @@ impl TheoPanel {
                 self.editing = edits;
             }
             Some(Kept::Saved(draft)) => {
-                self.composer.borrow_mut().restore(&draft);
+                let mut composer = self.composer.borrow_mut();
+                composer.restore(&draft);
+                self.editing = composer
+                    .is_editing()
+                    .then(|| editing_message_id(&draft))
+                    .flatten();
             }
             None => {}
         }
@@ -1545,6 +1663,7 @@ impl TheoPanel {
             return;
         }
         let id = self.mint();
+        let mut held: Vec<AttachmentRef> = Vec::new();
         let body = match mode {
             SubmitMode::Edit => {
                 let Some(message_id) = self.editing.clone() else {
@@ -1557,14 +1676,12 @@ impl TheoPanel {
                     message_id,
                     client_message_id: id.clone(),
                     text: text.clone(),
-                    references,
+                    references: references.clone(),
                 })
             }
             SubmitMode::Steer => {
                 if !attachments.is_empty() || !references.is_empty() {
-                    self.session.borrow_mut().notify(
-                        "a working run takes words only; send files and references as a new turn",
-                    );
+                    self.session.borrow_mut().notify(WORDS_ONLY);
                     return;
                 }
                 let Some(run_id) = self.owner.run.run_id.clone() else {
@@ -1580,7 +1697,7 @@ impl TheoPanel {
                 })
             }
             SubmitMode::Send => {
-                let held: Vec<AttachmentRef> = self
+                held = self
                     .composer
                     .borrow()
                     .attachments()
@@ -1596,8 +1713,8 @@ impl TheoPanel {
                     client_message_id: id.clone(),
                     draft_key: self.draft_key.clone(),
                     text: text.clone(),
-                    attachments: held,
-                    references,
+                    attachments: held.clone(),
+                    references: references.clone(),
                 })
             }
         };
@@ -1614,12 +1731,11 @@ impl TheoPanel {
                 composer.take()
             };
             self.pending.push(Pending {
-                client_message_id: id,
-                text,
-                state: PendingState::Sending,
                 draft: Some(draft),
-                draft_key: self.draft_key.clone(),
                 editing,
+                attachments: held,
+                references,
+                ..Pending::words(id, text, self.draft_key.clone())
             });
         }
         self.refresh();
@@ -1747,6 +1863,9 @@ impl TheoPanel {
 
     fn compose(&mut self, input: ComposerInput, cx: &mut Ctx) -> bool {
         let response = self.composer.borrow_mut().handle(input, now());
+        if !self.composer.borrow().is_editing() {
+            self.editing = None;
+        }
         let handled = response.handled;
         self.run(response, cx);
         handled
@@ -1761,6 +1880,38 @@ impl TheoPanel {
             && self.owner.approval.is_some()
             && composer.is_empty()
             && !composer.is_composing()
+    }
+
+    /// Takes `c` as the answer to the approval on screen, if it is one. A letter typed
+    /// before any question was shown is the person's own; one meant for a question that
+    /// another has replaced since, or a key still held down from the last answer, answers
+    /// nothing.
+    fn answer_typed(&mut self, c: char, cx: &mut Ctx) -> bool {
+        if !self.answers_approval(c) || self.approval_shown.borrow().is_none() {
+            return false;
+        }
+        let at = now();
+        let last = self.answered_at.replace(at);
+        if last.is_none_or(|last| at - last >= HELD) {
+            self.approve(c == 'y', cx);
+        } else if !self.approval_answered() {
+            self.session
+                .borrow_mut()
+                .notify("the key was still down from the last answer; press it again");
+        }
+        true
+    }
+
+    /// Whether an answer to the approval that waits is on its way.
+    fn approval_answered(&self) -> bool {
+        let waiting = self.owner.approval.as_ref().map(|a| &a.approval_id);
+        waiting.is_some() && self.answered.as_ref() == waiting
+    }
+
+    /// Whether the approval that waits is the one the last frame asked about.
+    fn approval_is_shown(&self) -> bool {
+        let waiting = self.owner.approval.as_ref().map(|a| &a.approval_id);
+        self.approval_shown.borrow().as_ref() == waiting
     }
 
     /// Whether the conversation has delegations to choose from here.
@@ -1998,12 +2149,12 @@ impl TheoPanel {
                 })
             }
         } else {
-            let editing = self
+            let pending = self
                 .pending
                 .iter()
                 .find(|p| p.client_message_id == row.id)
-                .and_then(|p| p.editing.clone());
-            self.words_body(&row.id, &row.text, editing.as_deref())?
+                .ok_or("that message is not waiting here any more")?;
+            self.body_of(pending)?
         };
         let resource = self.resource();
         let effect = cx
@@ -2022,38 +2173,39 @@ impl TheoPanel {
         Ok(())
     }
 
-    /// What `text` goes as under the id that names it: an edit keeps the message it edits;
-    /// other words join a working run's inbox, or start a turn of their own.
-    fn words_body(
-        &self,
-        id: &str,
-        text: &str,
-        editing: Option<&str>,
-    ) -> Result<EffectBody, String> {
-        if let Some(message_id) = editing {
+    /// What `pending` goes as under the id that names it: an edit keeps the message it edits;
+    /// other words join a working run's inbox, or start a turn of their own with all that
+    /// belongs to them.
+    fn body_of(&self, pending: &Pending) -> Result<EffectBody, String> {
+        let client_message_id = pending.client_message_id.clone();
+        let text = pending.text.clone();
+        if let Some(message_id) = &pending.editing {
             return Ok(EffectBody::ConversationEdit(ConversationEdit {
-                message_id: message_id.to_owned(),
-                client_message_id: id.to_owned(),
-                text: text.to_owned(),
-                references: Vec::new(),
+                message_id: message_id.clone(),
+                client_message_id,
+                text,
+                references: pending.references.clone(),
             }));
         }
         if self.owner.working() {
+            if !pending.attachments.is_empty() || !pending.references.is_empty() {
+                return Err(WORDS_ONLY.into());
+            }
             let Some(run_id) = self.owner.run.run_id.clone() else {
                 return Err("the run has no id to send input to".into());
             };
             return Ok(EffectBody::ConversationInput(ConversationInput {
                 run_id,
-                client_message_id: id.to_owned(),
-                text: text.to_owned(),
+                client_message_id,
+                text,
             }));
         }
         Ok(EffectBody::ConversationSend(ConversationSend {
-            client_message_id: id.to_owned(),
+            client_message_id,
             draft_key: self.draft_key.clone(),
-            text: text.to_owned(),
-            attachments: Vec::new(),
-            references: Vec::new(),
+            text,
+            attachments: pending.attachments.clone(),
+            references: pending.references.clone(),
         }))
     }
 
@@ -2073,17 +2225,12 @@ impl TheoPanel {
         if self.owner.working() && self.owner.run.run_id.is_none() {
             let actor = actor.unwrap_or_else(|| cx.actor().clone());
             self.awaiting_run.push((id.clone(), text.clone(), actor));
-            self.pending.push(Pending {
-                client_message_id: id,
-                text,
-                state: PendingState::Sending,
-                draft: None,
-                draft_key: self.draft_key.clone(),
-                editing: None,
-            });
+            let pending = Pending::words(id, text, self.draft_key.clone());
+            self.pending.push(pending);
             return Ok(());
         }
-        let body = self.words_body(&id, &text, None)?;
+        let pending = Pending::words(id.clone(), text, self.draft_key.clone());
+        let body = self.body_of(&pending)?;
         let resource = self.resource();
         let build = |effect| Effect::new(effect, resource, body);
         let sent = match actor {
@@ -2091,15 +2238,8 @@ impl TheoPanel {
             None => cx.emit(build),
         };
         let effect = sent.map_err(|error| error.to_string())?;
-        self.tracked.insert(effect, Tracked::Turn(id.clone()));
-        self.pending.push(Pending {
-            client_message_id: id,
-            text,
-            state: PendingState::Sending,
-            draft: None,
-            draft_key: self.draft_key.clone(),
-            editing: None,
-        });
+        self.tracked.insert(effect, Tracked::Turn(id));
+        self.pending.push(pending);
         Ok(())
     }
 
@@ -2228,7 +2368,8 @@ impl TheoPanel {
         if mods == Mods::ALT && input.key() == Key::Char('q') && !rows.is_empty() {
             self.in_queue = !self.in_queue;
             if self.in_queue {
-                self.queue_pick = rows.iter().position(QueueRow::removes).unwrap_or(0);
+                let first = rows.iter().find(|row| row.removes());
+                self.queue_pick = first.or(rows.first()).map(|row| row.id.clone());
             }
             return true;
         }
@@ -2240,13 +2381,34 @@ impl TheoPanel {
             return false;
         }
         let last = rows.len() - 1;
-        self.queue_pick = self.queue_pick.min(last);
-        let row = rows[self.queue_pick].clone();
+        let picked = self.queue_pick.as_ref();
+        let at = picked.and_then(|id| rows.iter().position(|row| row.id == *id));
+        // The message chosen went meanwhile: no other one is acted on for it.
+        let Some(at) = at else {
+            return match (input.key(), mods.is_empty()) {
+                (Key::Up | Key::Down | Key::Home | Key::End, true) => {
+                    self.queue_pick = rows.first().map(|row| row.id.clone());
+                    true
+                }
+                (Key::Enter | Key::Delete | Key::Backspace, true) => {
+                    self.session
+                        .borrow_mut()
+                        .notify("that message is not waiting any more; choose another");
+                    true
+                }
+                (key, _) => {
+                    self.in_queue = false;
+                    key == Key::Esc
+                }
+            };
+        };
+        let row = rows[at].clone();
+        let pick = |at: usize| Some(rows[at.min(last)].id.clone());
         match (input.key(), mods.is_empty()) {
-            (Key::Up, true) => self.queue_pick = self.queue_pick.saturating_sub(1),
-            (Key::Down, true) => self.queue_pick = (self.queue_pick + 1).min(last),
-            (Key::Home, true) => self.queue_pick = 0,
-            (Key::End, true) => self.queue_pick = last,
+            (Key::Up, true) => self.queue_pick = pick(at.saturating_sub(1)),
+            (Key::Down, true) => self.queue_pick = pick(at + 1),
+            (Key::Home, true) => self.queue_pick = pick(0),
+            (Key::End, true) => self.queue_pick = pick(last),
             (Key::Enter, true) => {
                 if row.retries() {
                     self.retry_queued(&row.id, cx);
@@ -2257,7 +2419,11 @@ impl TheoPanel {
                 }
             }
             (Key::Delete | Key::Backspace, true) => {
-                if !self.remove_queued(&row.id, cx) {
+                if self.remove_queued(&row.id, cx) {
+                    let rows = self.queue();
+                    let next = rows.get(at).or(rows.last());
+                    self.queue_pick = next.map(|row| row.id.clone());
+                } else {
                     self.session
                         .borrow_mut()
                         .notify("the owner holds this one for the run");
@@ -2284,18 +2450,14 @@ impl TheoPanel {
         }
         let p = palette();
         let room = usize::from(area.height);
-        let picked = self.queue_pick.min(rows.len() - 1);
-        let first = if !self.in_queue || picked < room {
-            0
-        } else {
-            picked + 1 - room
-        };
-        self.queue_first.set(first);
+        let picked = self.queue_pick.as_ref().filter(|_| self.in_queue);
+        let picked = picked.and_then(|id| rows.iter().position(|row| row.id == *id));
+        let first = picked.map_or(0, |picked| (picked + 1).saturating_sub(room));
         let mut cells = Vec::new();
         for (offset, row) in rows.iter().skip(first).take(room).enumerate() {
             let y = area.y + offset as u16;
             let line = Rect::new(area.x, y, area.width, 1);
-            let chosen = self.in_queue && first + offset == picked;
+            let chosen = picked == Some(first + offset);
             if chosen {
                 buf.set_style(line, Style::new().bg(p.selected_row.unwrap_or(p.selection)));
             }
@@ -2349,7 +2511,7 @@ impl TheoPanel {
             ];
             let text_area = Rect::new(area.x, y, area.width.saturating_sub(controls + 1).max(1), 1);
             Line::from(spans).render(text_area, buf);
-            cells.push((line, retry, remove));
+            cells.push((row.id.clone(), line, retry, remove));
         }
         let _ = focused;
         *self.queue_cells.borrow_mut() = cells;
@@ -2358,24 +2520,19 @@ impl TheoPanel {
     /// A click on a queued row's retry or remove, an approval's Allow or Deny, or a
     /// footer item. True when it was one of them.
     fn click_controls(&mut self, cell: Position, cx: &mut Ctx) -> bool {
-        let rows = self.queue();
         let cells = self.queue_cells.borrow().clone();
-        let first = self.queue_first.get();
-        for (at, (line, retry, remove)) in cells.into_iter().enumerate() {
-            let Some(row) = rows.get(first + at) else {
-                continue;
-            };
+        for (id, line, retry, remove) in cells {
             if retry.is_some_and(|r| r.contains(cell)) {
-                self.retry_queued(&row.id, cx);
+                self.retry_queued(&id, cx);
                 return true;
             }
             if remove.is_some_and(|r| r.contains(cell)) {
-                self.remove_queued(&row.id, cx);
+                self.remove_queued(&id, cx);
                 return true;
             }
             if line.contains(cell) {
                 self.in_queue = true;
-                self.queue_pick = first + at;
+                self.queue_pick = Some(id);
                 return true;
             }
         }
@@ -2492,7 +2649,7 @@ impl TheoPanel {
             buf.set_stringn(inner.x, y, row, width, Style::new().fg(ink));
             y += 1;
         }
-        let sent = self.answered.as_deref() == Some(approval.approval_id.as_str());
+        let sent = self.approval_answered();
         if sent {
             buf.set_stringn(inner.x, y, "answer sent", width, Style::new().fg(p.muted));
             self.approval_cells
@@ -2801,6 +2958,12 @@ impl TheoPanel {
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
             return;
         }
+        if self.approval_shown.borrow().is_some() && !self.approval_is_shown() {
+            self.session
+                .borrow_mut()
+                .notify("another approval took its place; read it before you answer");
+            return;
+        }
         let body = EffectBody::ConversationApproval(ConversationApproval {
             run_id: approval.run_id.clone(),
             approval_id: approval.approval_id.clone(),
@@ -2888,6 +3051,12 @@ impl TheoPanel {
             .collect::<Vec<_>>()
             .join(" ");
         let id = message.id.clone();
+        if self.editing.is_none() && !self.composer.borrow().draft().is_empty() {
+            self.session
+                .borrow_mut()
+                .notify("your message is not sent yet; send or clear it first");
+            return;
+        }
         self.composer.borrow_mut().load_for_edit(&text, Vec::new());
         self.editing = Some(id);
     }
@@ -3187,12 +3356,19 @@ impl TheoPanel {
                         .notify(format!("files not found: {reason}"));
                 }
             }
+            // Either way the question is open again while the owner still asks it: an answer
+            // names the approval, so one that did arrive is not taken twice.
             Tracked::Approval => {
-                if let Some(reason) = said(&c.outcome) {
+                let why = match &c.outcome {
+                    Outcome::Accepted => None,
+                    Outcome::Uncertain { reason } => {
+                        Some(format!("not known whether the answer arrived: {reason}"))
+                    }
+                    other => said(other).map(|why| format!("the answer was not taken: {why}")),
+                };
+                if let Some(why) = why {
                     self.answered = None;
-                    self.session
-                        .borrow_mut()
-                        .notify(format!("the answer was not taken: {reason}"));
+                    self.session.borrow_mut().notify(why);
                 }
             }
             Tracked::Control
@@ -3342,9 +3518,9 @@ impl TheoPanel {
         // are checked before the composer so they are never taken as text.
         if let Key::Char(c) = input.key()
             && !mods.intersects(Mods::CTRL | Mods::CMD | Mods::ALT)
-            && self.answers_approval(c)
+            && self.answer_typed(c, cx)
         {
-            return self.approve(c == 'y', cx);
+            return;
         }
         if self.block_key(input, cx) {
             return;
@@ -3733,7 +3909,7 @@ impl Panel for TheoPanel {
                 let mut chars = text.chars();
                 let walking = self.in_blocks;
                 match (chars.next(), chars.next()) {
-                    (Some(c), None) if self.answers_approval(c) => self.approve(c == 'y', cx),
+                    (Some(c), None) if self.answer_typed(c, cx) => {}
                     // In the browser a bare character arrives as typed text, not as a key: while
                     // the keys walk the blocks, `o` and space are theirs as `block_key` reads them.
                     (Some(c @ ('o' | ' ')), None) if walking => {
@@ -3953,11 +4129,17 @@ impl Panel for TheoPanel {
             }
             // A name search is for the workspace, not for the conversation this
             // panel is bound to, so the core hands its answer over as cached;
-            // it is the answer to the `@` popup all the same.
+            // it is the answer to the `@` popup all the same. So is what became
+            // of a message sent to a conversation this panel has since left.
             PanelMsg::Cached(c) => {
                 if matches!(
                     self.tracked.get(&c.effect),
-                    Some(Tracked::Files(_) | Tracked::RepoStatus(_) | Tracked::RepoDiff(..))
+                    Some(
+                        Tracked::Files(_)
+                            | Tracked::RepoStatus(_)
+                            | Tracked::RepoDiff(..)
+                            | Tracked::Turn(_)
+                    )
                 ) {
                     self.completed(c);
                 }
@@ -3985,6 +4167,7 @@ impl Panel for TheoPanel {
         let draw = || {
             self.area.set(area);
             self.focused.set(cx.focused);
+            *self.approval_shown.borrow_mut() = None;
             let p = palette();
             // The conversation sits on the canvas, a step below the panels it stands between.
             Block::new()
@@ -4080,6 +4263,9 @@ impl Panel for TheoPanel {
             .areas(area);
             // The approval is asked over the box, so the status row does not ask it again.
             session.approval_elsewhere = approval_rows > 0;
+            if live && let Some(approval) = &self.owner.approval {
+                *self.approval_shown.borrow_mut() = Some(approval.approval_id.clone());
+            }
             session.draw_body(buf, body);
             let empty_state = if !self.bound() {
                 Some("Connecting to the conversation…")
@@ -4661,7 +4847,7 @@ impl Panel for TheoPanel {
             ));
         }
         if let Some(approval) = &self.owner.approval {
-            let open = self.answered.as_deref() != Some(approval.approval_id.as_str());
+            let open = !self.approval_answered();
             let why = "The answer is already sent";
             // Where the region over the box drew it, when it did.
             let (region, allow_at, deny_at) = self.approval_cells.get();
@@ -4742,8 +4928,7 @@ impl Panel for TheoPanel {
         };
         if !queue.is_empty() {
             let cells = self.queue_cells.borrow();
-            let first = self.queue_first.get();
-            let whole = cells.iter().fold(Rect::default(), |u, (line, ..)| {
+            let whole = cells.iter().fold(Rect::default(), |u, (_, line, ..)| {
                 if u.is_empty() { *line } else { u.union(*line) }
             });
             let mut list = Node::new("queue", Role::List, "Sent while the run works", whole);
@@ -4755,16 +4940,16 @@ impl Panel for TheoPanel {
             let count = queue.len();
             for (index, row) in queue.iter().enumerate() {
                 let (state, _) = row.words();
-                let drawn = index.checked_sub(first).and_then(|at| cells.get(at));
+                let drawn = cells.iter().find(|(id, ..)| *id == row.id);
                 let mut item = Node::new(
                     &format!("q:{}", row.id),
                     Role::ListItem,
                     &format!("{}: {state}", visible(row.text.trim())),
-                    drawn.map_or_else(Rect::default, |(line, ..)| *line),
+                    drawn.map_or_else(Rect::default, |(_, line, ..)| *line),
                 );
                 item.pos_in_set = u16::try_from(index + 1).ok();
                 item.set_size = u16::try_from(count).ok();
-                item.state.selected = self.in_queue && index == self.queue_pick;
+                item.state.selected = self.in_queue && self.queue_pick.as_ref() == Some(&row.id);
                 item.state.focused = cx.focused && item.state.selected;
                 if row.retries() {
                     item.actions.push(NodeAction {
@@ -4898,6 +5083,12 @@ impl Panel for TheoPanel {
             })
             .flatten()
             .or_else(|| self.anchor.clone());
+        let mut draft = self.composer.borrow().serialize();
+        if self.composer.borrow().is_editing()
+            && let Some(editing) = &self.editing
+        {
+            draft["editingMessageId"] = json!(editing);
+        }
         json!({
             "conversation": if self.opening_existing { "" } else { &self.thread },
             "project": self.project,
@@ -4905,7 +5096,7 @@ impl Panel for TheoPanel {
             "expanded": session.disclosed.iter().collect::<Vec<_>>(),
             "allOutput": session.expanded,
             "activity": session.level.word(),
-            "draft": self.composer.borrow().serialize(),
+            "draft": draft,
             "draftKey": self.keep_under(),
         })
     }
@@ -4920,6 +5111,10 @@ impl Panel for TheoPanel {
 
     fn text_entry(&self) -> bool {
         self.kind == Kind::Main || self.bound()
+    }
+
+    fn takes_composition(&self) -> bool {
+        true
     }
 
     /// The message stays, for the next time its conversation is shown.
@@ -5187,9 +5382,11 @@ mod tests {
                 .expect("a Theo panel is open")
         }
 
+        /// The owner's snapshot, on the screen.
         fn show(&mut self, revision: u64, thread: &str, body: Value) {
             self.send(snapshot(revision, thread, body));
             self.send(Msg::Tick);
+            let _ = self.drawn();
         }
 
         fn typed(&mut self, text: &str) {
@@ -7311,10 +7508,9 @@ mod tests {
         assert_eq!(send_effect(&fx).text, "\u{4F60}");
     }
 
-    #[test]
-    fn attachment_ids_and_references_go_out_on_the_send() {
-        let mut r = rig();
-        r.show(1, "t1", json!({}));
+    /// One file that is ready and one that was refused, and `see @src/main.rs` typed with
+    /// its reference chosen from the list.
+    fn with_a_file_and_a_reference(r: &mut Rig) {
         r.send(attachments_msg(
             "t1",
             json!([
@@ -7356,7 +7552,14 @@ mod tests {
         ));
         let fx = r.enter();
         assert!(fx.is_empty(), "Enter inserts the chosen file: {fx:?}");
-        assert_eq!(draft_json(&r)["text"], json!("see @src/main.rs "));
+        assert_eq!(draft_json(r)["text"], json!("see @src/main.rs "));
+    }
+
+    #[test]
+    fn attachment_ids_and_references_go_out_on_the_send() {
+        let mut r = rig();
+        r.show(1, "t1", json!({}));
+        with_a_file_and_a_reference(&mut r);
         let fx = r.enter();
         let send = send_effect(&fx);
         assert_eq!(send.text, "see @src/main.rs");
@@ -7370,6 +7573,29 @@ mod tests {
         );
         assert_eq!(send.references.len(), 1);
         assert_eq!(send.references[0].path, "src/main.rs");
+    }
+
+    #[test]
+    fn a_message_tried_again_has_all_that_went_with_it() {
+        let mut r = rig();
+        r.show(1, "t1", json!({}));
+        with_a_file_and_a_reference(&mut r);
+        let fx = r.enter();
+        let first = send_effect(&fx).clone();
+        r.send(refused(&fx[0], "busy"));
+        let retry = format!("theo.view.queue.retry.{}", first.client_message_id);
+        // While a run works it would lose them, so it waits and says why.
+        r.show(
+            2,
+            "t1",
+            json!({"run": {"state": "streaming", "runId": "run-1"}}),
+        );
+        let fx = r.act(&retry);
+        assert!(conversation_effects(&fx).is_empty(), "{fx:?}");
+        assert!(r.drawn().contains("takes words only"), "{}", r.drawn());
+        r.show(3, "t1", json!({}));
+        let again = r.act(&retry);
+        assert_eq!(send_effect(&again), &first);
     }
 
     #[test]
@@ -8872,6 +9098,287 @@ mod tests {
             edit.client_message_id, id,
             "the same message, not a fresh one beside it"
         );
+    }
+
+    /// The owner's no to `effect`.
+    fn refused(effect: &Effect, why: &str) -> Msg {
+        answered(
+            effect,
+            Outcome::Refused {
+                code: "unavailable".into(),
+                reason: why.into(),
+            },
+        )
+    }
+
+    fn answered(effect: &Effect, outcome: Outcome) -> Msg {
+        let (id, resource) = (effect.id, effect.resource.clone());
+        Msg::Completion(Completion::new(id, resource, outcome))
+    }
+
+    /// The conversation the panel goes to next, as the owner opens it.
+    fn goes_to(r: &mut Rig, revision: u64, thread: &str, key: &str) {
+        let fx = r.act("theo.new");
+        let create = conversation_effects(&fx)[0];
+        let mut done = Completion::new(create.id, create.resource.clone(), Outcome::Accepted);
+        done.payload = Some(CompletionPayload::ConversationOpened(
+            theorem_workbench_core::completion::ConversationOpened {
+                conversation_id: thread.into(),
+            },
+        ));
+        r.send(Msg::Completion(done));
+        r.show(revision, thread, to_theo(key));
+    }
+
+    #[test]
+    fn a_message_that_fails_after_its_conversation_was_left_comes_back_to_it() {
+        let mut r = rig();
+        r.show(1, "t1", to_theo("t1-theo"));
+        r.typed("for the first one");
+        let fx = r.enter();
+        goes_to(&mut r, 2, "t2", "t2-theo");
+        r.typed("for the second");
+        r.send(refused(&fx[0], "it was busy"));
+        assert_eq!(draft_json(&r)["text"], "for the second");
+        assert_eq!(r.directory.unsent()["t1-theo"]["text"], "for the first one");
+        goes_to(&mut r, 3, "t1", "t1-theo");
+        assert_eq!(draft_json(&r)["text"], "for the first one");
+        assert_eq!(r.directory.unsent()["t2-theo"]["text"], "for the second");
+        assert!(!r.drawn().contains("sending"), "{}", r.drawn());
+    }
+
+    #[test]
+    fn the_queue_acts_on_the_message_that_was_chosen_and_on_no_other() {
+        let failed = |id: &str, text: &str| json!({"clientMessageId": id, "text": text, "state": "failed", "reason": "no run"});
+        let one = failed("c1", "first words");
+        let two = failed("c2", "second words");
+        let gone = "that message is not waiting any more";
+        let mut r = rig();
+        r.show(1, "t1", working_with(json!([one, two])));
+        r.key(Key::Char('q'), Mods::ALT);
+        // The first is chosen, and the run takes it before the key comes.
+        r.show(2, "t1", working_with(json!([two])));
+        for key in [Key::Enter, Key::Delete] {
+            let fx = r.key(key, Mods::NONE);
+            assert!(conversation_effects(&fx).is_empty(), "{fx:?}");
+            assert!(r.drawn().contains(gone), "{}", r.drawn());
+        }
+        r.key(Key::Down, Mods::NONE);
+        let fx = r.enter();
+        let EffectBody::ConversationInput(input) = &conversation_effects(&fx)[0].body else {
+            panic!("{fx:?}")
+        };
+        assert_eq!(input.client_message_id, "c2");
+
+        // A click is for what was drawn there, whatever came since.
+        let mut r = rig();
+        r.show(1, "t1", working_with(json!([one, two])));
+        let drawn = r.drawn();
+        let (y, row) = (drawn.lines().enumerate())
+            .find(|(_, row)| row.contains("first words"))
+            .expect("the first is drawn");
+        let x = row[..row.find("[retry]").expect("its retry")]
+            .chars()
+            .count();
+        r.send(snapshot(2, "t1", working_with(json!([two]))));
+        let fx = click_at(&mut r, (x as u16 + 1, y as u16));
+        assert!(conversation_effects(&fx).is_empty(), "{fx:?}");
+        let fx = click_on(&mut r, "[retry]");
+        let EffectBody::ConversationInput(input) = &conversation_effects(&fx)[0].body else {
+            panic!("{fx:?}")
+        };
+        assert_eq!(input.client_message_id, "c2");
+    }
+
+    #[test]
+    fn an_unsent_message_is_not_replaced_by_the_last_one_to_edit() {
+        let mut r = rig();
+        r.show(1, "t1", json!({"messages": [user("m1", "the last one")]}));
+        r.typed("half a thought");
+        r.act("theo.edit");
+        assert_eq!(draft_json(&r)["text"], "half a thought");
+        assert!(
+            r.drawn().contains("your message is not sent yet"),
+            "{}",
+            r.drawn()
+        );
+        // It goes as a message of its own.
+        assert_eq!(send_effect(&r.enter()).text, "half a thought");
+        r.act("theo.edit");
+        assert_eq!(draft_json(&r)["text"], "the last one");
+    }
+
+    #[test]
+    fn two_messages_typed_for_one_conversation_are_both_kept() {
+        let kept = |text: &str| json!({"text": text, "anchor": 0, "caret": 0, "references": []});
+        // One is in the box and an older one was kept beside it: both are there
+        // when the box is needed for another conversation.
+        let mut r = rig();
+        r.show(1, "t1", to_theo("t1-theo"));
+        r.typed("the newer");
+        r.directory
+            .keep_unsent([("t1-theo".to_owned(), kept("the older"))]);
+        r.show(2, "t1", to_theo("t1-other"));
+        r.show(3, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&r)["text"], "the older\n\nthe newer");
+
+        // A pane that is put back with its own words finds the other ones.
+        let directory = Directory::default();
+        directory.keep_unsent([("t1-theo".to_owned(), kept("the older"))]);
+        let state = json!({"draftKey": "t1-theo", "draft": kept("the newer")});
+        let panel = TheoPanel::new(Kind::Main, directory.clone(), &state);
+        assert_eq!(panel.serialize()["draft"]["text"], "the older\n\nthe newer");
+        assert!(directory.unsent().is_empty());
+        // The same words, kept twice, are one message.
+        directory.keep_unsent([("t1-theo".to_owned(), kept("the newer"))]);
+        let panel = TheoPanel::new(Kind::Main, directory, &state);
+        assert_eq!(panel.serialize()["draft"]["text"], "the newer");
+
+        // Typed in X, switched to Y, then the older saved draft for X arrives:
+        // switching back to X shows both in order.
+        let mut late = rig();
+        late.show(1, "t1", to_theo("t1-theo"));
+        late.typed("the newer");
+        late.show(2, "t1", to_theo("t1-other"));
+        late.directory
+            .keep_unsent([("t1-theo".to_owned(), kept("the older"))]);
+        late.show(3, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&late)["text"], "the older\n\nthe newer");
+    }
+
+    #[test]
+    fn an_edit_persists_across_serialize_and_restore() {
+        let body = |key: &str| {
+            let mut body = to_theo(key);
+            body["messages"] = json!([
+                user("u1", "what is it"),
+                assistant("a1", json!([{"type": "text", "text": "it"}]), "complete"),
+            ]);
+            body
+        };
+
+        // Direct panel serialize -> restore.
+        let mut r = rig();
+        r.show(1, "t1", body("t1-theo"));
+        r.act("theo.edit");
+        r.typed(" now");
+        let saved = r.m.document();
+
+        let directory = Directory::default();
+        let mut again = model(&directory);
+        again.restore(saved).expect("the layout restores");
+        let mut restored = Rig {
+            m: again,
+            directory,
+            seen: Vec::new(),
+        };
+        restored.show(2, "t1", body("t1-theo"));
+        let effects = restored.enter();
+        let edit = effects
+            .iter()
+            .find_map(|effect| match &effect.body {
+                EffectBody::ConversationEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("an edit after restore");
+        assert_eq!(edit.message_id, "u1");
+        assert_eq!(edit.text, "what is it now");
+
+        // Also when put away into Directory::unsent -> keep_unsent -> restored on switch back.
+        let mut put_away = rig();
+        put_away.show(1, "t1", body("t1-theo"));
+        put_away.act("theo.edit");
+        put_away.typed(" later");
+        put_away.show(2, "t1", to_theo("t1-other"));
+        let unsent = put_away.directory.unsent();
+
+        let mut next_run = rig();
+        next_run.directory.keep_unsent(unsent);
+        next_run.show(1, "t1", body("t1-theo"));
+        let effects = next_run.enter();
+        let edit = effects
+            .iter()
+            .find_map(|effect| match &effect.body {
+                EffectBody::ConversationEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("an edit after keep_unsent");
+        assert_eq!(edit.message_id, "u1");
+        assert_eq!(edit.text, "what is it later");
+    }
+
+    #[test]
+    fn an_approval_whose_answer_was_lost_is_answered_again() {
+        let mut r = rig();
+        r.show(1, "t1", waiting());
+        let fx = r.act("approval.allow");
+        assert_eq!(conversation_effects(&fx).len(), 1);
+        assert!(conversation_effects(&r.act("approval.allow")).is_empty());
+        let reason = "the link went down".to_owned();
+        r.send(answered(&fx[0], Outcome::Uncertain { reason }));
+        let drawn = r.drawn();
+        assert!(
+            drawn.contains("not known whether the answer arrived"),
+            "{drawn}"
+        );
+        let fx = r.act("approval.allow");
+        let EffectBody::ConversationApproval(answer) = &conversation_effects(&fx)[0].body else {
+            panic!("{fx:?}")
+        };
+        assert_eq!(answer.approval_id, "ap-1");
+    }
+
+    /// As [`waiting`], for the approval `id`.
+    fn asks_for(id: &str) -> Value {
+        let mut body = waiting();
+        body["approval"]["approvalId"] = json!(id);
+        body
+    }
+
+    fn approved(fx: &[Effect]) -> Vec<&str> {
+        let ids = fx.iter().filter_map(|it| match &it.body {
+            EffectBody::ConversationApproval(answer) => Some(answer.approval_id.as_str()),
+            _ => None,
+        });
+        ids.collect()
+    }
+
+    #[test]
+    fn a_key_answers_only_the_approval_that_is_on_the_screen() {
+        // Typed before any question was drawn, it is a letter.
+        let mut r = rig();
+        r.show(1, "t1", json!({}));
+        r.send(snapshot(2, "t1", asks_for("ap-1")));
+        assert!(approved(&r.typed_effects("y")).is_empty());
+        assert_eq!(draft_json(&r)["text"], "y");
+
+        // Another question came in place of the one that was read.
+        let mut r = rig();
+        r.show(1, "t1", asks_for("ap-1"));
+        r.send(snapshot(2, "t1", asks_for("ap-2")));
+        assert!(approved(&r.typed_effects("y")).is_empty());
+        assert_eq!(draft_json(&r)["text"], "", "nor is it typed");
+        assert!(
+            r.drawn().contains("another approval took its place"),
+            "{}",
+            r.drawn()
+        );
+        // Drawn by now, it can be answered.
+        assert_eq!(approved(&r.act("approval.allow")), ["ap-2"]);
+    }
+
+    #[test]
+    fn a_key_held_down_after_an_answer_does_not_give_the_next_one() {
+        let mut r = rig();
+        r.show(1, "t1", asks_for("ap-1"));
+        assert_eq!(approved(&r.key(Key::Char('y'), Mods::NONE)), ["ap-1"]);
+        r.show(2, "t1", asks_for("ap-2"));
+        assert!(approved(&r.key(Key::Char('y'), Mods::NONE)).is_empty());
+        let drawn = r.drawn();
+        assert!(drawn.contains("the key was still down"), "{drawn}");
+        assert_eq!(draft_json(&r)["text"], "", "nor is it typed");
+        std::thread::sleep(std::time::Duration::from_millis(HELD as u64 + 50));
+        assert_eq!(approved(&r.key(Key::Char('y'), Mods::NONE)), ["ap-2"]);
     }
 
     #[test]

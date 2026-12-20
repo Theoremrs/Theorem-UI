@@ -312,6 +312,49 @@ describe('three versions', () => {
     expect(r.of('attach').at(-1)).toMatchObject({ from_offset: 0 })
   })
 
+  test('a program replaced while the link was down is said as another one, before its screen', async () => {
+    const r = rig()
+    await opened(r)
+    const heard = r.events.length
+    r.handlers.attach = () =>
+      attachReply({
+        epoch: 2,
+        binding: { epoch: 2, program: 2 },
+        formatted: 'ANOTHER',
+        offset_start: 0,
+        offset_end: 7,
+      })
+    // No `terminal.opened` reached this view: the attach that catches it up is all it has.
+    await r.resync('stream-b')
+    await flush()
+    expect(r.events.slice(heard)).toEqual([
+      {
+        type: 'opened',
+        terminalId: 'pty-1',
+        origin: 'replacement',
+        bindingEpoch: 2,
+        program: 2,
+      },
+      { type: 'reset', formatted: 'ANOTHER', epoch: 2 },
+    ])
+
+    // The same program bound again is not a new one.
+    r.handlers.attach = () =>
+      attachReply({
+        epoch: 3,
+        binding: { epoch: 3, program: 2 },
+        formatted: 'THE SAME',
+        offset_start: 0,
+        offset_end: 8,
+      })
+    const before = r.events.length
+    await r.resync('stream-c')
+    await flush()
+    expect(r.events.slice(before)).toEqual([
+      { type: 'reset', formatted: 'THE SAME', epoch: 3 },
+    ])
+  })
+
   test('output from an older binding epoch is dropped and one from a newer epoch asks for a repaint', async () => {
     const r = rig()
     await opened(r)

@@ -1359,6 +1359,54 @@ fn my_text_is_written_over_the_file_only_with_every_key_typed_before_the_choice(
 }
 
 #[test]
+fn a_choice_that_still_waits_is_not_applied_to_another_version_of_the_file() {
+    let chosen = |next_on_disk: &str| {
+        let mut rig = apart(80);
+        let first = the_edit(&rig.key(Key::Char('Y')));
+        // It waits for the key before it.
+        let fx = rig.mods(Key::Char('k'), Mods::ALT);
+        none_of(&fx, EffectKind::DocumentReconcile);
+        disk_is(&mut rig, Some(next_on_disk));
+        let fx = rig.accept(&first, 3);
+        (rig, of_kind(&fx, EffectKind::DocumentReconcile).len())
+    };
+    let (_, sent) = chosen("theirs\n");
+    assert_eq!(
+        sent, 1,
+        "the same file, said twice, is the one chosen about"
+    );
+    let (mut rig, sent) = chosen("something newer\n");
+    assert_eq!(sent, 0);
+    let screen = rig.screen();
+    assert!(screen.contains("so nothing was settled"), "{screen}");
+    assert!(screen.contains("The file changed on disk"), "{screen}");
+    assert_eq!(rig.text(), "XYhello");
+    // Asked again, about what is there now, it goes.
+    one(
+        &rig.mods(Key::Char('k'), Mods::ALT),
+        EffectKind::DocumentReconcile,
+    );
+}
+
+#[test]
+fn escape_puts_away_what_was_said_before_it_drops_the_text_that_was_kept() {
+    let mut rig = apart(80);
+    let asked = one(
+        &rig.mods(Key::Char('d'), Mods::ALT),
+        EffectKind::DocumentReconcile,
+    );
+    reconciled(&mut rig, &asked, 3, "theirs\n");
+    let told = rig.screen();
+    assert!(told.contains("[Copy"), "{told}");
+    rig.key(Key::Esc);
+    let screen = rig.screen();
+    assert_ne!(screen, told, "the first one puts the notice away");
+    assert!(screen.contains("[Copy"), "{screen}");
+    rig.key(Key::Esc);
+    assert!(!rig.screen().contains("[Copy"), "{}", rig.screen());
+}
+
+#[test]
 fn an_agent_cannot_choose_between_the_file_and_the_persons_text() {
     let mut rig = apart(80);
     for id in [
@@ -2677,6 +2725,9 @@ fn a_document_the_owner_opened_read_only_takes_no_edits_and_says_why() {
         "{}",
         rig.screen()
     );
+    // It is the owner's word of now. A layout that kept it would hold the file
+    // shut after the reason is gone.
+    assert_eq!(rig.state()["readOnly"], serde_json::Value::Null);
 }
 
 #[test]
@@ -2713,6 +2764,47 @@ fn a_composition_is_drawn_underlined_at_the_caret_and_enters_the_text_once_commi
     let e = the_edit(&fx);
     assert_eq!(changes(&e), vec![(0, 0, "\u{4f60}".to_owned())]);
     assert_eq!(rig.text(), "\u{4f60}ab");
+}
+
+/// Text an input method composed and then committed.
+fn composed(rig: &mut Rig, text: &str) -> Vec<Effect> {
+    rig.send(Msg::Composition(Composition::Start));
+    let half = Composition::Update { text: "ni".into() };
+    let mut fx = rig.send(Msg::Composition(half));
+    let end = Composition::End { text: text.into() };
+    fx.extend(rig.send(Msg::Composition(end)));
+    fx
+}
+
+#[test]
+fn what_an_input_method_commits_goes_to_the_field_that_has_the_caret() {
+    const WORD: &str = "\u{4f60}\u{597d}";
+    let mut rig = Rig::opened("a \u{4f60}\u{597d} b\n");
+    let before = rig.text();
+    rig.chord('f');
+    let fx = composed(&mut rig, WORD);
+    none_of(&fx, EffectKind::DocumentEdit);
+    let bar = rig.screen().lines().next().unwrap().to_owned();
+    assert!(bar.contains("1 of 1"), "{bar}");
+    rig.key(Key::Esc);
+    assert_eq!(rig.text(), before);
+
+    rig.key(Key::F2);
+    let fx = composed(&mut rig, WORD);
+    none_of(&fx, EffectKind::DocumentEdit);
+    let rename = one(&rig.key(Key::Enter), EffectKind::LanguageRename);
+    let EffectBody::LanguageRename(asked) = &rename.body else {
+        unreachable!()
+    };
+    assert!(asked.new_name.ends_with(WORD), "{}", asked.new_name);
+
+    rig.id = new_page(&mut rig);
+    composed(&mut rig, WORD);
+    let create = one(&rig.key(Key::Enter), EffectKind::DocumentCreate);
+    let EffectBody::DocumentCreate(page) = &create.body else {
+        unreachable!()
+    };
+    assert_eq!(page.path, WORD);
 }
 
 #[test]

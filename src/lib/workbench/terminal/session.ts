@@ -1288,6 +1288,13 @@ export class TerminalSession {
       this.superseded.delete(named)
     }
     const { program, origin } = programOf(reply.binding)
+    // Another program took the terminal while this view heard nothing: it is said as one, or the
+    // view would take the new screen for the old program's.
+    const replaced =
+      rebound &&
+      program !== undefined &&
+      state.program !== undefined &&
+      program !== state.program
     if (program !== undefined) {
       state.program = program
     }
@@ -1301,6 +1308,15 @@ export class TerminalSession {
       // An input sent in an older epoch stays in the ledger: a repeat of it is never sent into this one.
       state.bindingEpoch = epoch ?? state.bindingEpoch
       state.offset = reply.offset_end
+      if (replaced) {
+        this.emit({
+          type: 'opened',
+          terminalId: reply.session,
+          origin: origin ?? 'replacement',
+          bindingEpoch: state.bindingEpoch,
+          program,
+        })
+      }
       this.emit({
         type: 'reset',
         formatted: reply.formatted,

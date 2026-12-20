@@ -360,6 +360,10 @@ impl Panel for TestPanel {
         self.kind == "note" && self.log.borrow().text_entry
     }
 
+    fn takes_composition(&self) -> bool {
+        self.kind == "note"
+    }
+
     fn holds_escape(&self) -> bool {
         self.text_entry() || (self.kind == "note" && self.log.borrow().holds_escape)
     }
@@ -2503,6 +2507,26 @@ fn composition_steps_reach_the_panel_that_owns_the_keyboard_in_order() {
         Msg::Composition(Composition::End { text: "fi".into() }),
     );
     assert_eq!(m.picker().filter(), "fi");
+}
+
+#[test]
+fn a_panel_that_shows_no_composition_is_typed_what_was_committed_and_nothing_else() {
+    use theorem_workbench_core::Composition;
+    let (mut m, log) = new_model();
+    action(&mut m, "term.open");
+    let end = |text: &str| Msg::Composition(Composition::End { text: text.into() });
+    send(&mut m, Msg::Composition(Composition::Start));
+    let half = Composition::Update { text: "ni".into() };
+    send(&mut m, Msg::Composition(half));
+    send(&mut m, end("\u{4f60}"));
+    // One that was given up commits nothing.
+    send(&mut m, Msg::Composition(Composition::Start));
+    send(&mut m, end(""));
+    let got: Vec<_> = msgs_of(&log, "term")
+        .into_iter()
+        .filter(|m| matches!(m, PanelMsg::Composition(_) | PanelMsg::Text(_)))
+        .collect();
+    assert_eq!(got, vec![PanelMsg::Text("\u{4f60}".into())]);
 }
 
 #[test]

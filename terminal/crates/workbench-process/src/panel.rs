@@ -810,7 +810,9 @@ impl ProcessPanel {
         let row = (y - i32::from(geo.term.y)).clamp(0, i32::from(geo.term.height.saturating_sub(1)))
             as u16;
         let modes = b.screen.input_modes();
-        let wants_mouse = modes.mouse_mode != MouseProtocolMode::None;
+        // While an agent types here the pointer reads and copies: what is sent
+        // as the person's takes the terminal from it, and only typing does that.
+        let wants_mouse = modes.mouse_mode != MouseProtocolMode::None && !b.agent_types();
         let can_send = b.gate().is_ok();
 
         // Wheel: scrollback unless the program took the mouse.
@@ -1123,6 +1125,14 @@ impl ProcessPanel {
             cx.refuse("code.start needs the task as input.");
             return;
         };
+        // The task is an argument of the program, which reads its options and the names of its own
+        // commands from the same place: those are the person's to give.
+        if task.starts_with('-') || !task.trim().contains(char::is_whitespace) {
+            cx.refuse(
+                "Say the task in a sentence. One word, or a dash at its start, would be read as a command or an option of the program. Nothing was started.",
+            );
+            return;
+        }
         let Some(profile) = CODING_PROFILES
             .iter()
             .find(|(name, _)| Some(*name) == cx.args().option())
@@ -1342,6 +1352,7 @@ impl ProcessPanel {
         if let Some(focused) = self.pending_focus.take()
             && let Some(b) = self.bound_mut()
             && b.gate().is_ok()
+            && !b.agent_types()
             && let Some(bytes) =
                 theorem_workbench_vt::encode_focus(focused, &b.screen.input_modes())
         {

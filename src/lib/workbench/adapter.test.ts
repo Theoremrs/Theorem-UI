@@ -1430,6 +1430,40 @@ describe('terminals', () => {
     })
   })
 
+  test('two panes that attach one terminal at once share its port, and its output is heard once', async () => {
+    const t = await setup()
+    let answer = () => {}
+    const attach = t.port.attach
+    const asked: unknown[] = []
+    t.port.attach = async (...args: unknown[]) => {
+      asked.push(args[0])
+      if (asked.length === 1)
+        await new Promise<void>((resolve) => (answer = resolve))
+      return attach(...args)
+    }
+    t.adapter.perform(effectOf(1, 'terminalAttach'))
+    t.adapter.perform(effectOf(2, 'terminalAttach'))
+    await t.settle()
+    expect(asked).toHaveLength(1)
+    answer()
+    await t.settle()
+    expect(asked).toHaveLength(2)
+    expect(t.completions().map((c) => c.outcome.status)).toEqual([
+      'accepted',
+      'accepted',
+    ])
+    t.port.state.terminalId = 't1'
+    t.port.emit({
+      type: 'output',
+      offset: 0,
+      bytes: new TextEncoder().encode('once'),
+      epoch: 2,
+    })
+    expect(
+      t.hostMessages().filter((m) => m.type === 'terminalOutput'),
+    ).toHaveLength(1)
+  })
+
   test('a reset replays the screen as terminalReset at the offset after it, and a resize is terminalResized', async () => {
     const t = await setup()
     t.adapter.perform(effectOf(1, 'terminalOpen'))

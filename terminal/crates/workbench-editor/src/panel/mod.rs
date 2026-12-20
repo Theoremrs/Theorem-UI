@@ -739,31 +739,24 @@ impl EditorPanel {
     /// the session until [`commit_composition`](Self::commit_composition), so
     /// it is never sent, undone or found by a search while it is only a guess.
     pub fn compose(&mut self, preedit: Option<&str>) {
+        let naming = self.naming.is_some();
         let Some(d) = self.doc_mut() else { return };
-        let takes_text = !d.covered() && !d.session.config().read_only;
+        // A field over the document takes the text when it is committed.
+        let in_field = naming || d.in_find || d.rename.is_some();
+        let takes_text = !in_field && !d.covered() && !d.session.config().read_only;
         d.preedit = preedit
             .filter(|p| !p.is_empty() && takes_text)
             .map(str::to_owned);
     }
 
-    /// The input method committed `text`: it enters the document as one edit
-    /// at the caret.
+    /// The input method committed `text`: it goes where typed text goes, the
+    /// field that has the caret or else the document, as one edit.
     pub fn commit_composition(&mut self, text: &str) {
-        let Some(d) = self.doc_mut() else { return };
-        d.preedit = None;
-        if text.is_empty() || d.covered() {
-            return;
+        if let Some(d) = self.doc_mut() {
+            d.preedit = None;
         }
-        match d.session.insert_text(text) {
-            Ok(Some(_)) => {
-                d.touch();
-                d.view.reveal(&mut d.session);
-            }
-            Ok(None) => {}
-            Err(e) => {
-                let note = self.edit_error(&e);
-                self.say(note, Tone::Warn);
-            }
+        if !text.is_empty() {
+            self.on_text(text);
         }
     }
 }
@@ -844,11 +837,8 @@ impl Panel for EditorPanel {
             out["unit"] = json!("scalar");
             out["revision"] = json!(revision);
         }
-        if let Some(reason) = self
-            .doc()
-            .and_then(|d| d.sync.read_only.as_deref())
-            .or(self.initial_read_only.as_deref())
-        {
+        // What the owner says about writing is asked again when it is opened again.
+        if let Some(reason) = &self.initial_read_only {
             out["readOnly"] = json!(true);
             out["readOnlyReason"] = json!(reason);
         }
@@ -889,6 +879,10 @@ impl Panel for EditorPanel {
 
     fn text_entry(&self) -> bool {
         matches!(self.phase, Phase::Ready(_))
+    }
+
+    fn takes_composition(&self) -> bool {
+        true
     }
 
     fn picked_lines(&self) -> Option<(u32, u32)> {

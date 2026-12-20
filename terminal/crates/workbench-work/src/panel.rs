@@ -350,11 +350,15 @@ impl WorkPanel {
                     proposal.shown = Some(*shown);
                 }
             }
-            (Ask::Relate(_), _) => {
-                self.over = None;
+            (Ask::Relate(relation), _) => {
+                if self.proposal_of(&relation).is_some() {
+                    self.over = None;
+                }
                 self.refuse("What would be written could not be read.", cx);
             }
-            (Ask::Write(_), Some(P::WorkWritten(written))) => self.written(&written),
+            (Ask::Write(relation), Some(P::WorkWritten(written))) => {
+                self.written(&relation, &written);
+            }
             (Ask::Write(relation), _) => {
                 let why = "The answer could not be read.".to_owned();
                 self.on_silence(Ask::Write(relation), why, cx);
@@ -556,8 +560,8 @@ impl WorkPanel {
         }
     }
 
-    fn written(&mut self, written: &WorkWritten) {
-        if matches!(self.over, Some(Over::Proposal(_))) {
+    fn written(&mut self, relation: &WorkRelation, written: &WorkWritten) {
+        if self.proposal_of(relation).is_some() {
             self.over = None;
         }
         let path = visible(&written.path);
@@ -803,6 +807,10 @@ impl WorkPanel {
 
     /// Begin to say what the pick leads to, or preview it with the other one.
     fn relate(&mut self, to: Option<&str>, cx: &mut Ctx) {
+        let reading = matches!(self.over, Some(Over::Proposal(_)));
+        if reading && matches!(cx.actor(), Actor::Agent { .. }) {
+            return self.refuse("Something is previewed here and a person may be deciding on it. Ask again when it is closed.", cx);
+        }
         let (from, to) = match (to, self.relating.take()) {
             (Some(to), _) => (self.pick.clone(), to.to_owned()),
             (None, Some(from)) => (from, self.pick.clone()),

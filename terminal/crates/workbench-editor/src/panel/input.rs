@@ -270,6 +270,14 @@ impl EditorPanel {
         }
 
         if key.key() == Key::Esc {
+            // The same Esc that puts away what was just said does not also
+            // drop the text that was kept.
+            if let Some(d) = self.doc_mut()
+                && d.sync.recoverable.is_some()
+                && d.notice.take().is_some()
+            {
+                return;
+            }
             self.choose(Choice::Dismiss, cx);
             return;
         }

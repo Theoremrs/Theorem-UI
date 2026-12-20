@@ -1018,6 +1018,12 @@ pub trait Panel {
         false
     }
 
+    /// Whether the panel shows what an input method is composing. One that does
+    /// not is told only what was committed, as typed text.
+    fn takes_composition(&self) -> bool {
+        false
+    }
+
     /// Whether Escape means something to the panel now, so a drawer leaves it
     /// to the panel instead of closing. Text entry implies it. Unlike
     /// `text_entry` it changes nothing else: the panel keeps its own key

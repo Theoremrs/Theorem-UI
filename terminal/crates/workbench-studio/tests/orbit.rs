@@ -1041,6 +1041,92 @@ fn a_saved_transformation_is_previewed_before_a_run_is_made_of_it() {
 }
 
 #[test]
+fn a_preview_nobody_waits_for_any_more_is_not_there_to_be_made() {
+    let here = run("orbits", 0);
+    // Left with Esc or u, or for the next eccentricity.
+    for (close, away) in [(Key::Esc, ""), (Key::Char('u'), ""), (Key::Esc, "b")] {
+        let mut bench = Bench::showing(here.clone());
+        bench.press("u");
+        bench.answer(known(vec![rounder(&[])]));
+        bench.key(Key::Enter);
+        let late = bench.last();
+        assert!(matches!(
+            late.body,
+            EffectBody::StudioTransformationPreview(_)
+        ));
+        bench.key(close);
+        bench.press(away);
+        let mut done = Completion::new(late.id, late.resource.clone(), Outcome::Accepted);
+        done.payload = Some(previewed(&here, &[]));
+        bench.tell(Msg::Completion(done));
+        assert!(!bench.text().contains("After it"), "{}", bench.text());
+        if away.is_empty() {
+            bench.key(Key::Enter);
+            assert!(bench.asked.is_empty(), "{:?}", bench.asked);
+        } else {
+            bench.press("0.5");
+            bench.key(Key::Enter);
+            let asked = bench.last().body;
+            assert!(matches!(asked, EffectBody::StudioRunBranch(_)), "{asked:?}");
+        }
+    }
+
+    // Or when forgetting the picked transformation instead of waiting for its preview.
+    let mut bench = Bench::showing(here.clone());
+    bench.press("u");
+    bench.answer(known(vec![rounder(&[])]));
+    bench.key(Key::Enter);
+    let late = bench.last();
+    assert!(matches!(
+        late.body,
+        EffectBody::StudioTransformationPreview(_)
+    ));
+    bench.press("x");
+    let mut done = Completion::new(late.id, late.resource.clone(), Outcome::Accepted);
+    done.payload = Some(previewed(&here, &[]));
+    bench.tell(Msg::Completion(done));
+    assert!(!bench.text().contains("After it"), "{}", bench.text());
+    bench.says("Forget \"Rounder\" for good? y forgets it, n keeps it");
+}
+
+#[test]
+fn an_agent_does_not_change_what_a_person_is_about_to_decide() {
+    let here = run("orbits", 0);
+    let agent = |bench: &mut Bench| {
+        while bench.m.take_notice().is_some() {}
+        bench.tell(Msg::ActionWith {
+            id: ActionId::new(actions::TRANSFORMATION),
+            actor: Actor::Agent { run_id: "r".into() },
+            panel: None,
+            args: theorem_workbench_core::agent::ActionArgs {
+                input: None,
+                option: Some("t1".into()),
+            },
+        });
+        bench.m.take_notice().map(|notice| format!("{notice:?}"))
+    };
+    const WAITS: &str = "Something waits for a person's decision here.";
+    let mut bench = Bench::showing(here.clone());
+    bench.press("u");
+    bench.answer(known(vec![rounder(&[])]));
+    bench.key(Key::Enter);
+    bench.answer(previewed(&here, &[]));
+    let no = agent(&mut bench).expect("told no");
+    assert!(no.contains(WAITS), "{no}");
+    assert!(bench.asked.is_empty());
+    bench.says("A preview: nothing was made");
+    bench.key(Key::Esc);
+    // Nor over what is being typed.
+    bench.press("b");
+    let no = agent(&mut bench).expect("told no");
+    assert!(no.contains(WAITS), "{no}");
+    bench.key(Key::Esc);
+    assert_eq!(agent(&mut bench), None);
+    bench.answer(previewed(&here, &[]));
+    bench.says("A preview: nothing was made");
+}
+
+#[test]
 fn what_is_not_as_expected_is_said_and_only_a_person_goes_on() {
     let here = run("orbits", 0);
     let unmet = ["O-04's eccentricity is 0.5 here. It was 0.54 where this was saved."];

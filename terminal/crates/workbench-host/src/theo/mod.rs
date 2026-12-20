@@ -1918,15 +1918,18 @@ impl Session {
             ])
         } else if self.snapshot.running {
             let sign = if self.still { SPINNER[0] } else { spinner() };
+            // What was just said takes the place of what the run does, for the moment it lasts;
+            // the sign still turns.
+            let (text, color) = match &self.notice {
+                Some((text, _)) => (text.as_str(), palette().accent),
+                None => (
+                    self.snapshot.activity.as_deref().unwrap_or("working"),
+                    palette().muted,
+                ),
+            };
             Line::from(vec![
                 Span::styled(format!(" {sign} "), Style::new().fg(palette().accent)),
-                Span::styled(
-                    self.snapshot
-                        .activity
-                        .clone()
-                        .unwrap_or_else(|| "working".to_owned()),
-                    Style::new().fg(palette().muted),
-                ),
+                Span::styled(text.to_owned(), Style::new().fg(color)),
             ])
         } else if let Some((text, _)) = &self.notice {
             Line::styled(format!(" {text}"), Style::new().fg(palette().accent))

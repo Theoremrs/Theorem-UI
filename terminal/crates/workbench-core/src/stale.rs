@@ -209,6 +209,12 @@ impl InFlight {
         if pending.foreign {
             return Verdict::Apply;
         }
+        let words = matches!(
+            pending.kind,
+            EffectKind::ConversationSend
+                | EffectKind::ConversationInput
+                | EffectKind::ConversationEdit
+        );
         let renamed = pending.renamed.map(|now| Completion {
             resource: now,
             ..completion.clone()
@@ -217,13 +223,19 @@ impl InFlight {
         // The host is meant to echo the generation. A reply that leaves it out
         // is the answer to the effect as it was sent, so it is judged at the
         // generation the effect carried and cannot pass for a newer binding's.
-        match (completion.generation, pending.generation) {
+        let verdict = match (completion.generation, pending.generation) {
             (None, Some(sent)) => {
                 let mut stamped = completion.clone();
                 stamped.generation = Some(sent);
                 judge(binding, &stamped)
             }
             _ => judge(binding, completion),
+        };
+        match verdict {
+            // A person's message that was not taken is theirs to have back,
+            // whatever conversation they have gone to since.
+            Verdict::Drop(Stale::NotBound) if words => Verdict::CacheOnly,
+            verdict => verdict,
         }
     }
 

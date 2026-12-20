@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use theorem_workbench_composer::Draft;
 
 pub type Unsent = BTreeMap<String, Value>;
 
@@ -31,7 +32,31 @@ fn in_panes(layout: &mut Value, visit: &mut impl FnMut(String, &mut Value)) {
 
 fn says_something(draft: &Value) -> bool {
     let text = draft.as_str().or_else(|| draft["text"].as_str());
-    text.is_some_and(|text| !text.is_empty())
+    text.is_some_and(|text| !text.is_empty()) || draft["editing"].as_str().is_some()
+}
+
+/// Adds a message to `all`. Where there is another for the same conversation,
+/// that one is the older, and the words of both stay.
+pub fn add(all: &mut Unsent, key: String, message: Value) {
+    let both = match (all.remove(&key), Draft::read(&message)) {
+        (Some(prev), Some(newer)) => match Draft::read(&prev) {
+            Some(older) => {
+                let mut merged = newer.under(older).serialize();
+                if merged["editing"].is_string()
+                    && let Some(id) = message["editingMessageId"]
+                        .as_str()
+                        .or_else(|| prev["editingMessageId"].as_str())
+                {
+                    merged["editingMessageId"] = Value::String(id.to_owned());
+                }
+                merged
+            }
+            None => message,
+        },
+        (Some(prev), None) if Draft::read(&prev).is_some() => prev,
+        _ => message,
+    };
+    all.insert(key, both);
 }
 
 /// Takes the messages kept beside the panes out of a saved layout, which is
@@ -51,7 +76,7 @@ pub fn all(layout: &mut Value) -> Unsent {
     let mut all = take_beside(layout);
     in_panes(layout, &mut |key, draft| {
         if says_something(draft) {
-            all.insert(key, draft.clone());
+            add(&mut all, key, draft.clone());
         }
     });
     all
@@ -106,6 +131,22 @@ mod tests {
     }
 
     #[test]
+    fn two_messages_for_one_conversation_are_both_found() {
+        let mut saved = layout();
+        let tabs = &mut saved["dock"]["groups"]["2"]["tabs"];
+        tabs[1]["view_state"]["draftKey"] = json!("one");
+        tabs[1]["view_state"]["draft"]["text"] = json!("and another");
+        let beside = [("one".to_owned(), json!({"text": "from before"}))];
+        put_beside(&mut saved, beside.into());
+        let found = all(&mut saved);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found["one"]["text"],
+            "from before\n\nhalf a thought\n\nand another"
+        );
+    }
+
+    #[test]
     fn a_layout_with_nothing_unsent_stays_as_it_is() {
         let mut saved = layout();
         put_beside(&mut saved, Unsent::new());
@@ -128,5 +169,32 @@ mod tests {
         assert_eq!(tabs[0]["view_state"]["draft"], Value::Null);
         assert_eq!(tabs[1]["view_state"]["draft"], message("second"));
         assert_eq!(saved["unsent"], json!({"three": message("third")}));
+    }
+
+    #[test]
+    fn a_malformed_message_does_not_drop_an_older_draft() {
+        let mut kept = Unsent::new();
+        let valid = json!({"text": "keep me", "anchor": 7, "caret": 7, "references": []});
+        add(&mut kept, "one".to_owned(), valid.clone());
+        add(&mut kept, "one".to_owned(), Value::Null);
+        add(&mut kept, "one".to_owned(), json!(42));
+        assert_eq!(kept.get("one"), Some(&valid));
+    }
+
+    #[test]
+    fn an_in_progress_edit_keeps_its_message_id_even_when_cleared() {
+        let mut saved = layout();
+        let tabs = &mut saved["dock"]["groups"]["2"]["tabs"];
+        tabs[1]["view_state"]["draft"] = json!({
+            "text": "",
+            "anchor": 0,
+            "caret": 0,
+            "references": [],
+            "editing": "original",
+            "editingMessageId": "u1",
+        });
+        let found = all(&mut saved);
+        assert_eq!(found["two"]["editing"], "original");
+        assert_eq!(found["two"]["editingMessageId"], "u1");
     }
 }

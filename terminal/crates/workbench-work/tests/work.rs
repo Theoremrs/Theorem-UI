@@ -705,6 +705,29 @@ fn a_relation_is_seen_before_it_is_written_and_written_once() {
 }
 
 #[test]
+fn an_agent_does_not_put_another_relation_under_a_persons_hand() {
+    let mut bench = Bench::showing("quiet");
+    bench.at(VIEWER);
+    bench.press("r");
+    bench.click("src/solver.rs", 1);
+    bench.key(Key::Enter);
+    const WOULD: &str = "\"Draw the orbit\" would lead to \"src/solver.rs\".";
+    bench.says(WOULD);
+    bench.since();
+    for to in ["solver", "staging"] {
+        let no = bench.agent(actions::RELATE, Some(to)).expect("told no");
+        assert!(no.contains("a person may be deciding on it"), "{no}");
+    }
+    assert_eq!(bench.since(), Vec::<&str>::new());
+    bench.says(WOULD);
+    bench.key(Key::Esc);
+    bench.hides(WOULD);
+    bench.at(VIEWER);
+    assert_eq!(bench.agent(actions::RELATE, Some("solver")), None);
+    bench.says(WOULD);
+}
+
+#[test]
 fn what_was_told_before_the_answer_is_the_same_write() {
     let mut bench = Bench::showing("quiet");
     bench.at(VIEWER);

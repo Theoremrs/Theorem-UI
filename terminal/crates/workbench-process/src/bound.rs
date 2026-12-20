@@ -807,6 +807,12 @@ impl Bound {
         }
     }
 
+    /// Whether a run types here now: it was given this terminal through this view, or the
+    /// host lists it so.
+    pub(crate) fn agent_types(&self) -> bool {
+        !self.control.fenced && (self.agent_grant.is_some() || self.input == AgentInput::Running)
+    }
+
     /// Whether there is something to give back: typed in this view, or, as the host lists it, in
     /// another one or before this page was loaded.
     pub(crate) fn can_hand_back(&self) -> bool {
@@ -1067,6 +1073,10 @@ impl Bound {
             self.awaiting_repaint = true;
         }
         if opened.epoch >= self.epoch {
+            // A link that was down hears of a replacement only here.
+            if purpose != Purpose::Initial && opened.program > self.program && self.program != 0 {
+                self.provenance = Provenance::Replacement;
+            }
             self.epoch = opened.epoch;
             self.program = opened.program;
         }

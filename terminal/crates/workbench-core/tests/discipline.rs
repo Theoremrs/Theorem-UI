@@ -870,7 +870,8 @@ fn an_answer_for_what_a_pane_was_bound_to_is_cached_never_applied_for_every_bind
 }
 
 #[test]
-fn a_failed_answer_for_what_a_pane_was_bound_to_is_dropped_for_every_binding_effect() {
+fn a_failed_answer_for_what_a_pane_was_bound_to_is_dropped_unless_it_returns_a_persons_words() {
+    let mut returned = 0;
     for case in cases() {
         let label = format!("{:?}", EffectKind::from(&case.body));
         let (mut m, log, effect, old) = in_flight_case(&case, None);
@@ -887,11 +888,28 @@ fn a_failed_answer_for_what_a_pane_was_bound_to_is_dropped_for_every_binding_eff
                 },
             ),
         );
-        assert_eq!(m.counters().dropped, 1, "{label}");
-        assert_eq!(m.counters().last_drop, Some(Stale::NotBound), "{label}");
-        assert!(log.borrow().applied.is_empty() && log.borrow().cached.is_empty());
+        // What a person wrote and nobody took goes back to the pane that sent
+        // it, marked as an answer for what it showed before. Dropped, the words
+        // would read "sending" for good.
+        let words = matches!(
+            EffectKind::from(&case.body),
+            EffectKind::ConversationSend
+                | EffectKind::ConversationInput
+                | EffectKind::ConversationEdit
+        );
+        if words {
+            returned += 1;
+            assert_eq!(m.counters().dropped, 0, "{label}");
+            assert_eq!(log.borrow().cached, vec![effect], "{label}");
+        } else {
+            assert_eq!(m.counters().dropped, 1, "{label}");
+            assert_eq!(m.counters().last_drop, Some(Stale::NotBound), "{label}");
+            assert!(log.borrow().cached.is_empty(), "{label}");
+        }
+        assert!(log.borrow().applied.is_empty(), "{label}");
         assert_eq!(m.document(), before, "{label}");
     }
+    assert!(returned > 0, "no case sent a person's words");
 }
 
 #[test]

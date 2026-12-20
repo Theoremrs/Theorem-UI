@@ -685,6 +685,10 @@ impl Panel for MarkdownPanel {
         self.doc().is_some_and(|d| self.typing(d))
     }
 
+    fn takes_composition(&self) -> bool {
+        true
+    }
+
     fn picked_lines(&self) -> Option<(u32, u32)> {
         lines_of(&self.selection_reference()?)
     }

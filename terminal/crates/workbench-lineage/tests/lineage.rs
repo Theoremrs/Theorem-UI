@@ -628,6 +628,51 @@ fn two_changes_are_compared_in_the_order_they_happened() {
 }
 
 #[test]
+fn an_answer_about_two_others_is_not_shown_as_the_comparison_that_is_open() {
+    let mut bench = walk();
+    at(&mut bench, "poster: ink teal \u{2192} violet");
+    bench.press("c");
+    at(&mut bench, "poster: ink teal, time 14:00");
+    bench.strike(Key::Char('c'));
+    let first = bench.one();
+    // Somebody does not wait for it, and compares with another one.
+    bench.key(Key::Esc);
+    at(&mut bench, "walk: time 14:00 \u{2192} 15:00");
+    bench.strike(Key::Char('c'));
+    let second = bench.one();
+    let (operation, arguments) = question(&first.body).expect("asked");
+    assert_ne!(question(&second.body).expect("asked").1, arguments);
+    let answer = bench.owner.answer(operation, &arguments).expect("recorded");
+    let answer = || payload(operation, answer.clone());
+    const DID: &str = "poster ink: teal \u{2192} violet";
+    bench.reply(&first, Outcome::Accepted, answer());
+    bench.hides(DID);
+    // The same words in answer to what is open are shown.
+    bench.reply(&second, Outcome::Accepted, answer());
+    bench.says(DID);
+}
+
+#[test]
+fn what_was_worked_out_does_not_take_the_place_of_what_somebody_is_trying() {
+    let mut bench = walk();
+    assert_eq!(bench.agent(actions::PICK, Some("e4")), None);
+    bench.strike(Key::Char('R'));
+    let slow = bench.one();
+    let asked = question(&slow.body).expect("asked").0;
+    assert_eq!(asked, "changes.recompute");
+    at(&mut bench, "walk: time 14:00 \u{2192} 15:00");
+    bench.press("p");
+    const TRYING: &str = "Without \"walk: time 14:00 \u{2192} 15:00\"";
+    bench.says(TRYING);
+    let mut worked = bench.owner.sets["readings"].iter();
+    let worked = worked.find(|it| it["operation"] == asked);
+    let worked = worked.expect("recorded")["answer"].clone();
+    bench.reply(&slow, Outcome::Accepted, payload(asked, worked));
+    bench.says(TRYING);
+    bench.says("That was worked out. Close this and ask again to see it.");
+}
+
+#[test]
 fn one_object_is_looked_at_by_itself() {
     let mut bench = walk();
     bench.press("d");

@@ -1997,7 +1997,9 @@ describe('approvals', () => {
     expect(answers.length).toBe(0)
   })
 
-  test('an answer whose result is unknown stands and is not sent again', async () => {
+  // The owner takes the first answer to an approval and refuses a different one, so asking again
+  // cannot apply it twice; before, the run waited for good when the first had not arrived.
+  test('an answer whose result is unknown can be given again while the question is asked', async () => {
     const s = waiting()
     const calls: number[] = []
     const conversation = createConversation({
@@ -2022,10 +2024,16 @@ describe('approvals', () => {
       actor: { type: 'human' as const },
     }
     expect((await conversation.approve(request)).outcome).toBe('uncertain')
+    expect(calls.length).toBe(1)
     expect(
       (await conversation.approve({ ...request, requestId: 'r2' })).outcome,
-    ).toBe('refused')
-    expect(calls.length).toBe(1)
+    ).toBe('uncertain')
+    expect(calls.length).toBe(2)
+    s.stub.messages = []
+    expect(
+      await conversation.approve({ ...request, requestId: 'r3' }),
+    ).toMatchObject({ outcome: 'refused', code: 'approval_not_pending' })
+    expect(calls.length).toBe(2)
     conversation.dispose()
   })
 })

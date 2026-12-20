@@ -1217,7 +1217,11 @@ impl Composer {
     /// changes, when the person has already started another draft. When the
     /// outcome is uncertain the panel does not call this.
     pub fn put_back(&mut self, draft: Draft) -> bool {
-        if !self.session.is_empty() || !self.placed().is_empty() || !self.attachments.is_empty() {
+        if !self.session.is_empty()
+            || !self.placed().is_empty()
+            || !self.attachments.is_empty()
+            || self.editing.is_some()
+        {
             return false;
         }
         self.load(&draft.text, draft.anchor, draft.caret, &draft.references);
@@ -1307,19 +1311,11 @@ impl Composer {
     /// The inverse of [`serialize`](Self::serialize). A plain string is a draft
     /// with no references. False when the value is neither.
     pub fn restore(&mut self, value: &Value) -> bool {
-        if let Some(text) = value.as_str() {
-            self.load(text, text.chars().count(), text.chars().count(), &[]);
-            return true;
-        }
-        let Some(text) = value["text"].as_str() else {
+        let Some(draft) = Draft::read(value) else {
             return false;
         };
-        let refs: Vec<PlacedReference> =
-            serde_json::from_value(value["references"].clone()).unwrap_or_default();
-        let len = text.chars().count();
-        let anchor = value["anchor"].as_u64().map_or(len, |n| n as usize);
-        let caret = value["caret"].as_u64().map_or(len, |n| n as usize);
-        self.load(text, anchor.min(len), caret.min(len), &refs);
+        self.load(&draft.text, draft.anchor, draft.caret, &draft.references);
+        self.editing = draft.editing;
         true
     }
 

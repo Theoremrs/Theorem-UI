@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use keybinds::{Key, Mods};
-use theorem_workbench_composer::{Event, reference_token};
+use theorem_workbench_composer::{Draft, Event, PlacedReference, reference_token};
 use theorem_workbench_core::DraftAttachmentState::Refused;
 use theorem_workbench_core::{Icon, SourceReference};
 
@@ -273,6 +273,107 @@ fn references_come_back_in_text_order() {
     r.c.add_reference(file("a.rs")).expect("placed");
     let paths: Vec<String> = r.c.references().into_iter().map(|x| x.path).collect();
     assert_eq!(paths, ["a.rs", "b.rs"]);
+}
+
+#[test]
+fn a_message_under_an_older_one_keeps_the_words_and_the_references_of_both() {
+    let saying = |text: &str, path: &str| {
+        let token = reference_token(&file(path));
+        let start = text.chars().count() + 1;
+        let end = start + token.chars().count();
+        let text = format!("{text} {token}");
+        Draft {
+            anchor: 0,
+            caret: text.chars().count(),
+            text,
+            references: vec![PlacedReference {
+                start,
+                end,
+                reference: file(path),
+            }],
+            attachments: vec![],
+            editing: None,
+        }
+    };
+    let (older, newer) = (saying("se\u{f1}or", "a.rs"), saying("look at", "b.rs"));
+    let both = newer.clone().under(older.clone());
+    assert_eq!(both.text, format!("{}\n\n{}", older.text, newer.text));
+    assert_eq!(both.caret, both.text.chars().count(), "where it was typed");
+    let of = |placed: &PlacedReference| {
+        let text = both.text.chars().skip(placed.start);
+        let text: String = text.take(placed.end - placed.start).collect();
+        assert_eq!(text, reference_token(&placed.reference));
+        placed.reference.path.clone()
+    };
+    let paths: Vec<_> = both.references.iter().map(of).collect();
+    assert_eq!(paths, ["a.rs", "b.rs"]);
+    // What is there already is not said twice, however often it is put together.
+    assert_eq!(newer.clone().under(both.clone()).text, both.text);
+    assert_eq!(both.clone().under(older.clone()).text, both.text);
+    assert_eq!(older.clone().under(older.clone()), older);
+    // It reads back as it was kept.
+    assert_eq!(Draft::read(&both.serialize()), Some(both));
+}
+
+#[test]
+fn a_shared_prefix_without_a_blank_line_does_not_drop_the_older_draft() {
+    let older = Draft {
+        text: "fix".into(),
+        anchor: 3,
+        caret: 3,
+        references: vec![PlacedReference {
+            start: 0,
+            end: 3,
+            reference: file("a.rs"),
+        }],
+        attachments: vec![],
+        editing: None,
+    };
+    let newer = Draft {
+        text: "fixture is broken".into(),
+        anchor: 17,
+        caret: 17,
+        references: vec![PlacedReference {
+            start: 0,
+            end: 7,
+            reference: file("b.rs"),
+        }],
+        attachments: vec![],
+        editing: None,
+    };
+    let both = newer.under(older);
+    assert_eq!(both.text, "fix\n\nfixture is broken");
+    assert_eq!(both.caret, both.text.chars().count());
+    let paths: Vec<_> = both
+        .references
+        .iter()
+        .map(|placed| placed.reference.path.as_str())
+        .collect();
+    assert_eq!(paths, ["a.rs", "b.rs"]);
+    assert_eq!((both.references[0].start, both.references[0].end), (0, 3));
+    assert_eq!((both.references[1].start, both.references[1].end), (5, 12));
+}
+
+#[test]
+fn restoring_an_edited_draft_keeps_its_edit_mode() {
+    let mut r = rig(60, 10);
+    r.c.load_for_edit("first words", vec![]);
+    r.type_str(" revised");
+    let saved = r.c.serialize();
+    assert_eq!(saved["editing"], "first words");
+
+    let mut restored = rig(60, 10);
+    assert!(restored.c.restore(&saved));
+    assert!(restored.c.is_editing());
+    assert_eq!(restored.c.text(), "first words revised");
+    let out = restored.enter();
+    match submitted(&out) {
+        Some(Event::Submit { text, mode, .. }) => {
+            assert_eq!(text, "first words revised");
+            assert_eq!(*mode, theorem_workbench_composer::SubmitMode::Edit);
+        }
+        other => panic!("expected Edit submit, got {other:?}"),
+    }
 }
 
 #[test]

@@ -32,7 +32,7 @@ impl OrbitPanel {
 
     /// Save the difference as `name`, or ask for one.
     pub(super) fn save_difference(&mut self, name: Option<String>, cx: &mut Ctx) {
-        self.preview = None;
+        self.forget_preview();
         let Some(from) = self.before() else {
             return self.refuse(
                 "Nothing to save yet. Press l, pick a run and press c: what this one has \
@@ -75,7 +75,7 @@ impl OrbitPanel {
     }
 
     pub(super) fn open_saved(&mut self, cx: &mut Ctx) {
-        self.preview = None;
+        self.forget_preview();
         self.list = Some(List {
             what: Listed::Saved(None),
             at: 0,
@@ -131,7 +131,14 @@ impl OrbitPanel {
         if self.run.is_none() {
             return self.refuse("No run is open here.", cx);
         }
-        self.preview = None;
+        let busy = self.preview.is_some() || self.entry.is_some() || self.ending.is_some();
+        if busy && matches!(cx.actor(), Actor::Agent { .. }) {
+            return self.refuse(
+                "Something waits for a person's decision here. Ask again when it is closed.",
+                cx,
+            );
+        }
+        self.forget_preview();
         let run = self.id().to_owned();
         self.ask(
             EffectBody::StudioTransformationPreview(StudioTransformationPreview {
@@ -141,6 +148,13 @@ impl OrbitPanel {
             Ask::Preview,
             cx,
         );
+    }
+
+    /// What is previewed, or still asked for, is not wanted any more: the person went on to
+    /// something else, and Enter there must not make a run of it.
+    pub(super) fn forget_preview(&mut self) {
+        self.preview = None;
+        (self.asked).retain(|(_, ask)| !matches!(ask, Ask::Preview));
     }
 
     pub(super) fn on_preview(&mut self, preview: StudioPreview) {
@@ -183,6 +197,7 @@ impl OrbitPanel {
 
     /// Ask whether the picked transformation is to be forgotten.
     pub(super) fn start_forgetting(&mut self, cx: &mut Ctx) {
+        self.forget_preview();
         if let Some(saved) = self.picked_saved() {
             self.ending = Some(Ending::Saved(saved.id.clone(), saved.name.clone()));
             return;

@@ -936,11 +936,23 @@ impl OwnerSync {
                 ..
             } => {
                 if let Some(revision) = revision_number(revision) {
-                    self.disk = Some(Disk {
+                    let now = Disk {
                         revision,
                         deleted: *disk_deleted,
                         text: disk_text.clone(),
-                    });
+                    };
+                    // A choice not sent yet was about the file as it was then.
+                    let other = self
+                        .disk
+                        .as_ref()
+                        .is_some_and(|then| (then.deleted, &then.text) != (now.deleted, &now.text));
+                    if other && self.reconcile.take().is_some() {
+                        step.say(
+                            Level::Warn,
+                            "The file changed on disk again, so nothing was settled. Choose again.",
+                        );
+                    }
+                    self.disk = Some(now);
                 }
             }
             HostMessage::DocumentSaved { revision, .. } => {

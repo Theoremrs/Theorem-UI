@@ -57,7 +57,8 @@ enum Opening {
 enum Ask {
     Open,
     Show(String),
-    Compare,
+    /// The earlier and the later of the two.
+    Compare(String, String),
     Without(Vec<String>, Vec<LineageChoice>),
     Recompute,
     /// By its request.
@@ -320,8 +321,8 @@ impl LineagePanel {
             (Ask::Open, _) => self.fail("The history could not be read.".to_owned()),
             (Ask::Show(change), Some(P::LineageShown(shown))) => self.keep(change, *shown),
             (Ask::Show(change), _) => self.unreadable(change, "What it did could not be read."),
-            (Ask::Compare, Some(P::LineageShown(answer))) => {
-                if let Some(Over::Compare { shown, .. }) = &mut self.over {
+            (Ask::Compare(from, to), Some(P::LineageShown(answer))) => {
+                if let Some(shown) = self.comparison_of(&from, &to) {
                     *shown = Some(*answer);
                 }
             }
@@ -333,6 +334,12 @@ impl LineagePanel {
                         self.said = None;
                     }
                 }
+            }
+            // What a person is trying stays in front: they may be about to apply it.
+            (Ask::Recompute, Some(P::LineageWorked(_)))
+                if matches!(self.over, Some(Over::Trial(_))) =>
+            {
+                self.say("That was worked out. Close this and ask again to see it.");
             }
             (Ask::Recompute, Some(P::LineageWorked(worked))) => self.show(Over::Worked(worked)),
             (Ask::Apply(_), Some(P::LineageApplied(applied))) => self.applied(&applied),
@@ -355,8 +362,10 @@ impl LineagePanel {
                 self.old |= code == "change_unknown";
                 self.unreadable(change, &reason);
             }
-            Ask::Compare => {
-                self.over = None;
+            Ask::Compare(from, to) => {
+                if self.comparison_of(&from, &to).is_some() {
+                    self.over = None;
+                }
                 self.refuse(reason, cx);
             }
             Ask::Without(without, choices) => {
@@ -412,8 +421,10 @@ impl LineagePanel {
                     self.read_again();
                 }
             }
-            Ask::Compare => {
-                self.over = None;
+            Ask::Compare(from, to) => {
+                if self.comparison_of(&from, &to).is_some() {
+                    self.over = None;
+                }
                 self.refuse(reason, cx);
             }
             Ask::Without(without, choices) => {
@@ -481,6 +492,14 @@ impl LineagePanel {
                 ..LineageShown::default()
             },
         );
+    }
+
+    /// The place of the answer in the comparison on show, when it is of these two.
+    fn comparison_of(&mut self, a: &str, b: &str) -> Option<&mut Option<LineageShown>> {
+        match &mut self.over {
+            Some(Over::Compare { from, to, shown }) if from == a && to == b => Some(shown),
+            _ => None,
+        }
     }
 
     /// The preview on show, when it is of these changes and choices.
@@ -707,7 +726,7 @@ impl LineagePanel {
                     from: from.clone(),
                     to: to.clone(),
                 });
-                if self.ask(body, Ask::Compare, cx) {
+                if self.ask(body, Ask::Compare(from.clone(), to.clone()), cx) {
                     self.show(Over::Compare {
                         from,
                         to,
