@@ -61,6 +61,8 @@ describe('DropdownSelect (coss comp-373)', () => {
     expect(changes).toEqual(['staged'])
     expect(trigger?.textContent).toContain('Staged')
     expect(trigger?.dataset.value).toBe('staged')
+    // One choice ends it: a menu left open lies over the page it was opened from.
+    expect(trigger?.getAttribute('aria-expanded')).toBe('false')
   })
 
   test('renders grouped options with separators and shortcuts', async () => {

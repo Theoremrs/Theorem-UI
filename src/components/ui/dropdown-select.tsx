@@ -161,6 +161,9 @@ export function DropdownSelect<T extends string = string>({
                     key={option.value}
                     value={option.value}
                     disabled={option.disabled}
+                    // Base UI keeps a radio item's menu open; picking one
+                    // option is all this control is for.
+                    closeOnClick
                     className={cn(
                       'text-xs sm:text-xs',
                       itemClassName,
