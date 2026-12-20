@@ -10,6 +10,8 @@
 //! Everything in the picture is also in the numbers below it, and `v` leaves
 //! only those, for a font without Braille dots.
 
+mod saved;
+
 use std::cell::Cell;
 
 use keybinds::{Key, KeyInput, Mods};
@@ -28,7 +30,8 @@ use theorem_workbench_core::panel::{Caret, CaretPhase, CaretShape, PointerKind, 
 use theorem_workbench_core::semantics::{Node, NodeAction, Role};
 use theorem_workbench_core::stale::Binding;
 use theorem_workbench_core::studio::{
-    ORBIT_VIEW, StudioCase, StudioLifetime, StudioNews, StudioRun, WORKSPACE_RUN, run_of, view_of,
+    ORBIT_VIEW, StudioCase, StudioLifetime, StudioNews, StudioPreview, StudioRun,
+    StudioTransformation, WORKSPACE_RUN, run_of, view_of,
 };
 use theorem_workbench_core::{Ctx, OpenTarget, Panel, PanelMsg, PanelPointer, ViewCtx};
 use theorem_workbench_text::field::{Field, FieldStyles};
@@ -58,7 +61,7 @@ enum Opening {
 }
 
 /// What an unanswered request was for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Ask {
     Open,
     Control,
@@ -66,13 +69,71 @@ enum Ask {
     Branch,
     List,
     End,
+    /// The run of this id is compared with when it is there.
+    Compare(String),
+    /// The saved transformations' names, which nobody asked for.
+    Names,
+    Saved,
+    /// Under this name.
+    Save(String),
+    Preview,
+    Forget,
 }
 
-#[derive(Debug, Default)]
+/// What is listed, `None` until the owner answers.
+#[derive(Debug)]
+enum Listed {
+    Runs(Option<Vec<StudioRun>>),
+    Saved(Option<Vec<StudioTransformation>>),
+}
+
+#[derive(Debug)]
 struct List {
-    /// `None` until the owner answers.
-    runs: Option<Vec<StudioRun>>,
+    what: Listed,
     at: usize,
+}
+
+impl List {
+    fn is_answered(&self) -> bool {
+        match &self.what {
+            Listed::Runs(runs) => runs.is_some(),
+            Listed::Saved(saved) => saved.is_some(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match &self.what {
+            Listed::Runs(runs) => runs.as_ref().map_or(0, Vec::len),
+            Listed::Saved(saved) => saved.as_ref().map_or(0, Vec::len),
+        }
+    }
+
+    fn heading(&self) -> &'static str {
+        match (&self.what, self.is_answered(), self.len()) {
+            (Listed::Runs(_), false, _) => "Reading the runs",
+            (Listed::Runs(_), ..) => "Runs in this workspace",
+            (Listed::Saved(_), false, _) => "Reading the saved transformations",
+            (Listed::Saved(_), true, 0) => {
+                "No saved transformations. Compare two runs and press S to save what differs."
+            }
+            (Listed::Saved(_), ..) => "Saved transformations",
+        }
+    }
+}
+
+/// What the line at the foot is typed for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Typing {
+    Eccentricity,
+    /// What to save the difference between two runs under.
+    Name,
+}
+
+/// What is about to go for good, by its id and what it is called.
+#[derive(Clone, Debug)]
+enum Ending {
+    Run(String, String),
+    Saved(String, String),
 }
 
 /// A line the pane says until something else is done.
@@ -102,11 +163,14 @@ pub struct OrbitPanel {
     /// The step being looked back at. The run goes on.
     back: Option<u64>,
     against: Option<StudioRun>,
+    /// What the run would be after a saved transformation. It stands where the
+    /// run compared with does while it is there.
+    preview: Option<StudioPreview>,
 
-    entry: Option<Field>,
+    entry: Option<(Typing, Field)>,
     list: Option<List>,
-    /// The run whose end is being confirmed.
-    ending: Option<(String, String)>,
+    /// What is being confirmed.
+    ending: Option<Ending>,
     said: Option<Said>,
 
     area: Rect,
@@ -166,6 +230,7 @@ impl OrbitPanel {
             numbers: is("numbers"),
             back: None,
             against: None,
+            preview: None,
             entry: None,
             list: None,
             ending: None,
@@ -227,10 +292,16 @@ impl OrbitPanel {
             .collect()
     }
 
-    /// The case of the run compared with that stands beside `case`, by name.
+    /// The run shown beside this one: what a preview would make, or the one
+    /// compared with.
+    fn other(&self) -> Option<&StudioRun> {
+        let preview = self.preview.as_ref().map(|preview| &preview.run);
+        preview.or(self.against.as_ref())
+    }
+
+    /// The case of the run beside this one that goes with `case`, by name.
     fn beside(&self, case: &StudioCase) -> Option<&StudioCase> {
-        self.against
-            .as_ref()?
+        self.other()?
             .cases
             .iter()
             .find(|other| other.name == case.name)
@@ -243,6 +314,18 @@ impl OrbitPanel {
             text: text.into(),
             problem: false,
         });
+    }
+
+    fn say_unreadable(&mut self, ids: &[String]) {
+        if !ids.is_empty() {
+            self.said = Some(Said {
+                text: format!(
+                    "Not listed, because their files cannot be used: {}",
+                    visible(&ids.join(", "))
+                ),
+                problem: true,
+            });
+        }
     }
 
     /// Say why something was not done: to the agent that asked for it, else in
@@ -298,6 +381,7 @@ impl OrbitPanel {
     fn gone(&mut self) {
         self.run = None;
         self.back = None;
+        self.preview = None;
         self.entry = None;
         self.ending = None;
         self.lost = None;
@@ -318,17 +402,28 @@ impl OrbitPanel {
         };
         match ask {
             Ask::Open => self.opening = Opening::Failed(why),
-            Ask::List => {
+            Ask::Names => {}
+            Ask::List | Ask::Saved => {
                 self.list = None;
                 self.refuse(why, cx);
             }
-            Ask::Control | Ask::Branch | Ask::End => self.refuse(why, cx),
+            Ask::Control
+            | Ask::Branch
+            | Ask::End
+            | Ask::Compare(_)
+            | Ask::Save(_)
+            | Ask::Preview
+            | Ask::Forget => self.refuse(why, cx),
         }
     }
 
     fn on_answer(&mut self, ask: Ask, payload: Option<CompletionPayload>, cx: &mut Ctx) {
         match (ask, payload) {
-            (Ask::Open | Ask::Control, Some(CompletionPayload::StudioRun(run))) => self.take(run),
+            (Ask::Open, Some(CompletionPayload::StudioRun(run))) => {
+                self.take(run);
+                self.learn_names(cx);
+            }
+            (Ask::Control, Some(CompletionPayload::StudioRun(run))) => self.take(run),
             (Ask::Branch, Some(CompletionPayload::StudioRun(run))) => {
                 // It never takes the keyboard from someone who moved on.
                 if self.focused {
@@ -341,19 +436,34 @@ impl OrbitPanel {
                 }
             }
             (Ask::List | Ask::End, Some(CompletionPayload::StudioRuns(runs))) => {
-                if let Some(list) = &mut self.list {
-                    list.at = list.at.min(runs.runs.len().saturating_sub(1));
-                    list.runs = Some(runs.runs);
-                    if !runs.unreadable.is_empty() {
-                        self.said = Some(Said {
-                            text: format!(
-                                "Not listed, because their files cannot be used: {}",
-                                visible(&runs.unreadable.join(", "))
-                            ),
-                            problem: true,
-                        });
-                    }
+                if let Some(List { what, at }) = &mut self.list
+                    && let Listed::Runs(held) = what
+                {
+                    *at = (*at).min(runs.runs.len().saturating_sub(1));
+                    *held = Some(runs.runs);
+                    self.say_unreadable(&runs.unreadable);
                 }
+            }
+            (Ask::Compare(id), Some(CompletionPayload::StudioRuns(runs))) => {
+                match runs.runs.into_iter().find(|run| run.id == id) {
+                    Some(run) => self.compare(run, cx),
+                    None => self.refuse("The run to compare with is not here any more.", cx),
+                }
+            }
+            (Ask::Saved, Some(CompletionPayload::StudioTransformations(known))) => {
+                self.on_saved(known);
+            }
+            (Ask::Save(name), Some(CompletionPayload::StudioTransformations(_))) => {
+                self.say(format!(
+                    "Saved as \"{}\". Press u on another run to use it there.",
+                    visible(&name)
+                ));
+            }
+            (Ask::Forget, Some(CompletionPayload::StudioTransformations(_))) => {
+                self.on_forgotten(cx);
+            }
+            (Ask::Preview, Some(CompletionPayload::StudioPreview(preview))) => {
+                self.on_preview(*preview);
             }
             (Ask::Open, _) => {
                 self.opening = Opening::Failed("The run could not be read.".to_owned());
@@ -404,7 +514,8 @@ impl OrbitPanel {
         if let Some(case) = self.run.as_ref().and_then(|run| run.cases.get(self.case)) {
             let mut field = Field::new(&format!("{:.2}", case.eccentricity));
             field.select_all();
-            self.entry = Some(field);
+            self.preview = None;
+            self.entry = Some((Typing::Eccentricity, field));
         }
     }
 
@@ -432,13 +543,20 @@ impl OrbitPanel {
     }
 
     fn open_list(&mut self, cx: &mut Ctx) {
-        self.list = Some(List::default());
+        self.preview = None;
+        self.list = Some(List {
+            what: Listed::Runs(None),
+            at: 0,
+        });
         self.ask(EffectBody::StudioRunList, Ask::List, cx);
     }
 
     fn listed(&self) -> Option<&StudioRun> {
         let list = self.list.as_ref()?;
-        list.runs.as_ref()?.get(list.at)
+        let Listed::Runs(Some(runs)) = &list.what else {
+            return None;
+        };
+        runs.get(list.at)
     }
 
     fn open_listed(&mut self, cx: &mut Ctx) {
@@ -451,68 +569,91 @@ impl OrbitPanel {
         }
     }
 
-    fn compare_listed(&mut self) {
-        let Some(run) = self.listed().cloned() else {
-            return;
-        };
+    fn compare(&mut self, run: StudioRun, cx: &mut Ctx) {
         if run.id == self.id() {
-            self.said = Some(Said {
-                text: "That is the run shown here.".to_owned(),
-                problem: true,
-            });
-            return;
+            return self.refuse("That is the run shown here.", cx);
         }
-        self.list = None;
+        (self.list, self.preview) = (None, None);
         self.say(format!(
-            "Compared with {} on the same day. Press c to stop.",
+            "Compared with {} on the same day. Press c to stop, S to save what differs.",
             visible(&run.title)
         ));
         self.against = Some(run);
     }
 
+    /// Compare with the run of that id, or with the one this was made from.
+    fn compare_with(&mut self, run: Option<String>, cx: &mut Ctx) {
+        let parent = self.run.as_ref().and_then(|run| run.parent.as_ref());
+        let Some(id) = run.or_else(|| parent.map(|parent| parent.run.clone())) else {
+            return self.refuse(
+                "This run was made from no other. Press l, pick a run and press c.",
+                cx,
+            );
+        };
+        self.ask(EffectBody::StudioRunList, Ask::Compare(id), cx);
+    }
+
     fn on_list_key(&mut self, key: &KeyInput, cx: &mut Ctx) {
         let Some(list) = &mut self.list else { return };
-        let last = list.runs.as_ref().map_or(0, |r| r.len().saturating_sub(1));
+        let last = list.len().saturating_sub(1);
+        let saved = matches!(list.what, Listed::Saved(_));
         match key.key() {
             Key::Up | Key::Char('k') => list.at = list.at.saturating_sub(1),
             Key::Down | Key::Char('j') => list.at = (list.at + 1).min(last),
             Key::Home => list.at = 0,
             Key::End => list.at = last,
+            Key::Esc => self.list = None,
+            Key::Enter if saved => self.preview_picked(cx),
+            Key::Char('x') if saved => self.start_forgetting(cx),
+            Key::Char('u') if saved => self.list = None,
             Key::Enter => self.open_listed(cx),
-            Key::Char('c') => self.compare_listed(),
-            Key::Char('x') => {
-                self.ending = self.listed().map(|run| (run.id.clone(), run.title.clone()));
+            Key::Char('c') => {
+                if let Some(run) = self.listed().cloned() {
+                    self.compare(run, cx);
+                }
             }
-            Key::Esc | Key::Char('l') => self.list = None,
+            Key::Char('x') => {
+                let run = self.listed();
+                self.ending = run.map(|run| Ending::Run(run.id.clone(), run.title.clone()));
+            }
+            Key::Char('l') => self.list = None,
             _ => {}
         }
     }
 
     fn on_key(&mut self, key: &KeyInput, cx: &mut Ctx) {
         if key.mods().intersects(Mods::CTRL | Mods::CMD | Mods::ALT) {
-            if let Some(field) = &mut self.entry {
+            if let Some((_, field)) = &mut self.entry {
                 field.key(key);
             }
             return;
         }
         self.said = None;
-        if let Some((run, _)) = self.ending.clone() {
+        if let Some(ending) = self.ending.clone() {
             match key.key() {
                 Key::Char('y') => {
                     self.ending = None;
-                    self.ask(EffectBody::StudioRunEnd(StudioRunRef { run }), Ask::End, cx);
+                    match ending {
+                        Ending::Run(run, _) => {
+                            self.ask(EffectBody::StudioRunEnd(StudioRunRef { run }), Ask::End, cx);
+                        }
+                        Ending::Saved(transformation, _) => self.forget(transformation, cx),
+                    }
                 }
                 Key::Esc | Key::Char('n') => self.ending = None,
                 _ => {}
             }
             return;
         }
-        if let Some(field) = &mut self.entry {
+        if let Some((typing, field)) = &mut self.entry {
             match key.key() {
                 Key::Esc => self.entry = None,
                 Key::Enter => {
                     let said = field.value().to_owned();
-                    self.branch(&said, cx);
+                    match typing {
+                        Typing::Eccentricity => self.branch(&said, cx),
+                        Typing::Name => self.save_difference(Some(said), cx),
+                    }
                 }
                 _ => {
                     field.key(key);
@@ -530,6 +671,11 @@ impl OrbitPanel {
             return;
         }
         let id = match key.key() {
+            Key::Enter if self.preview.is_some() => actions::APPLY,
+            Key::Esc if self.preview.is_some() => {
+                self.preview = None;
+                return self.say("Left as it is. Nothing was made.");
+            }
             Key::Left => actions::TURN_LEFT,
             Key::Right => actions::TURN_RIGHT,
             Key::Up => actions::TILT_UP,
@@ -553,10 +699,13 @@ impl OrbitPanel {
                 'b' => actions::BRANCH,
                 'l' => actions::RUNS,
                 't' => actions::ANOTHER,
-                'c' => {
+                'c' if self.against.is_some() => {
                     self.against = None;
                     return;
                 }
+                'c' => actions::COMPARE,
+                'S' => actions::SAVE,
+                'u' => actions::TRANSFORMATION,
                 '1'..='9' => return self.pick_case(c as usize - '1' as usize),
                 _ => return,
             },
@@ -605,15 +754,27 @@ impl OrbitPanel {
                 None => self.start_branch(),
             },
             actions::RUNS => self.open_list(cx),
+            actions::COMPARE => {
+                let run = cx.args().option.clone();
+                self.compare_with(run, cx);
+            }
+            actions::SAVE => {
+                let name = cx.args().input.clone();
+                self.save_difference(name, cx);
+            }
+            actions::TRANSFORMATION => match cx.args().option.clone() {
+                Some(id) => self.ask_for_preview(id, cx),
+                None => self.open_saved(cx),
+            },
+            actions::APPLY => self.apply(cx),
+            actions::FORGET => self.start_forgetting(cx),
             actions::ANOTHER => {
                 let run = self.id().to_owned();
                 self.show(&run, true, cx);
             }
             actions::END => {
-                self.ending = self
-                    .run
-                    .as_ref()
-                    .map(|run| (run.id.clone(), run.title.clone()));
+                let run = self.run.as_ref();
+                self.ending = run.map(|run| Ending::Run(run.id.clone(), run.title.clone()));
             }
             _ => {}
         }
@@ -634,12 +795,12 @@ impl OrbitPanel {
                 let from = self.list_top(body.height);
                 if let Some(list) = &mut self.list
                     && inside(body)
-                    && let Some(runs) = &list.runs
-                    && from + row < runs.len()
+                    && from + row < list.len()
                 {
                     list.at = from + row;
                     if p.clicks >= 2 {
-                        self.open_listed(cx);
+                        let enter = KeyInput::new(Key::Enter, Mods::NONE);
+                        self.on_list_key(&enter, cx);
                     }
                 }
             }
@@ -847,14 +1008,30 @@ impl OrbitPanel {
     }
 
     fn foot_words(&self) -> String {
-        if let Some((_, title)) = &self.ending {
-            return format!("End \"{}\" for good? y ends it, n keeps it", visible(title));
+        match &self.ending {
+            Some(Ending::Run(_, title)) => {
+                return format!("End \"{}\" for good? y ends it, n keeps it", visible(title));
+            }
+            Some(Ending::Saved(_, name)) => {
+                return format!(
+                    "Forget \"{}\" for good? y forgets it, n keeps it",
+                    visible(name)
+                );
+            }
+            None => {}
         }
         if let Some(said) = &self.said {
             return said.text.clone();
         }
-        if self.list.is_some() {
-            return "Enter open  c compare  x end  Esc close".to_owned();
+        match self.list.as_ref().map(|list| &list.what) {
+            Some(Listed::Runs(_)) => return "Enter open  c compare  x end  Esc close".to_owned(),
+            Some(Listed::Saved(_)) => {
+                return "Enter preview it here  x forget  Esc close".to_owned();
+            }
+            None => {}
+        }
+        if self.preview.is_some() {
+            return "A preview: nothing was made  Enter make this run  Esc leave it".to_owned();
         }
         if self.back.is_some() {
             return "Esc now  [ ] one step  { } a tenth of a period".to_owned();
@@ -870,6 +1047,9 @@ impl OrbitPanel {
             "[ look back",
             "b branch",
             "l runs",
+            "c compare",
+            "S save what differs",
+            "u use a saved change",
             "a one or all",
             "v numbers",
             "t another view",
@@ -894,13 +1074,19 @@ impl OrbitPanel {
                 states.iter().map(|s| au(s.distance_au)).collect(),
             ),
         ];
-        if self.against.is_some() {
+        if self.other().is_some() {
             let other = |case: &StudioCase| {
                 self.beside(case)
                     .map(|other| orbit::state(other, day).distance_au)
             };
+            // How this run is different from the other, or how it would be
+            // different after the change.
+            let previews = self.preview.is_some();
+            let difference = |here: f64, there: f64| {
+                if previews { there - here } else { here - there }
+            };
             all.push((
-                "In the other".to_owned(),
+                if previews { "After it" } else { "In the other" }.to_owned(),
                 run.cases
                     .iter()
                     .map(|case| other(case).map_or("not in it".to_owned(), au))
@@ -912,7 +1098,9 @@ impl OrbitPanel {
                     .iter()
                     .zip(&states)
                     .map(|(case, s)| {
-                        other(case).map_or(String::new(), |d| format!("{:+.6}", s.distance_au - d))
+                        other(case).map_or(String::new(), |d| {
+                            format!("{:+.6}", difference(s.distance_au, d))
+                        })
                     })
                     .collect(),
             ));
@@ -1040,6 +1228,18 @@ impl OrbitPanel {
     }
 
     fn draw_values(&self, area: Rect, states: &[State], buf: &mut Buffer, cx: &ViewCtx) {
+        if self.preview.is_some() {
+            let width = usize::from(area.width);
+            for (y, (text, warns)) in (area.y..).zip(self.preview_words(area.height)) {
+                let style = if warns {
+                    cx.theme.warning
+                } else {
+                    cx.theme.text
+                };
+                buf.set_stringn(area.x, y, text, width, style);
+            }
+            return;
+        }
         let shown: &[usize] = match area.height {
             0 => &[],
             1 => &[self.body],
@@ -1079,26 +1279,36 @@ impl OrbitPanel {
             return;
         }
         let width = usize::from(area.width);
-        let heading = match &list.runs {
-            None => "Reading the runs",
-            Some(_) => "Runs in this workspace",
-        };
-        buf.set_stringn(area.x, area.y - 1, heading, width, cx.theme.muted);
+        buf.set_stringn(area.x, area.y - 1, list.heading(), width, cx.theme.muted);
         let top = self.list_top(area.height);
-        let runs = list.runs.iter().flatten().enumerate().skip(top);
-        for (row, (at, run)) in runs.take(usize::from(area.height)).enumerate() {
+        let rows = self.list_rows().into_iter().enumerate().skip(top);
+        for (row, (at, (words, usable))) in rows.take(usize::from(area.height)).enumerate() {
             let picked = at == list.at;
-            let style = if picked {
-                cx.theme.selected
-            } else {
-                cx.theme.text
+            let style = match (picked, usable) {
+                (true, _) => cx.theme.selected,
+                (false, true) => cx.theme.text,
+                (false, false) => cx.theme.muted,
             };
             let y = area.y + row as u16;
             if picked {
                 buf.set_style(Rect::new(area.x, y, area.width, 1), style);
             }
-            let text = format!("{} {}", if picked { ">" } else { " " }, self.run_words(run));
+            let text = format!("{} {words}", if picked { ">" } else { " " });
             buf.set_stringn(area.x, y, text, width, style);
+        }
+    }
+
+    /// What each row of the list says, and whether it can be used here.
+    fn list_rows(&self) -> Vec<(String, bool)> {
+        match self.list.as_ref().map(|list| &list.what) {
+            Some(Listed::Runs(Some(runs))) => {
+                runs.iter().map(|run| (self.run_words(run), true)).collect()
+            }
+            Some(Listed::Saved(Some(known))) => known
+                .iter()
+                .map(|it| (saved::saved_words(it), it.unfit.is_empty()))
+                .collect(),
+            _ => vec![],
         }
     }
 
@@ -1117,18 +1327,25 @@ impl OrbitPanel {
     }
 
     fn entry_label(&self) -> String {
+        if matches!(self.entry, Some((Typing::Name, _))) {
+            return "Save what this run has different as: ".to_owned();
+        }
         let case = self.run.as_ref().and_then(|run| run.cases.get(self.case));
         let name = case.map_or(String::new(), |case| visible(&case.name));
         format!("New eccentricity for {name}: ")
     }
 
-    /// Where the eccentricity is typed.
+    /// Where the line is typed.
     fn entry_area(&self, foot: Rect) -> Rect {
         let label = u16::try_from(self.entry_label().chars().count()).unwrap_or(u16::MAX);
         // Narrow panes keep the number and lose the question.
         let label = if label + 8 > foot.width { 0 } else { label };
+        let most = match self.entry {
+            Some((Typing::Name, _)) => 40,
+            _ => 12,
+        };
         let width = foot.width - label;
-        Rect::new(foot.x + label, foot.y, width.min(12), foot.height)
+        Rect::new(foot.x + label, foot.y, width.min(most), foot.height)
     }
 
     fn draw_foot(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
@@ -1136,7 +1353,11 @@ impl OrbitPanel {
             return;
         }
         let width = usize::from(area.width);
-        if let Some(field) = self.entry.as_ref().filter(|_| self.said.is_none()) {
+        if let Some((typing, field)) = self.entry.as_ref().filter(|_| self.said.is_none()) {
+            let (empty, hint) = match typing {
+                Typing::Eccentricity => ("0.60", "Enter makes a new run  Esc cancels"),
+                Typing::Name => ("A name", "Enter saves it  Esc cancels"),
+            };
             let at = self.entry_area(area);
             if at.x > area.x {
                 buf.set_stringn(area.x, area.y, self.entry_label(), width, cx.theme.text);
@@ -1147,9 +1368,8 @@ impl OrbitPanel {
                 caret: cx.theme.caret,
                 hint: cx.theme.muted,
             };
-            field.draw(buf, at, &styles, cx.focused, "0.60");
+            field.draw(buf, at, &styles, cx.focused, empty);
             let rest = area.right().saturating_sub(at.right() + 2);
-            let hint = "Enter makes a new run  Esc cancels";
             if usize::from(rest) >= hint.len() {
                 buf.set_string(at.right() + 2, area.y, hint, cx.theme.muted);
             }
@@ -1220,7 +1440,7 @@ impl Panel for OrbitPanel {
             // The browser sends what was typed as text, never as keys.
             PanelMsg::Text(text) | PanelMsg::Paste(text) if self.entry.is_some() => {
                 self.said = None;
-                if let Some(field) = &mut self.entry {
+                if let Some((_, field)) = &mut self.entry {
                     field.insert(&text);
                 }
             }
@@ -1244,6 +1464,7 @@ impl Panel for OrbitPanel {
                     self.run = None;
                     self.back = None;
                     self.against = None;
+                    self.preview = None;
                     self.list = None;
                     self.entry = None;
                     self.ending = None;
@@ -1292,6 +1513,7 @@ impl Panel for OrbitPanel {
         for (text, style) in [
             (self.slow_words(), cx.theme.warning),
             (Some(self.lifetime_words().to_owned()), cx.theme.muted),
+            (self.receipt_words(), cx.theme.muted),
         ] {
             if let Some(text) = text
                 && x + text.len() <= width
@@ -1319,7 +1541,12 @@ impl Panel for OrbitPanel {
         root.binding = self.resource();
         root.state.focused = cx.focused;
         root.state.busy = matches!(self.opening, Opening::Needed | Opening::Asked);
-        root.state.description = Some(self.lifetime_words().to_owned()).filter(|w| !w.is_empty());
+        let words: Vec<_> = [Some(self.lifetime_words().to_owned()), self.receipt_words()]
+            .into_iter()
+            .flatten()
+            .filter(|words| !words.is_empty())
+            .collect();
+        root.state.description = Some(words.join(". ")).filter(|words| !words.is_empty());
         let mut out = vec![];
         let mut put = |node: Node| {
             root.children.push(node.id.clone());
@@ -1376,7 +1603,12 @@ impl Panel for OrbitPanel {
                 words += &format!("\n{}: {:.6} AU apart", visible(&case.name), now.distance_au);
                 if let Some(other) = self.beside(case) {
                     let there = orbit::state(other, day).distance_au;
-                    words += &format!(", {there:.6} AU in the run compared with");
+                    let which = if self.preview.is_some() {
+                        "after the previewed change"
+                    } else {
+                        "in the run compared with"
+                    };
+                    words += &format!(", {there:.6} AU {which}");
                 }
                 if at == self.case {
                     let body = now.bodies[self.body];
@@ -1390,6 +1622,13 @@ impl Panel for OrbitPanel {
                 words.push('.');
             }
             put(Node::new("values", Role::Document, "Values", lay.values).with_text(&words));
+            if self.preview.is_some() {
+                let words = self.preview_words(2).into_iter().map(|(words, _)| words);
+                let words: Vec<_> = words.map(|words| words.trim().to_owned()).collect();
+                let words = format!("{}\nNothing was made.", words.join("\n"));
+                put(Node::new("preview", Role::Status, "Preview", lay.values).with_text(&words));
+                put(Self::button("apply", "Make this run", actions::APPLY));
+            }
             out.extend(rows);
         }
         let mut put = |node: Node| {
@@ -1398,18 +1637,22 @@ impl Panel for OrbitPanel {
         };
         if let Some(list) = &self.list {
             let place = self.list_area(&lay);
-            let mut node = Node::new("runs", Role::List, "Runs in this workspace", place);
-            node.state.busy = list.runs.is_none();
-            let runs = list.runs.as_deref().unwrap_or(&[]);
-            let rows: Vec<Node> = runs
-                .iter()
+            let (id, row) = match list.what {
+                Listed::Runs(_) => ("runs", "run"),
+                Listed::Saved(_) => ("transformations", "transformation"),
+            };
+            let mut node = Node::new(id, Role::List, list.heading(), place);
+            node.state.busy = !list.is_answered();
+            let rows: Vec<Node> = self
+                .list_rows()
+                .into_iter()
                 .enumerate()
-                .map(|(at, run)| {
-                    let (id, name) = (format!("run/{at}"), self.run_words(run));
+                .map(|(at, (name, _))| {
+                    let id = format!("{row}/{at}");
                     let mut node = Node::new(&id, Role::ListItem, &name, Rect::default());
                     node.state.selected = at == list.at;
                     node.pos_in_set = Some(at as u16 + 1);
-                    node.set_size = Some(runs.len() as u16);
+                    node.set_size = Some(list.len() as u16);
                     node
                 })
                 .collect();
@@ -1421,9 +1664,13 @@ impl Panel for OrbitPanel {
             root.children.push(node.id.clone());
             out.push(node);
         };
-        if let Some(field) = &self.entry {
+        if let Some((typing, field)) = &self.entry {
             let at = self.entry_area(lay.foot);
-            let mut node = Node::new("eccentricity", Role::TextBox, self.entry_label().trim(), at);
+            let id = match typing {
+                Typing::Eccentricity => "eccentricity",
+                Typing::Name => "name",
+            };
+            let mut node = Node::new(id, Role::TextBox, self.entry_label().trim(), at);
             caret_text(field.value(), field.anchor(), field.cursor()).put(&mut node);
             node.state.focused = cx.focused;
             put(node);
@@ -1465,7 +1712,7 @@ impl Panel for OrbitPanel {
     }
 
     fn caret(&self, area: Rect) -> Option<Caret> {
-        let field = self.entry.as_ref().filter(|_| self.said.is_none())?;
+        let (_, field) = self.entry.as_ref().filter(|_| self.said.is_none())?;
         let at = self.entry_area(self.lay(area).foot);
         let column = field.cursor_cells() - field.scroll(usize::from(at.width));
         Some(Caret {
@@ -1481,7 +1728,11 @@ impl Panel for OrbitPanel {
     }
 
     fn holds_escape(&self) -> bool {
-        self.entry.is_some() || self.list.is_some() || self.ending.is_some() || self.back.is_some()
+        self.entry.is_some()
+            || self.list.is_some()
+            || self.ending.is_some()
+            || self.back.is_some()
+            || self.preview.is_some()
     }
 
     fn close_last_view(&mut self, cx: &mut Ctx) {

@@ -109,6 +109,16 @@ pub mod orbit_actions {
     /// `input`: the new eccentricity. Asked for in the pane when a person gives none.
     pub const BRANCH: &str = "orbit.branch";
     pub const RUNS: &str = "orbit.runs";
+    /// `option`: the run's id; the one it was made from when absent.
+    pub const COMPARE: &str = "orbit.compare";
+    /// `input`: the name. What the run has different from the one compared
+    /// with, or the one it was made from, is saved under it.
+    pub const SAVE: &str = "orbit.transformation.save";
+    /// `option`: the saved transformation to preview; they are listed when
+    /// absent.
+    pub const TRANSFORMATION: &str = theorem_workbench_core::studio::TRANSFORMATION_ACTION;
+    pub const APPLY: &str = "orbit.transformation.apply";
+    pub const FORGET: &str = "orbit.transformation.forget";
     pub const END: &str = "orbit.end";
     pub const ANOTHER: &str = "orbit.another-view";
     /// `option`: the case's name; the next one when absent.
@@ -163,6 +173,38 @@ pub fn orbit_descriptor() -> PanelDescriptor {
                 Start,
                 EffectKind::StudioRunList,
             ),
+            active(
+                COMPARE,
+                "Compare the orbit run with the one it was made from",
+                Start,
+                EffectKind::StudioRunList,
+            ),
+            active(
+                SAVE,
+                "Save what the orbit run has different as a transformation",
+                Start,
+                EffectKind::StudioTransformationSave,
+            ),
+            active(
+                TRANSFORMATION,
+                "Preview a saved transformation on the orbit run",
+                Start,
+                EffectKind::StudioTransformationPreview,
+            )
+            .emits(EffectKind::StudioTransformationList),
+            active(
+                APPLY,
+                "Make the orbit run that is previewed",
+                Start,
+                EffectKind::StudioTransformationApply,
+            ),
+            active(
+                FORGET,
+                "Forget a saved transformation",
+                Destroy,
+                EffectKind::StudioTransformationRemove,
+            )
+            .human_only(),
             active(
                 END,
                 "End the orbit run for good",

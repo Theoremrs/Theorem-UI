@@ -1,4 +1,4 @@
-// SOURCING: the Theorem passthrough (theoremJson), because the vendored SDK has no client for the host's `studio.run.*` operations yet; the live stream, capabilities and outcomes are ../environment's. The run's clock is the host's: nothing here computes an orbit.
+// SOURCING: the Theorem passthrough (theoremJson), because the vendored SDK has no client for the host's `studio.run.*` and `studio.transformation.*` operations yet; the live stream, capabilities and outcomes are ../environment's. The run's clock is the host's: nothing here computes an orbit.
 
 import { theoremJson } from '@/lib/theorem/passthrough'
 import type { Environment, LiveLease } from '../environment/environment'
@@ -11,8 +11,10 @@ import type {
   HostMessage,
   ResourceRef,
   StudioNews,
+  StudioPreview,
   StudioRun,
   StudioRuns,
+  StudioTransformations,
 } from '../wire'
 
 /** Between two pictures of a run that plays. */
@@ -56,6 +58,26 @@ interface Shown {
   reading: boolean
 }
 
+/** These leave everything as it is, so nothing is uncertain when no answer comes. */
+const READS = [
+  'studio.run.read',
+  'studio.run.list',
+  'studio.transformation.list',
+  'studio.transformation.preview',
+]
+
+const CHANGES = {
+  studioRunControl: 'studio.run.control',
+  studioRunBranch: 'studio.run.branch',
+  studioTransformationApply: 'studio.transformation.apply',
+} as const
+
+const SAVED = {
+  studioTransformationList: 'studio.transformation.list',
+  studioTransformationSave: 'studio.transformation.save',
+  studioTransformationRemove: 'studio.transformation.remove',
+} as const
+
 type Live = { run?: unknown; revision?: unknown; ended?: unknown }
 
 /** What `run` has become `ms` after the host said it, left to itself. */
@@ -72,7 +94,7 @@ export function goneOn(run: StudioRun, ms: number): StudioRun {
 export function createStudioRunsPort(
   env: Source,
   options: StudioRunsOptions = {},
-): OwnerPort<Of<'studioRun'>> {
+): OwnerPort<Of<'studio'>> {
   const call =
     options.call ??
     ((path, body, headers) =>
@@ -99,7 +121,7 @@ export function createStudioRunsPort(
     return send(
       requestId,
       operation,
-      operation !== 'studio.run.read' && operation !== 'studio.run.list',
+      !READS.includes(operation),
       async () => {
         try {
           return await once()
@@ -211,11 +233,11 @@ export function createStudioRunsPort(
     value: { type: 'studioRun', ...value } as const,
   })
   const runs = (value: StudioRuns) => ({
-    value: {
-      type: 'studioRuns',
-      runs: value.runs,
-      unreadable: value.unreadable ?? [],
-    } as const,
+    value: { type: 'studioRuns', ...value } as const,
+  })
+
+  const saved = (value: StudioTransformations) => ({
+    value: { type: 'studioTransformations', ...value } as const,
   })
 
   return {
@@ -249,12 +271,11 @@ export function createStudioRunsPort(
           keepUp()
           return { outcome: 'accepted' }
         case 'studioRunControl':
-        case 'studioRunBranch': {
+        case 'studioRunBranch':
+        case 'studioTransformationApply': {
           const answer = await ask<{ run: StudioRun }>(
             requestId,
-            effect.kind === 'studioRunControl'
-              ? 'studio.run.control'
-              : 'studio.run.branch',
+            CHANGES[effect.kind],
             effect.payload,
           )
           if (answer.outcome === 'accepted') spread(answer.value.run)
@@ -275,6 +296,28 @@ export function createStudioRunsPort(
           readAll()
           return reply(answer, runs)
         }
+        case 'studioTransformationList':
+        case 'studioTransformationSave':
+        case 'studioTransformationRemove':
+          return reply(
+            await ask<StudioTransformations>(
+              requestId,
+              SAVED[effect.kind],
+              effect.payload,
+            ),
+            saved,
+          )
+        case 'studioTransformationPreview':
+          return reply(
+            await ask<StudioPreview>(
+              requestId,
+              'studio.transformation.preview',
+              effect.payload,
+            ),
+            (value) => ({
+              value: { type: 'studioPreview', ...value } as const,
+            }),
+          )
       }
     },
     subscribe(next) {

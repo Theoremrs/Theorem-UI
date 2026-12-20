@@ -1,4 +1,4 @@
-// SOURCING: none — bun:test over ./port with a stand-in for the host's `studio.run.*` operations, the environment's stub host and its fake live stream
+// SOURCING: none — bun:test over ./port with a stand-in for the host's `studio.run.*` and `studio.transformation.*` operations, the environment's stub host and its fake live stream
 import { describe, expect, test } from 'bun:test'
 import {
   FakeLive,
@@ -11,7 +11,11 @@ import type { HostMessage, ResourceRef, StudioNews, StudioRun } from '../wire'
 import { createStudioRunsPort, goneOn } from './port'
 
 const NAMES = ['open', 'read', 'list', 'control', 'branch', 'end']
-const ALL = NAMES.map((name) => op(`studio.run.${name}`))
+const SAVED = ['list', 'save', 'preview', 'apply', 'remove']
+const ALL = [
+  ...NAMES.map((name) => op(`studio.run.${name}`)),
+  ...SAVED.map((name) => op(`studio.transformation.${name}`)),
+]
 const resourceOf = (view: string): ResourceRef => ({
   type: 'studio',
   workspace: 'w1',
@@ -34,7 +38,14 @@ function hostOfRuns() {
     lifetime: 'kept',
     cases: [],
   })
-  const calls: { operation: string; key?: string }[] = []
+  const calls: { operation: string; key?: string; body?: unknown }[] = []
+  const rounder = {
+    id: 't1',
+    name: 'Rounder',
+    changes: [{ case: 'O-04', what: 'eccentricity', from: 0.54, to: 0.6 }],
+    fallback: "Changes O-04's eccentricity from 0.54 to 0.6.",
+    unfit: [],
+  }
   const state = {
     away: false,
     open: true,
@@ -51,7 +62,7 @@ function hostOfRuns() {
     headers: Record<string, string>,
   ) => {
     const operation = path.split('/').at(-1)!
-    calls.push({ operation, key: headers['Idempotency-Key'] })
+    calls.push({ operation, key: headers['Idempotency-Key'], body })
     if (state.lateBy) await new Promise((r) => setTimeout(r, state.lateBy))
     if (state.away) throw new HttpError()
     if (!state.open) throw new HttpError(404, { code: 'workspace_not_open' })
@@ -71,7 +82,20 @@ function hostOfRuns() {
       }
       case 'studio.run.end':
         runs.delete(id)
-        return { runs: [...runs.values()] }
+        return { runs: [...runs.values()], unreadable: [] }
+      case 'studio.transformation.preview':
+        return {
+          transformation: rounder,
+          run: { ...find(id), id: 'preview' },
+          unmet: ['It was 0.54 where this was saved.'],
+        }
+      case 'studio.transformation.apply':
+        runs.set('r8', { ...find(id), id: 'r8' })
+        return { run: { ...find('r8') } }
+      case 'studio.transformation.list':
+      case 'studio.transformation.save':
+      case 'studio.transformation.remove':
+        return { transformations: [rounder], unreadable: ['t0'] }
       default:
         return { runs: [...runs.values()], unreadable: ['torn'] }
     }
@@ -244,6 +268,65 @@ describe('a run that a pane shows', () => {
   })
 })
 
+describe('a saved transformation', () => {
+  test('is listed, saved, forgotten, previewed and done as the host says', async () => {
+    const t = await setup()
+    await t.perform('studioRunOpen', { run: 'orbits' })
+    t.host.calls.length = 0
+    const save = { from: 'r1', to: 'orbits', name: 'Rounder' }
+    for (const [kind, payload] of [
+      ['studioTransformationList', { run: 'orbits' }],
+      ['studioTransformationSave', save],
+      ['studioTransformationRemove', { transformation: 't1' }],
+    ] as const)
+      expect(await t.perform(kind, payload)).toMatchObject({
+        outcome: 'accepted',
+        value: {
+          type: 'studioTransformations',
+          transformations: [{ id: 't1', name: 'Rounder', unfit: [] }],
+          unreadable: ['t0'],
+        },
+      })
+    const on = { transformation: 't1', run: 'orbits' }
+    expect(await t.perform('studioTransformationPreview', on)).toMatchObject({
+      outcome: 'accepted',
+      value: {
+        type: 'studioPreview',
+        run: { id: 'preview' },
+        unmet: ['It was 0.54 where this was saved.'],
+      },
+    })
+    expect(
+      await t.perform('studioTransformationApply', { ...on, anyway: true }),
+    ).toMatchObject({ value: { type: 'studioRun', id: 'r8' } })
+    expect(
+      t.host.calls.map(({ operation, body }) => [operation, body]),
+    ).toEqual([
+      ['studio.transformation.list', { run: 'orbits' }],
+      ['studio.transformation.save', save],
+      ['studio.transformation.remove', { transformation: 't1' }],
+      ['studio.transformation.preview', on],
+      ['studio.transformation.apply', { ...on, anyway: true }],
+    ])
+    // The run it was made from is where it was.
+    expect(t.said).toEqual([])
+    t.stop()
+  })
+
+  test('is uncertain only where something may have been made', async () => {
+    const t = await setup()
+    await t.perform('studioRunOpen', { run: 'orbits' })
+    t.host.state.away = true
+    const on = { transformation: 't1', run: 'orbits' }
+    const preview = await t.perform('studioTransformationPreview', on)
+    expect(preview.outcome).toBe('failed')
+    expect(
+      await t.perform('studioTransformationApply', { ...on, anyway: false }),
+    ).toMatchObject({ outcome: 'uncertain' })
+    t.stop()
+  })
+})
+
 describe('what can go wrong', () => {
   test('a pane that left while its run was being opened is not followed', async () => {
     const t = await setup()
@@ -271,7 +354,7 @@ describe('what can go wrong', () => {
       ({ operation }) => operation === 'studio.run.open',
     )
     expect(opened).toHaveLength(2)
-    expect(opened[0]!.key).toBe(opened[1]!.key!)
+    expect(opened[0]!.key).toBe(opened[1]!.key)
     t.stop()
   })
 

@@ -128,6 +128,15 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
   studioRunBranch: { run: 'orbits', case: 'O-04', eccentricity: 0.6 },
   studioRunList: undefined,
   studioRunEnd: { run: 'r1' },
+  studioTransformationList: { run: 'orbits' },
+  studioTransformationSave: { from: 'orbits', to: 'r1', name: 'Rounder' },
+  studioTransformationPreview: { transformation: 't1', run: 'orbits' },
+  studioTransformationApply: {
+    transformation: 't1',
+    run: 'orbits',
+    anyway: false,
+  },
+  studioTransformationRemove: { transformation: 't1' },
   tableOpen: { table: 'orbits.csv' },
   tableLeave: { table: 'orbits.csv' },
   tablePage: {

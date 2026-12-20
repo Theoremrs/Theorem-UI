@@ -2,6 +2,7 @@
 import type { StudioCase } from "./StudioCase";
 import type { StudioLifetime } from "./StudioLifetime";
 import type { StudioParent } from "./StudioParent";
+import type { StudioReceipt } from "./StudioReceipt";
 
 export type StudioRun = { id: string, 
 /**
@@ -29,4 +30,8 @@ stepDays: number, stepsPerSecond: number,
 /**
  * How many steps the run has taken.
  */
-step: number, playing: boolean, lifetime: StudioLifetime, parent?: StudioParent, cases: Array<StudioCase>, };
+step: number, playing: boolean, lifetime: StudioLifetime, parent?: StudioParent, 
+/**
+ * The saved transformation that made it from its parent.
+ */
+by?: StudioReceipt, cases: Array<StudioCase>, };

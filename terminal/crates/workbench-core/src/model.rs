@@ -449,6 +449,8 @@ pub struct Model {
     /// The ids and names of the saved table views, as their owner last listed
     /// them: the command list offers each by its name.
     pub(crate) table_views: Vec<(String, String)>,
+    /// The ids and names of the saved transformations, the same way.
+    pub(crate) transformations: Vec<(String, String)>,
     /// The panel that had the keyboard when the drawer opened: where Esc
     /// returns it.
     pub(crate) before_drawer: Option<PanelInstanceId>,
@@ -559,6 +561,7 @@ impl Model {
             appearance_request: None,
             external_request: None,
             table_views: vec![],
+            transformations: vec![],
             drag: None,
             tab_drag: None,
             before_drawer: None,

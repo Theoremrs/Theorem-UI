@@ -187,11 +187,16 @@ pub enum CompletionPayload {
     Artifacts(ArtifactsListing),
     /// `artifactRead`.
     ArtifactContent(ArtifactContent),
-    /// `studioRunOpen`, `studioRunControl`, `studioRunBranch`: the run as it
-    /// is now.
+    /// `studioRunOpen`, `studioRunControl`, `studioRunBranch`,
+    /// `studioTransformationApply`: the run as it is now.
     StudioRun(crate::studio::StudioRun),
     /// `studioRunList`, and `studioRunEnd`: the ones left.
     StudioRuns(StudioRuns),
+    /// `studioTransformationList`, `studioTransformationSave`, and
+    /// `studioTransformationRemove`: the ones there are now.
+    StudioTransformations(StudioTransformations),
+    /// `studioTransformationPreview`.
+    StudioPreview(Box<crate::studio::StudioPreview>),
     /// `tableOpen`.
     Table(Box<crate::table::TableInfo>),
     /// `tablePage`.
@@ -1057,6 +1062,17 @@ pub struct SearchStarted {
 pub struct StudioRuns {
     pub runs: Vec<crate::studio::StudioRun>,
     /// The ids of runs that are there and cannot be read.
+    #[serde(default)]
+    pub unreadable: Vec<String>,
+}
+
+/// The saved transformations by their names.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformations {
+    pub transformations: Vec<crate::studio::StudioTransformation>,
+    /// The ids of those that are there and cannot be used.
     #[serde(default)]
     pub unreadable: Vec<String>,
 }

@@ -7,12 +7,24 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::ActionArgs;
+use crate::effect::Effect;
+use crate::ids::{ActionId, Actor, PanelInstanceId, ResourceRef};
+use crate::model::Model;
+use crate::registry::{ActionIntent, Availability, Chooses, PickerRow};
+
 /// The id of the run a workspace has without anyone making it.
 pub const WORKSPACE_RUN: &str = "orbits";
 
 /// The Studio view that shows the workspace's own run. Any other run is shown
 /// by `orbit/<run id>`.
 pub const ORBIT_VIEW: &str = "orbit";
+
+/// The action that uses a saved transformation, by its id after this.
+pub(crate) const TRANSFORMATION_USE: &str = "studio.transformation/";
+
+/// The action of the pane that shows a run for it: `option` is the id.
+pub const TRANSFORMATION_ACTION: &str = "orbit.transformation";
 
 /// The Studio view that shows `run`.
 #[must_use]
@@ -98,7 +110,90 @@ pub struct StudioRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub parent: Option<StudioParent>,
+    /// The saved transformation that made it from its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub by: Option<StudioReceipt>,
     pub cases: Vec<StudioCase>,
+}
+
+/// A condition of a case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum StudioQuantity {
+    SemimajorAxisAu,
+    Eccentricity,
+    PeriodDays,
+    PrimaryMass,
+    CompanionMass,
+}
+
+impl StudioQuantity {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SemimajorAxisAu => "semimajor axis",
+            Self::Eccentricity => "eccentricity",
+            Self::PeriodDays => "period",
+            Self::PrimaryMass => "primary's mass",
+            Self::CompanionMass => "companion's mass",
+        }
+    }
+}
+
+/// One thing a transformation changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioChanged {
+    pub case: String,
+    pub what: StudioQuantity,
+    /// What it was in the run the transformation was saved from.
+    pub from: f64,
+    pub to: f64,
+}
+
+/// What made a run, kept with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioReceipt {
+    pub transformation: String,
+    /// What it was called then.
+    pub name: String,
+    pub changes: Vec<StudioChanged>,
+}
+
+/// What one run had different from another, saved under a name to be done to
+/// others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformation {
+    pub id: String,
+    pub name: String,
+    pub changes: Vec<StudioChanged>,
+    /// What it does, in words.
+    #[serde(default)]
+    pub fallback: String,
+    /// Why it cannot be done to the run that was asked about. Empty when it
+    /// can, or when no run was named.
+    #[serde(default)]
+    pub unfit: Vec<String>,
+}
+
+/// What a run would be after a transformation. Nothing was made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioPreview {
+    pub transformation: StudioTransformation,
+    /// It has no id a run could be opened by.
+    pub run: StudioRun,
+    /// What of the run was not as it was where the transformation was saved.
+    #[serde(default)]
+    pub unmet: Vec<String>,
 }
 
 /// What the owner says of a run a view shows, without being asked.
@@ -124,5 +219,62 @@ impl StudioRun {
     /// Whether `other` is a later state of the same run.
     pub fn precedes(&self, other: &Self) -> bool {
         self.id == other.id && (self.revision, self.step) < (other.revision, other.step)
+    }
+}
+
+impl Model {
+    /// The saved transformations by their names, for the panel the command list
+    /// is about. Those that show something a transformation cannot change say
+    /// so, so nobody looks for what is missing.
+    pub(crate) fn transformation_rows(&self, target: Option<&PanelInstanceId>) -> Vec<PickerRow> {
+        let action = ActionId::new(TRANSFORMATION_ACTION);
+        let (Some((owner, _)), Some(entry)) = (
+            self.registry.action(&action),
+            target.and_then(|id| self.panels.get(id)),
+        ) else {
+            return vec![];
+        };
+        let cannot = |shown: &str| Availability::Unavailable {
+            reason: format!("It changes an orbit run, and this pane shows {shown}."),
+        };
+        let availability = match entry.binding().resource {
+            _ if !entry.available => return vec![],
+            _ if entry.kind == owner.kind => Availability::Available,
+            ResourceRef::Studio { .. } => cannot("another Studio view"),
+            ResourceRef::Table { .. } => cannot("a table"),
+            _ => return vec![],
+        };
+        self.transformations
+            .iter()
+            .map(|(id, name)| PickerRow {
+                action: ActionId::new(format!("{TRANSFORMATION_USE}{id}")),
+                panel: owner.kind.clone(),
+                title: format!("Transformation: {name}"),
+                intent: ActionIntent::Local,
+                availability: availability.clone(),
+                pinned: false,
+                chooses: Chooses::Opens,
+                pinnable: false,
+                shortcut: None,
+                glyph: None,
+            })
+            .collect()
+    }
+
+    /// Preview a saved transformation on the run that is shown.
+    pub(crate) fn use_transformation(
+        &mut self,
+        transformation: &str,
+        actor: &Actor,
+        on: Option<PanelInstanceId>,
+    ) -> Vec<Effect> {
+        let args = ActionArgs {
+            input: None,
+            option: Some(transformation.to_owned()),
+        };
+        let before = std::mem::replace(&mut self.acting_args, args);
+        let effects = self.run_action(ActionId::new(TRANSFORMATION_ACTION), actor.clone(), on);
+        self.acting_args = before;
+        effects
     }
 }

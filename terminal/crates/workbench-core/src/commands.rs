@@ -52,7 +52,10 @@ impl Model {
     /// when the action is its kind's.
     pub(crate) fn command_panel(&self, action: &ActionId) -> Option<PanelInstanceId> {
         let target = self.command_target()?;
-        if action.as_str().starts_with(crate::table::VIEW_USE) {
+        if [crate::table::VIEW_USE, crate::studio::TRANSFORMATION_USE]
+            .iter()
+            .any(|prefix| action.as_str().starts_with(prefix))
+        {
             return Some(target);
         }
         let kind = &self.panels.get(&target)?.kind;
@@ -67,6 +70,7 @@ impl Model {
             .map(|id| self.panel_commands(id))
             .unwrap_or_default();
         rows.extend(self.table_view_rows(target.as_ref()));
+        rows.extend(self.transformation_rows(target.as_ref()));
         rows.extend(
             self.registry
                 .picker_rows(&self.caps, &self.pinned)

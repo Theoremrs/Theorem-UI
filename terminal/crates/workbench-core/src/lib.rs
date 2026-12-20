@@ -73,7 +73,10 @@ pub use panel::{
     Button, Caret, CaretPhase, CaretShape, Composition, Ctx, EmitError, OpenDocumentState,
     OpenTarget, Panel, PanelMsg, PanelPointer, PickerView, PointerKind, TabLabel, ViewCtx,
 };
-pub use studio::{StudioCase, StudioLifetime, StudioNews, StudioParent, StudioRun};
+pub use studio::{
+    StudioCase, StudioChanged, StudioLifetime, StudioNews, StudioParent, StudioPreview,
+    StudioQuantity, StudioReceipt, StudioRun, StudioTransformation,
+};
 pub use theme::{Roles, Theme};
 pub use tree::semantics;
 pub use update::update;

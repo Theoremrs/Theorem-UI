@@ -5,8 +5,13 @@ use keybinds::{Key, KeyInput, Mods};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use theorem_workbench_core::builtin;
-use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome, StudioRuns};
-use theorem_workbench_core::effect::{Effect, EffectBody, StudioChange};
+use theorem_workbench_core::completion::{
+    Completion, CompletionPayload, Outcome, StudioRuns, StudioTransformations,
+};
+use theorem_workbench_core::effect::{
+    Effect, EffectBody, StudioChange, StudioTransformationApply, StudioTransformationList,
+    StudioTransformationPreview, StudioTransformationRef, StudioTransformationSave,
+};
 use theorem_workbench_core::host::HostMessage;
 use theorem_workbench_core::ids::{ActionId, Actor, PanelInstanceId, ResourceRef};
 use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
@@ -14,7 +19,8 @@ use theorem_workbench_core::msg::DockMsg;
 use theorem_workbench_core::registry::{ActionIntent, Capabilities, Registry};
 use theorem_workbench_core::semantics::{Node, Role};
 use theorem_workbench_core::studio::{
-    StudioCase, StudioLifetime, StudioNews, StudioParent, StudioRun,
+    StudioCase, StudioChanged, StudioLifetime, StudioNews, StudioParent, StudioPreview,
+    StudioQuantity, StudioReceipt, StudioRun, StudioTransformation,
 };
 use theorem_workbench_core::{Model, Msg, PanelFactories, Theme, ViewCtx, semantics, update};
 use theorem_workbench_dock::{CellMetrics, Dock, DockConfig, PanelId, Preset};
@@ -41,6 +47,7 @@ fn run(id: &str, step: u64) -> StudioRun {
         playing: false,
         lifetime: StudioLifetime::Kept,
         parent: None,
+        by: None,
         cases: CASES
             .iter()
             .map(|(name, eccentricity, ..)| StudioCase {
@@ -65,6 +72,9 @@ fn registry() -> Registry {
 struct Bench {
     m: Model,
     asked: Vec<Effect>,
+    /// How often a pane asked for the names of the saved transformations, which
+    /// it does by itself for the command list.
+    names: usize,
 }
 
 impl Bench {
@@ -85,6 +95,7 @@ impl Bench {
                 dock,
             ),
             asked: vec![],
+            names: 0,
         };
         bench.tell(Msg::Resize {
             area: Rect::new(0, 0, cols, rows),
@@ -108,6 +119,10 @@ impl Bench {
     fn tell(&mut self, msg: Msg) {
         self.asked.extend(update(&mut self.m, msg));
         self.asked.extend(update(&mut self.m, Msg::Tick));
+        let quiet = EffectBody::StudioTransformationList(StudioTransformationList::default());
+        let before = self.asked.len();
+        self.asked.retain(|asked| asked.body != quiet);
+        self.names += before - self.asked.len();
     }
 
     fn act(&mut self, id: &str) {
@@ -247,7 +262,7 @@ fn the_orbit_is_a_kind_of_its_own_and_takes_no_global_key() {
         .filter(|a| a.intent == ActionIntent::Destroy)
         .map(|a| (a.id.as_str(), a.human_only))
         .collect();
-    assert_eq!(destroys, [(actions::END, true)]);
+    assert_eq!(destroys, [(actions::FORGET, true), (actions::END, true)]);
 }
 
 #[test]
@@ -809,4 +824,347 @@ fn every_size_draws_inside_itself() {
     let small = bench.rows_of(&id, Rect::new(0, 0, 40, 21)).join("\n");
     assert!(braille(&small), "{small}");
     assert_eq!(small.matches(" e 0.").count(), 1, "{small}");
+}
+
+/// What "Rounder" does: O-04 from 0.54 to 0.6.
+fn rounder(unfit: &[&str]) -> StudioTransformation {
+    StudioTransformation {
+        id: "t1".into(),
+        name: "Rounder".into(),
+        changes: vec![StudioChanged {
+            case: "O-04".into(),
+            what: StudioQuantity::Eccentricity,
+            from: 0.54,
+            to: 0.6,
+        }],
+        fallback: "Changes O-04's eccentricity from 0.54 to 0.6.".into(),
+        unfit: unfit.iter().map(|why| (*why).to_owned()).collect(),
+    }
+}
+
+fn known(transformations: Vec<StudioTransformation>) -> CompletionPayload {
+    CompletionPayload::StudioTransformations(StudioTransformations {
+        transformations,
+        unreadable: vec![],
+    })
+}
+
+/// What the owner says `of` would be after [`rounder`].
+fn previewed(of: &StudioRun, unmet: &[&str]) -> CompletionPayload {
+    let transformation = rounder(&[]);
+    let mut run = of.clone();
+    run.id = "preview".into();
+    run.title = format!("Rounder on {}", of.title);
+    run.cases[3].eccentricity = 0.6;
+    run.by = Some(StudioReceipt {
+        transformation: "t1".into(),
+        name: "Rounder".into(),
+        changes: transformation.changes.clone(),
+    });
+    run.parent = Some(StudioParent {
+        run: of.id.clone(),
+        step: of.step,
+    });
+    CompletionPayload::StudioPreview(Box::new(StudioPreview {
+        transformation,
+        run,
+        unmet: unmet.iter().map(|why| (*why).to_owned()).collect(),
+    }))
+}
+
+#[test]
+fn what_two_runs_differ_in_is_saved_under_a_name() {
+    let mut branch = run("b1", 0);
+    branch.cases[3].eccentricity = 0.6;
+    let mut bench = Bench::showing(branch.clone());
+    // Nothing is compared with, and this run was made from no other.
+    bench.press("S");
+    bench.says("Nothing to save yet. Press l, pick a run and press c");
+    assert!(bench.asked.is_empty());
+
+    bench.press("l");
+    bench.answer(CompletionPayload::StudioRuns(StudioRuns {
+        runs: vec![run("r7", 0)],
+        unreadable: vec![],
+    }));
+    bench.press("c");
+    bench.says("S to save what differs");
+    bench.press("S");
+    bench.says("Save what this run has different as:");
+    assert!(bench.node("name").role == Role::TextBox);
+    bench.key(Key::Enter);
+    bench.says("It needs a name.");
+    bench.press("Rounder");
+    bench.key(Key::Enter);
+    assert_eq!(
+        bench.answer(known(vec![rounder(&[])])),
+        EffectBody::StudioTransformationSave(StudioTransformationSave {
+            // From the one compared with to the one shown.
+            from: "r7".into(),
+            to: "orbits".into(),
+            name: "Rounder".into(),
+        })
+    );
+    bench.says("Saved as \"Rounder\". Press u on another run to use it there.");
+}
+
+#[test]
+fn a_run_made_from_another_is_compared_with_it_and_saved_against_it() {
+    let mut branch = run("orbits", 0);
+    branch.parent = Some(StudioParent {
+        run: "r7".into(),
+        step: 0,
+    });
+    let mut bench = Bench::showing(branch);
+    bench.press("c");
+    assert_eq!(
+        bench.answer(CompletionPayload::StudioRuns(StudioRuns {
+            runs: vec![run("orbits", 0), run("r7", 0)],
+            unreadable: vec![],
+        })),
+        EffectBody::StudioRunList
+    );
+    bench.says("In the other");
+    bench.press("c");
+    assert!(!bench.text().contains("In the other"));
+    bench.press("SSame");
+    bench.key(Key::Enter);
+    let EffectBody::StudioTransformationSave(saved) =
+        bench.refuse("These two runs began the same, so there is nothing to save.")
+    else {
+        panic!("it saves")
+    };
+    assert_eq!((saved.from.as_str(), saved.to.as_str()), ("r7", "orbits"));
+    bench.says("These two runs began the same, so there is nothing to save.");
+    // Its parent may have been ended since.
+    bench.press("c");
+    bench.answer(CompletionPayload::StudioRuns(StudioRuns {
+        runs: vec![run("orbits", 0)],
+        unreadable: vec![],
+    }));
+    bench.says("The run to compare with is not here any more.");
+}
+
+#[test]
+fn a_saved_transformation_is_previewed_before_a_run_is_made_of_it() {
+    let here = run("orbits", 0);
+    let mut bench = Bench::showing(here.clone());
+    bench.press("u");
+    bench.says("Reading the saved transformations");
+    let mut other = rounder(&["This run has no orbit called \"P-1\"."]);
+    other.id = "t2".into();
+    other.name = "Wider P-1".into();
+    assert_eq!(
+        bench.answer(known(vec![rounder(&[]), other])),
+        EffectBody::StudioTransformationList(StudioTransformationList {
+            run: Some("orbits".into())
+        })
+    );
+    bench.says("Rounder  O-04's eccentricity 0.54 to 0.6");
+    bench.says("Wider P-1  not for this run: This run has no orbit called \"P-1\".");
+    // One that does not fit is told why, and asks the owner for nothing.
+    bench.press("j");
+    bench.key(Key::Enter);
+    bench.says("\"Wider P-1\" is not for this run.");
+    assert!(bench.asked.is_empty());
+
+    bench.press("k");
+    bench.key(Key::Enter);
+    let asked = EffectBody::StudioTransformationPreview(StudioTransformationPreview {
+        transformation: "t1".into(),
+        run: "orbits".into(),
+    });
+    assert_eq!(bench.answer(previewed(&here, &[])), asked);
+    bench.says("\"Rounder\": O-04's eccentricity 0.54 to 0.6");
+    bench.says("O-04 closest 0.460000 AU now, 0.400000 AU after it");
+    bench.says("After it");
+    bench.says("0.460000  0.400000   -0.060000");
+    bench.says("A preview: nothing was made  Enter make this run  Esc leave it");
+    let said = bench.node("preview").text.expect("in words too");
+    assert!(said.ends_with("Nothing was made."), "{said}");
+    // The case it changes is the one picked.
+    assert!(bench.node("case/3").state.selected);
+
+    // Left, nothing is asked of the owner, and the run is as it was.
+    bench.key(Key::Esc);
+    bench.says("Left as it is. Nothing was made.");
+    assert!(bench.asked.is_empty());
+    assert!(!bench.text().contains("After it"));
+
+    // Taken, it makes one run, however often Enter is pressed.
+    bench.press("u");
+    bench.answer(known(vec![rounder(&[])]));
+    bench.key(Key::Enter);
+    bench.answer(previewed(&here, &[]));
+    bench.key(Key::Enter);
+    bench.key(Key::Enter);
+    let mut made = run("r8", 0);
+    made.title = "Rounder on Five orbits".into();
+    made.by = Some(StudioReceipt {
+        transformation: "t1".into(),
+        name: "Rounder".into(),
+        changes: rounder(&[]).changes,
+    });
+    assert_eq!(
+        bench.answer(CompletionPayload::StudioRun(made.clone())),
+        EffectBody::StudioTransformationApply(StudioTransformationApply {
+            transformation: "t1".into(),
+            run: "orbits".into(),
+            anyway: false,
+        })
+    );
+    assert_eq!(bench.panes().len(), 2, "in a pane of its own");
+    bench.answer(CompletionPayload::StudioRun(made));
+    let panes = bench.panes();
+    let of_it = panes.iter().find(|id| {
+        let shown = bench.m.panel(id).expect("mounted").serialize();
+        shown["view"] == "orbit/r8"
+    });
+    let rows = bench.rows_of(of_it.expect("it is open"), Rect::new(0, 0, 160, 40));
+    assert!(
+        rows[0].contains("Made by \"Rounder\": O-04's eccentricity 0.54 to 0.6"),
+        "{}",
+        rows[0]
+    );
+}
+
+#[test]
+fn what_is_not_as_expected_is_said_and_only_a_person_goes_on() {
+    let here = run("orbits", 0);
+    let unmet = ["O-04's eccentricity is 0.5 here. It was 0.54 where this was saved."];
+    let mut bench = Bench::showing(here.clone());
+    let agent = Actor::Agent { run_id: "r".into() };
+    let mut act = |bench: &mut Bench, id: &str, option: Option<&str>| {
+        while bench.m.take_notice().is_some() {}
+        bench.tell(Msg::ActionWith {
+            id: ActionId::new(id),
+            actor: agent.clone(),
+            panel: None,
+            args: theorem_workbench_core::agent::ActionArgs {
+                input: None,
+                option: option.map(str::to_owned),
+            },
+        });
+        bench.m.take_notice().map(|notice| format!("{notice:?}"))
+    };
+    let why = act(&mut bench, actions::APPLY, None).expect("refused");
+    assert!(
+        why.contains("Preview a saved transformation first."),
+        "{why}"
+    );
+    assert!(act(&mut bench, actions::SAVE, None).is_some());
+    assert!(act(&mut bench, actions::FORGET, None).is_some());
+    assert!(act(&mut bench, actions::TRANSFORMATION, Some("t1")).is_none());
+    bench.answer(previewed(&here, &unmet));
+    bench.says(unmet[0]);
+    let why = act(&mut bench, actions::APPLY, None).expect("refused");
+    assert!(why.contains("a person has to decide"), "{why}");
+    assert!(bench.asked.is_empty());
+
+    bench.key(Key::Enter);
+    let EffectBody::StudioTransformationApply(asked) = bench.last().body else {
+        panic!("it is made")
+    };
+    assert!(asked.anyway, "the person was shown how");
+}
+
+#[test]
+fn a_transformation_is_forgotten_only_when_that_is_meant() {
+    let mut bench = Bench::showing(run("orbits", 0));
+    bench.act(actions::FORGET);
+    bench.answer(known(vec![rounder(&[])]));
+    bench.says("Pick one and press x to forget it.");
+    bench.press("x");
+    bench.says("Forget \"Rounder\" for good? y forgets it, n keeps it");
+    bench.press("n");
+    assert!(bench.asked.is_empty());
+    bench.press("xy");
+    assert_eq!(
+        bench.answer(known(vec![])),
+        EffectBody::StudioTransformationRemove(StudioTransformationRef {
+            transformation: "t1".into()
+        })
+    );
+    // Which of those left are for this run is asked again.
+    bench.answer(known(vec![]));
+    bench.says("No saved transformations. Compare two runs and press S to save what differs.");
+}
+
+#[test]
+fn a_saved_transformation_is_in_the_command_list_by_its_name() {
+    let mut bench = Bench::sized(160, 48);
+    bench.answer(CompletionPayload::StudioRun(run("orbits", 0)));
+    assert_eq!(bench.names, 1, "a pane that opens learns the names");
+    // Any answer with them brings the list up to date.
+    bench.press("u");
+    bench.answer(known(vec![rounder(&[])]));
+    bench.key(Key::Esc);
+    bench.act("picker.commands");
+    bench.tell(Msg::Text("transformation: rounder".into()));
+    bench.key(Key::Enter);
+    let EffectBody::StudioTransformationPreview(asked) = bench.last().body else {
+        panic!("it previews")
+    };
+    assert_eq!(
+        (asked.transformation.as_str(), asked.run.as_str()),
+        ("t1", "orbits")
+    );
+
+    // On a Studio view that is no run it is listed with why it cannot be used.
+    bench.act("studio.open");
+    bench.act("picker.commands");
+    let rows = bench.nodes();
+    let row = rows
+        .iter()
+        .find(|node| node.name.contains("Transformation: Rounder"))
+        .expect("listed");
+    let why = format!("{:?}", row);
+    assert!(
+        why.contains("It changes an orbit run, and this pane shows another Studio view."),
+        "{why}"
+    );
+    bench.tell(Msg::Text("transformation: rounder".into()));
+    bench.key(Key::Enter);
+    assert!(bench.asked.is_empty());
+}
+
+#[test]
+fn what_a_transformation_is_called_is_never_a_command_to_the_terminal() {
+    let here = run("orbits", 0);
+    let mut bench = Bench::showing(here.clone());
+    let mut bad = rounder(&["no \u{1b}]0;owned\u{7} case"]);
+    bad.name = "Round\u{1b}[2Jer".into();
+    bad.changes[0].case = "\u{202e}40-O".into();
+    bench.press("u");
+    bench.answer(known(vec![bad.clone()]));
+    let mut seen = bench.text();
+    bench.key(Key::Enter);
+    seen += &bench.text();
+    bench.press("x");
+    seen += &bench.text();
+    bench.press("n");
+    bad.unfit.clear();
+    let CompletionPayload::StudioPreview(mut preview) = previewed(&here, &["\u{9b}31m"]) else {
+        unreachable!()
+    };
+    preview.transformation = bad;
+    bench.key(Key::Esc);
+    bench.tell(Msg::ActionWith {
+        id: ActionId::new(actions::TRANSFORMATION),
+        actor: Actor::Human,
+        panel: None,
+        args: theorem_workbench_core::agent::ActionArgs {
+            input: None,
+            option: Some("t1".into()),
+        },
+    });
+    bench.answer(CompletionPayload::StudioPreview(preview));
+    bench.says("A preview");
+    seen += &bench.text();
+    for node in bench.nodes() {
+        seen += &node.name;
+        seen += node.text.as_deref().unwrap_or("");
+    }
+    let bad = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+    assert!(!seen.contains(bad), "{seen:?}");
 }

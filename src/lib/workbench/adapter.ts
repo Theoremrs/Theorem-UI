@@ -50,7 +50,7 @@ export type DocumentsPort = OwnerPort<Of<'document'>>
 export type ScmPort = OwnerPort<Of<'scm'>>
 export type LanguagePort = OwnerPort<Of<'language'>>
 export type RunPort = OwnerPort<Of<'run'>>
-export type StudioRunsPort = OwnerPort<Of<'studioRun'>>
+export type StudioRunsPort = OwnerPort<Of<'studio'>>
 export type TablesPort = OwnerPort<Of<'table'>>
 export type LineagePort = OwnerPort<Of<'lineage'>>
 export type WorkPort = OwnerPort<Of<'work'>>
@@ -1452,6 +1452,11 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       case 'studioRunBranch':
       case 'studioRunList':
       case 'studioRunEnd':
+      case 'studioTransformationList':
+      case 'studioTransformationSave':
+      case 'studioTransformationPreview':
+      case 'studioTransformationApply':
+      case 'studioTransformationRemove':
         return route('studio', options.studio, effect, requestId)
 
       case 'tableOpen':

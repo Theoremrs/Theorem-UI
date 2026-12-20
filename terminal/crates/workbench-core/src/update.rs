@@ -1168,6 +1168,9 @@ impl Model {
         if let Some(view) = id.as_str().strip_prefix(crate::table::VIEW_USE) {
             return self.use_table_view(view, &actor, on);
         }
+        if let Some(saved) = id.as_str().strip_prefix(crate::studio::TRANSFORMATION_USE) {
+            return self.use_transformation(saved, &actor, on);
+        }
         if let Some(effects) = self.picker_node_action(&id) {
             return effects;
         }
@@ -3408,6 +3411,13 @@ impl Model {
                         .map(|view| (view.id.clone(), view.name.clone()))
                         .collect();
                 }
+                if let Some(CompletionPayload::StudioTransformations(known)) = &completion.payload {
+                    self.transformations = known
+                        .transformations
+                        .iter()
+                        .map(|saved| (saved.id.clone(), saved.name.clone()))
+                        .collect();
+                }
                 self.send(&id, PanelMsg::Completion(completion))
             }
             (Verdict::CacheOnly, Some(id)) => {
@@ -3487,6 +3497,8 @@ impl Model {
             });
         }
         self.searches.clear();
+        self.table_views.clear();
+        self.transformations.clear();
         self.retained = Default::default();
         self.queues = SourceQueues::new(QueueLimits::default());
         self.diagnostics_told.clear();
@@ -3535,6 +3547,8 @@ impl Model {
                 // A session list, and the adoption state it carried, describes
                 // one workspace at one moment: none is replayed after a change.
                 self.retained.sessions.clear();
+                self.table_views.clear();
+                self.transformations.clear();
                 self.workspace = WorkspaceIdentity {
                     account: self.workspace.account.clone(),
                     workspace: workspace.clone(),

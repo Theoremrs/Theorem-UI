@@ -18,10 +18,10 @@ use crate::table::{
     TableImportAsk, TablePageAsk, TableRef, TableViewExport, TableViewLoad, TableViewRef,
     TableViewSave, TableViewUse,
 };
-use crate::work::{WorkOne, WorkRelation, WorkTarget, WorkWrite};
 pub use crate::threads::{
     ThreadRef, ThreadsArchive, ThreadsCreate, ThreadsPin, ThreadsRename, ThreadsTag, ThreadsUnread,
 };
+use crate::work::{WorkOne, WorkRelation, WorkTarget, WorkWrite};
 
 /// Which owner performs an effect. The adapter routes by this
 /// (`src/lib/workbench/{files,documents,scm,...}`).
@@ -349,6 +349,21 @@ pub enum EffectBody {
     /// End a run for good, answered by `studioRuns`, the ones left. Intent
     /// `Destroy`: closing a view never does.
     StudioRunEnd(StudioRunRef),
+    /// The saved transformations, and why each cannot be done to the run when
+    /// one is named. Answered by `studioTransformations`.
+    StudioTransformationList(StudioTransformationList),
+    /// Keep what one run has different from another under a name. Answered by
+    /// `studioTransformations`, with the new one.
+    StudioTransformationSave(StudioTransformationSave),
+    /// What the run would be after it. It makes nothing. Answered by
+    /// `studioPreview`.
+    StudioTransformationPreview(StudioTransformationPreview),
+    /// Make the run a preview showed, beside the one it is made from. Answered
+    /// by `studioRun`, the new one.
+    StudioTransformationApply(StudioTransformationApply),
+    /// Forget a transformation, answered by `studioTransformations`, the ones
+    /// left. The runs it made stay.
+    StudioTransformationRemove(StudioTransformationRef),
 
     // Tables. The owner reads the file and evaluates the query.
     /// Show a table, answered by `table`. From then on the owner sends the host
@@ -502,8 +517,17 @@ impl EffectKind {
             }
             LayoutLoad | LayoutSave | AppearanceApply => Owner::Layout,
             ArtifactsList | ArtifactRead => Owner::Artifacts,
-            StudioRunOpen | StudioRunLeave | StudioRunControl | StudioRunBranch | StudioRunList
-            | StudioRunEnd => Owner::Studio,
+            StudioRunOpen
+            | StudioRunLeave
+            | StudioRunControl
+            | StudioRunBranch
+            | StudioRunList
+            | StudioRunEnd
+            | StudioTransformationList
+            | StudioTransformationSave
+            | StudioTransformationPreview
+            | StudioTransformationApply
+            | StudioTransformationRemove => Owner::Studio,
             TableOpen | TableLeave | TablePage | TableList | TableForget | TableImportPreview
             | TableImport | TableViewList | TableViewOpen | TableViewSave | TableViewLoad
             | TableViewExport | TableViewForget => Owner::Table,
@@ -1000,6 +1024,53 @@ pub struct StudioRunBranch {
     /// The case that differs, by its name.
     pub case: String,
     pub eccentricity: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformationRef {
+    pub transformation: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformationList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub run: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformationSave {
+    /// The run as it was.
+    pub from: String,
+    /// The run with something changed.
+    pub to: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformationPreview {
+    pub transformation: String,
+    pub run: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StudioTransformationApply {
+    pub transformation: String,
+    pub run: String,
+    /// Although the run is not as the transformation expects: the person was
+    /// shown how.
+    #[serde(default)]
+    pub anyway: bool,
 }
 
 // ---- terminal ----------------------------------------------------------
