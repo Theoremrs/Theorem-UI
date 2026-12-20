@@ -3715,7 +3715,10 @@ impl Panel for TheoPanel {
                     self.compose(ComposerInput::Composition(c), cx);
                 }
             }
-            PanelMsg::Motion { reduced } => self.composer.borrow_mut().set_reduced_motion(reduced),
+            PanelMsg::Motion { reduced } => {
+                self.composer.borrow_mut().set_reduced_motion(reduced);
+                self.session.borrow_mut().still = reduced;
+            }
             // "Add selection to chat" from another panel: the same reference
             // the person's own `@` insertion makes, at the draft's caret. The
             // keyboard stays where it is; the pane says what happened.
@@ -3869,6 +3872,11 @@ impl Panel for TheoPanel {
                     self.list_side_chats(cx);
                 }
                 let moved = self.follow_directory();
+                let brought = self.directory.brought();
+                if brought != std::mem::replace(&mut self.brought, brought) {
+                    self.take_up_draft(None);
+                    cx.invalidate();
+                }
                 let reading = self.repo.reading || self.repo.counts.iter().any(Option::is_none);
                 self.read_repo(cx);
                 if self.bound()
@@ -3906,6 +3914,7 @@ impl Panel for TheoPanel {
                 }
             }
             PanelMsg::Switch { project, thread } => self.switch_to(&project, &thread, cx),
+            PanelMsg::Workspace(identity) => self.belong_to(&identity.account),
             PanelMsg::Resize { .. }
             | PanelMsg::Host(_)
             | PanelMsg::TerminalOutput { .. }
@@ -3914,7 +3923,6 @@ impl Panel for TheoPanel {
             // A message added to the core after this panel was written.
             _ => {}
         }
-            PanelMsg::Workspace(identity) => self.belong_to(&identity.account),
         // The session's draw reads the pending list, and a snapshot read in
         // `adopt` has already refreshed it; keep the two together after any
         // change that is not a snapshot.
@@ -3922,7 +3930,6 @@ impl Panel for TheoPanel {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
-            PanelMsg::Workspace(identity) => self.belong_to(&identity.account),
         // A pane restyled on its own draws its conversation in its palette, not
         // only its strip; otherwise it is the workspace's, set for the frame.
         let own = cx.panel.and_then(|id| super::pane_palette(id.as_str()));
@@ -5092,6 +5099,11 @@ mod tests {
         for (key, item) in body.as_object().cloned().unwrap_or_default() {
             value[key] = item;
         }
+        value
+    }
+
+    fn snapshot(revision: u64, thread: &str, body: Value) -> Msg {
+        let value = snapshot_body(revision, thread, body);
         Msg::Host(HostMessage::ConversationSnapshot {
             resource: ResourceRef::Conversation {
                 project: PROJECT.into(),
@@ -5099,6 +5111,7 @@ mod tests {
             },
             revision: Revision::Seq(revision),
             conversation_id: thread.into(),
+            formerly: None,
             snapshot: value.to_string(),
         })
     }
@@ -5108,11 +5121,6 @@ mod tests {
                "parts": [{"type": "text", "text": text}], "attachments": []})
     }
 
-        value
-    }
-
-    fn snapshot(revision: u64, thread: &str, body: Value) -> Msg {
-        let value = snapshot_body(revision, thread, body);
     fn assistant(id: &str, parts: Value, status: &str) -> Value {
         json!({"id": id, "role": "assistant", "status": status,
                "parts": parts, "attachments": []})
@@ -5120,7 +5128,6 @@ mod tests {
 
     impl Rig {
         fn send(&mut self, msg: Msg) -> Vec<Effect> {
-            formerly: None,
             self.directory.observe(&msg);
             let fx = update(&mut self.m, msg);
             self.seen.extend(fx.clone());
@@ -5237,6 +5244,27 @@ mod tests {
         let turning = super::super::SPINNER.concat();
         let still = |c: char| if turning.contains(c) { '⠋' } else { c };
         text.chars().map(still).collect()
+    }
+
+    #[test]
+    fn with_less_motion_the_sign_of_a_run_stands_still() {
+        let mut r = rig();
+        let running = json!({"run": {"state": "streaming", "runId": "run-1"}});
+        r.show(1, "t1", running);
+        let signs = |r: &mut Rig| {
+            let seen = (0..6).map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(45));
+                r.send(Msg::Tick);
+                let signs = super::super::SPINNER.concat();
+                let drawn = r.drawn().chars().find(|c| signs.contains(*c));
+                drawn.expect("a run has its sign")
+            });
+            seen.collect::<std::collections::HashSet<_>>().len()
+        };
+        assert!(signs(&mut r) > 1);
+        r.send(Msg::ReducedMotion(true));
+        assert_eq!(signs(&mut r), 1);
+        assert!(r.drawn().contains("working"));
     }
 
     #[test]
@@ -6754,43 +6782,6 @@ mod tests {
         assert_eq!(r.directory.unsent()["t1-third"]["text"], "old words");
     }
 
-    #[test]
-    fn an_edit_put_away_still_edits_the_message_it_was_of() {
-        let mut r = rig();
-        let body = |key: &str| {
-            let mut body = to_theo(key);
-            body["messages"] = json!([
-                user("u1", "what is it"),
-                assistant("a1", json!([{"type": "text", "text": "it"}]), "complete"),
-            ]);
-            body
-        };
-        r.show(1, "t1", body("t1-theo"));
-        r.act("theo.edit");
-        assert_eq!(draft_json(&r)["text"], "what is it");
-        r.typed(" now");
-        r.show(2, "t1", to_theo("t1-other"));
-        assert_eq!(draft_json(&r)["text"], "");
-        r.show(3, "t1", body("t1-theo"));
-        let effects = r.enter();
-        let edit = effects
-            .iter()
-            .find_map(|effect| match &effect.body {
-                EffectBody::ConversationEdit(edit) => Some(edit),
-                _ => None,
-            })
-            .expect("an edit");
-        assert_eq!(edit.message_id, "u1");
-    }
-
-    fn shift_enter(r: &mut Rig) -> Vec<Effect> {
-        r.key(Key::Enter, Mods::SHIFT)
-    }
-
-    fn draft_json(r: &Rig) -> Value {
-        r.m.panel(&r.id()).unwrap().serialize()["draft"].clone()
-    }
-
     /// A conversation never started: what names it ends with the run.
     fn to_nobody_yet(run: &str) -> Value {
         json!({"recipient": {
@@ -6970,6 +6961,43 @@ mod tests {
         assert_eq!(draft_json(&r)["text"], "");
         r.typed("the second account's own");
         assert_eq!(send_effect(&r.enter()).text, "the second account's own");
+    }
+
+    #[test]
+    fn an_edit_put_away_still_edits_the_message_it_was_of() {
+        let mut r = rig();
+        let body = |key: &str| {
+            let mut body = to_theo(key);
+            body["messages"] = json!([
+                user("u1", "what is it"),
+                assistant("a1", json!([{"type": "text", "text": "it"}]), "complete"),
+            ]);
+            body
+        };
+        r.show(1, "t1", body("t1-theo"));
+        r.act("theo.edit");
+        assert_eq!(draft_json(&r)["text"], "what is it");
+        r.typed(" now");
+        r.show(2, "t1", to_theo("t1-other"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.show(3, "t1", body("t1-theo"));
+        let effects = r.enter();
+        let edit = effects
+            .iter()
+            .find_map(|effect| match &effect.body {
+                EffectBody::ConversationEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("an edit");
+        assert_eq!(edit.message_id, "u1");
+    }
+
+    fn shift_enter(r: &mut Rig) -> Vec<Effect> {
+        r.key(Key::Enter, Mods::SHIFT)
+    }
+
+    fn draft_json(r: &Rig) -> Value {
+        r.m.panel(&r.id()).unwrap().serialize()["draft"].clone()
     }
 
     fn attachments_msg(thread: &str, list: Value) -> Msg {
@@ -7152,13 +7180,14 @@ mod tests {
             },
         );
         let mut panel = TheoPanel::new(Kind::Side, directory, &Value::Null);
-        panel.refer(SourceReference {
+        let answer = panel.refer(SourceReference {
             path: "a.txt".into(),
             range: None,
             label: Some("a.txt:1".into()),
             excerpt: Some("secret".into()),
             excerpt_cut: false,
         });
+        assert!(answer.is_err(), "the window is told too");
         assert!(panel.composer.borrow().is_empty(), "nothing was added");
         let said = panel
             .session

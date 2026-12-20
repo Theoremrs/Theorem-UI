@@ -158,8 +158,11 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("picker.open", "Add tool", Open)
                 .key("Mod+Alt+T", KeyScope::Global),
             // Everything that can be done from where the keyboard is, by name.
-            // No chord here: a host that has no palette of its own gives it one.
-            ActionDescriptor::new(crate::picker::COMMANDS, "Commands", Open),
+            // Some of it has no chord and no row, so this has both. A host may
+            // add a key of its own for it (the terminal app does).
+            ActionDescriptor::new(crate::picker::COMMANDS, "Commands", Open)
+                .key("Mod+Alt+A", KeyScope::Global)
+                .more(),
             ActionDescriptor::new("picker.more", "More tools", Open)
                 .row(6)
                 .glyph("\u{25a6}"),

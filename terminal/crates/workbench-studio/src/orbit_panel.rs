@@ -385,6 +385,7 @@ impl OrbitPanel {
         self.entry = None;
         self.ending = None;
         self.lost = None;
+        self.said = None;
         self.opening = Opening::Failed("This run was ended.".to_owned());
     }
 
@@ -665,8 +666,10 @@ impl OrbitPanel {
             return self.on_list_key(key, cx);
         }
         if let Opening::Failed(_) = self.opening {
-            if key.key() == Key::Enter {
-                self.opening = Opening::Needed;
+            match key.key() {
+                Key::Enter => self.opening = Opening::Needed,
+                Key::Char('l') => self.open_list(cx),
+                _ => {}
             }
             return;
         }
@@ -1035,6 +1038,10 @@ impl OrbitPanel {
         }
         if self.back.is_some() {
             return "Esc now  [ ] one step  { } a tenth of a period".to_owned();
+        }
+        // The other keys are for a run, and there is none.
+        if matches!(self.opening, Opening::Failed(_)) {
+            return "Enter try again  l the runs that are here".to_owned();
         }
         [
             "Space play or pause",
@@ -1474,7 +1481,7 @@ impl Panel for OrbitPanel {
             }
             PanelMsg::Completion(done) => self.on_completion(done, cx),
             PanelMsg::Host(HostMessage::StudioRun { news, .. }) => match news {
-                StudioNews::Now { run } if run.id == self.id() => self.take(run),
+                StudioNews::Now { run } if run.id == self.id() => self.take(*run),
                 StudioNews::Now { .. } => {}
                 StudioNews::Ended => self.gone(),
                 StudioNews::Lost { reason } => self.lost = Some(reason),

@@ -172,7 +172,7 @@ impl Bench {
 
     fn push(&mut self, run: StudioRun) {
         let resource = resource(&run.id);
-        self.hear(resource, StudioNews::Now { run });
+        self.hear(resource, StudioNews::Now { run: Box::new(run) });
     }
 
     fn hear(&mut self, resource: ResourceRef, news: StudioNews) {
@@ -650,6 +650,18 @@ fn a_refusal_is_said_and_can_be_tried_again() {
     // Ended somewhere else.
     bench.hear(resource("orbits"), StudioNews::Ended);
     bench.says("This run was ended. Press Enter to try again.");
+
+    // No key is offered that needs a run, and the way to another one is.
+    assert!(!bench.text().contains("play or pause"));
+    bench.says("l the runs that are here");
+    bench.press("l");
+    bench.answer(CompletionPayload::StudioRuns(StudioRuns {
+        runs: vec![run("b1", 12)],
+        unreadable: vec![],
+    }));
+    bench.says("paused at day");
+    bench.key(Key::Enter);
+    assert_eq!(bench.panes().len(), 2);
 }
 
 #[test]

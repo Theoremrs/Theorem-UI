@@ -889,7 +889,15 @@ impl WorkPanel {
 
     // ---- other views ----
 
-    /// The file of the pick, when it is one that can be read as text.
+    /// Whether `node` is a program that was looked into.
+    fn is_program(&self, node: &WorkNode) -> bool {
+        let known = self.known.get(&node.id);
+        let binary = known.and_then(|shown| shown.binary.as_ref());
+        binary.is_some_and(|binary| binary.all_sections > 0)
+    }
+
+    /// The file of the pick. A build may be a document or a picture, and what
+    /// is there says itself what it is; for a program this pane knows better.
     fn file(&self) -> Result<String, &'static str> {
         if let Some(all) = &self.all {
             let listed = self.index(&self.pick).and_then(|at| all.files.get(at));
@@ -898,7 +906,7 @@ impl WorkPanel {
         }
         match self.picked() {
             None => Err("Pick something first."),
-            Some(node) if node.kind == WorkKind::Artifact => {
+            Some(node) if self.is_program(node) => {
                 Err("It is a binary. Enter shows what is in it.")
             }
             Some(node) => node.path.clone().ok_or("No file is known of it."),
@@ -967,10 +975,15 @@ impl WorkPanel {
         };
         let file = self.work.as_ref().and_then(|work| work.file.clone());
         let title = self.work.as_ref().map(|work| work.title.clone());
+        // A build is no text: what is told of it is in the list that names it.
+        let built = self
+            .picked()
+            .is_some_and(|node| node.kind == WorkKind::Artifact);
+        let its_own = self.file().ok().filter(|_| !built);
         let excerpt: String = text.chars().take(EXCERPT_LIMIT).collect();
         let excerpt_cut = excerpt.len() < text.len();
         cx.refer(SourceReference {
-            path: self.file().ok().or(file).or(title).unwrap_or_default(),
+            path: its_own.or(file).or(title).unwrap_or_default(),
             range: None,
             label: Some(label.clone()),
             excerpt: Some(excerpt),

@@ -960,6 +960,26 @@ fn the_file_of_something_opens_at_its_line_then_and_by_its_history() {
 }
 
 #[test]
+fn a_build_that_is_no_program_opens_as_the_file_it_is() {
+    let mut bench = Bench::showing("quiet");
+    bench.at("viewer-bin");
+    // Read again, it is a document: nothing in it is a program's.
+    bench.strike(Key::Char('R'), Mods::NONE);
+    let sent = bench.one();
+    bench.answer(&sent);
+    let sent = bench.one();
+    let (operation, arguments) = question(&sent.body).expect("a question");
+    let mut answer = bench.owner.answer(operation, &arguments).expect("known");
+    answer["binary"]["allSections"] = json!(0);
+    answer["binary"]["sections"] = json!([]);
+    bench.reply(&sent, Outcome::Accepted, payload(operation, answer));
+    bench.press("o");
+    let opened = bench.others("document");
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(opened[0]["path"], "target/orbit-viewer");
+}
+
+#[test]
 fn what_theo_is_told_is_what_is_on_show_and_nothing_is_sent() {
     let mut bench = Bench::showing("quiet");
     bench.at("viewer-bin");

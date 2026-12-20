@@ -207,7 +207,7 @@ pub struct StudioPreview {
 pub enum StudioNews {
     /// As it is now. It stands on its own: a view that missed an earlier one
     /// has lost nothing, and an older one is ignored.
-    Now { run: StudioRun },
+    Now { run: Box<StudioRun> },
     /// It was ended for good.
     Ended,
     /// It cannot be read for the time being, so nothing is known of it but how

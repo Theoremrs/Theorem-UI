@@ -238,6 +238,27 @@ fn it_lists_what_the_focused_panel_offers_then_the_tools_and_the_workbench() {
 }
 
 #[test]
+fn its_chord_and_its_row_under_more_tools_both_list_what_the_last_panel_offers() {
+    let Desk { mut m, .. } = desk(200);
+    key(&mut m, Key::Char('a'), Mods::CTRL | Mods::ALT);
+    assert_eq!(m.picker().page(), Page::Commands);
+    assert!(row(&m, "page.save").availability.is_available());
+    key(&mut m, Key::Esc, Mods::empty());
+
+    act(&mut m, "picker.open", Actor::Human);
+    type_text(&mut m, "more");
+    key(&mut m, Key::Enter, Mods::empty());
+    assert_eq!(m.picker().page(), Page::More);
+    type_text(&mut m, "commands");
+    let found = rows(&m);
+    assert_eq!(found[0].action.as_str(), "picker.commands", "{found:?}");
+    assert_eq!(found[0].shortcut.as_deref(), Some("Ctrl+Alt+A"));
+    key(&mut m, Key::Enter, Mods::empty());
+    assert_eq!(m.picker().page(), Page::Commands);
+    assert_eq!(rows(&m)[0].action.as_str(), "page.save");
+}
+
+#[test]
 fn a_command_says_it_starts_a_process_only_when_its_registration_does() {
     let Desk { mut m, .. } = desk(200);
     act(&mut m, "picker.commands", Actor::Human);

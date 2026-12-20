@@ -952,6 +952,9 @@ pub struct Session {
     /// status row leaves that hint out. The drawer's prompt is the session's
     /// own and keeps it.
     hint_in_footer: bool,
+    /// Whether the person asked for less motion: the sign that something runs
+    /// stands still, and its words say the rest.
+    still: bool,
     /// Whether the panel draws the waiting approval in a region of its own, so the status
     /// row leaves it out.
     approval_elsewhere: bool,
@@ -1019,6 +1022,7 @@ impl Session {
             has_output: false,
             notice: None,
             hint_in_footer: false,
+            still: false,
             approval_elsewhere: false,
             lines: Vec::new(),
             prefixes: BTreeMap::new(),
@@ -1913,11 +1917,9 @@ impl Session {
                 Span::styled(approval.summary.clone(), Style::new().fg(palette().muted)),
             ])
         } else if self.snapshot.running {
+            let sign = if self.still { SPINNER[0] } else { spinner() };
             Line::from(vec![
-                Span::styled(
-                    format!(" {} ", spinner()),
-                    Style::new().fg(palette().accent),
-                ),
+                Span::styled(format!(" {sign} "), Style::new().fg(palette().accent)),
                 Span::styled(
                     self.snapshot
                         .activity

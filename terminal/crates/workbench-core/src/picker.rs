@@ -1271,6 +1271,7 @@ mod tests {
             titles,
             [
                 "Files",
+                "Commands",
                 "Change profile / Attach session",
                 "New page",
                 "Diagnostics",
