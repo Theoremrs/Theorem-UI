@@ -98,6 +98,10 @@ function owner(
       onVisibility?.(next)
       await settle()
     },
+    /** The computer sleeps: the time goes by, and what came due meanwhile runs on waking. */
+    sleep(ms: number) {
+      now += ms
+    },
     async pass(ms: number) {
       const until = now + ms
       await settle()
@@ -324,6 +328,40 @@ describe('a hidden tab', () => {
     await here.setHidden(false)
     await here.pass(HOUR)
     expect(here.asks).toEqual([0, HOUR + 1_000, HOUR + 6_000, HOUR + 21_000])
+  })
+})
+
+describe('a computer that sleeps during a wait', () => {
+  test('goes on with the tries it had left, so one on waking before the network is back is not the last', async () => {
+    const network = { back: false }
+    const here = owner((call) =>
+      call && network.back ? undefined : unavailable(),
+    )
+    const host = here.create()
+    await here.pass(2_000)
+    expect(here.asks).toEqual([0, 1_000])
+    here.sleep(HOUR)
+    await here.pass(0)
+    // On waking, a second into the five it was waiting for, with the network not there yet.
+    expect(here.asks).toEqual([0, 1_000, HOUR + 2_000])
+    expect(host.state).toBe('waiting')
+    network.back = true
+    await here.pass(15_000)
+    expect(here.asks).toEqual([0, 1_000, HOUR + 2_000, HOUR + 17_000])
+    expect(host.state).toBe('up')
+  })
+
+  test('does not bring forward a Retry-After that has not run out', async () => {
+    const here = owner((call) =>
+      call ? undefined : unavailable({ 'retry-after': '20' }),
+    )
+    here.create()
+    await here.pass(5_000)
+    here.sleep(10_000)
+    await here.pass(4_999)
+    expect(here.asks).toEqual([0])
+    await here.pass(1)
+    expect(here.asks).toEqual([0, 20_000])
   })
 })
 

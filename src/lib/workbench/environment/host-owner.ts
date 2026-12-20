@@ -245,10 +245,14 @@ export function createHostOwner(
       startByItself()
       return
     }
+    const { leftMs } = wait
     wait.timer = clock.setTimeout(() => {
+      // A computer that slept wakes long after the wait was over. Only the wait itself was spent on the
+      // host: the first try on waking often comes before the network does, and needs the rest.
+      shownSince = Math.max(shownSince ?? 0, clock.now() - leftMs)
       count()
       startByItself()
-    }, wait.leftMs)
+    }, leftMs)
   }
 
   function startByItself() {
