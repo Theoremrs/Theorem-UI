@@ -277,6 +277,7 @@ impl fmt::Debug for Msg {
             Self::ReducedMotion(on) => f.debug_tuple("ReducedMotion").field(on).finish(),
             Self::Companion(on) => f.debug_tuple("Companion").field(on).finish(),
             Self::Immersive(on) => f.debug_tuple("Immersive").field(on).finish(),
+            Self::Corner(px) => f.debug_tuple("Corner").field(px).finish(),
             Self::Host(m) => f.debug_tuple("Host").field(m).finish(),
             Self::Completion(c) => f.debug_tuple("Completion").field(c).finish(),
             Self::Action { id, actor } => f

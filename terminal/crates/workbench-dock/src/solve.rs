@@ -97,6 +97,17 @@ pub struct GroupFrame {
     pub overlay: bool,
     /// The pane controls at the end of the strip, when configured and room allows.
     pub controls: Vec<ControlFrame>,
+    /// The column where the strip's room for tabs ends: before its pane
+    /// controls, and before the host's own buttons in the corner.
+    pub tabs_end: u16,
+}
+
+/// Where the host's own buttons are: the top right corner of the area, and
+/// how many cells they reach in from it.
+#[derive(Clone, Copy)]
+struct Corner {
+    at: (u16, u16),
+    cells: u16,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,6 +289,14 @@ impl Dock {
             focused: None,
         };
         let focus = self.layout.focused();
+        let corner = Corner {
+            at: (area.right(), area.y),
+            cells: if self.cfg.corner_px > 0.0 {
+                m.cols_ceil(self.cfg.corner_px)
+            } else {
+                0
+            },
+        };
         let hidden: BTreeSet<GroupId> = self
             .groups
             .iter()
@@ -288,7 +307,9 @@ impl Dock {
         // Maximized: one group takes everything.
         if let Some(max) = self.maximized.filter(|g| !hidden.contains(g)) {
             frame.presentation = Presentation::Maximized;
-            frame.groups.push(self.group_frame(max, area, focus, false));
+            frame
+                .groups
+                .push(self.group_frame(max, area, focus, corner, false));
             for id in self.layout.pane_ids() {
                 if id != max {
                     let why = if hidden.contains(&id) {
@@ -358,7 +379,9 @@ impl Dock {
                 &mut frame.splitters,
             );
             for (id, rect) in placed {
-                frame.groups.push(self.group_frame(id, rect, focus, false));
+                frame
+                    .groups
+                    .push(self.group_frame(id, rect, focus, corner, false));
             }
         } else {
             // One principal panel at a time; the others keep their tabs.
@@ -378,7 +401,9 @@ impl Dock {
                     .or_else(|| live.first().copied())
             };
             if let Some(id) = shown {
-                frame.groups.push(self.group_frame(id, area, focus, false));
+                frame
+                    .groups
+                    .push(self.group_frame(id, area, focus, corner, false));
             }
             for id in live {
                 if Some(id) != shown {
@@ -403,7 +428,9 @@ impl Dock {
                 open,
             });
             if open {
-                frame.groups.push(self.group_frame(id, rect, focus, true));
+                frame
+                    .groups
+                    .push(self.group_frame(id, rect, focus, corner, true));
             }
         }
 
@@ -416,7 +443,14 @@ impl Dock {
         frame
     }
 
-    fn group_frame(&self, id: GroupId, rect: Rect, focus: GroupId, overlay: bool) -> GroupFrame {
+    fn group_frame(
+        &self,
+        id: GroupId,
+        rect: Rect,
+        focus: GroupId,
+        corner: Corner,
+        overlay: bool,
+    ) -> GroupFrame {
         let group = &self.groups[&id];
         let strip_h = rect.height.min(1);
         let tab_strip = Rect::new(rect.x, rect.y, rect.width, strip_h);
@@ -439,13 +473,20 @@ impl Dock {
         } else {
             Vec::new()
         };
-        let tabs_area = if room {
-            Rect {
-                width: tab_strip.width - CONTROLS_CELLS,
-                ..tab_strip
-            }
+        let controls_cells = if room { CONTROLS_CELLS } else { 0 };
+        let kept = if corner.cells > 0 && (rect.right(), rect.y) == corner.at {
+            // A strip too short for both keeps the width of a short tab: the
+            // buttons cover what is past it.
+            corner
+                .cells
+                .min(tab_strip.width.saturating_sub(8))
+                .max(controls_cells)
         } else {
-            tab_strip
+            controls_cells
+        };
+        let tabs_area = Rect {
+            width: tab_strip.width - kept,
+            ..tab_strip
         };
         let latch = self
             .close_latch
@@ -465,6 +506,7 @@ impl Dock {
             focused: id == focus,
             overlay,
             controls,
+            tabs_end: tabs_area.right(),
         }
     }
 

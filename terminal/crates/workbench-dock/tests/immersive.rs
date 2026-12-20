@@ -122,3 +122,44 @@ fn chrome_off_is_the_classic_dock() {
     assert_eq!(upper.bottom() + GUTTER, lower.y);
     assert_exact_tiling(&f);
 }
+
+#[test]
+fn the_corner_strip_keeps_its_tabs_clear_of_the_hosts_own_buttons() {
+    let (mut d, r, below) = immersive_dock();
+    for n in 0..4 {
+        for group in [r.tools, below, r.main] {
+            d.open_panel(tab(&format!("more-{n}-{group:?}")), OpenAt::Group(group))
+                .unwrap();
+        }
+    }
+    let before = d.solve(area(160, 40), m());
+    d.set_corner(100.0); // cells are 8 pixels wide: 13 of them
+    let after = d.solve(area(160, 40), m());
+    let corner = after.group(r.tools).unwrap();
+    assert_eq!(corner.tabs_end, corner.tab_strip.right() - 13);
+    assert!(
+        corner
+            .tabs
+            .iter()
+            .all(|t| t.rect.right() <= corner.tabs_end)
+    );
+    assert!(corner.tabs_after + corner.tabs_before > 0);
+    assert_eq!(corner.controls, before.group(r.tools).unwrap().controls);
+    // Only the strip under them; the pane below and the one beside keep theirs.
+    for group in [below, r.main] {
+        assert_eq!(after.group(group), before.group(group));
+    }
+
+    // The active tab of a strip that is mostly buttons is still listed.
+    let narrow = d.solve(area(20, 20), m());
+    let [only] = &narrow.groups[..] else {
+        panic!("one pane at that width: {narrow:?}");
+    };
+    assert!(only.tabs.iter().any(|t| t.active), "{only:?}");
+
+    // Without them, and for a number that is none, it is as it was.
+    for none in [0.0, f32::NAN, -4.0] {
+        d.set_corner(none);
+        assert_eq!(d.solve(area(160, 40), m()), before);
+    }
+}

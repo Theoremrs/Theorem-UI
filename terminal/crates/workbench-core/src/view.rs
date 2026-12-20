@@ -266,11 +266,7 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
     if presentation.is_empty() && overflow.is_empty() {
         return;
     }
-    // The strip's end before its pane controls, if it has them.
-    let end = group
-        .controls
-        .first()
-        .map_or(strip.right(), |c| c.rect.x.saturating_sub(1));
+    let end = group.tabs_end;
     // The cells after the last tab, plus that tab's trailing space.
     let used = group.tabs.last().map_or(strip.x, |t| t.rect.right());
     let room = usize::from(end.saturating_sub(used)) + usize::from(!group.tabs.is_empty());

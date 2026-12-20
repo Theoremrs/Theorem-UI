@@ -1351,6 +1351,13 @@ impl WorkbenchHandle {
         self.send(Msg::Immersive(immersive));
     }
 
+    /// How far the page's own buttons reach into the grid's top right corner,
+    /// in pixels from its right edge (zero without any). The strip there keeps
+    /// its tabs clear of them.
+    pub fn set_corner(&self, px: f32) {
+        self.send(Msg::Corner(px));
+    }
+
     /// Serialized view state of the hosted panel in single-panel mode (JSON).
     pub fn panel_state(&self) -> Option<String> {
         self.core
@@ -2382,13 +2389,6 @@ mod tests {
         assert_eq!(g[2].1, moved[2].1);
     }
 
-    #[test]
-    fn every_panel_of_the_default_arrangement_still_moves_and_closes() {
-        let mut core = core();
-        granted(&mut core, &["files", "threads", "scm"]);
-        core.step(WIDE, CELL, Theme::plain());
-        core.focus("threads.focus");
-        core.focus("workbench.move.right");
     /// The conversation the page opens with, which was never started: its key
     /// is this page's own and it is kept under `new`.
     fn never_started(core: &mut Core, revision: u64, key: &str) {
@@ -2518,6 +2518,13 @@ mod tests {
         assert!(!saved.contains("for later") && !saved.contains("something else"));
     }
 
+    #[test]
+    fn every_panel_of_the_default_arrangement_still_moves_and_closes() {
+        let mut core = core();
+        granted(&mut core, &["files", "threads", "scm"]);
+        core.step(WIDE, CELL, Theme::plain());
+        core.focus("threads.focus");
+        core.focus("workbench.move.right");
         let in_main = groups(&core)
             .into_iter()
             .find(|g| g.0 == theorem_workbench_dock::Role::Main)

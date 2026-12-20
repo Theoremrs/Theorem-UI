@@ -120,6 +120,10 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             }
             vec![]
         }
+        Msg::Corner(px) => {
+            model.dock.set_corner(px);
+            vec![]
+        }
         Msg::Host(message) => model.on_host(message),
         Msg::Completion(completion) => model.on_completion(completion),
         Msg::Action { id, actor } => model.run_action(id, actor, None),
@@ -422,18 +426,14 @@ impl Model {
             return;
         }
         self.dirty = true;
-        self.call(&target, Mode::Silent, |p, cx| {
-            p.update(PanelMsg::Reference(reference), cx)
-        });
-    }
         let name = reference
             .label
             .clone()
             .unwrap_or_else(|| reference.path.clone());
         let earlier = self.transient.take();
-
-    /// A panel asked for another thread to be the open conversation. The
-    /// conversation panel is the one that switches (its answer is what names
+        self.call(&target, Mode::Silent, |p, cx| {
+            p.update(PanelMsg::Reference(reference), cx)
+        });
         // A refusal is a notice already. What was added is said by the pane
         // itself, where it can be seen.
         if self.transient.is_some() {
@@ -462,6 +462,10 @@ impl Model {
             .groups
             .iter()
             .any(|g| g.active.as_ref().is_some_and(|a| a.0 == id.as_str()) && !g.body.is_empty())
+    }
+
+    /// A panel asked for another thread to be the open conversation. The
+    /// conversation panel is the one that switches (its answer is what names
     /// the thread it now shows), so the ask goes to it, on the same acting
     /// party, and the effect it emits is the panel's own. The focused one, else
     /// the first; none open means there is nothing to switch.
@@ -3967,6 +3971,23 @@ impl Model {
     }
 }
 
+/// What the conversation of a snapshot was called until its first message was
+/// stored, when the snapshot says it had another name.
+fn former_name(message: &HostMessage) -> Option<ResourceRef> {
+    let HostMessage::ConversationSnapshot {
+        resource: ResourceRef::Conversation { project, thread },
+        formerly: Some(former),
+        ..
+    } = message
+    else {
+        return None;
+    };
+    (former != thread).then(|| ResourceRef::Conversation {
+        project: project.clone(),
+        thread: former.clone(),
+    })
+}
+
 /// The resource a host message is about, and the revision it is stamped with.
 /// Messages that name no resource go to every panel.
 fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>) {
@@ -4004,23 +4025,6 @@ fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>)
         | TerminalExited { resource, .. }
         | TerminalConnectivity { resource, .. }
         | TerminalReport { resource, .. }
-/// What the conversation of a snapshot was called until its first message was
-/// stored, when the snapshot says it had another name.
-fn former_name(message: &HostMessage) -> Option<ResourceRef> {
-    let HostMessage::ConversationSnapshot {
-        resource: ResourceRef::Conversation { project, thread },
-        formerly: Some(former),
-        ..
-    } = message
-    else {
-        return None;
-    };
-    (former != thread).then(|| ResourceRef::Conversation {
-        project: project.clone(),
-        thread: former.clone(),
-    })
-}
-
         | StudioRun { resource, .. }
         | TableChanged { resource } => (Some(resource), None),
         FileChanged { .. }

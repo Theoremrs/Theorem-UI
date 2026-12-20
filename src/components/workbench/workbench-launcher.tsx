@@ -2,7 +2,7 @@
 // anchored beside the workbench's single open-work tab row. Selecting an item
 // runs the workbench core's native action (`handle.act`) and closes the menu at
 // once — never leaving a resting "Add tool" tab or adding a second tab strip.
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
 import { cn } from '@/lib/utils'
@@ -12,6 +12,8 @@ import type { LauncherEntry } from './launcher-menu'
 export interface WorkbenchLauncherHost {
   act: (action: string, panel?: string) => string
   agent_catalog?: () => string
+  /** Keeps the tabs of the strip under these buttons clear of them. */
+  set_corner?: (px: number) => void
 }
 
 type CatalogEntry = {
@@ -56,6 +58,17 @@ export function WorkbenchLauncher({
     () => new Map(),
   )
 
+  const buttons = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const box = buttons.current
+    const within = box?.offsetParent
+    if (!box || !within || !host.set_corner) return
+    host.set_corner(
+      within.getBoundingClientRect().right - box.getBoundingClientRect().left,
+    )
+    return () => host.set_corner?.(0)
+  }, [host, immersive])
+
   const run = (action: string) => {
     const active = document.activeElement
     if (
@@ -91,6 +104,7 @@ export function WorkbenchLauncher({
 
   return (
     <div
+      ref={buttons}
       data-slot="workbench-launcher"
       data-terminal-type=""
       className={cn(

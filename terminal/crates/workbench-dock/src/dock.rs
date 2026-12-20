@@ -225,6 +225,11 @@ impl Dock {
         self.cfg.pane_controls = pane_controls;
     }
 
+    /// How far the host's own buttons reach into the top right corner.
+    pub fn set_corner(&mut self, px: f32) {
+        self.cfg.corner_px = if px.is_finite() { px.max(0.0) } else { 0.0 };
+    }
+
     pub fn group(&self, id: GroupId) -> Option<&Group> {
         self.groups.get(&id)
     }

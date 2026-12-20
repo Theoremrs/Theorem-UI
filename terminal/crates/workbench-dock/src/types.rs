@@ -105,6 +105,9 @@ pub struct DockConfig {
     /// Whether each group's strip ends in its pane controls (split right,
     /// split down, maximize).
     pub pane_controls: bool,
+    /// How far the host's own buttons reach into the top right corner, from
+    /// the right edge. The strip under them keeps its tabs clear of them.
+    pub corner_px: f32,
 }
 
 impl Default for DockConfig {
@@ -121,6 +124,7 @@ impl Default for DockConfig {
             gutter_cols: 1,
             gutter_rows: 1,
             pane_controls: false,
+            corner_px: 0.0,
         }
     }
 }

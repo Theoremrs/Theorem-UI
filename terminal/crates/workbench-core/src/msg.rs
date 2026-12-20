@@ -90,6 +90,10 @@ pub enum Msg {
     /// Whether the workbench is the immersive workspace: panes tiled edge to
     /// edge with page-drawn seams, each strip carrying its pane controls.
     Immersive(bool),
+    /// How far the host's own buttons reach into the top right corner, in
+    /// pixels from the right edge; zero without any. The strip under them
+    /// keeps its tabs, and what it says about hidden ones, clear of them.
+    Corner(f32),
     Host(HostMessage),
     Completion(Completion),
     Action {
