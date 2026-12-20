@@ -300,3 +300,19 @@ real settings page. This is rendered fixture evidence, not a production rollout.
 Screenshots: [composer](evidence/output-settings/composer-390.png),
 [style dialog](evidence/output-settings/output-style-390.png),
 [settings](evidence/output-settings/settings-390.png).
+
+## 2026-12-19 — Responsive navigation in the Spaces integration
+
+At `fc50927a`, shrinking the shell from 1920px to 320px left focus on
+“Workspace and sidebar options” in the collapsed split. Chromium still
+reported a visible button inside the zero-width panel. The sidebar now
+shares the split's visibility state. Collapsing returns a floating panel to
+its mounted slot and hides the slot, allowing the existing focus transfer
+to reach “Open sidebar” without discarding sidebar state.
+
+Local Chromium passed all 58 checks in `bun run oracle:interactions`,
+including the starting focus, hidden panel and destination focus checks.
+All seven `bun run oracle:navigation-export` checks and eight sidebar and
+responsive dock unit tests passed. These checks use the local story shell.
+Production acceptance still requires the matching deployed engine and a
+signed-in Spaces session.

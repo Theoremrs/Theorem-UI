@@ -248,6 +248,7 @@ function DockView() {
   )
 }
 const PANEL = 'panel'
+const SidebarVisible = createContext(true)
 
 function DrawerGlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
@@ -272,8 +273,13 @@ function GlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
   const mode = useShellMode()
   const grounded = mode === 'notes' && writing
-  const hasFocusedArtifact = useArtifactRuntimes((s) => s.expanded !== undefined)
-  const floating = hasFocusedArtifact && mode === 'chat'
+  const hasFocusedArtifact = useArtifactRuntimes(
+    (s) => s.expanded !== undefined,
+  )
+  // A zero-width split can still expose its overflow to keyboard navigation.
+  // Hide the mounted slot and bring a floated card back into it on collapse.
+  const visible = useContext(SidebarVisible)
+  const floating = visible && hasFocusedArtifact && mode === 'chat'
   const float = useSidebarFloat()
   const slot = useRef<HTMLDivElement>(null)
   const [layer] = useState(() => {
@@ -293,7 +299,12 @@ function GlassPanel() {
 
   return (
     <>
-      <div ref={slot} data-sidebar-slot="" className="h-full w-full" />
+      <div
+        ref={slot}
+        hidden={!visible}
+        data-sidebar-slot=""
+        className="h-full w-full"
+      />
       {createPortal(
         <FloatingCard grounded={grounded}>
           <ContextPanel />
@@ -395,8 +406,9 @@ function SheetSplit({
     setSplit(api)
   }
 
+  const sidebarVisible = panelOpen && !overlay
   useEffect(() => {
-    split?.getPanel(PANEL)?.api.setVisible(panelOpen && !overlay)
+    split?.getPanel(PANEL)?.api.setVisible(sidebarVisible)
     const element = host.current?.querySelector<HTMLElement>('.sheet-split')
     const frame = requestAnimationFrame(() => {
       if (element) split?.layout(element.clientWidth, element.clientHeight)
@@ -434,7 +446,7 @@ function SheetSplit({
       ;(counterpart ?? trigger ?? controls[0])?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [split, panelOpen, overlay])
+  }, [split, sidebarVisible, overlay])
 
   // The width a drag leaves the panel at is the width it reopens with, and an
   // external width update (such as the floated sash over a full-bleed stage)
@@ -457,7 +469,7 @@ function SheetSplit({
     }
   }, [split, preferredWidth])
 
-  const compactHeaderNeeded = overlay || !panelOpen
+  const compactHeaderNeeded = !sidebarVisible
   const handleCompactOpenSidebar = useCallback(() => {
     if (overlay) onOpenSidebar()
     else useShell.getState().setPanelOpen(panelMode, true)
@@ -512,13 +524,15 @@ function SheetSplit({
           </div>
         )}
         <div className="min-h-0 flex-1">
-          <SplitviewReact
-            className="sheet-split dockview-theme-theorem h-full w-full"
-            orientation={Orientation.HORIZONTAL}
-            proportionalLayout={false}
-            components={splitComponents}
-            onReady={onReady}
-          />
+          <SidebarVisible.Provider value={sidebarVisible}>
+            <SplitviewReact
+              className="sheet-split dockview-theme-theorem h-full w-full"
+              orientation={Orientation.HORIZONTAL}
+              proportionalLayout={false}
+              components={splitComponents}
+              onReady={onReady}
+            />
+          </SidebarVisible.Provider>
         </div>
       </div>
     </DockRouteContext.Provider>
