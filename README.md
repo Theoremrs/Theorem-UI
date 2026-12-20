@@ -105,7 +105,10 @@ Once the stack is up, set `E2E_DATA_DIR` to the printed path in the second
 terminal and run `bun run e2e:notes` and `bun run e2e:composer-live`.
 Notes simulates an HTML 503 on the first snapshot, checks that the editor
 is unavailable rather than claiming a save, then retries on the same note
-and verifies real edits. This does not reproduce Cloudflare's memory limit.
+and verifies real edits. A note stays inert while Editor.js installs the
+keyboard and save handlers. The browser check waits for that handover
+before typing, then verifies the title and body were saved as separate
+blocks. This does not reproduce Cloudflare's memory limit.
 
 After `bun install --frozen-lockfile`, run `bun run build:output-frame`
 and `sh terminal/build.sh` before `bun run typecheck`. Use

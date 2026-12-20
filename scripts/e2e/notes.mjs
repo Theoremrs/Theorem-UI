@@ -25,7 +25,9 @@ const SETTLE = 90_000
 const notesNav = page.getByRole('navigation', { name: 'Notes' })
 const trashNav = page.getByRole('navigation', { name: 'Trash' })
 const editor = page.locator('[data-note-engine]:visible').first()
-const editable = editor.locator('.ce-block [contenteditable="true"]')
+const editable = editor.locator(
+  '.note-engine__holder:not([inert]) .ce-block [contenteditable="true"]',
+)
 const documentIdOf = () =>
   decodeURIComponent(new URL(page.url()).pathname.split('/')[2] ?? '')
 
@@ -160,7 +162,7 @@ const createBlankNote = async ({ failSnapshot = false } = {}) => {
           .getByText('Not saved', { exact: true })
           .first()
           .isVisible()) &&
-        (await editable.count()) === 0,
+        (await editor.locator('[contenteditable="true"]').count()) === 0,
       message,
     )
     await page.unroute(snapshot)
