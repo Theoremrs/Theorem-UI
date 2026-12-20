@@ -240,6 +240,13 @@ export interface EnvironmentOptions<TClient extends HostClient> {
   retryOptions?: HostOwnerOptions
 }
 
+/** The host turns away a session that holds: a refusal, which signing in would not change. */
+const notAccepted = () =>
+  Object.assign(
+    new Error('The workspace did not accept your sign-in. Try again in a moment.'),
+    { statusCode: 403 },
+  )
+
 type LiveRoute = NonNullable<HostClient['remoteWorkspaces']['live']>
 type LiveStream = Awaited<ReturnType<LiveRoute>>
 
@@ -390,7 +397,7 @@ export function createEnvironment<TClient extends HostClient>(
   }
 
   /** Bootstrap, verify readiness & authority epoch, then ask the host to open the workspace. */
-  async function attach(fresh: boolean, signal?: AbortSignal) {
+  async function attach(fresh: boolean, signal?: AbortSignal): Promise<void> {
     const boot =
       !fresh && cachedBootstrap !== undefined
         ? cachedBootstrap
@@ -401,13 +408,15 @@ export function createEnvironment<TClient extends HostClient>(
     try {
       await openOnHost(signal)
     } catch (error) {
-      // Refusing the token refuses no one: the server has restarted or the token ran out. The session
-      // is read anew, once, and names the authority that holds now.
-      if (fresh || !refusesToken(error) || over(signal)) throw error
-      const renewed = await options.bootstrap(true)
-      if (over(signal)) return
-      verifyAndApplyBootstrap(renewed)
-      await openOnHost(signal)
+      if (over(signal)) throw error
+      const signedOut = statusOf(error) === 401
+      // Refusing the token refuses no one: the server has restarted or the token ran out. A 401 is about
+      // the session this page last read, which may have ended or been replaced since. Either way the
+      // session is read anew, once, and says who is signed in and under which authority.
+      if (!fresh && (signedOut || refusesToken(error)))
+        return attach(true, signal)
+      // Only the session's own 401 means nobody is signed in. This one has just been read and holds.
+      throw signedOut ? notAccepted() : error
     }
   }
 
@@ -560,11 +569,15 @@ export function createEnvironment<TClient extends HostClient>(
   }
   if (openStream) client.remoteWorkspaces.live = heldLive as unknown as LiveRoute
 
+  /** Opening again answers both: the host lost the workspace, or it knows of another session than this page. */
+  const wantsOpening = (error: unknown) =>
+    codeOf(error) === NOT_OPEN || statusOf(error) === 401
+
   async function connectNow() {
     try {
       await connectStream()
     } catch (error) {
-      if (codeOf(error) === NOT_OPEN) reopen().catch(() => undefined)
+      if (wantsOpening(error)) reopen().catch(() => undefined)
       else owner.lost(error)
     }
   }
@@ -594,7 +607,7 @@ export function createEnvironment<TClient extends HostClient>(
       try {
         await connectStream()
       } catch (error) {
-        if (tried.opened || codeOf(error) !== NOT_OPEN) throw error
+        if (tried.opened || !wantsOpening(error)) throw error
         await open(true)
         await connectStream()
       }

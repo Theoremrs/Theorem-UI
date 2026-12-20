@@ -278,9 +278,10 @@ describe('recovery', () => {
       throw new HttpError(401)
     })
     await expect(environment.reopen()).rejects.toBeDefined()
+    // The session was read for it and holds, so nobody is signed out: the host refused them.
     expect(environment.availability).toMatchObject({
       status: 'unavailable',
-      cause: 'signed_out',
+      cause: 'forbidden',
     })
   })
 })

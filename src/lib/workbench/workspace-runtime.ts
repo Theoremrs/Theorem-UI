@@ -518,6 +518,9 @@ function createRuntimeEntry(
       entry.retire({ code: 'authority_changed', account })
     } else if (availability.cause === 'account_changed') {
       entry.retire({ code: 'account_changed', account: undefined })
+    } else if (availability.cause === 'signed_out') {
+      // Read by the environment, not by the watch: it ends the same way, so the next sign-in is noticed.
+      entry.retire({ code: 'signed_out', account: undefined })
     }
   })
 

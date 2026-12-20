@@ -502,6 +502,94 @@ describe('RW02 · another account, or none', () => {
     expect(here.field('Program')!.value).toBe('')
   })
 
+  // A session that ends is heard of twice: from the host, which answers 401, and from the session itself.
+  for (const [who, epoch] of [
+    ['alice', 'epoch:a'],
+    ['bob', 'epoch:b'],
+  ] as const)
+    for (const order of [
+      'the host says so before the page has read its session',
+      'the page has read its session before the host says so',
+      'the host says so once someone has signed in again',
+    ] as const)
+      test(`signed out, and ${order}: ${who === 'alice' ? 'the same person, under the same epoch, is let back in' : 'another account is asked first'}`, async () => {
+        const here = await open(readySession('alice', 'epoch:a'))
+        const { clock, server } = here
+        await opened(here, 1)
+        await clock.until(() => server.lives.length === 1, 'the stream')
+        await here.fill('Program', 'alice/secret-tool')
+        const signIn = () => (server.session = readySession(who, epoch))
+        const signedOut = () =>
+          Response.json({ title: 'Signed out' }, { status: 401 })
+        let late: ((answer: Response) => void) | undefined
+        let refusals = 0
+        server.session = 'signed_out'
+        server.intercept = ({ path }) => {
+          if (!path.startsWith('/api/environment/')) return undefined
+          refusals += 1
+          if (order.startsWith('the page'))
+            return new Promise<Response>((resolve) => (late = resolve))
+          if (order.endsWith('again')) {
+            server.intercept = undefined
+            signIn()
+          }
+          return signedOut()
+        }
+        server.lives[0]!.end()
+        await clock.until(() => refusals, 'what the host is asked')
+        if (!order.endsWith('again')) {
+          if (late) {
+            await here.focus()
+            late(signedOut())
+          }
+          await clock.pass(10 * MINUTES, 5_000)
+          expect(here.messageIn()).toBe('Sign in to access this workspace.')
+          expect(refusals).toBe(1)
+          expect(server.opens()).toHaveLength(1)
+          server.intercept = undefined
+          signIn()
+          await here.focus()
+        }
+        await clock.pass(5 * MINUTES, 5_000)
+
+        if (who === 'alice') {
+          expect(here.messageIn()).toBeUndefined()
+          expect(opensOf(here)).toEqual(
+            Array<string>(2).fill('csrf:alice:epoch:a'),
+          )
+        } else {
+          expect(here.messageIn()).toStartWith('A different account')
+          expect(opensOf(here)).toEqual(['csrf:alice:epoch:a'])
+          await here.press('Try again')
+          await opened(here, 2)
+          expect(opensOf(here).at(-1)).toBe('csrf:bob:epoch:b')
+          expect(here.field('Program')!.value).toBe('')
+        }
+        expect(await isAvailable(here)).toBe(true)
+      })
+
+  test('a host that answers 401 while the session holds is asked twice, says it was a refusal, and opens when asked', async () => {
+    const here = await open(readySession('alice', 'epoch:a'), {
+      prepare: (server) => {
+        server.open = () => Response.json({}, { status: 401 })
+      },
+    })
+    const { clock, server } = here
+    for (let look = 0; look < 5; look += 1) {
+      await clock.pass(MINUTES, 5_000)
+      await here.focus()
+    }
+    expect(server.opens()).toHaveLength(2)
+    expect(here.messageIn()).toBe(
+      'The workspace did not accept your sign-in. Try again in a moment.',
+    )
+    server.open = (workspace) =>
+      Response.json({ workspace_id: workspace, active: true })
+    await here.press('Try again')
+    await opened(here, 3)
+    expect(await isAvailable(here)).toBe(true)
+  })
+
   test('a panel opened by someone signed out offers the sign-in, and opens once they are signed in', async () => {
     const here = await open('signed_out')
     const { clock, server } = here
