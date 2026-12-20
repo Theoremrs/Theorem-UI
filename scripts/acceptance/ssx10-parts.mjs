@@ -7,7 +7,7 @@
 // fenced picks are read from the product through `window.__theoremProductRuntime`
 // (src/lib/theorem/spatial-runtime-bridge.ts). Nothing here computes a pass or a fail, and
 // nothing stands in for the product: what cannot be observed is reported as such.
-import { deepStrictEqual } from 'node:assert/strict'
+import { deepStrictEqual, ok } from 'node:assert/strict'
 import { Matrix4, Vector4 } from 'three'
 
 /** A block with as many bosses on top as asked: a part with a face a later edit removes. */
@@ -673,9 +673,74 @@ async function viewRecord(page, made, spaceId) {
   }
 }
 
-async function mountId(page, patchId) {
-  const frame = await page.evaluate((v) => window.__theoremProductRuntime.world.drawnFrame(v), viewIdOf(patchId))
-  return frame ? frame.frameId.split(':')[0] : null
+function drawnCamera(frame) {
+  const orientation = [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => frame.view[i])
+  const p = frame.projection
+  const perspective = p[11] === -1 && p[15] === 0
+  ok(perspective || (p[11] === 0 && p[15] === 1), 'Unexpected drawn projection form')
+  // Remove the renderer's output size and screen-space pivot. The world
+  // camera uses the anchor height to choose its focal length and clip planes.
+  const anchorFraction = perspective ? 1 + p[9] : 1 - p[13]
+  const anchorHeight = frame.surface[3] * anchorFraction
+  ok(anchorHeight > 0, 'Missing drawn camera anchor')
+  return {
+    orientation,
+    projection: perspective
+      ? [p[11], p[15], p[0] * frame.surface[2] / anchorHeight, p[5] / anchorFraction, p[10], p[14] / anchorHeight]
+      : [p[11], p[15], p[0] * frame.surface[2], p[5] * frame.surface[3], p[10] * anchorHeight, p[14]],
+  }
+}
+
+function sameDrawnCamera(actual, expected, phase) {
+  for (const channel of ['orientation', 'projection']) {
+    ok(actual[channel].every((value, i) => Math.abs(value - expected[channel][i]) < 1e-5),
+      `Drawn ${channel} changed during ${phase}`)
+  }
+}
+
+async function observeOfflinePatchRead(context, page, patchId) {
+  const matches = (request) => {
+    if (request.method() !== 'POST' ||
+        new URL(request.url()).pathname !== '/api/environment/v1/tools/patch/call')
+      return false
+    const body = request.postDataJSON()
+    return body?.action === 'get' && body.patch_id === patchId
+  }
+  const failed = []
+  const responses = []
+  const onFailure = (request) => {
+    if (matches(request)) failed.push(request.failure()?.errorText)
+  }
+  const onResponse = (response) => {
+    if (matches(response.request())) responses.push(response.status())
+  }
+  await context.setOffline(true)
+  page.on('requestfailed', onFailure)
+  page.on('response', onResponse)
+  try {
+    const outcome = await page.evaluate(async (patchId) => {
+      try {
+        await window.__theoremProductRuntime.parts.sendPatch({ action: 'get', patch_id: patchId })
+        return { resolved: true }
+      } catch (error) {
+        return {
+          resolved: false,
+          offline: !navigator.onLine,
+          fetchFailure: error.name === 'TheoremError' &&
+            error.cause instanceof TypeError && error.cause.message === 'Failed to fetch',
+        }
+      }
+    }, patchId)
+    deepStrictEqual(outcome, { resolved: false, offline: true, fetchFailure: true })
+    deepStrictEqual(responses, [], 'Offline native read returned an HTTP response')
+    ok(failed.length && failed.every((code) => code === 'net::ERR_INTERNET_DISCONNECTED'),
+      `No matching offline native transport failure: ${JSON.stringify(failed)}`)
+    return { patchId, requestAction: 'get', failures: failed }
+  } finally {
+    page.off('requestfailed', onFailure)
+    page.off('response', onResponse)
+    await context.setOffline(false)
+  }
 }
 
 async function editViewPlacement(page, owner, edit) {
@@ -748,11 +813,16 @@ async function viewIsolation(h, request) {
       }
 
       await openCanvas(h, page, a.patchId)
-      await settledFrame(page, a.patchId, renderedModel)
-      const mountBefore = await mountId(page, a.patchId)
+      const beforeOrbit = await settledFrame(page, a.patchId, renderedModel)
+      const mountBefore = beforeOrbit.frameId.split(':')[0]
       const ground = await emptyGround(page)
       await orbitWithMouse(page, ground, c.orbit_degrees)
-      await settledFrame(page, a.patchId, renderedModel)
+      const orbitedFrame = await settledFrame(page, a.patchId, renderedModel)
+      const orbitedCamera = drawnCamera(orbitedFrame)
+      ok(drawnCamera(beforeOrbit).orientation.some(
+        (value, i) => Math.abs(value - orbitedCamera.orientation[i]) > 1e-3,
+      ), 'Orbit did not change the rendered orientation')
+      trace.add('drawn-orbit', { before: beforeOrbit, after: orbitedFrame })
       const aAfter = await viewRecord(page, a, spaceId)
       trace.add('a-orbited', aAfter)
       const beforeMove = await readOwner(page, a.patchId)
@@ -805,23 +875,36 @@ async function viewIsolation(h, request) {
       trace.add('b-after', bAfterRecord)
       await storedModelKernelRuns(page, trace, 'b-after')
 
-      // Destroy A's mount, forget its camera on this device, then reopen A on its saved view.
       await h.waitForProductRuntime(page, '/spaces')
-      await page.evaluate((v) => window.__theoremProductRuntime.world.forgetCamera(v), viewIdOf(a.patchId))
-      trace.add('unmount-a-and-forget-local-camera', { viewId: viewIdOf(a.patchId) })
-      // Lose the transport after closing the view, and require a fresh native read after reconnect.
-      await context.setOffline(true)
-      try {
-        const disconnected = await readOwner(page, a.patchId).catch(() => null)
-        if (disconnected?.object_id === model.body.uri)
-          throw new Error('Native owner read unexpectedly succeeded offline')
-        trace.add('native-owner-read-unavailable-offline')
-      } finally {
-        await context.setOffline(false)
-      }
+      // Prime the signed-in session in this document so the offline read
+      // reaches the native patch transport instead of failing at bootstrap.
       deepStrictEqual(await readOwner(page, a.patchId), afterMove)
-      trace.add('reconnected-owner-read', afterMove)
+      const offline = await observeOfflinePatchRead(context, page, a.patchId)
+      trace.add('native-owner-read-unavailable-offline', offline)
+      const reconnected = await readOwner(page, a.patchId)
+      deepStrictEqual(reconnected, afterMove)
+      trace.add('reconnected-owner-read', reconnected)
+
+      // openCanvas navigates to a new document, preserving origin storage.
+      // Observe the product's own camera restoration before any bridge setter.
       await openCanvas(h, page, a.patchId)
+      const localFrame = await settledFrame(page, a.patchId, renderedModel)
+      const mountAfter = localFrame.frameId.split(':')[0]
+      ok(mountAfter !== mountBefore, 'Local restoration did not remount A')
+      sameDrawnCamera(drawnCamera(localFrame), orbitedCamera, 'local camera restoration')
+      const aReopened = await viewRecord(page, a, spaceId)
+      deepStrictEqual(aReopened, aAfter)
+      trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter, frame: localFrame })
+      await storedModelKernelRuns(page, trace, 'a-restored-locally')
+
+      // Clear the local camera and remount again to distinguish explicit
+      // application of a named server bookmark from local restoration.
+      await page.evaluate((v) => window.__theoremProductRuntime.world.forgetCamera(v), viewIdOf(a.patchId))
+      await openCanvas(h, page, a.patchId)
+      const clearedFrame = await settledFrame(page, a.patchId, renderedModel)
+      ok(drawnCamera(clearedFrame).orientation.some(
+        (value, i) => Math.abs(value - orbitedCamera.orientation[i]) > 1e-3,
+      ), 'Cleared local camera still rendered the orbited orientation')
       const reopenedFrom = await page.evaluate(
         async ({ spaceId, viewId }) => {
           const rt = window.__theoremProductRuntime
@@ -835,16 +918,17 @@ async function viewIsolation(h, request) {
             projection: saved.projection,
             fovDeg: saved.fovYDeg,
           })
-          return { found: true, revision: record.revision, bookmark }
+          return { found: true, revision: record.revision, bookmark, defaultBookmarkId: record.defaultView?.bookmarkId }
         },
         { spaceId, viewId: viewIdOf(a.patchId) },
       )
       if (!reopenedFrom.found) throw new Error('Saved camera is missing after remount')
-      trace.add('reopen-saved-view-from-server', reopenedFrom)
-      await settledFrame(page, a.patchId, renderedModel)
-      const aReopened = await viewRecord(page, a, spaceId)
-      const mountAfter = await mountId(page, a.patchId)
-      trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter })
+      deepStrictEqual(reopenedFrom.bookmark, saved.saved)
+      ok(reopenedFrom.defaultBookmarkId !== reopenedFrom.bookmark.bookmarkId, 'Named bookmark unexpectedly became the default')
+      const bookmarkFrame = await settledFrame(page, a.patchId, renderedModel)
+      sameDrawnCamera(drawnCamera(bookmarkFrame), orbitedCamera, 'explicit bookmark application')
+      deepStrictEqual(await viewRecord(page, a, spaceId), aAfter)
+      trace.add('apply-named-server-bookmark', { ...reopenedFrom, clearedFrame, bookmarkFrame })
 
       await storedModelKernelRuns(page, trace, 'a-reopened')
       const png = await page.screenshot({ type: 'png' })

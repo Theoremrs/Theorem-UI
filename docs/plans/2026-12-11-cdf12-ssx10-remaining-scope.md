@@ -61,15 +61,29 @@ at revision 3, and B removal at revision 3 with A still resolving the OBJ.
 Run `node scripts/acceptance/run-cdf12-ssx10.mjs --only SSX10-A03 --skip-renders`
 with the candidate server binary and free isolated ports. The default binary
 (`95c0947e3ed0`) blocked at OBJ upload with HTTP 404 before canvas assertions.
-The checker self-test passed 12/12.
+The checker self-test passed 12/12. The tightened reconnect and drawn-camera
+checks passed `case-01` on UI base `330c61d08b06` with engine
+`85ab59804b67`. The cleared-camera remount served as the mounted negative
+control for restoration.
 
-The signed-in acceptance adapter exercises a revision-fenced A placement move
-through native `patch` (`set_ui`) and reads both canvases back. It closes A,
-interrupts browser transport, reads the same A record after reconnecting, and
-reopens the saved camera. It then removes B's input node (`remove_node`), verifies
-the node is absent at the returned revision, and reads the same asset ID and
-server-served OBJ bytes through A. The existing camera oracle and manifest are
-unchanged. The capture precedes removal so it still shows the reopened view.
+The signed-in adapter moves A through native `patch` (`set_ui`) with a
+revision fence and reads both canvases back. With A closed, Chrome must
+report `ERR_INTERNET_DISCONNECTED` for the native patch POST whose body
+requests A, and the SDK call must fail at fetch without an HTTP response.
+The adapter reads A independently after restoring connectivity.
+
+A fresh document with the same origin storage must naturally restore A's
+local camera. The adapter compares the drawn view orientation and normalized
+projection against the orbited frame and checks that orbit changed the
+rendered orientation. A second remount after clearing local camera storage
+must draw a different orientation. The adapter then reads and explicitly
+applies the named nondefault server bookmark and checks the resulting frame.
+This is a separate bookmark readback and application check.
+
+The adapter removes B's input node (`remove_node`), verifies the node is
+absent at the returned revision, and reads the same asset ID and server-served
+OBJ bytes through A. The existing camera oracle and manifest are unchanged.
+The capture precedes removal so it still shows the reopened view.
 
 The event trace checks the browser CAD kernel log in each observed document.
 `src/components/patch/patch-node.tsx` separates a drawable stored model from
