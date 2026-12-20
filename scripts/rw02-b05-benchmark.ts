@@ -15,8 +15,8 @@
 //      while optional workspace host returns HTTP 503, plus a full 35-second retry-window verification proving
 //      bounded retries (`1` initial open + `3` shared automatic retries = `4` opens max, `0` `/live` SSE streams,
 //      `0` terminal WebSockets), after which returning to the tab asks for nothing more. Returning to a
-//      chat-only tab is checked the same way, with the activity view closed and open, and one load runs
-//      against a host that never answers.
+//      chat-only tab is checked the same way, with the activity view closed and open. Five paired loads run
+//      against a host that never answers, and their median decides.
 //
 // Everything above goes through the local proxy that stands in for the edge. The direct routes are measured
 // beside it and reported apart (`directRoutes`): condition 2 again from the app's own server, and each API
@@ -1540,6 +1540,8 @@ async function runColdWarmPair(params: {
 }
 
 const TAB_RETURNS = 5
+/** Loads over a host that never answers, cold and warm each: one slow load alone decides nothing. */
+const HANGING_HOST_PAIRS = 5
 
 /** Hides and shows the tab, as a person who leaves it and comes back does. */
 async function returnToTab(page: Page) {
@@ -2138,14 +2140,25 @@ async function main() {
       runChatOnlyTabReturnCheck(measured),
     )
     authorityState.hostHangs = true
-    const hangingHost = await attempt('a host that never answers', () =>
-      runColdWarmPair({
-        ...measured,
-        pairIndex: pairs + 1,
-        condition: 'workspace_requested_unavailable_env',
-      }),
-    )
+    const hangingHost: { cold: LoadSample; warm: LoadSample }[] = []
+    for (let i = 1; i <= HANGING_HOST_PAIRS; i += 1) {
+      const pair = await attempt(
+        `a host that never answers, pair ${i}`,
+        () =>
+          runColdWarmPair({
+            ...measured,
+            pairIndex: pairs + i,
+            condition: 'workspace_requested_unavailable_env',
+          }),
+      )
+      if (!pair) break
+      hangingHost.push(pair)
+    }
     authorityState.hostHangs = false
+    const hangingHostUsable = {
+      cold: summarize(hangingHost.map(({ cold }) => cold.usableComposerMs)),
+      warm: summarize(hangingHost.map(({ warm }) => warm.usableComposerMs)),
+    }
     console.log('[rw02-b05] measuring the direct routes...')
     const directRoutes = await attempt('the direct routes', () =>
       profileDirectRoutes({
@@ -2240,9 +2253,9 @@ async function main() {
       failedTerminalListAskedOnLoadingAndOpeningOnly:
         whenItFails?.onLoading === 1 && whenItFails.onOpeningActivity === 1,
       chatUsableWhileWorkspaceHostHangs:
-        hangingHost !== undefined &&
-        hangingHost.cold.usableComposerMs <= 2_500 &&
-        hangingHost.warm.usableComposerMs <= 1_500,
+        hangingHost.length === HANGING_HOST_PAIRS &&
+        hangingHostUsable.cold.p50 <= 2_500 &&
+        hangingHostUsable.warm.p50 <= 1_500,
       firstSendSeparatedFromFirstModelToken:
         chatUnavailableCold.firstModelTokenFromSendMs.p50 >=
         chatUnavailableCold.firstSuccessfulSendMs.p50 + 80,
@@ -2289,10 +2302,7 @@ async function main() {
         },
         chatOnlyOptionalHostRequestCount: chatOnlyOptionalHostRequests,
         chatOnlyTabReturnCheck,
-        hangingHostUsableComposerMs: hangingHost && {
-          cold: hangingHost.cold.usableComposerMs,
-          warm: hangingHost.warm.usableComposerMs,
-        },
+        hangingHostUsableComposerMs: hangingHostUsable,
         unfinished,
         conditions: {
           workspace_disabled: {
