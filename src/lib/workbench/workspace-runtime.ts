@@ -686,7 +686,9 @@ export function useWorkspaceRuntime(
       stops.push(
         onSignIn((account) => {
           if (before === undefined || account === before)
-            setTurn({ projectId })
+            // Signing in asked for the session, not for this workspace: a session that comes and goes
+            // is bounded by the same hour as an epoch that does.
+            setTurn({ projectId, byItself: true })
           else
             stop({
               code: 'account_changed',

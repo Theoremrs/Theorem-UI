@@ -410,6 +410,35 @@ describe('RW02 · the one hour a person has on a page', () => {
     expect(triesOf(here).count).toBe(2 * MAX_AUTOMATIC_RETRIES_PER_HOUR + 1)
   }, 60_000)
 
+  test('a session that comes and goes while the host is down opens the workspace within it', async () => {
+    const here = await open(readySession('alice', 'epoch:1'), {
+      prepare: (server) => {
+        server.open = () => hostUnavailable()
+      },
+    })
+    const { clock, server } = here
+    await clock.pass(MINUTES)
+    expect(server.opens()).toHaveLength(OPENS_PER_OWNER)
+    for (let turn = 0; turn < 30; turn += 1) {
+      server.session = 'signed_out'
+      await here.focus()
+      await clock.pass(10_000, 1_000)
+      server.session = readySession('alice', 'epoch:1')
+      await here.focus()
+      await clock.pass(40_000, 1_000)
+    }
+    // The first was the person’s own; every other one the page made by itself.
+    expect(server.opens()).toHaveLength(1 + MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    expect(here.messageIn()).toBe(
+      'The workspace is not available right now. Try again in a moment.',
+    )
+    server.open = (workspace) =>
+      Response.json({ workspace_id: workspace, active: true })
+    await here.press('Try again')
+    await opened(here, 2 + MAX_AUTOMATIC_RETRIES_PER_HOUR)
+    expect(await isAvailable(here)).toBe(true)
+  }, 60_000)
+
   test('another person has their own, and it is nobody’s way to a fresh one', async () => {
     const here = await open(readySession('alice', 'epoch:a'))
     const { clock, server } = here
