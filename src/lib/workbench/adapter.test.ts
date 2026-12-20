@@ -402,6 +402,7 @@ class FakePort {
     inputBytes?: unknown[]
     attach?: unknown[]
     resize?: unknown[]
+    detach?: unknown[]
     open?: unknown
   } = {}
   constructor(private readonly calls: Call[]) {}
@@ -457,7 +458,15 @@ class FakePort {
     this.seen.resize = args
     return this.answer('terminalResize', { cols: 100, rows: 30 })
   }
-  detach = () => this.answer('terminalDetach', { detached: true as const })
+  /** Whether another pane of the page still shows the terminal. */
+  held = false
+  detach = (...args: unknown[]) => {
+    this.seen.detach = args
+    return this.answer('terminalDetach', {
+      detached: true as const,
+      held: this.held,
+    })
+  }
   kill = () =>
     this.answer('terminalEnd', { processKilled: true, sessionLive: false })
 }
@@ -1396,6 +1405,31 @@ describe('terminals', () => {
     ])
   })
 
+  test('a terminal another pane still shows stays bound when one pane lets go of it, and is forgotten with the last', async () => {
+    const t = await setup()
+    t.adapter.perform(effectOf(1, 'terminalOpen'))
+    await t.settle()
+    t.port.held = true
+    t.adapter.perform(effectOf(2, 'terminalDetach'))
+    t.adapter.perform(effectOf(3, 'terminalInput'))
+    await t.settle()
+    expect(t.port.seen.detach).toEqual([{ attachment: 'a', epoch: 1 }])
+    expect(t.completions().map((c) => c.outcome.status)).toEqual([
+      'accepted',
+      'accepted',
+      'accepted',
+    ])
+    t.port.held = false
+    t.adapter.perform(effectOf(4, 'terminalDetach'))
+    await t.settle()
+    t.adapter.perform(effectOf(5, 'terminalInput'))
+    await t.settle()
+    expect(t.completions().at(-1)!.outcome).toMatchObject({
+      status: 'refused',
+      code: 'terminal_session_not_found',
+    })
+  })
+
   test('a reset replays the screen as terminalReset at the offset after it, and a resize is terminalResized', async () => {
     const t = await setup()
     t.adapter.perform(effectOf(1, 'terminalOpen'))
@@ -2183,6 +2217,53 @@ describe('host events', () => {
       expect(await said('revoked by someone')).toBeUndefined()
       expect(await said('expired')).toBe('expired')
       expect(await said()).toBeUndefined()
+    })
+
+    test('who types in a terminal for an agent is kept through what happens in it, until the host says otherwise', async () => {
+      const listed = (agent_input: string) => ({
+        sessions: [{ ...row('t1', 'herdr'), agent_input }],
+        adoption: { state: 'settled' },
+      })
+      let answer = listed('human')
+      const t = await setup(
+        {},
+        undefined,
+        {},
+        {
+          canList: async () => true,
+          list: async () => answer as unknown as TerminalListReply,
+        },
+      )
+      await t.settle()
+      t.adapter.perform(effectOf(1, 'terminalOpen'))
+      await t.settle()
+      const who = () =>
+        sessionLists(t)
+          .at(-1)!
+          .sessions.find((s) => s.session === 't1')!.agentInput
+      t.port.state.programReport = {
+        kind: 'current',
+        status: { state: 'working', msg: 'two parts running' },
+      }
+      t.port.emit({
+        type: 'report',
+        terminalId: 't1',
+        bindingEpoch: 1,
+        report: t.port.state.programReport,
+      })
+      t.port.emit({ type: 'resized', cols: 100, rows: 30 })
+      const last = sessionLists(t).at(-1)!
+      expect(last.sessions.find((s) => s.session === 't1')).toMatchObject({
+        agentInput: 'human',
+        programReport: { status: { msg: 'two parts running' } },
+      })
+      answer = listed('none')
+      t.announce({
+        kind: 'terminal.updated',
+        data: { session: 't1', epoch: 1, agent_input: 'none' },
+      })
+      await t.settle()
+      expect(who()).toBe('none')
     })
 
     test('once admitted the same id is a session of the workspace, and a settled list drops what is no longer offered', async () => {

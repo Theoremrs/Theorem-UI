@@ -355,10 +355,15 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx, control: &str) -> Vec<Node> {
             Some("No unconfirmed input, or this view cannot send.".into()),
         )
     }];
-    let mut handback = Node::new("handback", Aria::Button, "Hand back to the agent", g.footer);
+    let mut handback = Node::new(
+        "handback",
+        Aria::Button,
+        "Hand back to the agent",
+        draw::hand_back_button(g.header, b).unwrap_or(g.footer),
+    );
     handback.state.description =
         Some("Lets an agent type here again after you typed. A person's own action.".into());
-    handback.actions = vec![if b.control.fenced {
+    handback.actions = vec![if b.can_hand_back() {
         action(crate::ACTION_SHELL_HAND_BACK, true, None)
     } else {
         action(

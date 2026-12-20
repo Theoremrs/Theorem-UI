@@ -307,8 +307,12 @@ export class TerminalSession {
     | undefined
   /** Names this session sent that the host replaced with one it minted, with the binding epoch they were replaced in. */
   private readonly superseded = new Map<string, number | undefined>()
+  /** The attachments of this page that hold the terminal, one for each pane that shows it. */
+  private readonly holders = new Set<string>()
   private catchingUp: Promise<Outcome<Bound>> | undefined
   private catchUpAgain = false
+  /** How often the host has announced a size, so an answer it overtook does not undo it. */
+  private resizes = 0
   private linkWasDown = false
 
   constructor(private readonly host: TerminalHost) {}
@@ -419,7 +423,10 @@ export class TerminalSession {
       connectivity: { state: 'running' },
       offset: 0,
     })
-    if (options.attachment) this.current.attachment = options.attachment
+    if (options.attachment) {
+      this.current.attachment = options.attachment
+      this.holders.add(options.attachment)
+    }
     this.listen()
     this.emit({
       type: 'opened',
@@ -444,14 +451,29 @@ export class TerminalSession {
   }): Promise<Outcome<Bound>> {
     this.stopListening()
     this.superseded.clear()
+    const { terminalId, phase } = this.current
+    if (
+      terminalId !== options.terminalId ||
+      (phase !== 'attached' && phase !== 'opening')
+    ) {
+      this.holders.clear()
+    }
+    // A view that asks for the screen again is attached all the while: what is typed meanwhile still goes.
+    const again =
+      terminalId === options.terminalId &&
+      phase === 'attached' &&
+      (!options.attachment || this.holders.has(options.attachment))
     Object.assign(this.current, {
       terminalId: options.terminalId,
       offset: options.fromOffset,
-      phase: 'opening',
+      phase: again ? 'attached' : 'opening',
       exit: undefined,
       connectivity: { state: 'running' },
     })
-    if (options.attachment) this.current.attachment = options.attachment
+    if (options.attachment) {
+      this.current.attachment = options.attachment
+      this.holders.add(options.attachment)
+    }
     this.listen()
     this.catchingUp = undefined
     return this.catchUp(options.fromOffset)
@@ -600,15 +622,29 @@ export class TerminalSession {
     const claim = this.claim(options.claim)
     if ('outcome' in claim) return claim
     return this.write(async (id) => {
-      await this.host.resize({
-        session: id,
-        cols,
-        rows,
-        ...claim,
-      })
-      this.current.cols = cols
-      this.current.rows = rows
-      return { cols, rows }
+      const ask = async () =>
+        (await this.host.resize({ session: id, cols, rows, ...claim })) as
+          | { applied?: boolean; pty_cols?: number; pty_rows?: number }
+          | undefined
+      const typed =
+        this.inputInFlight || this.streamInFlight > 0
+          ? Promise.allSettled([this.inputTail, this.streamTail])
+          : undefined
+      let reply = await ask()
+      // Typing makes this view the one whose size counts; the size may have overtaken what was typed.
+      if (reply?.applied === false && typed) {
+        await typed
+        reply = await ask()
+      }
+      // Another view holds the size: the program keeps that one, and so does what is drawn of it.
+      const held = reply?.applied === false ? reply : undefined
+      const now = {
+        cols: held?.pty_cols ?? cols,
+        rows: held?.pty_rows ?? rows,
+      }
+      if (held) this.sized(now)
+      Object.assign(this.current, now)
+      return now
     })
   }
 
@@ -629,20 +665,37 @@ export class TerminalSession {
     })
   }
 
-  /** Close this view. The program keeps running for its other attachments and for a later attach. */
-  async detach(): Promise<Outcome<{ detached: true }>> {
-    this.stopListening()
+  /**
+   * Close the view `claim` names, or the one this session attached last. The program keeps running for
+   * its other attachments and for a later attach. While another pane of this page still holds the
+   * terminal (`held`), the binding stays up for it: a pane put in another's place attaches before the
+   * old one lets go.
+   */
+  async detach(
+    claim?: SuppliedClaim,
+  ): Promise<Outcome<{ detached: true; held: boolean }>> {
+    const { current, holders } = this
+    const name =
+      claim?.attachment && !this.superseded.has(claim.attachment)
+        ? claim.attachment
+        : current.attachment
+    if (name) holders.delete(name)
+    if (holders.size === 0) this.stopListening()
+    else if (name === current.attachment)
+      current.attachment = [...holders].at(-1)
     const result = await this.write(async (id) => {
       await this.host.close({
         session: id,
-        ...(this.current.attachment
-          ? { attachment: this.current.attachment }
-          : {}),
+        ...(name ? { attachment: name } : {}),
       })
-      return { detached: true as const }
+      return { detached: true as const, held: holders.size > 0 }
     })
-    if (this.current.phase === 'attached' || this.current.phase === 'opening') {
-      this.current.phase = 'detached'
+    // Read again: another pane may have attached while the host answered.
+    if (
+      holders.size === 0 &&
+      (current.phase === 'attached' || current.phase === 'opening')
+    ) {
+      current.phase = 'detached'
     }
     return result
   }
@@ -1103,6 +1156,7 @@ export class TerminalSession {
   private async readFrom(from: number): Promise<Outcome<Bound>> {
     const id = this.current.terminalId
     const requestedEpoch = this.current.bindingEpoch
+    const { resizes } = this
     if (!id) {
       return this.answer({ outcome: 'failed', reason: 'no terminal is bound' })
     }
@@ -1161,6 +1215,8 @@ export class TerminalSession {
         reason: 'stale_epoch',
       })
     }
+    // A size announced while the host answered is at least as new as the one in the answer.
+    if (resizes === this.resizes) this.sized(reply)
     this.apply(reply)
     const { connectivity } = this.current
     if (connectivity.state === 'lost') {
@@ -1176,6 +1232,20 @@ export class TerminalSession {
       bindingEpoch: this.current.bindingEpoch,
       program: this.current.program,
     })
+  }
+
+  /** The size the program was told, where the host says one; said on when it is not the one this view had. */
+  /** Takes a host's answer whole: an older host's says no size. */
+  private sized(said: object): void {
+    const { current } = this
+    const { cols, rows } = said as { cols?: unknown; rows?: unknown }
+    if (typeof cols !== 'number' || typeof rows !== 'number') return
+    if (!(cols > 0 && rows > 0)) return
+    const other =
+      current.cols !== undefined &&
+      (current.cols !== cols || current.rows !== rows)
+    Object.assign(current, { cols, rows })
+    if (other) this.emit({ type: 'resized', cols, rows })
   }
 
   /** Fold an attach reply in: the attachment name it reports, then either a reset or the bytes after our offset. */
@@ -1207,7 +1277,9 @@ export class TerminalSession {
       reply.attachment ??
       before
     state.attachment = named
+    if (named && state.phase !== 'detached') this.holders.add(named)
     if (before && named && before !== named) {
+      this.holders.delete(before)
       // The host minted its own name: ours is not one it knows from now on.
       this.superseded.set(
         before,
@@ -1416,6 +1488,7 @@ export class TerminalSession {
         }
         return
       case 'terminal.resized':
+        this.resizes += 1
         state.cols = event.data.cols
         state.rows = event.data.rows
         this.emit({

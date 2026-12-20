@@ -76,6 +76,15 @@ pub(crate) struct Saved {
     pub workspace: String,
     pub session: String,
     pub backend: TerminalBackend,
+    /// What this pane showed until its host restarted.
+    pub before: Option<Before>,
+}
+
+/// The program a pane was bound to, to tell the same one from another.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Before {
+    pub program: u64,
+    pub epoch: u64,
 }
 
 pub(crate) enum Stage {

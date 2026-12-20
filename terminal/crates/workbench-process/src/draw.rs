@@ -9,7 +9,7 @@ use theorem_workbench_core::host::ConnectionState;
 use theorem_workbench_text::visible::visible;
 use theorem_workbench_vt::TerminalView;
 
-use crate::bound::{Bound, EndAsk, Provenance, Status, Tone};
+use crate::bound::{AgentInput, Bound, EndAsk, Provenance, Status, Tone};
 use crate::catalog::{backend_word, persistence};
 use crate::chooser::{self, LineKind};
 use crate::panel::ProcessPanel;
@@ -57,6 +57,16 @@ pub(crate) fn end_button(header: Rect, b: &Bound) -> Option<Rect> {
         return None;
     }
     Some(Rect::new(header.right() - width, header.y, width, 1))
+}
+
+const HAND_BACK_LABEL: &str = "[Hand back to the agent]";
+
+/// Where a terminal taken over from an agent is handed back, left of ending it.
+pub(crate) fn hand_back_button(header: Rect, b: &Bound) -> Option<Rect> {
+    let end = end_button(header, b)?;
+    let width = HAND_BACK_LABEL.chars().count() as u16;
+    let x = end.x.checked_sub(width + 1)?;
+    (b.input == AgentInput::Stopped && x >= header.x + 10).then(|| Rect::new(x, header.y, width, 1))
 }
 
 fn tone_style(tone: Tone, cx: &ViewCtx) -> Style {
@@ -220,6 +230,26 @@ pub(crate) fn footer(b: &Bound) -> Option<(String, Tone)> {
     }
     if b.access_expired {
         return Some((expired_access(b), Tone::Warning));
+    }
+    // Which program it is, and who types in it, is known once the host has answered.
+    if b.attaching() {
+        return None;
+    }
+    match b.input {
+        AgentInput::Running => {
+            return Some((
+                "An agent types here. Typing takes the terminal over from it.".to_owned(),
+                Tone::Muted,
+            ));
+        }
+        AgentInput::Stopped => {
+            return Some((
+                "A person typed here, so the agent types nothing until it is handed back."
+                    .to_owned(),
+                Tone::Muted,
+            ));
+        }
+        AgentInput::None => {}
     }
     if let Some(from) = &b.follows {
         return Some((
@@ -473,7 +503,8 @@ fn live(p: &ProcessPanel, b: &Bound, area: Rect, buf: &mut Buffer, cx: &ViewCtx)
     };
     let head = display_header(p, b);
     let button = end_button(g.header, b);
-    let head_rows = header_rows(&head, area, button);
+    let back = hand_back_button(g.header, b);
+    let head_rows = header_rows(&head, area, back.or(button));
 
     // The grid keeps the size the host last confirmed; the rest is background.
     let resolved = p.styles.resolve(cx.theme);
@@ -501,6 +532,9 @@ fn live(p: &ProcessPanel, b: &Bound, area: Rect, buf: &mut Buffer, cx: &ViewCtx)
     }
     if let Some(r) = button {
         put(buf, r, r.y, END_LABEL, cx.theme.focus);
+    }
+    if let Some(r) = back {
+        put(buf, r, r.y, HAND_BACK_LABEL, cx.theme.focus);
     }
     let footer = footer_view(area, b);
     // The program's own word, in its own band above the footer: never the

@@ -767,8 +767,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       backend,
       workspace,
       ...(known?.modes ? { modes: known.modes } : {}),
-      // What the host called it, where it works and what access it has: a binding knows none of
-      // them, so they are kept.
+      // What the host called it, where it works, what access it has and who types in it for an
+      // agent: a binding knows none of them, so they are kept.
+      ...(known?.agentInput ? { agentInput: known.agentInput } : {}),
       ...(known?.access ? { access: known.access } : {}),
       ...(known?.name ? { name: known.name } : {}),
       ...(known?.cwd ? { cwd: known.cwd } : {}),
@@ -1182,8 +1183,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           }),
         )
       case 'terminalDetach': {
-        const done = await bound.port.detach()
-        if (done.outcome === 'accepted') {
+        // Another pane of this page may show the same terminal: it is let go of with the last of them.
+        const done = await bound.port.detach(effect.payload)
+        if (done.outcome === 'accepted' && !done.value.held) {
           bound.stop()
           terminals.delete(session)
           agentSessions.forget(session)

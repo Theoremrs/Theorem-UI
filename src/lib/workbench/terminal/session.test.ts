@@ -593,6 +593,65 @@ describe('input', () => {
     expect(r.of('input').map((c) => c.bytes).join('')).toBe('echo')
   })
 
+  test('an attach takes the size the host says, and a size another view holds is the one that counts', async () => {
+    const r = rig()
+    r.handlers.attach = () => attachReply({ cols: 120, rows: 30 })
+    await r.session.attach({ terminalId: 'pty-1', fromOffset: 0 })
+    expect(r.session.state).toMatchObject({ cols: 120, rows: 30 })
+    expect(r.events.filter((event) => event.type === 'resized')).toEqual([])
+
+    r.handlers.resize = () => ({ applied: false, pty_cols: 90, pty_rows: 20 })
+    expect(await r.session.resize(180, 48)).toMatchObject({
+      outcome: 'accepted',
+      value: { cols: 90, rows: 20 },
+    })
+    expect(r.session.state).toMatchObject({ cols: 90, rows: 20 })
+    expect(r.events.at(-1)).toEqual({ type: 'resized', cols: 90, rows: 20 })
+    expect(r.of('resize')).toHaveLength(1)
+
+    r.handlers.resize = () => ({ applied: true, pty_cols: 180, pty_rows: 48 })
+    await r.session.resize(180, 48)
+    expect(r.session.state).toMatchObject({ cols: 180, rows: 48 })
+  })
+
+  test('a size announced while the host answers an attach is not undone by the answer', async () => {
+    const r = rig()
+    r.handlers.attach = () => {
+      r.live('terminal.resized', {
+        session: 'pty-1',
+        epoch: 1,
+        cols: 70,
+        rows: 20,
+      })
+      return attachReply({ cols: 120, rows: 30 })
+    }
+    await r.session.attach({ terminalId: 'pty-1', fromOffset: 0 })
+    expect(r.session.state).toMatchObject({ cols: 70, rows: 20 })
+  })
+
+  test('a size that overtook what was typed is asked for again once that has arrived', async () => {
+    const r = rig()
+    r.handlers.attach = () => attachReply({ cols: 120, rows: 30 })
+    await r.session.attach({ terminalId: 'pty-1', fromOffset: 0 })
+    const typed = Promise.withResolvers<{ accepted: boolean }>()
+    let mine = false
+    r.handlers.input = () => typed.promise
+    r.handlers.resize = () =>
+      mine
+        ? { applied: true, pty_cols: 180, pty_rows: 48 }
+        : { applied: false, pty_cols: 120, pty_rows: 30 }
+    const input = r.session.input('h')
+    await flush()
+    const sized = r.session.resize(180, 48)
+    await flush()
+    expect(r.of('resize')).toHaveLength(1)
+    mine = true
+    typed.resolve({ accepted: true })
+    await input
+    expect(await sized).toMatchObject({ value: { cols: 180, rows: 48 } })
+    expect(r.of('resize')).toHaveLength(2)
+  })
+
   test('a view of a terminal another view also has types, pastes and resizes', async () => {
     const r = rig()
     r.handlers.attach = () =>

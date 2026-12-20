@@ -16,10 +16,13 @@ use theorem_workbench_core::effect::{
 };
 use theorem_workbench_core::host::{
     ConnectivityState, HostMessage, ProgramReport, TerminalAccess, TerminalAdoption, TerminalModes,
+    TerminalSessionInfo,
 };
 use theorem_workbench_core::ids::{Actor, EffectId, Generation, ResourceRef};
 use theorem_workbench_core::{Ctx, EmitError};
 use theorem_workbench_vt::Screen;
+
+use crate::state::Before;
 
 /// What the host says about the program, from its own fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +113,12 @@ pub(crate) enum Tone {
     Warning,
     Muted,
 }
+
+/// The end of every note that says a repaint was asked for; the repaint takes the note away.
+pub(crate) const ASKING_REPAINT: &str = "Asking the host for a repaint.";
+
+/// What is typed before the host has answered the attach goes nowhere; the answer takes the note away.
+pub(crate) const STILL_ATTACHING: &str = "Still attaching; nothing was sent.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Note {
@@ -224,6 +233,28 @@ pub(crate) enum Block {
     Full,
 }
 
+/// Who the host lists as typing into a terminal that an agent's run asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AgentInput {
+    /// No run has it, or the host does not say.
+    #[default]
+    None,
+    /// A run types here.
+    Running,
+    /// A person typed into a run's terminal. The run types nothing until it is handed back.
+    Stopped,
+}
+
+impl AgentInput {
+    pub(crate) fn of(row: &TerminalSessionInfo) -> Self {
+        match row.agent_input.as_deref() {
+            Some("agent") => Self::Running,
+            Some("human") => Self::Stopped,
+            _ => Self::None,
+        }
+    }
+}
+
 pub(crate) struct Bound {
     pub workspace: String,
     prefix: String,
@@ -244,12 +275,18 @@ pub(crate) struct Bound {
     pub screen: Screen,
     /// False until the host has said how big its grid is.
     pub size_known: bool,
+    /// The attach was answered without a size, as older hosts do: the grid drawn here is a guess,
+    /// so this view's own size is asked for even where the guess equals it.
+    size_guessed: bool,
     held: Vec<Held>,
     /// The attach effects in flight.
     pub attaches: BTreeMap<EffectId, Purpose>,
     /// Set while the first attach has not been answered, or answered
     /// `Uncertain`.
     pub initial: Option<Option<String>>,
+    /// What this pane showed before its host restarted, until the first
+    /// attach is answered.
+    pub before: Option<Before>,
     pub inputs: BTreeMap<EffectId, Sent>,
     /// A receipt from the host, scoped to its binding epoch.
     pub agent_grant: Option<(String, u64, String)>,
@@ -274,6 +311,8 @@ pub(crate) struct Bound {
     pub gone: bool,
     /// The access to Theorem the program was started with has ended.
     pub access_expired: bool,
+    /// Whose input the host lists for this terminal where an agent's run had it.
+    pub input: AgentInput,
     /// What the program says about itself (R32): its own word, kept apart
     /// from everything above, which is the pane's and the host's.
     pub report: ProgramReport,
@@ -310,9 +349,11 @@ impl Bound {
             provenance: Provenance::None,
             screen: Screen::new(rows.max(1), cols.max(1)),
             size_known: false,
+            size_guessed: false,
             held: vec![],
             attaches: BTreeMap::new(),
             initial: Some(None),
+            before: None,
             inputs: BTreeMap::new(),
             agent_grant: None,
             control_requests: BTreeMap::new(),
@@ -329,6 +370,7 @@ impl Bound {
             follows: None,
             gone: false,
             access_expired: false,
+            input: AgentInput::None,
             report: ProgramReport::Unavailable,
         }
     }
@@ -378,6 +420,7 @@ impl Bound {
         let present = row.is_some();
         if let Some(row) = row {
             self.access_expired = row.access == Some(TerminalAccess::Expired);
+            self.input = AgentInput::of(row);
         }
         match data.adoption {
             Some(TerminalAdoption::Settled) => self.gone = !present,
@@ -578,6 +621,16 @@ impl Bound {
         Ok(())
     }
 
+    /// Whether what a person types may leave this pane. Only an attach that is under way has to say that it went nowhere: the other
+    /// states say for as long as they last what became of the program.
+    pub(crate) fn takes_typing(&mut self) -> bool {
+        let gate = self.gate();
+        if gate == Err(Block::Attaching) {
+            self.notice = Some(Note::new(Tone::Muted, STILL_ATTACHING));
+        }
+        gate.is_ok()
+    }
+
     // ---- attach ---------------------------------------------------------
 
     pub(crate) fn attach(&mut self, cx: &mut Ctx, purpose: Purpose, from_offset: u64) -> bool {
@@ -585,7 +638,10 @@ impl Bound {
             from_offset,
             attachment: self.attachment.clone(),
         });
-        match self.emit(cx, body) {
+        // The answer says which binding is the current one, so it is never too old for what the stream said first: it carries no
+        // generation to be judged by.
+        let resource = self.resource();
+        match cx.emit(|id| Effect::new(id, resource, body)) {
             Ok(effect) => {
                 self.attaches.insert(effect, purpose);
                 true
@@ -751,14 +807,21 @@ impl Bound {
         }
     }
 
+    /// Whether there is something to give back: typed in this view, or, as the host lists it, in
+    /// another one or before this page was loaded.
+    pub(crate) fn can_hand_back(&self) -> bool {
+        self.control.fenced || self.input == AgentInput::Stopped
+    }
+
     /// The person gives the terminal back. Held agent input is discarded, by
     /// name, since it was written for a terminal that has since changed. The
     /// agent still has to observe the new revision before it acts.
     pub(crate) fn hand_back(&mut self) {
-        if !self.control.fenced {
+        if !self.can_hand_back() {
             return;
         }
         self.control.fenced = false;
+        self.input = AgentInput::None;
         let before = self.inputs.len();
         self.inputs
             .retain(|_, s| !matches!(s.delivery, Delivery::Held(_)));
@@ -811,9 +874,16 @@ impl Bound {
         if !self.size_known || self.resize.is_some() || !self.running() || self.attaching() {
             return;
         }
+        // The host knows this view under its new binding only once it has answered the attach.
+        if !self.attaches.is_empty() {
+            return;
+        }
         let (rows, cols) = self.screen.size();
         let want = self.want;
-        if want.0 == 0 || want.1 == 0 || want == (cols, rows) || self.requested == Some(want) {
+        if want.0 == 0 || want.1 == 0 || self.requested == Some(want) {
+            return;
+        }
+        if want == (cols, rows) && !self.size_guessed {
             return;
         }
         let body = EffectBody::TerminalResize(TerminalResize {
@@ -824,6 +894,7 @@ impl Bound {
         if let Ok(effect) = self.emit(cx, body) {
             self.resize = Some(effect);
             self.requested = Some(want);
+            self.size_guessed = false;
         }
     }
 
@@ -987,6 +1058,9 @@ impl Bound {
     }
 
     fn apply_opened(&mut self, cx: &mut Ctx, opened: &TerminalOpened, purpose: Purpose) {
+        if opened.epoch < self.epoch && purpose != Purpose::Initial {
+            return;
+        }
         if opened.epoch > self.epoch && self.epoch != 0 {
             self.report = ProgramReport::Unavailable;
             self.screen = Screen::new(opened.rows.max(1), opened.cols.max(1));
@@ -1005,15 +1079,24 @@ impl Bound {
         self.origin = opened.origin.clone();
         self.stream_epoch = opened.stream_epoch.clone();
         self.owner = opened.process_owner().to_owned();
-        if opened.cols > 0 && opened.rows > 0 && self.screen.size() != (opened.rows, opened.cols) {
+        let said = opened.cols > 0 && opened.rows > 0;
+        if said && self.screen.size() != (opened.rows, opened.cols) {
             self.screen.resize(opened.rows, opened.cols);
         }
         if purpose == Purpose::Initial {
+            self.size_guessed = !said;
             self.initial = None;
+            self.notice.take_if(|note| note.text == STILL_ATTACHING);
             self.status = Status::Running;
-            self.provenance = match &opened.origin {
-                Some(origin) => Provenance::from_origin(origin),
-                None => Provenance::None,
+            let said = opened.origin.as_deref().map(Provenance::from_origin);
+            self.provenance = match self.before.take() {
+                Some(before) if opened.program > before.program => Provenance::Replacement,
+                Some(before)
+                    if opened.epoch > before.epoch && said != Some(Provenance::Replacement) =>
+                {
+                    Provenance::Continued
+                }
+                _ => said.unwrap_or(Provenance::None),
             };
         }
         self.size_known = true;
@@ -1062,7 +1145,8 @@ impl Bound {
             self.ask_repaint(cx);
             return;
         }
-        if self.awaiting_repaint && self.screen.applied_offset() == 0 && offset != 0 {
+        // A view that begins partway needs the whole screen; nothing it showed was skipped.
+        if self.screen.applied_offset() == 0 && offset != 0 {
             self.ask_repaint(cx);
             return;
         }
@@ -1077,7 +1161,7 @@ impl Bound {
             Err(gap) => {
                 self.notice = Some(Note::new(
                     Tone::Warning,
-                    format!("Output skipped bytes ({gap}). Asking the host for a repaint."),
+                    format!("Output skipped bytes ({gap}). {ASKING_REPAINT}"),
                 ));
                 self.ask_repaint(cx);
             }
@@ -1112,6 +1196,9 @@ impl Bound {
         }
         self.screen.reset_with_formatted(formatted, offset);
         self.awaiting_repaint = false;
+        if (self.notice.as_ref()).is_some_and(|note| note.text.ends_with(ASKING_REPAINT)) {
+            self.notice = None;
+        }
     }
 
     // ---- host events ----------------------------------------------------

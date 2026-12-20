@@ -247,6 +247,14 @@ impl Rig {
         )
     }
 
+    /// The answer as an owner gives it: with the generation the question carried, if it carried one.
+    fn answer_as_sent(&mut self, e: &Effect, opened: TerminalOpened) -> Vec<Effect> {
+        let mut c = Completion::new(e.id, e.resource.clone(), Outcome::Accepted);
+        c.generation = e.generation;
+        c.payload = Some(CompletionPayload::Terminal(opened));
+        self.send(Msg::Completion(c))
+    }
+
     fn bytes(&mut self, epoch: u64, offset: u64, data: &[u8]) -> Vec<Effect> {
         let mut fx = self.send(Msg::Host(HostMessage::TerminalOutput {
             resource: terminal(),
@@ -717,6 +725,30 @@ fn the_screen_resizes_only_when_the_host_confirms_and_one_resize_is_in_flight() 
 }
 
 #[test]
+fn a_terminal_whose_size_nobody_said_is_asked_for_this_views_once() {
+    let mut r = rig();
+    let fx = r.key(Key::Enter);
+    let attach = only_attach(&fx);
+    let fx = r.accept_attach(&attach, opened(1, 1, 0, 0, "reattached"));
+    let b = r.body();
+    assert_eq!(kinds(&fx), ["resize"]);
+    let EffectBody::TerminalResize(size) = &fx[0].body else {
+        unreachable!()
+    };
+    assert_eq!((size.cols, size.rows), (b.width, b.height - 2));
+    // Another view holds the size: the host says which it is, and that one is drawn.
+    let mut told = r.host(HostMessage::TerminalResized {
+        resource: terminal(),
+        epoch: Some(1),
+        cols: 46,
+        rows: 20,
+    });
+    told.extend(r.answer(&fx[0], Outcome::Accepted, None));
+    told.extend(r.tick());
+    assert_eq!(kinds(&told), Vec::<&str>::new(), "asked once");
+}
+
+#[test]
 fn another_views_size_stands_until_this_view_is_used_again() {
     let mut r = rig();
     r.live();
@@ -955,6 +987,28 @@ fn a_newer_epoch_reset_replaces_the_screen_and_an_older_epoch_is_dropped() {
     // A frame of the old epoch changes nothing.
     r.bytes(1, 10, b"STALE");
     assert!(!r.screen().contains("STALE"));
+}
+
+#[test]
+fn a_replacement_is_told_this_views_size_once_the_host_has_answered_the_attach() {
+    let mut r = rig();
+    r.live();
+    let mut fx = r.host(HostMessage::TerminalOpened {
+        resource: terminal(),
+        epoch: 2,
+        program: 2,
+        backend: TerminalBackend::Herdr,
+        origin: "replacement".into(),
+        cols: 200,
+        rows: 120,
+    });
+    fx.extend(r.tick());
+    assert_eq!(kinds(&fx), ["attach"], "{fx:?}");
+    let fx = r.accept_attach(&only_attach(&fx), opened(2, 2, 200, 120, "replacement"));
+    assert_eq!(kinds(&fx), ["resize"], "{fx:?}");
+    r.settle_resize(fx);
+    let s = r.screen();
+    assert!(s.contains("Program replaced"), "{s}");
 }
 
 #[test]
@@ -1233,10 +1287,109 @@ fn a_host_restart_reattaches_the_same_herdr_session_without_relaunching() {
         .expect("status node");
     assert!(status.name.contains("epoch 2"), "{}", status.name);
     assert!(
-        !r.screen().contains("epoch 2"),
+        r.screen()
+            .contains("The same program (1) continues under binding epoch 2."),
+        "{}",
+        r.screen()
+    );
+    assert!(
+        !r.screen().contains("| epoch 2"),
         "normal running header stays quiet without epoch noise: {}",
         r.screen()
     );
+}
+
+#[test]
+fn what_the_host_says_before_it_answers_an_attach_does_not_outdate_the_answer() {
+    let mut r = rig();
+    r.live();
+    let mut effects = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("devbox-restarted".into()),
+    });
+    effects.extend(r.tick());
+    let attach = only_attach(&effects);
+
+    // The size the program has by now and its screen, both under the new binding and both ahead of the answer.
+    r.host(HostMessage::TerminalResized {
+        resource: terminal(),
+        epoch: Some(2),
+        cols: 80,
+        rows: 24,
+    });
+    r.reset(2, 6, b"ready");
+    let meanwhile = r.screen();
+    assert!(meanwhile.contains("attaching"), "{meanwhile}");
+    assert!(
+        !meanwhile.contains("The same program"),
+        "nobody has said yet which program it is: {meanwhile}"
+    );
+
+    r.answer_as_sent(&attach, opened(2, 1, 80, 24, "reattached"));
+    let shown = r.screen();
+    assert!(!shown.contains("attaching"), "{shown}");
+    assert!(
+        shown.contains("The same program (1) continues under binding epoch 2."),
+        "{shown}"
+    );
+    let typed = inputs(&r.typed("b"));
+    assert_eq!(typed, [("b".to_owned(), typed[0].1.clone(), 2)]);
+}
+
+#[test]
+fn a_repaint_that_comes_before_its_answer_leaves_the_next_one_to_be_asked_for() {
+    let mut r = rig();
+    r.live();
+    r.bytes(1, 0, b"abc");
+    let typed = r.typed("a");
+    let refused = Outcome::Refused {
+        code: "terminal_control_refused".into(),
+        reason: "stale_epoch".into(),
+    };
+    let attach = only_attach(&r.answer(&typed[0], refused, None));
+    r.reset(2, 3, b"abc");
+    r.answer_as_sent(&attach, opened(2, 1, 80, 24, "reattached"));
+    // Bytes 3 to 9 never came.
+    assert_eq!(kinds(&r.bytes(2, 9, b"later")), ["attach"]);
+}
+
+#[test]
+fn what_is_typed_while_the_pane_attaches_is_said_to_have_gone_nowhere() {
+    let mut r = rig();
+    let attach = only_attach(&r.key(Key::Enter));
+    let nowhere = "Still attaching; nothing was sent.";
+    assert!(!r.screen().contains(nowhere));
+    assert!(r.key(Key::Up).is_empty());
+    assert!(r.screen().contains(nowhere), "a key: {}", r.screen());
+    r.answer_as_sent(&attach, opened(1, 1, 80, 24, "reattached"));
+    assert!(!r.screen().contains(nowhere), "{}", r.screen());
+
+    for msg in [Msg::Text("ls".into()), Msg::Paste("ls".into())] {
+        let mut r = rig();
+        r.key(Key::Enter);
+        assert!(r.send(msg).is_empty());
+        assert!(r.screen().contains(nowhere), "{}", r.screen());
+    }
+}
+
+#[test]
+fn after_a_host_restart_another_program_is_not_called_the_same_one() {
+    let mut r = rig();
+    r.live();
+    let mut effects = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("devbox-restarted".into()),
+    });
+    effects.extend(r.tick());
+    let attach = only_attach(&effects);
+    let silent = TerminalOpened {
+        origin: None,
+        ..opened(2, 2, 80, 24, "")
+    };
+    r.accept_attach(&attach, silent);
+    let shown = r.screen();
+    assert!(shown.contains("Program replaced"), "{shown}");
+    assert!(!shown.contains("The same program"), "{shown}");
 }
 
 #[test]
@@ -1701,6 +1854,32 @@ fn the_first_repaint_after_an_attach_does_not_rewrite_how_the_binding_began() {
         r.screen()
             .contains("kept running while no view was attached")
     );
+}
+
+#[test]
+fn a_view_that_begins_partway_asks_for_the_screen_and_calls_nothing_skipped() {
+    let mut r = rig();
+    r.live();
+    only_attach(&r.bytes(1, 220, b"$ "));
+    assert!(!r.screen().contains("skipped"), "{}", r.screen());
+    r.reset(1, 222, b"\x1b[H$ ");
+    r.bytes(1, 222, b"ls");
+    assert!(r.screen().contains("$ ls"), "{}", r.screen());
+}
+
+#[test]
+fn what_was_skipped_is_said_until_the_repaint_is_there() {
+    let mut r = rig();
+    r.live();
+    r.bytes(1, 0, b"abc");
+    r.bytes(1, 99, b"zzz");
+    let asking = "Asking the host for a repaint.";
+    let shown = r.screen();
+    assert!(shown.contains("Output skipped bytes"), "{shown}");
+    r.reset(1, 102, b"\x1b[Habc and zzz");
+    let shown = r.screen();
+    assert!(shown.contains("abc and zzz"), "{shown}");
+    assert!(!shown.contains("skipped") && !shown.contains(asking));
 }
 
 // ---- colours from the context theme --------------------------------------------
@@ -4459,6 +4638,66 @@ fn a_person_pasting_into_an_agent_terminal_fences_it_until_handback() {
     assert!(
         matches!(fx[0].body, EffectBody::TerminalAgentInput(_)),
         "{fx:?}"
+    );
+}
+
+#[test]
+fn who_types_in_an_agents_terminal_is_said_and_it_is_handed_back_with_a_click() {
+    let mut r = rig();
+    r.live();
+    let listed = |who: Option<&str>| {
+        let mut one = session("s1", TerminalBackend::Herdr);
+        one.agent_input = who.map(str::to_owned);
+        listing("w", vec![one])
+    };
+    const TYPES: &str = "An agent types here. Typing takes the terminal over from it.";
+    const STOPPED: &str =
+        "A person typed here, so the agent types nothing until it is handed back.";
+    const BACK: &str = "[Hand back to the agent]";
+    let has = |r: &Rig, text: &str| one_line(&r.screen()).contains(text);
+    r.send(listed(Some("none")));
+    for text in [TYPES, STOPPED, BACK] {
+        assert!(!has(&r, text), "{}", r.screen());
+    }
+    r.send(listed(Some("agent")));
+    assert!(has(&r, TYPES) && !has(&r, BACK), "{}", r.screen());
+
+    // Typed in another view, or before this page was loaded: this one typed nothing.
+    r.send(listed(Some("human")));
+    assert!(has(&r, STOPPED) && has(&r, BACK), "{}", r.screen());
+    let b = r.body();
+    let x = b.width - u16::try_from("[Hand back to the agent] [End process]".len()).unwrap();
+    let node = r
+        .valid_tree()
+        .nodes
+        .into_iter()
+        .find(|n| n.id.as_str() == "handback");
+    let node = node.expect("the same for a screen reader");
+    assert!(node.actions[0].enabled, "{node:?}");
+    let press = |x, y| {
+        Msg::Pointer(Pointer {
+            kind: PointerKind::Down(Button::Left),
+            x: b.x + x,
+            y: b.y + y,
+            mods: Mods::NONE,
+            clicks: 1,
+        })
+    };
+    assert!(r.send(press(x - 1, 0)).is_empty(), "only on the button");
+    let fx = r.send(press(x, 0));
+    let [only] = &fx[..] else { panic!("{fx:?}") };
+    let EffectBody::TerminalAgentControl(asked) = &only.body else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(
+        asked.action,
+        theorem_workbench_core::effect::TerminalControlAction::HandBack
+    );
+    r.answer(&fx[0], Outcome::Accepted, None);
+    assert!(
+        has(&r, "Handed back to the agent.") && !has(&r, BACK),
+        "{}",
+        r.screen()
     );
 }
 

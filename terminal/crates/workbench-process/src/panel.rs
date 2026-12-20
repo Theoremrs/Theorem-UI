@@ -29,13 +29,16 @@ use theorem_workbench_core::panels::{
     ACTION_CODE_SEND, ACTION_CODE_START, ACTION_CODE_STOP, CODING_PROFILES,
 };
 
-use crate::bound::{AttachFailure, Block, Bound, EndAsk, Note, Purpose, Tone};
+use crate::bound::{
+    ASKING_REPAINT, AgentInput, AttachFailure, Block, Bound, EndAsk, Note, Purpose,
+    STILL_ATTACHING, Tone,
+};
 use crate::catalog::{Catalog, CatalogData};
 use crate::chooser::{self, Row, RowKind};
 use crate::draw::{self, Geo};
 use crate::keys::{key_event, mouse_modifiers};
 use crate::semantics;
-use crate::state::{Choice, Failure, FailureKind, Intent, Opening, Saved, Stage};
+use crate::state::{Before, Choice, Failure, FailureKind, Intent, Opening, Saved, Stage};
 use crate::styles::ProcessStyles;
 
 const SAVED_VERSION: u64 = 1;
@@ -98,6 +101,7 @@ impl ProcessPanel {
                     Some("herdr") => TerminalBackend::Herdr,
                     _ => TerminalBackend::Native,
                 },
+                before: None,
             }),
             _ => Stage::Choosing,
         };
@@ -267,6 +271,10 @@ impl ProcessPanel {
                     workspace: b.workspace.clone(),
                     session: b.session.clone(),
                     backend: b.backend,
+                    before: Some(Before {
+                        program: b.program,
+                        epoch: b.epoch,
+                    }),
                 })
             }
             _ => None,
@@ -424,6 +432,7 @@ impl ProcessPanel {
                 bound.seed_modes(modes);
             }
             bound.access_expired = row.access == Some(TerminalAccess::Expired);
+            bound.input = AgentInput::of(row);
         }
         if bound.attach(cx, Purpose::Initial, 0) {
             self.note = None;
@@ -614,16 +623,17 @@ impl ProcessPanel {
             }
             return;
         }
-        if b.attaching() {
-            if key.key() == Key::Esc {
-                self.back_to_chooser(cx, None);
-            }
+        if b.attaching() && key.key() == Key::Esc {
+            self.back_to_chooser(cx, None);
             return;
         }
         let Some(event) = key_event(&key) else { return };
         let Some(bytes) = encode_key(&event, &modes) else {
             return;
         };
+        if !b.takes_typing() {
+            return;
+        }
         match b.send(cx, &bytes, InputKind::Human) {
             Ok(()) => b.intervene(),
             Err(block) => b.notice = Some(block_note(&block)),
@@ -688,7 +698,7 @@ impl ProcessPanel {
         if b.end == EndAsk::Asking {
             return;
         }
-        if b.gate().is_err() {
+        if !b.takes_typing() {
             return;
         }
         match b.send(cx, text.as_bytes(), InputKind::Human) {
@@ -702,7 +712,7 @@ impl ProcessPanel {
         if b.end == EndAsk::Asking {
             return;
         }
-        if b.gate().is_err() {
+        if !b.takes_typing() {
             return;
         }
         let bytes = encode_paste(&text, &b.screen.input_modes());
@@ -775,6 +785,13 @@ impl ProcessPanel {
                 if b.end == EndAsk::No {
                     b.end = EndAsk::Asking;
                 }
+                return;
+            }
+            let back = draw::hand_back_button(geo.header, b).is_some_and(|r| {
+                y == i32::from(r.y) && x >= i32::from(r.x) && x < i32::from(r.right())
+            });
+            if back {
+                self.hand_back(cx);
                 return;
             }
             let footer = draw::footer_view(area, b);
@@ -1317,6 +1334,9 @@ impl ProcessPanel {
                 ));
             } else {
                 self.attach_to(cx, saved.session, saved.backend);
+                if let Some(b) = self.bound_mut() {
+                    b.before = saved.before;
+                }
             }
         }
         if let Some(focused) = self.pending_focus.take()
@@ -1383,7 +1403,7 @@ fn block_note(block: &Block) -> Note {
             Tone::Warning,
             "The connection to the terminal is lost; nothing was sent. Retry to reconnect.",
         ),
-        Block::Attaching => Note::new(Tone::Muted, "Still attaching; nothing was sent."),
+        Block::Attaching => Note::new(Tone::Muted, STILL_ATTACHING),
         Block::Ending => Note::new(Tone::Muted, "Ending the process; nothing was sent."),
         Block::Fenced => Note::new(
             Tone::Warning,
@@ -1466,7 +1486,7 @@ impl Panel for ProcessPanel {
                     b.notice = Some(Note::new(
                         Tone::Warning,
                         format!(
-                            "Output was dropped ({frames} frames, {bytes} bytes). Asking the host for a repaint."
+                            "Output was dropped ({frames} frames, {bytes} bytes). {ASKING_REPAINT}"
                         ),
                     ));
                     b.ask_repaint(cx);

@@ -161,3 +161,112 @@ describe('the attachment name the host minted', () => {
     })
   })
 })
+
+describe('a pane that asks for the screen again', () => {
+  const again = { terminalId: 'hc-fixture-1', fromOffset: 0 }
+
+  test('stays attached, so what is typed and its size still go', async () => {
+    const r = await opened()
+    const screen = Promise.withResolvers<object>()
+    r.handlers.attach = () => screen.promise
+    const asking = r.session.attach({ ...again, attachment: 'ta-minted-1' })
+    expect((await r.session.input('a')).outcome).toBe('accepted')
+    expect((await r.session.resize(100, 30)).outcome).toBe('accepted')
+    screen.resolve(reply('ta-minted-1'))
+    expect((await asking).outcome).toBe('accepted')
+    expect(r.of('input')).toHaveLength(1)
+  })
+
+  test('under a name the host has not seen, or after an end, waits for the answer', async () => {
+    for (const [attachment, before] of [
+      ['pane-9', () => undefined],
+      [
+        'ta-minted-1',
+        (r: Awaited<ReturnType<typeof opened>>) =>
+          r.emit('terminal.exited', {
+            session: 'hc-fixture-1',
+            epoch: 1,
+            reason: 'exited',
+            exit_code: 0,
+          }),
+      ],
+    ] as const) {
+      const r = await opened()
+      before(r)
+      const screen = Promise.withResolvers<object>()
+      r.handlers.attach = () => screen.promise
+      const asking = r.session.attach({ ...again, attachment })
+      expect(await r.session.input('a'), attachment).toMatchObject({
+        outcome: 'failed',
+        reason: 'the terminal is opening',
+      })
+      screen.resolve(reply(attachment))
+      await asking
+      expect(r.of('input'), attachment).toHaveLength(0)
+    }
+  })
+})
+
+describe('two panes of one page on one terminal', () => {
+  /** A second pane attached beside the one `opened` made. */
+  async function shared() {
+    const r = await opened()
+    r.handlers.attach = () => reply('ta-minted-2')
+    await r.session.attach({
+      terminalId: 'hc-fixture-1',
+      fromOffset: 0,
+      attachment: 'pane-8',
+    })
+    return r
+  }
+  const closed = (r: Awaited<ReturnType<typeof shared>>) =>
+    r.of('close').map((call) => body(call).attachment)
+
+  test('either may close first, and the other goes on', async () => {
+    for (const [first, last] of [
+      ['ta-minted-1', 'ta-minted-2'],
+      ['ta-minted-2', 'ta-minted-1'],
+    ] as const) {
+      const r = await shared()
+      const done = await r.session.detach(claimOf(first))
+      expect(done).toMatchObject({ outcome: 'accepted', value: { held: true } })
+      expect(r.session.state.phase).toBe('attached')
+      expect(
+        (await r.session.resize(90, 20, { claim: claimOf(last) })).outcome,
+      ).toBe('accepted')
+      r.emit('terminal.resized', {
+        session: 'hc-fixture-1',
+        epoch: 1,
+        cols: 70,
+        rows: 9,
+      })
+      expect(r.events.at(-1)).toMatchObject({ type: 'resized', cols: 70 })
+
+      const then = await r.session.detach(claimOf(last))
+      expect(then).toMatchObject({
+        outcome: 'accepted',
+        value: { held: false },
+      })
+      expect(r.session.state.phase).toBe('detached')
+      expect(closed(r)).toEqual([first, last])
+    }
+  })
+
+  test('a pane that attaches while the other is letting go keeps the terminal', async () => {
+    const r = await opened()
+    const closing = Promise.withResolvers<object>()
+    r.handlers.close = () => closing.promise
+    r.handlers.attach = () => reply('ta-minted-2')
+    const leaving = r.session.detach(claimOf('ta-minted-1'))
+    const coming = r.session.attach({
+      terminalId: 'hc-fixture-1',
+      fromOffset: 0,
+      attachment: 'pane-8',
+    })
+    closing.resolve({})
+    expect(await leaving).toMatchObject({ value: { held: true } })
+    expect((await coming).outcome).toBe('accepted')
+    expect(r.session.state.phase).toBe('attached')
+    expect((await r.session.resize(90, 20)).outcome).toBe('accepted')
+  })
+})
