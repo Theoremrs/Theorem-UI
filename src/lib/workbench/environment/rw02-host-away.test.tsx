@@ -472,6 +472,23 @@ describe('RW02 · Gate B03: edits that find the workspace closed', () => {
     expect(it.here.messageIn()).toBeUndefined()
     it.release()
   })
+
+  test('a workspace that opens and still refuses them is sent each edit twice, and every one is answered', async () => {
+    const it = await editing(notOpen)
+    const edits = Array.from({ length: 8 }, (_, index) => `refused-${index}`)
+    for (const id of edits) {
+      it.edit(id)
+      await it.clock.pass(20_000, 1_000)
+    }
+    await it.clock.pass(2 * MINUTE, 1_000)
+    // Sent, and sent once more after the opening it caused.
+    const times = edits.map(it.sent)
+    expect(Math.max(...times)).toBe(2)
+    expect(Math.min(...times)).toBeGreaterThanOrEqual(1)
+    expect([...it.told.keys()]).toEqual(edits)
+    expect([...it.told.values()]).not.toContain('accepted')
+    it.release()
+  })
 })
 
 describe('RW02 · "Try again" by keyboard', () => {

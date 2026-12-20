@@ -755,6 +755,36 @@ describe('RW02 · another account, or none', () => {
     expect(await isAvailable(here)).toBe(true)
   })
 
+  test('while signed out, every panel that waits shares one reading of the session, and none is made once the last has closed', async () => {
+    const panels = ['one', 'two', 'three']
+    const here = await open(readySession('alice', 'epoch:1'), { panels })
+    const { clock, server } = here
+    await opened(here, 1)
+    server.session = 'signed_out'
+    await here.focus()
+    await clock.until(() => here.messageIn('three'), 'that nobody is signed in')
+    const readsOn = async (what: () => Promise<unknown>) => {
+      const before = server.sent(BOOTSTRAP).length
+      await what()
+      await clock.pass(2_000, 100)
+      return server.sent(BOOTSTRAP).length - before
+    }
+    const toldByOtherTab = async () => {
+      const otherTab = new BroadcastChannel('theorem-workbench:account')
+      otherTab.postMessage({})
+      await clock.pass(500, 100)
+      otherTab.close()
+    }
+    expect(await readsOn(() => here.focus())).toBe(1)
+    expect(await readsOn(toldByOtherTab)).toBe(1)
+    expect(await readsOn(() => clock.pass(10 * MINUTES, 10_000))).toBe(0)
+    await here.show('one')
+    expect(await readsOn(() => here.focus())).toBe(1)
+    await here.show()
+    expect(await readsOn(() => here.focus())).toBe(0)
+    expect(await readsOn(toldByOtherTab)).toBe(0)
+  })
+
   test('a panel opened by someone signed out offers the sign-in, and opens once they are signed in', async () => {
     const here = await open('signed_out')
     const { clock, server } = here
