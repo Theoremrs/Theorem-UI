@@ -549,25 +549,25 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
             approval_outcome: Some(outcome),
             approval_summary,
             ..
-        } if outcome != "awaiting" => {
-            let asked = approval_summary
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    format!(
-                        "{name} {}",
-                        args.split_whitespace().collect::<Vec<_>>().join(" ")
-                    )
-                });
-            Some(Part::Receipt {
-                text: asked,
-                outcome: outcome.clone(),
-                approval: approval.clone(),
-            })
-        }
+        } if outcome != "awaiting" => Some(Part::Receipt {
+            text: on_a_line(approval_summary.as_deref(), name, args),
+            outcome: outcome.clone(),
+            approval: approval.clone(),
+        }),
         _ => None,
     };
     receipt.into_iter().chain([part_of(part)]).collect()
+}
+
+/// What an approval was asked for, on the one row its receipt has.
+fn on_a_line(summary: Option<&str>, name: &str, args: &str) -> String {
+    let words = |row: &str| row.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rows = summary.unwrap_or_default().lines().map(words);
+    let rows: Vec<_> = rows.filter(|row| !row.is_empty()).collect();
+    if rows.is_empty() {
+        return format!("{name} {}", words(args));
+    }
+    rows.join(" \u{b7} ")
 }
 
 fn part_of(part: &OwnerPart) -> Part {
@@ -4431,10 +4431,7 @@ impl Panel for TheoPanel {
                 if let (Some(approval), Some(outcome)) = (approval_id, approval_outcome)
                     && outcome != "awaiting"
                 {
-                    let asked = approval_summary
-                        .clone()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| format!("{name} {args}"));
+                    let asked = on_a_line(approval_summary.as_deref(), name, args);
                     let answer = match outcome.as_str() {
                         "approved" => "Allowed",
                         "declined" => "Denied",
@@ -4449,7 +4446,7 @@ impl Panel for TheoPanel {
                     let mut receipt = Node::new(
                         &format!("r:{approval}"),
                         Role::Status,
-                        &format!("{answer}: {}", visible(asked.trim())),
+                        &format!("{answer}: {}", visible(&asked)),
                         at,
                     );
                     receipt.binding = resource.clone();
@@ -9014,7 +9011,8 @@ mod tests {
                 "messages": [user("m1", "list it"), assistant("a1", json!([
                     {"type": "tool", "id": "call-1", "name": "shell", "args": "ls -la src",
                      "status": "complete", "result": "a b", "approvalId": "ap-1",
-                     "approvalOutcome": "approved", "approvalSummary": "List the source folder"},
+                     "approvalOutcome": "approved",
+                     "approvalSummary": "List the source folder\nReason given: to see"},
                     {"type": "tool", "id": "call-2", "name": "shell", "args": "rm -rf build",
                      "status": "failed", "approvalId": "ap-2", "approvalOutcome": "declined"}
                 ]), "complete")],
@@ -9022,7 +9020,7 @@ mod tests {
         );
         let drawn = r.drawn();
         assert!(
-            drawn.contains("\u{2713} Allowed: List the source folder"),
+            drawn.contains("\u{2713} Allowed: List the source folder \u{b7} Reason given: to see"),
             "{drawn}"
         );
         assert!(
@@ -9055,7 +9053,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Allowed: List the source folder",
+                "Allowed: List the source folder \u{b7} Reason given: to see",
                 "Denied: shell rm -rf build"
             ]
         );
