@@ -1707,12 +1707,19 @@
   inline-size: var(--appearance-icon-size);
   block-size: var(--appearance-icon-size);
 }
+/* Keep the ink outline legible over arbitrary content behind glass.
+   Only the resting action uses the pane's opaque tone. Hover and pressed
+   states already supply their own solid fills. */
+:root:not([data-palette='custom'])
+  [data-surface-role='composer']:is([data-material='glass'], [data-material='liquid'])
+  :is(.aui-composer-send, .aui-composer-resume):not(:hover, :active, :disabled) {
+  background-color: var(--composer-glass-tone);
+}
 .aui-composer-send-icon .icon-mask {
   background-color: currentColor;
 }
-/* Send has no tile: the plane is filled with the accent the tile used to be,
-   under the ink outline, so it reads in light and dark alike. Masks only:
-   without them (Servo) styles.css shows the outline alone. */
+/* The plane carries the accent under an ink outline. Without mask support
+   (Servo), styles.css shows the outline alone. */
 @supports (mask-image: none) {
   .aui-composer-send-icon > [data-layer='paper'] {
     background-color: var(--redwood);

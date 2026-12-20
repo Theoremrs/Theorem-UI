@@ -316,3 +316,20 @@ All seven `bun run oracle:navigation-export` checks and eight sidebar and
 responsive dock unit tests passed. These checks use the local story shell.
 Production acceptance still requires the matching deployed engine and a
 signed-in Spaces session.
+
+## 2026-12-19 — Appearance checks on the Spaces branch
+
+Reset keeps the Calm preset, clears saved overrides and resolves Liquid for
+both composer and navigation. The continuity check now verifies all three.
+The running row check requires the running status and visible “Working” label.
+Anchoring the screen reader labels to the truncated title reduced the long
+translated row's scroll width from 897px to its 220px client width.
+
+For glass and liquid surfaces the enabled Send and Resume actions use the
+composer tone at rest with built-in palettes. Selected threads use the solid
+selection color. Chromium measured Send at rest at 18.10:1 in light mode and
+11.93:1 in dark mode. Selected rows measured 13.59:1 and 9.47:1 respectively.
+The existing thresholds are unchanged.
+
+Local Chromium fixtures passed the continuity, runtime, theme-glass and states
+checks. These runs did not exercise Firefox, WebKit or production.

@@ -182,7 +182,8 @@ export function ComposableThreadRowContent({
     <span
       data-slot="thread-row-title"
       className={cn(
-        'min-w-0 text-start text-[0.875rem] leading-5',
+        // Keep the absolute screen-reader labels inside the truncated title.
+        'relative min-w-0 text-start text-[0.875rem] leading-5',
         sidebarRowItemFlexClassName(
           { id: 'title', form: titleWraps ? 'wrap' : 'truncate' },
           titleStretches,

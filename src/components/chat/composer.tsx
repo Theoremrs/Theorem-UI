@@ -567,7 +567,7 @@ export const ComposerPrimaryActions: FC<{
             disabled={sendDisabled}
             variant="default"
             size="icon"
-            // No tile: the plane itself carries the accent, under an ink outline.
+            // The plane carries the accent under an ink outline.
             className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
             data-appearance-radius-role="control"
@@ -593,7 +593,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
-                // No tile, as Send: the arrows carry the accent under an ink outline.
+                // As with Send, the arrows carry the accent under an ink outline.
                 className="aui-composer-resume text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
                 data-appearance-radius-role="control"
