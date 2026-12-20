@@ -438,7 +438,8 @@ impl Owner {
     }
 
     /// What the tool call an approval asks about would do, from its arguments: `$ ` and the
-    /// command a call runs, else the path it changes, else the arguments as they came.
+    /// command a call runs, else the path it changes, else the arguments as they came. Its
+    /// lines stay apart and its words quoted: run together they would read as another command.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
         let args = self
             .messages
@@ -453,22 +454,24 @@ impl Owner {
             .filter(|args| !args.trim().is_empty())?;
         let read: Option<Value> = serde_json::from_str(args).ok();
         let field = |key: &str| match read.as_ref().and_then(|v| v.get(key)) {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Array(words)) => Some(
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+            Some(Value::Array(words)) if !words.is_empty() => Some(
                 words
                     .iter()
                     .filter_map(Value::as_str)
+                    .map(quoted)
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
             _ => None,
         };
-        let words = field("command")
+        let words = field("argv")
+            .or_else(|| field("command"))
             .or_else(|| field("cmd"))
-            .map(|command| format!("$ {command}"))
+            .map(|command| format!("$ {}", command.trim()))
             .or_else(|| field("path"))
-            .unwrap_or_else(|| args.to_owned());
-        Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_else(|| args.trim().to_owned());
+        Some(words)
     }
 
     fn last_user(&self) -> Option<&OwnerMessage> {
@@ -1066,6 +1069,10 @@ const MAX_TEXT_ROWS: u16 = 8;
 /// The most delegation rows listed under the transcript at once; the rest
 /// scroll with the chosen row.
 const MAX_LISTED_DELEGATIONS: usize = 4;
+
+/// Rows a waiting approval's summary takes, and the command or change it is about.
+const MAX_SUMMARY_ROWS: usize = 3;
+const MAX_ASKED_ROWS: usize = 12;
 
 pub(crate) struct TheoPanel {
     /// A side chat that has no conversation yet offers these rows.
@@ -2402,15 +2409,39 @@ impl TheoPanel {
 
     // ---- the approval ----
 
-    /// Rows the approval region takes: what is asked and the tool's risk, the summary, the
-    /// command or change when the call carries one, and the two answers.
-    fn approval_rows(&self) -> u16 {
+    /// Rows the approval region takes of `available` ones: what is asked and the tool's risk,
+    /// the summary, the command or change when the call carries one, and the two answers. None
+    /// when there is no room to say all four.
+    fn approval_rows(&self, width: u16, available: u16) -> u16 {
         match &self.owner.approval {
             Some(approval) if self.bound() && !self.unreadable => {
-                3 + u16::from(self.owner.asked(approval).is_some())
+                let room = usize::from(available.saturating_sub(2));
+                let (summary, asked) = self.approval_text(approval, width, room);
+                let rows = 2 + summary.len() + asked.len();
+                if rows > usize::from(available) {
+                    return 0;
+                }
+                u16::try_from(rows).unwrap_or(available)
             }
             _ => 0,
         }
+    }
+
+    /// The summary and the command or change of an approval, as rows of a region `width`
+    /// columns wide that has `room` for them.
+    fn approval_text(
+        &self,
+        approval: &OwnerApproval,
+        width: u16,
+        room: usize,
+    ) -> (Vec<String>, Vec<String>) {
+        let width = usize::from(width.saturating_sub(3));
+        let asked = self.owner.asked(approval);
+        let most = MAX_SUMMARY_ROWS.min(room.saturating_sub(usize::from(asked.is_some())));
+        let summary = in_rows(&approval.summary, width, most);
+        let most = MAX_ASKED_ROWS.min(room.saturating_sub(summary.len()));
+        let asked = asked.map_or_else(Vec::new, |asked| in_rows(&asked, width, most));
+        (summary, asked)
     }
 
     /// The waiting approval, pinned over the composer: an approval-coloured edge and
@@ -2454,32 +2485,11 @@ impl TheoPanel {
         }
         Line::from(heading).render(Rect::new(inner.x, y, inner.width, 1), buf);
         y += 1;
-        let summary = visible(
-            &approval
-                .summary
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-        buf.set_stringn(
-            inner.x,
-            y,
-            clip_words(&summary, width),
-            width,
-            Style::new().fg(p.ink),
-        );
-        y += 1;
-        if let Some(asked) = self.owner.asked(approval)
-            && y + 1 < inner.bottom()
-        {
-            let command = visible(&asked.split_whitespace().collect::<Vec<_>>().join(" "));
-            buf.set_stringn(
-                inner.x,
-                y,
-                clip_words(&command, width),
-                width,
-                Style::new().fg(p.sage),
-            );
+        let room = usize::from(inner.height.saturating_sub(2));
+        let (summary, asked) = self.approval_text(approval, area.width, room);
+        let summary = summary.iter().map(|row| (row, p.ink));
+        for (row, ink) in summary.chain(asked.iter().map(|row| (row, p.sage))) {
+            buf.set_stringn(inner.x, y, row, width, Style::new().fg(ink));
             y += 1;
         }
         let sent = self.answered.as_deref() == Some(approval.approval_id.as_str());
@@ -3604,6 +3614,45 @@ fn open_file(open: Open, cx: &mut Ctx) {
     })
 }
 
+/// A word of a command as a shell takes it, so that one word is not read as two.
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_@%+=:,./-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// `text` in rows of at most `width` columns: each of its lines starts a row, and what does
+/// not fit on that goes on, set in, on the next. Of more than `most` rows the last tells how
+/// many are not there.
+fn in_rows(text: &str, width: usize, most: usize) -> Vec<String> {
+    let options = textwrap::Options::new(width.max(1))
+        .word_separator(textwrap::WordSeparator::AsciiSpace)
+        .word_splitter(textwrap::WordSplitter::NoHyphenation)
+        .subsequent_indent(if width > 8 { "    " } else { "" });
+    let mut rows: Vec<String> = text
+        .trim()
+        .split('\n')
+        .map(|line| visible(&line.trim_end().replace('\t', " ")))
+        .flat_map(|line| {
+            let rows = textwrap::wrap(&line, &options);
+            rows.into_iter()
+                .map(|row| row.into_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if rows.len() > most {
+        if most < 2 {
+            return vec![clip_words(&rows.join(" \u{21B5} "), width)];
+        }
+        let more = rows.len() - (most - 1);
+        rows.truncate(most - 1);
+        rows.push(format!("\u{2026} {more} more rows; make this pane larger"));
+    }
+    rows
+}
+
 /// `text` in at most `width` columns, cut at a word's end with an ellipsis, never in a word.
 fn clip_words(text: &str, width: usize) -> String {
     let cols = |t: &str| unicode_width::UnicodeWidthStr::width(t);
@@ -3977,9 +4026,8 @@ impl Panel for TheoPanel {
                 .saturating_sub(1 + u16::from(referenced) + 4 + 3);
             let footer_rows = u16::from(live && available >= 1);
             let approval_rows = {
-                let wanted = if live { self.approval_rows() } else { 0 };
-                if footer_rows + wanted <= available {
-                    wanted
+                if live {
+                    self.approval_rows(area.width, available.saturating_sub(footer_rows))
                 } else {
                     0
                 }
@@ -9240,6 +9288,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rows_keep_lines_apart_and_tell_what_is_not_there() {
+        assert_eq!(in_rows("", 10, 3), [""]);
+        assert_eq!(in_rows(" a\tb \n  c ", 10, 3), ["a b", "  c"]);
+        assert_eq!(
+            in_rows("one two three", 12, 3),
+            ["one two", "    three"],
+            "what goes on is set in"
+        );
+        let many = "1\n2\n3\n4";
+        assert_eq!(in_rows(many, 60, 4).len(), 4);
+        assert_eq!(
+            in_rows(many, 60, 3),
+            ["1", "2", "\u{2026} 2 more rows; make this pane larger"]
+        );
+        assert_eq!(in_rows(many, 60, 1), ["1 \u{21B5} 2 \u{21B5} 3 \u{21B5} 4"]);
+        assert_eq!(in_rows("a b c d", 4, 1), ["a b\u{2026}"]);
+        assert_eq!(in_rows("a\u{202e}b", 20, 1), ["a\\u{202e}b"]);
+    }
+
+    #[test]
+    fn a_waiting_approval_shows_the_whole_command_and_each_line_of_it() {
+        let asks = |args: Value| {
+            let mut body = waiting();
+            body["messages"][1]["parts"][0]["args"] = json!(args.to_string());
+            let mut r = rig();
+            r.show(1, "t1", body);
+            let drawn = r.drawn();
+            let top = box_top(&r);
+            let lines: Vec<_> = drawn.lines().map(str::to_owned).collect();
+            let from = lines
+                .iter()
+                .position(|line| line.contains("List the source folder"))
+                .expect("the summary");
+            lines[from + 1..top - 1].to_vec()
+        };
+        let lines = asks(json!({"command": "echo ok\nrm -rf build"}));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("$ echo ok") && !lines[0].contains("rm"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("rm -rf build"), "{lines:?}");
+
+        let lines = asks(json!({"argv": ["rm", "a b", "c"], "command": ""}));
+        assert!(lines[0].contains("$ rm 'a b' c"), "{lines:?}");
+
+        // A long one goes on over rows, to its end.
+        let long = format!("cp {} the-end", "some/folder/file ".repeat(12).trim());
+        let lines = asks(json!({ "command": long }));
+        assert!(lines.len() > 1, "{lines:?}");
+        assert!(lines.last().unwrap().contains("the-end"), "{lines:?}");
+        assert_eq!(lines.concat().matches("some/folder/file").count(), 12);
     }
 
     #[test]
