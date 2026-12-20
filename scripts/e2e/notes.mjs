@@ -25,7 +25,9 @@ const SETTLE = 90_000
 const notesNav = page.getByRole('navigation', { name: 'Notes' })
 const trashNav = page.getByRole('navigation', { name: 'Trash' })
 const editor = page.locator('[data-note-engine]:visible').first()
-const editable = editor.locator('.ce-block [contenteditable="true"]')
+const editable = editor.locator(
+  '.note-engine__holder:not([inert]) .ce-block [contenteditable="true"]',
+)
 const documentIdOf = () =>
   decodeURIComponent(new URL(page.url()).pathname.split('/')[2] ?? '')
 
@@ -160,7 +162,7 @@ const createBlankNote = async ({ failSnapshot = false } = {}) => {
           .getByText('Not saved', { exact: true })
           .first()
           .isVisible()) &&
-        (await editable.count()) === 0,
+        (await editor.locator('[contenteditable="true"]').count()) === 0,
       message,
     )
     await page.unroute(snapshot)
@@ -334,9 +336,27 @@ await notesNav.evaluate((nav) => {
   record()
   window.__noteMarks = seen
 })
-await editable.last().click()
-await page.keyboard.press('End')
-await page.keyboard.type(' It stayed. **Still**')
+const bodyBlock = editable.filter({ hasText: BODY })
+await bodyBlock.click()
+await page.keyboard.press(
+  process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End',
+)
+// Use the live Editor.js bold command, not Markdown input rules.
+const markedWord = 'Still'
+await page.keyboard.type(` It stayed. ${markedWord}`)
+for (let i = 0; i < markedWord.length; i++) {
+  await page.keyboard.press('Shift+ArrowLeft')
+}
+check(
+  'the keyboard selected just the word to format',
+  (await page.evaluate(() => getSelection()?.toString())) === markedWord,
+)
+// Editor.js builds its selection toolbar asynchronously. A shortcut
+// dispatched before the toolbar exists has no registered action yet.
+await editor.locator('.ce-inline-toolbar [data-item-name="bold"]').click()
+const boldRun = bodyBlock.locator('b, strong').filter({ hasText: markedWord })
+await boldRun.waitFor(READ)
+await page.keyboard.press('ArrowRight')
 // The editor reports its text a moment after the keys.
 await page
   .waitForFunction(() => window.__noteMarks.has('editing'), null, {
@@ -435,26 +455,30 @@ await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 })
 await editor.getByText(BODY).waitFor(READ)
 const reopened = await readDocument(documentId)
 const reopenedPage = canonicalPage(reopened.body)
-const editedText = `${BODY} It stayed. Still`
+const editedText = `${BODY} It stayed. ${markedWord}`
 check(
   'the edited body kept its block identity across reload',
   reopenedPage.blocks[bodyId]?.richText === editedText,
+  JSON.stringify(reopenedPage.blocks[bodyId]?.richText),
 )
+const savedMarks = A.marks(reopenedPage, ['blocks', bodyId, 'richText'])
 check(
   'the accepted revision kept the bold mark on exactly the typed run',
-  A.marks(reopenedPage, ['blocks', bodyId, 'richText']).some(
+  savedMarks.some(
     (mark) =>
       mark.name === 'bold' &&
       mark.value === true &&
-      mark.start === editedText.indexOf('Still') &&
+      mark.start === editedText.indexOf(markedWord) &&
       mark.end === editedText.length,
   ),
+  JSON.stringify(savedMarks),
 )
-await editor
-  .locator('b, strong')
-  .filter({ hasText: /^Still$/ })
-  .waitFor(READ)
-check('a reload shows the saved text', true)
+check(
+  'a reload shows the saved text with the same bold run',
+  (await bodyBlock.textContent()) === editedText &&
+    (await boldRun.isVisible()) &&
+    (await boldRun.textContent()) === markedWord,
+)
 
 // Note and Folder share the New menu. Search sits between New and Sort.
 const toolOrder = await tools.evaluate((bar) =>
