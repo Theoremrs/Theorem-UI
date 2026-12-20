@@ -11,7 +11,7 @@ type Bounds = { x: number; y: number; width: number; height: number }
 type Control = {
   action: string
   label: string
-  group: 'header' | 'index' | 'work' | 'footer'
+  group: 'header' | 'finder' | 'index' | 'footer'
   rowKey?: string | null
   pressed?: boolean | null
   expanded?: boolean | null
@@ -33,6 +33,29 @@ const sourceWord: Record<ActivityEntry['source'], string> = {
   delegation: 'Delegated run',
 }
 
+/**
+ * The state as the drawer marks it: a glyph that differs by shape as well as color, so it reads
+ * without color (UI-01). The words stay in each control's accessible name.
+ */
+function statusTone(item: ArrangedItem) {
+  if (!item.listed) return 'quiet'
+  switch (item.entry.execution) {
+    case 'running':
+    case 'starting':
+    case 'queued':
+      return 'active'
+    case 'waiting':
+      return 'waiting'
+    case 'failed':
+    case 'interrupted':
+      return 'failed'
+    case 'succeeded':
+      return 'done'
+    default:
+      return 'quiet'
+  }
+}
+
 type Props = {
   items: ArrangedItem[]
   selected: ArrangedItem | undefined
@@ -49,6 +72,8 @@ type Props = {
   workMessage?: string
   compactSummary?: string
   identity?: { name: string; label: string }
+  /** The work finder (scope, index, ordering, coverage) is shown. It always is with nothing selected. */
+  finder?: boolean
   onAction: (action: string, rowKey?: string, doubled?: boolean) => void
   work: ReactNode
 }
@@ -97,27 +122,18 @@ function loadingControls(p: Props, compactOpen: boolean): Control[] {
     }
     return rows
   }
-  const list: Control[] = [
-    {
-      action: 'project',
-      label: 'This project',
-      group: 'header',
-      pressed: !p.allWork,
-    },
-    { action: 'all', label: 'All work', group: 'header', pressed: p.allWork },
-    {
-      action: 'expand',
-      label: p.expanded ? 'Restore drawer' : 'Expand to full workspace',
-      group: 'header',
-    },
-    { action: 'close', label: 'Close agent activity', group: 'header' },
-    {
-      action: 'visibility',
-      label: 'What this view cannot see',
-      group: 'footer',
-      expanded: false,
-    },
-  ]
+  // Mirrors the Ratatui drawer (activity.rs): one header line, and the finder only when shown.
+  const finder = Boolean(p.finder || !p.selected)
+  const list: Control[] = []
+  if (p.selected && !finder)
+    list.push({ action: 'open-selected', label: 'Open work', group: 'header' })
+  list.push({
+    action: 'finder',
+    label: finder ? 'Hide work finder' : 'Find work',
+    group: 'header',
+    pressed: finder,
+    disabled: !p.selected,
+  })
   if (!p.expanded)
     list.push({
       action: 'placement',
@@ -129,6 +145,43 @@ function loadingControls(p: Props, compactOpen: boolean): Control[] {
       group: 'header',
       disabled: !p.right && !p.sideAllowed,
     })
+  list.push(
+    {
+      action: 'expand',
+      label: p.expanded ? 'Restore drawer' : 'Expand to full workspace',
+      group: 'header',
+    },
+    { action: 'close', label: 'Close agent activity', group: 'header' },
+  )
+  if (!finder) return list
+  list.push(
+    {
+      action: 'project',
+      label: 'This project',
+      group: 'finder',
+      pressed: !p.allWork,
+    },
+    { action: 'all', label: 'All work', group: 'finder', pressed: p.allWork },
+  )
+  if (p.identity)
+    list.push({ action: 'profile', label: p.identity.label, group: 'finder' })
+  if (p.selected)
+    list.push(
+      {
+        action: 'up',
+        label: 'Move up',
+        group: 'finder',
+        disabled: p.selectedIndex <= 0,
+      },
+      {
+        action: 'down',
+        label: 'Move down',
+        group: 'finder',
+        disabled: p.selectedIndex >= p.items.length - 1,
+      },
+      { action: 'remove', label: 'Remove from view', group: 'finder' },
+      { action: 'done', label: 'Close work finder', group: 'finder' },
+    )
   for (const item of p.items) {
     const { key, label } = item.entry
     list.push(
@@ -147,23 +200,13 @@ function loadingControls(p: Props, compactOpen: boolean): Control[] {
       },
     )
   }
-  if (p.selected)
-    list.push(
-      { action: 'open-selected', label: 'Open work', group: 'work' },
-      {
-        action: 'up',
-        label: 'Move up',
-        group: 'work',
-        disabled: p.selectedIndex <= 0,
-      },
-      {
-        action: 'down',
-        label: 'Move down',
-        group: 'work',
-        disabled: p.selectedIndex >= p.items.length - 1,
-      },
-      { action: 'remove', label: 'Remove from view', group: 'work' },
-    )
+  if (p.gaps.length > 0)
+    list.push({
+      action: 'visibility',
+      label: 'What this view cannot see',
+      group: 'footer',
+      expanded: false,
+    })
   return list
 }
 
@@ -186,13 +229,15 @@ export function NativeActivityDrawer(p: Props) {
       key: item.entry.key,
       label: item.entry.label,
       state: p.statusFor(item),
+      tone: statusTone(item),
       excerpt: location(item.entry),
       selected: item.entry.key === selected?.key,
     })),
     selected: selected && {
       label: selected.label,
+      state: p.selected ? p.statusFor(p.selected) : '',
+      tone: p.selected ? statusTone(p.selected) : 'quiet',
       source: location(selected),
-      detail: p.selected?.listed ? selected.detail : undefined,
       message: p.workMessage,
       canMoveUp: p.selectedIndex > 0,
       canMoveDown: p.selectedIndex >= 0 && p.selectedIndex < p.items.length - 1,
@@ -206,6 +251,7 @@ export function NativeActivityDrawer(p: Props) {
     notice: p.notice,
     compactSummary: p.compactSummary,
     identity: p.identity && { name: p.identity.name, label: p.identity.label },
+    finder: Boolean(p.finder),
   })
   const latest = useRef(snapshot)
   useLayoutEffect(() => {
@@ -275,8 +321,8 @@ export function NativeActivityDrawer(p: Props) {
     </button>
   )
   const header = controls.filter((part) => part.group === 'header')
+  const tools = controls.filter((part) => part.group === 'finder')
   const index = controls.filter((part) => part.group === 'index')
-  const work = controls.filter((part) => part.group === 'work')
   const footer = controls.filter((part) => part.group === 'footer')
   const visibility = footer.some((part) => part.expanded)
   return (
@@ -298,16 +344,12 @@ export function NativeActivityDrawer(p: Props) {
       />
       <header>
         <h2 className="sr-only">Agent activity</h2>
-        <div role="group" aria-label="Scope">
-          {header
-            .filter(
-              (part) => part.action === 'project' || part.action === 'all',
-            )
-            .map(show)}
-        </div>
-        {header
-          .filter((part) => part.action !== 'project' && part.action !== 'all')
-          .map(show)}
+        {selected && p.selected && (
+          <p className="sr-only">
+            {selected.label}, {p.statusFor(p.selected)}, {location(selected)}
+          </p>
+        )}
+        {header.map(show)}
       </header>
       <nav
         aria-label="Work"
@@ -323,6 +365,16 @@ export function NativeActivityDrawer(p: Props) {
           handle.current?.scroll_index(event.key === 'PageDown' ? 3 : -3)
         }}
       >
+        {tools.length > 0 && (
+          <div role="group" aria-label="Scope">
+            {tools
+              .filter((part) => part.action === 'project' || part.action === 'all')
+              .map(show)}
+          </div>
+        )}
+        {tools
+          .filter((part) => part.action !== 'project' && part.action !== 'all')
+          .map(show)}
         {layout && layout.index.height > 0 && (
           <div
             style={positions(layout.index)}
@@ -346,7 +398,6 @@ export function NativeActivityDrawer(p: Props) {
           {p.workMessage}
         </p>
       )}
-      {work.map(show)}
       <div
         style={positions(layout?.work)}
         className={
