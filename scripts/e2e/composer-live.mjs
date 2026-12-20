@@ -123,11 +123,9 @@ const picker = page.locator('[data-model-picker-trigger]').first()
 const scriptedPicked = async (label) => {
   // The built app can paint its default label before preferences and the
   // model catalog finish loading. Wait for the exact choice, not just paint.
-  await page
-    .getByRole('button', { name: SCRIPTED_LABEL, exact: true })
-    .first()
+  await picker
+    .and(page.getByRole('combobox', { name: SCRIPTED_LABEL, exact: true }))
     .waitFor({ state: 'visible', timeout: 30_000 })
-    .catch(() => undefined)
   const says =
     (await picker.getAttribute('aria-label', { timeout: 5000 })) ?? ''
   const picked = says === SCRIPTED_LABEL

@@ -231,6 +231,32 @@ afterEach(async () => {
 })
 
 describe('the Notes editor on the Automerge page', () => {
+  test('painted blocks stay inert until Editor.js binds the keyboard', async () => {
+    const source = await seed()
+    const { deps } = authorityFor(source)
+    const pending: IdleRequestCallback[] = []
+    const deferred = spyOn(window, 'requestIdleCallback').mockImplementation(
+      (callback) => pending.push(callback),
+    )
+    let holder: HTMLElement | null
+    try {
+      const { container } = await render(
+        <NoteEngineEditor note={noteFor(source)} deps={deps} />,
+      )
+      const block = await waitFor(() =>
+        container.querySelector<HTMLElement>(
+          '.ce-block [contenteditable="true"]',
+        ),
+      )
+      holder = block.closest<HTMLElement>('.note-engine__holder')
+      expect(holder?.inert).toBe(true)
+    } finally {
+      deferred.mockRestore()
+      for (const callback of pending) window.requestIdleCallback(callback)
+    }
+    await waitFor(() => holder?.inert === false)
+  })
+
   test('draws the note’s blocks under their own ids, in the notes layout', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)
