@@ -8,7 +8,6 @@ import {
   beforeEach,
   describe,
   expect,
-  mock,
   test,
 } from 'bun:test'
 import { language } from '@codemirror/language'
@@ -25,9 +24,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { CodeCard, CodePanel } = await import('./code-handler')
 
 const FIT = Array.from({ length: 20 }, (_, i) => `x${i} = ${i}`).join('\n')

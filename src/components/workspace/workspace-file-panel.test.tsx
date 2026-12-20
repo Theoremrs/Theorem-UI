@@ -35,9 +35,6 @@ import {
 } from '../../../test/workspace'
 import type { FakeWorkspace } from '../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { WorkspaceFilePanel, openWorkspaceFilePanel } =
   await import('./workspace-file-panel')
 
