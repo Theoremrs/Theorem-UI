@@ -7,6 +7,7 @@
 // fenced picks are read from the product through `window.__theoremProductRuntime`
 // (src/lib/theorem/spatial-runtime-bridge.ts). Nothing here computes a pass or a fail, and
 // nothing stands in for the product: what cannot be observed is reported as such.
+import { deepStrictEqual } from 'node:assert/strict'
 import { Matrix4, Vector4 } from 'three'
 
 /** A block with as many bosses on top as asked: a part with a face a later edit removes. */
@@ -677,6 +678,26 @@ async function mountId(page, patchId) {
   return frame ? frame.frameId.split(':')[0] : null
 }
 
+async function editViewPlacement(page, owner, edit) {
+  const response = await page.evaluate(
+    ({ owner, edit }) =>
+      window.__theoremProductRuntime.parts.command(
+        owner.patch_id, [{ ...edit, node_id: owner.node_id }], owner.patch_revision,
+      ),
+    { owner, edit },
+  )
+  if (response.result !== 'patch')
+    throw new Error(`Placement edit refused: ${JSON.stringify(response)}`)
+  return response.view.revision
+}
+
+async function storedModelKernelRuns(page, trace, phase) {
+  // This is the current document's CAD kernel, not a durable execution ledger.
+  const runs = await page.evaluate(() => window.__theoremProductRuntime.parts.runs())
+  trace.add('stored-model-kernel-runs', { phase, runs })
+  deepStrictEqual(runs, [], `Unexpected CAD execution while observing stored OBJ (${phase})`)
+}
+
 async function viewIsolation(h, request) {
   const receipts = []
   for (const c of request.cases) {
@@ -712,6 +733,7 @@ async function viewIsolation(h, request) {
       await settledFrame(page, a.patchId, renderedModel)
       const aBefore = await viewRecord(page, a, spaceId)
       trace.add('a-before', aBefore)
+      await storedModelKernelRuns(page, trace, 'a-before')
 
       await openCanvas(h, page, b.patchId, { viewport: { x: 480, y: 240, zoom: 1 } })
       await focusCanvas(page)
@@ -719,6 +741,7 @@ async function viewIsolation(h, request) {
       await settledFrame(page, b.patchId, renderedModel)
       const bBefore = await viewRecord(page, b, child.spaceId)
       trace.add('b-before', bBefore)
+      await storedModelKernelRuns(page, trace, 'b-before')
       for (const owner of [aBefore, bBefore]) {
         if (owner.object_id !== model.body.uri || owner.source_sha256 !== digest)
           throw new Error('Stored placement does not resolve to the uploaded model bytes and ID')
@@ -732,6 +755,22 @@ async function viewIsolation(h, request) {
       await settledFrame(page, a.patchId, renderedModel)
       const aAfter = await viewRecord(page, a, spaceId)
       trace.add('a-orbited', aAfter)
+      const beforeMove = await readOwner(page, a.patchId)
+      const bBeforeMove = await readOwner(page, b.patchId)
+      const movedUi = { ...beforeMove.ui, x: beforeMove.ui.x + 24, y: beforeMove.ui.y + 16 }
+      const moveRevision = await editViewPlacement(page, beforeMove, { edit: 'set_ui', ui: movedUi })
+      const afterMove = await readOwner(page, a.patchId)
+      deepStrictEqual(afterMove, {
+        ...beforeMove,
+        patch_revision: moveRevision,
+        updated_at: afterMove.updated_at,
+        placement: [movedUi.x, movedUi.y],
+        ui: movedUi,
+      })
+      deepStrictEqual(await readOwner(page, b.patchId), bBeforeMove)
+      trace.add('move-a-placement', { before: beforeMove, after: afterMove, untouched: bBeforeMove })
+      await storedModelKernelRuns(page, trace, 'a-moved')
+
       // The explicit save: a camera bookmark for A's view, written to the server.
       const saved = await page.evaluate(
         ({ spaceId, viewId }) => {
@@ -764,11 +803,24 @@ async function viewIsolation(h, request) {
       await settledFrame(page, b.patchId, renderedModel)
       const bAfterRecord = await viewRecord(page, b, child.spaceId)
       trace.add('b-after', bAfterRecord)
+      await storedModelKernelRuns(page, trace, 'b-after')
 
       // Destroy A's mount, forget its camera on this device, then reopen A on its saved view.
       await h.waitForProductRuntime(page, '/spaces')
       await page.evaluate((v) => window.__theoremProductRuntime.world.forgetCamera(v), viewIdOf(a.patchId))
       trace.add('unmount-a-and-forget-local-camera', { viewId: viewIdOf(a.patchId) })
+      // Lose the transport after closing the view, and require a fresh native read after reconnect.
+      await context.setOffline(true)
+      try {
+        const disconnected = await readOwner(page, a.patchId).catch(() => null)
+        if (disconnected?.object_id === model.body.uri)
+          throw new Error('Native owner read unexpectedly succeeded offline')
+        trace.add('native-owner-read-unavailable-offline')
+      } finally {
+        await context.setOffline(false)
+      }
+      deepStrictEqual(await readOwner(page, a.patchId), afterMove)
+      trace.add('reconnected-owner-read', afterMove)
       await openCanvas(h, page, a.patchId)
       const reopenedFrom = await page.evaluate(
         async ({ spaceId, viewId }) => {
@@ -794,7 +846,27 @@ async function viewIsolation(h, request) {
       const mountAfter = await mountId(page, a.patchId)
       trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter })
 
+      await storedModelKernelRuns(page, trace, 'a-reopened')
       const png = await page.screenshot({ type: 'png' })
+      deepStrictEqual(await readOwner(page, a.patchId), afterMove)
+      const removedOwner = await readOwner(page, b.patchId)
+      deepStrictEqual(removedOwner, bBeforeMove)
+      const removalRevision = await editViewPlacement(page, removedOwner, { edit: 'remove_node' })
+      const afterRemoval = await page.evaluate(
+        (patchId) => window.__theoremProductRuntime.parts.sendPatch({ action: 'get', patch_id: patchId }),
+        b.patchId,
+      )
+      if (afterRemoval.result !== 'patch' || afterRemoval.view.revision !== removalRevision ||
+          afterRemoval.view.patch.nodes.some((node) => node.id === NODE_ID))
+        throw new Error('Removed placement still present or removal revision not visible')
+      const survivingOwner = await readOwner(page, a.patchId)
+      deepStrictEqual(survivingOwner, afterMove)
+      await storedModelKernelRuns(page, trace, 'b-removed')
+      trace.add('remove-b-placement', {
+        removed: removedOwner,
+        revision: removalRevision,
+        surviving: survivingOwner,
+      })
       const ev = evidence(h, request, c.case_id)
       ev.write(
         'measurement.json',
@@ -813,7 +885,8 @@ async function viewIsolation(h, request) {
         'owner-readback.json',
         {
           a: await readOwner(page, a.patchId),
-          b: await readOwner(page, b.patchId),
+          b: removedOwner,
+          after_removal: { a: survivingOwner, b: afterRemoval.view },
           saved_views: await page.evaluate((sid) => window.__theoremProductRuntime.fetchSpaceSavedViews(sid), spaceId),
         },
         'owner-readback',

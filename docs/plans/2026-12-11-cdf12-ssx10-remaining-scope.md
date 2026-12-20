@@ -51,6 +51,43 @@ Keep the full release gates. Repeat on the qualified pair and retain the
 manifest's residual checks, including flow, reconnect and placement removal.
 The disposable stack does not verify hosted persistence or old-client compatibility.
 
+### SSX10-A03 placement and reconnect diagnostics, 2026-12-20
+
+On UI base `c5f6d63a5e24` with this adapter change and spatial release
+`2c5e4d0c3f0ba611b1395334f920f152`, the disposable signed-in Chrome
+probe passed on engines `f86155cbe70d0` and `85ab59804b67` (1/1, `case-01`
+in each run). The trace records A moving from `[0, 0]` to `[24, 16]`
+at revision 3, and B removal at revision 3 with A still resolving the OBJ.
+Run `node scripts/acceptance/run-cdf12-ssx10.mjs --only SSX10-A03 --skip-renders`
+with the candidate server binary and free isolated ports. The default binary
+(`95c0947e3ed0`) blocked at OBJ upload with HTTP 404 before canvas assertions.
+The checker self-test passed 12/12.
+
+The signed-in acceptance adapter exercises a revision-fenced A placement move
+through native `patch` (`set_ui`) and reads both canvases back. It closes A,
+interrupts browser transport, reads the same A record after reconnecting, and
+reopens the saved camera. It then removes B's input node (`remove_node`), verifies
+the node is absent at the returned revision, and reads the same asset ID and
+server-served OBJ bytes through A. The existing camera oracle and manifest are
+unchanged. The capture precedes removal so it still shows the reopened view.
+
+The event trace checks the browser CAD kernel log in each observed document.
+`src/components/patch/patch-node.tsx` separates a drawable stored model from
+an inline scripted part, and `src/lib/patch/part-run.ts` keeps its execution log
+in the current document. Zero kernel runs for this OBJ provide a bounded
+observation. A live execution session and independent durable execution
+identity/count through reconnect and placement removal are still required.
+
+The third view remains open. `src/components/canvas/spaces-workbench.tsx`
+mounts the creative surface for `?patch=`. Its `?program=` route mounts
+`src/components/program/saved-program.tsx`, a read-only legacy graph definition
+viewer with no live shared model placement. The Xanadu placement contract in
+`src/lib/theorem/xanadu.ts` takes an existing chat block and revision for a
+margin or discussion, with no placement operation for a PatchCanvas model
+reference in the conversation flow. A third patch or a new upload would leave
+that cross-surface requirement unmeasured. Keep SSX10-A03 and AC12 open.
+AC12 also needs copied pre-existing graph/object evidence and rollback readback.
+
 ### Remaining work from the original inventory
 
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.
