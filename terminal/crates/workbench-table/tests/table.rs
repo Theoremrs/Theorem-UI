@@ -1146,16 +1146,24 @@ fn what_the_table_shows_is_saved_under_a_name() {
     let asked = bench.one();
     let mut saved = view("v-1", "Closest passes 2");
     saved.hidden.clear();
+    saved.sort.clear();
     bench.views = vec![saved.clone()];
     let answer = TableViewAnswer {
+        query: Some(asks_of(&saved)),
         view: saved,
-        query: None,
         migrated: false,
         kept: true,
     };
+    let before = bench.owner.paged.len();
     bench.accept(&asked, Payload::TableView(Box::new(answer)));
     bench.serve();
     bench.says("Saved as \"Closest passes 2\"");
+    assert_eq!(bench.owner.paged.len(), before, "the same rows");
+    // Its limit has a name from here on.
+    let why = bench.agent(actions::VALUES, Some("limit = 0.7"), None);
+    assert_eq!(why, None);
+    bench.serve();
+    assert_eq!(bench.keys().0, ["O-03", "O-04", "O-05"]);
     // Forgetting one asks first.
     bench.press("vx");
     bench.serve();
@@ -1166,6 +1174,20 @@ fn what_the_table_shows_is_saved_under_a_name() {
     bench.press("xy");
     let asked = bench.one();
     assert!(matches!(&asked.body, Body::TableViewForget(of) if of.view == "v-1"));
+}
+
+#[test]
+fn what_is_saved_is_what_was_asked_for_last_though_its_rows_are_not_here_yet() {
+    let mut bench = Bench::showing(orbits());
+    let why = bench.agent(actions::FILTER, Some("peri_au < 0.5"), None);
+    assert_eq!(why, None);
+    let why = bench.agent(actions::SAVE_VIEW, Some("Closest pass"), None);
+    assert_eq!(why, None);
+    let asked: Vec<_> = bench.asked.iter().map(|asked| &asked.body).collect();
+    let [Body::TablePage(_), Body::TableViewSave(save)] = asked[..] else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(save.query.filter, "peri_au < 0.5");
 }
 
 #[test]

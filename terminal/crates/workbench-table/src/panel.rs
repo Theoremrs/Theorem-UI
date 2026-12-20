@@ -82,7 +82,7 @@ enum Ask {
     Import(TableImportAsk),
     Views,
     View,
-    Save,
+    Save(TableQuery),
     Load(TableViewLoad),
     Export(String),
     ForgetView(String),
@@ -462,14 +462,22 @@ impl TablePanel {
                 self.views = Some(known.views);
             }
             (Ask::View, Some(P::TableView(answer))) => self.use_view(*answer),
-            (Ask::Save, Some(P::TableView(answer))) => {
-                let TableViewAnswer { view, .. } = *answer;
+            (Ask::Save(asked), Some(P::TableView(answer))) => {
+                let TableViewAnswer { view, query, .. } = *answer;
                 self.say(format!(
                     "Saved as \"{}\". v lists the saved views.",
                     visible(&view.name)
                 ));
                 self.view = Some((view.id, view.name));
                 self.views_due = true;
+                // Its limits have names now, and can be changed by them. The
+                // rows are the same ones.
+                if let Some(query) = query.filter(|_| self.query == asked) {
+                    if self.good.as_ref() == Some(&asked) {
+                        self.good = Some(query.clone());
+                    }
+                    self.query = query;
+                }
             }
             (Ask::Load(load), Some(P::TableView(answer))) => {
                 if answer.kept {
@@ -557,7 +565,7 @@ impl TablePanel {
                     );
                 }
             }
-            Ask::Save | Ask::Load(_) | Ask::Export(_) => {
+            Ask::Save(_) | Ask::Load(_) | Ask::Export(_) => {
                 self.type_again();
                 self.refuse(reason, cx);
             }
@@ -1194,10 +1202,12 @@ impl TablePanel {
             name: name.to_owned(),
             table: self.table.clone(),
             key: self.key.clone(),
-            query: self.good.clone().unwrap_or_default(),
+            // What was asked for last, though its rows may not be here yet.
+            query: self.query.clone(),
             hidden: self.hidden.iter().cloned().collect(),
         };
-        self.ask(EffectBody::TableViewSave(body), Ask::Save, cx);
+        let ask = Ask::Save(body.query.clone());
+        self.ask(EffectBody::TableViewSave(body), ask, cx);
     }
 
     fn load_view(&mut self, file: &str, migrate: bool, cx: &mut Ctx) {
