@@ -126,6 +126,17 @@ root, then a pinned imported child reloaded at compact density and 1.25 UI
 scale with its receipt. The local diagnostic report and mounted evidence are
 in `/tmp/spaces-cdf12-final.41vk5k`. Full criteria were unrun.
 
+The follow-up candidate `ef879c20ae2b64a81baab35d9b740a2269e3ae40` passed the
+bounded A05 and A06 probes on separate disposable signed-in runs. A05 verified
+Touch and Comfortable sizing in both root/portal directions, Compact root
+navigation at 1.75 rem versus Comfortable portal navigation at 2 rem, and
+disabled Theme controls during preview. The first A06 attempt on that
+candidate was blocked by a document-store `stale_write_base` error during
+note seeding. The isolated rerun passed without fixture or assertion changes.
+Reports are in `/tmp/spaces-cdf-follow-final.eYQI8l` and
+`/tmp/spaces-cdf-follow-a06.YfS1vt`. The extended verifier retains the A09
+source inventory and reports A30 blocked pending a full census.
+
 ### Remaining work from the original inventory
 
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.
