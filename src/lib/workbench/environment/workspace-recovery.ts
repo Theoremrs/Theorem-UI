@@ -74,21 +74,25 @@ async function authorityBehind(
 export interface WorkspaceRecovery {
   /** Open the workspace again and seat its open documents. Every caller may share one attempt. */
   reopen: () => Promise<void>
+  /** How many times the workspace has been opened so far. */
+  openings: () => number
   /** Ask the host to seat one document again from the authority's head. */
   seat: (resourceId: string) => Promise<unknown>
 }
 
 /**
  * Sends a request, recovering once from a restarted host: reopen the workspace when it says it is
- * not open, and seat a document again when its authority is behind. SDK requests carry an
+ * not open, and seat a document again when its authority is behind. An answer that was on its way
+ * while the workspace was opened for someone else is about the time before, so it opens nothing. SDK requests carry an
  * `Idempotency-Key`, so repeating one is safe. An authority still behind afterwards is answered
  * under a code the SDK does not take as "catch up", so the session drops the edit and says so.
  */
 export function recoveringSend(send: Send, recovery: WorkspaceRecovery): Send {
   return async (input, init) => {
+    const openings = recovery.openings()
     let response = await send(input, init)
     if (await isNotOpen(response)) {
-      await recovery.reopen()
+      if (recovery.openings() === openings) await recovery.reopen()
       response = await send(input, init)
     }
     const behind = await authorityBehind(response)

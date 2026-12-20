@@ -274,7 +274,7 @@ export function createEnvironment<TClient extends HostClient>(
   let scopeLocked = Boolean(options.scope || options.initialBootstrap)
   /** A person's retry reads the session again: what stopped the last attempt may be in the cached one. */
   let personAsked = false
-  let everOpened = false
+  let openings = 0
   /** The next try opens the workspace; otherwise it only connects what dropped. */
   let mustOpen = true
   let superseded = false
@@ -334,7 +334,11 @@ export function createEnvironment<TClient extends HostClient>(
   }
   const direct = options.createClient(tokenSend as typeof fetch)
   const client = options.createClient(
-    recoveringSend(tokenSend, { reopen, seat }) as typeof fetch,
+    recoveringSend(tokenSend, {
+      reopen,
+      openings: () => openings,
+      seat,
+    }) as typeof fetch,
   )
 
   /**
@@ -473,8 +477,8 @@ export function createEnvironment<TClient extends HostClient>(
     if (over(signal)) return
     await readCapabilities(signal)
     if (over(signal)) return
-    const again = everOpened
-    everOpened = true
+    const again = openings > 0
+    openings += 1
     mustOpen = false
     personAsked = false
     setAvailability({ status: 'available' })
@@ -603,7 +607,7 @@ export function createEnvironment<TClient extends HostClient>(
       tried.opened = true
     }
     try {
-      if (mustOpen) await open(personAsked || everOpened)
+      if (mustOpen) await open(personAsked || openings > 0)
       try {
         await connectStream()
       } catch (error) {
@@ -651,7 +655,7 @@ export function createEnvironment<TClient extends HostClient>(
           ? {
               cause: availability.cause,
               reason: availability.reason,
-              opened: everOpened,
+              opened: openings > 0,
             }
           : {
               // Nobody waits for a stream and the workspace is open: what was lost is the terminal's.
@@ -660,7 +664,7 @@ export function createEnvironment<TClient extends HostClient>(
                   ? 'disconnected'
                   : 'terminal_disconnected',
               reason: reason(next.error),
-              opened: everOpened,
+              opened: openings > 0,
             }
     if (live?.started && liveWasOff !== liveOff()) {
       liveState = liveOff() ? 'closed' : 'reconnecting'
@@ -932,8 +936,8 @@ export function createEnvironment<TClient extends HostClient>(
       if (disposed || superseded || owner.state === 'up') return
       personAsked = true
       mustOpen = true
-      if (!everOpened && stopped) opening = newOpening()
-      if (stopped) reconnecting = { opened: everOpened }
+      if (!openings && stopped) opening = newOpening()
+      if (stopped) reconnecting = { opened: openings > 0 }
       owner.retryNow()
     },
     reopen,

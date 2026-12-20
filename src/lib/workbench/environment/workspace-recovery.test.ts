@@ -31,6 +31,7 @@ const answering = (...answers: Response[]): Send & { calls: number } => {
 
 const recovery = () => ({
   reopen: mock(async () => undefined),
+  openings: () => 0,
   seat: mock(async (_resource: string) => undefined),
 })
 
@@ -49,6 +50,21 @@ describe('recoveringSend', () => {
     expect((await recoveringSend(send, steps)('/x')).status).toBe(200)
     expect(send.calls).toBe(2)
     expect(steps.reopen).toHaveBeenCalledTimes(1)
+  })
+
+  test('an answer that was on its way while the workspace was opened again opens nothing more', async () => {
+    let openings = 1
+    const send = answering(notOpen(), notOpen())
+    const steps = { ...recovery(), openings: () => openings }
+    const slow = recoveringSend(async (input, init) => {
+      const answer = await send(input, init)
+      openings = 2
+      return answer
+    }, steps)
+    // Repeated once and no more: the second refusal is the answer.
+    expect((await slow('/x')).status).toBe(404)
+    expect(send.calls).toBe(2)
+    expect(steps.reopen).not.toHaveBeenCalled()
   })
 
   test('seats a document whose authority is behind, and repeats the edit', async () => {

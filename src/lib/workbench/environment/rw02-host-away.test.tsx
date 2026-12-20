@@ -34,6 +34,7 @@ import {
   RECOVERED_AFTER_MS,
 } from './host-owner'
 import { op } from './test-host'
+import { codeOf } from './workspace-recovery'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -414,6 +415,62 @@ describe('RW02 · Gate B03: a host that was up and goes away', () => {
     expect(tries[1]!.at - from).toBeWithin(20_000, 20_600)
     expect(refused).toBe(4)
     release()
+  })
+})
+
+describe('RW02 · Gate B03: edits that find the workspace closed', () => {
+  const isEdit = (path: string) => /project-chat\/.*edit/.test(path)
+  /** A workspace that is open, whose edits the test answers, and what each edit heard. */
+  async function editing(answer: () => Response | Promise<Response>) {
+    const held = await streaming()
+    const { environment, release } = await held.here.share()
+    held.server.intercept = ({ path }) => (isEdit(path) ? answer() : undefined)
+    const told = new Map<string, string>()
+    return {
+      ...held,
+      release,
+      told,
+      edit(id: string) {
+        void environment.client.documentSessions
+          .edit({
+            ...environment.headers(id),
+            resource_id: 'a.rs',
+            operation_id: id,
+            base_revision: 1,
+            edits: [{ start: 0, end: 0, insert: 'x' }],
+          })
+          .then(
+            () => 'accepted',
+            (error: unknown) => codeOf(error) ?? 'lost',
+          )
+          .then((heard) => told.set(id, heard))
+      },
+      sent: (id: string) =>
+        held.server.requests.filter(
+          ({ path, text }) => isEdit(path) && text.includes(`"${id}"`),
+        ).length,
+    }
+  }
+
+  test('slow answers from before it was opened again cost one opening between them, and every edit is sent on', async () => {
+    const late: ((answer: Response) => void)[] = []
+    const it = await editing(() =>
+      late.length < 5
+        ? new Promise((resolve) => late.push(resolve))
+        : Response.json({ revision: 2, operation_id: 'x' }),
+    )
+    const before = it.server.opens().length
+    const edits = ['slow-0', 'slow-1', 'slow-2', 'slow-3', 'slow-4']
+    for (const id of edits) it.edit(id)
+    await it.clock.until(() => late.length === 5, 'the edits to leave')
+    for (const answer of late) {
+      answer(notOpen())
+      await it.clock.pass(400, 50)
+    }
+    expect(it.server.opens()).toHaveLength(before + 1)
+    expect([...it.told]).toEqual(edits.map((id) => [id, 'accepted']))
+    expect(it.here.messageIn()).toBeUndefined()
+    it.release()
   })
 })
 
