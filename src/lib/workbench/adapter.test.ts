@@ -128,6 +128,34 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
   studioRunBranch: { run: 'orbits', case: 'O-04', eccentricity: 0.6 },
   studioRunList: undefined,
   studioRunEnd: { run: 'r1' },
+  tableOpen: { table: 'orbits.csv' },
+  tableLeave: { table: 'orbits.csv' },
+  tablePage: {
+    table: 'orbits.csv',
+    query: { filter: '', parameters: {}, sort: [], pins: [] },
+    offset: 0,
+    limit: 200,
+    reveal: false,
+  },
+  tableList: undefined,
+  tableForget: { table: 'derived:t-1' },
+  tableImportPreview: { file: 'closest.csv', from: 'orbits.csv' },
+  tableImport: {
+    file: 'closest.csv',
+    from: 'orbits.csv',
+    previewed: { export: 'a', source: 'b' },
+  },
+  tableViewList: { table: 'orbits.csv' },
+  tableViewOpen: { view: 'v1', table: 'orbits.csv', parameters: {} },
+  tableViewSave: {
+    name: 'Closest',
+    table: 'orbits.csv',
+    query: { filter: '', parameters: {}, sort: [], pins: [] },
+    hidden: [],
+  },
+  tableViewLoad: { file: 'a.json', table: 'orbits.csv', migrate: false },
+  tableViewExport: { view: 'v1', file: 'a.json' },
+  tableViewForget: { view: 'v1' },
   searchQuery: {
     query: 'q',
     regex: false,
@@ -268,7 +296,9 @@ const OWNER_OF = (kind: EffectKind) =>
                             ? 'threads'
                             : kind.startsWith('studio')
                               ? 'studio'
-                              : 'clipboard'
+                              : kind.startsWith('table')
+                                ? 'tables'
+                                : 'clipboard'
 
 const WS = { type: 'workspace', workspace: 'w1' } as const
 const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
@@ -386,6 +416,7 @@ async function setup(
     'language',
     'run',
     'studio',
+    'tables',
     'search',
     'conversation',
     'artifacts',
@@ -968,6 +999,7 @@ describe('owners that do not exist yet', () => {
         'language',
         'run',
         'studio',
+        'tables',
         'search',
         'conversation',
         'artifacts',

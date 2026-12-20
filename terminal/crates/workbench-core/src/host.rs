@@ -686,6 +686,11 @@ pub enum HostMessage {
         resource: ResourceRef,
         news: crate::studio::StudioNews,
     },
+    /// The file of a table that is shown was written, or is gone. The rows are
+    /// the owner's to read again.
+    TableChanged {
+        resource: ResourceRef,
+    },
     /// Every finding of one open document at `revision`, replacing whatever
     /// was held for `path`. Columns count in `encoding`. Delivered to every
     /// mounted panel that asks for diagnostics (`Panel::wants_diagnostics`),

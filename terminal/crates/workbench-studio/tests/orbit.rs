@@ -65,8 +65,6 @@ fn registry() -> Registry {
 struct Bench {
     m: Model,
     asked: Vec<Effect>,
-    cols: u16,
-    rows: u16,
 }
 
 impl Bench {
@@ -87,8 +85,6 @@ impl Bench {
                 dock,
             ),
             asked: vec![],
-            cols,
-            rows,
         };
         bench.tell(Msg::Resize {
             area: Rect::new(0, 0, cols, rows),

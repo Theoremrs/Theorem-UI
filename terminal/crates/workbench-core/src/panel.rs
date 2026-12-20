@@ -129,6 +129,9 @@ pub enum OpenTarget {
     /// with a camera and a place in time of its own. Like `FileView`, it is
     /// never focused in place of opening.
     StudioView { workspace: String, view: String },
+    /// A file read as a table, or a table that was brought back from another
+    /// program, in a pane of the main region. A `table` pane serves it.
+    Table { workspace: String, table: String },
 }
 
 impl OpenTarget {
@@ -198,6 +201,10 @@ impl OpenTarget {
                     view: view.clone(),
                 }
             }
+            Self::Table { workspace, table } => ResourceRef::Table {
+                workspace: workspace.clone(),
+                table: table.clone(),
+            },
         }
     }
 
@@ -216,6 +223,7 @@ impl OpenTarget {
                 | Self::SideChat { .. }
                 | Self::Studio { .. }
                 | Self::StudioView { .. }
+                | Self::Table { .. }
         )
     }
 
@@ -234,6 +242,7 @@ impl OpenTarget {
             Self::Terminal { .. } => "shell",
             Self::SideChat { .. } => "side-chat",
             Self::Studio { .. } | Self::StudioView { .. } => "studio",
+            Self::Table { .. } => "table",
         }
     }
 
@@ -287,6 +296,9 @@ impl OpenTarget {
             Self::Studio { workspace, view } | Self::StudioView { workspace, view } => {
                 serde_json::json!({ "workspace": workspace, "view": view })
             }
+            Self::Table { workspace, table } => {
+                serde_json::json!({ "workspace": workspace, "table": table })
+            }
             Self::Terminal {
                 workspace,
                 session,
@@ -327,6 +339,9 @@ impl OpenTarget {
             Self::Terminal { session, .. } => session.clone(),
             Self::SideChat { .. } => "Side chat".into(),
             Self::Studio { .. } | Self::StudioView { .. } => "Studio".into(),
+            // The name of a table that was brought back is its owner's to say.
+            Self::Table { table, .. } if table.starts_with(crate::table::DERIVED) => "Table".into(),
+            Self::Table { table, .. } => last_part(table),
         }
     }
 
@@ -352,6 +367,7 @@ impl OpenTarget {
             Self::StudioView { view, .. } => {
                 format!("another view of the Studio view \"{view}\"")
             }
+            Self::Table { table, .. } => format!("the table \"{table}\""),
         }
     }
 }

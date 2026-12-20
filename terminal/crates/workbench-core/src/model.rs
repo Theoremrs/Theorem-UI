@@ -444,6 +444,9 @@ pub struct Model {
     pub(crate) appearance_request: Option<AppearanceRequest>,
     /// The file the person asked to open in another program, until the host takes it.
     pub(crate) external_request: Option<crate::external::ExternalRequest>,
+    /// The ids and names of the saved table views, as their owner last listed
+    /// them: the command list offers each by its name.
+    pub(crate) table_views: Vec<(String, String)>,
     /// The panel that had the keyboard when the drawer opened: where Esc
     /// returns it.
     pub(crate) before_drawer: Option<PanelInstanceId>,
@@ -552,6 +555,7 @@ impl Model {
             pane_themes: Default::default(),
             appearance_request: None,
             external_request: None,
+            table_views: vec![],
             drag: None,
             tab_drag: None,
             before_drawer: None,

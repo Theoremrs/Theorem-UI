@@ -192,6 +192,18 @@ pub enum CompletionPayload {
     StudioRun(crate::studio::StudioRun),
     /// `studioRunList`, and `studioRunEnd`: the ones left.
     StudioRuns(StudioRuns),
+    /// `tableOpen`.
+    Table(Box<crate::table::TableInfo>),
+    /// `tablePage`.
+    TablePage(Box<crate::table::TablePage>),
+    /// `tableList`, and `tableForget`: the ones left.
+    TableList(crate::table::TableList),
+    /// `tableImportPreview`: what it would make. `tableImport`: what it made.
+    TableDerived(Box<crate::table::TableDerived>),
+    /// `tableViewList`.
+    TableViews(crate::table::TableViews),
+    /// `tableViewOpen`, `tableViewSave`, `tableViewLoad`.
+    TableView(Box<crate::table::TableViewAnswer>),
     /// `languageRename`: the plan `languageApplyPlan` applies.
     LanguagePlan(LanguagePlan),
     /// `runStart`: the handle `runStop` and `runPoll` take.

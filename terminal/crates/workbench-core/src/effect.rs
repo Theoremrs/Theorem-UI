@@ -11,6 +11,10 @@ use strum::EnumDiscriminants;
 
 use crate::draft::SourceReference;
 use crate::ids::{Actor, EffectId, Generation, ResourceRef, Revision};
+use crate::table::{
+    TableImportAsk, TablePageAsk, TableRef, TableViewExport, TableViewLoad, TableViewRef,
+    TableViewSave, TableViewUse,
+};
 pub use crate::threads::{
     ThreadRef, ThreadsArchive, ThreadsCreate, ThreadsPin, ThreadsRename, ThreadsTag, ThreadsUnread,
 };
@@ -33,6 +37,8 @@ pub enum Owner {
     Artifacts,
     /// The Studio's runs: their conditions and their clocks.
     Studio,
+    /// Tables: their rows, the results brought back and the saved views.
+    Table,
     /// A run's delegations: what each changed, before and after.
     Delegations,
     /// Clipboard and other browser services.
@@ -336,6 +342,39 @@ pub enum EffectBody {
     /// `Destroy`: closing a view never does.
     StudioRunEnd(StudioRunRef),
 
+    // Tables. The owner reads the file and evaluates the query.
+    /// Show a table, answered by `table`. From then on the owner sends the host
+    /// message `tableChanged` when its file is written.
+    TableOpen(TableRef),
+    /// No view shows the table any more.
+    TableLeave(TableRef),
+    /// Some of its rows, answered by `tablePage`.
+    TablePage(TablePageAsk),
+    /// The tables that were brought back, answered by `tableList`.
+    TableList,
+    /// Forget one that was brought back, answered by `tableList`, the ones
+    /// left. Intent `Destroy`. A file of the workspace is never removed.
+    TableForget(TableRef),
+    /// What bringing an exported file back would make, answered by
+    /// `tableDerived`. Nothing is kept.
+    TableImportPreview(TableImportAsk),
+    /// Bring back what was previewed, answered by `tableDerived`.
+    TableImport(TableImportAsk),
+    /// The saved views, and whether each fits this table. Answered by
+    /// `tableViews`.
+    TableViewList(TableRef),
+    /// What a saved view asks of this table, answered by `tableView`. Nothing
+    /// is kept.
+    TableViewOpen(TableViewUse),
+    /// Keep a query under a name, answered by `tableView`.
+    TableViewSave(TableViewSave),
+    /// Take a view from a file, answered by `tableView`.
+    TableViewLoad(TableViewLoad),
+    /// Write a view to a new file of the workspace.
+    TableViewExport(TableViewExport),
+    /// Forget a saved view. Intent `Destroy`.
+    TableViewForget(TableViewRef),
+
     // Delegations (what a run's delegation changed)
     /// The files a delegation changed. Accepted with `delegationChanges`.
     DelegationChanges(DelegationRef),
@@ -352,7 +391,11 @@ impl EffectKind {
     /// Whether an agent's action may not emit this kind: the person's own
     /// decision, which an agent may propose but not carry out.
     pub fn human_only(self) -> bool {
-        matches!(self, Self::DocumentHistoryRestore)
+        // Both remove something a person kept.
+        matches!(
+            self,
+            Self::DocumentHistoryRestore | Self::TableForget | Self::TableViewForget
+        )
     }
 
     pub fn owner(self) -> Owner {
@@ -412,6 +455,9 @@ impl EffectKind {
             ArtifactsList | ArtifactRead => Owner::Artifacts,
             StudioRunOpen | StudioRunLeave | StudioRunControl | StudioRunBranch | StudioRunList
             | StudioRunEnd => Owner::Studio,
+            TableOpen | TableLeave | TablePage | TableList | TableForget | TableImportPreview
+            | TableImport | TableViewList | TableViewOpen | TableViewSave | TableViewLoad
+            | TableViewExport | TableViewForget => Owner::Table,
             ClipboardWrite | ClipboardRead => Owner::Host,
         }
     }

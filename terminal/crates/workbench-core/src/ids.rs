@@ -159,6 +159,13 @@ pub enum ResourceRef {
         workspace: String,
         view: String,
     },
+    /// A table of a workspace: a file by its path, or one that was brought
+    /// back from another program ([`crate::table::DERIVED`]). Empty for the
+    /// pane that lists those.
+    Table {
+        workspace: String,
+        table: String,
+    },
 }
 
 /// The kind of resource a panel kind binds to, without the ids.
@@ -179,6 +186,7 @@ pub enum ResourceKind {
     Untitled,
     Delegation,
     Studio,
+    Table,
 }
 
 impl ResourceRef {
@@ -193,7 +201,8 @@ impl ResourceRef {
             | Self::Commit { workspace, .. }
             | Self::Revision { workspace, .. }
             | Self::Untitled { workspace, .. }
-            | Self::Studio { workspace, .. } => Some(workspace),
+            | Self::Studio { workspace, .. }
+            | Self::Table { workspace, .. } => Some(workspace),
             Self::None
             | Self::Conversation { .. }
             | Self::Project { .. }
@@ -216,6 +225,7 @@ impl ResourceRef {
             Self::Untitled { .. } => ResourceKind::Untitled,
             Self::Delegation { .. } => ResourceKind::Delegation,
             Self::Studio { .. } => ResourceKind::Studio,
+            Self::Table { .. } => ResourceKind::Table,
         }
     }
 }

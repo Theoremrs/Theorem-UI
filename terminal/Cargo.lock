@@ -2111,6 +2111,7 @@ dependencies = [
  "theorem-workbench-panels",
  "theorem-workbench-process",
  "theorem-workbench-studio",
+ "theorem-workbench-table",
  "theorem-workbench-text",
  "theorem-workbench-vt",
  "tui-markdown",
@@ -2226,6 +2227,20 @@ dependencies = [
  "theorem-workbench-core",
  "theorem-workbench-dock",
  "theorem-workbench-text",
+]
+
+[[package]]
+name = "theorem-workbench-table"
+version = "0.1.0"
+dependencies = [
+ "keybinds",
+ "ratatui",
+ "serde_json",
+ "textwrap",
+ "theorem-workbench-core",
+ "theorem-workbench-dock",
+ "theorem-workbench-text",
+ "unicode-width",
 ]
 
 [[package]]

@@ -52,6 +52,9 @@ impl Model {
     /// when the action is its kind's.
     pub(crate) fn command_panel(&self, action: &ActionId) -> Option<PanelInstanceId> {
         let target = self.command_target()?;
+        if action.as_str().starts_with(crate::table::VIEW_USE) {
+            return Some(target);
+        }
         let kind = &self.panels.get(&target)?.kind;
         let (owner, _) = self.registry.action(action)?;
         (owner.kind == *kind).then_some(target)
@@ -63,6 +66,7 @@ impl Model {
             .as_ref()
             .map(|id| self.panel_commands(id))
             .unwrap_or_default();
+        rows.extend(self.table_view_rows(target.as_ref()));
         rows.extend(
             self.registry
                 .picker_rows(&self.caps, &self.pinned)
@@ -189,6 +193,7 @@ impl Model {
                 .drawer()
                 .is_none()
                 .then(|| "No drawer is open.".to_owned()),
+            "workbench.table" => self.table_file(target).err(),
             "panel.rename" => target
                 .is_none()
                 .then(|| "Focus a tab to name it first.".to_owned()),

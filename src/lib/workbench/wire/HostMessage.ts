@@ -53,4 +53,4 @@ readAt: ReadAt,
  * The unit the rows' match columns count in. Absent on input means
  * UTF-16 code units, the contract before this field existed.
  */
-encoding: SpanEncoding, } | { "type": "studioRun", resource: ResourceRef, news: StudioNews, } | { "type": "diagnosticsSet", path: string, revision: Revision, encoding: SpanEncoding, findings: Array<FindingAt>, } | { "type": "diagnosticsCleared", path: string, } | { "type": "resync", workspace: string, reason: string, };
+encoding: SpanEncoding, } | { "type": "studioRun", resource: ResourceRef, news: StudioNews, } | { "type": "tableChanged", resource: ResourceRef, } | { "type": "diagnosticsSet", path: string, revision: Revision, encoding: SpanEncoding, findings: Array<FindingAt>, } | { "type": "diagnosticsCleared", path: string, } | { "type": "resync", workspace: string, reason: string, };

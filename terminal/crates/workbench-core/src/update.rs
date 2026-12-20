@@ -1152,6 +1152,10 @@ impl Model {
         {
             return self.use_presentation(&PanelKind::new(kind), on);
         }
+        // A saved view, by its name in the command list.
+        if let Some(view) = id.as_str().strip_prefix(crate::table::VIEW_USE) {
+            return self.use_table_view(view, &actor, on);
+        }
         if let Some(effects) = self.picker_node_action(&id) {
             return effects;
         }
@@ -2513,6 +2517,16 @@ impl Model {
             ("appearance", _) => {
                 self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
             }
+            ("table", _) => {
+                let panel =
+                    on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
+                match self.table_file(panel.as_ref()) {
+                    Ok(target) => {
+                        self.open_target(target);
+                    }
+                    Err(reason) => return self.refuse(reason),
+                }
+            }
             ("external", _) => {
                 let Some(program) = crate::external::ExternalProgram::from_action(id) else {
                     return vec![];
@@ -3304,6 +3318,13 @@ impl Model {
                 if let Some(CompletionPayload::SearchStarted(started)) = &completion.payload {
                     self.searches.insert(started.id.clone(), id.clone());
                 }
+                if let Some(CompletionPayload::TableViews(known)) = &completion.payload {
+                    self.table_views = known
+                        .views
+                        .iter()
+                        .map(|view| (view.id.clone(), view.name.clone()))
+                        .collect();
+                }
                 self.send(&id, PanelMsg::Completion(completion))
             }
             (Verdict::CacheOnly, Some(id)) => {
@@ -3354,6 +3375,7 @@ impl Model {
                             | ResourceRef::Revision { .. }
                             | ResourceRef::Delegation { .. }
                             | ResourceRef::Studio { .. }
+                            | ResourceRef::Table { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())
@@ -3829,7 +3851,8 @@ fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>)
         | TerminalExited { resource, .. }
         | TerminalConnectivity { resource, .. }
         | TerminalReport { resource, .. }
-        | StudioRun { resource, .. } => (Some(resource), None),
+        | StudioRun { resource, .. }
+        | TableChanged { resource } => (Some(resource), None),
         FileChanged { .. }
         | ThemeChanged { .. }
         | CapabilitiesChanged { .. }

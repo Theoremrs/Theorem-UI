@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::ids::{PanelInstanceId, ResourceRef};
 use crate::model::Model;
 use crate::registry::{ActionDescriptor, ActionIntent};
+use crate::table::DERIVED;
 
 /// The host can lend its terminal to another program.
 pub const EXTERNAL: &str = "external.programs";
@@ -58,6 +59,8 @@ impl ExternalProgram {
 pub struct ExternalRequest {
     pub program: ExternalProgram,
     pub workspace: String,
+    /// The file in the workspace, or the name of a table that was brought back
+    /// ([`DERIVED`]), of which the host lends a copy.
     pub path: String,
 }
 
@@ -91,6 +94,22 @@ impl Model {
                 workspace,
                 resource_id,
             }) => (workspace, resource_id),
+            Some(ResourceRef::Table { workspace, table }) if !table.is_empty() => {
+                // One that was brought back is lent as a copy that Datui can
+                // do with as it likes. No other program is for it.
+                if table.starts_with(DERIVED) {
+                    return if program == ExternalProgram::Datui {
+                        Ok(ExternalRequest {
+                            program,
+                            workspace,
+                            path: table,
+                        })
+                    } else {
+                        Err("This table is kept by Theorem. Open it in Datui instead.".into())
+                    };
+                }
+                (workspace, table)
+            }
             Some(ResourceRef::Revision { .. }) => {
                 return Err("This is the file as it was at a commit. Open the file itself.".into());
             }

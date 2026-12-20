@@ -571,6 +571,8 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("workbench.layout.editor", "Layout: Editor-centred", Focus),
             ActionDescriptor::new("workbench.layout.agent", "Layout: Agent-centred", Focus),
             ActionDescriptor::new("workbench.layout.minimal", "Layout: Minimal", Focus),
+            ActionDescriptor::new("workbench.table", "Open as a table", Focus)
+                .requires(crate::table::TABLES),
         ]
         .into_iter()
         .chain(crate::external::actions())

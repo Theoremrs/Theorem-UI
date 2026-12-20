@@ -357,7 +357,8 @@ pub const THEOREM_SOLARIZED_DARK: Palette = Palette {
     cursor: Some(SOLARIZED_DARK_ROLES.chrome_focus),
     ansi: [None; 16],
     call: Some(SOLARIZED_DARK_ROLES.surface),
-    call_ink: Some(SOLARIZED_DARK_ROLES.path),
+    // `path` is told from `chrome_bg`, not from the surface a call is on.
+    call_ink: Some(SOLARIZED_DARK_ROLES.surface_text),
 };
 
 /// **Theorem Solarized Light** preset tuned for OS light mode with WCAG 4.5 / 3.0 contrast.

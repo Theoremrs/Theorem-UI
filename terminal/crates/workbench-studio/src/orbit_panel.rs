@@ -1258,16 +1258,14 @@ impl Panel for OrbitPanel {
                 StudioNews::Ended => self.gone(),
                 StudioNews::Lost { reason } => self.lost = Some(reason),
             },
-            PanelMsg::Tick => {
-                if self.opening == Opening::Needed && cx.workspace().is_set() {
-                    self.opening = Opening::Asked;
-                    let run = self.id().to_owned();
-                    self.ask(
-                        EffectBody::StudioRunOpen(StudioRunRef { run }),
-                        Ask::Open,
-                        cx,
-                    );
-                }
+            PanelMsg::Tick if self.opening == Opening::Needed && cx.workspace().is_set() => {
+                self.opening = Opening::Asked;
+                let run = self.id().to_owned();
+                self.ask(
+                    EffectBody::StudioRunOpen(StudioRunRef { run }),
+                    Ask::Open,
+                    cx,
+                );
             }
             _ => {}
         }
