@@ -97,18 +97,19 @@ test('Settings, Appearance previews a design change and cancel restores the prio
 })
 
 test('appearance imports restore pinned ancestry and keep the prior selection on errors', async () => {
-  const { useAppearance, readSavedAppearance, APPEARANCE_STORAGE_KEY } =
-    await import('@/lib/appearance')
-  const { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } =
-    await import('@/lib/cdf/profiles')
+  const {
+    useAppearance,
+    readSavedAppearance,
+    resolveAppearance,
+    APPEARANCE_STORAGE_KEY,
+  } = await import('@/lib/appearance')
+  const { CDF_PROFILE_SCHEMA } = await import('@/lib/cdf/profiles')
   const initialAppearance = useAppearance.getState()
   const before = localStorage.getItem(APPEARANCE_STORAGE_KEY)
   const parent = {
     schema: CDF_PROFILE_SCHEMA,
     id: 'test-local-parent',
     revision: '2',
-    parentId: 'compat-current',
-    parentRevision: BUILTIN_CDF_PROFILES['compat-current'].revision,
     values: { density: 'compact', scales: { ui: 1.5 } },
   }
   const child = {
@@ -152,6 +153,49 @@ test('appearance imports restore pinned ancestry and keep the prior selection on
     expect(future.profileImports).toEqual([])
     expect(future.customProfiles).toEqual({})
     const saved = localStorage.getItem(APPEARANCE_STORAGE_KEY)
+    const malformedPins = [
+      { parentId: '', parentRevision: parent.revision },
+      { parentId: '   ', parentRevision: parent.revision },
+      { parentRevision: parent.revision },
+      { parentId: parent.id },
+      { parentId: parent.id, parentRevision: '' },
+      { parentId: parent.id, parentRevision: '   ' },
+      { parentId: parent.id, parentRevision: 'wrong' },
+      { parentId: 'missing-parent', parentRevision: parent.revision },
+    ]
+    for (const ancestry of malformedPins) {
+      const originalPayloadJson = JSON.stringify({
+        schema: CDF_PROFILE_SCHEMA,
+        id: 'invalid-ancestry',
+        revision: '1',
+        ...ancestry,
+      })
+      const result = useAppearance
+        .getState()
+        .importCdfProfile(originalPayloadJson)
+      expect({ ancestry, accepted: result.accepted }).toEqual({
+        ancestry,
+        accepted: false,
+      })
+      expect(useAppearance.getState().appearance.cdfProfileId).toBe(child.id)
+      expect(useAppearance.getState().previewSelection).toBeNull()
+      expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(saved)
+      const injected = JSON.parse(saved!)
+      injected.state.profileImports.push({
+        originalPayloadJson,
+        importedAtIso: first.importedAtIso,
+      })
+      injected.state.overrides.cdfProfileId = 'invalid-ancestry'
+      const replay = readSavedAppearance({
+        getItem: () => JSON.stringify(injected),
+      })
+      expect(Object.keys(replay.customProfiles)).toEqual([parent.id, child.id])
+      expect(replay.profileImports).toHaveLength(2)
+      expect(
+        resolveAppearance(replay.selection, replay.customProfiles)
+          .cdfProfileSelected,
+      ).toBe(false)
+    }
     const rejected = useAppearance
       .getState()
       .importCdfProfile(JSON.stringify({ ...parent, id: 'compat-current' }))

@@ -982,12 +982,15 @@ export function importCdfProfilePayload(
     return reject('Invalid or already registered profile identity.')
   }
   if (
-    obj.parentId !== undefined &&
+    (obj.parentId !== undefined || obj.parentRevision !== undefined) &&
     (typeof obj.parentId !== 'string' ||
+      !obj.parentId.trim() ||
       typeof obj.parentRevision !== 'string' ||
-      !obj.parentRevision)
+      !obj.parentRevision.trim())
   ) {
-    return reject('A parent profile requires a pinned revision.')
+    return reject(
+      'A profile must supply both a nonblank parent identity and a pinned revision, or omit both.',
+    )
   }
   const values = profileValuesSchema.safeParse(obj.values ?? {})
   if (!values.success) return reject('Invalid profile values.')
