@@ -169,8 +169,6 @@ import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
 import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
-import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
-import { PlayCanvasArtifactPipelineStory } from './playcanvas-artifact-pipeline-story'
 import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
@@ -222,6 +220,19 @@ import {
   ZigzagNotebookStory,
 } from './fixtures/presentation-notebook'
 import { ComposerGlassStory } from './composer-glass'
+
+// These workbenches load the App sandbox's luma.gl 10 directly. Eagerly
+// registering it on globalThis prevents the shell's luma.gl 9 from starting.
+const LiveComputationWorkbenchStory = lazy(() =>
+  import('./live-computation-workbench-story').then((module) => ({
+    default: module.LiveComputationWorkbenchStory,
+  })),
+)
+const PlayCanvasArtifactPipelineStory = lazy(() =>
+  import('./playcanvas-artifact-pipeline-story').then((module) => ({
+    default: module.PlayCanvasArtifactPipelineStory,
+  })),
+)
 
 // The table's settings route is not needed to boot every conversation fixture.
 const SettingsAiStory = lazy(() =>

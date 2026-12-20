@@ -20,6 +20,8 @@ import { cn } from '@/lib/utils'
 import type { CrmRecord } from './api'
 import { useCrmScope } from './context'
 import { MadeValue, madeKind } from './made-links'
+import { SuggestedLink } from './suggested-link'
+import { useFieldSuggestions } from './suggestions'
 import { builtInName, initials, isPrivate } from './model'
 import type { FieldEdit } from './queries'
 import { Avatar } from './twenty/avatar'
@@ -141,21 +143,43 @@ export function RecordChip({
 /**
  * The records a relation field points at, as chips. A record that is not in
  * hand says why: still loading, not available to this sign-in, or gone.
+ * With `recordId`, Theorem's suggested links for the field follow, drawn as
+ * suggestions until the person confirms them.
  */
 export function RelationValue({
   field,
   ids,
   onOpen,
   tabIndex,
+  recordId,
 }: {
   field: FieldSpec
   ids: string[]
   onOpen?: (type: ObjectType, id: string) => void
   tabIndex?: number
+  /** The record that holds the field, whose suggested links are shown. */
+  recordId?: string
 }) {
   const { targetOf, recordById, statusOf } = useCrmScope()
   const target = targetOf(field)
-  if (!ids.length) return null
+  const suggested = useFieldSuggestions(recordId, field).filter(
+    (suggestion) => !ids.includes(suggestion.suggested.id),
+  )
+  const suggestions = suggested.map((suggestion) => (
+    <SuggestedLink
+      key={suggestion.requestId}
+      suggestion={suggestion}
+      field={field}
+      target={target}
+      tabIndex={tabIndex}
+    />
+  ))
+  if (!ids.length)
+    return suggestions.length ? (
+      <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+        {suggestions}
+      </span>
+    ) : null
   if (!target)
     return (
       <Missing
@@ -211,6 +235,7 @@ export function RelationValue({
           />
         )
       })}
+      {suggestions}
     </span>
   )
 }
@@ -261,6 +286,7 @@ export function CrmFieldValue({
   onToggle,
   tabIndex,
   plain,
+  suggestions = false,
 }: {
   type: ObjectType
   record: CrmRecord
@@ -272,6 +298,8 @@ export function CrmFieldValue({
   tabIndex?: number
   /** Draw a task or draft id as text, for a value inside a control of its own. */
   plain?: boolean
+  /** Show Theorem's suggested links beside a relation's records. */
+  suggestions?: boolean
 }) {
   const kind = field.field_type.kind
   if (kind === 'relation')
@@ -281,6 +309,7 @@ export function CrmFieldValue({
         ids={idsOf(value)}
         onOpen={onOpenRelated}
         tabIndex={tabIndex}
+        recordId={suggestions ? record.id : undefined}
       />
     )
   if (isEmptyValue(value) && kind !== 'boolean') return null

@@ -1,0 +1,4 @@
+[test]
+# Component tests need a DOM for Editor.js. The preload registers happy-dom
+# globals before any test file imports the editor.
+preload = ["./test/setup-dom.ts"]

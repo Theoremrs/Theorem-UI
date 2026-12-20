@@ -372,8 +372,12 @@ export function useDeleteFolder() {
           deleteRequest(collectionId, headers),
         ),
       ),
-    onSettled: () =>
-      void queryClient.invalidateQueries({ queryKey: noteFoldersKey }),
+    onSettled: () => {
+      // Deletion also relocates existing filing receipts. The parent is
+      // then a filed shelf, not a removable extra membership.
+      void queryClient.invalidateQueries({ queryKey: filedKey })
+      void queryClient.invalidateQueries({ queryKey: noteFoldersKey })
+    },
   })
 }
 

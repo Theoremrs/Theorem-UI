@@ -48,7 +48,7 @@ bun run lint
 
 `bun run build:cloudflare` installs the IDE's locked dependencies, builds the terminal WebAssembly and Theia for production, then builds the app with Nitro's `cloudflare_module` preset. `bun run deploy:cloudflare` runs that complete build and deploys the `theorem-ui` Worker on `theorem.rs`. The Worker's name and domain are in `vite.config.ts`; its plain variables (`THEOREM_API_URL`, the sign-in authority, OAuth client id and resource) are in `theorem-vars.ts`. Theia's source maps are left out, because Workers cap a static asset at 25 MiB.
 
-For Workers Builds, use `bun run build` as the build command and `bunx wrangler deploy` as the deploy command. Cloudflare's `WORKERS_CI=1` selects the complete Worker build automatically. The root `packageManager` field pins Bun 1.4.3 for Workers Builds and both lockfiles; do not override it with an older `BUN_VERSION`. In Workers CI the build provisions the pinned Rust toolchain and the wasm-bindgen CLI version declared in `terminal/Cargo.toml`; local builds use the installed tools. The generated Worker config is discovered through `.wrangler/deploy/config.json`.
+For Workers Builds on `main`, use `bun run build:cloudflare` as the build command and `npx wrangler deploy --dry-run` as the deploy command. This checks packaging without replacing the live Worker. Production promotion is a separate operator decision: use the reviewed Worker artifact paired with its compatible backend, not an independent deploy from this checkout. The root `packageManager` field pins Bun 1.4.3 for Workers Builds and both lockfiles; do not override it with an older `BUN_VERSION`. In Workers CI the build provisions the pinned Rust toolchain and the wasm-bindgen CLI version declared in `terminal/Cargo.toml`; local builds use the installed tools. The generated Worker config is discovered through `.wrangler/deploy/config.json`.
 
 The Hostinger pilot at `https://api.theorem.rs` serves both the API and OAuth. Register `theorem-ui` in the backend's `RUSTY_RED_OAUTH_CLIENTS_JSON` with the app callback `https://theorem.rs/auth/callback` and extra scopes `models:invoke` and `agency:approve`. The Worker uses `theorem_hostinger_pilot` as its session cookie to keep previous Fly sessions separate. Set the session secret once:
 
@@ -67,6 +67,47 @@ Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8
 The browser CAD units are prebuilt and released once per input, never compiled by the Worker build: see [docs/cad-releases.md](docs/cad-releases.md). A deployment needs `THEOREM_CAD_R2_BUCKET`, `THEOREM_CAD_R2_ENDPOINT` and the read-only `THEOREM_CAD_R2_READ_*` credential, and a lock that selects a published release for both units; otherwise the build stops before Wrangler.
 
 `bunfig.toml` holds back package versions published less than three days ago. Exemptions are listed there with the reason.
+
+## Documents v2 release compatibility
+
+Use the Automerge-only Theorem server with this UI. The mounted Notes
+editor uses `@theorem/automerge-editorjs` and `src/lib/sync/automerge`.
+An inline snapshot contains a `theorem.page`; edits send change batches
+under the accepted revision, and the `versionVectorBase64` wire field
+carries encoded Automerge heads. A Markdown projection is not a backup
+of block identities or concurrent edits.
+
+Closing a page starts delivery of pending edits without waiting for the
+network. A revision-dependent command such as Move to Trash instead waits
+for the mounted editors of that note to flush and for the server to accept
+their changes. If delivery is still pending or refused, the note stays put.
+Deleting a folder can relocate filing receipts as well as memberships;
+the new primary folder changes through Move to, not In folders.
+
+The browser loads the Automerge WASM asset by URL. Bun uses the package's
+inline WASM with the slim entry, so a bundled server does not look for a
+Node-only binary beside a relocated chunk. The Worker renders the shell
+with the slim entry and never compiles WASM from bytes. Use `bun run build`
+then `bun run e2e:stack --built` to check the packaged Bun server: `/login`
+must render, not just start listening.
+
+For the web deployment, run `bun run build:cloudflare`, then
+`E2E_SERVER_BIN=<path> E2E_SCRIPTED_MODEL=1 bun run e2e:stack --worker`.
+This serves the generated Worker and assets in local workerd with the
+stack's OIDC provider and local API, not production credentials. Run
+`bun run e2e:notes` and `bun run e2e:composer-live` against that stack.
+Notes simulates an HTML 503 on the first snapshot, checks that the editor
+is unavailable rather than claiming a save, then retries on the same note
+and verifies real edits. This does not reproduce Cloudflare's memory limit.
+
+After `bun install --frozen-lockfile`, run `bun run build:output-frame`
+and `sh terminal/build.sh` before `bun run typecheck`. Use
+`bun run verify:output-frame` to check the generated runtime. The
+`packages/automerge-editorjs` tests use Rust-produced fixtures. Run
+`scripts/e2e/automerge-editorjs.mjs` against the matching server binary
+for the two-peer protocol and `bun run e2e:notes` against a disposable
+signed-in stack for the actual Notes screen. The latter changes the test
+account's layout; never run it against a personal workspace.
 
 ## Model request inspection
 

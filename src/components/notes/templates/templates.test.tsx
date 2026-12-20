@@ -157,40 +157,41 @@ test('NP-TMPL-03: Save as template copies a note with template_for, and a record
   const created: string[] = []
   restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
-    'GET /api/documents/v2/documents/:id': () => ({
-      summary: {
-        documentId: 'doc:src',
-        title: 'Call',
-        documentKind: 'authored',
-        readOnly: false,
-        origin: { kind: 'user_authored' },
-        revision: { position: 1, contentDigest: 'sha256:1' },
-        schema: 'theorem-document/2',
-      },
-      canonical: {
-        placement: 'inline',
-        bytesBase64: btoa(
-          Array.from(encodeNote('# Call\n'), (b) =>
-            String.fromCharCode(b),
-          ).join(''),
-        ),
-        size: 1,
-        digest: 'sha256:x',
-      },
-      markdownProjection: '# Call\n',
-    }),
-    'POST /api/documents/v2/documents': async (_p, request) => {
-      const body = (await request.json()) as {
-        body: { markdownProjection: string }
-      }
-      created.push(body.body.markdownProjection)
+    'GET /api/documents/v2/documents/:id': (p) => {
+      const isCopy = decodeURIComponent(p.id ?? '') === 'doc:copy'
+      const markdown = isCopy ? (created[0] ?? '# Call\n') : '# Call\n'
+      const bytes = encodeNote(markdown)
       return {
-        document: {
-          documentId: 'doc:copy',
+        summary: {
+          documentId: isCopy ? 'doc:copy' : 'doc:src',
           title: 'Call',
-          revision: { position: 1, contentDigest: 'sha256:2' },
+          documentKind: 'authored',
+          readOnly: false,
           origin: { kind: 'user_authored' },
+          revision: { position: 1, contentDigest: 'sha256:1' },
+          schema: 'theorem-document/2',
         },
+        canonical: {
+          placement: 'inline',
+          bytesBase64: btoa(
+            Array.from(bytes, (b) => String.fromCharCode(b)).join(''),
+          ),
+          size: bytes.length,
+          digest: 'sha256:x',
+        },
+        markdownProjection: markdown,
+      }
+    },
+    // A note is created from Markdown through the native Files transaction:
+    // Theorem parses the page, then the caller reads it back.
+    'POST /api/documents/v2/transactions': async (_p, request) => {
+      const body = (await request.json()) as {
+        documents: Array<{ create: { markdown: string } }>
+      }
+      created.push(body.documents[0]!.create.markdown)
+      return {
+        schema: 'theorem-document/2',
+        documents: [{ documentId: 'doc:copy' }],
       }
     },
   })

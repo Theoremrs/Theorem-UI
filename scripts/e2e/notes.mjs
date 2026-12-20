@@ -5,12 +5,14 @@
 // Start the stack first (bun run e2e:stack) with a server that serves the
 // Documents v2 retirements and restorations routes.
 import { join } from 'node:path'
+import * as A from '@automerge/automerge'
 import { UI } from './config.mjs'
 import { READ, SHOTS, check, finish, log, open } from './lib.mjs'
 
 const SCHEMA = 'theorem-document/2'
 const MARK = `heron-${Date.now().toString(36)}`
 const TITLE = `Field notes ${MARK}`
+const OTHER_TITLE = `Pond ${MARK}`
 const BODY = 'The heron came back to the pond.'
 
 const session = await open('/notes')
@@ -22,7 +24,8 @@ const shot = (name) =>
 const SETTLE = 90_000
 const notesNav = page.getByRole('navigation', { name: 'Notes' })
 const trashNav = page.getByRole('navigation', { name: 'Trash' })
-const editor = page.locator('.ProseMirror').first()
+const editor = page.locator('[data-note-engine]:visible').first()
+const editable = editor.locator('.ce-block [contenteditable="true"]')
 const documentIdOf = () =>
   decodeURIComponent(new URL(page.url()).pathname.split('/')[2] ?? '')
 
@@ -109,13 +112,94 @@ check(
   'the rail offers Notes',
   (await page.getByRole('button', { name: 'Notes' }).count()) > 0,
 )
-const start = page.getByRole('button', { name: 'New note' }).last()
+const tools = page.getByRole('toolbar', { name: 'Notes tools' })
+const start = tools.getByRole('button', { name: 'New', exact: true })
+const createFromMenu = async (name) => {
+  await start.click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
+// A restored tab may already have a /notes/:id URL. Only type after the
+// newly accepted document is active, never into the restored editor.
+const createBlankNote = async ({ failSnapshot = false } = {}) => {
+  const snapshot = (url) =>
+    /^\/api\/documents\/v2\/documents\/[^/]+\/snapshot$/.test(url.pathname)
+  if (failSnapshot) {
+    await page.route(snapshot, (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'text/html',
+        body: '<!DOCTYPE html><title>Worker exceeded resource limits</title>',
+      }),
+    )
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === '/api/documents/v2/documents',
+      READ,
+    ),
+    createFromMenu('Note'),
+  ])
+  if (!response.ok()) throw new Error(`create refused: ${response.status()}`)
+  const { document } = await response.json()
+  await page.waitForURL(
+    (url) =>
+      decodeURIComponent(url.pathname) === `/notes/${document.documentId}`,
+    READ,
+  )
+  if (failSnapshot) {
+    const failure = editor.getByRole('alert')
+    await failure.waitFor(READ)
+    const message = await failure.innerText()
+    check(
+      'a simulated edge outage shows Not saved, no HTML or empty editor',
+      message.includes('unavailable') &&
+        !message.includes('DOCTYPE') &&
+        (await page
+          .getByText('Not saved', { exact: true })
+          .first()
+          .isVisible()) &&
+        (await editable.count()) === 0,
+      message,
+    )
+    await page.unroute(snapshot)
+    await failure.getByRole('button', { name: 'Try again' }).focus()
+    await page.keyboard.press('Enter')
+  }
+  await editable.first().waitFor(READ)
+  if (failSnapshot)
+    check(
+      'retry opened the original note',
+      documentIdOf() === document.documentId,
+    )
+  if (await editable.first().textContent())
+    throw new Error('New note opened a non-empty editor')
+}
 await start.waitFor(READ)
 await shot('empty')
 
+// Sorting needs a second named note even in an empty account. Give it a
+// body so the later body edit cannot silently turn into a title change.
+// Only this first open loses its snapshot. Retry, typing and readback use
+// the actual server; the second note takes the normal path throughout.
+await createBlankNote({ failSnapshot: true })
+await editable.first().click()
+await page.keyboard.type(`# ${OTHER_TITLE}`)
+await page.keyboard.press('Enter')
+await page.keyboard.type('Still water.')
+await notesNav
+  .getByRole('button', { name: OTHER_TITLE, exact: true })
+  .waitFor(READ)
+await page.waitForFunction(
+  () =>
+    document.querySelector('button[aria-current="page"] [data-mark="written"]'),
+  null,
+  READ,
+)
+
 // A new note is a Theorem document, and what is typed is saved.
-await start.click()
-await page.waitForURL(/\/notes\/[^/]+$/, READ)
+await createBlankNote()
 const documentId = documentIdOf()
 log('created', documentId)
 check('a new note opens at its own address', documentId.length > 0, documentId)
@@ -124,7 +208,20 @@ const openMark = () =>
   notesNav
     .locator('button[aria-current="page"] [data-mark]')
     .getAttribute('data-mark', READ)
-await editor.click()
+let sawDelta = false
+let wroteFile = false
+page.on('request', (request) => {
+  const path = new URL(request.url()).pathname
+  if (
+    request.method() === 'POST' &&
+    path ===
+      `/api/documents/v2/documents/${encodeURIComponent(documentId)}/transactions`
+  )
+    sawDelta ||= request.postDataJSON().updatesBase64?.length > 0
+  if (request.method() === 'PUT' && path === '/api/files/v1/content')
+    wroteFile = true
+})
+await editable.first().click()
 await page.keyboard.type(`# ${TITLE}`)
 await page.keyboard.press('Enter')
 await page.keyboard.type(BODY)
@@ -139,6 +236,21 @@ while (
   saved = await readDocument(documentId)
 }
 check('Theorem holds the note', saved.status === 200, String(saved.status))
+check(
+  'the editor sent a page delta, not a Files rewrite',
+  sawDelta && !wroteFile,
+)
+const canonicalPage = (snapshot) => {
+  const bytes = Buffer.from(snapshot.canonical.bytesBase64, 'base64')
+  const doc = A.load(new Uint8Array(bytes))
+  if (String(doc.format) !== 'theorem.page')
+    throw new Error('Notes did not save an Automerge page')
+  return doc
+}
+const bodyId = Object.entries(canonicalPage(saved.body).blocks).find(
+  ([, block]) => block.richText === BODY,
+)?.[0]
+check('the text is its own canonical block', Boolean(bodyId))
 check(
   'with the text that was typed',
   Boolean(saved.body?.markdownProjection?.includes(BODY)),
@@ -159,7 +271,7 @@ check(
     .count()) > 0,
 )
 
-// The rows sit under section headings a size up and semibold, and the person
+// The Paper sidebar uses object-nav's navHeading and navRow. The person
 // can rename a heading by double-clicking it.
 const sections = () =>
   notesNav.locator('[data-slot="notes-section"]').allTextContents()
@@ -180,9 +292,8 @@ const type = await page.evaluate(() => {
   }
 })
 check(
-  'headings are 1.5px larger than rows, and semibold',
-  parseFloat(type.heading) - parseFloat(type.row) === 1.5 &&
-    type.weight === '600',
+  'section headings are 12px at 650 beside 13px rows',
+  type.heading === '12px' && type.weight === '650' && type.row === '13px',
   JSON.stringify(type),
 )
 const RENAMED = `Loose pages ${MARK}`
@@ -223,9 +334,9 @@ await notesNav.evaluate((nav) => {
   record()
   window.__noteMarks = seen
 })
-await editor.click()
+await editable.last().click()
 await page.keyboard.press('End')
-await page.keyboard.type(' It stayed.')
+await page.keyboard.type(' It stayed. **Still**')
 // The editor reports its text a moment after the keys.
 await page
   .waitForFunction(() => window.__noteMarks.has('editing'), null, {
@@ -322,11 +433,30 @@ await agentFolder.click()
 // After a reload the editor shows what Theorem kept.
 await page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 })
 await editor.getByText(BODY).waitFor(READ)
+const reopened = await readDocument(documentId)
+const reopenedPage = canonicalPage(reopened.body)
+const editedText = `${BODY} It stayed. Still`
+check(
+  'the edited body kept its block identity across reload',
+  reopenedPage.blocks[bodyId]?.richText === editedText,
+)
+check(
+  'the accepted revision kept the bold mark on exactly the typed run',
+  A.marks(reopenedPage, ['blocks', bodyId, 'richText']).some(
+    (mark) =>
+      mark.name === 'bold' &&
+      mark.value === true &&
+      mark.start === editedText.indexOf('Still') &&
+      mark.end === editedText.length,
+  ),
+)
+await editor
+  .locator('b, strong')
+  .filter({ hasText: /^Still$/ })
+  .waitFor(READ)
 check('a reload shows the saved text', true)
 
-// The tools sit in one row under the heading: New note, New folder, Sort,
-// and Search last, resting as its icon until it is used.
-const tools = page.getByRole('toolbar', { name: 'Notes tools' })
+// Note and Folder share the New menu. Search sits between New and Sort.
 const toolOrder = await tools.evaluate((bar) =>
   [...bar.querySelectorAll('button, input')].map(
     (el) =>
@@ -337,9 +467,8 @@ const toolOrder = await tools.evaluate((bar) =>
   ),
 )
 check(
-  'the toolbar runs New note, New folder, Sort, Search',
-  JSON.stringify(toolOrder) ===
-    JSON.stringify(['New note', 'New folder', 'Sort', 'Search notes']),
+  'the toolbar runs New, Search, Sort',
+  JSON.stringify(toolOrder) === JSON.stringify(['New', 'Search notes', 'Sort']),
   JSON.stringify(toolOrder),
 )
 const searchBox = page.locator('[data-slot="aui_thread-list-search"]')
@@ -501,20 +630,17 @@ check(
 await page.getByRole('menuitemradio', { name: 'Recently edited' }).click()
 // A note edited without a new title moves to the top of Recently edited.
 await page.waitForTimeout(800)
-const [, second] = await looseTitles()
-await notesNav
-  .getByRole('button', { name: second, exact: true })
-  .first()
-  .click()
-await editor.click()
+await notesNav.getByRole('button', { name: OTHER_TITLE, exact: true }).click()
+await editor.getByText('Still water.').waitFor(READ)
+await editable.last().click()
 await page.keyboard.press('ControlOrMeta+End')
 await page.keyboard.type(' Seen again.')
 const movedBy = Date.now() + SETTLE
-while ((await looseTitles())[0] !== second && Date.now() < movedBy)
+while ((await looseTitles())[0] !== OTHER_TITLE && Date.now() < movedBy)
   await page.waitForTimeout(500)
 check(
   'a note edited in its body moves to the top of Recently edited',
-  (await looseTitles())[0] === second,
+  (await looseTitles())[0] === OTHER_TITLE,
   JSON.stringify((await looseTitles()).slice(0, 3)),
 )
 await notesNav.getByRole('button', { name: TITLE, exact: true }).click()
@@ -694,6 +820,10 @@ const announced = async () => (await liveRegions.allTextContents()).join(' ')
 const keyboardDrag = async (what, overText, key, steps = 12) => {
   await what.focus()
   await page.keyboard.press('Space')
+  // dnd-kit defers installing its key listener beyond aria-pressed. Give
+  // pickup the same interval as a step; a section gets just one arrow.
+  await what.and(page.locator('[aria-pressed="true"]')).waitFor()
+  await page.waitForTimeout(150)
   for (let step = 0; step < steps; step++) {
     await page.keyboard.press(key)
     await page.waitForTimeout(150)
@@ -716,7 +846,7 @@ check(
 )
 check(
   'and a screen reader hears it by name',
-  heardSection?.includes(`the ${READING} section is over`),
+  heardSection.includes(`the ${READING} section is over the Folders section`),
   heardSection,
 )
 await menuOn(READING, 'Delete section')
@@ -742,8 +872,8 @@ check(
   ),
 )
 
-// A folder is a Theorem collection: the plus folder button makes one, a note
-// dragged onto it moves in, and Move to takes it back out.
+// A drop adds a collection membership. Move to changes the primary filing
+// instead, and must be tested separately from removing a membership.
 const collections = async () => {
   const response = await context.request.get(
     `${UI}/api/documents/v2/collections?schema=${SCHEMA}`,
@@ -755,13 +885,13 @@ const holding = async (name) =>
   (await collections()).find((collection) => collection.name === name)
     ?.documentIds ?? []
 const FOLDER = `Field trips ${MARK}`
-await page.getByRole('button', { name: 'New folder' }).click()
+await createFromMenu('Folder')
 await page.getByLabel('Folder name').fill(FOLDER)
 await page.keyboard.press('Enter')
 const folderRow = notesNav.getByRole('button', { name: FOLDER })
 await folderRow.waitFor(READ)
 check(
-  'the plus folder button makes a folder in Theorem',
+  'New → Folder makes a folder in Theorem',
   Boolean(
     await until(async () =>
       (await collections()).some((c) => c.name === FOLDER),
@@ -789,8 +919,43 @@ await noteRow.waitFor(READ)
 check('the folder opens on the note', true)
 await page.waitForTimeout(600)
 await shot('folder')
-await page.getByRole('button', { name: 'Move to', exact: true }).click()
-await page.getByRole('menuitemradio', { name: 'No folder' }).click()
+// The workspace puts filing and lifecycle actions in the note's tab menu.
+const options = page.getByRole('button', {
+  name: `${TITLE} options`,
+  exact: true,
+})
+const noteAction = async (name) => {
+  await options.click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
+const closeSubmenu = async () => {
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.getByRole('menu').first().waitFor({ state: 'hidden' })
+}
+const removeMembership = async () => {
+  await noteAction('In folders')
+  const item = page.getByRole('menuitemcheckbox', { name: FOLDER })
+  if (!(await item.isChecked())) throw new Error('Missing folder membership')
+  await item.click()
+  await closeSubmenu()
+}
+const moveTo = async (name) => {
+  await noteAction('Move to')
+  await page.getByRole('menuitemradio', { name, exact: true }).click()
+  await closeSubmenu()
+}
+await removeMembership()
+check(
+  'In folders removes a dropped membership',
+  await until(async () => !(await holding(FOLDER)).includes(documentId)),
+)
+await moveTo(FOLDER)
+check(
+  'Move to files the note in the folder',
+  await until(async () => (await holding(FOLDER)).includes(documentId)),
+)
+await moveTo('No folder')
 check(
   'Move to takes it back to the top level',
   await until(async () => !(await holding(FOLDER)).includes(documentId)),
@@ -814,9 +979,11 @@ check(
       .map((c) => c.name),
   }),
 )
-await page.getByRole('button', { name: 'Move to', exact: true }).click()
-await page.getByRole('menuitemradio', { name: 'No folder' }).click()
-await until(async () => !(await holding(FOLDER)).includes(documentId))
+await removeMembership()
+check(
+  'In folders removes the keyboard drop membership',
+  await until(async () => !(await holding(FOLDER)).includes(documentId)),
+)
 await noteRow.waitFor(READ)
 
 // Folders nest. New folder inside makes one under the folder right-clicked, a
@@ -883,19 +1050,25 @@ check(
 )
 await renamedRow.waitFor({ state: 'detached', ...READ })
 check('and its row leaves the list', true)
-await page.getByRole('button', { name: 'Move to', exact: true }).click()
-await page.getByRole('menuitemradio', { name: 'No folder' }).click()
+// Deletion relocates an existing filing receipt to the parent. Its
+// membership is protected; the correction must go through Move to.
+await noteAction('In folders')
+await page
+  .getByRole('menuitemcheckbox', { name: `${FOLDER} (filed here)` })
+  .waitFor()
+await closeSubmenu()
+await moveTo('No folder')
 check(
-  'Move to takes the note back to the top level',
+  'Move to returns the relocated filing to the top level',
   await until(async () => !(await holding(FOLDER)).includes(documentId)),
 )
 
 // The Trash takes it and gives it back, with what was typed just before.
 const LAST = ' It flew off at dusk.'
-await editor.click()
+await editable.last().click()
 await page.keyboard.press('End')
 await page.keyboard.type(LAST)
-await page.getByRole('button', { name: 'Move to Trash' }).click()
+await noteAction('Move to Trash')
 await page.waitForURL((url) => url.pathname === '/notes', READ)
 await notesNav
   .getByRole('button', { name: TITLE })
@@ -916,10 +1089,16 @@ await trashNav.getByRole('button', { name: TITLE }).click(READ)
 await page.getByText('In the Trash. Restore it to edit it.').waitFor(READ)
 check('a trashed note opens read only', true)
 await shot('trashed')
-await page.getByRole('button', { name: 'Restore' }).click()
-await page.getByRole('button', { name: 'Move to Trash' }).waitFor(READ)
+await noteAction('Restore')
+await options.click()
+await page.getByRole('menuitem', { name: 'Move to Trash' }).waitFor(READ)
+await page.keyboard.press('Escape')
 const restored = await readDocument(documentId)
 check('Theorem reports it restored', restored.body?.summary?.retired === false)
+check(
+  'the restored note retains the final edit',
+  Boolean(restored.body?.markdownProjection?.includes(LAST.trim())),
+)
 await page.getByRole('button', { name: 'Back to notes' }).click()
 await notesNav.getByRole('button', { name: TITLE }).waitFor(READ)
 check('a restored note is back in the list', true)

@@ -56,10 +56,13 @@ describe('the wait before a held push is asked about again', () => {
 })
 
 describe('the account store a note’s core is given', () => {
-  test('keeps the account’s records in their own directory', () => {
-    expect(syncDirectory('t1:p1')).toBe('theorem-sync.t1_p1')
+  test('keeps the account’s page records in their own directory, apart from Loro', () => {
+    expect(syncDirectory('t1:p1')).toBe('theorem-sync-automerge.t1_p1')
     // Two accounts never share a directory, whatever the key holds.
     expect(syncDirectory('t1:p1')).not.toBe(syncDirectory('t2:p1'))
+    // A retired Loro record for the same account and document id is a
+    // different store: it is neither read nor overwritten.
+    expect(syncDirectory('t1:p1')).not.toBe('theorem-sync.t1_p1')
   })
 
   test('reads and writes the same records, and its own dispose closes nothing', async () => {

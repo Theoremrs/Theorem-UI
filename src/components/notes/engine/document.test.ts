@@ -1,46 +1,41 @@
-// SOURCING: the mounted note's own save path -- ./document over the shared sync core (`@/lib/sync`
-// `createSync`, the Loro adapter and the SDK transport in `@/lib/sync/loro`), against
-// `@/lib/sync/loro/test-documents`' authority (the SDK's own request and answer types over a real Loro
-// document, with revisions whose content digests are the `sha256:` of the bytes they state) and
-// `@/lib/workbench/layout/test-storage`' device (an in-memory database behind the account store).
+// SOURCING: the mounted note's own save path -- ./document over the shared sync
+// core (`@/lib/sync` `createSync`, the Automerge page adapter and the shared
+// Documents v2 transport), against ./test-pages' authority (the SDK's own
+// request and answer types over a real Automerge page, with revisions whose
+// content digests are the `sha256:` of the bytes they state) and
+// `@/lib/workbench/layout/test-storage`' device (an in-memory database behind
+// the account store).
 //
-// What these cases are for: the differences a person can see. An edit is on the device before the note
-// says so; an edit made while the authority is unreachable is still there after a reload and goes out
-// once when it is reachable; another client's edit arrives without being pushed back; a refusal is kept
-// and never retried on its own; and a device that could not keep the work never says `saved`.
+// What these cases are for: the differences a person can see. An edit is on the
+// device before the note says so; an edit made while the authority is
+// unreachable is still there after a reload and goes out once when it is
+// reachable; another client's edit arrives without being pushed back; a refusal
+// is kept and never retried on its own; and a device that could not keep the
+// work never says `saved`.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
-import { LoroDoc } from 'loro-crdt/base64'
-import {
-  ATTRS_PREFIX,
-  BLOCKS_TREE,
-  KIND_ATTR,
-  TEXT_PREFIX,
-} from '@theorem/document-engine'
-import type { BlockRegistration } from '@theorem/document-engine'
+import { waitFor } from '../../../../test/workspace'
+import * as A from '@automerge/automerge'
+import { decodeHeads } from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import type { SyncScope } from '@/lib/sync'
-import { fromBase64, isPending } from '@/lib/sync/loro'
-import {
-  documentsServer,
-  SCHEMA,
-} from '@/lib/sync/loro/test-documents'
-import type { DocumentsServer } from '@/lib/sync/loro/test-documents'
+import { contentDigest } from '@/lib/theorem/note-canonical'
+import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
-import {
-  domError,
-  memoryDatabase,
-} from '@/lib/workbench/layout/test-storage'
+import { domError, memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import type { MemoryDatabase } from '@/lib/workbench/layout/test-storage'
 import {
   NoteEngineDocument,
   closeEngineDocuments,
   openEngineDocument,
+  settleClosedEngineNote,
 } from './document'
 import type { EngineDocumentDeps } from './document'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import { SCHEMA, blockText, pagesServer, pageWithParagraph } from './test-pages'
+import type { PagesServer } from './test-pages'
 
-const REGISTRATION = registrationJson as unknown as BlockRegistration
 const DOCUMENT = 'note-engine-1'
+const BLOCK = 'b'
 const SCOPE: SyncScope = { account: 't1:p1', tenant: 't1' }
 
 /** One device: the account's database, which survives a reload. */
@@ -54,9 +49,9 @@ function device(): Device {
   return { nodes, database: memoryDatabase(nodes) }
 }
 
-/** The authority: one note's document, as the routes answer for it. */
+/** The authority: one note's page, as the routes answer for it. */
 interface Authority {
-  readonly server: DocumentsServer
+  readonly server: PagesServer
   /** The head the note opens at: the bytes a push is folded on. */
   readonly openedAt: Uint8Array
   /** The note's paragraph block. */
@@ -64,18 +59,18 @@ interface Authority {
 }
 
 function authority(text = 'Body'): Authority {
-  const server = documentsServer({
+  const server = pagesServer({
     documentId: DOCUMENT,
     contentDigest: true,
+    page: pageWithParagraph(BLOCK, text),
   })
-  const doc = server.doc
-  const block = doc.getTree(BLOCKS_TREE).createNode()
-  doc.getMap(`${ATTRS_PREFIX}${block.id}`).set(KIND_ATTR, 'paragraph')
-  doc.getText(`${TEXT_PREFIX}${block.id}`).insert(0, text)
-  doc.commit()
   // One revision for the seed, as the authority would have moved it.
   server.position = 1n
-  return { server, openedAt: doc.export({ mode: 'snapshot' }), block: block.id }
+  return {
+    server,
+    openedAt: A.save(server.doc),
+    block: BLOCK,
+  }
 }
 
 /** How one note is mounted: its routes, its device, its scope, and what it reported. */
@@ -97,8 +92,7 @@ function mounted(
     committed,
     deps: {
       // The one fake serves both halves the app's own client serves: the
-      // session's `get`/`snapshot` and the sync core's `updates`/`transact`.
-      transport: here.server,
+      // session's `snapshot` and the sync core's `updates`/`transact`.
       sync: {
         routes: here.server,
         store: (account) =>
@@ -109,7 +103,6 @@ function mounted(
           }),
         scope: async () => scope,
       },
-      registration: async () => REGISTRATION,
       csrfToken: async () => here.server.csrf,
       status: (_documentId, status) => {
         statuses.push(status)
@@ -140,62 +133,27 @@ const headOf = (where: Device) => {
   return where.nodes.get(id)!
 }
 
-/** The note's own text, in the authority's document. */
-const serverText = (here: Authority) =>
-  here.server.doc.getText(`${TEXT_PREFIX}${here.block}`).toString()
+/** The note's own text, in the authority's page. */
+const serverText = (here: Authority) => blockText(here.server.doc, here.block)
 
-/** The note's own text, as the open document holds it. */
+/** The note's own text, as the open page holds it. */
 const documentText = (document: NoteEngineDocument) =>
-  document.session.editor.blockText(blockOf(document))
-
-const blockOf = (document: NoteEngineDocument) =>
-  document.session.editor.blockIds()[0]!
+  blockText(document.session.doc, BLOCK)
 
 /** One edit at the end of the note's paragraph, as the editor commits it. */
 function type(document: NoteEngineDocument, text: string): void {
-  const block = blockOf(document)
-  const at = document.session.editor.blockText(block).length
-  document.session.editor.insertText(
-    { block, at: { index: at, space: 'utf16' }, text },
-    { group: 'typing' },
-  )
+  const at = blockText(document.session.doc, BLOCK).length
+  document.session.insertText(BLOCK, at, text)
 }
 
 /** Another client appends to the note's paragraph, straight on the authority. */
 function otherClient(here: Authority, text: string): void {
-  const doc = here.server.doc
-  const body = doc.getText(`${TEXT_PREFIX}${here.block}`)
-  body.insert(body.length, text)
-  doc.commit()
-  here.server.position += 1n
+  here.server.write(here.block, text)
 }
 
-/**
- * What one update carries, read by applying it to the head it was folded on: the
- * ops that are new, by the peer that authored them.
- */
-function carriedOps(payload: string, on: Uint8Array): Map<string, number> {
-  const before = LoroDoc.fromSnapshot(on)
-  const after = LoroDoc.fromSnapshot(on)
-  const status = after.import(fromBase64(payload))
-  if (isPending(status)) {
-    throw new Error('the payload depends on history the head it names does not hold')
-  }
-  const was = peersOf(before)
-  const now = peersOf(after)
-  const added = new Map<string, number>()
-  for (const [peer, count] of now) {
-    const gained = count - (was.get(peer) ?? 0)
-    if (gained > 0) added.set(peer, gained)
-  }
-  return added
-}
-
-/** The ops one document holds, by the peer that authored them. */
-function peersOf(doc: LoroDoc): Map<string, number> {
-  return new Map(
-    [...(doc.version().toJSON() as unknown as Map<string, number>).entries()],
-  )
+/** The page a payload produces when applied to the head it was folded on. */
+function appliedTo(payload: string, on: Uint8Array) {
+  return A.loadIncremental(A.load<PageRoot>(on), fromBase64(payload))
 }
 
 beforeEach(async () => {
@@ -211,7 +169,6 @@ describe('a note opened over Documents v2', () => {
     const here = authority()
     const note = mounted(here, device())
     const first = await openEngineDocument(DOCUMENT, note.deps)
-    expect(calls(here, 'get')).toBe(1)
     expect(calls(here, 'snapshot')).toBe(1)
     expect(documentText(first)).toBe('Body')
 
@@ -220,10 +177,92 @@ describe('a note opened over Documents v2', () => {
     expect(calls(here, 'snapshot')).toBe(1)
 
     // The last pane to let go closes it; the next ask opens again.
-    first.retain()()
+    await first.retain()()
     const third = await openEngineDocument(DOCUMENT, note.deps)
     expect(third).not.toBe(first)
     expect(calls(here, 'snapshot')).toBe(2)
+  })
+})
+
+describe('a page that is not the one the server named', () => {
+  /** Leave a valid copy on the device, then answer the next open with `canonical`. */
+  async function reopened(
+    canonical: { bytesBase64: string; size: number },
+    digest?: string,
+  ) {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where)
+    const first = await NoteEngineDocument.open(DOCUMENT, note.deps)
+    first.retain()
+    first.dispose()
+
+    const snapshot = here.server.snapshot.bind(here.server)
+    here.server.snapshot = async (request) => {
+      const answer = await snapshot(request)
+      return {
+        ...answer,
+        summary: {
+          ...answer.summary,
+          revision: {
+            ...answer.summary.revision,
+            ...(digest === undefined ? {} : { contentDigest: digest }),
+          },
+        },
+        canonical: {
+          placement: 'inline',
+          bytesBase64: canonical.bytesBase64,
+          size: canonical.size,
+          digest: digest ?? answer.summary.revision.contentDigest,
+        },
+      }
+    }
+    return { here, note }
+  }
+
+  test('refuses bytes that do not match the revision, even with a device copy', async () => {
+    const { here, note } = await reopened(
+      {
+        bytesBase64: toBase64(A.save(pageWithParagraph(BLOCK, 'Body'))),
+        size: A.save(pageWithParagraph(BLOCK, 'Body')).length,
+      },
+      'sha256:0000',
+    )
+    await expect(NoteEngineDocument.open(DOCUMENT, note.deps)).rejects.toThrow(
+      'do not match their revision',
+    )
+    expect(here.server.calls.some((call) => call.method === 'transact')).toBe(
+      false,
+    )
+  })
+
+  test('refuses empty canonical bytes instead of founding a new page', async () => {
+    const { note } = await reopened({ bytesBase64: '', size: 0 })
+    await expect(NoteEngineDocument.open(DOCUMENT, note.deps)).rejects.toThrow()
+  })
+
+  test('refuses malformed Automerge bytes instead of using the device copy', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const { note } = await reopened({
+      bytesBase64: toBase64(bytes),
+      size: bytes.length,
+    })
+    await expect(NoteEngineDocument.open(DOCUMENT, note.deps)).rejects.toThrow()
+  })
+
+  test('refuses a valid Automerge document that is not a theorem.page', async () => {
+    const foreign = A.save(
+      A.change(A.init<Record<string, unknown>>(), (draft) => {
+        draft.kind = 'not a page'
+      }),
+    )
+    const { note } = await reopened(
+      { bytesBase64: toBase64(foreign), size: foreign.length },
+      await contentDigest(foreign),
+    )
+    await expect(NoteEngineDocument.open(DOCUMENT, note.deps)).rejects.toThrow(
+      'not a theorem.page document',
+    )
   })
 })
 
@@ -261,13 +300,11 @@ describe('a save is the bytes this note authored', () => {
     expect(updates).toHaveLength(1)
     // A delta, not the document: on its own it depends on history it does not
     // carry, which is what the head it names is for.
-    expect(isPending(new LoroDoc().import(updates[0]!))).toBe(true)
+    const alone = A.loadIncremental(A.init<PageRoot>(), updates[0]!)
+    expect(A.getMissingDeps(alone, []).length).toBeGreaterThan(0)
     // Replayed on the head it was folded on, it produces exactly the edit.
-    const head = LoroDoc.fromSnapshot(here.openedAt)
-    for (const bytes of updates) head.import(bytes)
-    expect(head.getText(`${TEXT_PREFIX}${here.block}`).toString()).toBe(
-      'Body text',
-    )
+    const head = appliedTo(pushed!.updatesBase64[0]!, here.openedAt)
+    expect(blockText(head, here.block)).toBe('Body text')
     expect(serverText(here)).toBe('Body text')
     expect(note.committed.count).toBeGreaterThan(0)
   })
@@ -328,7 +365,47 @@ describe('work taken while the authority was unreachable', () => {
     expect(note.statuses.at(-1)).toBe('saved')
   })
 
-  test('is never delivered as the dependency of later work, and is never said to be saved', async () => {
+  test('reopens a coalesced copy with unpushed changes while offline', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where)
+    const first = await NoteEngineDocument.open(DOCUMENT, note.deps)
+    first.retain()
+    type(first, ' X')
+    await first.flush()
+    expect(serverText(here)).toBe('Body X')
+
+    // Offline, the next edit is held. Coalescing folds it into the device's
+    // base while the revision stays at the last accepted one, so the base is
+    // not the bytes the server's digest names. (A frozen push would refuse to
+    // fold, so this coalesces the held batch before any cycle freezes it.)
+    here.server.down = true
+    type(first, ' Y')
+    await waitFor(() => first.state().segments.count > 0)
+    await (
+      first as unknown as {
+        sync: { coalesce: () => Promise<unknown> }
+      }
+    ).sync.coalesce()
+    expect(first.state().segments.count).toBe(0)
+    expect(first.state().status).toBe('pending')
+    first.dispose()
+
+    // The reopen is the device's copy: it decodes, it holds the accepted head,
+    // and it keeps the unpushed edit. It is not rejected for failing a byte
+    // comparison against the server's revision.
+    const second = await NoteEngineDocument.open(DOCUMENT, note.deps)
+    expect(documentText(second)).toBe('Body X Y')
+    expect(second.state().recovered).toBe(true)
+
+    here.server.down = false
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await second.flush()
+    expect(serverText(here)).toBe('Body X Y')
+    expect(second.state().status).toBe('idle')
+  })
+
+  test('is retried before the later work that depends on it, and only then said to be saved', async () => {
     const here = authority()
     const where = device()
     const note = mounted(here, where)
@@ -345,18 +422,49 @@ describe('work taken while the authority was unreachable', () => {
     expect(note.statuses.at(-1)).toBe('error')
 
     // The device is well again and the note is typed in. The later batch depends
-    // on the bytes the device could not keep, so the stored copy cannot place it:
-    // nothing is sent at all -- not a partial delivery that would then retire it
-    // -- and the note keeps saying it is not saved.
+    // on the bytes the device could not keep, so it is written only after the
+    // earlier batch is retried: the authority never sees the later work without
+    // the earlier, and the note is saved only once both are there.
     where.database.failWrite = undefined
     type(document, ' Y')
     await document.flush()
-    expect(here.server.applied).toHaveLength(0)
-    expect(serverText(here)).toBe('Body')
+    expect(serverText(here)).toBe('Body X Y')
+    expect(note.statuses.at(-1)).toBe('saved')
+    expect(document.state().status).toBe('idle')
+    expect(document.state().segments.count).toBe(0)
+  })
+})
+
+describe('work the device could not keep', () => {
+  test('stays in the session after the last pane closes, blocks Trash, and is retried on reopen', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where)
+    const first = await openEngineDocument(DOCUMENT, note.deps)
+    const release = first.retain()
+
+    // The store refuses the edit: it exists only in this session now.
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    type(first, ' X')
+    await first.flush()
     expect(note.statuses.at(-1)).toBe('error')
-    expect(document.state().status).toBe('pending')
-    // The batch that was stored is still there, for a recovery to carry.
-    expect(document.state().segments.count).toBeGreaterThan(0)
+
+    // The last pane goes away. The edit is not on the device, so the document
+    // must not be disposed with it.
+    await release()
+    await expect(settleClosedEngineNote(DOCUMENT, note.deps)).rejects.toThrow()
+    expect(serverText(here)).toBe('Body')
+
+    // Reopening finds the same session and its unsaved edit.
+    const reopened = await openEngineDocument(DOCUMENT, note.deps)
+    expect(reopened).toBe(first)
+    expect(documentText(reopened)).toBe('Body X')
+
+    // The store takes the edit now; settlement delivers it and Trash may go on.
+    where.database.failWrite = undefined
+    await settleClosedEngineNote(DOCUMENT, note.deps)
+    expect(serverText(here)).toBe('Body X')
+    expect(note.statuses.at(-1)).toBe('saved')
   })
 })
 
@@ -369,8 +477,7 @@ describe('the head moved under the note', () => {
     type(document, ' a')
     await document.flush()
     // The head this note's next edit is based on, as the authority has it now.
-    const basedOn = here.server.doc.export({ mode: 'snapshot' })
-    const otherPeer = here.server.doc.peerId.toString()
+    const basedOn = A.save(here.server.doc)
 
     // Another client commits while this one is idle, and this one keeps typing.
     otherClient(here, ' Z')
@@ -390,9 +497,10 @@ describe('the head moved under the note', () => {
     // The retry names the head it pulled, not the one it had.
     expect(pushed[2]?.expectedRevision).toMatchObject({ position: 3n })
     // And it carries this note's ops only: the other writer's bytes, just
-    // applied to the live document, are not sent back.
-    const carried = carriedOps(pushed[2]!.updatesBase64[0]!, basedOn)
-    expect([...carried.keys()]).not.toContain(otherPeer)
+    // applied to the live page, are not sent back.
+    const carried = appliedTo(pushed[2]!.updatesBase64[0]!, basedOn)
+    expect(blockText(carried, here.block)).not.toContain('Z')
+    expect(blockText(carried, here.block)).toContain('b')
     expect(document.state().status).toBe('idle')
   })
 })
@@ -429,9 +537,9 @@ describe('two clients of one note', () => {
     // Reading does not send: two deliveries landed, one from each client, and
     // neither carries the other's bytes.
     expect(here.server.applied).toHaveLength(2)
-    expect([...carriedOps(here.server.applied[0]!, here.openedAt).keys()]).not.toContain(
-      here.server.doc.peerId.toString(),
-    )
+    expect(
+      blockText(appliedTo(here.server.applied[0]!, here.openedAt), here.block),
+    ).toBe('Bodyx')
     expect(a.state().status).toBe('idle')
     expect(b.state().status).toBe('idle')
     expect(a.dirty).toBe(false)
@@ -624,12 +732,59 @@ describe('a note this device already has', () => {
       ['not_found', 404],
     ] as const) {
       here.server.refuseRead = { code, status, title: code }
-      await expect(NoteEngineDocument.open(DOCUMENT, note.deps)).rejects.toThrow()
+      await expect(
+        NoteEngineDocument.open(DOCUMENT, note.deps),
+      ).rejects.toThrow()
     }
   })
 })
 
 describe('a pane of an account that was left behind', () => {
+  test('a pending close cannot hand a stale opener the next account’s note', async () => {
+    const here = authority()
+    const first = await openEngineDocument(
+      DOCUMENT,
+      mounted(here, device()).deps,
+    )
+    const release = first.retain()
+    const transact = here.server.transact.bind(here.server)
+    let resume!: () => void
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    here.server.transact = async (request) => {
+      entered()
+      await gate
+      return transact(request)
+    }
+    type(first, ' pending')
+    const closing = release()
+    await started
+
+    const stale = mounted(authority('stale'), device(), {
+      tenant: 't2',
+      account: 't2:p2',
+    })
+    const current = mounted(authority('current'), device(), {
+      tenant: 't3',
+      account: 't3:p3',
+    })
+    const oldOpen = openEngineDocument(DOCUMENT, stale.deps)
+    // Let the second account claim the cache and wait for the first close.
+    await Bun.sleep(0)
+    const newOpen = openEngineDocument(DOCUMENT, current.deps)
+    resume()
+    await closing
+    await expect(oldOpen).rejects.toThrow('account changed')
+    const opened = await newOpen
+    expect(documentText(opened)).toBe('current')
+    expect(await openEngineDocument(DOCUMENT, current.deps)).toBe(opened)
+  })
+
   test('letting go later does not forget the account now signed in', async () => {
     const here = authority()
     const first = await openEngineDocument(
@@ -643,7 +798,7 @@ describe('a pane of an account that was left behind', () => {
     expect(second).not.toBe(first)
 
     // The old pane finally unmounts: its release must forget only its own entry.
-    release()
+    await release()
     expect(await openEngineDocument(DOCUMENT, other.deps)).toBe(second)
   })
 })
@@ -665,7 +820,11 @@ describe('the connection coming back', () => {
     // and the next time the page hears it is online they go out.
     await new Promise((resolve) => setTimeout(resolve, 600))
     window.dispatchEvent(new Event('online'))
-    for (let attempt = 0; attempt < 50 && here.server.applied.length === 0; attempt++)
+    for (
+      let attempt = 0;
+      attempt < 50 && here.server.applied.length === 0;
+      attempt++
+    )
       await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(serverText(here)).toBe('Body X')
@@ -714,13 +873,20 @@ describe('a mounted note holds one queue, not two', () => {
     await document.flush()
 
     // The batches are in the account's outbox and on the authority; the session
-    // that produced them queued nothing of its own, and does not offer a second
-    // delivery path that would send them again.
-    expect(document.session.ownsDelivery).toBe(false)
-    expect(document.session.pending()).toBe(0)
+    // that produced them queued nothing of its own, so a second flush sends
+    // nothing more.
+    expect(document.state().segments.count).toBe(0)
     expect(serverText(here)).toBe('Body one two')
     expect(here.server.applied).toHaveLength(1)
-    await expect(document.session.commit('second-delivery')).rejects.toThrow()
+    await document.flush()
     expect(here.server.applied).toHaveLength(1)
   })
+})
+
+// Keep the cursor codec honest for the test authority itself: a head cursor is
+// a whole number of 32-byte hashes.
+test('a page cursor decodes to whole hashes', () => {
+  const heads = A.getHeads(A.load<PageRoot>(authority().openedAt))
+  const decoded = decodeHeads(new Uint8Array(heads.length * 32))
+  expect(decoded).toHaveLength(heads.length)
 })

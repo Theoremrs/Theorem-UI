@@ -29,7 +29,11 @@ import { useWorkEvents } from '@/components/work/events'
 import { useInboxUnread, useWorkViews } from '@/components/work/queries'
 import { parseWorkView, workViewId } from '@/components/work/route'
 import { useWorkAvailable } from '@/components/work/settings'
-import { ATLAS_VIEW_ID, DATA_MODEL_VIEW_ID } from './programs'
+import {
+  ATLAS_VIEW_ID,
+  DATA_MODEL_VIEW_ID,
+  SUGGESTED_LINKS_VIEW_ID,
+} from './programs'
 import {
   useBinding,
   useCollections,
@@ -463,6 +467,12 @@ export function IndexPanel() {
           onClick={() => navigate.openView(DATA_MODEL_VIEW_ID, home)}
         >
           Data model
+        </Row>
+        <Row
+          active={view === SUGGESTED_LINKS_VIEW_ID}
+          onClick={() => navigate.openView(SUGGESTED_LINKS_VIEW_ID, home)}
+        >
+          Suggested links
         </Row>
         <RecordsSection />
         <WorkSection activeViewId={view} />

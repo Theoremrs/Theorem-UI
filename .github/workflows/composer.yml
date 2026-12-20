@@ -6,6 +6,8 @@ on:
       - '.github/workflows/composer.yml'
       - 'docs/development/composer-contract.md'
       - 'package.json'
+      - 'packages/output-frame/**'
+      - 'scripts/build-output-frame-runtime.mjs'
       - 'bun.lock'
       - 'bunfig.toml'
       - 'tsconfig.json'
@@ -88,6 +90,8 @@ jobs:
       - name: Install locked dependencies
         id: install
         run: bun install --frozen-lockfile
+      - name: Build pinned output frame imports and declarations
+        run: bun run build:output-frame
       # Keep these versions in sync with terminal/ and spatial/ rust-toolchain.toml and Cargo.toml.
       - name: Install the terminal Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8

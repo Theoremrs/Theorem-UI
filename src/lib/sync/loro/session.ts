@@ -10,6 +10,9 @@
 
 import { LoroDoc, VersionVector } from 'loro-crdt/base64'
 import type { ImportStatus } from 'loro-crdt/base64'
+import { fromBase64, toBase64 } from '../base64'
+
+export { fromBase64, toBase64 }
 
 /**
  * The sync half of a Loro session (`LoroEditorSession`), stated structurally so this seam needs no build
@@ -27,18 +30,6 @@ export interface LoroSyncSession {
   importRemote: (bytes: Uint8Array) => ImportStatus
   /** The live version vector: for diagnostics, never for a pull's `since`. */
   versionVector: () => VersionVector
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  }
-  return btoa(binary)
-}
-
-export function fromBase64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (character) => character.charCodeAt(0))
 }
 
 /** The version vector a cursor names. */

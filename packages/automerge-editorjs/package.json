@@ -1,0 +1,32 @@
+{
+  "name": "@theorem/automerge-editorjs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Editor.js over a theorem.page Automerge document: page schema, fractional order keys, undo by origin, and the binding.",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "wire-check": "bun scripts/wire-check.ts"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@automerge/automerge": "3.5.0-nteract.1",
+    "@editorjs/editorjs": "2.31.7"
+  }
+}

@@ -349,6 +349,11 @@ export function kindLabel(artifact: TheoremArtifact): string {
       return 'Scene'
     case 'mixed_artifact':
       return 'Mixed Artifact'
+    case 'output':
+    case 'anywidget':
+      return 'Interactive output'
+    case 'module-view':
+      return 'Module view'
     default:
       return humanize(artifact.kind)
   }
@@ -360,6 +365,9 @@ const MEDIA_EXTENSIONS: Record<string, string> = {
   'text/vnd.mermaid': 'mmd',
   'text/x-python': 'py',
   'application/json': 'json',
+  'application/vnd.anywidget.afm+json': 'json',
+  'application/vnd.nteract.anywidget.v2+json': 'json',
+  'application/vnd.nteract.module-view.v1+json': 'json',
 }
 
 /** Download file name for an artifact revision whose source has `mediaType`. */

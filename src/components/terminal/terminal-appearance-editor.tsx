@@ -123,7 +123,7 @@ function Legend({ children }: { children: React.ReactNode }) {
 
 /**
  * A few lines of a terminal in `palette`: the conversation's canvas with a
- * call block on it, then the panel with a prompt, results, code and a diff.
+ * tool call on it, then the panel with a prompt, results, code and a diff.
  */
 export function TerminalPreview({ palette }: { palette: TerminalPalette }) {
   const p = palette
@@ -137,10 +137,8 @@ export function TerminalPreview({ palette }: { palette: TerminalPalette }) {
     >
       <div className="py-1" style={{ background: p.canvas }}>
         <div className={row}>
-          <span style={{ background: p.call, color: p.callInk }} className="px-1">
-            read
-          </span>
-          <span style={{ color: p.muted }}>src/app.ts</span>
+          <span style={{ color: p.bright }}>✓ read</span>
+          <span style={{ color: p.callInk }}>src/app.ts</span>
         </div>
         <div className={row}>
           <span>The tests pass; one note on the build.</span>
