@@ -1,7 +1,7 @@
 // SOURCING: bun:test over the canvas handler's panel and card, rendered with
 // React into happy-dom against the in-memory workspace and Obsidian-made
 // canvases.
-import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { applyCanvasEdits, parseCanvas } from '@/lib/canvas/json-canvas'
@@ -16,9 +16,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { CanvasCard, CanvasPanel } = await import('./canvas-handler')
 
 const fixture = (name: string) =>

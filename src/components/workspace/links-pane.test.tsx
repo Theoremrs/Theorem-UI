@@ -1,6 +1,6 @@
 // SOURCING: bun:test over the links aside, rendered with React into happy-dom
 // against the in-memory workspace, whose index answers are given.
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { useRevealRequest } from '@/lib/handlers/actions'
 import { useWorkspaceFileView } from '@/lib/workspace/open'
@@ -16,10 +16,6 @@ import {
   waitFor,
 } from '../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  painted: () => () => null,
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { LinksPane } = await import('./links-pane')
 const { useWorkspaceSearch } = await import('./search-dialog')
 

@@ -9,7 +9,6 @@ import {
   beforeEach,
   describe,
   expect,
-  mock,
   spyOn,
   test,
 } from 'bun:test'
@@ -26,9 +25,6 @@ import {
 } from '../../../test/workspace'
 import type { FakeWorkspace } from '../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { WorkspaceCommands } = await import('./workspace-commands')
 const { openSearch, useWorkspaceSearch } = await import('./search-dialog')
 const { openQuickSwitcher, useQuickSwitcher } = await import('./quick-switcher')
