@@ -43,7 +43,7 @@ import {
   appearanceOverridesSchema,
   customCssSchema,
   customFontInputSchema,
-  resolveAppearance,
+  useAppearanceSettings,
   useAppearance,
 } from '@/lib/appearance'
 import { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } from '@/lib/cdf'
@@ -73,7 +73,9 @@ export function Choice({
   pressed,
   onPress,
   label,
+  disabled,
 }: {
+  disabled?: boolean
   pressed: boolean
   onPress: () => void
   label: string
@@ -83,6 +85,7 @@ export function Choice({
       size="sm"
       aria-pressed={pressed}
       data-pressed={pressed ? '' : undefined}
+      disabled={disabled}
       onClick={onPress}
     >
       {label}
@@ -95,7 +98,7 @@ export function Choice({
  * screen or part of it (components/workbench/workbench-dock.tsx). It is kept
  * with the shell's other preferences on this device.
  */
-function WorkspaceSection() {
+function WorkspaceSection({ disabled }: { disabled: boolean }) {
   const attachment = useShell((s) => s.workbenchAttachment)
   const setAttachment = useShell((s) => s.setWorkbenchAttachment)
   return (
@@ -118,11 +121,13 @@ function WorkspaceSection() {
           >
             <Choice
               label="Drawer"
+              disabled={disabled}
               pressed={attachment === 'drawer'}
               onPress={() => setAttachment('drawer')}
             />
             <Choice
               label="Part of the screen"
+              disabled={disabled}
               pressed={attachment === 'docked'}
               onPress={() => setAttachment('docked')}
             />
@@ -135,7 +140,7 @@ function WorkspaceSection() {
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
-  const appearanceState = useAppearance()
+  const appearanceState = useAppearanceSettings()
   const {
     selectPreset,
     setOverrides,
@@ -143,10 +148,8 @@ export function AppearanceSettings() {
     previewSelection,
     saveError,
   } = appearanceState
-  const overrides = previewSelection?.overrides ?? appearanceState.overrides
-  const appearance = previewSelection
-    ? resolveAppearance(previewSelection, appearanceState.customProfiles)
-    : appearanceState.appearance
+  const { appearance, overrides } = appearanceState
+  const previewing = Boolean(previewSelection)
   useEffect(() => () => useAppearance.getState().cancelPreview(), [])
   const lifeShown = useLifeShown()
   const lifeOverride = useLifeControls((state) => state.shown)
@@ -192,7 +195,11 @@ export function AppearanceSettings() {
           </SettingsRow>
           <SettingsRow
             title="Theme"
-            description="Light, dark, or whatever the system uses."
+            description={
+              previewing
+                ? 'Finish the preview to change the app theme.'
+                : 'Light, dark, or whatever the system uses.'
+            }
           >
             <SegmentedControl size="sm" aria-label="Theme">
               {THEMES.map(({ value, label }) => (
@@ -200,6 +207,7 @@ export function AppearanceSettings() {
                   key={value}
                   label={label}
                   pressed={theme === value}
+                  disabled={previewing}
                   onPress={() => setTheme(value)}
                 />
               ))}
@@ -316,6 +324,7 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Calculations under record tables"
               checked={calculations}
+              disabled={previewing}
               onCheckedChange={setCalculationsShown}
             />
           </SettingsRow>
@@ -336,6 +345,7 @@ export function AppearanceSettings() {
               variant="outline"
               size="sm"
               data-slot="customize-sidebar-rows"
+              disabled={previewing}
               onClick={() => setCustomizingSidebarRows(true)}
             >
               Customize
@@ -344,11 +354,11 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <SidebarRowLayoutDialog
-        open={customizingSidebarRows}
+        open={!previewing && customizingSidebarRows}
         onOpenChange={setCustomizingSidebarRows}
       />
       <TerminalAppearanceSettings />
-      <WorkspaceSection />
+      <WorkspaceSection disabled={previewing} />
       <SettingsSection
         title="Background"
         description="What runs behind the conversation."
@@ -361,6 +371,7 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Life field"
               checked={lifeShown}
+              disabled={previewing}
               onCheckedChange={(shown) => useLifeControls.setState({ shown })}
             />
           </SettingsRow>
@@ -377,7 +388,7 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Background animation playing"
               checked={lifeShown && lifePlaying}
-              disabled={!lifeShown}
+              disabled={previewing || !lifeShown}
               onCheckedChange={(playing) =>
                 useLifeControls.setState({ playing })
               }
@@ -394,6 +405,7 @@ export function AppearanceSettings() {
       >
         <CustomCss
           value={appearance.css}
+          previewing={previewing}
           onApply={(css) => setOverrides({ css })}
         />
         <AppearanceImport
@@ -477,7 +489,7 @@ function TextSizeControl({
 function CdfDesignProfileControls({
   appearance,
 }: {
-  appearance: ReturnType<typeof resolveAppearance>
+  appearance: ReturnType<typeof useAppearanceSettings>['appearance']
 }) {
   const {
     preset,
@@ -600,10 +612,12 @@ const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
  */
 function CustomCss({
   value,
+  previewing,
   onApply,
 }: {
   value: string
-  onApply: (css: string) => void
+  previewing: boolean
+  onApply: (css: string) => boolean
 }) {
   const [text, setText] = useState<string>()
   const [message, setMessage] = useState('')
@@ -615,10 +629,20 @@ function CustomCss({
       setMessage(parsed.error.issues.map((issue) => issue.message).join(' '))
       return
     }
-    onApply(parsed.data)
+    if (!onApply(parsed.data)) {
+      setInvalid(true)
+      setMessage('Custom CSS could not be saved.')
+      return
+    }
     setText(undefined)
     setInvalid(false)
-    setMessage(parsed.data ? 'Custom CSS applied.' : 'Custom CSS removed.')
+    setMessage(
+      previewing
+        ? 'Custom CSS will update when you keep changes.'
+        : parsed.data
+          ? 'Custom CSS applied.'
+          : 'Custom CSS removed.',
+    )
   }
   return (
     <details
@@ -753,9 +777,10 @@ function AppearanceImport({
         throw new Error(
           'Finish or cancel the preview before importing appearance settings.',
         )
-      useAppearance.getState().loadSelection({ preset, overrides: calibrated })
-      const saveError = useAppearance.getState().saveError
-      if (saveError) throw new Error(saveError)
+      const result = useAppearance
+        .getState()
+        .loadSelection({ preset, overrides: calibrated })
+      if (!result.ok) throw new Error(result.reason)
       if (mode) onModeChange(mode)
       useLifeControls.setState({ shown: life })
       // Resume the live export, but keep edits made while calibration ran.

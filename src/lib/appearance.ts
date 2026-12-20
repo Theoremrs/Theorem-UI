@@ -558,12 +558,18 @@ function completeCustomPalette(palette: {
 
 export type ResolvedAppearance = ReturnType<typeof resolveAppearance>
 
-function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+function readStorageEnvelope(storage: Pick<Storage, 'getItem'>, key: string) {
   try {
-    return JSON.parse(storage.getItem(key) ?? 'null')?.state
+    return JSON.parse(storage.getItem(key) ?? 'null') as {
+      state?: unknown
+    } | null
   } catch {
     return undefined
   }
+}
+
+function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+  return readStorageEnvelope(storage, key)?.state
 }
 
 export function migrateLegacyAppearance(
@@ -604,10 +610,12 @@ interface AppearanceState extends AppearanceSelection {
   lastImportReceipt: ProfileImportReceipt | null
   selectPreset: (preset: AppearancePreset) => void
   selectCdfProfile: (profileId: string) => void
-  setOverrides: (overrides: AppearanceOverrides) => void
+  setOverrides: (overrides: AppearanceOverrides) => boolean
   resetOverrideKey: (fieldPath: string) => void
   resetOverrides: () => void
-  loadSelection: (selection: AppearanceSelection) => void
+  loadSelection: (
+    selection: AppearanceSelection,
+  ) => { ok: true } | { ok: false; reason: string }
   beginPreview: (selection: AppearanceSelection) => void
   commitPreview: () => void
   cancelPreview: () => void
@@ -620,7 +628,13 @@ export function readSavedAppearance(storage?: Pick<Storage, 'getItem'>) {
   let selection = DEFAULT_APPEARANCE
   try {
     if (!storage) return { selection, customProfiles, profileImports }
-    const stored = storedState(storage, APPEARANCE_STORAGE_KEY)
+    const envelope = z
+      .object({
+        version: z.literal(APPEARANCE_VERSION),
+        state: z.unknown(),
+      })
+      .safeParse(readStorageEnvelope(storage, APPEARANCE_STORAGE_KEY))
+    const stored = envelope.data?.state
     const saved = z.object(appearanceSelectionSchema.shape).safeParse(stored)
     selection = saved.success ? saved.data : migrateLegacyAppearance(storage)
     const imports = z
@@ -715,8 +729,9 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         overrides: state.overrides,
       },
     )
-    if (state.previewSelection) set({ previewSelection: next })
-    else save(next)
+    if (!state.previewSelection) return save(next)
+    set({ previewSelection: next })
+    return true
   }
   return {
     ...withResolved(initial.selection, initial.customProfiles),
@@ -770,8 +785,19 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         ),
       })),
     resetOverrides: () => update(({ preset }) => ({ preset, overrides: {} })),
-    loadSelection: (selection) =>
-      update(() => appearanceSelectionSchema.parse(selection)),
+    loadSelection: (selection) => {
+      if (get().previewSelection)
+        return {
+          ok: false,
+          reason: 'Finish or cancel the appearance preview first.',
+        }
+      return save(appearanceSelectionSchema.parse(selection))
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: get().saveError ?? 'Appearance changes could not be saved.',
+          }
+    },
     beginPreview: (selection) =>
       set({
         previewSelection: appearanceSelectionSchema.parse(selection),
@@ -813,6 +839,16 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     },
   }
 })
+
+/** Settings controls share one draft while the rest of the product reads committed appearance. */
+export function useAppearanceSettings() {
+  const state = useAppearance()
+  if (!state.previewSelection) return state
+  return {
+    ...state,
+    ...withResolved(state.previewSelection, state.customProfiles),
+  }
+}
 
 export const useSurfaceMaterial = (role: SurfaceRole) =>
   useAppearance((state) => state.appearance.materials[role])

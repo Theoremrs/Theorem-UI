@@ -68,6 +68,26 @@ test('Settings, Appearance previews a design change and cancel restores the prio
       .density,
   ).toBeUndefined()
 
+  const choice = (group: string, label: string) =>
+    [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        `[aria-label="${group}"] button`,
+      ),
+    ].find((button) => button.textContent.trim() === label)!
+  expect(choice('Theme', 'Dark').disabled).toBe(true)
+  expect(
+    choice(`${WORKBENCH_LABEL} opens as`, 'Part of the screen').disabled,
+  ).toBe(true)
+  await click(choice('Cursor shape', 'Block'))
+  await click(choice('Cursor blink', 'Steady'))
+  expect(
+    useAppearance.getState().previewSelection?.overrides.terminal,
+  ).toMatchObject({
+    cursorShape: 'block',
+    cursorBlink: false,
+  })
+  expect(useAppearance.getState().overrides.terminal).toBeUndefined()
+
   const cancelBtn = [...container.querySelectorAll('button')].find(
     (b) => b.textContent.trim() === 'Cancel preview',
   )!
@@ -117,6 +137,20 @@ test('appearance imports restore pinned ancestry and keep the prior selection on
     expect(restored.customProfiles[child.id]?.parentRevision).toBe('2')
     expect(restored.selection.overrides.cdfProfileId).toBe(child.id)
     expect(restored.selection.overrides.density).toBeUndefined()
+    const future = readSavedAppearance({
+      getItem: (key) =>
+        key === APPEARANCE_STORAGE_KEY
+          ? JSON.stringify({
+              ...JSON.parse(localStorage.getItem(key)!),
+              version: 999,
+            })
+          : key === 'theorem-ui:palette'
+            ? JSON.stringify({ state: { palette: 'ember' } })
+            : null,
+    })
+    expect(future.selection.overrides).toEqual({ palette: 'ember' })
+    expect(future.profileImports).toEqual([])
+    expect(future.customProfiles).toEqual({})
     const saved = localStorage.getItem(APPEARANCE_STORAGE_KEY)
     const rejected = useAppearance
       .getState()

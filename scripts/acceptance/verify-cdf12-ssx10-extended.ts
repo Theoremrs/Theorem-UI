@@ -53,7 +53,6 @@ import { GROUND_MAJOR_EVERY, GROUND_SPACING, groundStep } from '../../src/lib/pa
 import { partKey } from '../../src/lib/patch/part'
 import type { Part } from '../../src/lib/patch/part'
 import { solidWith } from '../../src/lib/patch/part-compute'
-import type { Kernel } from '../../src/lib/patch/part-compute'
 import { cssMatrix, transform, worldFrame } from '../../src/lib/patch/world'
 import type { WorldCamera } from '../../src/lib/patch/world'
 import { customCssSchema } from '../../src/lib/appearance'
@@ -409,7 +408,7 @@ async function main() {
       // 100 distinct parts run on the CADrs kernel (FeatureScript, Wasm) as the page runs
       // them, then the canvas's camera transform over all of them, frame by frame.
       const kernel = (await import('../../src/spatial-wasm/theorem_spatial_cadrs'))
-        .cadrs_run_featurescript_json as Kernel
+        .cadrs_run_featurescript_json
       const script = PART_SCRIPT
       const t0 = performance.now()
       const subjects: Array<{ id: string; triangles: number; offset: [number, number] }> = []
@@ -697,6 +696,7 @@ async function main() {
         status: 'blocked',
         summary:
           'Profile ancestry, origins and reset pass at model level. The signed-in A05 adapter exercises the Settings preview portal, while this verifier checks the source bindings and does not execute that capture or the failed-commit subgate.',
+        metrics: { portalFilesMentioningHook: portalFiles.length },
         subgates: {
           ancestryAndReset: { status: 'passed', detail: 'resolveCdfProfile / resetProfileOverride' },
           scopedPortal: { status: 'blocked', detail: 'requires the separate signed-in Settings preview capture' },
@@ -829,7 +829,7 @@ async function main() {
       )
       assert(
         vivid.gamutMapped &&
-          vivid.algorithm === THEOREM_GAMUT_ALGORITHM_ID &&
+          Object.is(vivid.algorithm, THEOREM_GAMUT_ALGORITHM_ID) &&
           vivid.encodedRgb.every((v) => v >= 0 && v <= 1),
         'Out-of-sRGB vivid OKLCH maps deterministically into [0,1] sRGB via chroma bisection',
       )
@@ -1014,7 +1014,7 @@ async function main() {
           darkContrast: Number(darkContrast.toFixed(2)),
           lightContrast: Number(lightContrast.toFixed(2)),
           worstCaseGlassContrast: Number(
-            (envCheck.worstContrast ?? lightContrast).toFixed(2),
+            envCheck.worstContrast.toFixed(2),
           ),
         },
       }
@@ -1211,9 +1211,9 @@ async function main() {
         `Expected 19 migrated + 1 compat-retained (ide-frame), got migrated=${counts.migrated}, compatRetained=${counts.compatRetained}`,
       )
       return {
-        status: 'passed',
+        status: 'blocked',
         summary:
-          'All 20 CDF 1.2 surface ledger rows reconciled: 19 migrated with live DOM bindings & acceptance coverage, 1 compat-retained (ide-frame per handoff), 0 pending, 0 partial.',
+          'The inventory records 19 migrated rows and one compatibility row. Full route, component, portal and native reconciliation requires mounted evidence.',
         metrics: counts,
       }
     }),

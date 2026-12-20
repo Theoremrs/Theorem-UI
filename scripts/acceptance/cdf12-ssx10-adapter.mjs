@@ -845,6 +845,46 @@ async function runScenario(request) {
         if (restored.profile !== scopeWitness.rootProfile || restored.density !== 'comfortable') {
           throw new Error('Reload committed speculative Settings changes')
         }
+        const selectDensity = async (name) => {
+          await settingsPage.getByRole('combobox', { name: 'Density' }).click()
+          await settingsPage.getByRole('option', { name, exact: true }).click()
+        }
+        const densityIsolation = []
+        for (const [committed, draft] of [
+          ['Touch', 'Comfortable'], ['Comfortable', 'Touch'], ['Compact', 'Comfortable'],
+        ]) {
+          await selectDensity(committed)
+          await settingsPage.getByRole('button', { name: 'Start preview' }).click()
+          for (const name of ['Light', 'Dark', 'System']) {
+            const button = settingsPage.locator('[aria-label="Theme"]').getByRole('button', { name, exact: true })
+            if (!(await button.isDisabled())) throw new Error(`Theme ${name} is enabled during appearance preview`)
+          }
+          await selectDensity(draft)
+          await profileTrigger.click()
+          const observed = await popup.evaluate((el) => {
+            const portal = el.closest('[data-cdf-scope]')
+            const size = (node, key) => parseFloat(getComputedStyle(node).getPropertyValue(`--appearance-${key}`))
+            const root = document.documentElement
+            return {
+              root: root.dataset.density,
+              portal: portal?.dataset.density,
+              rootControl: size(root, 'control-min'),
+              portalControl: size(portal, 'control-min'),
+              rootNavigation: size(root, 'navigation-min'),
+              portalNavigation: size(portal, 'navigation-min'),
+            }
+          })
+          const control = (density) => density === 'Touch' ? 2.75 : 2
+          const navigation = (density) => density === 'Compact' ? 1.75 : control(density)
+          if (observed.root !== committed.toLowerCase() || observed.portal !== draft.toLowerCase() ||
+              observed.rootControl !== control(committed) || observed.portalControl !== control(draft) ||
+              observed.rootNavigation !== navigation(committed) || observed.portalNavigation !== navigation(draft)) {
+            throw new Error(`Scoped density leaked: ${JSON.stringify(observed)}`)
+          }
+          densityIsolation.push(observed)
+          await settingsPage.keyboard.press('Escape')
+          await settingsPage.getByRole('button', { name: 'Cancel preview' }).click()
+        }
         // The continuity probe deliberately installed personal density and scale overrides.
         // Reset them through Settings before observing the imported profile's defaults.
         await settingsPage.getByRole('button', { name: 'Reset appearance' }).click()
@@ -879,7 +919,7 @@ async function runScenario(request) {
           !hydrated.receipt) {
           throw new Error(`Settings did not restore the imported profile: ${JSON.stringify(hydrated)}`)
         }
-        trace.push({ scopeWitness, committedSectionGap, previewSectionGap, restored, hydrated })
+        trace.push({ scopeWitness, committedSectionGap, previewSectionGap, restored, densityIsolation, hydrated })
         const ev = [
           writeEvidenceFile(
             evidenceRoot,
