@@ -1410,6 +1410,8 @@ impl Panel for WorkPanel {
                 if self.work.is_some() {
                     self.over = None;
                     self.trail.clear();
+                    // A link is followed to see how it is now.
+                    self.known.remove(&id);
                     self.pick_one(&id, cx);
                 } else {
                     self.pick = id;

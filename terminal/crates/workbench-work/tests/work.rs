@@ -980,6 +980,42 @@ fn a_build_that_is_no_program_opens_as_the_file_it_is() {
 }
 
 #[test]
+fn a_link_followed_again_shows_how_it_is_now() {
+    let mut bench = Bench::showing("quiet");
+    let link = |bench: &mut Bench| {
+        let opened = bench.m.open_target_direct(OpenTarget::Work {
+            workspace: "w".into(),
+            target: file(),
+            node: Some("viewer-bin".into()),
+        });
+        assert!(opened);
+        bench.tell(Msg::Tick);
+    };
+    bench.since();
+    link(&mut bench);
+    bench.serve();
+    assert_eq!(bench.picked(), "viewer-bin");
+    assert_eq!(bench.since(), ["work.show"]);
+    bench.says("The file here is this build.");
+    // Going from one to the next in the pane asks for nothing twice.
+    bench.at(VIEWER);
+    bench.at("viewer-bin");
+    assert_eq!(bench.since(), ["work.show"], "of the other one");
+    // Another build is in its place by now. Whoever comes by the link sees it.
+    link(&mut bench);
+    let sent = bench.one();
+    let (operation, arguments) = question(&sent.body).expect("a question");
+    let mut answer = bench.owner.answer(operation, &arguments).expect("known");
+    let built = &mut answer["standing"][0];
+    assert_eq!(built["words"], "The file here is this build.", "{built}");
+    let other = "The file here is another build than the one that is listed.";
+    built["words"] = json!(other);
+    bench.reply(&sent, Outcome::Accepted, payload(operation, answer));
+    bench.says(other);
+    bench.hides("The file here is this build.");
+}
+
+#[test]
 fn what_theo_is_told_is_what_is_on_show_and_nothing_is_sent() {
     let mut bench = Bench::showing("quiet");
     bench.at("viewer-bin");
