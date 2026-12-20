@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -11,10 +11,6 @@ import type {
 import { useWorkspaceFileView } from '@/lib/workspace/open'
 import { fakeWorkspace, waitFor } from '../../../test/workspace'
 
-// The icon set imports SVGs through a Vite plugin bun does not run.
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { WorkspaceTree } = await import('./workspace-tree')
 
 ;(
