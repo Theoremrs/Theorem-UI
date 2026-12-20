@@ -73,6 +73,7 @@ const hostMessage = (event: DocumentEvent): HostMessage => {
         resource: event.resource,
         revision: event.revision,
         diskDeleted: event.diskDeleted,
+        ...(event.diskText === undefined ? {} : { diskText: event.diskText }),
       }
     case 'moved':
       return { type: 'documentMoved', from: event.from, to: event.to }

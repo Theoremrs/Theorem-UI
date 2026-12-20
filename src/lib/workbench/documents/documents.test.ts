@@ -1125,3 +1125,105 @@ describe('shared document session across split editor views', () => {
     ])
   })
 })
+
+describe('what the file on disk holds is told with a conflict', () => {
+  const THEIRS = 'theirs\n'
+  const hashOf = (text: string) =>
+    new Bun.CryptoHasher('sha256').update(text).digest('hex')
+
+  /** An open document, and the disk under it changing to `text`. */
+  async function conflicted(read: unknown = { contents: THEIRS }, size = 7) {
+    const made = await setup()
+    const { host, live, open } = made
+    const events: DocumentEvent[] = []
+    host.on('filesStat', () => ({ size }))
+    host.on('filesRead', () => ({ encoding: 'utf8', ...(read as object) }))
+    const doc = await open()
+    doc.on((event) => events.push(event))
+    const change = (text: string, extra = {}) =>
+      live.emit('document.conflict', {
+        document_id: 'd1',
+        resource_id: 'a.txt',
+        revision: 1,
+        content_hash: 'c',
+        disk_hash: hashOf(text),
+        disk_deleted: false,
+        resolve_with: 'documents.reconcile',
+        ...extra,
+      })
+    const told = () =>
+      events.flatMap((event) =>
+        event.kind === 'conflict' ? [event.diskText] : [],
+      )
+    /** Long enough for both reads and the digest. */
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
+    return { ...made, doc, change, told, settled }
+  }
+
+  test('at once without it, and again with it', async () => {
+    const { change, told, settled, host } = await conflicted()
+    change(THEIRS)
+    expect(told()).toEqual([undefined])
+    await settled()
+    expect(told()).toEqual([undefined, THEIRS])
+    const read = host.calls.find((call) => call.name === 'filesRead')
+    expect(read?.request).toMatchObject({ body: { path: 'a.txt' } })
+  })
+
+  test('not a text that changed again, one that is not text, or one that is too long', async () => {
+    const changed = await conflicted({ contents: 'newer still\n' })
+    changed.change(THEIRS)
+    const bytes = await conflicted({ contents: THEIRS, encoding: 'base64' })
+    bytes.change(THEIRS)
+    const long = await conflicted({ contents: THEIRS }, 16 * 1024 * 1024 + 1)
+    long.change(THEIRS)
+    await changed.settled()
+    expect(changed.told()).toEqual([undefined])
+    expect(changed.host.count('filesRead')).toBe(1)
+    expect(bytes.told()).toEqual([undefined])
+    expect(long.told()).toEqual([undefined])
+    expect(long.host.count('filesRead')).toBe(0)
+  })
+
+  test('a deleted file is not asked for', async () => {
+    const { change, told, settled, host } = await conflicted()
+    change(THEIRS, { disk_hash: null, disk_deleted: true })
+    await settled()
+    expect(told()).toEqual([undefined])
+    expect(host.count('filesStat')).toBe(0)
+  })
+
+  test('an answer that comes after the conflict is settled, or after another one, is dropped', async () => {
+    const { host, doc, change, told, settled } = await conflicted()
+    const answers: (() => void)[] = []
+    host.on(
+      'filesRead',
+      () =>
+        new Promise((resolve) =>
+          answers.push(() => resolve({ encoding: 'utf8', contents: THEIRS })),
+        ),
+    )
+    change(THEIRS)
+    await settled()
+    change(THEIRS)
+    await settled()
+    expect(answers).toHaveLength(2)
+    answers[0]!()
+    await settled()
+    expect(told()).toEqual([undefined, undefined])
+    await doc.reconcile({ requestId: 'r', keep: 'authority' })
+    answers[1]!()
+    await settled()
+    expect(told()).toEqual([undefined, undefined])
+  })
+
+  test('a file that cannot be read leaves the conflict told', async () => {
+    const { host, change, told, settled } = await conflicted()
+    host.on('filesRead', () => {
+      throw new HttpError(404, 'gone')
+    })
+    change(THEIRS)
+    await settled()
+    expect(told()).toEqual([undefined])
+  })
+})

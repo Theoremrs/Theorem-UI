@@ -813,6 +813,7 @@ export function createFixtureHost(
             resource: effect.resource,
             revision: seq(held.revision),
             diskDeleted: false,
+            diskText: NOTES_ON_DISK,
           })
         }
         return

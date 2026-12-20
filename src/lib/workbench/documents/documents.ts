@@ -115,6 +115,8 @@ export type DocumentEvent =
       resource: ResourceRef
       revision: Revision
       diskDeleted: boolean
+      /** The file on disk, to compare. It is read after the conflict is told, which is then told once more. */
+      diskText?: string
     }
   | { kind: 'moved'; from: ResourceRef; to: ResourceRef }
   | { kind: 'retired'; resource: ResourceRef }
@@ -240,6 +242,8 @@ interface Session {
   savedRevision?: number
   saveUncertain: boolean
   retired: boolean
+  /** The conflict with the disk that was told last, until it is over: an answer about another is dropped. */
+  conflict?: object
   pending: Map<string, PendingEdit>
   /** Originating handle listeners for in-flight operations so sibling views receive `changed`. */
   senders: Map<string, Set<(event: DocumentEvent) => void>>
@@ -262,6 +266,8 @@ interface Session {
   queue: Promise<unknown>
 }
 
+/** A longer file is not read to be compared: 16 MiB, the most the host opens as a document. */
+const MAX_COMPARED = 16 * 1024 * 1024
 const STALE = new Set(['stale_revision', 'revision_conflict'])
 const seq = (value: number): Revision => ({ scheme: 'seq', value })
 
@@ -737,6 +743,42 @@ export function createDocuments(
     })
   }
 
+  /** What the file holds, while that is still what the owner announced under `hash`. */
+  async function onDisk(
+    path: string,
+    hash: string,
+  ): Promise<string | undefined> {
+    const read = async <T>(
+      operation: string,
+      call: (request: object) => PromiseLike<unknown>,
+    ) => {
+      const done = await run(crypto.randomUUID(), operation, false, (headers) =>
+        call({ ...headers, body: { path } }),
+      )
+      return done.outcome === 'accepted' ? (done.value as T) : undefined
+    }
+    const files = env.client.ide.workspace
+    const stat = await read<{ size?: number }>(
+      'workspace.files.stat',
+      (request) => files.filesStat(request as never),
+    )
+    if (stat?.size === undefined || stat.size > MAX_COMPARED) return undefined
+    const file = await read<{ encoding?: string; contents?: string }>(
+      'workspace.files.read',
+      (request) => files.filesRead(request as never),
+    )
+    if (file?.encoding !== 'utf8' || file.contents === undefined)
+      return undefined
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(file.contents),
+    )
+    const found = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')
+    return found === hash ? file.contents : undefined
+  }
+
   function watch(session: Session) {
     const { lease } = session
     lease.on('document.changed', ({ data }) => {
@@ -749,6 +791,7 @@ export function createDocuments(
         data.revision,
       )
       if (data.revision >= session.revision) session.saveUncertain = false
+      session.conflict = undefined
       emit(session, {
         kind: 'saved',
         resource: resourceOf(session),
@@ -757,12 +800,28 @@ export function createDocuments(
     })
     lease.on('document.conflict', ({ data }) => {
       if (data.document_id !== session.documentId) return
-      emit(session, {
-        kind: 'conflict',
-        resource: resourceOf(session),
-        revision: seq(data.revision),
-        diskDeleted: data.disk_deleted,
-      })
+      const told = {}
+      session.conflict = told
+      const tell = (diskText?: string) =>
+        emit(session, {
+          kind: 'conflict',
+          resource: resourceOf(session),
+          revision: seq(data.revision),
+          diskDeleted: data.disk_deleted,
+          ...(diskText === undefined ? {} : { diskText }),
+        })
+      tell()
+      if (data.disk_deleted || typeof data.disk_hash !== 'string') return
+      void onDisk(session.path, data.disk_hash).then(
+        (text) => {
+          if (text !== undefined && session.conflict === told) tell(text)
+        },
+        (error) =>
+          console.warn(
+            'The file on disk could not be read:',
+            readableReason(error),
+          ),
+      )
     })
     lease.on('document.moved', ({ data }) => {
       if (data.document_id !== session.documentId) return
@@ -1069,6 +1128,7 @@ export function createDocuments(
           },
         )
         if (done.outcome !== 'accepted') return done
+        session.conflict = undefined
         try {
           await reread(session, 'head', true)
         } catch (error) {
