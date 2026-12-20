@@ -1,8 +1,5 @@
-// SOURCING: bun:test over @milkdown/crepe, the editor the Markdown handler
-// uses, with the live-block plugins added the way liveBlocksExtension adds them.
+// SOURCING: bun:test over the pure live-block fence parser and serializer in ./format.
 import { describe, expect, test } from 'bun:test'
-import { Crepe } from '@milkdown/crepe'
-import { editorViewCtx } from '@milkdown/kit/core'
 import {
   closedFence,
   fenceCode,
@@ -14,34 +11,6 @@ import {
   withFenceCode,
   withFenceId,
 } from './format'
-import { LIVE_BLOCK_NODE, liveBlockPlugins } from './milkdown'
-
-async function withCrepe<T>(
-  markdown: string,
-  fn: (crepe: Crepe) => T,
-): Promise<T> {
-  const root = document.createElement('div')
-  document.body.append(root)
-  const crepe = new Crepe({ root, defaultValue: markdown })
-  crepe.editor.use(liveBlockPlugins)
-  await crepe.create()
-  try {
-    return fn(crepe)
-  } finally {
-    await crepe.destroy()
-    root.remove()
-  }
-}
-
-const nodeTypes = (crepe: Crepe) => {
-  const types: Array<string> = []
-  crepe.editor.action((ctx) =>
-    ctx.get(editorViewCtx).state.doc.descendants((node) => {
-      types.push(node.type.name)
-    }),
-  )
-  return types
-}
 
 const fences: Record<string, string> = {
   tsx: '```tsx {.live #streak}\nconst days = 3\ndisplay(days)\n```',
@@ -77,40 +46,7 @@ const fences: Record<string, string> = {
   ].join('\n'),
 }
 
-describe('live fences round-trip byte for byte through Crepe', () => {
-  for (const [name, fence] of Object.entries(fences)) {
-    test(name, async () => {
-      const markdown = `# Today\n\n${fence}\n\nAfter the block.\n`
-      const out = await withCrepe(markdown, (crepe) => {
-        expect(nodeTypes(crepe)).toContain(LIVE_BLOCK_NODE)
-        return crepe.getMarkdown()
-      })
-      expect(out).toContain(`\n\n${fence}\n\n`)
-      expect(out).toContain('After the block.')
-    })
-  }
-
-  test('a pinned output stays attached and unchanged', async () => {
-    const block = [
-      '```tsx {.live #total}',
-      '1 + 2',
-      '```',
-      '',
-      '<!-- theorem:output #total -->',
-      '',
-      '| day | done |',
-      '| --- | ---- |',
-      '| Mon | yes  |',
-      '',
-      '<!-- /theorem:output -->',
-    ].join('\n')
-    const out = await withCrepe(`${block}\n\nNext.\n`, (crepe) => {
-      expect(nodeTypes(crepe).filter((t) => t === 'table')).toHaveLength(0)
-      return crepe.getMarkdown()
-    })
-    expect(out).toContain(block)
-  })
-
+describe('fence helpers', () => {
   test('an output for another block is left as Markdown', () => {
     const [block] = liveBlocksIn(
       '```tsx {.live #a}\n1\n```\n\n<!-- theorem:output #b -->\n\nx\n\n<!-- /theorem:output -->\n',
@@ -118,37 +54,6 @@ describe('live fences round-trip byte for byte through Crepe', () => {
     expect(block?.output).toBeNull()
   })
 
-  test('a fence without .live stays an ordinary code block', async () => {
-    const fence = '```tsx\nconst a = 1\n```'
-    const out = await withCrepe(`${fence}\n`, (crepe) => {
-      expect(nodeTypes(crepe)).not.toContain(LIVE_BLOCK_NODE)
-      expect(nodeTypes(crepe)).toContain('code_block')
-      return crepe.getMarkdown()
-    })
-    expect(out).toContain(fence)
-  })
-
-  test('a live fence inside a list keeps its lines', async () => {
-    const markdown =
-      '- first\n\n  ```tsx {.live #inlist}\n  const x = 1\n\n    x\n  ```\n'
-    const out = await withCrepe(markdown, (crepe) => {
-      expect(nodeTypes(crepe)).toContain(LIVE_BLOCK_NODE)
-      return crepe.getMarkdown()
-    })
-    expect(out).toContain(
-      '```tsx {.live #inlist}\n  const x = 1\n\n    x\n  ```',
-    )
-  })
-
-  test('a second pass is stable', async () => {
-    const markdown = `${Object.values(fences).join('\n\n')}\n`
-    const once = await withCrepe(markdown, (crepe) => crepe.getMarkdown())
-    const twice = await withCrepe(once, (crepe) => crepe.getMarkdown())
-    expect(twice).toBe(once)
-  })
-})
-
-describe('fence helpers', () => {
   test('info strings parse with md-attr-parser', () => {
     expect(fenceInfo(fences['query with odd spacing']!)).toEqual({
       lang: 'query',

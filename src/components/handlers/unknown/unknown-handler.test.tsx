@@ -12,6 +12,7 @@ import {
 } from 'bun:test'
 import { act } from 'react'
 import { registerBuiltinHandlers } from '@/lib/handlers/builtins'
+import { useHandlerRegistry } from '@/lib/handlers/registry'
 import { useWorkspaceFileView } from '@/lib/workspace/open'
 import type { WorkspaceEntry } from '@/lib/workspace/types'
 import { recordHostCalls, useDesktopEnv } from '../../../../test/desktop'
@@ -35,10 +36,16 @@ const entry = (path: string, size = 2048): WorkspaceEntry => ({
 })
 
 let unregister: () => void
+let previousHandlers = useHandlerRegistry.getState().handlers
 beforeAll(() => {
+  previousHandlers = useHandlerRegistry.getState().handlers
+  useHandlerRegistry.setState({ handlers: [] })
   unregister = registerBuiltinHandlers()
 })
-afterAll(() => unregister())
+afterAll(() => {
+  unregister()
+  useHandlerRegistry.setState({ handlers: previousHandlers })
+})
 afterEach(() => {
   cleanup()
   useWorkspaceFileView.setState({ file: undefined })

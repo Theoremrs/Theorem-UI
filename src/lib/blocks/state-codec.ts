@@ -140,40 +140,82 @@ export const workspaceStateCodec: StateCodec = {
 /** The page-root map an App keeps its interactive state in. */
 const APP_STATE = 'appState'
 
-function appState(doc: StateDoc): Record<string, unknown> | undefined {
-  const state = A.toJS(doc)[APP_STATE]
+function rawAppState(doc: Record<string, unknown>): Record<string, unknown> | undefined {
+  const state = doc[APP_STATE]
   return isMap(state) ? state : undefined
 }
 
 /**
+ * Every copy of collection `name` in `state`: when two peers both created the
+ * same collection before seeing each other's write, Automerge holds the losing
+ * map in `getConflicts`, and merging both copies preserves both peers' keys.
+ */
+function collectionCopies(
+  state: Record<string, unknown>,
+  name: string,
+): Record<string, unknown>[] {
+  const conflicts = A.getConflicts(state, name)
+  const candidates =
+    conflicts === undefined ? [state[name]] : Object.values(conflicts)
+  return candidates.filter(isMap)
+}
+
+function readMergedCollection(
+  state: Record<string, unknown> | undefined,
+  name: string,
+): Record<string, unknown> {
+  if (state === undefined) return {}
+  const shown = state[name]
+  const values: Record<string, unknown> = {}
+  for (const copy of collectionCopies(state, name)) {
+    if (copy === shown) continue
+    for (const [key, value] of Object.entries(copy))
+      values[key] = plainValue(value)
+  }
+  if (isMap(shown)) {
+    for (const [key, value] of Object.entries(shown))
+      values[key] = plainValue(value)
+  }
+  return values
+}
+
+const isTheoremPage = (doc: Record<string, unknown>): boolean =>
+  plainValue(doc.format) === 'theorem.page'
+
+/**
  * An App's state, in the page-root `appState` map the page format defines:
  * collection name to a map of key to JSON value. The App writer founds the
- * `appState` map, so clients write into one map rather than racing to make it.
+ * `appState` map, so clients write into one map rather than racing to make it,
+ * and never re-create `appState` on an existing `theorem.page` (`protected_root_key`).
  */
 export const appStateCodec: StateCodec = {
   read(doc, name) {
-    const collection = appState(doc)?.[name]
-    if (!isMap(collection)) return {}
-    const values: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(collection))
-      values[key] = plainValue(value)
-    return values
+    return readMergedCollection(rawAppState(doc), name)
   },
   readAll(doc) {
+    const state = rawAppState(doc)
+    if (state === undefined) return {}
     const collections: Record<string, Record<string, unknown>> = {}
-    for (const [name, collection] of Object.entries(appState(doc) ?? {})) {
-      if (!isMap(collection)) continue
-      const values: Record<string, unknown> = {}
-      for (const [key, value] of Object.entries(collection))
-        values[key] = plainValue(value)
-      collections[name] = values
+    for (const name of Object.keys(state)) {
+      const merged = readMergedCollection(state, name)
+      if (isMap(state[name]) || Object.keys(merged).length > 0)
+        collections[name] = merged
     }
     return collections
   },
   set(doc, name, key, value) {
+    const view = rawAppState(doc)
+    if (view === undefined && isTheoremPage(doc)) return doc
+    const copies = view === undefined ? [] : collectionCopies(view, name)
     return A.change(doc, (page) => {
       if (!isMap(page[APP_STATE])) page[APP_STATE] = {}
       const state = page[APP_STATE] as Record<string, unknown>
+      if (copies.length > 1) {
+        const merged = readMergedCollection(view, name)
+        merged[key] = value ?? null
+        state[name] = stateValue(merged)
+        return
+      }
       if (!isMap(state[name])) state[name] = {}
       // Re-read after making a map: the local object is copied into the
       // document, and only the proxy writes through to it.
@@ -182,9 +224,18 @@ export const appStateCodec: StateCodec = {
     })
   },
   delete(doc, name, key) {
+    const view = rawAppState(doc)
+    if (view === undefined) return doc
+    const copies = collectionCopies(view, name)
     return A.change(doc, (page) => {
       const state = page[APP_STATE]
       if (!isMap(state)) return
+      if (copies.length > 1) {
+        const merged = readMergedCollection(view, name)
+        delete merged[key]
+        state[name] = stateValue(merged)
+        return
+      }
       const collection = state[name]
       if (isMap(collection)) delete collection[key]
     })

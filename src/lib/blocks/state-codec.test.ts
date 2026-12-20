@@ -52,6 +52,38 @@ describe("an App's state codec", () => {
     page = appStateCodec.delete(page, 'rows', 'firefox')
     expect(appStateCodec.read(page, 'rows')).toEqual({})
   })
+
+  test('merges concurrent first writes to the same appState collection and never recreates root appState on a theorem.page', () => {
+    const founded = A.change(A.init<Record<string, unknown>>(), (draft) => {
+      draft.appState = {}
+    })
+    const peerA = appStateCodec.set(A.clone(founded), 'habits', 'mon', {
+      done: true,
+    })
+    const peerB = appStateCodec.set(A.clone(founded), 'habits', 'tue', {
+      done: false,
+    })
+    let merged = A.merge(A.clone(peerA), peerB)
+    expect(appStateCodec.read(merged, 'habits')).toEqual({
+      mon: { done: true },
+      tue: { done: false },
+    })
+
+    // A subsequent write resolves the collection conflict cleanly so a later delete sticks.
+    merged = appStateCodec.set(merged, 'habits', 'wed', { done: true })
+    merged = appStateCodec.delete(merged, 'habits', 'mon')
+    expect(appStateCodec.read(merged, 'habits')).toEqual({
+      tue: { done: false },
+      wed: { done: true },
+    })
+
+    // An existing theorem.page without appState must not write root appState (`protected_root_key`).
+    const barePage = A.change(A.init<Record<string, unknown>>(), (draft) => {
+      draft.format = new A.ImmutableString('theorem.page')
+    })
+    const untouched = appStateCodec.set(barePage, 'rows', 'k', 1)
+    expect(A.toJS(untouched).appState).toBeUndefined()
+  })
 })
 
 describe('the workspace state codec', () => {

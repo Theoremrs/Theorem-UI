@@ -6,11 +6,9 @@ import {
   extensionOf,
   handlerFor,
   handlersFor,
-  markdownExtensions,
   matchInput,
   registerCodeExtension,
   registerHandler,
-  registerMarkdownExtension,
   useHandlerRegistry,
 } from './registry'
 import type { FileHandler } from './types'
@@ -39,7 +37,6 @@ const handler = (
 afterEach(() =>
   useHandlerRegistry.setState({
     handlers: [],
-    markdownExtensions: [],
     codeExtensions: [],
   }),
 )
@@ -118,11 +115,9 @@ describe('handlers', () => {
   })
 })
 
-test('markdown and code extensions register the same way', () => {
-  const off = registerMarkdownExtension({ id: 'blocks', extend: () => {} })
-  registerCodeExtension({ id: 'run', extensions: () => [] })
-  expect(markdownExtensions().map((e) => e.id)).toEqual(['blocks'])
+test('code extensions register and unregister cleanly', () => {
+  const off = registerCodeExtension({ id: 'run', extensions: () => [] })
   expect(codeExtensions().map((e) => e.id)).toEqual(['run'])
   off()
-  expect(markdownExtensions()).toEqual([])
+  expect(codeExtensions()).toEqual([])
 })

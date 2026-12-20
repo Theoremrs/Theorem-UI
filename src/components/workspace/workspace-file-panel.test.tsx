@@ -353,7 +353,9 @@ describe('with the built-in handlers', () => {
   }
 
   async function makeItMine(container: HTMLElement) {
-    await waitFor(() => container.querySelector('.ProseMirror'))
+    await waitFor(() =>
+      container.querySelector('[data-structured-blocks] [contenteditable]'),
+    )
     const button = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === 'Make it mine',
     )!
@@ -361,7 +363,9 @@ describe('with the built-in handlers', () => {
   }
 
   const editable = (container: HTMLElement) =>
-    container.querySelector('.ProseMirror')?.getAttribute('contenteditable')
+    container
+      .querySelector('[data-structured-blocks] [contenteditable]')
+      ?.getAttribute('contenteditable')
 
   test('"Make it mine" turns a placed note into the person\'s, in place', async () => {
     const { ws, opened } = theoremVault('Mine.md', 'Mine.md')
