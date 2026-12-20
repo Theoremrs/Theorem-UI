@@ -458,6 +458,7 @@ impl ThreadsPanel {
         let before = self.pending.len();
         self.send(cx, EffectBody::ThreadsList, Pending::List);
         self.asked = self.pending.len() > before;
+        cx.invalidate();
     }
 
     fn on_completion(&mut self, c: Completion, cx: &mut Ctx) {
@@ -1131,7 +1132,6 @@ impl Panel for ThreadsPanel {
             PanelMsg::Host(h) => self.on_host(h, cx),
             PanelMsg::Action(action) => self.run(action.as_str(), cx),
             PanelMsg::Focus(on) => self.focused = on,
-            PanelMsg::Tick => cx.invalidate(),
             _ => {}
         }
         if !quiet {

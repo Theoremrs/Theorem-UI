@@ -166,9 +166,10 @@ impl FilesPanel {
     /// Take the workspace the root names. The first one the panel sees is the
     /// one its saved view state was for; a different one after that means
     /// everything it knew is about another tree.
-    fn adopt(&mut self, identity: &WorkspaceIdentity) {
+    /// Whether that is another one than before.
+    fn adopt(&mut self, identity: &WorkspaceIdentity) -> bool {
         if self.identity == *identity {
-            return;
+            return false;
         }
         if self.identity.is_set() {
             self.tree = Tree::new();
@@ -183,6 +184,7 @@ impl FilesPanel {
         }
         self.identity = identity.clone();
         self.invalidate_rows();
+        true
     }
 
     fn overlay(&self) -> Overlay<'_> {
@@ -306,6 +308,7 @@ impl FilesPanel {
                         dir.listing = Some(id);
                         dir.wanted = false;
                     }
+                    cx.invalidate();
                 }
                 Err(_) => break,
             }
@@ -1190,7 +1193,9 @@ impl FilesPanel {
 impl Panel for FilesPanel {
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
         // The root's identity is the truth, whichever message carries it.
-        self.adopt(cx.workspace());
+        if self.adopt(cx.workspace()) {
+            cx.invalidate();
+        }
         // The environment cannot start work, and a cached answer is not ours
         // to show: neither is followed by a pump.
         let quiet = matches!(
@@ -1245,13 +1250,15 @@ impl Panel for FilesPanel {
                 }
             }
             PanelMsg::Host(h) => self.on_host(h),
-            PanelMsg::Workspace(identity) => self.adopt(&identity),
+            PanelMsg::Workspace(identity) => {
+                self.adopt(&identity);
+            }
+            // None of this is drawn, so it is no reason for a frame.
             PanelMsg::Tick => {
                 self.ahead_idle += 1;
                 if self.ahead_idle > TYPE_AHEAD_TICKS {
                     self.ahead.clear();
                 }
-                cx.invalidate();
             }
             // Focus changes the drawing (the root passes it in `ViewCtx`), not
             // the state. An answer for a workspace this panel left is not

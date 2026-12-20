@@ -682,6 +682,22 @@ fn without_a_workspace_nothing_is_listed() {
     );
 }
 
+#[test]
+fn nothing_is_drawn_again_while_nothing_happens() {
+    let mut r = rig();
+    r.m.take_dirty();
+    let fx = r.tick();
+    assert!(r.m.take_dirty(), "it says that it reads the folder");
+    r.answer_list(&fx[0], &[("src", D), ("a.txt", F)]);
+    // Typing ahead is forgotten in time, which nobody sees.
+    r.typed("a");
+    r.m.take_dirty();
+    for _ in 0..100 {
+        assert!(r.tick().is_empty());
+        assert!(!r.m.take_dirty());
+    }
+}
+
 // ---- keyboard ---------------------------------------------------------
 
 #[test]

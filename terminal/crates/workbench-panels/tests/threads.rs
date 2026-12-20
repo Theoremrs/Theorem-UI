@@ -921,6 +921,23 @@ fn the_first_update_asks_for_the_list_when_the_host_has_none_to_say() {
 }
 
 #[test]
+fn nothing_is_drawn_again_while_nothing_happens() {
+    let mut r = Rig::new(&[]);
+    update(&mut r.m, Msg::Tick);
+    r.m.take_dirty();
+    for _ in 0..50 {
+        update(&mut r.m, Msg::Tick);
+        assert!(!r.m.take_dirty());
+    }
+    // A question that only a tick asks is seen at once.
+    let mut m = model(&caps(&[]));
+    action(&mut m, "threads.focus");
+    m.take_dirty();
+    update(&mut m, Msg::Tick);
+    assert!(m.take_dirty());
+}
+
+#[test]
 fn the_cursor_row_is_in_the_mark_colour_while_the_panel_has_focus_and_bright_bold_when_it_loses_it()
 {
     const MARK: Color = Color::Rgb(0xe2, 0x81, 0x3f);
