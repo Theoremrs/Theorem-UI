@@ -22,6 +22,7 @@
 - Provide focused-vs-selected row tracking (`host::FocusedSelection`) where Enter commits the focused ID atomically and disappeared targets report `ActivationError::TargetDisappeared` without substituting the new occupant at that index.
 - Map `Palette` (including `SLATE`, `THEOREM_SOLARIZED_DARK` from `profiles/roles.json`, and `THEOREM_SOLARIZED_LIGHT`) to `theorem_workbench_core::Theme` and `theorem_workbench_vt::Palette` across `TrueColor`, contrast-aware `Ansi256` (`project_color_on_bg`, `rgb_to_ansi256_contrast`, all 18 Solarized Dark pairs `>= min_ratio`), `Ansi16`, and `Monochrome` (`NO_COLOR`) without rewriting explicit child terminal 256/RGB ANSI colors.
 - Draw the conversation with Theo (`theo`): `theo::Session` is one thread's transcript, scroll and prompt line, and `theo::panel` is the workbench's Theo and Side chat panels with their composer, approval bar and effects to `Owner::Conversation`. Both are drawn from the snapshots their owner sends (`HostMessage::ConversationSnapshot`); neither talks to an agent. `theo::register` takes the place of the Theo and Side chat stand-ins in a host's factories, through `host::factories_with`'s `extra`.
+- Keep messages typed and not sent in the saved layout (`unsent`): found in the panes' saved states or beside them, and put back where their conversation is shown. The layout's own meaning stays the core's.
 
 ### Non-responsibilities
 
@@ -52,7 +53,8 @@
 2. `HostCore` checks `ActivationFence` first, then `pending_discard` modal guard, then `keys::route_key`, then updates `Model` and records any `FocusTarget` transition in `ActivationFence`.
 3. `HostCore::step(area, cell)` applies viewport resize, gates default panel startup strictly by `EntryMode`, ticks `Model`, and emits `HostStep { effects, host_events, semantics, redraw }`.
 4. `HostCore::draw_into(area, buf)` renders into any Ratatui `Buffer` using the active `ColorMode`-projected `Theme`.
-5. `theo` reads its colours from a palette the host sets for the thread (`theo::set_palette`) or for one draw (`theo::with_palette`, `theo::with_pane_palettes`). `theo::Directory` is the threads' titles, faces and projects; a host feeds it every inbound message (`Directory::observe`).
+5. A conversation's first message gives it its name. `HostMessage::ConversationSnapshot` then says what it went by (`formerly`), and `theo::Directory` and the core's panels follow, with what was asked under the old name. `theo`'s waiting signs stand still with reduced motion.
+6. `theo` reads its colours from a palette the host sets for the thread (`theo::set_palette`) or for one draw (`theo::with_palette`, `theo::with_pane_palettes`). `theo::Directory` is the threads' titles, faces and projects; a host feeds it every inbound message (`Directory::observe`).
 
 ## Verification Evidence
 

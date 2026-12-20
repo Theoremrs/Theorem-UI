@@ -2893,12 +2893,16 @@ describe('account change and revoked access', () => {
         code: 'account_changed',
         reason: SWITCHED.reason,
         account: 't2:p2',
+        previous: 't1:p1',
       },
     ])
-    expect(t.hostMessages()).toContainEqual({
-      type: 'accountChanged',
-      account: 't2:p2',
-    })
+    // Whose workbench it was first: the core closes nothing for the first account it hears of.
+    expect(
+      t.hostMessages().filter((message) => message.type === 'accountChanged'),
+    ).toEqual([
+      { type: 'accountChanged', account: 't1:p1' },
+      { type: 'accountChanged', account: 't2:p2' },
+    ])
     expect(t.hostMessages()).toContainEqual({
       type: 'capabilitiesChanged',
       capabilities: { granted: [] },

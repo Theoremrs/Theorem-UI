@@ -253,7 +253,8 @@ impl Retained {
         self.evicted += u64::from(keep_latest(&mut self.models, resource, message));
     }
 
-    /// A conversation that was ended is forgotten.
+    /// A conversation that was ended, or goes by another name now, is
+    /// forgotten.
     pub(crate) fn forget(&mut self, resource: &ResourceRef) {
         self.snapshots.retain(|(r, _)| r != resource);
         self.attachments.retain(|(r, _)| r != resource);

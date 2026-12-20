@@ -1926,6 +1926,7 @@ fn a_stale_or_mismatched_conversation_snapshot_is_dropped() {
     };
     send(&mut m, snapshot("t1", 4, "t1")); // older than the pane's
     assert_eq!(m.counters().last_drop, Some(Stale::OlderRevision));
+            formerly: None,
     send(&mut m, snapshot("t1", 9, "t2")); // says it is another conversation
     assert_eq!(m.counters().dropped, 2);
     send(&mut m, snapshot("t2", 9, "t2")); // another thread: not this pane's
@@ -2287,6 +2288,7 @@ fn snapshot(thread: &str, rev: u64) -> Msg {
 }
 
 fn snapshots_seen(log: &Shared) -> usize {
+        formerly: None,
     msgs_of(log, "chat")
         .into_iter()
         .filter(|m| matches!(m, PanelMsg::Host(HostMessage::ConversationSnapshot { .. })))
@@ -2313,6 +2315,7 @@ fn a_chat_mounted_after_its_snapshot_is_handed_the_latest_one_without_emitting()
     );
     assert_eq!(snapshots_seen(&log), 0, "nobody is bound yet");
     let fx = action(&mut m, "chat.open");
+            formerly: None,
     assert!(fx.is_empty() && log.borrow().emits.is_empty());
     let seen: Vec<_> = msgs_of(&log, "chat")
         .into_iter()
@@ -2332,6 +2335,37 @@ fn only_the_newest_conversations_are_kept_and_an_older_snapshot_never_replaces_a
     let (mut m, log) = new_model();
     send(&mut m, snapshot("t1", 5));
     send(&mut m, snapshot("t1", 3)); // late and older: ignored
+#[test]
+fn a_conversation_goes_on_under_the_name_it_gets() {
+    let (mut m, log) = new_model();
+    let named = |thread: &str, formerly: &str, revision: u64| {
+        Msg::Host(HostMessage::ConversationSnapshot {
+            resource: ResourceRef::Conversation {
+                project: "p".into(),
+                thread: thread.into(),
+            },
+            revision: Revision::Seq(revision),
+            conversation_id: thread.into(),
+            formerly: Some(formerly.into()),
+            snapshot: "{}".into(),
+        })
+    };
+    action(&mut m, "chat.open"); // bound to p/t1 at revision 5
+    send(&mut m, snapshot("t1", 1));
+    send(&mut m, named("t7", "local", 20)); // not the one this panel shows
+    assert_eq!(snapshots_seen(&log), 1);
+    send(&mut m, named("t8", "t1", 4)); // its own, but late
+    assert_eq!(m.counters().last_drop, Some(Stale::OlderRevision));
+    assert_eq!(snapshots_seen(&log), 1);
+    send(&mut m, named("t8", "t1", 21));
+    assert_eq!(snapshots_seen(&log), 2);
+
+    // Nothing is kept under the name it no longer has.
+    action(&mut m, "chat.end");
+    action(&mut m, "chat.open");
+    assert_eq!(snapshots_seen(&log), 2);
+}
+
     for n in 0..40 {
         send(&mut m, snapshot(&format!("x{n}"), 1));
     }

@@ -46,6 +46,11 @@ interface ConversationRecipient {
   name: string
   draftKey: string
   previousDraftKey?: string
+  /**
+   * What a message not sent is kept under between pages when `draftKey` is this page's own: a
+   * conversation that was never started has no id that outlives it.
+   */
+  keptDraftKey?: string
   available: boolean
 }
 
@@ -233,6 +238,8 @@ export interface QueuedInput {
 export interface ConversationSnapshot extends Transcript {
   /** The thread's durable id when it has one, else the runtime's local id. */
   conversationId: string
+  /** The local id this conversation went by until its first message was stored; absent when it has had one id all along. */
+  formerly?: string
   recipient?: ConversationRecipient
   /** Goes up by one each time the content changes, across conversation switches. A lower one than already seen is stale. */
   revision: number
@@ -491,6 +498,7 @@ export function snapshotMessage(
       thread: snapshot.conversationId,
     },
     conversationId: snapshot.conversationId,
+    ...(snapshot.formerly && { formerly: snapshot.formerly }),
     revision: { scheme: 'seq', value: snapshot.revision },
     snapshot: JSON.stringify(snapshot),
   }
@@ -621,6 +629,12 @@ export function createConversation({
   const conversationId = () =>
     runtime.threads.mainItem.getState().remoteId ??
     runtime.threads.getState().mainThreadId
+
+  /** The local id the open conversation had until its first message was stored. */
+  const formerId = () => {
+    const { id, remoteId } = runtime.threads.mainItem.getState()
+    return remoteId && id !== remoteId ? id : undefined
+  }
 
   // ---- draft attachments ------------------------------------------------------------------
 
@@ -936,8 +950,10 @@ export function createConversation({
     const state = runtime.thread.getState()
     const transcript = transcriptOf(state.messages, state.isRunning)
     const used = contextOf(state.messages)
+    const formerly = formerId()
     const body = {
       conversationId: conversationId(),
+      ...(formerly && { formerly }),
       ...(runtime.recipient && { recipient: runtime.recipient(conversationId()) }),
       loading: state.isLoading,
       ...transcript,
@@ -1241,7 +1257,11 @@ export function createConversation({
         answers,
         refusal: refused(answers, 'disposed', 'The conversation is closed'),
       }
-    if (request.conversationId && request.conversationId !== conversationId())
+    if (
+      request.conversationId &&
+      request.conversationId !== conversationId() &&
+      request.conversationId !== formerId()
+    )
       return {
         answers,
         refusal: refused(

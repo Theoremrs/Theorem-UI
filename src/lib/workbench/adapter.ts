@@ -201,7 +201,12 @@ export interface Retirable {
  * (the account named, if any), and sends the core its arrangement load then.
  */
 export type Retirement =
-  | { code: 'account_changed'; reason: string; account: string }
+  | {
+      code: 'account_changed'
+      reason: string
+      account: string
+      previous?: string
+    }
   | { code: 'signed_out' | 'forbidden'; reason: string }
 
 export interface Adapter {
@@ -1616,6 +1621,9 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     agentSessions.clear()
     clearSessionNotices()
     if (next.code === 'account_changed') {
+      // The core closes what belonged to the account before only when it knows there was one.
+      if (next.previous)
+        send({ type: 'accountChanged', account: next.previous })
       send({ type: 'accountChanged', account: next.account })
     }
     send({ type: 'capabilitiesChanged', capabilities: { granted: [] } })
@@ -1752,11 +1760,16 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
   if (options.account) {
     const { account } = options
     stops.push(
-      account.onChange(({ account: next, reason }: AccountChange) =>
+      account.onChange(({ account: next, previous, reason }: AccountChange) =>
         retire(
           next === undefined
             ? { code: 'signed_out', reason }
-            : { code: 'account_changed', reason, account: next },
+            : {
+                code: 'account_changed',
+                reason,
+                account: next,
+                ...(previous !== undefined && { previous }),
+              },
         ),
       ),
     )

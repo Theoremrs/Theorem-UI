@@ -3594,7 +3594,13 @@ impl Model {
                 resource: resource @ ResourceRef::Conversation { thread, .. },
                 conversation_id,
                 ..
-            } if thread == conversation_id => self.retained.keep_snapshot(resource, &message),
+            } if thread == conversation_id => {
+                if let Some(former) = former_name(&message) {
+                    self.retained.forget(&former);
+                    self.in_flight.rename(&former, resource);
+                }
+                self.retained.keep_snapshot(resource, &message);
+            }
             HostMessage::ConversationAttachments {
                 resource: resource @ ResourceRef::Conversation { thread, .. },
                 conversation_id,
@@ -3663,7 +3669,11 @@ impl Model {
             _ => vec![],
         };
         let (resource, revision) = host_route(&message);
-        let targets = self.bound_to(resource);
+        let mut targets = self.bound_to(resource);
+        let former = former_name(&message);
+        if former.is_some() {
+            targets.extend(self.bound_to(former.as_ref()));
+        }
         for id in targets {
             if let HostMessage::TerminalConnectivity { epoch, .. } = &message
                 && self.older_epoch(&id, *epoch)
@@ -3676,7 +3686,10 @@ impl Model {
                 // panel's revision must not overwrite newer work.
                 let probe = Completion::new(EffectId(0), resource.clone(), Outcome::Accepted)
                     .with_revision(revision.clone());
-                let binding = self.panels[&id].binding();
+                let mut binding = self.panels[&id].binding();
+                if former.as_ref() == Some(&binding.resource) {
+                    binding.resource = resource.clone();
+                }
                 if let Verdict::Drop(stale) = judge(&binding, &probe) {
                     self.drop_stale(stale);
                     continue;
@@ -3958,6 +3971,23 @@ fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>)
         | TerminalExited { resource, .. }
         | TerminalConnectivity { resource, .. }
         | TerminalReport { resource, .. }
+/// What the conversation of a snapshot was called until its first message was
+/// stored, when the snapshot says it had another name.
+fn former_name(message: &HostMessage) -> Option<ResourceRef> {
+    let HostMessage::ConversationSnapshot {
+        resource: ResourceRef::Conversation { project, thread },
+        formerly: Some(former),
+        ..
+    } = message
+    else {
+        return None;
+    };
+    (former != thread).then(|| ResourceRef::Conversation {
+        project: project.clone(),
+        thread: former.clone(),
+    })
+}
+
         | StudioRun { resource, .. }
         | TableChanged { resource } => (Some(resource), None),
         FileChanged { .. }

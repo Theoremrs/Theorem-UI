@@ -51,7 +51,9 @@ export function conversationRuntimeOf(
       return {
         name: entry ? agentName(entry) : agent ?? 'primary agent',
         draftKey: recipientDraftKey(item.remoteId ?? item.id, agent),
-        ...(item.remoteId && { previousDraftKey: recipientDraftKey(item.id, agent) }),
+        ...(item.remoteId
+          ? { previousDraftKey: recipientDraftKey(item.id, agent) }
+          : { keptDraftKey: recipientDraftKey('', agent) }),
         available: recipientAvailable(state, key),
       }
     },

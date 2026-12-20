@@ -115,6 +115,10 @@ pub struct Pending {
     /// applying a replace to a file it does not show). Nothing about its binding
     /// can make the answer stale, so the answer applies for every outcome.
     pub foreign: bool,
+    /// What `resource` is called by now, when it was given another name while
+    /// the effect was on its way. The answer names the old one and is judged
+    /// by this one.
+    pub renamed: Option<ResourceRef>,
 }
 
 /// The tracker is at its bound. The effect was not recorded and must not be
@@ -160,9 +164,20 @@ impl InFlight {
                 resource: effect.resource.clone(),
                 generation: effect.generation,
                 foreign: false,
+                renamed: None,
             },
         );
         Ok(())
+    }
+
+    /// `from` is called `to` from now on: what was asked of it is asked of the
+    /// same thing.
+    pub fn rename(&mut self, from: &ResourceRef, to: &ResourceRef) {
+        for pending in self.pending.values_mut() {
+            if pending.renamed.as_ref().unwrap_or(&pending.resource) == from {
+                pending.renamed = Some(to.clone());
+            }
+        }
     }
 
     /// The effect was emitted for a resource its panel is not bound to.
@@ -194,6 +209,11 @@ impl InFlight {
         if pending.foreign {
             return Verdict::Apply;
         }
+        let renamed = pending.renamed.map(|now| Completion {
+            resource: now,
+            ..completion.clone()
+        });
+        let completion = renamed.as_ref().unwrap_or(completion);
         // The host is meant to echo the generation. A reply that leaves it out
         // is the answer to the effect as it was sent, so it is judged at the
         // generation the effect carried and cannot pass for a newer binding's.
@@ -215,7 +235,7 @@ impl InFlight {
     ) -> impl Iterator<Item = (&'a EffectId, &'a Pending)> {
         self.pending
             .iter()
-            .filter(move |(_, p)| &p.resource == resource)
+            .filter(move |(_, p)| p.renamed.as_ref().unwrap_or(&p.resource) == resource)
     }
 }
 
@@ -319,6 +339,35 @@ mod tests {
         };
         let done = Completion::new(EffectId(1), doc("a.md"), Outcome::Accepted);
         assert_eq!(judge(&bound, &done), Verdict::Apply);
+    }
+
+    #[test]
+    fn an_answer_to_what_was_asked_under_an_earlier_name_still_applies() {
+        let bound = Binding {
+            resource: doc("a.md"),
+            revision: None,
+            generation: None,
+        };
+        let answer = |id: u64| {
+            Completion::new(
+                EffectId(id),
+                doc("draft"),
+                Outcome::Failed { reason: "x".into() },
+            )
+        };
+        let mut t = InFlight::new(4);
+        t.register(&save(1, "draft")).expect("room");
+        assert_eq!(
+            t.settle(&bound, &answer(1)),
+            Verdict::Drop(Stale::NotBound),
+            "nothing says the two are one"
+        );
+        t.register(&save(2, "draft")).expect("room");
+        t.rename(&doc("draft"), &doc("b.md"));
+        t.rename(&doc("b.md"), &doc("a.md"));
+        assert_eq!(t.pending_for(&doc("a.md")).count(), 1);
+        assert_eq!(t.pending_for(&doc("draft")).count(), 0);
+        assert_eq!(t.settle(&bound, &answer(2)), Verdict::Apply);
     }
 
     #[test]

@@ -558,10 +558,17 @@ pub enum HostMessage {
     /// snapshot's own and goes up across switches, so `judge` drops an older one;
     /// `conversation_id` must be the `thread` of `resource`, and a snapshot
     /// where they differ is dropped.
+    ///
+    /// `formerly` is the name the conversation went by until its first message
+    /// was stored. It is the same conversation: a panel bound to that name is
+    /// handed the snapshot too, and what was asked under it is still answered.
     ConversationSnapshot {
         resource: ResourceRef,
         revision: Revision,
         conversation_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        formerly: Option<String>,
         snapshot: String,
     },
     /// The whole draft attachment list of a conversation, as the host holds it
@@ -831,6 +838,7 @@ mod tests {
                 },
                 revision: Revision::Seq(4),
                 conversation_id: "t1".into(),
+                formerly: None,
                 snapshot: "{}".into(),
             },
             json!({
@@ -838,6 +846,24 @@ mod tests {
                 "resource": {"type": "conversation", "project": "p", "thread": "t1"},
                 "revision": {"scheme": "seq", "value": 4},
                 "conversationId": "t1", "snapshot": "{}"
+            }),
+        );
+        round(
+            HostMessage::ConversationSnapshot {
+                resource: ResourceRef::Conversation {
+                    project: "p".into(),
+                    thread: "t1".into(),
+                },
+                revision: Revision::Seq(4),
+                conversation_id: "t1".into(),
+                formerly: Some("local".into()),
+                snapshot: "{}".into(),
+            },
+            json!({
+                "type": "conversationSnapshot",
+                "resource": {"type": "conversation", "project": "p", "thread": "t1"},
+                "revision": {"scheme": "seq", "value": 4},
+                "conversationId": "t1", "formerly": "local", "snapshot": "{}"
             }),
         );
     }

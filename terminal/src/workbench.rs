@@ -27,8 +27,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_core::{
     ActionId, Actor, ArrangementMsg, Button, Capability, Caret, CaretPhase, CaretShape,
-    Composition, DockMsg, Effect, HostEvent, Inbound, Model, Msg, OpenTarget, PanelFactories,
-    PanelKind, PlacedIcon, Pointer, PointerKind, RestoreError, SurfaceMode, Theme,
+    CompletionPayload, Composition, DockMsg, Effect, EffectBody, EffectId, HostEvent, HostMessage,
+    Inbound, Model, Msg, OpenTarget, PanelFactories, PanelKind, PlacedIcon, Pointer, PointerKind,
+    RestoreError, SurfaceMode, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     keys::{KeyIssue, KeyTable, Overrides, Platform},
     registry::Capabilities,
@@ -42,6 +43,7 @@ use theorem_workbench_host::{
     keys::{self as shared_keys, ActivationFence, FocusTarget, KeyModifiers, KeyRoute},
     palette as shared_palette,
     theo::{self, Directory, with_pane_palettes},
+    unsent,
 };
 use wasm_bindgen::prelude::*;
 
@@ -376,6 +378,10 @@ struct Core {
     /// The newest conversation snapshot the model was given, for the panels the
     /// core has not bound to a conversation yet.
     conversations: Directory,
+    /// The read of the account's layout that is out, and whether the messages
+    /// not sent in it have been taken over: once, as this page is ahead of it
+    /// from then on.
+    layout_read: (Option<EffectId>, bool),
     /// The Artifacts panel's link to the page's cabinet controller.
     cabinet: CabinetLink,
     /// When the person last typed, so a blinking caret holds solid a beat after each key.
@@ -400,6 +406,29 @@ struct Core {
     /// Fences the activation key across surface transitions so repeats and
     /// stray text never leak into a newly opened terminal or panel.
     activation_fence: ActivationFence,
+}
+
+/// The key a message is found by on this page. Pages used to keep one for a
+/// conversation never started under the id it had there, which no other page
+/// gives it; the page's own name for it is `recipientDraftKey('', agent)`.
+fn lasting(key: String) -> String {
+    match serde_json::from_str::<(String, Value)>(&key) {
+        Ok((conversation, agent)) if conversation.starts_with("__LOCALID_") => {
+            json!(["", agent]).to_string()
+        }
+        _ => key,
+    }
+}
+
+/// Keeps the messages no pane shows with the layout that is saved.
+fn keep_beside(current: &mut String, messages: unsent::Unsent) {
+    if messages.is_empty() {
+        return;
+    }
+    if let Ok(mut layout) = serde_json::from_str(current) {
+        unsent::put_beside(&mut layout, messages);
+        *current = layout.to_string();
+    }
 }
 
 /// The non-blank cells of one drawn frame, row by row.
@@ -502,6 +531,7 @@ impl Core {
             theo_opened: false,
             shell_opened: false,
             conversations,
+            layout_read: (None, false),
             cabinet,
             typed_at: 0.0,
             geometry: (0, String::new()),
@@ -544,13 +574,52 @@ impl Core {
                 self.typed_at = now();
             }
             self.conversations.observe(&msg);
+            self.take_unsent(&msg);
         }
-        let effects = update(&mut self.model, msg);
+        let mut effects = update(&mut self.model, msg);
+        for effect in &mut effects {
+            match &mut effect.body {
+                EffectBody::LayoutLoad => self.layout_read.0 = Some(effect.id),
+                EffectBody::LayoutSave(layout) => {
+                    keep_beside(&mut layout.current, self.conversations.unsent());
+                }
+                _ => {}
+            }
+        }
         if (is_tick || is_pointer_move) && !effects.is_empty() {
             self.touched = true;
             self.geometry_dirty = true;
         }
         effects
+    }
+
+    /// The account's layout brings the messages that were typed and not sent.
+    /// The panes open by then stay as they are, so the conversations' directory
+    /// hands each message to the pane that shows its conversation.
+    fn take_unsent(&mut self, msg: &Msg) {
+        let answer = match msg {
+            Msg::Host(HostMessage::AccountChanged { .. }) => {
+                self.layout_read = (None, false);
+                return;
+            }
+            Msg::Completion(answer) if self.layout_read.0 == Some(answer.effect) => answer,
+            _ => return,
+        };
+        self.layout_read.0 = None;
+        let Some(CompletionPayload::LayoutLoaded(loaded)) = &answer.payload else {
+            return;
+        };
+        if std::mem::replace(&mut self.layout_read.1, true) {
+            return;
+        }
+        let Some(document) = &loaded.document else {
+            return;
+        };
+        if let Ok(mut saved) = serde_json::from_str(&document.current) {
+            let messages = unsent::all(&mut saved).into_iter();
+            let messages = messages.map(|(key, message)| (lasting(key), message));
+            self.conversations.keep_unsent(messages);
+        }
     }
 
     fn receive(&mut self, msg: Msg, visible: bool) -> Vec<Effect> {
@@ -1815,7 +1884,7 @@ pub fn mount_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use theorem_workbench_core::{HostMessage, keys::parse_chord};
+    use theorem_workbench_core::keys::parse_chord;
 
     const CELL: CellMetrics = CellMetrics {
         width_px: 8.0,
@@ -2320,6 +2389,135 @@ mod tests {
         core.step(WIDE, CELL, Theme::plain());
         core.focus("threads.focus");
         core.focus("workbench.move.right");
+    /// The conversation the page opens with, which was never started: its key
+    /// is this page's own and it is kept under `new`.
+    fn never_started(core: &mut Core, revision: u64, key: &str) {
+        let snapshot = json!({
+            "conversationId": key, "loading": false, "revision": revision,
+            "messages": [], "run": {"state": "idle"}, "queued": [],
+            "recipient": {
+                "name": "Theo", "draftKey": key, "keptDraftKey": "new", "available": true,
+            },
+        });
+        core.update(Msg::Host(HostMessage::ConversationSnapshot {
+            resource: theorem_workbench_core::ResourceRef::Conversation {
+                project: "p".into(),
+                thread: key.into(),
+            },
+            revision: theorem_workbench_core::Revision::Seq(revision),
+            conversation_id: key.into(),
+            formerly: None,
+            snapshot: snapshot.to_string(),
+        }));
+        core.update(Msg::Tick);
+    }
+
+    /// The account's record is read, with `current` as its layout.
+    fn read_layout(core: &mut Core, current: &str) {
+        use theorem_workbench_core::{
+            Completion, Outcome, Revision,
+            completion::{LayoutDocument, LayoutLoaded, LayoutSource},
+        };
+        let load = core.update(Msg::Arrangement(ArrangementMsg::Load));
+        let answer = Completion::new(load[0].id, load[0].resource.clone(), Outcome::Accepted)
+            .with_payload(CompletionPayload::LayoutLoaded(LayoutLoaded {
+                source: LayoutSource::Account,
+                revision: Revision::Seq(4),
+                document: Some(LayoutDocument {
+                    current: current.to_owned(),
+                    named_layouts: String::new(),
+                }),
+            }));
+        core.update(Msg::Completion(answer));
+        core.update(Msg::Tick);
+    }
+
+    /// What the page sends for the account to keep once it has held still.
+    fn saved_layout(core: &mut Core) -> Option<Value> {
+        (0..600)
+            .flat_map(|_| core.update(Msg::Tick))
+            .find_map(|effect| match effect.body {
+                EffectBody::LayoutSave(layout) => serde_json::from_str(&layout.current).ok(),
+                _ => None,
+            })
+    }
+
+    fn message_to_theo(core: &Core) -> String {
+        let theo = |(id, kind): (_, &PanelKind)| (kind.as_str() == "theo").then_some(id);
+        let id = core.model.panel_ids().find_map(theo).expect("Theo is open");
+        let state = core.model.panel(id).unwrap().serialize();
+        let text = state["draft"]["text"].as_str();
+        text.unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn a_message_not_sent_is_there_after_the_page_is_loaded_again() {
+        let mut page = core();
+        never_started(&mut page, 1, "page-1");
+        read_layout(&mut page, "");
+        page.update(Msg::Text("zebra crossing".into()));
+        let saved = saved_layout(&mut page).expect("the layout is saved");
+
+        // The page opens its own panes before the layout is there.
+        let mut again = core();
+        never_started(&mut again, 1, "page-2");
+        assert_eq!(message_to_theo(&again), "");
+        read_layout(&mut again, &saved.to_string());
+        assert_eq!(message_to_theo(&again), "zebra crossing");
+
+        // Sent or taken out, it does not come back with a later read of the
+        // same record.
+        again.focus("theo.focus");
+        for _ in 0.."zebra crossing".len() {
+            let _ = again.key(press("Backspace"));
+        }
+        assert_eq!(message_to_theo(&again), "");
+        read_layout(&mut again, &saved.to_string());
+        assert_eq!(message_to_theo(&again), "");
+    }
+
+    #[test]
+    fn a_message_kept_under_the_id_of_an_earlier_page_is_found() {
+        let key = |text: &str| lasting(text.to_owned());
+        assert_eq!(key(r#"["__LOCALID_x1",null]"#), r#"["",null]"#);
+        assert_eq!(key(r#"["__LOCALID_x1","ada"]"#), r#"["","ada"]"#);
+        for other in [r#"["t1",null]"#, r#"["",null]"#, "theo:one", "new"] {
+            assert_eq!(key(other), other);
+        }
+    }
+
+    #[test]
+    fn a_message_of_a_conversation_not_shown_is_kept_with_the_layout() {
+        let message = json!({"text": "for later", "anchor": 9, "caret": 9, "references": []});
+        let mut record = core().model.document();
+        unsent::put_beside(&mut record, [("t7".to_owned(), message.clone())].into());
+
+        let mut page = core();
+        never_started(&mut page, 1, "page-1");
+        read_layout(&mut page, &record.to_string());
+        assert_eq!(message_to_theo(&page), "", "it is not this conversation's");
+        page.update(Msg::Text("something else".into()));
+        let saved = saved_layout(&mut page).expect("the layout is saved");
+        assert_eq!(saved["unsent"], json!({"t7": message}));
+
+        // It is not another account's.
+        let signed_in = |account: &str| {
+            Msg::Host(HostMessage::AccountChanged {
+                account: account.to_owned(),
+            })
+        };
+        page.update(signed_in("ann"));
+        page.update(signed_in("bob"));
+        read_layout(&mut page, "");
+        never_started(&mut page, 1, "page-2");
+        assert_eq!(message_to_theo(&page), "");
+        page.update(Msg::Text("bob's".into()));
+        let saved = saved_layout(&mut page).expect("the layout is saved");
+        let saved = saved.to_string();
+        assert!(saved.contains("bob's"), "{saved}");
+        assert!(!saved.contains("for later") && !saved.contains("something else"));
+    }
+
         let in_main = groups(&core)
             .into_iter()
             .find(|g| g.0 == theorem_workbench_dock::Role::Main)

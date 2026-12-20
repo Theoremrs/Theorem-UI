@@ -153,6 +153,9 @@ struct Recipient {
     name: String,
     draft_key: String,
     previous_draft_key: Option<String>,
+    /// What to keep an unsent message under when `draft_key` names something
+    /// that ends with this run: a conversation never started has no id yet.
+    kept_draft_key: Option<String>,
     available: bool,
 }
 
@@ -669,8 +672,16 @@ fn part_of(part: &OwnerPart) -> Part {
 #[derive(Clone, Default)]
 pub struct Directory(Rc<RefCell<Option<Latest>>>, FaceLink, Rc<RefCell<Unsent>>);
 
-/// By the recipient's draft key.
-type Unsent = BTreeMap<String, Kept>;
+#[derive(Default)]
+struct Unsent {
+    /// By the recipient's draft key.
+    by_key: BTreeMap<String, Kept>,
+    /// How often a host brought messages of an earlier run, so that a panel
+    /// looks for its own once each time.
+    brought: u64,
+    /// Whose they are, once the host says.
+    account: String,
+}
 
 enum Kept {
     /// Put away in this run, with all it had, and the id of the sent message
@@ -698,17 +709,33 @@ struct Latest {
 impl Directory {
     /// Note a message on its way into the model. The first conversation named
     /// is the owner's main one; side chats name their own and never replace it.
+    /// It keeps its place when it gets its own name.
+    ///
+    /// Another account has none of this one's conversations and messages.
     pub fn observe(&self, msg: &Msg) {
+        if let Msg::Host(HostMessage::AccountChanged { account }) = msg {
+            let mut kept = self.2.borrow_mut();
+            if !kept.account.is_empty() && kept.account != *account {
+                kept.by_key.clear();
+                self.0.borrow_mut().take();
+            }
+            kept.account.clone_from(account);
+            return;
+        }
         let Msg::Host(HostMessage::ConversationSnapshot {
             resource: ResourceRef::Conversation { project, thread },
             conversation_id,
+            formerly,
             ..
         }) = msg
         else {
             return;
         };
         let mut held = self.0.borrow_mut();
-        if thread != conversation_id || held.is_some() {
+        let another = held.as_ref().is_some_and(|held| {
+            held.project != *project || Some(&held.thread) != formerly.as_ref()
+        });
+        if thread != conversation_id || another {
             return;
         }
         *held = Some(Latest {
@@ -736,7 +763,8 @@ impl Directory {
     #[must_use]
     pub fn unsent(&self) -> BTreeMap<String, Value> {
         let kept = self.2.borrow();
-        kept.iter()
+        kept.by_key
+            .iter()
             .map(|(key, kept)| (key.clone(), kept.serialize()))
             .collect()
     }
@@ -746,13 +774,15 @@ impl Directory {
     pub fn keep_unsent(&self, unsent: impl IntoIterator<Item = (String, Value)>) {
         let mut kept = self.2.borrow_mut();
         for (key, draft) in unsent {
-            kept.entry(key).or_insert(Kept::Saved(draft));
+            kept.by_key.entry(key).or_insert(Kept::Saved(draft));
         }
+        kept.brought += 1;
     }
 
     fn put_away(&self, key: String, draft: Draft, edits: Option<String>) {
         if !draft.is_empty() {
-            self.2.borrow_mut().insert(key, Kept::Whole(draft, edits));
+            let kept = Kept::Whole(draft, edits);
+            self.2.borrow_mut().by_key.insert(key, kept);
         }
     }
 
@@ -764,11 +794,15 @@ impl Directory {
     }
 
     fn keeps(&self, key: &str) -> bool {
-        self.2.borrow().contains_key(key)
+        self.2.borrow().by_key.contains_key(key)
     }
 
     fn take_unsent(&self, key: &str) -> Option<Kept> {
-        self.2.borrow_mut().remove(key)
+        self.2.borrow_mut().by_key.remove(key)
+    }
+
+    fn brought(&self) -> u64 {
+        self.2.borrow().brought
     }
 }
 
@@ -1076,6 +1110,12 @@ pub(crate) struct TheoPanel {
     focused: Cell<bool>,
     composer: RefCell<Composer>,
     draft_key: Option<String>,
+    /// See `Recipient::kept_draft_key`.
+    kept_key: Option<String>,
+    /// What the host had brought when this panel last looked for its message.
+    brought: u64,
+    /// Whose workbench this is, once the host says.
+    account: String,
     /// Where the composer was last drawn, in frame cells.
     composer_area: Cell<Rect>,
     /// Whether the delegation list has the keys (Up and Down choose, Enter
@@ -1184,6 +1224,9 @@ impl TheoPanel {
             focused: Cell::new(false),
             composer: RefCell::new(composer),
             draft_key,
+            kept_key: None,
+            brought: 0,
+            account: String::new(),
             composer_area: Cell::new(Rect::default()),
             in_list: false,
             picked: 0,
@@ -1288,7 +1331,13 @@ impl TheoPanel {
     fn switch_draft(&mut self, recipient: Option<&Recipient>) {
         let next = recipient.map(|recipient| recipient.draft_key.clone());
         let previous = recipient.and_then(|recipient| recipient.previous_draft_key.as_deref());
-        if self.draft_key == next {
+        let kept = recipient.and_then(|recipient| recipient.kept_draft_key.clone());
+        // A message out of a saved layout, for the conversation never started:
+        // that is this one in this run.
+        let brought = kept.is_some() && self.draft_key == kept;
+        if brought || self.draft_key == next {
+            self.draft_key = next;
+            self.kept_key = kept;
             self.take_up_draft(None);
             return;
         }
@@ -1299,11 +1348,19 @@ impl TheoPanel {
                 }
             }
             self.draft_key = next;
+            self.kept_key = kept;
             return;
         }
         self.put_draft_away();
         self.draft_key = next;
+        self.kept_key = kept;
         self.take_up_draft(previous);
+    }
+
+    /// The key the message in the box is kept under while no panel shows it,
+    /// and between runs.
+    fn keep_under(&self) -> Option<&String> {
+        self.kept_key.as_ref().or(self.draft_key.as_ref())
     }
 
     /// The message in the box goes to the directory, to be there when its
@@ -1311,15 +1368,32 @@ impl TheoPanel {
     fn put_draft_away(&mut self) {
         let draft = self.composer.borrow_mut().take();
         let edits = self.editing.take();
-        if let Some(key) = self.draft_key.take() {
+        let key = self.keep_under().cloned();
+        self.draft_key = None;
+        self.kept_key = None;
+        if let Some(key) = key {
             self.directory.put_away(key, draft, edits);
         }
+    }
+
+    /// Another account's workbench starts afresh: what was said and typed in
+    /// this one is not its.
+    fn belong_to(&mut self, account: &str) {
+        if !self.account.is_empty() && self.account != account {
+            let view = {
+                let session = self.session.borrow();
+                json!({"allOutput": session.expanded, "activity": session.level.word()})
+            };
+            *self = Self::new(self.kind, self.directory.clone(), &view);
+        }
+        account.clone_into(&mut self.account);
     }
 
     /// Put back the message kept for the conversation shown, if the box is
     /// empty. `previous` is the key it may have been kept under.
     fn take_up_draft(&mut self, previous: Option<&str>) {
-        let mut keys = [self.draft_key.as_deref(), previous].into_iter().flatten();
+        let own = [self.draft_key.as_deref(), self.kept_key.as_deref()];
+        let mut keys = own.into_iter().chain([previous]).flatten();
         let Some(key) = keys.find(|key| self.directory.keeps(key)) else {
             return;
         };
@@ -3798,6 +3872,11 @@ impl Panel for TheoPanel {
                     let session = self.session.borrow();
                     session.snapshot.running
                         || session.notice.is_some()
+                let brought = self.directory.brought();
+                if brought != std::mem::replace(&mut self.brought, brought) {
+                    self.take_up_draft(None);
+                    cx.invalidate();
+                }
                         || self
                             .pending
                             .iter()
@@ -3821,7 +3900,6 @@ impl Panel for TheoPanel {
             PanelMsg::Switch { project, thread } => self.switch_to(&project, &thread, cx),
             PanelMsg::Resize { .. }
             | PanelMsg::Host(_)
-            | PanelMsg::Workspace(_)
             | PanelMsg::TerminalOutput { .. }
             | PanelMsg::TerminalReset { .. }
             | PanelMsg::TerminalResetRequest { .. } => {}
@@ -3835,6 +3913,7 @@ impl Panel for TheoPanel {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
+            PanelMsg::Workspace(identity) => self.belong_to(&identity.account),
         // A pane restyled on its own draws its conversation in its palette, not
         // only its strip; otherwise it is the workspace's, set for the frame.
         let own = cx.panel.and_then(|id| super::pane_palette(id.as_str()));
@@ -4766,7 +4845,7 @@ impl Panel for TheoPanel {
             "allOutput": session.expanded,
             "activity": session.level.word(),
             "draft": self.composer.borrow().serialize(),
-            "draftKey": self.draft_key,
+            "draftKey": self.keep_under(),
         })
     }
 
@@ -4992,7 +5071,7 @@ mod tests {
         }
     }
 
-    fn snapshot(revision: u64, thread: &str, body: Value) -> Msg {
+    fn snapshot_body(revision: u64, thread: &str, body: Value) -> Value {
         let mut value = json!({
             "conversationId": thread,
             "loading": false,
@@ -5020,6 +5099,11 @@ mod tests {
                "parts": [{"type": "text", "text": text}], "attachments": []})
     }
 
+        value
+    }
+
+    fn snapshot(revision: u64, thread: &str, body: Value) -> Msg {
+        let value = snapshot_body(revision, thread, body);
     fn assistant(id: &str, parts: Value, status: &str) -> Value {
         json!({"id": id, "role": "assistant", "status": status,
                "parts": parts, "attachments": []})
@@ -5027,6 +5111,7 @@ mod tests {
 
     impl Rig {
         fn send(&mut self, msg: Msg) -> Vec<Effect> {
+            formerly: None,
             self.directory.observe(&msg);
             let fx = update(&mut self.m, msg);
             self.seen.extend(fx.clone());
@@ -6695,6 +6780,187 @@ mod tests {
 
     fn draft_json(r: &Rig) -> Value {
         r.m.panel(&r.id()).unwrap().serialize()["draft"].clone()
+    }
+
+    /// A conversation never started: what names it ends with the run.
+    fn to_nobody_yet(run: &str) -> Value {
+        json!({"recipient": {
+            "name": "Theo", "draftKey": run, "keptDraftKey": "new", "available": true,
+        }})
+    }
+
+    #[test]
+    fn a_message_to_a_conversation_never_started_is_there_in_the_next_run() {
+        let mut first = rig();
+        first.show(1, "t1", to_nobody_yet("local-1"));
+        first.typed("a first thought");
+        let state = first.m.panel(&first.id()).unwrap().serialize();
+        assert_eq!(state["draftKey"], "new");
+        // Away from it and back, it is there in this run.
+        first.show(2, "t1", to_theo("t1-theo"));
+        assert_eq!(draft_json(&first)["text"], "");
+        assert_eq!(first.directory.unsent()["new"]["text"], "a first thought");
+        first.show(3, "t1", to_nobody_yet("local-1"));
+        assert_eq!(draft_json(&first)["text"], "a first thought");
+
+        // Opened from the state it was left in.
+        let directory = Directory::default();
+        let mut restored = TheoPanel::new(Kind::Main, directory.clone(), &state);
+        let body = snapshot_body(1, "t1", to_nobody_yet("local-2"));
+        restored.adopt(PROJECT, "t1", 1, &body.to_string());
+        assert_eq!(restored.serialize()["draft"], state["draft"]);
+        assert_eq!(restored.draft_key.as_deref(), Some("local-2"));
+        assert!(directory.unsent().is_empty());
+
+        // Brought to a panel that is open by then.
+        let mut open = rig();
+        open.show(1, "t1", to_nobody_yet("local-3"));
+        open.directory
+            .keep_unsent([("new".to_owned(), state["draft"].clone())]);
+        open.send(Msg::Tick);
+        // With nothing new from the owner.
+        assert_eq!(draft_json(&open), state["draft"]);
+        assert!(open.directory.unsent().is_empty());
+
+        // Started, the message is that conversation's, and the next new one
+        // begins empty.
+        let mut started = to_theo("t2-theo");
+        started["recipient"]["previousDraftKey"] = json!("local-3");
+        open.show(2, "t1", started);
+        assert_eq!(draft_json(&open), state["draft"]);
+        open.show(3, "t1", to_nobody_yet("local-4"));
+        assert_eq!(draft_json(&open)["text"], "");
+        assert_eq!(
+            open.directory.unsent().into_keys().collect::<Vec<_>>(),
+            ["t2-theo"]
+        );
+    }
+
+    /// The snapshot that follows the first message: the conversation has the
+    /// name it is stored under, and says which one it had.
+    fn renamed(revision: u64, thread: &str, formerly: &str, body: Value) -> Msg {
+        let Msg::Host(HostMessage::ConversationSnapshot {
+            resource,
+            revision,
+            conversation_id,
+            snapshot,
+            ..
+        }) = snapshot(revision, thread, body)
+        else {
+            unreachable!("a snapshot");
+        };
+        Msg::Host(HostMessage::ConversationSnapshot {
+            resource,
+            revision,
+            conversation_id,
+            formerly: Some(formerly.into()),
+            snapshot,
+        })
+    }
+
+    #[test]
+    fn a_conversation_that_gets_its_name_keeps_its_pane_and_its_answer() {
+        let mut r = rig();
+        r.show(1, "local-1", to_nobody_yet("key-1"));
+        r.typed("the first thing said");
+        let sent = r.enter();
+        let [effect] = conversation_effects(&sent)[..] else {
+            panic!("one message is sent: {sent:?}");
+        };
+        let effect = effect.clone();
+        r.typed("the next one, half typed");
+
+        let mut working = to_theo("t1-theo");
+        working["recipient"]["previousDraftKey"] = json!("key-1");
+        working["run"] = json!({"state": "working", "runId": "r1"});
+        working["messages"] = json!([user("u1", "the first thing said")]);
+        r.send(renamed(2, "t1", "local-1", working.clone()));
+        r.send(Msg::Tick);
+        assert_eq!(draft_json(&r)["text"], "the next one, half typed");
+
+        let mut answered = working;
+        answered["run"] = json!({"state": "idle"});
+        answered["messages"] = json!([
+            user("u1", "the first thing said"),
+            assistant(
+                "a1",
+                json!([{"type": "text", "text": "and its answer"}]),
+                "complete"
+            ),
+        ]);
+        r.send(renamed(3, "t1", "local-1", answered));
+        assert!(r.drawn().contains("and its answer"), "{}", r.drawn());
+
+        // What was asked under the old name is answered under it, and heard.
+        r.send(Msg::Completion(Completion::new(
+            effect.id,
+            effect.resource,
+            Outcome::Refused {
+                code: "refused".into(),
+                reason: "the owner would not take it".into(),
+            },
+        )));
+        assert!(
+            r.drawn().contains("the owner would not take it"),
+            "{}",
+            r.drawn()
+        );
+        // The next message goes to the conversation by its own name.
+        let next = r.enter();
+        assert_eq!(
+            conversation_effects(&next)[0].resource,
+            ResourceRef::Conversation {
+                project: PROJECT.into(),
+                thread: "t1".into(),
+            }
+        );
+
+        // A pane opened from here on finds it under the name it has.
+        assert_eq!(r.directory.latest().expect("a conversation").thread, "t1");
+    }
+
+    #[test]
+    fn a_pane_stays_where_it_is_when_another_conversation_gets_its_name() {
+        let mut r = rig();
+        r.show(1, "t1", to_theo("t1-theo"));
+        let mut other = to_theo("t2-theo");
+        other["messages"] = json!([user("u2", "said somewhere else")]);
+        r.send(renamed(2, "t2", "local-2", other));
+        r.send(Msg::Tick);
+        assert!(!r.drawn().contains("said somewhere else"));
+        assert_eq!(r.directory.latest().expect("a conversation").thread, "t1");
+        // Its own later word still reaches it.
+        let mut own = to_theo("t1-theo");
+        own["messages"] = json!([user("u1", "said here")]);
+        r.show(3, "t1", own);
+        assert!(r.drawn().contains("said here"));
+    }
+
+    #[test]
+    fn another_account_finds_nothing_of_what_was_typed() {
+        let mut r = rig();
+        let signed_in = |account: &str| {
+            Msg::Host(HostMessage::AccountChanged {
+                account: account.to_owned(),
+            })
+        };
+        r.show(1, "t1", to_nobody_yet("local-1"));
+        r.typed("for the first account");
+        // Hearing whose it is takes nothing from the person.
+        r.send(signed_in("ann"));
+        assert_eq!(draft_json(&r)["text"], "for the first account");
+        r.show(2, "t1", to_theo("t1-theo"));
+        r.typed("so is this");
+        assert_eq!(r.directory.unsent().len(), 1);
+
+        r.send(signed_in("bob"));
+        assert_eq!(draft_json(&r)["text"], "");
+        assert!(r.directory.unsent().is_empty());
+        // The new account's conversations are counted from the start.
+        r.show(1, "t9", to_nobody_yet("local-2"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.typed("the second account's own");
+        assert_eq!(send_effect(&r.enter()).text, "the second account's own");
     }
 
     fn attachments_msg(thread: &str, list: Value) -> Msg {

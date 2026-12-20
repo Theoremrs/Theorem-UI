@@ -401,6 +401,36 @@ describe('snapshots and revisions', () => {
     })
   })
 
+  test('a conversation that gets its stored id says which one it had, and is still the same one', async () => {
+    const { stub, conversation } = setup()
+    stub.threadId = '__LOCALID_one'
+    stub.remoteId = undefined
+    const before = conversation.snapshot()
+    expect(before.conversationId).toBe('__LOCALID_one')
+    expect(before.formerly).toBeUndefined()
+    expect(snapshotMessage('p1', before)).not.toHaveProperty('formerly')
+
+    stub.remoteId = 'stored-1'
+    const after = conversation.snapshot()
+    expect(after.conversationId).toBe('stored-1')
+    expect(snapshotMessage('p1', after)).toMatchObject({
+      resource: { thread: 'stored-1' },
+      conversationId: 'stored-1',
+      formerly: '__LOCALID_one',
+    })
+    // What a pane asked a moment before under the old id is not for another conversation.
+    expect(
+      await conversation.stop({
+        ...base('r'),
+        conversationId: '__LOCALID_one',
+      }),
+    ).not.toMatchObject({ code: 'stale_conversation' })
+
+    // One opened again has had its stored id all along.
+    stub.threadId = 'stored-1'
+    expect(conversation.snapshot().formerly).toBeUndefined()
+  })
+
   test('the host message carries the revision and the thread', () => {
     const { conversation } = setup()
     const message = snapshotMessage('p1', conversation.snapshot())

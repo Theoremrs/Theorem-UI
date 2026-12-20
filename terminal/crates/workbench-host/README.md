@@ -10,6 +10,7 @@ Host-neutral workbench application layer shared by the browser (`theorem-termina
 - **`keys`** (`KeyRoute`, `route_key`, `ActivationFence`, `FocusTarget`, `KeyModifiers`, `mods`, `chord`, `chord_key`, `positional`, `positional_char`): single authoritative key router and activation-key fence preventing surface-transition key-repeat or stray text from leaking into a newly focused editor, composer, or PTY.
 - **`palette`** (`Palette`, `SLATE`, `THEOREM_SOLARIZED_DARK`, `THEOREM_SOLARIZED_LIGHT`, `SOLARIZED_DARK_ROLES`, `ColorMode`, `theme_of`, `theme_for_mode`, `monochrome_theme`, `process_palette`, `contrast_ratio`): semantic role mapping (including all 19 roles and 18 WCAG contrast pairs from `profiles/roles.json`), truecolor/256-color/16-color/monochrome projections, and explicit non-color status indicators.
 - **`theo`** (`Session`, `panel`, `register`, `Directory`, `with_palette`): the conversation with Theo, drawn from its owner's snapshots, as a terminal drawer's whole screen or as the workbench's Theo and Side chat panels.
+- **`unsent`** (`Unsent`, `all`, `take_beside`, `put_beside`, `replace`): messages typed and not sent, in a saved layout. A pane's own is in its saved state; those no pane shows are kept beside the panes.
 
 ## Quick start
 
