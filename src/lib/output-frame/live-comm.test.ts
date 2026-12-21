@@ -783,8 +783,8 @@ test.each(['open', 'terminal', 'revoked', 'gap'] as const)(
         readStarted.resolve()
         return firstBuffer.promise
       },
-      onRemoteUpdate: (state, buffers) => observed.push([state.count, [...new Uint8Array(buffers[0])]]),
-      onRemoteCustom: (content, buffers) => observed.push([content, [...new Uint8Array(buffers[0])]]),
+      onRemoteUpdate: (state, buffers) => observed.push([state.count, [...new Uint8Array(buffers[0]!)]]),
+      onRemoteCustom: (content, buffers) => observed.push([content, [...new Uint8Array(buffers[0]!)]]),
     })
     try {
       client.connectEvents()
