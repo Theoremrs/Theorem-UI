@@ -711,7 +711,11 @@ test('a refused forward edit never sends an Undo over a competing writer', async
       if (request.action === 'edit' && first) {
         first = false
         await gate.promise
-        return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+        return {
+          result: 'refused',
+          code: 'not_allowed',
+          message: 'Save refused',
+        }
       }
       return host.send(request)
     },
@@ -720,10 +724,98 @@ test('a refused forward edit never sends an Undo over a competing writer', async
   await store.getState().load('p1')
   store.getState().edit([{ edit: 'set_title', title: 'Refused' }])
   store.getState().undo()
-  await host.send({ action: 'edit', patch_id: 'p1', edits: [{ edit: 'set_title', title: 'Independently saved' }] })
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Independently saved' }],
+  })
   gate.resolve()
   await store.getState().settled()
   const latest = await host.send({ action: 'get', patch_id: 'p1' })
-  expect(latest.result === 'patch' && latest.view.patch.title).toBe('Independently saved')
-  expect(host.requests.filter((request) => request.action === 'edit')).toHaveLength(1)
+  expect(latest.result === 'patch' && latest.view.patch.title).toBe(
+    'Independently saved',
+  )
+  expect(
+    host.requests.filter((request) => request.action === 'edit'),
+  ).toHaveLength(1)
+})
+
+test('a declined Undo drops queued Redo but drains an unrelated edit after disposal', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let count = 0
+  const send = async (request: PatchRequest): Promise<PatchResponse> => {
+    if (request.action === 'edit' && ++count === 2) {
+      await gate.promise
+      return { result: 'refused', code: 'not_allowed', message: 'Undo refused' }
+    }
+    return host.send(request)
+  }
+  const store = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  stores.push(store, reopened)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  await store.getState().settled()
+  store.getState().undo()
+  store.getState().redo()
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Independent {{in}}',
+      },
+    ])
+  store.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  expect(reopened.getState().loading).toBe(true)
+  gate.resolve()
+  await opening
+  expect(reopened.getState().view?.revision).toBe(3)
+  expect(reopened.getState().error).toBe('Undo refused')
+  expect(count).toBe(3)
+  expect(store.getState().confirmed?.patch.title).toBe('Saved')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 't')?.params
+      ?.template,
+  ).toBe('Independent {{in}}')
+  expect(store.getState().redoStack).toEqual([])
+})
+
+test('Undo refreshes a competing head without replaying its inverse', async () => {
+  const { host, store } = await open()
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  await store.getState().settled()
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Competing head' }],
+  })
+  store.getState().undo()
+  await store.getState().settled()
+  expect(store.getState().confirmed?.patch.title).toBe('Competing head')
+  expect(store.getState().confirmed?.revision).toBe(3)
+  expect(store.getState().error).toContain('history step was not applied')
+  expect(
+    host.requests.filter((request) => request.action === 'edit'),
+  ).toHaveLength(3)
+})
+
+test('queued successful edit, Undo and Redo settle in order', async () => {
+  const { host, store } = await open()
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  store.getState().undo()
+  store.getState().redo()
+  await store.getState().settled()
+  expect(store.getState().confirmed?.patch.title).toBe('Saved')
+  expect(store.getState().confirmed?.revision).toBe(4)
+  expect(
+    host.requests.flatMap((request) =>
+      request.action === 'edit' ? [request.base_revision] : [],
+    ),
+  ).toEqual([1, 2, 3])
 })

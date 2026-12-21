@@ -123,6 +123,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let saveError: string | undefined
   let saveFailures = 0
   let safeUndo: Array<Action> = []
+  // Each history batch carries the opposite operation for its confirmed-state check.
+  const historyBatches = new WeakMap<Array<PatchEdit>, Array<PatchEdit>>()
   let catalogRequest = 0
   let openingConnection: ReturnType<typeof bindPatchTransport> | undefined
   const connect = (opened: number) =>
@@ -194,7 +196,17 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       if (!edits || !patchId || !confirmed) return wakeIdle()
       const canDrain = () => get().patchId === patchId
       inflight = true
+      const opposite = historyBatches.get(edits)
       try {
+        if (opposite) {
+          const changed = applyEdits(confirmed.patch, edits)
+          if (
+            diffEdits(confirmed.patch, applyEdits(changed, opposite)).length > 0
+          )
+            throw new Error(
+              'The canvas changed. This history step was not applied.',
+            )
+        }
         let answer = await canvasTransport(
           {
             action: 'edit',
@@ -208,7 +220,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           answer.result === 'refused' &&
           answer.code === REFUSAL.staleRevision
         ) {
-          // Someone else changed the canvas: take theirs, then reapply ours on top.
+          // Refresh on a competing head. Only ordinary edits can be rebased.
           const fresh = answerOf(
             await canvasTransport(
               { action: 'get', patch_id: patchId },
@@ -216,7 +228,16 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             ),
             'patch',
           )
-          set({ confirmed: fresh.view })
+          safeUndo = []
+          const remaining = get().pending.filter(
+            (batch) => batch === edits || !historyBatches.has(batch),
+          )
+          set({ pending: remaining, undoStack: [], redoStack: [] })
+          adopt(fresh.view)
+          if (opposite)
+            throw new Error(
+              'The canvas changed. This history step was not applied.',
+            )
           answer = await canvasTransport(
             {
               action: 'edit',
@@ -232,7 +253,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         adopt(view)
         if (saveError) recheckUndoAfterFailure(view)
       } catch (error) {
-        const rest = get().pending.slice(1)
+        // Remaining history steps were computed from the optimistic history chain.
+        const rest = get()
+          .pending.slice(1)
+          .filter((batch) => !historyBatches.has(batch))
         const base = get().confirmed
         saveFailures += 1
         saveError =
@@ -375,6 +399,44 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       timers.add(timer)
     }
 
+    function enqueue(
+      edits: Array<PatchEdit>,
+      record: boolean,
+      opposite?: Array<PatchEdit>,
+    ) {
+      const { view } = get()
+      if (disposed || get().loading || !view || edits.length === 0) return
+      let next
+      let backward: Array<PatchEdit>
+      try {
+        backward = invertEdits(view.patch, edits)
+        next = applyEdits(view.patch, edits)
+      } catch (error) {
+        set({ error: describe(error) })
+        return
+      }
+      if (get().pending.length === 0) {
+        saveError = undefined
+        safeUndo = record ? get().undoStack : []
+      } else if (!record) {
+        safeUndo = []
+      }
+      // Use a distinct queue entry even when an action reuses its edit array.
+      const batch = [...edits]
+      if (opposite) historyBatches.set(batch, opposite)
+      set((state) => ({
+        view: { ...view, patch: next },
+        pending: [...state.pending, batch],
+        ...(record && !saveError
+          ? {
+              undoStack: [...state.undoStack, { forward: edits, backward }],
+              redoStack: [],
+            }
+          : {}),
+      }))
+      void pump()
+    }
+
     return {
       pending: [],
       catalog: [],
@@ -493,34 +555,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       },
 
       edit(edits, { record = true } = {}) {
-        const { view } = get()
-        if (disposed || get().loading || !view || edits.length === 0) return
-        let next
-        let backward: Array<PatchEdit>
-        try {
-          backward = invertEdits(view.patch, edits)
-          next = applyEdits(view.patch, edits)
-        } catch (error) {
-          set({ error: describe(error) })
-          return
-        }
-        if (get().pending.length === 0) {
-          saveError = undefined
-          safeUndo = record ? get().undoStack : []
-        } else if (!record) {
-          safeUndo = []
-        }
-        set((state) => ({
-          view: { ...view, patch: next },
-          pending: [...state.pending, edits],
-          ...(record && !saveError
-            ? {
-                undoStack: [...state.undoStack, { forward: edits, backward }],
-                redoStack: [],
-              }
-            : {}),
-        }))
-        void pump()
+        enqueue(edits, record)
       },
 
       undo() {
@@ -531,7 +566,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           undoStack: state.undoStack.slice(0, -1),
           redoStack: [...state.redoStack, action],
         }))
-        get().edit(action.backward, { record: false })
+        enqueue(action.backward, false, action.forward)
       },
 
       redo() {
@@ -542,7 +577,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           redoStack: state.redoStack.slice(0, -1),
           undoStack: [...state.undoStack, action],
         }))
-        get().edit(action.forward, { record: false })
+        enqueue(action.forward, false, action.backward)
       },
 
       async run(nodeId, force = 'none') {
