@@ -2,7 +2,7 @@
 // ItemPicker & NotePicker (../note-picker), useCollections & useClassRegistry (lib/objects/*), useSavedViews
 // (lib/objects/views) for Saved Queries, and useOrganizedViews & useProjectOutputs (lib/theorem/organization).
 import { blockView, outline } from '@theorem/automerge-editorjs'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type {
   ActionContribution,
@@ -26,6 +26,9 @@ import type { ProjectOutput, ThreadEntry } from '@/lib/theorem/organization'
 import type { CollectionView } from '../kinds/pickers'
 import { ItemPicker, NotePicker } from '../note-picker'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
+import { isEmptyTextLine, nearestLiveBlock } from './page-paste-plan'
+import { removeSlashTrigger } from './page-slash-trigger'
+import type { SlashTrigger } from './page-slash-trigger'
 
 export type EmbedInsertKind =
   | `collection:${CollectionView}`
@@ -107,59 +110,35 @@ function focusedBlockOf(target: SelectionTarget | null): string | null {
   return target.blockIds.at(-1) ?? null
 }
 
-function stripSlashTrigger(
-  doc: NotePageDocument,
-  blockId: string | null,
-  trigger: { start: number; end: number } | undefined,
-) {
-  if (!blockId || !trigger || trigger.end <= trigger.start) return
-  doc.owner.edit('remove slash trigger', (session) => {
-    const text = blockView(session.doc, blockId).text
-    const start = Math.max(0, Math.min(trigger.start, text.length))
-    const end = Math.max(start, Math.min(trigger.end, text.length))
-    if (end > start && text.slice(start, end).includes('/')) {
-      session.deleteText(blockId, start, end - start)
-    } else {
-      const slash = text.lastIndexOf('/')
-      if (slash >= 0) session.deleteText(blockId, slash, text.length - slash)
-    }
-  })
-}
-
+/**
+ * Puts `embed` into the page as one undo step: the typed `/` query goes, and the block lands after the line
+ * the person was on (or the closest line still there), taking the place of that line when it is now empty.
+ */
 export function insertEmbedRef(
   doc: NotePageDocument,
   anchorBlockId: string | null,
   embed: EmbedRef,
+  trigger?: SlashTrigger,
 ): ExecuteResult {
-  const embedId = newBlockId()
   const embedJson = JSON.stringify(embed)
-  const result = doc.owner.edit('insert embed block', (session) => {
-    const targetId =
-      anchorBlockId && session.doc.blocks[anchorBlockId]
-        ? anchorBlockId
-        : (outline(session.doc).ordered.at(-1)?.[0] ?? null)
+  return doc.owner.edit('insert embed block', (session) => {
+    const targetId = nearestLiveBlock(
+      session.doc,
+      anchorBlockId ?? outline(session.doc).ordered.at(-1)?.[0] ?? null,
+    )
+    removeSlashTrigger(session, targetId, trigger)
     const targetView = targetId ? blockView(session.doc, targetId) : undefined
-    const replace =
-      targetId &&
-      targetView &&
-      !targetView.trashed &&
-      doc.capabilities.kinds.get(targetView.kind)?.textBearing === true &&
-      targetView.text.trim() === ''
-        ? targetId
-        : null
+    const replace = isEmptyTextLine(doc.capabilities, targetView)
+      ? targetId
+      : null
     session.createBlock(
-      embedId,
-      {
-        kind: 'code',
-        text: embedJson,
-        attrs: { language: EMBED_LANGUAGE },
-      },
+      newBlockId(),
+      { kind: 'code', text: embedJson, attrs: { language: EMBED_LANGUAGE } },
       targetView?.parent ?? null,
       targetId === null ? { at: 'first' } : { at: 'after', block: targetId },
     )
     if (replace) session.trashBlock(replace)
   })
-  return result
 }
 
 export function usePageEmbedInserts({
@@ -171,10 +150,9 @@ export function usePageEmbedInserts({
 }) {
   const { project } = useActiveProject()
   const projectId = project?.projectId
-  const [asking, setAsking] = useState<{
-    kind: EmbedInsertKind
-    resolve: (embed: EmbedRef | null) => void
-  } | null>(null)
+  const [asking, setAsking] = useState<{ kind: EmbedInsertKind } | null>(null)
+  // Who is waiting on the picker: one at a time, and always settled, so an action never hangs.
+  const waiting = useRef<((embed: EmbedRef | null) => void) | null>(null)
 
   const { registry } = useClassRegistry()
   const collections = useCollections(registry)
@@ -210,7 +188,10 @@ export function usePageEmbedInserts({
 
   const pickEmbed = (kind: EmbedInsertKind) =>
     new Promise<EmbedRef | null>((resolve) => {
-      setAsking({ kind, resolve })
+      // A second action while a picker is open replaces it: the first is told nothing was picked.
+      waiting.current?.(null)
+      waiting.current = resolve
+      setAsking({ kind })
     })
 
   const pickEmbedRef = useRef(pickEmbed)
@@ -219,10 +200,20 @@ export function usePageEmbedInserts({
   })
 
   const finish = (embed: EmbedRef | null) => {
-    const active = asking
+    const resolve = waiting.current
+    waiting.current = null
     setAsking(null)
-    active?.resolve(embed)
+    resolve?.(embed)
   }
+
+  // A page closed with a picker open leaves no action waiting.
+  useEffect(
+    () => () => {
+      waiting.current?.(null)
+      waiting.current = null
+    },
+    [],
+  )
 
   const close = (next: boolean) => {
     if (!next) finish(null)
@@ -254,17 +245,11 @@ export function usePageEmbedInserts({
               message: 'The page is still opening',
             }
           }
-          const blockId =
-            focusedBlockOf(request.target ?? null) ??
-            request.target?.documentId ??
-            null
           const anchor =
             focusedBlockOf(request.target ?? null) ??
-            (outline(doc.session.doc).ordered.at(-1)?.[0] ?? null)
-          const trigger = request.args?.trigger as
-            | { start: number; end: number }
-            | undefined
-          stripSlashTrigger(doc, blockId, trigger)
+            outline(doc.session.doc).ordered.at(-1)?.[0] ??
+            null
+          const trigger = request.args?.trigger as SlashTrigger | undefined
 
           const picked = await pickEmbedRef.current(spec.kind)
           if (!picked) {
@@ -275,7 +260,13 @@ export function usePageEmbedInserts({
               code: 'cancelled',
             }
           }
-          return insertEmbedRef(doc, anchor, picked)
+          // The page was held across the picker: it is read again, and the insert lands where its line is now.
+          return insertEmbedRef(
+            documentRef.current ?? doc,
+            anchor,
+            picked,
+            trigger,
+          )
         },
       })),
     [documentRef],
@@ -320,7 +311,9 @@ export function usePageEmbedInserts({
         itemLabel={(item) => item.title}
         ItemIcon={Icon.Search}
         empty={
-          savedViews.isPending ? 'Loading…' : 'No saved queries have been made yet.'
+          savedViews.isPending
+            ? 'Loading…'
+            : 'No saved queries have been made yet.'
         }
         onPick={(item) =>
           finish({

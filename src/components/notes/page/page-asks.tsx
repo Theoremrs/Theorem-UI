@@ -1,7 +1,6 @@
 // SOURCING: Editorcn's `ActionContribution` (`group: 'insert'` for `/` & InsertTab, `group: 'reference'`
 // for selection BubbleMenu), PageAskPopover (../ai/page-ask-popover), lib/documents/ask-store
 // (`useDocumentAsks`) & lib/documents/asks (`stopAsk`), and objects/object-actions (`useOpenObject`).
-import { blockView } from '@theorem/automerge-editorjs'
 import { ArrowUpRight, X } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
@@ -36,6 +35,7 @@ import {
 } from './page-ask-marks'
 import type { EditMark } from './page-ask-marks'
 import { paintAskMarks, useAskRedraw } from './page-ask-draw'
+import { removeSlashTrigger } from './page-slash-trigger'
 import { useBlockDecorations } from './page-decorations'
 
 export const pageAsksKey = (documentId: string) => `note-page:${documentId}`
@@ -404,16 +404,9 @@ export function usePageAsks({
         : target?.kind === 'range'
           ? target.start.blockId
           : null
-    if (caretBlock && trigger && trigger.end > trigger.start) {
-      doc.owner.edit('remove slash trigger', (session) => {
-        const current = blockView(session.doc, caretBlock).text
-        const s = Math.max(0, Math.min(trigger.start, current.length))
-        const e = Math.max(s, Math.min(trigger.end, current.length))
-        if (e > s && current.slice(s, e).includes('/')) {
-          session.deleteText(caretBlock, s, e - s)
-        }
-      })
-    }
+    doc.owner.edit('remove slash trigger', (session) => {
+      removeSlashTrigger(session, caretBlock, trigger)
+    })
     const { fullText, quote, excerpt } = passageFromPage(doc, target)
     const rect =
       controllerGeometry(target) ??
