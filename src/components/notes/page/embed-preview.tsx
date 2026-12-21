@@ -72,6 +72,18 @@ export class EmbedPreviews {
     }
   }
 
+  /**
+   * Shows `source` in the block at `into` now. A setting changed in the drawn block is written to the page,
+   * which draws it again only after a pause; until then the next change would start from the old source and
+   * undo this one.
+   */
+  refresh(into: HTMLElement, source: string): void {
+    const held = this.slots.get(into)
+    if (!held || held.source === source) return
+    this.slots.set(into, { ...held, source })
+    this.publish()
+  }
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -208,7 +220,10 @@ function EmbeddedDocumentView({
       className="my-2 flex flex-col gap-1.5 rounded-lg border border-border bg-card/30 p-3"
     >
       <div className="flex items-center gap-1.5 border-b border-border/60 pb-1.5">
-        <Icon.Article className="size-3.5 shrink-0 text-ink-muted" aria-hidden />
+        <Icon.Article
+          className="size-3.5 shrink-0 text-ink-muted"
+          aria-hidden
+        />
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-muted">
           {title}
           {subtitle}
@@ -246,7 +261,9 @@ function EmbeddedDocumentView({
                   ...embed,
                   settings: {
                     ...embed.settings,
-                    ...(nextSlice.heading ? { heading: nextSlice.heading } : {}),
+                    ...(nextSlice.heading
+                      ? { heading: nextSlice.heading }
+                      : {}),
                     ...(nextSlice.headingBlockId
                       ? { headingBlockId: nextSlice.headingBlockId }
                       : {}),
@@ -322,7 +339,10 @@ export function EmbedPortals({
         source={source}
         onWrite={
           onWriteCode && blockId
-            ? (next) => onWriteCode(blockId, next)
+            ? (next) => {
+                onWriteCode(blockId, next)
+                previews.refresh(into, next)
+              }
             : undefined
         }
       />,
@@ -338,5 +358,10 @@ export function writeEmbedSource(
   blockId: string,
   nextSource: string,
 ): void {
-  writeTextDiff(session, blockId, blockView(session.doc, blockId).text, nextSource)
+  writeTextDiff(
+    session,
+    blockId,
+    blockView(session.doc, blockId).text,
+    nextSource,
+  )
 }
