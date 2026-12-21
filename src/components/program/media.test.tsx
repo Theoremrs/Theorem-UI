@@ -23,7 +23,7 @@ import { reattachProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { ParameterWidgets } from './parameter-widgets'
 import { RunRail } from './run-rail'
-import { ApprovalSection } from './standing-sections'
+import { ApprovalSection, PermissionSection } from './standing-sections'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -385,4 +385,80 @@ test('a canvas closed while approval is answered still starts that graph, and on
   expect(started!.body.node_id).toBe('graph-1')
   expect(started!.body.program.name).toBe('Courtyard')
   expect(useProgramDoc.getState().run).toBeUndefined()
+})
+
+test('a grant shows what it has spent and reserved against its limit', async () => {
+  fake = installMediaFake({
+    routes: {
+      'GET /api/environment/v1/program-grants': () => ({
+        grants: [
+          {
+            id: 'grant-1',
+            target_scope: 'program:Courtyard:',
+            maximum_frequency: 10,
+            program_executions: 2,
+            maximum_cost_micro_usd: 400_000,
+            spent_micro_usd: 80_000,
+            reserved_micro_usd: 40_000,
+            expires_at_ms: 1,
+            suspended: false,
+          },
+        ],
+      }),
+    },
+  })
+  const definition = program('authorization_commit', 'external')
+  open({
+    ...definition,
+    approval: { mode: 'preapproved_within_grants', grant_ids: ['grant-1'] },
+  })
+  const { container } = await view(<PermissionSection />)
+  await waitFor(() => container.textContent.includes('2 of 10 runs'))
+  expect(container.textContent).toContain(
+    '$0.08 spent and $0.04 reserved of $0.40',
+  )
+})
+
+test('a grant is offered only to a program that runs within grants, and is named on it', async () => {
+  const quoted = {
+    ...proposal,
+    effects: [{ ...proposal.effects[0]!, maxCostMicroUsd: 40_000 }],
+  }
+  fake = installMediaFake({
+    tools: { agency_proposals: () => ({ proposals: [quoted] }) },
+    routes: {
+      'POST /api/environment/v1/program-grants': () => ({
+        grant_id: 'grant-9',
+      }),
+    },
+  })
+  const offered = 'Allow repeats without asking'
+  const definition = program('authorization_commit', 'external')
+  open(definition)
+  const asking = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(asking.container, 'Approve and run'))
+  expect(buttonNamed(asking.container, offered)).toBeUndefined()
+  await cleanup()
+
+  open({
+    ...definition,
+    approval: { mode: 'preapproved_within_grants', grant_ids: [] },
+  })
+  const { container } = await view(<ApprovalSection />)
+  const allow = await waitFor(() => buttonNamed(container, offered))
+  await act(async () => {
+    allow.closest('form')!.requestSubmit()
+  })
+  await waitFor(
+    () => useProgramDoc.getState().program?.approval.grant_ids.length,
+  )
+  expect(useProgramDoc.getState().program?.approval.grant_ids).toEqual([
+    'grant-9',
+  ])
+  const [grant] = fake.at('POST', '/api/environment/v1/program-grants')
+  expect(grant!.body).toMatchObject({
+    proposal_id: 'proposal-1',
+    maximum_frequency: 10,
+    maximum_cost_micro_usd: 400_000,
+  })
 })

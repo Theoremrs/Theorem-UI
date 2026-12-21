@@ -469,6 +469,10 @@ export type AgencyGrant = {
   expires_at_ms: number
   suspended: boolean
   program_executions?: number
+  maximum_cost_micro_usd?: number
+  spent_micro_usd?: number
+  /** Held for runs that have been admitted and not yet billed. */
+  reserved_micro_usd?: number
 }
 
 export const listGrants = () =>

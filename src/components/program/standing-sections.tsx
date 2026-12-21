@@ -40,7 +40,7 @@ import {
   startProgramRun,
 } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
-import { EffectQuotes } from './effect-quotes'
+import { EffectQuotes, dollars } from './effect-quotes'
 import { Choice, Labeled, Section, ToolError } from './section'
 
 const POLL_MS = 15_000
@@ -257,6 +257,11 @@ export function ScheduleStatus() {
 }
 
 function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
+  // Theorem reads grants only for a program that runs within them; in the other two
+  // modes a grant would allow nothing, so none is offered.
+  const withinGrants = useProgramDoc(
+    (doc) => doc.program?.approval.mode === 'preapproved_within_grants',
+  )
   const client = useQueryClient()
   const refresh = () => {
     void client.invalidateQueries({
@@ -316,7 +321,7 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
             Decline
           </Button>
         </div>
-        <GrantForm proposal={proposal} />
+        {withinGrants && <GrantForm proposal={proposal} />}
       </FramePanel>
     </li>
   )
@@ -366,15 +371,17 @@ function Count({
   unit,
   value,
   onChange,
+  step,
 }: {
   label: string
   unit: string
   value: number | null
   onChange: (next: number | null) => void
+  step?: 'any'
 }) {
   return (
     <Labeled label={label}>
-      <NumberField size="sm" value={value} onValueChange={onChange}>
+      <NumberField size="sm" step={step} value={value} onValueChange={onChange}>
         <NumberFieldGroup>
           <NumberFieldDecrement aria-label={`Fewer ${unit}`} />
           <NumberFieldInput />
@@ -408,14 +415,11 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
         maximumCostMicroUsd: Math.round(Number(dollarsLimit) * 1_000_000),
         expiresAtMs: Date.now() + Number(days) * DAY_MS,
       }),
-    onSuccess: ({ grant_id }) => {
-      // Only a program that runs within grants names them; the others are covered anyway.
-      if (approval.mode === 'preapproved_within_grants')
-        useProgramDoc.getState().setApproval({
-          ...approval,
-          grant_ids: [...approval.grant_ids, grant_id],
-        })
-    },
+    onSuccess: ({ grant_id }) =>
+      useProgramDoc.getState().setApproval({
+        ...approval,
+        grant_ids: [...approval.grant_ids, grant_id],
+      }),
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.grants() }),
   })
@@ -438,6 +442,8 @@ function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
         <Count
           label="Up to (USD)"
           unit="dollars"
+          // A price is rarely whole dollars; a step of one would refuse the form.
+          step="any"
           value={dollarsLimit}
           onChange={setLimit}
         />
@@ -512,9 +518,16 @@ export function PermissionSection() {
           <ul className="flex flex-col gap-1">
             {mine?.map((grant) => (
               <li key={grant.id} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1 break-words">
                   {grant.program_executions ?? 0} of {grant.maximum_frequency}{' '}
                   runs, until {when(grant.expires_at_ms)}
+                  {grant.maximum_cost_micro_usd !== undefined && (
+                    <span className="block text-ink">
+                      {dollars(grant.spent_micro_usd ?? 0)} spent and{' '}
+                      {dollars(grant.reserved_micro_usd ?? 0)} reserved of{' '}
+                      {dollars(grant.maximum_cost_micro_usd)}
+                    </span>
+                  )}
                 </span>
                 <Button
                   size="xs"
