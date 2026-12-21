@@ -5,10 +5,10 @@
 // Imported on mount, never at module load: Editor.js's UMD and Automerge's WASM
 // reach for the DOM as they are evaluated, and the shell is also rendered on
 // the server (the /login route).
-import { createElement, useEffect, useState } from 'react'
+import { createElement } from 'react'
 import type { ComponentType } from 'react'
 import { cn } from '@/lib/utils'
-import { loadOnceUntilFailure } from './composer-engine-loader'
+import { loadOnceUntilFailure, useLoaded } from './composer-engine-loader'
 import type { ComposerEngineProps } from './composer-engine'
 
 export {
@@ -31,34 +31,6 @@ const loadEngine = loadOnceUntilFailure(() =>
   }),
 )
 
-function useComposerEngine():
-  | ComponentType<ComposerEditorProps>
-  | 'failed'
-  | undefined {
-  const [Engine, setEngine] = useState<
-    ComponentType<ComposerEditorProps> | 'failed' | undefined
-  >(() => cachedEngine)
-
-  useEffect(() => {
-    if (Engine !== undefined) return
-    let alive = true
-    loadEngine().then(
-      (component) => {
-        if (alive) setEngine(() => component)
-      },
-      (error: unknown) => {
-        console.error('composer: the message input bundle failed to load', error)
-        if (alive) setEngine('failed')
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [Engine])
-
-  return Engine
-}
-
 /**
  * The input of an assistant-ui composer as an Editor.js page-draft editor:
  * what is typed formats as it is typed, and the composer's text is the draft's
@@ -66,18 +38,23 @@ function useComposerEngine():
  * in place of `ComposerPrimitive.Input`.
  */
 export function ComposerEditor(props: ComposerEditorProps) {
-  const Engine = useComposerEngine()
-  if (Engine === undefined) return null
-  if (Engine === 'failed') {
+  const { loaded, retry } = useLoaded(loadEngine, cachedEngine, (error) =>
+    console.error('composer: the message input bundle failed to load', error),
+  )
+  if (loaded.status === 'loading') return null
+  if (loaded.status === 'failed') {
     return (
       <div
         className={cn('theorem-note note-engine theorem-composer', props.className)}
       >
         <p role="alert" className="px-1 text-xs text-error-ink">
-          The message input failed to open.
+          The message input failed to open.{' '}
+          <button type="button" className="underline" onClick={retry}>
+            Try again
+          </button>
         </p>
       </div>
     )
   }
-  return createElement(Engine, props)
+  return createElement(loaded.value, props)
 }
