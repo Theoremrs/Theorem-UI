@@ -7,6 +7,42 @@ describe('scoped multi-canvas views (C-06, C-10, C-11, AC-23, AC-26)', () => {
     window.localStorage?.clear()
   })
 
+  test('keeps distinct views usable when the localStorage getter throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Storage access denied', 'SecurityError')
+      },
+    })
+
+    try {
+      const store = useScopedCanvasViews.getState()
+      const left = store.openView('left', 'space:canvas:alpha')
+      const right = store.openView('right', 'space:canvas:alpha')
+      expect(left).toMatchObject({ hasViewport: false, lod: 'interactive' })
+      expect(left.viewport).toEqual({ x: 0, y: 0, zoom: 1 })
+
+      const viewport = { x: 45, y: -20, zoom: 0.35 }
+      store.setViewport('left', viewport)
+      const { views } = useScopedCanvasViews.getState()
+      expect(views.left).toMatchObject({
+        hasViewport: true,
+        viewport,
+        lod: 'compact',
+      })
+      expect(views.right).toBe(right)
+      expect(right).toMatchObject({
+        hasViewport: false,
+        viewport: { x: 0, y: 0, zoom: 1 },
+        lod: 'interactive',
+      })
+    } finally {
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor)
+      else Reflect.deleteProperty(window, 'localStorage')
+    }
+  })
+
   test('two open views of one canvas and a view of another keep independent viewport, selection, and editor focus', () => {
     const store = useScopedCanvasViews.getState()
     store.openView('view-a-left', 'space:canvas:alpha')
@@ -45,6 +81,7 @@ describe('scoped multi-canvas views (C-06, C-10, C-11, AC-23, AC-26)', () => {
       .getState()
       .openView('view-a-left', 'space:canvas:alpha')
     expect(reopened.viewport).toEqual({ x: 120, y: -40, zoom: 0.35 })
+    expect(reopened.hasViewport).toBe(true)
     expect(reopened.lod).toBe(lodForZoom(0.35))
   })
 })

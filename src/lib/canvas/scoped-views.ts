@@ -66,7 +66,7 @@ export function readPersistedViewport(
   canvasId: string,
   viewId: string,
 ): CanvasViewport | undefined {
-  if (typeof window === 'undefined' || !window.localStorage) return undefined
+  if (typeof window === 'undefined') return undefined
   try {
     const raw = window.localStorage.getItem(storageKey(canvasId, viewId))
     if (!raw) return undefined
@@ -83,13 +83,13 @@ export function readPersistedViewport(
       return { x: parsed.x, y: parsed.y, zoom: parsed.zoom }
     }
   } catch {
-    // Corrupted local storage falls back cleanly without failing mount.
+    // Unavailable or corrupted storage falls back cleanly without failing mount.
   }
   return undefined
 }
 
 function savePersistedViewport(canvasId: string, viewId: string, viewport: CanvasViewport): void {
-  if (typeof window === 'undefined' || !window.localStorage) return
+  if (typeof window === 'undefined') return
   try {
     window.localStorage.setItem(storageKey(canvasId, viewId), JSON.stringify(viewport))
   } catch {
