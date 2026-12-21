@@ -68,7 +68,7 @@ import { Button } from '@/components/ui/button'
 import type { CanvasSource } from '@/lib/theorem/canvas-agent'
 import type { Theorem } from '@/lib/theorem/client'
 import { describeError } from '@/lib/theorem/client'
-import { noteHolding, noteShape, starterFor } from '@/lib/theorem/note-kinds'
+import { noteHolding, starterFor } from '@/lib/theorem/note-kinds'
 import { createNote, importNote, noteKey, primeNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
@@ -119,6 +119,7 @@ import type { NoteNode } from './note-node'
 import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
+import { editsInCard } from './card-edit'
 
 /** A note's editor inside a card (notes/page/note-page-editor): what is pressed there is its own. */
 const NOTE_EDITOR = '[data-note-page]'
@@ -834,8 +835,8 @@ function Surface({
   }
 
   /**
-   * Into a card: a canvas opens, a text card takes the caret, and anything
-   * else (or anything too small on screen to type in) opens in the note panel.
+   * Into a card: a canvas opens, a note the person may edit takes the caret (an image, embed or diagram
+   * card too), and anything else (or anything too small on screen to type in) opens in the note panel.
    */
   const activate = (id: string) => {
     const placement = space?.placements?.find((p) => p.id === id)
@@ -852,11 +853,9 @@ function Surface({
     if (!placement || !isNotePlacement(placement)) return
     const { documentId, slice } = cardTarget(placement.object.id)
     const note = queryClient.getQueryData<Note>(noteKey(documentId))
-    if (
-      note?.editable &&
-      (Boolean(slice) || noteShape(note.markdown).body.type === 'text') &&
-      flow.getZoom() >= EDIT_ZOOM
-    )
+    // Any note the person may edit is edited in its card: an image, an embed or a diagram too, which show
+    // as themselves at rest and as the page that holds them while edited.
+    if (editsInCard(note, flow.getZoom()))
       useCanvasView.setState({ editing: id })
     else {
       const fragment = slice?.block ? `^${slice.block}` : slice?.heading

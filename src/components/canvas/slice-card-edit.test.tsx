@@ -184,3 +184,15 @@ test('undo in a card does not revert what was written outside it, and says so', 
     restore()
   }
 }, 30000)
+
+test('an image card is edited in its card like any other note, as the page that holds the image', async () => {
+  const restore = fakeVault({ pic: '![A kiln](https://example.com/kiln.png)\n' }, { pages: true }).install()
+  try {
+    const view = await editingCard('pic', 0)
+    await waitFor(() => view.container.querySelector('[data-note-page][aria-busy="false"]'))
+    expect(view.container.querySelector('[data-note-page]')).not.toBeNull()
+    expect(view.container.querySelector('.ce-block')).not.toBeNull()
+  } finally {
+    restore()
+  }
+}, 30000)
