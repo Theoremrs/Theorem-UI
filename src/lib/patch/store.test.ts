@@ -700,3 +700,30 @@ test('catalog resets on canvas switch and ignores the prior opening reply', asyn
   await store.getState().loadCatalog()
   expect(store.getState().catalog.length).toBeGreaterThan(0)
 })
+
+test('a refused forward edit never sends an Undo over a competing writer', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let first = true
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit' && first) {
+        first = false
+        await gate.promise
+        return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Refused' }])
+  store.getState().undo()
+  await host.send({ action: 'edit', patch_id: 'p1', edits: [{ edit: 'set_title', title: 'Independently saved' }] })
+  gate.resolve()
+  await store.getState().settled()
+  const latest = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(latest.result === 'patch' && latest.view.patch.title).toBe('Independently saved')
+  expect(host.requests.filter((request) => request.action === 'edit')).toHaveLength(1)
+})
