@@ -3,9 +3,6 @@
   "private": true,
   "packageManager": "bun@1.4.3",
   "type": "module",
-  "workspaces": [
-    "packages/editorjs-cn"
-  ],
   "imports": {
     "#/*": "./src/*"
   },
@@ -194,7 +191,6 @@
     "diff": "9.0.0",
     "dockview-react": "8.6.1",
     "dompurify": "3.4.17",
-    "editorjs-cn": "workspace:*",
     "elkjs": "^0.12.1",
     "esbuild-wasm": "0.28.2",
     "fdir": "6.5.0",
@@ -277,6 +273,7 @@
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-neutral": "0.7.17",
     "@better-auth/oauth-provider": "1.7.12",
+    "@editorjs/header": "2.8.8",
     "@floating-ui/core": "1.8.0",
     "@happy-dom/global-registrator": "21.0.3",
     "@napi-rs/canvas": "1.0.11",

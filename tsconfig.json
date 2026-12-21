@@ -50,6 +50,7 @@
       "editorjs-cn": ["./packages/editorjs-cn/src/index.ts"],
       "editorjs-cn/controller": ["./packages/editorjs-cn/src/controller/index.ts"],
       "editorjs-cn/react": ["./packages/editorjs-cn/src/react/index.ts"],
+      "editorjs-cn/style.css": ["./packages/editorjs-cn/src/style.css"],
       "@nteract/output-frame": ["./packages/output-frame/dist/host"],
       "@nteract/output-frame/*": ["./packages/output-frame/dist/*"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
