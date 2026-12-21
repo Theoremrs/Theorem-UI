@@ -43,6 +43,8 @@ import type {
   ProgramNode,
   ProgramPort,
 } from '@/lib/program/contracts'
+import { blockedBy } from '@/lib/program/media-contracts'
+import { useOperations } from '@/lib/program/operations'
 import { declaredParameters } from '@/lib/program/parameters'
 import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
@@ -250,6 +252,7 @@ function NodeFrame({
   const outcome = useProgramDoc((doc) => doc.outcomes[id])
   const Mark = ProgramKindMark[node.kind]
   const state = liveness === 'dormant' ? undefined : LIVENESS[liveness]
+  const blocked = blockedBy(useOperations().get(node.block_id))
   // Only when the handles move: React Flow measures a new node itself.
   const mounted = useRef(false)
   useEffect(() => {
@@ -356,6 +359,15 @@ function NodeFrame({
           className="px-3 pb-1 text-[11px] break-all text-destructive"
         >
           No catalog entry for {node.block_id}
+        </p>
+      )}
+      {blocked && !unknown && (
+        <p
+          role="alert"
+          className="px-3 pb-1 text-[11px] break-words text-destructive"
+          title={blocked.reason}
+        >
+          {blocked.label}: {blocked.reason}
         </p>
       )}
       {collapsed ? (

@@ -11,6 +11,7 @@ import { create } from 'zustand'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { CatalogEntry } from '@/lib/program/contracts'
+import { blockedBy } from '@/lib/program/media-contracts'
 import { loadCatalog, programKeys, validNext } from '@/lib/program/api'
 import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
@@ -114,6 +115,14 @@ export function Palette() {
       <span className="min-w-0 flex-1 truncate">
         {entry.class_name ?? entry.id}
       </span>
+      {blockedBy(entry) && (
+        <span
+          className="shrink-0 text-xs text-destructive"
+          title={blockedBy(entry)?.reason}
+        >
+          {blockedBy(entry)?.label}
+        </span>
+      )}
       <span className="shrink-0 text-xs text-ink-muted">{entry.group}</span>
     </Command.Item>
   )

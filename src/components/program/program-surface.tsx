@@ -182,6 +182,11 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   const diagnostics = useProgramDoc((doc) => doc.diagnostics)
   const proposal = useProgramDoc((doc) => doc.proposal)
   const { error: saveError, flush } = useAutosave()
+  // The pointer to a run is saved as it arrives, not after the autosave pause: a page
+  // closed right after Run has to find that run again. Declared after useAutosave, so its
+  // save is already waiting when this runs.
+  const lastRun = useProgramDoc((doc) => doc.layout.last_run_id)
+  useEffect(() => flush(), [lastRun, flush])
   const verdict = useProgramDoc((doc) => doc.verdict)
   useProgramLint(nodeId)
   useProgramValidation()

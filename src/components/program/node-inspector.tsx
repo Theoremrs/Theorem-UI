@@ -44,11 +44,18 @@ import type { CompoundChange } from '@/lib/program/api'
 import { declaredParameters, isLongParameter } from '@/lib/program/parameters'
 import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
+import {
+  blockedBy,
+  mediaValue,
+  mixedValue,
+} from '@/lib/program/media-contracts'
+import { useOperations } from '@/lib/program/operations'
 import { affectedNeighborhood } from '@/lib/program/compute'
 import { describeError } from '@/lib/theorem/client'
 import { callTool, fetchSpill } from '@/lib/theorem/native'
 import { useCodeMirrorTheme } from '@/lib/codemirror-theme'
 import { Affordances, Attachments, NodeDiagnostics } from './node-compute'
+import { RunOutputs } from './run-outputs'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import { AuthorityChoice } from './standing-sections'
 
@@ -355,9 +362,30 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const nodeId = inspection.node_id
   const pinned = pins?.[nodeId]
   const output = inspection.outputs
+  const receipt = useProgramDoc((doc) => doc.receipt)
+  const blockId = useProgramDoc(
+    (doc) => doc.program?.nodes.find((node) => node.id === nodeId)?.block_id,
+  )
+  const value = output?.storage === 'inline' ? output.value : undefined
+  const kind = mixedValue(value)
+    ? 'mixed_artifact'
+    : mediaValue(value)
+      ? 'media'
+      : undefined
   return (
     <>
-      {output && <ValueView value={output} />}
+      {kind ? (
+        <RunOutputs
+          outputs={[{ name: nodeId, nodeId, port: '', kind, value }]}
+          origin={{
+            runId: receipt?.run_id,
+            programId: receipt?.program_id,
+            operationOf: () => blockId,
+          }}
+        />
+      ) : (
+        output && <ValueView value={output} />
+      )}
       {inspection.stale && (
         <Notice variant="warning">
           An upstream value changed since this was pinned.
@@ -743,6 +771,8 @@ export function NodeInspector() {
   const advisory = useProgramDoc((doc) => doc.program?.authority === 'advisory')
   const patchNode = useProgramDoc((doc) => doc.patchNode)
   const removeNode = useProgramDoc((doc) => doc.removeNode)
+  const operations = useOperations()
+  const blocked = node && blockedBy(operations.get(node.block_id))
   if (!selected || !node) {
     return (
       <Empty className="px-3 py-6 md:py-6">
@@ -786,6 +816,11 @@ export function NodeInspector() {
         </div>
       </Section>
       <Section title="Configuration">
+        {blocked && (
+          <Notice variant="warning">
+            {blocked.label}: {blocked.reason}
+          </Notice>
+        )}
         {refusal && <Notice variant="error">{refusal}</Notice>}
         {refusal && advisory && <AuthorityChoice />}
         <KindFields node={node} />

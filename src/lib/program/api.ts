@@ -1,7 +1,14 @@
 // SOURCING: @tanstack/react-query (the cache over Theorem's programmable_graph
-// tool); calls go through the generated SDK in ../theorem/native.ts. The action
+// tool); calls go through the generated SDK in ../theorem/native.ts, and a person's
+// approvals and grants through ../theorem/route.ts (routes, not agent tools). The action
 // names and payloads are Theorem's own, typed by the generated contracts.
 import { callTool } from '@/lib/theorem/native'
+import { getRoute, postJson } from '@/lib/theorem/route'
+import type {
+  EffectQuote,
+  OperationDescriptor,
+  RunResult,
+} from './media-contracts'
 import type {
   CatalogEntry,
   ColumnContract,
@@ -116,6 +123,8 @@ export const programKeys = {
   triggers: () => ['programs', 'triggers'] as const,
   approvals: (programId: string | undefined) =>
     ['programs', 'approvals', programId] as const,
+  result: (runId: string | undefined) =>
+    ['programs', 'run-result', runId] as const,
   streams: () => ['programs', 'streams'] as const,
   grants: () => ['programs', 'grants'] as const,
   /** The one run this browser is starting or following. */
@@ -235,7 +244,7 @@ export const listStarters = () =>
 
 export const loadCatalog = () =>
   read<{
-    catalog: { entries: Array<CatalogEntry> }
+    catalog: { entries: Array<OperationDescriptor> }
     published_blocks: Array<CatalogEntry>
   }>({ action: 'catalog' }).then((answer) => answer.catalog.entries)
 
@@ -419,6 +428,8 @@ export type AgencyProposalRow = {
   expires_at_ms: number
   authoritative_state: string | null
   trigger_refs: Array<string>
+  /** What the run would send and could cost, when the program has external operations. */
+  effects?: Array<EffectQuote>
 }
 
 export const listProgramApprovals = (programId: string) =>
@@ -426,10 +437,13 @@ export const listProgramApprovals = (programId: string) =>
     program_id: programId,
   }).then((answer) => answer.proposals)
 
-/** The signature is the signed-in person's own session; Theorem reads it from the call. */
-export const approveProposal = (proposalId: string, expiresAtMs: number) =>
-  callTool<{ approval_receipt_id: string; verified_principal_id: string }>(
-    'agency_approve',
+const APPROVALS_ROUTE = '/api/environment/v1/program-approvals'
+const GRANTS_ROUTE = '/api/environment/v1/program-grants'
+
+/** A person's decision, never an agent tool: Theorem signs it from this session. */
+export const approveProposal = (proposalId: string, expiresAtMs?: number) =>
+  postJson<{ approval_receipt_id: string; proposal_id: string }>(
+    APPROVALS_ROUTE,
     { proposal_id: proposalId, expires_at_ms: expiresAtMs },
   )
 
@@ -446,26 +460,31 @@ export type AgencyGrant = {
 }
 
 export const listGrants = () =>
-  callTool<{ grants: Array<AgencyGrant> }>('agency_grants', {}).then(
+  getRoute<{ grants: Array<AgencyGrant> }>(GRANTS_ROUTE).then(
     (answer) => answer.grants,
   )
 
 /** Every version of a named program falls inside this scope. */
 export const programGrantScope = (name: string) => `program:${name}:`
 
-export const issueGrant = (
-  targetScope: string,
-  maximumFrequency: number,
-  expiresAtMs: number,
-) =>
-  callTool<{ grant_id: string }>('agency_grant_issue', {
-    target_scope: targetScope,
-    maximum_frequency: maximumFrequency,
-    expires_at_ms: expiresAtMs,
+/** A grant repeats one proposal's quote: that many runs, up to that much money. */
+export const issueGrant = (grant: {
+  proposalId: string
+  maximumFrequency: number
+  maximumCostMicroUsd: number
+  expiresAtMs: number
+}) =>
+  postJson<{ grant_id: string }>(GRANTS_ROUTE, {
+    proposal_id: grant.proposalId,
+    maximum_frequency: grant.maximumFrequency,
+    maximum_cost_micro_usd: grant.maximumCostMicroUsd,
+    expires_at_ms: grant.expiresAtMs,
   })
 
 export const suspendGrant = (grantId: string, suspended: boolean) =>
-  callTool<unknown>('agency_grant_suspend', { grant_id: grantId, suspended })
+  postJson<unknown>(`${GRANTS_ROUTE}/${encodeURIComponent(grantId)}/suspend`, {
+    suspended,
+  })
 
 export type StreamEvent = {
   id?: string
@@ -488,6 +507,14 @@ export const readProgramStreams = (limit: number) =>
 
 export const loadRunReceipt = (runId: string) =>
   read<ProgramRunReceipt>({ action: 'run_receipt', run_id: runId })
+
+/** A run's named outputs from durable records: the same answer for any client, any day. */
+export const runResult = (runId: string) =>
+  read<RunResult>({ action: 'run_result', run_id: runId })
+
+/** Asks Theorem to stop the run itself; following it is separate. */
+export const cancelRun = (runId: string) =>
+  apply<unknown>({ action: 'cancel_run', run_id: runId })
 
 /** A compound change saves the exterior again: over a draft in place, else as a new draft. */
 export type CompoundChange = { node_id: string; content_id: string }

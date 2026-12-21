@@ -24,6 +24,7 @@ import type {
 } from './api'
 import { validateEdge } from './api'
 import { nodeIdFor } from './flow'
+import { sinkEffect } from './operations'
 
 type Positions = Record<string, { x: number; y: number }>
 type Sizes = Record<string, { width: number; height: number }>
@@ -119,6 +120,8 @@ type ProgramDoc = {
   setTrigger: (trigger: ProgramDefinition['trigger']) => void
   setApproval: (approval: ProgramDefinition['approval']) => void
   setAuthority: (authority: ProgramDefinition['authority']) => void
+  /** Replaces the definition with an edited copy of it. */
+  adopt: (program: ProgramDefinition) => void
   setDiagnostics: (diagnostics: Record<string, Array<LintDiagnostic>>) => void
   attach: (nodeId: string, attachment: NodeAttachment) => void
   detach: (nodeId: string, attachmentId: string) => void
@@ -128,6 +131,9 @@ type ProgramDoc = {
   runStarted: (runId: string) => void
   runEvent: (event: LiveRunEvent) => void
   runSettled: (failure?: string, failureNode?: string) => void
+  runDetached: () => void
+  /** Contact was lost: the run keeps its pointer and can be followed again. */
+  runLost: (failure: string) => void
   setRunFailure: (failure: string | undefined) => void
   forgetRun: () => void
   setLiveness: (nodeId: string, liveness: ProcessLiveness) => void
@@ -202,6 +208,8 @@ export type LiveRun = {
   failure?: string
   /** The node Theorem named when it refused the run. */
   failureNode?: string
+  /** This page stopped watching; the run itself may still be going. */
+  detached?: boolean
 }
 
 export const useProgramDoc = create<ProgramDoc>((set, get) => ({
@@ -612,6 +620,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     set((doc) =>
       doc.program ? edited(doc, { ...doc.program, authority }) : doc,
     ),
+  adopt: (program) => set((doc) => (doc.program ? edited(doc, program) : doc)),
   setDiagnostics: (diagnostics) => set({ diagnostics }),
   attach: (nodeId, attachment) =>
     set((doc) => ({
@@ -685,6 +694,19 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     set((doc) => ({
       run: doc.run && { ...doc.run, active: false, failure, failureNode },
     })),
+  runDetached: () =>
+    set((doc) => ({
+      run: doc.run && { ...doc.run, active: false, detached: true },
+    })),
+  runLost: (failure) =>
+    set((doc) => ({
+      run: doc.run && {
+        ...doc.run,
+        active: false,
+        detached: true,
+        failure,
+      },
+    })),
   setRunFailure: (failure) =>
     set((doc) => ({
       run: {
@@ -739,11 +761,7 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
         kind,
         sink_id: entry.id,
         asserts: false,
-        effect: entry.contract?.capabilities.some(
-          (capability) => capability.has_side_effects,
-        )
-          ? 'external'
-          : 'advisory',
+        effect: sinkEffect(entry),
       }
     case 'compound':
       return {

@@ -1,7 +1,8 @@
-// SOURCING: @tanstack/react-query for resume over programmable_graph_apply; a run itself
-// starts and streams through ../../lib/program/run. coss ui Textarea, Input and Badge, ui
-// Button. Everything shown here is what Theorem said; there is no engine or liveness on
-// this side (SPEC-PROGRAM-CANVAS law).
+// SOURCING: @tanstack/react-query for resume and cancel over programmable_graph_apply; a run
+// itself starts and streams through ../../lib/program/run. Operation effect and availability
+// come from the catalog (lib/program/operations), results draw through ./run-outputs. coss ui
+// Textarea, Input and Badge, ui Button. Everything shown here is what Theorem said; there is
+// no engine or liveness on this side (SPEC-PROGRAM-CANVAS law).
 import {
   useIsMutating,
   useMutation,
@@ -16,13 +17,29 @@ import { Textarea } from '@/components/coss/textarea'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/icons'
 import {
+  cancelRun,
   programAuthorization,
   programKeys,
   requestApproval,
 } from '@/lib/program/api'
-import { answerParkedRun, startProgramRun } from '@/lib/program/run'
+import {
+  blockedNodes,
+  externalNodes,
+  needsApproval,
+  requiringApproval,
+  useOperations,
+} from '@/lib/program/operations'
+import { outputsOfReceipt } from '@/lib/program/outputs'
+import {
+  answerParkedRun,
+  detachFromRun,
+  openRunOptions,
+  reattachProgramRun,
+  startProgramRun,
+} from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
+import { RunOutputs } from './run-outputs'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
@@ -30,14 +47,6 @@ import {
   NoticesSection,
   ScheduleStatus,
 } from './standing-sections'
-
-function runOptions() {
-  const { layout, tweaks } = useProgramDoc.getState()
-  return {
-    pinned_nodes: layout.pins ?? {},
-    tweaks,
-  }
-}
 
 /**
  * Anything past advisory runs on a person's durable approval. With none to spend, the
@@ -56,7 +65,7 @@ async function authorizeAndRun(client: QueryClient) {
       authorization = await programAuthorization(program)
     }
     if (!still()) return
-    if (authorization) await startProgramRun(runOptions(), authorization)
+    if (authorization) await startProgramRun(openRunOptions(), authorization)
     else setRunFailure('This program needs your approval before it runs.')
   } catch (failure) {
     if (still()) setRunFailure(describeError(failure))
@@ -71,7 +80,7 @@ function Parked({ park }: { park: ProgramRunPark }) {
   const resume = useMutation({
     mutationFn: () =>
       answerParkedRun(park.resume_token, {
-        ...runOptions(),
+        ...openRunOptions(),
         human_answers: { [park.node_id]: { answer } },
       }),
   })
@@ -116,18 +125,37 @@ export function RunRail() {
   })
   const starting = useIsMutating({ mutationKey: programKeys.run() }) > 0
   const busy = run?.active || starting
+  const program = useProgramDoc((doc) => doc.program)
+  const contentId = useProgramDoc((doc) => doc.contentId)
+  const edited = useProgramDoc(
+    (doc) => doc.definitionRevision !== doc.savedDefinition,
+  )
+  const lastRunId = useProgramDoc((doc) => doc.layout.last_run_id)
+  const operations = useOperations()
+  const blocked = program ? blockedNodes(program, operations) : []
+  const unapproved = program ? needsApproval(program, operations) : false
+  const external = program ? externalNodes(program, operations) : []
+  const cancel = useMutation({ mutationFn: cancelRun })
   const park = receipt?.parked
   // Token chunks stream into the node; the list keeps what happened to it.
   const events = (receipt?.events ?? run?.events ?? []).filter(
     (event) => event.kind !== 'node_token_chunk',
   )
   const runId = receipt?.run_id ?? run?.runId
+  const outputs =
+    receipt && program ? outputsOfReceipt(receipt, program) : undefined
+  // A result of an earlier revision is shown for what it is; the draft stays as edited.
+  const stale = Boolean(
+    receipt && (edited || (contentId && receipt.program_id !== contentId)),
+  )
+  const following = run?.active && runId
+  const unwatched = run?.detached && lastRunId
   return (
     <>
       <Section title="Run">
         <Button
           size="sm"
-          disabled={busy}
+          disabled={busy || blocked.length > 0 || unapproved}
           onClick={() => {
             if (client.isMutating({ mutationKey: programKeys.run() }) > 0)
               return
@@ -137,8 +165,107 @@ export function RunRail() {
           <Icon.Play />
           {busy ? 'Running' : 'Run program'}
         </Button>
+        {blocked.map(({ node, reason }) => (
+          <p key={node.id} className="text-destructive">
+            {node.id}: {reason}
+          </p>
+        ))}
+        {unapproved && program && (
+          <>
+            <p className="text-destructive">
+              This program sends data outside Theorem, so it cannot run as
+              advice.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                useProgramDoc
+                  .getState()
+                  .adopt(requiringApproval(program, operations))
+              }
+            >
+              Require my approval
+            </Button>
+          </>
+        )}
+        {(following || unwatched) && (
+          <div className="flex flex-wrap gap-1">
+            {following ? (
+              <Button size="xs" variant="outline" onClick={detachFromRun}>
+                Stop following
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void reattachProgramRun(lastRunId!)}
+              >
+                Follow again
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate((runId ?? lastRunId)!)}
+            >
+              Cancel run
+            </Button>
+          </div>
+        )}
+        {run?.detached && !run.failure && (
+          <p role="status">Stopped following. The run continues in Theorem.</p>
+        )}
+        <ToolError error={cancel.error} />
         <ToolError error={run?.failure} />
       </Section>
+      {external.length > 0 && program && (
+        <Section title="Sends outside Theorem">
+          <ul className="flex flex-col gap-1">
+            {external.map((node) => (
+              <li key={node.id} className="flex flex-col">
+                <span className="text-ink">
+                  {node.id}: {node.block_id}
+                </span>
+                {['model_id', 'prompt'].map((name) =>
+                  typeof node.parameters?.[name] === 'string' ? (
+                    <span key={name} className="break-words">
+                      {name.replace('_id', '')}: {node.parameters[name]}
+                    </span>
+                  ) : null,
+                )}
+                {program.edges
+                  .filter((edge) => edge.to_node === node.id)
+                  .map((edge) => (
+                    <span key={edge.id}>
+                      {edge.to_port} from {edge.from_node}
+                    </span>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {outputs && outputs.length > 0 && (
+        <Section title="Results">
+          {stale && (
+            <p role="status">
+              From an earlier version of this graph. Run again to apply your
+              edits.
+            </p>
+          )}
+          <RunOutputs
+            outputs={outputs}
+            origin={{
+              runId,
+              programId: receipt?.program_id,
+              operationOf: (nodeId) =>
+                program?.nodes.find((node) => node.id === nodeId)?.block_id,
+            }}
+          />
+        </Section>
+      )}
       <PermissionSection />
       <ApprovalSection />
       <Section title="Trigger">
@@ -207,12 +334,14 @@ const TRIGGER_KINDS: ReadonlyArray<{
   { value: 'graph_change', label: 'When the graph changes' },
   { value: 'schedule', label: 'On a schedule' },
   { value: 'coordination_stream', label: 'On a coordination stream' },
+  { value: 'manual', label: 'Started by you' },
 ]
 
 const NEW_TRIGGER: { [K in ProgramTrigger['kind']]: ProgramTrigger } = {
   graph_change: { kind: 'graph_change', labels: [], properties: [] },
   schedule: { kind: 'schedule', cron: '0 9 * * *' },
   coordination_stream: { kind: 'coordination_stream', stream: '' },
+  manual: { kind: 'manual' },
 }
 
 function words(text: string) {
