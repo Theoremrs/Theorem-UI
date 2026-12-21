@@ -13,7 +13,7 @@ import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
-import { humanName, parameterLabel, partWithValue, readPart, unitOf, withPart } from '@/lib/patch/part'
+import { humanName, parameterLabel, partKey, partWithValue, readPart, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
 import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
@@ -259,8 +259,9 @@ export function PartStand({
   // Double-clicking a face of the solid, anywhere it is drawn on this canvas, chooses the
   // part and brings that face's parameters onto its dossier.
   const firstShown = part.parameters.slice(0, FIRST_SHOWN).map((p) => p.name)
-  const latest = useRef({ solid, selected, firstShown })
-  latest.current = { solid, selected, firstShown }
+  const ownerKey = partKey(part)
+  const latest = useRef({ solid, selected, firstShown, ownerKey })
+  latest.current = { solid, selected, firstShown, ownerKey }
   useEffect(() => {
     let unlight: ReturnType<typeof setTimeout> | undefined
     const pick = (event: MouseEvent) => {
@@ -392,13 +393,19 @@ export function PartStand({
     if (!arming) return
     const scope = lifetime.current
     const press = (event: MouseEvent) => {
-      const now = latest.current.solid
+      const { solid: now, ownerKey: committedKey } = latest.current
       const target = event.target as Element | null
       if (!now?.bodies.length || !target || target.closest('.td-part, button, input')) return
       const hit = pickPart(spotKey, event.clientX, event.clientY)
       const body = hit && (now.bodies[hit.body] as StudioBody | undefined)
       const face = hit && body?.triangleFaces[hit.triangle]
       if (!hit || !body?.part || face === undefined) return
+      if (now.key !== committedKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        setPickProblem('The part is updating. Pick again when its geometry is ready.')
+        return
+      }
       const value = pickedRef(body, face, hit.point, arming.pick.takes)
       if (!value) return
       event.preventDefault()
