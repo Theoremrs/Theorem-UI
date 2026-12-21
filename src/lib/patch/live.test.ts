@@ -177,19 +177,23 @@ describe.skipIf(!base)('canvas store against a live server', () => {
 })
 
 describe.skipIf(!base)('canvas navigation against a live server', () => {
-  test('drains two admitted edits after closing and reads them on a new connection', async () => {
+  test('a remounted store reads both admitted edits even when it opens before they settle', async () => {
     const send = await connect()
     const patchId = answerOf(
       await send({ action: 'create', title: 'Navigation fixture' }),
       'patch',
     ).view.patch.id
     const gate = Promise.withResolvers<void>()
-    const store = createPatchStore({
-      send: async (request) => {
-        if (request.action === 'edit') await gate.promise
+    const read = await connect()
+    const transport: PatchTransport = async (request) => {
+      if (request.action === 'edit') {
+        await gate.promise
         return send(request)
-      },
-    })
+      }
+      return read(request)
+    }
+    const store = createPatchStore({ send: transport })
+    const reopened = createPatchStore({ send: transport })
     try {
       await store.getState().load(patchId)
       store
@@ -198,27 +202,28 @@ describe.skipIf(!base)('canvas navigation against a live server', () => {
       store
         .getState()
         .edit([{ edit: 'add_node', node: { id: 'second', op: 'input' } }])
-      const done = store.getState().settled()
       store.getState().dispose()
+      const opening = reopened.getState().load(patchId)
+      await Bun.sleep(0)
+      expect(reopened.getState().loading).toBe(true)
       gate.resolve()
       expect(
         await Promise.race([
-          done.then(() => true),
+          opening.then(() => true),
           Bun.sleep(5000).then(() => false),
         ]),
       ).toBe(true)
-      const read = await connect()
-      const { view } = answerOf(
-        await read({ action: 'get', patch_id: patchId }),
-        'patch',
-      )
-      expect(view.revision).toBe(3)
-      expect(view.patch.nodes.map((node) => node.id)).toEqual([
+      const view = reopened.getState().view
+      expect(view?.revision).toBe(3)
+      expect(view?.patch.nodes.map((node) => node.id)).toEqual([
         'first',
         'second',
       ])
     } finally {
+      gate.resolve()
       store.getState().dispose()
+      reopened.getState().dispose()
+      await store.getState().settled()
       await send({ action: 'delete', patch_id: patchId })
     }
   }, 30_000)

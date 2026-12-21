@@ -527,3 +527,81 @@ test('disposing resolves run waiters and ignores a pending poll response', async
   expect(store.getState().runs).toEqual({})
   expect(store.getState().lastRun).toEqual({})
 })
+
+test('a new store waits for the closed canvas, scoped to its patch and transport', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const gate = Promise.withResolvers<void>()
+  const send = async (request: PatchRequest) => {
+    if (request.action === 'edit') await gate.promise
+    return host.send(request)
+  }
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  const otherPatch = createPatchStore({ send })
+  const otherAuthority = createPatchStore({
+    send: (request) => host.send(request),
+  })
+  stores.push(outgoing, reopened, otherPatch, otherAuthority)
+  await outgoing.getState().load('p1')
+  outgoing
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  outgoing
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  outgoing.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  try {
+    await Promise.all([
+      otherPatch.getState().load('p2'),
+      otherAuthority.getState().load('p1'),
+    ])
+    expect(otherPatch.getState().view?.patch.id).toBe('p2')
+    expect(otherAuthority.getState().view?.revision).toBe(1)
+    expect(reopened.getState().loading).toBe(true)
+    expect(reopened.getState().view).toBeUndefined()
+  } finally {
+    gate.resolve()
+    await opening
+  }
+  expect(reopened.getState().view?.revision).toBe(3)
+  expect(reopened.getState().error).toBeUndefined()
+})
+
+test('a remount waiting on a failed save displays the refusal and reads the actual revision', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const send = async (request: PatchRequest): Promise<PatchResponse> => {
+    if (request.action !== 'edit') return host.send(request)
+    await gate.promise
+    return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+  }
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  stores.push(outgoing, reopened)
+  await outgoing.getState().load('p1')
+  outgoing
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['unsaved'] },
+    ])
+  outgoing.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  await Promise.resolve()
+  gate.resolve()
+  await opening
+  expect(reopened.getState().view?.revision).toBe(1)
+  expect(reopened.getState().error).toBe('Save refused')
+})

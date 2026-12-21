@@ -4,22 +4,18 @@
 // the last revision the host confirmed; a stale revision reloads and reapplies. Runs
 // are per node, several may be in flight, and each settling event lands on its node
 // as it arrives.
-import { TheoremError } from '@theoremharness/sdk'
 import { createContext, useContext } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import type { StoreApi } from 'zustand/vanilla'
-import { bootstrap, theorem } from '@/lib/theorem/client'
-import { fetchSpill, NativeToolError } from '@/lib/theorem/native'
-import { answerOf, PatchRefused, refusedAnswer, sendPatch } from './api'
-import type { PatchTransport } from './api'
+import { answerOf, bindPatchTransport, PatchRefused, sendPatch } from './api'
+import type { OpenPatchTransport, PatchAuthority, PatchTransport } from './api'
 import { applyEdits, diffEdits, invertEdits } from './edit'
 import type {
   Force,
   NodeRun,
   OperatorSpec,
   PatchEdit,
-  PatchResponse,
   PatchView,
   RunView,
 } from './types'
@@ -91,79 +87,12 @@ export type PatchStoreOptions = {
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-/** Native CSRF is principal-bound. A queued edit must never retry as a different account. */
-async function openCanvasTransport(
-  isOpen: () => boolean,
-): Promise<PatchTransport> {
-  let session = await bootstrap()
-  const owner = session.principalId
-  const tenant = session.tenantId
-  if (!owner || !tenant) throw new Error('Could not verify the canvas account.')
-  return async (request) => {
-    const key = crypto.randomUUID()
-    const call = () =>
-      theorem().tools.call(
-        {
-          name: 'patch',
-          'X-CSRF-Token': session.csrfToken,
-          'Idempotency-Key': key,
-          body: request,
-        },
-        { maxRetries: 0 },
-      )
-    try {
-      let envelope
-      try {
-        envelope = await call()
-      } catch (error) {
-        if (!(error instanceof TheoremError) || error.statusCode !== 403)
-          throw error
-        const fresh = await bootstrap(true)
-        if (fresh.principalId !== owner || fresh.tenantId !== tenant)
-          throw new Error(
-            'The canvas account changed before the edit could be saved.',
-          )
-        if (request.action !== 'edit' && request.action !== 'get' && !isOpen())
-          throw error
-        session = fresh
-        envelope = await call()
-      }
-      const structured =
-        'structuredContent' in envelope ? envelope.structuredContent : undefined
-      const result = (envelope.result ?? structured) as
-        Record<string, unknown> | undefined
-      if (
-        envelope.ok === false ||
-        ('isError' in envelope && envelope.isError === true)
-      )
-        throw new NativeToolError(
-          'patch',
-          'Canvas request refused',
-          undefined,
-          result,
-        )
-      if (result?.spilled === true && typeof result.fetch_handle === 'string')
-        return (await fetchSpill(result.fetch_handle)) as PatchResponse
-      return result as unknown as PatchResponse
-    } catch (error) {
-      const failure =
-        error instanceof TheoremError &&
-        typeof error.body === 'object' &&
-        error.body &&
-        'refusal' in error.body
-          ? new NativeToolError(
-              'patch',
-              'Canvas request refused',
-              undefined,
-              error.body,
-            )
-          : error
-      const refusal = refusedAnswer(failure)
-      if (refusal) return refusal
-      throw error
-    }
-  }
-}
+// A keyed surface can remount while its predecessor still owns admitted edits.
+const closingSaves = new Set<{
+  authority: PatchAuthority
+  patchId: string
+  done: Promise<string | undefined>
+}>()
 
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
@@ -171,7 +100,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let inflight = false
   let disposed = false
   let generation = 0
-  let canvasTransport = send
+  let canvasTransport: OpenPatchTransport = (request) => send(request)
+  let authority: PatchAuthority | undefined
+  let saveError: string | undefined
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
   const runWaiters = new Map<string, Array<() => void>>()
@@ -218,30 +149,40 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const { pending, patchId, confirmed } = get()
       const edits = pending[0]
       if (!edits || !patchId || !confirmed) return wakeIdle()
+      const canDrain = () => get().patchId === patchId
       inflight = true
       try {
-        let answer = await canvasTransport({
-          action: 'edit',
-          patch_id: patchId,
-          edits,
-          base_revision: confirmed.revision,
-        })
+        let answer = await canvasTransport(
+          {
+            action: 'edit',
+            patch_id: patchId,
+            edits,
+            base_revision: confirmed.revision,
+          },
+          canDrain,
+        )
         if (
           answer.result === 'refused' &&
           answer.code === REFUSAL.staleRevision
         ) {
           // Someone else changed the canvas: take theirs, then reapply ours on top.
           const fresh = answerOf(
-            await canvasTransport({ action: 'get', patch_id: patchId }),
+            await canvasTransport(
+              { action: 'get', patch_id: patchId },
+              canDrain,
+            ),
             'patch',
           )
           set({ confirmed: fresh.view })
-          answer = await canvasTransport({
-            action: 'edit',
-            patch_id: patchId,
-            edits,
-            base_revision: fresh.view.revision,
-          })
+          answer = await canvasTransport(
+            {
+              action: 'edit',
+              patch_id: patchId,
+              edits,
+              base_revision: fresh.view.revision,
+            },
+            canDrain,
+          )
         }
         const view = answerOf(answer, 'patch').view
         set({ pending: get().pending.slice(1) })
@@ -249,12 +190,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       } catch (error) {
         const rest = get().pending.slice(1)
         const base = get().confirmed
+        saveError =
+          error instanceof PatchRefused && error.code === REFUSAL.invalidEdit
+            ? 'That change could not be made. The canvas was refreshed.'
+            : describe(error)
         set({
           pending: rest,
-          error:
-            error instanceof PatchRefused && error.code === REFUSAL.invalidEdit
-              ? 'That change could not be made. The canvas was refreshed.'
-              : describe(error),
+          error: saveError,
           ...(base ? { view: redraw(base, rest) } : {}),
         })
       } finally {
@@ -327,7 +269,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
 
     async function refresh(opened: number) {
       const { patchId } = get()
-      if (!patchId || inflight || get().pending.length > 0) return
+      if (!current(opened) || !patchId || inflight || get().pending.length > 0)
+        return
       const revision = get().confirmed?.revision
       try {
         const fresh = answerOf(
@@ -397,6 +340,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
 
       async load(patchId) {
         get().dispose()
+        const previous = { patchId: get().patchId, authority }
+        const pendingSaves = [...closingSaves].filter(
+          (save) => save.patchId === patchId,
+        )
         disposed = false
         const opened = generation
         set({ loading: true, error: undefined })
@@ -411,17 +358,33 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           lastRun: {},
         })
         try {
-          const transport =
-            options.send ?? (await openCanvasTransport(() => current(opened)))
+          const connection = options.send
+            ? { send: options.send, authority: options.send }
+            : await bindPatchTransport(() => current(opened))
           if (!current(opened)) return
+          const saves = pendingSaves.filter(
+            (save) => save.authority === connection.authority,
+          )
+          const failures = await Promise.all(saves.map((save) => save.done))
+          if (!current(opened)) return
+          if (
+            previous.patchId === patchId &&
+            previous.authority === connection.authority
+          )
+            failures.push(saveError)
           const view = answerOf(
-            await transport({ action: 'get', patch_id: patchId }),
+            await connection.send({ action: 'get', patch_id: patchId }),
             'patch',
           ).view
           if (!current(opened)) return
-          canvasTransport = transport
+          canvasTransport = connection.send
+          authority = connection.authority
+          saveError = undefined
           adopt(view)
-          set({ loading: false })
+          set({
+            loading: false,
+            error: failures.find((failure) => failure !== undefined),
+          })
         } catch (error) {
           if (current(opened)) set({ loading: false, error: describe(error) })
         }
@@ -454,8 +417,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         if (disposed) return
         const opened = generation
         try {
+          const catalogTransport =
+            !get().loading && get().confirmed
+              ? canvasTransport
+              : (options.send ??
+                (await bindPatchTransport(() => current(opened))).send)
+          if (!current(opened)) return
           const catalog = answerOf(
-            await send({ action: 'catalog' }),
+            await catalogTransport({ action: 'catalog' }),
             'catalog',
           ).operators
           if (current(opened)) set({ catalog })
@@ -476,6 +445,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           set({ error: describe(error) })
           return
         }
+        if (get().pending.length === 0) saveError = undefined
         set((state) => ({
           view: { ...view, patch: next },
           pending: [...state.pending, edits],
@@ -643,6 +613,18 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       },
 
       dispose() {
+        const { patchId, pending } = get()
+        if (!disposed && authority && patchId && pending.length > 0) {
+          const save = {
+            authority,
+            patchId,
+            done: get()
+              .settled()
+              .then(() => saveError),
+          }
+          closingSaves.add(save)
+          void save.done.then(() => closingSaves.delete(save))
+        }
         disposed = true
         generation += 1
         for (const timer of timers) clearTimeout(timer)

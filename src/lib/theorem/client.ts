@@ -156,22 +156,41 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export type MutationGuard = {
+  owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+  isCurrent: () => boolean
+}
+
 /** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
+  guard?: MutationGuard,
 ): Promise<T> {
   const key = crypto.randomUUID()
+  const checkCurrent = () => {
+    if (guard && !guard.isCurrent())
+      throw new Error('The canvas request is no longer current.')
+  }
+  const dispatch = async (session: Theorem.Bootstrap) => {
+    checkCurrent()
+    if (guard && (
+      !guard.owner.tenantId || !guard.owner.principalId ||
+      session.tenantId !== guard.owner.tenantId ||
+      session.principalId !== guard.owner.principalId
+    )) throw new Error('The canvas account changed before the request could finish.')
+    const result = await run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
+    checkCurrent()
+    return result
+  }
+  checkCurrent()
   const session = await bootstrap()
   try {
-    return await run({
-      'X-CSRF-Token': session.csrfToken,
-      'Idempotency-Key': key,
-    })
+    return await dispatch(session)
   } catch (error) {
     // Each API (chat, documents, spaces) has its own error classes; match the status.
     if (!hasStatus(error, 403)) throw error
-    const fresh = await bootstrap(true)
-    return run({ 'X-CSRF-Token': fresh.csrfToken, 'Idempotency-Key': key })
+    checkCurrent()
+    return dispatch(await bootstrap(true))
   }
 }
 

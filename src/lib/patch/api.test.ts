@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { NativeToolError } from '@/lib/theorem/native'
-import { refusedAnswer } from './api'
+import { bindPatchTransport, refusedAnswer, setPatchTransport } from './api'
+import { createLocalHost } from './local-host'
+import { createPatchStore } from './store'
 
 describe('refusals from the server', () => {
   test('a refusal thrown by the native client becomes an ordinary answer', () => {
@@ -34,5 +36,229 @@ describe('refusals from the server', () => {
 
   test('anything else is not a refusal', () => {
     expect(refusedAnswer(new Error('network down'))).toBeUndefined()
+  })
+})
+
+describe('bound native patch transport', () => {
+  function setup() {
+    const original = window.fetch
+    const url = window.location.href
+    const { happyDOM } = window as unknown as {
+      happyDOM: { setURL: (url: string) => void }
+    }
+    happyDOM.setURL('https://patch.test/')
+    let principal = 'alice'
+    let csrf = 'first'
+    let reply: (call: NativeCall) => Response = () => Response.json({})
+    const calls: Array<NativeCall> = []
+    window.dispatchEvent(new Event('pagehide'))
+    window.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        if (new URL(request.url).pathname === '/api/chat/v1/bootstrap') {
+          return Response.json({
+            schema: 'theorem.chat.bootstrap.v1',
+            tenantId: 'fixture',
+            principalId: principal,
+            csrfToken: csrf,
+            projects: { items: [] },
+            uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
+          })
+        }
+        const call = {
+          path: new URL(request.url).pathname,
+          headers: request.headers,
+          body: await request.json(),
+        }
+        calls.push(call)
+        return reply(call)
+      },
+      { preconnect: original.preconnect },
+    )
+    return {
+      calls,
+      respond: (next: typeof reply) => {
+        reply = next
+      },
+      account: (next: string, token: string) => {
+        principal = next
+        csrf = token
+      },
+      restore: () => {
+        window.fetch = original
+        happyDOM.setURL(url)
+        window.dispatchEvent(new Event('pagehide'))
+      },
+    }
+  }
+
+  type NativeCall = {
+    path: string
+    headers: Headers
+    body: { offset?: number }
+  }
+  const catalog = { result: 'catalog' as const, operators: [], total: 0 }
+
+  test('retries a stale CSRF token only for the original owner and keeps its key', async () => {
+    const fixture = setup()
+    try {
+      const { send } = await bindPatchTransport(() => true)
+      fixture.respond(() => {
+        if (fixture.calls.length === 1) {
+          fixture.account('alice', 'fresh')
+          return Response.json({ title: 'stale token' }, { status: 403 })
+        }
+        return Response.json({
+          ok: true,
+          result: { ok: true, result: catalog },
+        })
+      })
+      expect(await send({ action: 'catalog' })).toEqual(catalog)
+      expect(
+        fixture.calls.map(({ headers }) => headers.get('x-csrf-token')),
+      ).toEqual(['first', 'fresh'])
+      const keys = fixture.calls.map(({ headers }) =>
+        headers.get('idempotency-key'),
+      )
+      expect(keys[0]).toBeTruthy()
+      expect(keys[1]).toBe(keys[0])
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test('rejects a changed owner before dispatch and after a 403 refresh', async () => {
+    const fixture = setup()
+    try {
+      const { send } = await bindPatchTransport(() => true)
+      fixture.respond(() => {
+        fixture.account('bob', 'changed')
+        return Response.json({ title: 'stale token' }, { status: 403 })
+      })
+      await expect(send({ action: 'catalog' })).rejects.toThrow(
+        'account changed',
+      )
+      await expect(send({ action: 'catalog' })).rejects.toThrow(
+        'account changed',
+      )
+      expect(fixture.calls).toHaveLength(1)
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test('does not retry an operation that became stale during dispatch', async () => {
+    const fixture = setup()
+    let current = true
+    try {
+      const { send } = await bindPatchTransport(() => current)
+      fixture.respond(() => {
+        current = false
+        return Response.json({ title: 'stale token' }, { status: 403 })
+      })
+      await expect(send({ action: 'run', patch_id: 'p1' })).rejects.toThrow(
+        'no longer current',
+      )
+      expect(fixture.calls).toHaveLength(1)
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test('leaves a run with an uncertain response to the caller without SDK replay', async () => {
+    const fixture = setup()
+    try {
+      const { send } = await bindPatchTransport(() => true)
+      fixture.respond(() =>
+        Response.json({ title: 'unavailable' }, { status: 503 }),
+      )
+      await expect(
+        send({ action: 'run', patch_id: 'p1' }),
+      ).rejects.toMatchObject({ statusCode: 503 })
+      expect(fixture.calls).toHaveLength(1)
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test('keeps nested refusals and binds every spill page to the original owner', async () => {
+    const fixture = setup()
+    try {
+      const { send } = await bindPatchTransport(() => true)
+      fixture.respond(() =>
+        Response.json({
+          ok: true,
+          result: {
+            ok: false,
+            result: { code: 'stale_revision', message: 'Reload' },
+          },
+        }),
+      )
+      expect(await send({ action: 'catalog' })).toEqual({
+        result: 'refused',
+        code: 'stale_revision',
+        message: 'Reload',
+      })
+
+      fixture.respond(({ path, body }) => {
+        if (path.endsWith('/patch/call'))
+          return Response.json({
+            ok: true,
+            result: {
+              ok: true,
+              result: { spilled: true, fetch_handle: 'fixture' },
+            },
+          })
+        if (body.offset === 0)
+          return Response.json({
+            ok: true,
+            result: { content: '{"result":"catalog",', next_offset: 12 },
+          })
+        return Response.json({
+          ok: true,
+          result: { content: '"operators":[],"total":0}' },
+        })
+      })
+      expect(await send({ action: 'catalog' })).toEqual(catalog)
+      expect(fixture.calls.slice(-2).map(({ body }) => body.offset)).toEqual([
+        0, 12,
+      ])
+
+      fixture.respond(({ path, body }) => {
+        if (path.endsWith('/patch/call'))
+          return Response.json({
+            ok: true,
+            result: { spilled: true, fetch_handle: 'fixture' },
+          })
+        if (body.offset === 0)
+          return Response.json({
+            ok: true,
+            result: { content: '{', next_offset: 1 },
+          })
+        fixture.account('bob', 'changed')
+        return Response.json({ title: 'stale token' }, { status: 403 })
+      })
+      const before = fixture.calls.length
+      await expect(send({ action: 'catalog' })).rejects.toThrow(
+        'account changed',
+      )
+      expect(fixture.calls).toHaveLength(before + 3)
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test('opening a default store honors the patch transport override', async () => {
+    const host = createLocalHost()
+    host.seed({ id: 'fixture', title: 'Override', nodes: [], wires: [] })
+    const restore = setPatchTransport(host.send)
+    const store = createPatchStore()
+    try {
+      await store.getState().load('fixture')
+      expect(store.getState().view?.patch.title).toBe('Override')
+    } finally {
+      store.getState().dispose()
+      restore()
+    }
   })
 })

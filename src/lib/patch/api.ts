@@ -2,6 +2,8 @@
 // the earlier canvas reaches `programmable_graph` (../program/api.ts). The server's
 // `patch` tool takes a PatchRequest and answers a PatchResponse. Everything in the
 // interface goes through `sendPatch`, so tests and stories swap in a reference host.
+import { bootstrap } from '@/lib/theorem/client'
+import type { MutationGuard } from '@/lib/theorem/client'
 import { NativeToolError, callTool } from '@/lib/theorem/native'
 import type {
   OperatorSpec,
@@ -49,9 +51,12 @@ export function refusedAnswer(error: unknown): PatchResponse | undefined {
 }
 
 /** The server: the native `patch` tool. */
-export const nativePatchTransport: PatchTransport = async (request) => {
+export async function nativePatchTransport(
+  request: PatchRequest,
+  guard?: MutationGuard,
+): Promise<PatchResponse> {
   try {
-    return await callTool<PatchResponse>('patch', request)
+    return await callTool<PatchResponse>('patch', request, guard)
   } catch (error) {
     const refused = refusedAnswer(error)
     if (refused) return refused
@@ -71,8 +76,35 @@ export function setPatchTransport(next: PatchTransport): () => void {
 }
 
 /** Send one request to whatever holds the canvases. */
-export function sendPatch(request: PatchRequest): Promise<PatchResponse> {
-  return transport(request)
+export function sendPatch(
+  request: PatchRequest,
+  guard?: MutationGuard,
+): Promise<PatchResponse> {
+  return guard ? nativePatchTransport(request, guard) : transport(request)
+}
+
+export type OpenPatchTransport = (
+  request: PatchRequest,
+  isCurrent?: () => boolean,
+) => Promise<PatchResponse>
+
+export type PatchAuthority = PatchTransport | string
+
+/** Bind the default transport to the account that opened this canvas. */
+export async function bindPatchTransport(
+  isCurrent: () => boolean,
+): Promise<{ send: OpenPatchTransport; authority: PatchAuthority }> {
+  if (transport !== nativePatchTransport)
+    return { send: transport, authority: transport }
+  const { tenantId, principalId } = await bootstrap(true)
+  if (!tenantId || !principalId)
+    throw new Error('Could not verify the canvas account.')
+  const owner = { tenantId, principalId }
+  return {
+    authority: JSON.stringify([tenantId, principalId]),
+    send: (request, allowed = isCurrent) =>
+      sendPatch(request, { owner, isCurrent: allowed }),
+  }
 }
 
 /** A request the host refused, with its stable code. */
