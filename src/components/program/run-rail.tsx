@@ -38,11 +38,13 @@ import {
   detachFromRun,
   openRunOptions,
   reattachProgramRun,
+  sentStartOf,
   startProgramRun,
 } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { RunOutputs } from './run-outputs'
+import { RunSettlement } from './run-settlement'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
@@ -146,23 +148,29 @@ export function RunRail() {
     (event) => event.kind !== 'node_token_chunk',
   )
   const runId = receipt?.run_id ?? run?.runId
-  // A receipt exists once the run settles; until then run_result carries what is made.
-  const followed = receipt ? undefined : (run?.runId ?? undefined)
-  // With no receipt the record is read once more when following ends, so what was
-  // true mid-run is never left standing as the result. Stopping watching stops reading.
-  const partial = useQuery({
-    queryKey: [...programKeys.result(followed), run?.active],
-    queryFn: () => runResult(followed!),
-    enabled: Boolean(followed) && !run?.detached,
+  // The run's durable record: what is made before there is a receipt, and what its
+  // requests left open. Read again when following ends, so what was true mid-run is
+  // never left standing. Stopping watching stops reading.
+  const record = useQuery({
+    queryKey: [...programKeys.result(runId), run?.active],
+    queryFn: () => runResult(runId!),
+    enabled: Boolean(runId) && !run?.detached,
     placeholderData: (before) =>
-      before?.run_id === followed ? before : undefined,
+      before?.run_id === runId ? before : undefined,
     refetchInterval: (query) =>
       isLiveRun(query.state.data?.status) ? RESULT_POLL_MS : false,
   })
   const outputs =
     receipt && program
       ? outputsOfReceipt(receipt, program)
-      : partial.data?.outputs
+      : record.data?.outputs
+  // Resuming posts the first start again, so it needs that start and the same graph.
+  const sent =
+    record.data?.status === 'interrupted' &&
+    record.data.program_id === contentId &&
+    !edited
+      ? sentStartOf(record.data.run_id)
+      : undefined
   // A result of an earlier revision is shown for what it is; the draft stays as edited.
   const stale = Boolean(
     receipt && (edited || (contentId && receipt.program_id !== contentId)),
@@ -236,6 +244,21 @@ export function RunRail() {
         {run?.detached && !run.failure && (
           <p role="status">Stopped following. The run continues in Theorem.</p>
         )}
+        {cancel.isSuccess && run?.active && (
+          <p role="status">
+            Cancel requested. The run stops once the request under way is
+            answered.
+          </p>
+        )}
+        {record.data && (
+          <RunSettlement
+            result={record.data}
+            onResume={
+              sent &&
+              (() => void startProgramRun(sent.options, sent.authorization))
+            }
+          />
+        )}
         <ToolError error={cancel.error} />
         <ToolError error={run?.failure} />
       </Section>
@@ -278,7 +301,7 @@ export function RunRail() {
             outputs={outputs}
             origin={{
               runId,
-              programId: receipt?.program_id ?? partial.data?.program_id,
+              programId: receipt?.program_id ?? record.data?.program_id,
               nodeOf: (nodeId) =>
                 program?.nodes.find((node) => node.id === nodeId),
             }}

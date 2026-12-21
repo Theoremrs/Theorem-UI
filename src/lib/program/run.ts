@@ -25,6 +25,20 @@ const RECONNECT_MS = 1000
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
+/** A start as it was sent: posting it again is how Theorem resumes an interrupted run. */
+export type SentStart = {
+  authorization: ProgramAuthorization
+  options: Record<string, unknown>
+  nodeId?: string
+}
+const SENT_STARTS = 'theorem:program-start:'
+
+/** The start this browser sent for a run; Theorem does not say what it was. */
+export function sentStartOf(runId: string): SentStart | undefined {
+  const kept = window.localStorage.getItem(SENT_STARTS + runId)
+  return kept ? (JSON.parse(kept) as SentStart) : undefined
+}
+
 /** Asks again while Theorem says it is too busy to answer, then lets the refusal through. */
 async function whenFree<T>(ask: () => Promise<T>): Promise<T> {
   for (const wait of BUSY_WAITS_MS) {
@@ -66,7 +80,12 @@ export async function followRunEvents(
       if ('sequence' in frame) {
         cursor = frame.sequence
         onEvent(frame)
-      } else if ('settlement' in frame) return frame.settlement ?? undefined
+      } else if ('settlement' in frame)
+        // An interrupted run has no settlement of its own, only the frame's status.
+        return (
+          frame.settlement ??
+          ('status' in frame ? { status: frame.status } : undefined)
+        )
       else {
         gap = frame
         break
@@ -146,8 +165,28 @@ export async function startDetachedRun(
       }),
     ),
   )
+  window.localStorage.setItem(
+    SENT_STARTS + started.run_id,
+    JSON.stringify({
+      authorization,
+      options: asked,
+      nodeId,
+    } satisfies SentStart),
+  )
   return started.run_id
 }
+
+/** What became of a provider request, in words (contracts.md C4). */
+const OUTCOME_WORDS: Record<string, string> = {
+  refused_by_policy:
+    'The provider would not make this under its content policy.',
+  invalid_result_charged:
+    'The provider answered without a usable image, and may have charged for it.',
+  outcome_unknown:
+    'No answer came back, so the request may or may not have been carried out.',
+}
+const outcomeWords = (code: string | null | undefined) =>
+  code ? OUTCOME_WORDS[code] : undefined
 
 /** The node that stopped a run says why better than the run's summary of it can. */
 function stoppingEvent() {
@@ -172,8 +211,12 @@ async function settle(
   const unsettled = isFailedRun(settlement?.status)
   const stopped = unsettled ? stoppingEvent() : undefined
   const told = stopped
-    ? `${stopped.node_id}: ${stopped.message}`
-    : (settlement?.message ?? settlement?.code ?? undefined)
+    ? `${stopped.node_id}: ${outcomeWords(stopped.refusal_code) ?? stopped.message}`
+    : (settlement?.message ??
+      settlement?.code ??
+      (settlement?.status === 'interrupted'
+        ? 'The run was interrupted before it finished.'
+        : undefined))
   const failure = unsettled ? told : undefined
   try {
     const receipt = await whenFree(() => loadRunReceipt(runId))

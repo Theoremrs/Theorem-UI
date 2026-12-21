@@ -98,12 +98,25 @@ export type RunStatus =
   | 'cancelled'
   | 'interrupted'
 
+/** One provider request a run made, and the money it moves (contracts.md C11, C12). */
+export type ProgramEffect = {
+  nodeId: string
+  effectId: string
+  /** planned, dispatch_recorded, effect_unknown, acknowledged, reconciled. */
+  state: string
+  outcome: string | null
+  reservedMicroUsd: number | null
+  actualCostMicroUsd: number | null
+  /** Set once a person has settled it. */
+  resolution: { resolution: string } | null
+}
+
 export type RunResult = {
   run_id: string
   program_id: string
   status: RunStatus
   outputs: Array<ProgramOutput>
-  effects: Array<Record<string, JsonValue>>
+  effects: Array<ProgramEffect>
   settlement?: {
     status?: string
     code?: string | null

@@ -537,6 +537,21 @@ export const loadRunReceipt = (runId: string) =>
 export const runResult = (runId: string) =>
   read<RunResult>({ action: 'run_result', run_id: runId })
 
+/** How a person settles a provider request that is still open. It never sends anything. */
+export type EffectResolution =
+  | { resolution: 'check_invoice' }
+  | { resolution: 'not_carried_out' }
+  | { resolution: 'charged'; amount_micro_usd: number }
+
+export const resolveProgramEffect = (
+  effectId: string,
+  resolution: EffectResolution,
+) =>
+  postJson<unknown>(
+    `/api/environment/v1/program-effects/${encodeURIComponent(effectId)}/resolve`,
+    resolution,
+  )
+
 /** Asks Theorem to stop the run itself; following it is separate. */
 export const cancelRun = (runId: string) =>
   apply<unknown>({ action: 'cancel_run', run_id: runId }).catch(

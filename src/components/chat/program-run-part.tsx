@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { EffectQuotes } from '@/components/program/effect-quotes'
 import { RunOutputs } from '@/components/program/run-outputs'
+import { RunSettlement } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
 import {
   cancelRun,
@@ -31,6 +32,7 @@ import type { ProgramRunPart as Part } from '@/lib/program/media-contracts'
 import {
   authorizationFrom,
   followRunEvents,
+  sentStartOf,
   startDetachedRun,
 } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
@@ -135,6 +137,23 @@ function ProgramRunCard({ part }: { part: Part }) {
       client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
   })
   const cancel = useMutation({ mutationFn: cancelRun })
+  // Resuming posts the first start again, so it needs that start and the same graph.
+  const sent =
+    status === 'interrupted' &&
+    result.data?.program_id === saved.data?.content_id
+      ? sentStartOf(result.data!.run_id)
+      : undefined
+  const resume = useMutation({
+    mutationFn: () =>
+      startDetachedRun(
+        saved.data!.program,
+        sent!.authorization,
+        sent!.options,
+        sent!.nodeId,
+      ),
+    onSuccess: (id) =>
+      client.invalidateQueries({ queryKey: programKeys.result(id) }),
+  })
 
   const origin = {
     runId,
@@ -221,6 +240,12 @@ function ProgramRunCard({ part }: { part: Part }) {
               Cancel run
             </Button>
           </div>
+          {cancel.isSuccess && (
+            <p role="status">
+              Cancel requested. The run stops once the request under way is
+              answered.
+            </p>
+          )}
         </>
       )}
 
@@ -239,11 +264,22 @@ function ProgramRunCard({ part }: { part: Part }) {
             `The run ended ${status}.`}
         </Failure>
       )}
-      {status === 'parked' && (
-        <p role="status">
-          The run is waiting on you. Open the graph to answer.
-        </p>
+      {result.data && (
+        <RunSettlement
+          result={result.data}
+          onResume={sent && (() => resume.mutate())}
+        />
       )}
+      {resume.error && <Failure>{describeError(resume.error)}</Failure>}
+      {/* A request whose outcome is unknown parks the run too, with nothing to answer. */}
+      {status === 'parked' &&
+        !result.data?.effects.some(
+          (effect) => effect.state === 'effect_unknown',
+        ) && (
+          <p role="status">
+            The run is waiting on you. Open the graph to answer.
+          </p>
+        )}
       {status === 'finished' && result.data?.outputs.length === 0 && (
         <Failure>The run finished without a result to show.</Failure>
       )}
