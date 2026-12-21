@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
 import EditorJS from '@editorjs/editorjs'
-import { mountPage, type EditorFactory } from '../src/binding.ts'
+import type { EditorFactory } from '../src/binding.ts'
+import { mountPage } from '../src/binding.ts'
 import { blockView, createPage, loadPage, outline } from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
 
@@ -16,7 +17,7 @@ test('an edit after the initial render preserves a title committed during mount'
   const holder = document.createElement('div')
   document.body.append(holder)
   const EditorWithConcurrentTitle = function (options: ConstructorParameters<EditorFactory>[0]) {
-    const editor = new EditorJS(options as ConstructorParameters<typeof EditorJS>[0])
+    const editor = new EditorJS(options)
     const ready = editor.isReady.then(() => {
       session.importRemote(titleDelta)
     })
@@ -134,7 +135,7 @@ test('failed initial paint tears down the binding before retry', async () => {
   const EditorWithFailedPaint = function (options: ConstructorParameters<EditorFactory>[0]) {
     const notify = options.onChange as (api: unknown, event: unknown) => void
     lateChange = () => notify(undefined, { type: 'block-added', detail: { target: { id: 'heading' } } })
-    const editor = new EditorJS(options as ConstructorParameters<typeof EditorJS>[0])
+    const editor = new EditorJS(options)
     const ready = editor.isReady.then(() => {
       editor.blocks.getBlocksCount = () => {
         reads += 1
@@ -158,7 +159,7 @@ test('failed initial paint tears down the binding before retry', async () => {
     })).rejects.toBe(failure)
     expect(destroyed).toBe(1)
     expect(holder.querySelector('.codex-editor')).toBeNull()
-    retry = await mountPage({ session, holder, EditorJS: EditorJS as unknown as EditorFactory })
+    retry = await mountPage({ session, holder, EditorJS })
     lateChange()
     holder.dispatchEvent(new Event('page-check'))
     expect(reads).toBe(1)

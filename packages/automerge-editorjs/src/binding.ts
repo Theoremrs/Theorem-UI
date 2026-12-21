@@ -699,8 +699,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     } catch (cleanupError) {
       try {
         report(cleanupError)
-      } finally {
-        throw error
+      } catch {
+        // A secondary reporting failure must not mask the startup error.
       }
     }
     throw error
