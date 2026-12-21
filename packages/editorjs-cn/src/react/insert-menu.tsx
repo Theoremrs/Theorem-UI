@@ -70,6 +70,15 @@ export interface InsertMenuProps {
   readonly maxQuery?: number
   /** Opens only in blocks whose kind holds this mark (a link menu where a link cannot be written). */
   readonly requiresMark?: string
+  /**
+   * Called when the person types the query out in full instead of picking: the closing sequence after it
+   * (`]]`), or, with no closing sequence, a space after one word (`#tag `). The caret is just after it.
+   */
+  readonly onComplete?: (typed: {
+    readonly query: string
+    readonly caret: CaretTarget
+    readonly range: InsertTriggerRange
+  }) => void | Promise<void>
 }
 
 function textBeforeCaret(): string | null {
@@ -150,6 +159,31 @@ function matchTrigger(
   return { query, triggerStart: index }
 }
 
+/**
+ * The query typed out in full just before the caret: `[[Note]]` with its closing sequence, or `#tag ` with a
+ * space. Its range ends at the caret, trailing space or closing sequence included.
+ */
+function completedQuery(
+  before: string,
+  trigger: string,
+  closeSequence: string | undefined,
+): { readonly query: string; readonly range: InsertTriggerRange } | null {
+  const triggerStart = before.lastIndexOf(trigger)
+  if (triggerStart < 0) return null
+  if (triggerStart > 0 && !(trigger.length > 1 ? /[\s([!{]/ : /[\s([{]/).test(before[triggerStart - 1]!)) {
+    return null
+  }
+  const rest = before.slice(triggerStart + trigger.length)
+  const query =
+    closeSequence === undefined
+      ? /^(\S+)\s$/.exec(rest)?.[1]
+      : rest.endsWith(closeSequence) && !rest.slice(0, -closeSequence.length).includes(closeSequence)
+        ? rest.slice(0, -closeSequence.length)
+        : undefined
+  if (query === undefined || query.trim() === '' || /[\r\n]/.test(query)) return null
+  return { query, range: { start: triggerStart, end: before.length, before, triggerStart } }
+}
+
 type ResolvedOption = {
   readonly id: string
   readonly label: string
@@ -177,11 +211,13 @@ export function InsertMenu({
   hideWhenEmpty = false,
   maxQuery = 32,
   requiresMark,
+  onComplete,
 }: InsertMenuProps) {
   const { controller, labels, icons, container, run } = useEditorcn()
   const [state, setState] = useState<Open | null>(null)
   const [active, setActive] = useState(0)
   const dismissedKey = useRef<string | null>(null)
+  const completed = useRef<string | null>(null)
   const queryCallback = useRef(onQueryChange)
   useLayoutEffect(() => {
     queryCallback.current = onQueryChange
@@ -301,8 +337,21 @@ export function InsertMenu({
     })
     if (matched === null) {
       dismissedKey.current = null
+      const typed =
+        onComplete === undefined ? null : completedQuery(before, trigger, closeSequence)
+      // The same typed text is reported once, however many events see it before the menu has closed.
+      const doneKey = `${caret.at.blockId}:${before}`
+      if (typed !== null && completed.current !== doneKey) {
+        completed.current = doneKey
+        void onComplete?.({
+          query: typed.query,
+          caret,
+          range: { ...typed.range, end: caret.at.offset },
+        })
+      }
       return close()
     }
+    completed.current = null
     const { query, triggerStart } = matched
     const start = Math.max(0, caret.at.offset - query.length - trigger.length)
     const key = `${caret.at.blockId}:${start}`
@@ -318,7 +367,7 @@ export function InsertMenu({
         triggerStart,
       }
     })
-  }, [allowSpaces, close, closeSequence, controller, maxQuery, requiresMark, trigger])
+  }, [allowSpaces, close, closeSequence, controller, maxQuery, onComplete, requiresMark, trigger])
 
   const pick = useCallback(
     async (option: ResolvedOption) => {

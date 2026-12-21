@@ -562,4 +562,41 @@ describe('typed menus on one line', () => {
     })
     expect(seen).toEqual({ before: 'See [[Roadmap', end: 13 })
   })
+
+  test('a query typed out in full is reported: [[Note]] with its closing brackets, #tag with a space', async () => {
+    const typed: Array<{ trigger: string; query: string; end: number }> = []
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          trigger="[["
+          allowSpaces
+          closeSequence="]]"
+          items={[]}
+          onComplete={({ query, range }) => void typed.push({ trigger: '[[', query, end: range.end })}
+        />
+        <InsertMenu
+          trigger="#"
+          hideWhenEmpty
+          items={[]}
+          onComplete={({ query, range }) => void typed.push({ trigger: '#', query, end: range.end })}
+        />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await typeInto(input, 'See [[Road')
+    expect(typed).toEqual([])
+    await typeInto(input, 'See [[Road]')
+    expect(typed).toEqual([])
+    await typeInto(input, 'See [[Road]]')
+    expect(typed).toEqual([{ trigger: '[[', query: 'Road', end: 12 }])
+    typed.length = 0
+    await typeInto(input, 'a #todo')
+    expect(typed).toEqual([])
+    await typeInto(input, 'a #todo ')
+    expect(typed).toEqual([{ trigger: '#', query: 'todo', end: 8 }])
+    typed.length = 0
+    await typeInto(input, '# ')
+    expect(typed).toEqual([])
+  })
 })
