@@ -188,15 +188,22 @@ const OUTCOME_WORDS: Record<string, string> = {
 const outcomeWords = (code: string | null | undefined) =>
   code ? OUTCOME_WORDS[code] : undefined
 
-/** The node that stopped a run says why better than the run's summary of it can. */
+/**
+ * The node that stopped a run says why better than the run's summary of it can. Nodes
+ * fed by it are refused after it, so they are named only when nothing else is.
+ */
 function stoppingEvent() {
-  return useProgramDoc
+  const failed = useProgramDoc
     .getState()
-    .run?.events.findLast(
+    .run?.events.filter(
       (event) =>
         (event.kind === 'node_error' || event.kind === 'node_refused') &&
         event.message,
     )
+  return (
+    failed?.findLast((event) => event.refusal_code !== 'upstream_refused') ??
+    failed?.at(-1)
+  )
 }
 
 /**
@@ -234,6 +241,7 @@ async function settle(
           error.code === 'program_run_not_found'
             ? undefined
             : describeError(error)),
+        stopped?.node_id,
       )
   }
 }

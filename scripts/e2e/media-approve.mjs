@@ -235,11 +235,11 @@ before = provider.requests
 await send(`A fictional boathouse ${STAMP}`, 'refuse')
 await ran()
 await page.waitForTimeout(3000)
-const refused = await panelText(page)
+const refused = await panel(page).getByRole('alert').first().innerText()
 check(
-  'a policy refusal is shown as one',
-  /polic/i.test(refused),
-  refused.match(/[^.]*polic[^.]*/i)?.[0] ?? '',
+  'a policy refusal is shown as one, where the run says why it failed',
+  refused.includes('would not make this under its content policy'),
+  refused,
 )
 check(
   'and no second request is made',

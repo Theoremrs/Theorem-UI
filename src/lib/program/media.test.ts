@@ -369,6 +369,45 @@ describe('following the original run', () => {
     expect(describeError(busy)).toContain('Run it again in a moment')
   })
 
+  test('a failed run names its cause, not the node that fell after it', async () => {
+    const failed = (more: object) => ({ cached: false, ...more })
+    fake = installMediaFake({
+      tools: {
+        run_receipt: () => problem(404, 'program_run_not_found', 'no receipt'),
+      },
+      routes: {
+        'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-13' }),
+        [`GET ${EVENTS}`]: () =>
+          settledStream(
+            [
+              failed({
+                sequence: 1,
+                node_id: 'generate',
+                kind: 'node_error',
+                refusal_code: 'refused_by_policy',
+                message: 'invalid provider image response',
+              }),
+              failed({
+                sequence: 2,
+                node_id: 'artifact',
+                kind: 'node_refused',
+                refusal_code: 'upstream_refused',
+                message: 'upstream node(s) generate refused or failed',
+              }),
+            ],
+            { status: 'failed' },
+          ),
+      },
+    })
+    open({})
+    await startProgramRun({})
+    const { run } = useProgramDoc.getState()
+    expect(run?.failure).toBe(
+      'generate: The provider would not make this under its content policy.',
+    )
+    expect(run?.failureNode).toBe('generate')
+  })
+
   test('only a run Theorem does not have drops the pointer', async () => {
     fake = installMediaFake({
       routes: {
