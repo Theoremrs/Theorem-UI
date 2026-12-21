@@ -195,11 +195,6 @@ await shot('empty')
 // the actual server; the second note takes the normal path throughout.
 await createBlankNote({ failSnapshot: true })
 const firstNoteId = documentIdOf()
-const firstNoteTransaction = new URL(
-  `/api/documents/v2/documents/${encodeURIComponent(firstNoteId)}/transactions`,
-  UI,
-)
-const firstNoteAttempts = new Map()
 const transactionCodes = new Set([
   'authentication_required',
   'document_not_found',
@@ -210,37 +205,73 @@ const transactionCodes = new Set([
   'tenant_scope',
   'unsupported_contract',
 ])
-const recordAttempt = (request) => {
-  if (
-    request.method() === 'POST' &&
-    request.url().split('?')[0] === firstNoteTransaction.href &&
-    firstNoteAttempts.size < 12
-  ) {
-    firstNoteAttempts.set(request, {})
+const trackNoteTransactions = (id) => {
+  const transaction = new URL(
+    `/api/documents/v2/documents/${encodeURIComponent(id)}/transactions`,
+    UI,
+  )
+  const attempts = new Map()
+  const recordAttempt = (request) => {
+    if (
+      request.method() === 'POST' &&
+      request.url().split('?')[0] === transaction.href &&
+      attempts.size < 12
+    ) {
+      attempts.set(request, {})
+    }
+  }
+  const recordResponse = (response) => {
+    const attempt = attempts.get(response.request())
+    if (!attempt) return
+    attempt.status = response.status()
+    if (!response.ok()) {
+      void response
+        .json()
+        .then((body) => {
+          const code = body?.error?.code ?? body?.code
+          if (transactionCodes.has(code)) attempt.code = code
+        })
+        .catch(() => {})
+    }
+  }
+  const recordTransportFailure = (request) => {
+    const attempt = attempts.get(request)
+    if (attempt) attempt.transportFailed = true
+  }
+  page.on('request', recordAttempt)
+  page.on('response', recordResponse)
+  page.on('requestfailed', recordTransportFailure)
+  return {
+    attempts,
+    stop() {
+      page.off('request', recordAttempt)
+      page.off('response', recordResponse)
+      page.off('requestfailed', recordTransportFailure)
+    },
   }
 }
-const recordResponse = (response) => {
-  const attempt = firstNoteAttempts.get(response.request())
-  if (!attempt) return
-  attempt.status = response.status()
-  if (!response.ok()) {
-    void response
-      .json()
-      .then((body) => {
-        const code = body?.error?.code ?? body?.code
-        if (transactionCodes.has(code)) attempt.code = code
-      })
-      .catch(() => {})
-  }
-}
-const recordTransportFailure = (request) => {
-  const attempt = firstNoteAttempts.get(request)
-  if (attempt) attempt.transportFailed = true
-}
+const firstNoteTransactions = trackNoteTransactions(firstNoteId)
 const firstNoteTitleButton = notesNav.getByRole('button', {
   name: OTHER_TITLE,
   exact: true,
 })
+const readCurrentNoteButton = (title) =>
+  notesNav
+    .locator('button[aria-current="page"]')
+    .evaluateAll((buttons, title) => {
+      const mark = buttons[0]
+        ?.querySelector('[data-mark]')
+        ?.getAttribute('data-mark')
+      return {
+        currentButtonCount: buttons.length,
+        currentContainsExpectedTitle: buttons.some((button) =>
+          button.textContent?.includes(title),
+        ),
+        currentMark: ['written', 'editing', 'unsaved'].includes(mark)
+          ? mark
+          : 'unknown',
+      }
+    }, title)
 const reportFirstNoteFailure = async () => {
   const evidence = { editor: null, sidebar: null, native: null }
   let deadline
@@ -267,22 +298,7 @@ const reportFirstNoteFailure = async () => {
             evidence.editor = editor
           }),
         Promise.all([
-          notesNav
-            .locator('button[aria-current="page"]')
-            .evaluateAll((buttons, title) => {
-              const mark = buttons[0]
-                ?.querySelector('[data-mark]')
-                ?.getAttribute('data-mark')
-              return {
-                currentButtonCount: buttons.length,
-                currentContainsExpectedTitle: buttons.some((button) =>
-                  button.textContent?.includes(title),
-                ),
-                currentMark: ['written', 'editing', 'unsaved'].includes(mark)
-                  ? mark
-                  : 'unknown',
-              }
-            }, OTHER_TITLE),
+          readCurrentNoteButton(OTHER_TITLE),
           firstNoteTitleButton.count(),
         ]).then(([current, exactButtonCount]) => {
           evidence.sidebar = { ...current, exactButtonCount }
@@ -321,14 +337,11 @@ const reportFirstNoteFailure = async () => {
       'Notes first-title diagnostics',
       JSON.stringify({
         ...evidence,
-        transactions: [...firstNoteAttempts.values()],
+        transactions: [...firstNoteTransactions.attempts.values()],
       }),
     )
   }
 }
-page.on('request', recordAttempt)
-page.on('response', recordResponse)
-page.on('requestfailed', recordTransportFailure)
 try {
   await editable.first().click()
   await page.keyboard.type(`# ${OTHER_TITLE}`)
@@ -341,9 +354,7 @@ try {
     throw error
   }
 } finally {
-  page.off('request', recordAttempt)
-  page.off('response', recordResponse)
-  page.off('requestfailed', recordTransportFailure)
+  firstNoteTransactions.stop()
 }
 await page.waitForFunction(
   () =>
@@ -375,39 +386,134 @@ page.on('request', (request) => {
   if (request.method() === 'PUT' && path === '/api/files/v1/content')
     wroteFile = true
 })
-await editable.first().click()
-await page.keyboard.type(`# ${TITLE}`)
-await page.keyboard.press('Enter')
-await page.keyboard.type(BODY)
-// The panel says "Saved" before anything is typed too, so wait on Theorem itself.
-const savedBy = Date.now() + 60_000
-let saved = await readDocument(documentId)
-while (
-  !saved.body?.markdownProjection?.includes(BODY) &&
-  Date.now() < savedBy
-) {
-  await page.waitForTimeout(500)
-  saved = await readDocument(documentId)
+const secondNoteTransactions = trackNoteTransactions(documentId)
+const secondTitleButton = notesNav.getByRole('button', { name: TITLE })
+const reportSecondTitle = async (stage, snapshot) => {
+  const matches = (text) => ({
+    titleMatches: text === `# ${TITLE}` || text === TITLE,
+    bodyMatches: text === BODY,
+  })
+  const evidence = {
+    stage,
+    editor: null,
+    native: null,
+    sidebar: null,
+    transactions: [...secondNoteTransactions.attempts.values()],
+  }
+  let deadline
+  try {
+    await Promise.race([
+      new Promise((resolve) => {
+        deadline = setTimeout(resolve, 2500)
+      }),
+      Promise.allSettled([
+        editable
+          .evaluateAll(
+            (blocks, { title, body }) => ({
+              blockCount: blocks.length,
+              ordered: blocks.slice(0, 12).map(({ textContent }) => ({
+                titleMatches:
+                  textContent === `# ${title}` || textContent === title,
+                bodyMatches: textContent === body,
+              })),
+            }),
+            { title: TITLE, body: BODY },
+          )
+          .then((editor) => {
+            evidence.editor = editor
+          }),
+        Promise.all([
+          readCurrentNoteButton(TITLE),
+          notesNav.getByRole('button', { name: TITLE, exact: true }).count(),
+          secondTitleButton.count(),
+        ]).then(([current, exactButtonCount, titleButtonCount]) => {
+          evidence.sidebar = { ...current, exactButtonCount, titleButtonCount }
+        }),
+        (snapshot
+          ? Promise.resolve(snapshot)
+          : readDocument(documentId, { timeout: 2000 })
+        ).then(async ({ status, body }) => {
+          const native = {
+            status,
+            summaryTitleMatches: body?.summary?.title === TITLE,
+            summaryTitleMatchesBody: body?.summary?.title === BODY,
+            markdownContainsBody: Boolean(
+              body?.markdownProjection?.includes(BODY),
+            ),
+            blockCount: null,
+            ordered: null,
+          }
+          evidence.native = native
+          const bytes = body?.canonical?.bytesBase64
+          if (typeof bytes === 'string' && bytes.length <= 256_000) {
+            const { outline } =
+              await import('../../packages/automerge-editorjs/src/page.ts')
+            const doc = canonicalPage(body)
+            const { ordered } = outline(doc)
+            native.blockCount = ordered.length
+            native.ordered = ordered
+              .slice(0, 12)
+              .map(([id]) => matches(doc.blocks[id].richText))
+          }
+        }),
+      ]),
+    ])
+  } finally {
+    clearTimeout(deadline)
+    console.error('Notes second-title diagnostics', JSON.stringify(evidence))
+  }
 }
-check('Theorem holds the note', saved.status === 200, String(saved.status))
-check(
-  'the editor sent a page delta, not a Files rewrite',
-  sawDelta && !wroteFile,
-)
-const bodyId = Object.entries(canonicalPage(saved.body).blocks).find(
-  ([, block]) => block.richText === BODY,
-)?.[0]
-check('the text is its own canonical block', Boolean(bodyId))
-check(
-  'with the text that was typed',
-  Boolean(saved.body?.markdownProjection?.includes(BODY)),
-)
-check(
-  'titled from its first line',
-  saved.body?.summary?.title === TITLE,
-  saved.body?.summary?.title,
-)
-await notesNav.getByRole('button', { name: TITLE }).waitFor(READ)
+let bodyId
+try {
+  await editable.first().click()
+  await page.keyboard.type(`# ${TITLE}`)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type(BODY)
+  // The panel says "Saved" before anything is typed too, so wait on Theorem itself.
+  const savedBy = Date.now() + 60_000
+  let saved = await readDocument(documentId)
+  while (
+    !saved.body?.markdownProjection?.includes(BODY) &&
+    Date.now() < savedBy
+  ) {
+    await page.waitForTimeout(500)
+    saved = await readDocument(documentId)
+  }
+  check('Theorem holds the note', saved.status === 200, String(saved.status))
+  check(
+    'the editor sent a page delta, not a Files rewrite',
+    sawDelta && !wroteFile,
+  )
+  bodyId = Object.entries(canonicalPage(saved.body).blocks).find(
+    ([, block]) => block.richText === BODY,
+  )?.[0]
+  check('the text is its own canonical block', Boolean(bodyId))
+  check(
+    'with the text that was typed',
+    Boolean(saved.body?.markdownProjection?.includes(BODY)),
+  )
+  check(
+    'titled from its first line',
+    saved.body?.summary?.title === TITLE,
+    String(saved.body?.summary?.title === TITLE),
+  )
+  const mismatch =
+    saved.body?.markdownProjection?.includes(BODY) &&
+    saved.body?.summary?.title !== TITLE
+  const firstBodyDiagnostics = mismatch
+    ? reportSecondTitle('first_body_accepted', saved).catch(() => {})
+    : undefined
+  try {
+    await secondTitleButton.waitFor(READ)
+  } catch (error) {
+    await reportSecondTitle('title_timeout').catch(() => {})
+    throw error
+  } finally {
+    await firstBodyDiagnostics
+  }
+} finally {
+  secondNoteTransactions.stop()
+}
 check('the list shows it by its title', true)
 // The workspace switcher heads the panel; the open note is the marked row.
 check(
