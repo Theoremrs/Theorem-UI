@@ -23,6 +23,7 @@ import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { outputsOfReceipt } from '@/lib/program/outputs'
 import { reattachProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
+import { Palette, usePalette } from './palette'
 import { ParameterWidgets } from './parameter-widgets'
 import { SchemaNodeView } from './program-node'
 import { RunOutputs } from './run-outputs'
@@ -659,4 +660,59 @@ test('a prompt stays on the node until a wire supplies it', async () => {
   expect((await draw({ prompt: 'A courtyard' }, [wire]))?.value).toBe(
     'A courtyard',
   )
+})
+
+test('the palette lists what can run before what cannot, browsing and searching', async () => {
+  // In the server's order, which puts the blocks that never run first.
+  const block = (class_name: string, group: string, state: string) => ({
+    id: class_name,
+    class_name,
+    group,
+    availability: { state },
+  })
+  fake = installMediaFake({
+    tools: {
+      catalog: () => ({
+        catalog: {
+          entries: [
+            block('LogTransformer', 'transformation', 'authorable_only'),
+            block('Edit Image', 'media', 'dependency_unavailable'),
+            block('Grade with a log curve', 'media', 'executable'),
+          ],
+        },
+        published_blocks: [],
+      }),
+    },
+  })
+  open(program('advisory', 'advisory'))
+  usePalette.getState().openAt({ x: 0, y: 0 }, { x: 10, y: 10 })
+  await view(
+    <ReactFlowProvider>
+      <Palette />
+    </ReactFlowProvider>,
+  )
+  const names = () =>
+    [...document.querySelectorAll('[cmdk-item]')].map(
+      (item) => item.querySelector('span')!.textContent,
+    )
+  await waitFor(() => names().length === 3)
+  expect(names()).toEqual([
+    'Grade with a log curve',
+    'Edit Image',
+    'LogTransformer',
+  ])
+
+  const input = document.querySelector<HTMLInputElement>('[cmdk-input]')!
+  const set = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(input),
+    'value',
+  )!.set!
+  await act(async () => {
+    set.call(input, 'log')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  // "LogTransformer" starts with the word, so it scores higher, and still comes after.
+  await waitFor(() => names().length === 2)
+  expect(names()).toEqual(['Grade with a log curve', 'LogTransformer'])
+  usePalette.getState().close()
 })

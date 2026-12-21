@@ -1,17 +1,18 @@
 // SOURCING: cmdk (the command list the composer's model palette already uses) over
 // Theorem's valid_next, in a Base UI Popover (placement, collision, dismissal). The
-// one satisfaction function is the server's: this list shows what it answers, in its
-// order, and nothing is filtered here beyond the search.
+// one satisfaction function is the server's: this list shows what it answers, and
+// nothing is filtered here beyond the search. What can run is listed first; among
+// equals the server's order, or cmdk's match score, stands.
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
-import { Command } from 'cmdk'
+import { Command, defaultFilter } from 'cmdk'
 import { useReactFlow } from '@xyflow/react'
 import { Fragment, useState } from 'react'
 import { create } from 'zustand'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { CatalogEntry } from '@/lib/program/contracts'
-import { blockedBy } from '@/lib/program/media-contracts'
+import { blockedBy, runRank } from '@/lib/program/media-contracts'
 import { loadCatalog, programKeys, validNext } from '@/lib/program/api'
 import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
@@ -88,10 +89,27 @@ export function Palette() {
     close()
     void flow.fitView({ nodes: [{ id: nodeId }], duration: 300, maxZoom: 1 })
   }
+  const ranked = [...(entries.data ?? [])].sort(
+    (a, b) => runRank(a) - runRank(b),
+  )
+  const valueOf = (entry: CatalogEntry) =>
+    `${entry.class_name ?? entry.id} ${entry.group}`
+  const ranks = new Map(ranked.map((entry) => [valueOf(entry), runRank(entry)]))
+  // Blocks that never run come after all the rest, under headings of their own.
+  const sections = [
+    ranked.filter((entry) => runRank(entry) < 2),
+    ranked.filter((entry) => runRank(entry) === 2),
+  ].flatMap((tier, index) =>
+    bySection(tier).map(([group, members]) => ({
+      key: `${group}:${index}`,
+      group,
+      members,
+    })),
+  )
   const item = (entry: CatalogEntry) => (
     <Command.Item
       key={entry.id}
-      value={`${entry.class_name ?? entry.id} ${entry.group}`}
+      value={valueOf(entry)}
       className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm data-[selected=true]:bg-hover"
       onSelect={() => {
         close()
@@ -165,7 +183,15 @@ export function Palette() {
                 ))}
               </div>
             )}
-            <Command label="Add a block" loop>
+            <Command
+              label="Add a block"
+              loop
+              // A score is at most 1, so each rank stands wholly above the next.
+              filter={(value, query, keywords) => {
+                const score = defaultFilter(value, query, keywords)
+                return score && score + 2 - (ranks.get(value) ?? 0)
+              }}
+            >
               <Command.Input
                 autoFocus
                 placeholder="Add a block"
@@ -194,10 +220,10 @@ export function Palette() {
                 )}
                 {/* Searching ranks across sections, so the best match comes first. */}
                 {scoped || search
-                  ? entries.data?.map(item)
-                  : bySection(entries.data ?? []).map(([group, members]) => (
+                  ? ranked.map(item)
+                  : sections.map(({ key, group, members }) => (
                       <Command.Group
-                        key={group}
+                        key={key}
                         heading={group}
                         className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-ink-faint"
                       >

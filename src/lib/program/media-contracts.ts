@@ -40,6 +40,13 @@ const UNAVAILABLE: Record<
   },
 }
 
+/** How near a block is to running: it can, it needs something first, or it never will. */
+export function runRank(descriptor: OperationDescriptor): 0 | 1 | 2 {
+  const state = descriptor.availability?.state
+  if (!state || state === 'executable') return 0
+  return state === 'authorable_only' ? 2 : 1
+}
+
 /** Why a node of this operation cannot run, in the server's words when it gave any. */
 export function blockedBy(
   descriptor: OperationDescriptor | undefined,
