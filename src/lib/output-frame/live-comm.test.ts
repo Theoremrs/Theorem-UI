@@ -748,3 +748,76 @@ test.each(['matching', 'historical', 'wrong-session', 'wrong-lease', 'gap'] as c
     }
   },
 )
+
+test.each(['open', 'terminal', 'revoked', 'gap'] as const)(
+  'keeps the initial cursor provisional through a binary snapshot retry (%s)',
+  async (outcome) => {
+    const source = Object.assign(new EventTarget(), { close() {} })
+    const readStarted = Promise.withResolvers<void>()
+    const firstBuffer = Promise.withResolvers<Uint8Array>()
+    const second = Promise.withResolvers<Response>()
+    const observed: Array<unknown> = []
+    const bytes = new Uint8Array([0, 128, 255])
+    const digest = await sha256Prefixed(bytes)
+    const binary = { digest, bytes: bytes.length }
+    const callbackBuffer = { ...binary, base64: toBase64(bytes) }
+    const binding = { notebookId: 'n', sessionId: 's', commId: 'c', leaseEpoch: 1 }
+    const emit = (type: string, detail: object = {}) => source.dispatchEvent(
+      new MessageEvent(type, { data: JSON.stringify({ ...binding, type, ...detail }) }),
+    )
+    const snapshot = (count: number, closed = false, lastCallbackSeq = 2) => Response.json({
+      ...binding,
+      schema: 'theorem.notebook-runtime-session/1',
+      status: 'running',
+      comms: { c: {
+        commId: 'c', closed, lastCallbackSeq, state: { count },
+        buffers: [count === 1 ? binary : callbackBuffer], bufferPaths: [['tensor']],
+      } },
+    })
+    let reads = 0
+    const client = createLiveKernelCommClient({
+      ...binding,
+      eventSourceFactory: () => source as unknown as EventSource,
+      fetchFn: async () => ++reads === 1 ? snapshot(1) : second.promise,
+      readBlobBytes: () => {
+        readStarted.resolve()
+        return firstBuffer.promise
+      },
+      onRemoteUpdate: (state, buffers) => observed.push([state.count, [...new Uint8Array(buffers[0])]]),
+      onRemoteCustom: (content, buffers) => observed.push([content, [...new Uint8Array(buffers[0])]]),
+    })
+    try {
+      client.connectEvents()
+      emit('open')
+      await readStarted.promise
+      emit('comm_update', { stateDelta: { count: 2 } })
+      for (const callbackSeq of [1, 2]) {
+        emit('comm_custom', { callbackSeq, content: 'same', buffers: [callbackBuffer] })
+      }
+      firstBuffer.resolve(bytes)
+      await Bun.sleep(0)
+      expect(reads).toBe(2)
+      expect(observed).toEqual([])
+      const closed = outcome === 'terminal' || outcome === 'gap'
+      const lastCallbackSeq = outcome === 'gap' ? 3 : 2
+      if (closed) emit('comm_close', { lastCallbackSeq })
+      second.resolve(outcome === 'revoked'
+        ? new Response(null, { status: 403 })
+        : snapshot(2, closed, lastCallbackSeq))
+      for (let attempt = 0; attempt < 100 &&
+        (client.status().state === 'connecting' || (outcome === 'open' && observed.length < 3)); attempt++) {
+        await Bun.sleep(1)
+      }
+      const messages = [['same', [...bytes]], ['same', [...bytes]]]
+      expect(observed).toEqual(
+        outcome === 'open' ? [[2, [...bytes]], ...messages] :
+          outcome === 'terminal' ? messages : [],
+      )
+      expect(client.status().state).toBe(
+        outcome === 'open' ? 'connected' : outcome === 'terminal' ? 'closed' : 'error',
+      )
+    } finally {
+      client.dispose()
+    }
+  },
+)

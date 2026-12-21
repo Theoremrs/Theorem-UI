@@ -517,33 +517,36 @@ export function createLiveKernelCommClient(
             const comm = snapshot.comms?.[options.commId]
             // An in-flight read can still report an open comm after a close marker.
             if (pendingTerminalSeq !== undefined && comm?.closed === false) continue
-            if (comm?.commId === options.commId && sequence(comm.lastCallbackSeq)) {
-              const high = comm.lastCallbackSeq
-              if (cursor === undefined) {
-                const first = waitingCustom[0]?.callbackSeq
-                cursor = sequence(first) && first > 0 ? Math.min(high, first - 1) : high
-              } else {
-                // Only recover gaps confirmed by the authorized snapshot.
-                // A request already dispatched before the cut may still reply.
-                while (cursor < high) {
-                  if (!callbacks.has(cursor + 1) && writes.size > 0) {
-                    await Promise.allSettled(writes)
-                    if (!current()) return
-                  }
-                  const message = callbacks.get(cursor + 1)
-                  if (!message) throw new Error('Notebook callback gap cannot be recovered.')
-                  await deliverCallback(message, current)
+            const snapshotCursor = comm?.commId === options.commId &&
+              sequence(comm.lastCallbackSeq) ? comm.lastCallbackSeq : undefined
+            const initializeCursor = () => {
+              if (cursor !== undefined || snapshotCursor === undefined) return
+              const first = waitingCustom[0]?.callbackSeq
+              cursor = sequence(first) && first > 0
+                ? Math.min(snapshotCursor, first - 1)
+                : snapshotCursor
+            }
+            if (cursor !== undefined) {
+              if (snapshotCursor === undefined)
+                throw new Error('Notebook callback cursor unavailable.')
+              // Recover only gaps confirmed by the authorized snapshot.
+              while (cursor < snapshotCursor) {
+                if (!callbacks.has(cursor + 1) && writes.size > 0) {
+                  await Promise.allSettled(writes)
                   if (!current()) return
                 }
+                const message = callbacks.get(cursor + 1)
+                if (!message) throw new Error('Notebook callback gap cannot be recovered.')
+                await deliverCallback(message, current)
+                if (!current()) return
               }
-            } else if (cursor !== undefined) {
-              throw new Error('Notebook callback cursor unavailable.')
             }
             if (
               snapshot.status !== 'running' ||
               comm?.commId !== options.commId ||
               comm.closed !== false
             ) {
+              initializeCursor()
               if (cursor !== undefined && comm?.commId === options.commId &&
                   sequence(comm.lastCallbackSeq)) {
                 const high = comm.lastCallbackSeq
@@ -583,6 +586,7 @@ export function createLiveKernelCommClient(
             const buffers = await resolveWireBuffers(comm.buffers, readBlob)
             if (!current()) return
             if (before !== updates || pendingTerminalSeq !== undefined) continue
+            initializeCursor()
             options.onRemoteUpdate(comm.state, buffers, comm.bufferPaths)
             setStatus({ state: 'connected' })
             for (const event of waitingCustom.splice(0)) deliver(event)

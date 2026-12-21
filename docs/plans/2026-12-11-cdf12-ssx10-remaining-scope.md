@@ -173,30 +173,42 @@ references continue to name the shared source and producer.
 
 The mounted React renderer regression selects one canvas view and checks that
 the second canvas and conversation renderer remain unselected, then remounts
-the first. The iframe runtime is stubbed at this test boundary. The signed-in
-three-surface live notebook case and native session readback remain open.
+the first. The iframe runtime is stubbed at this test boundary.
+
+The signed-in local run at UI b0d299a1 and backend 292bfaca3d mounted the
+same notebook output in two saved Spaces and the conversation. Selection
+stayed local, all three received Count 3, and the authorized session read
+confirmed one execution with the same lease and comm. Canvas A reconnected
+in the same page after the SSE socket was cut. Removing B left A connected,
+and a fresh conversation reopened at Count 3. Evidence is in
+`/Volumes/SSD Samsung/ssx10-ordered-flow.QJktO8`. That engine predates
+callback correlation. The standalone browser suite exercises the new
+envelopes with a real Python kernel and fixture HTTP/SSE middleware.
+A signed-in run against the paired native callback contract and deployed
+verification remain open. The original OBJ probe and AC12 copied-data
+and rollback gates retain their separate evidence and requirements.
 
 ### Live output attachment and reconnect
 
-A live AnyWidget subscribes to native notebook events before inspecting the
-session. The renderer waits for the authorized session snapshot to match the
-notebook, session, lease and comm. It resolves and verifies retained buffers
-through the existing artifact store. The live client withholds writes until
-attachment succeeds and invalidates pending work on disconnect, disposal,
-lease loss or closure. Pinned and local AFM views retain their published
-state.
+A live AnyWidget subscribes to native notebook events before reading the
+authorized session snapshot. The client checks the notebook, session,
+lease and comm, verifies retained buffers through the artifact store,
+and withholds writes until attachment completes. Pinned and local AFM
+views retain their published state.
 
-The native event stream carries future updates and a lag signal but offers no
-snapshot cursor or custom-message replay. If a state update overlaps an
-attachment read, the client repeats the read within a bounded attachment
-window. Custom events received during that read retain their delivery order.
-Events missed during disconnection are outside the replay contract. A
-continuous overlap or an unavailable session fails attachment visibly.
+SSE and the authorized snapshot are the state authorities. The client
+retries an overlapping state read within a bounded window and establishes
+its initial callback cursor only once that read is stable or a verified
+terminal snapshot is ready to drain. HTTP mutation responses cannot roll
+back newer streamed state. Identical state updates remain eligible for
+delivery.
 
-Once attached, the session stream is the ordered source of widget state and
-custom messages. Native mutation responses also carry these values, so the
-client uses those responses for request success, refusals and closure only.
-An HTTP response cannot roll back a newer streamed value or deliver a custom
-message twice. Streamed values are applied even when they match an earlier
-local write, since another participant can restore that value after an
-intervening change.
+On servers that advertise a callback cursor, HTTP and SSE custom callback
+copies share a per-comm sequence. The client normally delivers callbacks
+through SSE and can recover an acknowledged copy after a stream cut once
+the authorized snapshot confirms its cursor. Sequence preserves distinct
+callbacks with identical content and buffers. Closure drains through the
+terminal cursor before committing closed status. The protocol has no
+general replay of ephemeral callbacks. The client reports unrecoverable
+gaps and preserves authority fencing on disposal and lease loss. Older
+servers continue to use SSE-only callback delivery.
