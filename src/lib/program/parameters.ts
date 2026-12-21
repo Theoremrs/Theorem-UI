@@ -84,3 +84,26 @@ export function declaredParameters(
     )
   })
 }
+
+/**
+ * The parameters whose widget steps aside for a port: a wire feeds it and the node holds
+ * no value of its own. Theorem reads the node's own value before the wire's, so a value
+ * that is there is what runs and stays on screen, and an unwired port feeds nothing.
+ */
+export function wiredParameters(
+  node: ProgramNode,
+  wired: (name: string) => boolean,
+): Set<string> {
+  return new Set(
+    declaredParameters(node)
+      .map((parameter) => parameter.name)
+      .filter((name) => {
+        const own = node.parameters?.[name]
+        return (
+          (own === undefined || own === '') &&
+          node.inputs.some((port) => port.id === name) &&
+          wired(name)
+        )
+      }),
+  )
+}

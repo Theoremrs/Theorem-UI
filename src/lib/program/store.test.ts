@@ -157,6 +157,7 @@ describe('program document', () => {
                 properties: {
                   width: { type: 'integer', default: 0 },
                   grayscale: { type: 'boolean', default: false },
+                  prompt: { type: 'string', default: '' },
                   label: { type: 'string' },
                 },
               },

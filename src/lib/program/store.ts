@@ -785,8 +785,12 @@ export function nodeFromEntry(
   const declared = entry.contract
     ? declaredParameters({ contract: entry.contract })
     : []
+  // An empty default is not written: Theorem reads a node's own value ahead of a wired
+  // one, so an empty prompt here would silence the wire.
   const defaults = declared.flatMap((parameter) =>
-    parameter.defaultValue === undefined || parameter.defaultValue === null
+    parameter.defaultValue === undefined ||
+    parameter.defaultValue === null ||
+    parameter.defaultValue === ''
       ? []
       : [[parameter.name, parameter.defaultValue]],
   )

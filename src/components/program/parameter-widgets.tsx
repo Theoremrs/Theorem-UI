@@ -27,7 +27,11 @@ import { Button } from '@/components/ui/button'
 import { uploadImage } from '@/lib/program/media-api'
 import { describeError } from '@/lib/theorem/client'
 import type { ProgramNode } from '@/lib/program/contracts'
-import { declaredParameters, isLongParameter } from '@/lib/program/parameters'
+import {
+  declaredParameters,
+  isLongParameter,
+  wiredParameters,
+} from '@/lib/program/parameters'
 import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
 import { ImageFileButton, MediaImage } from './media-image'
@@ -183,18 +187,31 @@ function WidgetRow({
   nodeId,
   parameter,
   value,
+  onPort,
 }: {
   nodeId: string
   parameter: Parameter
   value: unknown
+  /** The node has an input port of this name, wired or not. */
+  onPort: boolean
 }) {
   const setParameter = useProgramDoc((doc) => doc.setParameter)
   const promote = useProgramDoc((doc) => doc.promoteParameter)
+  const demote = useProgramDoc((doc) => doc.demoteParameter)
   const shown = value ?? parameter.defaultValue
-  // A cleared control goes back to its default, which is what it then shows.
+  // A cleared control goes back to its default, which is what it then shows. An empty
+  // default is left unset: Theorem would read an empty value ahead of a wired one.
   const commit = (next: unknown) =>
-    setParameter(nodeId, parameter.name, next ?? parameter.defaultValue)
+    setParameter(
+      nodeId,
+      parameter.name,
+      next ??
+        (parameter.defaultValue === '' ? undefined : parameter.defaultValue),
+    )
   const { title } = parameter
+  const portLabel = onPort
+    ? `Stop feeding ${title} from a port`
+    : `Feed ${title} from a port`
   return (
     <li className="flex min-h-8 items-center gap-2 px-3 text-xs">
       <span className="w-16 shrink-0 truncate text-ink-muted" title={title}>
@@ -249,9 +266,14 @@ function WidgetRow({
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={`Feed ${title} from a port`}
-          title={`Feed ${title} from a port`}
-          onClick={() => promote(nodeId, parameter.name, parameter.portShape!)}
+          aria-label={portLabel}
+          aria-pressed={onPort}
+          title={portLabel}
+          onClick={() =>
+            onPort
+              ? demote(nodeId, parameter.name)
+              : promote(nodeId, parameter.name, parameter.portShape!)
+          }
         >
           <Icon.Link className="size-3" />
         </Button>
@@ -260,12 +282,16 @@ function WidgetRow({
   )
 }
 
-/** A parameter fed by a port shows as that port, so its widget steps aside. */
+/** A parameter a wire feeds shows as that port, so its widget steps aside. */
 export function ParameterWidgets({ node }: { node: ProgramNode }) {
+  const edges = useProgramDoc((doc) => doc.program?.edges)
+  const wired = wiredParameters(node, (name) =>
+    Boolean(
+      edges?.some((edge) => edge.to_node === node.id && edge.to_port === name),
+    ),
+  )
   const rows = declaredParameters(node).filter(
-    (parameter) =>
-      !isLongParameter(parameter) &&
-      !node.inputs.some((port) => port.id === parameter.name),
+    (parameter) => !isLongParameter(parameter) && !wired.has(parameter.name),
   )
   if (rows.length === 0) return null
   return (
@@ -276,6 +302,7 @@ export function ParameterWidgets({ node }: { node: ProgramNode }) {
           nodeId={node.id}
           parameter={parameter}
           value={node.parameters?.[parameter.name]}
+          onPort={node.inputs.some((port) => port.id === parameter.name)}
         />
       ))}
     </ul>

@@ -591,3 +591,72 @@ test('grants that did not load are an error, not an empty list', async () => {
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).not.toContain('Approve a run to allow repeats')
 })
+
+test('a prompt stays on the node until a wire supplies it', async () => {
+  fake = installMediaFake({})
+  // The catalog gives image_generate `prompt` twice: an input port and a parameter.
+  const node = (parameters: Record<string, unknown>) =>
+    ({
+      id: 'generate',
+      block_id: BLOCK,
+      contract: contract({
+        prompt: {
+          type: 'string',
+          title: 'Prompt',
+          default: '',
+          'x-control': 'textarea',
+          'x-port-shape': 'theorem.text.v1',
+        },
+      }),
+      inputs: [{ id: 'prompt', shape_id: 'theorem.text.v1' }],
+      outputs: [],
+      parameters,
+    }) as unknown as ProgramNode
+  const Widgets = () => {
+    const current = useProgramDoc((doc) => doc.program!.nodes[0]!)
+    return <ParameterWidgets node={current} />
+  }
+  const draw = async (
+    parameters: Record<string, unknown>,
+    edges: Array<unknown>,
+  ) => {
+    await cleanup()
+    open({
+      ...program('advisory', 'advisory'),
+      nodes: [node(parameters)],
+      edges,
+    } as ProgramDefinition)
+    const { container } = await view(<Widgets />)
+    return container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Prompt"]',
+    )
+  }
+  const wire = {
+    id: 'w',
+    from_node: 'text',
+    from_port: 'out',
+    to_node: 'generate',
+    to_port: 'prompt',
+  }
+  const box = (await draw({ prompt: 'A courtyard' }, []))!
+  expect(box.value).toBe('A courtyard')
+
+  // Cleared, it is left unset: an empty value would be read ahead of a later wire.
+  const set = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(box),
+    'value',
+  )!.set!
+  await act(async () => {
+    box.focus()
+    set.call(box, '')
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => box.blur())
+  expect(useProgramDoc.getState().program?.nodes[0]!.parameters).toEqual({})
+
+  expect(await draw({}, [wire])).toBeNull()
+  // Its own value is what Theorem runs, so it stays in view beside the wire.
+  expect((await draw({ prompt: 'A courtyard' }, [wire]))?.value).toBe(
+    'A courtyard',
+  )
+})

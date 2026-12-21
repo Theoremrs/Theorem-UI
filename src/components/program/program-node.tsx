@@ -45,7 +45,7 @@ import type {
 } from '@/lib/program/contracts'
 import { blockedBy } from '@/lib/program/media-contracts'
 import { useOperations } from '@/lib/program/operations'
-import { declaredParameters } from '@/lib/program/parameters'
+import { declaredParameters, wiredParameters } from '@/lib/program/parameters'
 import { AFFORDANCE_BLOCK, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { ComboControl, ParameterWidgets } from './parameter-widgets'
@@ -140,7 +140,7 @@ function portHandle(port: ProgramPort, direction: 'in' | 'out') {
   }
 }
 
-/** A port a parameter arrived on can hand it back to the node's widget. */
+/** A wire that supplies a parameter can hand it back to the node's widget. */
 function DemoteButton({
   nodeId,
   name,
@@ -397,7 +397,9 @@ export const ProgramNodeView = memo(function ProgramNodeView({
   const { node, connected, unknown } = data
   const [expanded, setExpanded] = useState(false)
   const ports = allPorts(node)
-  const declared = new Set(declaredParameters(node).map((entry) => entry.name))
+  const wired = wiredParameters(node, (name) =>
+    Boolean(connected?.includes(`in:${name}`)),
+  )
   // The rows an edge lands on always show: a handle has to exist to carry it.
   const shown =
     expanded || unknown || ports.length <= COLLAPSE_ABOVE
@@ -423,7 +425,7 @@ export const ProgramNodeView = memo(function ProgramNodeView({
               nodeId={id}
               port={port}
               direction={direction}
-              parameter={declared.has(port.id)}
+              parameter={wired.has(port.id)}
             />
           ))}
           {hiddenCount > 0 && (
@@ -675,10 +677,12 @@ export const SchemaNodeView = memo(function SchemaNodeView({
   data,
   selected,
 }: NodeProps<ProgramFlowNode>) {
-  const { node } = data
+  const { node, connected } = data
   const ports = allPorts(node)
   const parameters = declaredParameters(node)
-  const declared = new Set(parameters.map((entry) => entry.name))
+  const wired = wiredParameters(node, (name) =>
+    Boolean(connected?.includes(`in:${name}`)),
+  )
   // An upload block takes its image from the person, not from a table of this tenant.
   const uploads = parameters.some((entry) => entry.control === 'image_upload')
   return (
@@ -700,7 +704,7 @@ export const SchemaNodeView = memo(function SchemaNodeView({
             nodeId={id}
             port={port}
             direction={direction}
-            parameter={declared.has(port.id)}
+            parameter={wired.has(port.id)}
           />
         ))}
         {node.kind === 'compound' && <StackRows nodeId={id} />}
