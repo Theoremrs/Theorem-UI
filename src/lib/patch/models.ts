@@ -7,6 +7,7 @@
 // The turning is plain quaternion arithmetic, kept here so nothing but the layer needs
 // a 3D library.
 import { create } from 'zustand'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { assetUrl } from './assets'
 import { kindForName } from './kinds'
 import type { Item, JsonValue } from './types'
@@ -188,17 +189,19 @@ const sameMarks = (a: ReadonlyArray<ShownMark> | undefined, b: ReadonlyArray<Sho
 export type PartHit = { body: number; triangle: number; point: [number, number, number] }
 
 type Picker = (key: string, x: number, y: number) => PartHit | undefined
-const pickers = new Set<Picker>()
+const pickers = new Map<Picker, number>()
 
 /** A drawing surface offers to say what of its parts is under a point. */
 export function offerPicker(picker: Picker): () => void {
-  pickers.add(picker)
+  pickers.set(picker, useScopedCanvasViews.getState().epoch)
   return () => pickers.delete(picker)
 }
 
 /** What of the part at spot `key` is under the client point `x`, `y`, if any. */
 export function pickPart(key: string, x: number, y: number): PartHit | undefined {
-  for (const picker of pickers) {
+  const { epoch } = useScopedCanvasViews.getState()
+  for (const [picker, mountedEpoch] of pickers) {
+    if (mountedEpoch !== epoch) continue
     const hit = picker(key, x, y)
     if (hit) return hit
   }
@@ -325,7 +328,7 @@ type Layer = {
   pending: () => Array<string>
 }
 
-const layers = new Set<Layer>()
+const layers = new Map<Layer, number>()
 /** What layers still held when they went: kept, so a leak outlives its layer. */
 const leftBehind: LayerResources = { renderers: 0, geometries: 0, textures: 0, programs: 0 }
 
@@ -334,7 +337,7 @@ const leftBehind: LayerResources = { renderers: 0, geometries: 0, textures: 0, p
  * has let go of its own work) counts whatever it still holds as left behind.
  */
 export function offerLayer(layer: Layer): () => void {
-  layers.add(layer)
+  layers.set(layer, useScopedCanvasViews.getState().epoch)
   return () => {
     if (!layers.delete(layer)) return
     const held = layer.resources()
@@ -345,8 +348,12 @@ export function offerLayer(layer: Layer): () => void {
   }
 }
 
-const layerOf = (viewId: string) =>
-  [...layers].reverse().find((layer) => layer.viewId === viewId)
+const layerOf = (viewId: string) => {
+  const { epoch } = useScopedCanvasViews.getState()
+  return [...layers.keys()].reverse().find(
+    (layer) => layer.viewId === viewId && layers.get(layer) === epoch,
+  )
+}
 
 /** The last frame the model layer of canvas view `viewId` drew. */
 export function drawnFrame(viewId: string): DrawnFrame | undefined {
@@ -377,7 +384,7 @@ export function layerRenderer(viewId: string): LayerRenderer | undefined {
 /** What every model layer on the page owns now. */
 export function layerResources(): LayerResources {
   const total: LayerResources = { ...leftBehind }
-  for (const layer of layers) {
+  for (const layer of layers.keys()) {
     const owned = layer.resources()
     total.renderers += owned.renderers
     total.geometries += owned.geometries
@@ -389,5 +396,5 @@ export function layerResources(): LayerResources {
 
 /** Work still waiting in any model layer on the page. */
 export function layerPending(): Array<string> {
-  return [...layers].flatMap((layer) => layer.pending())
+  return [...layers.keys()].flatMap((layer) => layer.pending())
 }

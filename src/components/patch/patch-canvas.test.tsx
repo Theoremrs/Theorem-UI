@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
-import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { savePersistedViewport, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { dispatchCdfSurfaceCommand, getCdfSurfaceCommandAudit } from '@/lib/cdf/surface-commands'
 import { cameraOf } from '@/lib/patch/world'
 import { createLocalHost } from '@/lib/patch/local-host'
@@ -9,6 +9,10 @@ import { createPatchStore } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Patch } from '@/lib/patch/types'
 import { PatchCanvas } from './patch-canvas'
+
+beforeEach(() => {
+  useScopedCanvasViews.setState({ owner: { tenantId: 'fixture', principalId: 'alice' } })
+})
 
 const stores: Array<PatchStore> = []
 afterEach(async () => {
@@ -89,6 +93,14 @@ const namedButton = (element: Element | null, name: string) =>
   )
 
 describe('patch canvas', () => {
+  test('opens a saved owner viewport instead of queuing the first fit', async () => {
+    const viewport = { x: 43, y: -28, zoom: 0.6 }
+    savePersistedViewport(useScopedCanvasViews.getState().owner, 'patch:c1', 'patch-view:c1', viewport)
+    const { container } = await mount()
+    expect(container.querySelector('[data-slot="shared-canvas-host"]')?.getAttribute('data-canvas-lod')).toBe('summary')
+    expect(useScopedCanvasViews.getState().views['patch-view:c1']?.viewport).toEqual(viewport)
+  })
+
   test('Alt+P and the graph command share only the visible canvas camera', async () => {
     const { container, store } = await mount()
     const surface = container.querySelector<HTMLElement>('[data-cdf-role-surface="graph"]')!

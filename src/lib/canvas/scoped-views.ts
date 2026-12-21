@@ -4,7 +4,7 @@
 // Common host code never implies a singleton canvas or shared global view state:
 // every mounted canvas host binds an explicit (canvasId, canvasViewId) pair.
 import { create } from 'zustand'
-import { mutate } from '@/lib/theorem/client'
+import { bootstrap, mutate, subscribeSessionOwner } from '@/lib/theorem/client'
 
 export type CanvasViewport = {
   x: number
@@ -58,17 +58,30 @@ export function lodForZoom(zoom: number): CanvasLod {
 
 const DEFAULT_VIEWPORT: CanvasViewport = { x: 0, y: 0, zoom: 1 }
 
-function storageKey(canvasId: string, viewId: string): string {
-  return `theorem:canvas-view:v1:${encodeURIComponent(canvasId)}:${encodeURIComponent(viewId)}`
+type ViewportOwner = { tenantId: string; principalId: string }
+
+export function ownedCanvasStorageKey(
+  prefix: string,
+  owner: ViewportOwner,
+  ...viewParts: string[]
+): string {
+  return [prefix, owner.tenantId, owner.principalId, ...viewParts]
+    .map((part, index) => index === 0 ? part : encodeURIComponent(part))
+    .join(':')
+}
+
+function storageKey(owner: ViewportOwner, canvasId: string, viewId: string): string {
+  return ownedCanvasStorageKey('theorem:canvas-view:v2', owner, canvasId, viewId)
 }
 
 export function readPersistedViewport(
   canvasId: string,
   viewId: string,
+  owner: ViewportOwner | null | undefined,
 ): CanvasViewport | undefined {
-  if (typeof window === 'undefined') return undefined
+  if (!owner || typeof window === 'undefined') return undefined
   try {
-    const raw = window.localStorage.getItem(storageKey(canvasId, viewId))
+    const raw = window.localStorage.getItem(storageKey(owner, canvasId, viewId))
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as Partial<CanvasViewport>
     if (
@@ -88,20 +101,28 @@ export function readPersistedViewport(
   return undefined
 }
 
-function savePersistedViewport(canvasId: string, viewId: string, viewport: CanvasViewport): void {
-  if (typeof window === 'undefined') return
+export function savePersistedViewport(
+  owner: ViewportOwner | null | undefined,
+  canvasId: string,
+  viewId: string,
+  viewport: CanvasViewport,
+): void {
+  if (!owner || typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(storageKey(canvasId, viewId), JSON.stringify(viewport))
+    window.localStorage.setItem(storageKey(owner, canvasId, viewId), JSON.stringify(viewport))
   } catch {
     // Storage quota or private browsing errors stay non-fatal.
   }
 }
 
 type ScopedCanvasViewStore = {
+  // A document has one authenticated viewport owner. A new epoch drops all mounted views.
+  owner: ViewportOwner | null | undefined
+  epoch: number
   views: Record<string, ScopedCanvasViewState>
   openView: (viewId: string, canvasId: string, initialViewport?: CanvasViewport) => ScopedCanvasViewState
-  closeView: (viewId: string) => void
-  setViewport: (viewId: string, viewport: CanvasViewport) => void
+  closeView: (viewId: string, epoch?: number) => void
+  setViewport: (viewId: string, viewport: CanvasViewport, epoch?: number) => void
   setSelection: (viewId: string, nodeIds: string[]) => void
   setFocusedNode: (viewId: string, nodeId: string | null) => void
   setActiveEditorNode: (viewId: string, nodeId: string | null) => void
@@ -111,6 +132,8 @@ type ScopedCanvasViewStore = {
 }
 
 export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => ({
+  owner: undefined,
+  epoch: 0,
   views: {},
 
   openView: (viewId, canvasId, initialViewport) => {
@@ -118,7 +141,7 @@ export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => 
     if (existing && existing.canvasId === canvasId) {
       return existing
     }
-    const savedViewport = initialViewport ?? readPersistedViewport(canvasId, viewId)
+    const savedViewport = initialViewport ?? readPersistedViewport(canvasId, viewId, get().owner)
     const viewport = savedViewport ?? DEFAULT_VIEWPORT
     const created: ScopedCanvasViewState = {
       viewId,
@@ -135,21 +158,21 @@ export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => 
     return created
   },
 
-  closeView: (viewId) => {
+  closeView: (viewId, epoch) => {
     // Closing a view releases only transient mounted state; saved canvas composition and runs remain intact (C-10/C-11).
     set((state) => {
-      if (!(viewId in state.views)) return state
+      if ((epoch !== undefined && epoch !== state.epoch) || !(viewId in state.views)) return state
       const next = { ...state.views }
       delete next[viewId]
       return { views: next }
     })
   },
 
-  setViewport: (viewId, viewport) => {
+  setViewport: (viewId, viewport, epoch) => {
     set((state) => {
       const current = state.views[viewId]
-      if (!current) return state
-      savePersistedViewport(current.canvasId, viewId, viewport)
+      if (!current || (epoch !== undefined && epoch !== state.epoch)) return state
+      savePersistedViewport(state.owner, current.canvasId, viewId, viewport)
       return {
         views: {
           ...state.views,
@@ -221,6 +244,57 @@ export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => 
 
   reset: () => set({ views: {} }),
 }))
+
+let observingPageLifecycle = false
+let pendingOwner: Promise<void> | undefined
+
+function refreshCanvasViewportOwner(freshAfterReturn = false): Promise<void> {
+  // A lifecycle return can follow a cookie change while a prior request is still in flight.
+  // Ordinary mounts share a request, but a return must supersede it in the bootstrap client.
+  if (!freshAfterReturn && pendingOwner) return pendingOwner
+  const promise = bootstrap(true).then(
+    () => undefined,
+    () => undefined,
+  ).finally(() => {
+    if (pendingOwner === promise) pendingOwner = undefined
+  })
+  pendingOwner = promise
+  return promise
+}
+
+export function startCanvasViewportOwner(): Promise<void> {
+  if (!observingPageLifecycle) {
+    observingPageLifecycle = true
+    subscribeSessionOwner((owner) => {
+      useScopedCanvasViews.setState((state) => {
+        if (state.owner === owner ||
+            (state.owner && owner &&
+             state.owner.tenantId === owner.tenantId &&
+             state.owner.principalId === owner.principalId)) return state
+        return { owner, epoch: state.epoch + 1, views: {} }
+      })
+    })
+    window.addEventListener('pagehide', invalidateCanvasViewportOwner)
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) void refreshCanvasViewportOwner(true)
+    })
+    window.addEventListener('focus', () => {
+      if (document.visibilityState !== 'hidden') void refreshCanvasViewportOwner(true)
+    })
+  }
+  return useScopedCanvasViews.getState().owner
+    ? Promise.resolve()
+    : refreshCanvasViewportOwner()
+}
+
+export function invalidateCanvasViewportOwner(): void {
+  pendingOwner = undefined
+  useScopedCanvasViews.setState(({ epoch }) => ({
+    owner: undefined,
+    epoch: epoch + 1,
+    views: {},
+  }))
+}
 
 /**
  * Native HTTP lifecycle client over `/api/spaces/v1` for creating, listing,

@@ -372,6 +372,7 @@ function Canvas({
 
   // A canvas nobody has looked at yet opens with everything in sight. It waits until
   // every node has been measured, so the fit is to the real picture and not to a guess.
+  const viewportOwner = useScopedCanvasViews((state) => state.owner)
   const opening = useRef<{ id: string; pending: boolean }>(undefined)
   const allMeasured =
     nodes.length > 0 && nodes.every((node) => node.measured?.width)
@@ -383,12 +384,12 @@ function Canvas({
         id: patchId,
         pending:
           hasNodes &&
-          !readPersistedViewport(`patch:${patchId}`, `patch-view:${patchId}`),
+          !readPersistedViewport(`patch:${patchId}`, `patch-view:${patchId}`, viewportOwner),
       }
     if (!opening.current.pending || !allMeasured) return
     opening.current.pending = false
     void flow.fitView(FIT)
-  }, [patchId, hasNodes, allMeasured, flow])
+  }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(

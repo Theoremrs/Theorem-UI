@@ -13,7 +13,9 @@
 // React Flow handles every gesture. Any other camera tilts the canvas's renderer box
 // about its middle, which is the pivot; React Flow's pan and zoom still say which part
 // of the canvas is in the middle and how large it is.
+import { useMemo } from 'react'
 import { create } from 'zustand'
+import { ownedCanvasStorageKey, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 
 export type Projection = 'perspective' | 'orthographic'
 
@@ -300,11 +302,14 @@ export function groundUnder(
   return { x: hit[0]! + frame.box.width / 2, y: frame.box.height / 2 - hit[1]! }
 }
 
-const STORAGE_PREFIX = 'theorem.patch.world.'
+function cameraStorageKey(viewId: string): string | undefined {
+  const { owner } = useScopedCanvasViews.getState()
+  return owner ? ownedCanvasStorageKey('theorem:patch-world:v2', owner, viewId) : undefined
+}
 
-function read(viewId: string): WorldCamera {
+function read(viewId: string, key = cameraStorageKey(viewId)): WorldCamera {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_PREFIX + viewId)
+    const raw = key && typeof window !== 'undefined' ? window.localStorage.getItem(key) : null
     // A canvas opens on the tilted ground until its person chooses another view
     // (owner, 2026-12-12: the three-quarter view is the one to live with).
     if (!raw) return HOME
@@ -326,10 +331,13 @@ function read(viewId: string): WorldCamera {
 /** Each canvas view's camera, for this person on this device. */
 export const useWorldCameras = create<{
   cameras: Readonly<Record<string, WorldCamera>>
-  set: (viewId: string, camera: WorldCamera) => void
+  set: (viewId: string, camera: WorldCamera, epoch?: number) => void
 }>((set) => ({
   cameras: {},
-  set: (viewId, camera) => {
+  set: (viewId, camera, epoch) => {
+    const authority = useScopedCanvasViews.getState()
+    if (authority.owner === undefined || (epoch !== undefined && epoch !== authority.epoch)) return
+    const key = cameraStorageKey(viewId)
     const next = {
       yawDeg: wrapYaw(camera.yawDeg),
       pitchDeg: clampPitch(camera.pitchDeg),
@@ -338,28 +346,43 @@ export const useWorldCameras = create<{
     }
     set((state) => ({ cameras: { ...state.cameras, [viewId]: next } }))
     try {
-      globalThis.localStorage?.setItem(
-        STORAGE_PREFIX + viewId,
-        JSON.stringify(next),
-      )
+      if (key && typeof window !== 'undefined') window.localStorage.setItem(key, JSON.stringify(next))
     } catch {
       // A full or refused storage keeps the camera for this page only.
     }
   },
 }))
 
+// Only this document's current owner has a mounted camera cache.
+useScopedCanvasViews.subscribe((state, previous) => {
+  if (state.epoch !== previous.epoch || state.owner !== previous.owner) {
+    useWorldCameras.setState({ cameras: {} })
+  }
+})
+
+export function forgetWorldCamera(viewId: string): void {
+  const key = cameraStorageKey(viewId)
+  try {
+    if (key && typeof window !== 'undefined') window.localStorage.removeItem(key)
+  } catch {
+    // Storage can be unavailable independently of the mounted view.
+  }
+  useWorldCameras.setState((state) => ({ cameras: { ...state.cameras, [viewId]: HOME } }))
+}
+
 export function cameraOf(viewId: string): WorldCamera {
-  const known = useWorldCameras.getState().cameras[viewId]
-  if (known) return known
-  const stored = read(viewId)
-  useWorldCameras.setState((state) => ({
-    cameras: { ...state.cameras, [viewId]: stored },
-  }))
-  return stored
+  return useWorldCameras.getState().cameras[viewId] ?? read(viewId)
 }
 
 export function useWorldCamera(viewId: string | undefined): WorldCamera {
-  return useWorldCameras((state) =>
-    viewId ? (state.cameras[viewId] ?? cameraOf(viewId)) : PLAN,
+  const stored = useWorldCameras((state) => viewId ? state.cameras[viewId] : undefined)
+  const owner = useScopedCanvasViews((state) => state.owner)
+  const key = viewId && owner
+    ? ownedCanvasStorageKey('theorem:patch-world:v2', owner, viewId)
+    : undefined
+  const initial = useMemo(
+    () => viewId && key && !stored ? read(viewId, key) : viewId ? HOME : PLAN,
+    [viewId, key, stored],
   )
+  return stored ?? initial
 }

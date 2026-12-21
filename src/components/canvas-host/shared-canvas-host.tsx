@@ -60,6 +60,7 @@ import type {
 } from 'react'
 import {
   readPersistedViewport,
+  startCanvasViewportOwner,
   useScopedCanvasViews,
 } from '@/lib/canvas/scoped-views'
 import type { CanvasLod, SavedCanvasSummary } from '@/lib/canvas/scoped-views'
@@ -77,9 +78,20 @@ export function SharedCanvasProvider({ children }: { children: ReactNode }) {
   if (alreadyProvided) {
     return <>{children}</>
   }
+  return <OwnedCanvasProvider>{children}</OwnedCanvasProvider>
+}
+
+function OwnedCanvasProvider({ children }: { children: ReactNode }) {
+  const owner = useScopedCanvasViews((state) => state.owner)
+  const epoch = useScopedCanvasViews((state) => state.epoch)
+  useEffect(() => {
+    void startCanvasViewportOwner()
+  }, [])
+
+  if (owner === undefined) return null
   return (
     <SharedCanvasProviderContext.Provider value={true}>
-      <ReactFlowProvider>{children}</ReactFlowProvider>
+      <ReactFlowProvider key={epoch}>{children}</ReactFlowProvider>
     </SharedCanvasProviderContext.Provider>
   )
 }
@@ -370,6 +382,8 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   const setFocusedNode = useScopedCanvasViews((s) => s.setFocusedNode)
   const setActiveEditorNode = useScopedCanvasViews((s) => s.setActiveEditorNode)
   const setOutlineMode = useScopedCanvasViews((s) => s.setOutlineMode)
+  const owner = useScopedCanvasViews((s) => s.owner)
+  const epoch = useScopedCanvasViews((s) => s.epoch)
   const viewState = useScopedCanvasViews((s) => s.views[canvasViewId])
 
   // Read any persisted viewport synchronously on initial render so `<ReactFlow defaultViewport>`
@@ -379,17 +393,17 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
       const view = useScopedCanvasViews.getState().views[canvasViewId]
       return view?.hasViewport && view.canvasId === canvasId
         ? view.viewport
-        : readPersistedViewport(canvasId, canvasViewId)
+        : readPersistedViewport(canvasId, canvasViewId, owner)
     },
-    [canvasId, canvasViewId],
+    [canvasId, canvasViewId, owner],
   )
 
   useLayoutEffect(() => {
     openView(canvasViewId, canvasId, initialPersistedViewport)
     return () => {
-      closeView(canvasViewId)
+      closeView(canvasViewId, epoch)
     }
-  }, [canvasId, canvasViewId, closeView, initialPersistedViewport, openView])
+  }, [canvasId, canvasViewId, closeView, epoch, initialPersistedViewport, openView])
 
   const lod: CanvasLod = viewState?.lod ?? 'interactive'
   const outlineMode = viewState?.outlineMode ?? false
@@ -399,10 +413,11 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
 
   const handleMoveEnd: OnMoveEnd = useCallback(
     (event, viewport: Viewport) => {
-      setViewport(canvasViewId, viewport)
+      if (epoch !== useScopedCanvasViews.getState().epoch) return
+      setViewport(canvasViewId, viewport, epoch)
       onMoveEnd?.(event, viewport)
     },
-    [canvasViewId, onMoveEnd, setViewport],
+    [canvasViewId, epoch, onMoveEnd, setViewport],
   )
 
   const handleSelectionChange: OnSelectionChangeFunc<TNode, TEdge> = useCallback(

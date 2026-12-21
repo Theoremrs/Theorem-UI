@@ -48,8 +48,6 @@ const step = (name) => {
 }
 const NODE_WIDTH = 200
 const viewIdOf = (patchId) => `patch-view:${patchId}`
-const viewportKey = (patchId) =>
-  `theorem:canvas-view:v1:${encodeURIComponent(`patch:${patchId}`)}:${encodeURIComponent(viewIdOf(patchId))}`
 
 /** Column-major 4x4 times a 4-vector, as WebGL reads it. */
 function apply(m, v) {
@@ -92,8 +90,10 @@ async function readOwner(page, patchId, nodeId = NODE_ID) {
 async function openCanvas(h, page, patchId, { viewport } = {}) {
   if (viewport) {
     await page.evaluate(
-      ({ key, viewport }) => localStorage.setItem(key, JSON.stringify(viewport)),
-      { key: viewportKey(patchId), viewport },
+      ({ patchId, viewport }) => window.__theoremProductRuntime.world.seedViewport(
+        `patch:${patchId}`, `patch-view:${patchId}`, viewport,
+      ),
+      { patchId, viewport },
     )
   }
   await h.waitForProductRuntime(page, `/spaces?patch=${encodeURIComponent(patchId)}`)
@@ -908,11 +908,12 @@ async function viewIsolation(h, request) {
       const reopenedFrom = await page.evaluate(
         async ({ spaceId, viewId }) => {
           const rt = window.__theoremProductRuntime
+          const applyCamera = rt.world.bindCameraSetter(viewId)
           const record = await rt.fetchSpaceSavedViews(spaceId)
           const bookmark = record.bookmarks[viewId]
           if (!bookmark) return { found: false, revision: record.revision }
           const saved = rt.cameraFromBookmark(bookmark)
-          rt.world.setCamera(viewId, {
+          applyCamera({
             yawDeg: saved.yawDeg,
             pitchDeg: saved.pitchDeg,
             projection: saved.projection,

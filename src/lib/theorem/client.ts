@@ -112,6 +112,19 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
 let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
+let bootstrapGeneration = 0
+
+type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
+
+export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+  sessionOwnerListeners.add(listener)
+  return () => { sessionOwnerListeners.delete(listener) }
+}
+
+function publishSessionOwner(owner: SessionOwner | null): void {
+  for (const listener of sessionOwnerListeners) listener(owner)
+}
 
 /** Returns the most recently fetched CSRF token without triggering a network call. */
 export function cachedCsrfToken(): string | undefined {
@@ -128,6 +141,7 @@ function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
   window.addEventListener('pagehide', () => {
+    bootstrapGeneration++
     bootstrapPromise = undefined
     latestCsrfToken = undefined
   })
@@ -137,14 +151,23 @@ function forgetSessionOnLeave() {
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
-    bootstrapPromise = theorem()
-      .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+    const generation = ++bootstrapGeneration
+    bootstrapPromise = Promise.resolve()
+      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
       .then((session) => {
-        if (session.csrfToken) latestCsrfToken = session.csrfToken
+        if (generation === bootstrapGeneration) {
+          latestCsrfToken = session.csrfToken
+          const { tenantId, principalId } = session
+          publishSessionOwner(tenantId && principalId ? { tenantId, principalId } : null)
+        }
         return session
       })
       .catch((error: unknown) => {
-        bootstrapPromise = undefined
+        if (generation === bootstrapGeneration) {
+          bootstrapPromise = undefined
+          latestCsrfToken = undefined
+          publishSessionOwner(null)
+        }
         throw error
       })
   }

@@ -344,11 +344,13 @@ async function captureProductReviewRenders(storageStatePath) {
       },
       { parts: RENDER_PARTS },
     )
-    const viewKey = `theorem:canvas-view:v1:${encodeURIComponent(`patch:${showcase.patchId}`)}:${encodeURIComponent(`patch-view:${showcase.patchId}`)}`
-    await widePage.evaluate(
-      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 480, y: 300, zoom: 1.4 })),
-      { key: viewKey },
+    const seedShowcaseViewport = (pg, viewport) => pg.evaluate(
+      ({ patchId, viewport }) => window.__theoremProductRuntime.world.seedViewport(
+        `patch:${patchId}`, `patch-view:${patchId}`, viewport,
+      ),
+      { patchId: showcase.patchId, viewport },
     )
+    await seedShowcaseViewport(widePage, { x: 480, y: 300, zoom: 1.4 })
     const openShowcase = async (pg) => {
       await pg.goto(`${ORIGIN}/spaces?patch=${encodeURIComponent(showcase.patchId)}`, {
         waitUntil: 'domcontentloaded',
@@ -479,10 +481,8 @@ async function captureProductReviewRenders(storageStatePath) {
     const narrowPage = await narrowCtx.newPage()
     await narrowPage.emulateMedia({ colorScheme: 'light' })
     await narrowPage.goto(`${ORIGIN}/spaces`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-    await narrowPage.evaluate(
-      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 40, y: 220, zoom: 0.8 })),
-      { key: viewKey },
-    )
+    await narrowPage.waitForFunction(() => !!window.__theoremProductRuntime?.world)
+    await seedShowcaseViewport(narrowPage, { x: 40, y: 220, zoom: 0.8 })
     await openShowcase(narrowPage)
     await narrowPage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'spaces-3d-narrow-light.png'),

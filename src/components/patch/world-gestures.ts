@@ -1,3 +1,4 @@
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 // SOURCING: @xyflow/react (useReactFlow for the viewport and nodes, the same position
 // changes and drag-stop call React Flow makes itself), native pointer and wheel events,
 // and lib/patch/world for the camera and the ray to the ground. React Flow measures its
@@ -74,6 +75,7 @@ export function useWorldGestures<TNode extends FlowNode>({
 }) {
   const flow = useReactFlow<TNode>()
   const camera = useWorldCamera(viewId)
+  const epoch = useScopedCanvasViews((state) => state.epoch)
   const tilted = !isPlan(camera)
   const [draft, setDraft] = useState<WireDraft | undefined>()
   const live = useRef({ camera, tilted })
@@ -83,9 +85,9 @@ export function useWorldGestures<TNode extends FlowNode>({
 
   const setCamera = useCallback(
     (next: WorldCamera) => {
-      if (viewId) useWorldCameras.getState().set(viewId, next)
+      if (viewId) useWorldCameras.getState().set(viewId, next, epoch)
     },
-    [viewId],
+    [viewId, epoch],
   )
 
   /** The React Flow box: the renderer inside it is what tilts. */

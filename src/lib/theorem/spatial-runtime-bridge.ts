@@ -17,7 +17,7 @@ import { useCanvasView } from '@/components/canvas/canvas-view'
 import { useComposer } from '@/components/canvas/composer-state'
 import { useShell } from '@/components/shell/shell-state'
 import { useAppearance } from '@/lib/appearance'
-import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { savePersistedViewport, startCanvasViewportOwner, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { assetUrl, isStoredAsset, upload } from '@/lib/patch/assets'
 import { createPatch, sendPatch } from '@/lib/patch/api'
 import {
@@ -38,6 +38,7 @@ import {
   cameraOf,
   clipProjection,
   cssMatrix,
+  forgetWorldCamera,
   groundUnder,
   lensOf,
   multiply,
@@ -335,13 +336,26 @@ export function SpatialRuntimeBridge({
         camera: (viewId: string): WorldCamera => cameraOf(viewId),
         setCamera: (viewId: string, camera: WorldCamera) =>
           useWorldCameras.getState().set(viewId, camera),
+        bindCameraSetter: (viewId: string) => {
+          const { epoch } = useScopedCanvasViews.getState()
+          return (camera: WorldCamera) => {
+            if (epoch !== useScopedCanvasViews.getState().epoch) {
+              throw new Error('Canvas camera owner changed')
+            }
+            useWorldCameras.getState().set(viewId, camera, epoch)
+          }
+        },
         /** Forget a view's camera on this page and device (as a new browser would). */
-        forgetCamera: (viewId: string) => {
-          useWorldCameras.setState((state) => {
-            const { [viewId]: _gone, ...cameras } = state.cameras
-            return { cameras }
-          })
-          globalThis.localStorage.removeItem(`theorem.patch.world.${viewId}`)
+        forgetCamera: forgetWorldCamera,
+        seedViewport: async (canvasId: string, viewId: string, viewport: { x: number; y: number; zoom: number }) => {
+          const previous = useScopedCanvasViews.getState()
+          await startCanvasViewportOwner()
+          const current = useScopedCanvasViews.getState()
+          const expectedEpoch = previous.owner ? previous.epoch : previous.epoch + 1
+          if (!current.owner || current.epoch !== expectedEpoch) {
+            throw new Error('Canvas viewport owner unavailable')
+          }
+          savePersistedViewport(current.owner, canvasId, viewId, viewport)
         },
         drawnFrame,
         pickFenced,

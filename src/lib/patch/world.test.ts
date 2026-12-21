@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { invalidateCanvasViewportOwner, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import {
   FIELD_OF_VIEW_DEG,
   FRONT,
   HOME,
   PLAN,
+  cameraOf,
+  forgetWorldCamera,
+  useWorldCameras,
   clipProjection,
   cssMatrix,
   groundUnder,
@@ -178,4 +182,50 @@ describe('world camera', () => {
     const up = orbit(HOME, 0, 10_000)
     expect(up.pitchDeg).toBe(90)
   })
+})
+
+test('world camera storage and live state follow verified canvas authority', () => {
+  const view = 'patch-view:shared'
+  const legacy = 'theorem.patch.world.' + view
+  const mount = (tenantId: string, principalId: string) => {
+    invalidateCanvasViewportOwner()
+    useScopedCanvasViews.setState({ owner: { tenantId, principalId } })
+  }
+  try {
+    window.localStorage.setItem(legacy, JSON.stringify(FRONT))
+    mount('one', 'alice')
+    expect(cameraOf(view)).toEqual(HOME)
+    const firstEpoch = useScopedCanvasViews.getState().epoch
+    useWorldCameras.getState().set(view, FRONT, firstEpoch)
+    mount('one', 'alice')
+    expect(cameraOf(view)).toEqual(FRONT)
+    mount('one', 'bob')
+    expect(cameraOf(view)).toEqual(HOME)
+    useWorldCameras.getState().set(view, FRONT, firstEpoch)
+    expect(cameraOf(view)).toEqual(HOME)
+    mount('two', 'alice')
+    expect(cameraOf(view)).toEqual(HOME)
+    invalidateCanvasViewportOwner()
+    useWorldCameras.getState().set(view, FRONT)
+    expect(cameraOf(view)).toEqual(HOME)
+    useScopedCanvasViews.setState({ owner: null })
+    useWorldCameras.getState().set(view, FRONT)
+    expect(cameraOf(view)).toEqual(FRONT)
+    invalidateCanvasViewportOwner()
+    expect(cameraOf(view)).toEqual(HOME)
+    mount('one', 'alice')
+    expect(cameraOf(view)).toEqual(FRONT)
+    forgetWorldCamera(view)
+    expect(cameraOf(view)).toEqual(HOME)
+    mount('one', 'alice')
+    expect(cameraOf(view)).toEqual(HOME)
+    expect(window.localStorage.getItem(legacy)).toBe(JSON.stringify(FRONT))
+    // Applying the camera read from a server bookmark uses the same local camera setter.
+    useWorldCameras.getState().set(view, FRONT)
+    mount('one', 'alice')
+    expect(cameraOf(view)).toEqual(FRONT)
+  } finally {
+    invalidateCanvasViewportOwner()
+    window.localStorage.clear()
+  }
 })

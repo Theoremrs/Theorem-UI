@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { useStore } from '@xyflow/react'
 import { act } from 'react'
 import { buttonNamed, cleanup, click, render } from '../../../test/blocks/render'
@@ -8,7 +8,11 @@ import {
   isEditableFocusTarget,
   styleForCanvasEdge,
 } from './shared-canvas-host'
-import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { savePersistedViewport, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+
+beforeEach(() => {
+  useScopedCanvasViews.setState({ owner: { tenantId: 'fixture', principalId: 'alice' } })
+})
 
 afterEach(() => {
   cleanup()
@@ -28,9 +32,11 @@ describe('SharedCanvasHost operational consolidation', () => {
   })
 
   test('mounts inside SharedCanvasProvider without duplicate providers, persists viewport, and toggles accessible outline', async () => {
-    window.localStorage.setItem(
-      'theorem:canvas-view:v1:program%3Aheterogeneous-1:program-view%3Aprogram%3Aheterogeneous-1',
-      JSON.stringify({ x: 120, y: 45, zoom: 0.75 }),
+    savePersistedViewport(
+      useScopedCanvasViews.getState().owner,
+      'program:heterogeneous-1',
+      'program-view:program:heterogeneous-1',
+      { x: 120, y: 45, zoom: 0.75 },
     )
 
     const { container } = await render(
@@ -121,6 +127,66 @@ describe('SharedCanvasHost operational consolidation', () => {
     expect(useScopedCanvasViews.getState().views['board-view']?.viewport).toEqual(
       viewport,
     )
+  })
+
+  test('recreates ReactFlow with the new owner after a cached document returns', async () => {
+    const originalFetch = window.fetch
+    const originalUrl = window.location.href
+    const { happyDOM } = window as unknown as {
+      happyDOM: { setURL: (url: string) => void }
+    }
+    happyDOM.setURL('https://viewport.test/')
+    useScopedCanvasViews.setState({ owner: { tenantId: 'fixture', principalId: 'alice' } })
+    window.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new URL(new Request(input, init).url).pathname).toBe('/api/chat/v1/bootstrap')
+      return Response.json({
+        schema: 'theorem.chat.bootstrap.v1',
+        tenantId: 'fixture',
+        principalId: 'bob',
+        csrfToken: 'fixture-csrf',
+        projects: { items: [] },
+        uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
+      })
+    }, { preconnect: originalFetch.preconnect })
+
+    function Transform() {
+      const transform = useStore((state) => state.transform)
+      return <output>{transform.join(',')}</output>
+    }
+
+    try {
+      const { container } = await render(
+        <SharedCanvasProvider>
+          <SharedCanvasHost canvasId="shared" canvasViewId="space:shared" title="Shared" nodes={[]} edges={[]}>
+            <Transform />
+          </SharedCanvasHost>
+        </SharedCanvasProvider>,
+      )
+      const oldView = container.querySelector('output')
+      expect(oldView).not.toBeNull()
+      expect(useScopedCanvasViews.getState().owner?.principalId).toBe('alice')
+      await act(async () => {
+        useScopedCanvasViews.getState().setViewport('space:shared', { x: 24, y: 35, zoom: 1.5 })
+      })
+      await act(async () => {
+        window.dispatchEvent(new Event('pagehide'))
+      })
+      expect(container.querySelector('output')).toBeNull()
+      const returned = Object.assign(new Event('pageshow'), { persisted: true })
+      await act(async () => {
+        window.dispatchEvent(returned)
+      })
+      const newView = container.querySelector('output')
+      expect(newView).not.toBeNull()
+      expect(newView).not.toBe(oldView)
+      expect(newView?.textContent).toBe('0,0,1')
+      expect(useScopedCanvasViews.getState().owner?.principalId).toBe('bob')
+      expect(useScopedCanvasViews.getState().views['space:shared']?.viewport).toEqual({ x: 0, y: 0, zoom: 1 })
+    } finally {
+      cleanup()
+      window.fetch = originalFetch
+      happyDOM.setURL(originalUrl)
+    }
   })
 
   test('isEditableFocusTarget yields canvas shortcuts to Milkdown, CodeMirror, and form inputs', () => {

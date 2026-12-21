@@ -1,3 +1,4 @@
+import { invalidateCanvasViewportOwner } from '@/lib/canvas/scoped-views'
 import { describe, expect, test } from 'bun:test'
 import { kindForName, kindLabel, previewKind } from './kinds'
 import {
@@ -6,6 +7,8 @@ import {
   drawableModel,
   layerResources,
   offerLayer,
+  layerRenderer,
+  pickFenced,
   readTurn,
   sameTurn,
   turned,
@@ -134,4 +137,27 @@ describe('the layers a page holds', () => {
     withdraw()
     expect(layerResources()).toEqual({ ...before, textures: before.textures + 1 })
   })
+})
+
+test('a previous epoch cannot expose a cached world layer or answer a pick', () => {
+  const viewId = 'patch-view:shared'
+  const withdraw = offerLayer({
+    viewId,
+    frame: () => undefined,
+    pick: () => ({ outcome: 'refused', code: 'no_frame' }),
+    renderer: () => 'webgl2',
+    resources: () => ({ renderers: 0, geometries: 0, textures: 0, programs: 0 }),
+    pending: () => [],
+  })
+  try {
+    expect(layerRenderer(viewId)).toBe('webgl2')
+    invalidateCanvasViewportOwner()
+    expect(layerRenderer(viewId)).toBeUndefined()
+    expect(pickFenced(viewId, 0, 0, { frameId: 'old' })).toEqual({
+      outcome: 'refused',
+      code: 'no_frame',
+    })
+  } finally {
+    withdraw()
+  }
 })
