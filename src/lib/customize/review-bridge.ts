@@ -306,20 +306,43 @@ function isAuthError(error: unknown): { revoked: boolean; reason: string } {
   if (!error || typeof error !== 'object') {
     return { revoked: false, reason: String(error) }
   }
-  const rec = error as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown }
-  const status = typeof rec.status === 'number' ? rec.status : typeof rec.statusCode === 'number' ? rec.statusCode : undefined
-  if (status === 401 || status === 403 || rec.code === 'unauthorized' || rec.code === 'forbidden' || rec.code === 'access_revoked') {
+  const rec = error as {
+    status?: unknown
+    statusCode?: unknown
+    code?: unknown
+    message?: unknown
+    reason?: unknown
+  }
+  const status =
+    typeof rec.status === 'number'
+      ? rec.status
+      : typeof rec.statusCode === 'number'
+        ? rec.statusCode
+        : undefined
+  const detail =
+    typeof rec.message === 'string' && rec.message
+      ? rec.message
+      : typeof rec.reason === 'string' && rec.reason
+        ? rec.reason
+        : undefined
+  if (
+    status === 401 ||
+    status === 403 ||
+    rec.code === 'unauthorized' ||
+    rec.code === 'signed_out' ||
+    rec.code === 'forbidden' ||
+    rec.code === 'access_revoked'
+  ) {
     return {
       revoked: true,
       reason:
-        typeof rec.message === 'string' && rec.message
-          ? rec.message
-          : `Read access revoked (${status ?? rec.code}). Reauthorize to inspect this checkout.`,
+        detail ??
+        `Read access revoked (${status ?? String(rec.code)}). Reauthorize to inspect this checkout.`,
     }
   }
   return {
     revoked: false,
-    reason: typeof rec.message === 'string' ? rec.message : String(error),
+    reason: detail ?? String(error),
   }
 }
 
@@ -611,51 +634,68 @@ export function createScopedReviewBridge(
       let loaded:
         | { ok: true; revisionLabel: string; text: string }
         | { ok: false; reason: string }
-      if (config.loadHistoricalBytes) {
-        loaded = await config.loadHistoricalBytes({
-          path: params.path,
-          revision: params.revision,
-        })
-      } else if (config.scm) {
-        if (params.revision === 'unattributed') {
-          loaded = { ok: false, reason: 'Run attribution unavailable.' }
-        } else {
-          const ref = params.revision?.trim() || 'head'
-          const showRes = await config.scm.show({
-            requestId: `review-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      try {
+        if (config.loadHistoricalBytes) {
+          loaded = await config.loadHistoricalBytes({
             path: params.path,
-            reference: ref,
+            revision: params.revision,
           })
-          if (showRes.outcome !== 'accepted') {
-            const authCheck = isAuthError(showRes)
-            if (authCheck.revoked) {
-              triggerRevocation(authCheck.reason)
-              return { ok: false, code: 'access_revoked', message: authCheck.reason }
-            }
-            loaded = {
-              ok: false,
-              reason: showRes.reason || 'Historical revision unavailable.',
-            }
-          } else if (!showRes.value.exists) {
-            loaded = {
-              ok: false,
-              reason: `File "${params.path}" does not exist at revision "${showRes.value.reference || ref}".`,
-            }
+        } else if (config.scm) {
+          if (params.revision === 'unattributed') {
+            loaded = { ok: false, reason: 'Run attribution unavailable.' }
           } else {
-            loaded = {
-              ok: true,
-              revisionLabel: showRes.value.reference || ref,
-              text: showRes.value.text,
+            const ref = params.revision?.trim() || 'head'
+            const showRes = await config.scm.show({
+              requestId: `review-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              path: params.path,
+              reference: ref,
+            })
+            if (showRes.outcome !== 'accepted') {
+              const authCheck = isAuthError(showRes)
+              if (authCheck.revoked) {
+                triggerRevocation(authCheck.reason)
+                return {
+                  ok: false,
+                  code: 'access_revoked',
+                  message: authCheck.reason,
+                }
+              }
+              loaded = {
+                ok: false,
+                reason: showRes.reason || 'Historical revision unavailable.',
+              }
+            } else if (!showRes.value.exists) {
+              loaded = {
+                ok: false,
+                reason: `File "${params.path}" does not exist at revision "${showRes.value.reference || ref}".`,
+              }
+            } else {
+              loaded = {
+                ok: true,
+                revisionLabel: showRes.value.reference || ref,
+                text: showRes.value.text,
+              }
             }
           }
+        } else {
+          return {
+            ok: false,
+            code: 'unavailable',
+            message:
+              'Historical revision unavailable: no attributed snapshot or base revision provider.',
+          }
         }
-      } else {
-        return {
-          ok: false,
-          code: 'unavailable',
-          message:
-            'Historical revision unavailable: no attributed snapshot or base revision provider.',
+      } catch (error: unknown) {
+        const authCheck = isAuthError(error)
+        if (authCheck.revoked) {
+          triggerRevocation(authCheck.reason)
+          return {
+            ok: false,
+            code: 'access_revoked',
+            message: authCheck.reason,
+          }
         }
+        return { ok: false, code: 'scm_error', message: authCheck.reason }
       }
       const postAuth = await verifyAuthorized()
       if (!postAuth.ok || postAuth.generation !== auth.generation) {

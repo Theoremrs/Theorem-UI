@@ -62,6 +62,7 @@ export function RoleModuleHost({
 }: RoleModuleHostProps) {
   const roleId = definition.id
   const instanceId = view.instanceId
+  const { output: viewOutput, emit: viewEmit } = view
   const { project } = useActiveProject()
   const { runtime } = useWorkspaceRuntime(project?.projectId)
   const projectId = runtime?.projectId ?? project?.projectId
@@ -322,41 +323,11 @@ export function RoleModuleHost({
             useCustomizeStore.getState().appendPreviewJournal(entry)
           }
         },
-        loadHistoricalBytes: runtime?.scm
-          ? async ({ path, revision }) => {
-              if (revision === 'unattributed') {
-                return { ok: false, reason: 'Run attribution unavailable.' }
-              }
-              const ref = revision?.trim() || 'head'
-              const res = await runtime.scm.show({
-                requestId: `role-host-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                path,
-                reference: ref,
-              })
-              if (res.outcome !== 'accepted') {
-                return {
-                  ok: false,
-                  reason: res.reason || 'Historical revision unavailable.',
-                }
-              }
-              if (!res.value.exists) {
-                return {
-                  ok: false,
-                  reason: `File "${path}" does not exist at revision "${res.value.reference || ref}".`,
-                }
-              }
-              return {
-                ok: true,
-                revisionLabel: res.value.reference || ref,
-                text: res.value.text,
-              }
-            }
-          : undefined,
         onAccessRevoked: (reason) => {
           if (!previewMode) setRevokedReason(reason)
         },
         onSelectFile: (target) => {
-          view.output('selectedFile', {
+          viewOutput('selectedFile', {
             id: target.path,
             label: target.path.split('/').at(-1) ?? target.path,
             kind: 'file',
@@ -380,19 +351,19 @@ export function RoleModuleHost({
               line: target.line,
             },
           }
-          view.output('selectedFile', item)
+          viewOutput('selectedFile', item)
           if (hasEditFileRoute()) {
-            view.emit('editFile', item)
+            viewEmit('editFile', item)
           }
         },
         onInspectHistorical: (input) => {
           if (hasInspectHistoricalRoute()) {
-            view.emit('inspectHistorical', input)
+            viewEmit('inspectHistorical', input)
           }
         },
         onAttachToDraft: (targetDraftId, reference) => {
           if (hasAddedRoute()) {
-            view.emit('added', reference)
+            viewEmit('added', reference)
             return
           }
           useComposerReferences
@@ -412,7 +383,8 @@ export function RoleModuleHost({
       repoId,
       worktreeId,
       runtime?.scm,
-      view,
+      viewOutput,
+      viewEmit,
       hasEditFileRoute,
       hasInspectHistoricalRoute,
       hasAddedRoute,
@@ -427,9 +399,10 @@ export function RoleModuleHost({
   )
   useEffect(() => () => liveBridgeController.dispose(), [liveBridgeController])
 
+  const previewSessionId = activePreview?.sessionId ?? null
   const previewBridgeController = useMemo(
-    () => (activePreview ? buildReviewBridge(true) : null),
-    [activePreview, buildReviewBridge],
+    () => (previewSessionId ? buildReviewBridge(true) : null),
+    [previewSessionId, buildReviewBridge],
   )
   useEffect(
     () => () => previewBridgeController?.dispose(),

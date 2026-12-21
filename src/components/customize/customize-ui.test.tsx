@@ -3,9 +3,12 @@
 // Verifies CustomizeHostBar outside guest iframe, CustomizeDrawer, ComparePreview
 // zero-effect journal, live typed settings, access revocation banner, storage
 // warning banner, and keyboard-reachable recovery even when guest/storage fails.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { act, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
+import * as hostedAppMod from '@/lib/blocks/hosted-app'
+import { READY_MESSAGE, call as rpcCall, rpcOver } from '@/lib/blocks/sandbox/protocol'
+import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
 import {
   buildReviewFeedbackItem,
   setReviewDraftStorage,
@@ -943,5 +946,306 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     expect(
       rendered.container.querySelector('[data-slot="preview-journal"]')?.textContent,
     ).toContain('[BLOCKED] stage')
+  })
+
+  test('ComparePreview and live RoleModuleHost keep the exact <BlockFrame> <iframe> across preview journal updates and parent PlacedModule re-renders', async () => {
+    const hostedSpy = spyOn(hostedAppMod, 'hostedAppDocument').mockImplementation(
+      async (html) => html,
+    )
+    try {
+      const bundle = await buildArtifactBundle({
+        moduleId: 'review.iframe-stability',
+        files: {
+          'index.html': '<div id="root"></div>',
+          'index.js': 'export function groupChanges(p) { return p.files }',
+        },
+        declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+      })
+      const serverRoot = {
+        root: Array.from({ length: 32 }, (_, idx) => (idx === 0 ? 0x55 : 0)),
+        txnId: 1,
+      }
+      const fakeClient = {
+        ensureInstance: async () => ({
+          assignment: {
+            instance: 'review',
+            role: REVIEW_ROLE_ID,
+            contractVersion: REVIEW_ROLE_VERSION,
+            original: {
+              moduleId: REVIEW_ROLE_ID,
+              version: REVIEW_ROLE_VERSION,
+              artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+            },
+          },
+          root: serverRoot,
+        }),
+        targetDescribe: async (input: {
+          context: { bindingRoot: typeof GENESIS_CURSOR }
+        }) => ({
+          operation: 'customize.target.describe' as const,
+          root: serverRoot,
+          contract: {
+            roleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            category: 'primary' as const,
+            fallback: {
+              moduleId: REVIEW_ROLE_ID,
+              version: REVIEW_ROLE_VERSION,
+              artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+            },
+            modes: ['replace_presentation' as const],
+            requiredOperations: [],
+            optionalOperations: [],
+            ports: [],
+            capabilities: [],
+            dataProtection: 'workspace' as const,
+            targets: [BROWSER_TARGET_PROFILE],
+            settings: [],
+            fixtures: [],
+          },
+          resolution: {
+            role: REVIEW_ROLE_ID,
+            instance: 'review',
+            desired: { variant: bundle.moduleId, revision: 'rev-1' },
+            effective: {
+              moduleId: REVIEW_ROLE_ID,
+              version: '1.0.0',
+              artifactDigest: bundle.artifactDigest,
+            },
+            effectiveRevision: { variant: bundle.moduleId, revision: 'rev-1' },
+            roleVersion: REVIEW_ROLE_VERSION,
+            requestedScope: {
+              kind: 'instance' as const,
+              owner: 'local',
+              instance: 'review',
+            },
+            effectiveScope: {
+              kind: 'instance' as const,
+              owner: 'local',
+              instance: 'review',
+            },
+            bindingRoot: input.context.bindingRoot,
+            target: BROWSER_TARGET_PROFILE,
+            winningRule: {
+              kind: 'override' as const,
+              scope: {
+                kind: 'instance' as const,
+                owner: 'local',
+                instance: 'review',
+              },
+              revision: { variant: bundle.moduleId, revision: 'rev-1' },
+            },
+            fallbacks: [],
+          },
+          unavailableServices: [],
+          assignment: null,
+          source: {
+            kind: 'composition_recipe' as const,
+            recipeId: 'theorem.code.review.recipe.v1',
+          },
+          settings: [],
+          withheldSettings: [],
+          fixtures: [],
+          requiredOperations: [],
+          optionalOperations: [],
+          observability: {
+            role: REVIEW_ROLE_ID,
+            instance: 'review',
+            effective: {
+              moduleId: REVIEW_ROLE_ID,
+              version: '1.0.0',
+              artifactDigest: bundle.artifactDigest,
+            },
+            winningRule: {
+              kind: 'override' as const,
+              scope: {
+                kind: 'instance' as const,
+                owner: 'local',
+                instance: 'review',
+              },
+              revision: { variant: bundle.moduleId, revision: 'rev-1' },
+            },
+            fallbacks: [],
+          },
+        }),
+        getBundle: async () => bundle,
+        getSettings: async () => ({
+          settingsRef: 'settings:review',
+          values: {},
+          root: serverRoot,
+        }),
+        reconcileActivations: async () => ({ reconciled: [], root: serverRoot }),
+        observeActivation: async () => ({
+          attempt: {
+            attemptId: 'att-1',
+            requestId: 'req-1',
+            candidate: { kind: 'builtin' as const },
+            targets: ['review'],
+            expectedRoot: serverRoot,
+            stage: 'committed' as const,
+            checkpoints: [],
+            perTarget: {},
+          },
+          lastWorkingPromoted: false,
+          root: serverRoot,
+        }),
+      } as unknown as CustomizeClient
+      setCustomizeClientOverride(fakeClient)
+
+      const def = builtin({
+        id: REVIEW_ROLE_ID,
+        label: 'Review',
+        Component: () => <div>Stock Review</div>,
+      })
+      const stableOutput = () => {}
+      const stableEmit = () => {}
+      const renderStock = () => <div>Stock Review</div>
+      let triggerParentRender: (() => void) | null = null
+      function PlacedWrapper() {
+        const [, setTick] = useState(0)
+        triggerParentRender = () => setTick((t) => t + 1)
+        const freshView: ModuleViewProps = {
+          instanceId: 'review',
+          path: 'review',
+          settings: {},
+          inputs: {},
+          output: stableOutput,
+          emit: stableEmit,
+          arranging: false,
+        }
+        return (
+          <RoleModuleHost
+            definition={def}
+            view={freshView}
+            renderStock={renderStock}
+          />
+        )
+      }
+
+      const rendered = await render(
+        <PageRuntimeProvider>
+          <PlacedWrapper />
+        </PageRuntimeProvider>,
+      )
+
+      // 1. Live customized RoleModuleHost mounts iframe and preserves exact DOM node across parent re-renders!
+      await waitFor(
+        () =>
+          rendered.container.querySelector(
+            '[data-slot="customize-bundle-sandbox"] iframe',
+          ) !== null,
+      )
+      const liveIframeBefore = rendered.container.querySelector<HTMLIFrameElement>(
+        '[data-slot="customize-bundle-sandbox"] iframe',
+      )!
+      expect(liveIframeBefore.isConnected).toBe(true)
+
+      await act(async () => {
+        triggerParentRender?.()
+        triggerParentRender?.()
+      })
+      const liveIframeAfter = rendered.container.querySelector<HTMLIFrameElement>(
+        '[data-slot="customize-bundle-sandbox"] iframe',
+      )!
+      expect(liveIframeBefore.isConnected).toBe(true)
+      expect(liveIframeAfter).toBe(liveIframeBefore)
+
+      // 2. ComparePreview candidate iframe stays mounted across guest RPC forbidden calls & journal updates!
+      await act(async () => {
+        useCustomizeStore.getState().startComparePreview({
+          sessionId: 'sess-stable-iframe',
+          surfaceId: 'compare-review',
+          mode: 'live_read',
+          draftId: 'draft-stable-iframe',
+          bundle,
+          revision: {
+            revisionId: 'rev-1',
+            variantId: bundle.moduleId,
+            schemaVersion: 'theorem.customize.v1',
+            sourceRef: bundle.moduleId,
+            sourceDigest: bundle.sourceDigest,
+            buildProfile: {},
+            artifacts: [
+              {
+                renderer: 'web',
+                runtime: 'browser',
+                artifactDigest: bundle.artifactDigest,
+              },
+            ],
+            roleVersion: REVIEW_ROLE_VERSION,
+            settingsSchemaVersion: '1.0.0',
+            sourceLicense: null,
+            modes: ['replace_presentation'],
+            operations: [...REVIEW_REQUIRED_OPERATIONS],
+            fixtures: [],
+            createdBy: { kind: 'human' },
+            summary: 'stable iframe check',
+          },
+          journal: [],
+        })
+      })
+
+      await waitFor(
+        () =>
+          rendered.container.querySelector(
+            '[data-slot="compare-candidate-pane"] iframe',
+          ) !== null,
+      )
+      const previewIframeBefore =
+        rendered.container.querySelector<HTMLIFrameElement>(
+          '[data-slot="compare-candidate-pane"] iframe',
+        )!
+      expect(previewIframeBefore.isConnected).toBe(true)
+
+      let port: MessagePort | undefined
+      const fakeContentWindow = {
+        postMessage: (
+          _msg: unknown,
+          _origin: string,
+          transfer?: Transferable[],
+        ) => {
+          port = transfer?.[0] as MessagePort
+        },
+      }
+      Object.defineProperty(previewIframeBefore, 'contentWindow', {
+        value: fakeContentWindow,
+      })
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: fakeContentWindow as unknown as Window,
+            data: { type: READY_MESSAGE },
+          }),
+        )
+      })
+      await waitFor(() => port !== undefined)
+      const guestRpc = rpcOver(port!)
+
+      await act(async () => {
+        await rpcCall<PageMethods, 'review.forbidden'>(
+          guestRpc,
+          'review.forbidden',
+          { action: 'stage' },
+        )
+        await rpcCall<PageMethods, 'review.forbidden'>(
+          guestRpc,
+          'review.forbidden',
+          { action: 'sendChat' },
+        )
+      })
+
+      const previewIframeAfter =
+        rendered.container.querySelector<HTMLIFrameElement>(
+          '[data-slot="compare-candidate-pane"] iframe',
+        )!
+      expect(previewIframeBefore.isConnected).toBe(true)
+      expect(previewIframeAfter).toBe(previewIframeBefore)
+      expect(
+        rendered.container.querySelector('[data-slot="preview-isolation-badge"]')
+          ?.textContent,
+      ).toContain('Blocked effects: 2')
+    } finally {
+      hostedSpy.mockRestore()
+    }
   })
 })

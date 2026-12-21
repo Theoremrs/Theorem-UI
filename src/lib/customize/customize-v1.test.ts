@@ -1823,5 +1823,68 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
     })
     await previewJournalBridge.host.forbidden('stage', { path: 'src/core.rs' })
     expect(liveEntries).toEqual(['stage'])
+
+    // 5. Real Scm HTTP 401 (`code: 'signed_out'`) and HTTP 403 (`code: 'forbidden'`) trigger immediate live revocation on refresh and scm.show!
+    const revokedReasons: string[] = []
+    const scm401Bridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      scm: {
+        status: async () => ({
+          workspaceId: 'ws-a',
+          requestId: 'r-401',
+          outcome: 'refused' as const,
+          code: 'signed_out',
+          reason: 'HTTP 401: session expired',
+        }),
+        diff: async () => ({
+          workspaceId: 'ws-a',
+          requestId: 'r-diff',
+          outcome: 'accepted' as const,
+          value: { staged: false, text: '', hunks: [] },
+        }),
+        show: async () => ({
+          workspaceId: 'ws-a',
+          requestId: 'r-show-401',
+          outcome: 'refused' as const,
+          code: 'signed_out',
+          reason: 'HTTP 401: session expired',
+        }),
+      } as unknown as Parameters<typeof createScopedReviewBridge>[0]['scm'],
+      onAccessRevoked: (r) => revokedReasons.push(r),
+    })
+    const refresh401 = await scm401Bridge.host.refresh({ sourceKind: 'working' })
+    expect(refresh401.ok).toBe(false)
+    if (!refresh401.ok) expect(refresh401.code).toBe('access_revoked')
+    expect(scm401Bridge.isRevoked()).toBe(true)
+    expect(revokedReasons).toEqual(['HTTP 401: session expired'])
+
+    const show403Reasons: string[] = []
+    const scm403ShowBridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      scm: {
+        show: async () => ({
+          workspaceId: 'ws-a',
+          requestId: 'r-show-403',
+          outcome: 'refused' as const,
+          code: 'forbidden',
+          reason: 'Principal revoked from environment host',
+        }),
+      } as unknown as Parameters<typeof createScopedReviewBridge>[0]['scm'],
+      onAccessRevoked: (r) => show403Reasons.push(r),
+    })
+    const show403 = await scm403ShowBridge.host.inspectHistorical({
+      path: 'src/core.rs',
+      revision: 'HEAD',
+    })
+    expect(show403.ok).toBe(false)
+    if (!show403.ok) expect(show403.code).toBe('access_revoked')
+    expect(scm403ShowBridge.isRevoked()).toBe(true)
+    expect(show403Reasons).toEqual(['Principal revoked from environment host'])
   })
 })

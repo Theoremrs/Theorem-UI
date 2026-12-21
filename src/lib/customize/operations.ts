@@ -21,6 +21,7 @@ import {
   REVIEW_ROLE_VERSION,
 } from './contracts'
 import type {
+  BindingSelector,
   BundleSettingSpec,
   RestoreKind,
   ScopeKey,
@@ -445,6 +446,8 @@ export async function answerCustomizeRequest(
         instance,
       }
       let kind: RestoreKind
+      let restoreScope: ScopeKey = scope
+      let restoreSelector: BindingSelector = { kind: 'instance', instance }
       if (kindName === 'use_inherited') {
         kind = { kind: 'use_inherited' }
       } else if (kindName === 'undo_last_customization') {
@@ -456,14 +459,16 @@ export async function answerCustomizeRequest(
           }
         }
         kind = { kind: 'undo_last_customization', reverse }
+        restoreScope = reverse.scope
+        restoreSelector = reverse.selector
       } else {
         kind = { kind: 'shipped_default_mask' }
       }
       const res = await restoreCustomizeRole(client, {
         expectedRoot: store.root as SyncCursor,
         kind,
-        scope,
-        selector: { kind: 'instance', instance },
+        scope: restoreScope,
+        selector: restoreSelector,
         roleId,
         instance,
         context: {
