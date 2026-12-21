@@ -4,6 +4,7 @@
 // client_operation), so the page's surfaces are put together here.
 import { DISPLAYED_CAPABILITIES } from '@/lib/artifacts/capabilities/records'
 import { appTurnOptions } from '@/lib/blocks/app-operations'
+import { blockReuseTurnOptions } from '@/lib/blocks/reuse/operations'
 import { customizeTurnOptions } from '@/lib/customize/operations'
 import { faceTurnOptions } from '@/lib/face/operations'
 import { generativeTurnOptions } from '@/lib/generative/operations'
@@ -29,6 +30,7 @@ import { workbenchTurnOptions } from '@/lib/workbench/agent/operations'
 export function clientSurfaceTurnOptions() {
   const kit = kitTurnOptions()
   const customize = customizeTurnOptions()
+  const blockReuse = blockReuseTurnOptions()
   return {
     clientOperations: [
       ...('clientOperations' in kit ? kit.clientOperations : []),
@@ -39,6 +41,7 @@ export function clientSurfaceTurnOptions() {
       ...workbenchTurnOptions().clientOperations,
       ...generativeTurnOptions().clientOperations,
       ...(customize.clientOperations ?? []),
+      ...(blockReuse.clientOperations ?? []),
     ],
     clientSurface: {
       ...('clientSurface' in kit ? kit.clientSurface : { revision: 0 }),

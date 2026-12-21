@@ -12,6 +12,7 @@ import { useHasEventRoute, useModuleAction } from '@/components/pages/page-runti
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 import {
   activateCustomizeBinding,
   evaluateCustomizeDraft,
@@ -94,6 +95,7 @@ export function RoleModuleHost({
     useState<CustomizeArtifactBundle | null>(null)
   const [unknownRoleError, setUnknownRoleError] = useState<string | null>(null)
   const [revokedReason, setRevokedReason] = useState<string | null>(null)
+  const [reauthEpoch, setReauthEpoch] = useState(0)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [swapStatus, setSwapStatus] = useState<SafeBoundaryStatus | null>(null)
@@ -393,10 +395,10 @@ export function RoleModuleHost({
     ],
   )
 
-  const liveBridgeController = useMemo(
-    () => buildReviewBridge(false),
-    [buildReviewBridge],
-  )
+  const liveBridgeController = useMemo(() => {
+    void reauthEpoch
+    return buildReviewBridge(false)
+  }, [buildReviewBridge, reauthEpoch])
   useEffect(() => () => liveBridgeController.dispose(), [liveBridgeController])
 
   const previewSessionId = activePreview?.sessionId ?? null
@@ -664,6 +666,25 @@ export function RoleModuleHost({
     }
   }
 
+  const handleExtractAsBlock = async () => {
+    if (!activeBundle) return
+    try {
+      const extracted = await useBlockReuseStore
+        .getState()
+        .extractCustomizeBundle({
+          bundle: activeBundle,
+          settingsOverrides: settingsValues,
+        })
+      setStatusMessage(
+        `Extracted block ${extracted.definitionId}@${extracted.revisionId}.`,
+      )
+    } catch (err: unknown) {
+      setStatusMessage(
+        `Extract failed: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+
   const isCustomized = !sessionRecoveryActive && activeBundle !== null
   const activeModuleId = isCustomized ? activeBundle.moduleId : roleId
 
@@ -711,6 +732,7 @@ export function RoleModuleHost({
             useCustomizeStore.getState().setSessionRecovery(false)
           }
           onSettingChange={handleSettingChange}
+          onExtractAsBlock={() => void handleExtractAsBlock()}
         />
       )}
 
@@ -778,7 +800,10 @@ export function RoleModuleHost({
                   `Custom view failed: ${err.message}. Use Recovery controls above.`,
                 )
               }
-              onReauthorize={() => setRevokedReason(null)}
+              onReauthorize={() => {
+                setRevokedReason(null)
+                setReauthEpoch((n) => n + 1)
+              }}
             />
           ) : (
             renderStock()

@@ -87,6 +87,7 @@ import { Figures } from '@/components/face/figures'
 import { useKitRequests } from '@/lib/kit/operations'
 import { usePresentRequests } from '@/lib/generative/operations'
 import { useAppRequests } from '@/lib/blocks/app-operations'
+import { useBlockReuseRequests } from '@/lib/blocks/reuse/operations'
 import { useCustomizeRequests } from '@/lib/customize/operations'
 import { usePythonRequests } from '@/lib/python/operations'
 import { useFaceRequests } from '@/lib/face/operations'
@@ -1220,6 +1221,8 @@ function useTheoremThreadRuntime() {
   useAppRequests(runtime)
   // The agent authors and operates on surface customizations through theorem-customize.
   useCustomizeRequests(runtime)
+  // The agent extracts, admits, composes, places, and merges reusable blocks.
+  useBlockReuseRequests(runtime)
   // The agent runs Python in the page's Pyodide; this answers it.
   usePythonRequests(runtime)
   // The agent drives Theo, its face, through the page; this answers it.

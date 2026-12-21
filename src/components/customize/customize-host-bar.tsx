@@ -4,6 +4,7 @@
 // emergency recovery (`Use original`, `Inherit`, `Undo`, `Recover session`) keep
 // working even when the guest throws, hangs, boot-loops, or storage fails.
 import {
+  Blocks,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
@@ -40,6 +41,7 @@ export interface CustomizeHostBarProps {
   readonly onRecoverSession: () => void
   readonly onExitRecovery?: () => void
   readonly onSettingChange?: (name: string, value: unknown) => void
+  readonly onExtractAsBlock?: () => void
 }
 
 export function CustomizeHostBar({
@@ -63,6 +65,7 @@ export function CustomizeHostBar({
   onRecoverSession,
   onExitRecovery,
   onSettingChange,
+  onExtractAsBlock,
 }: CustomizeHostBarProps) {
   const [recoveryOpen, setRecoveryOpen] = useState(false)
   const [whyOpen, setWhyOpen] = useState(false)
@@ -185,6 +188,21 @@ export function CustomizeHostBar({
         )}
 
       <div className="ms-auto flex flex-wrap items-center gap-1">
+        {isCustomized && !sessionRecoveryActive && onExtractAsBlock && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-slot="customize-extract-block-btn"
+            aria-label="Extract as block"
+            onClick={onExtractAsBlock}
+            className="focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <Blocks aria-hidden="true" className="size-3" />
+            Extract as block
+          </Button>
+        )}
+
         <Button
           type="button"
           variant="outline"

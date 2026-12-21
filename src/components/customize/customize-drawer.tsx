@@ -3,9 +3,10 @@
 // exposes source/manifest inspection, real fixture evaluation, side-by-side compare
 // preview, inert install (`Save for later`), explicit `Use here` / `My project` scope
 // selection, and auto-generated typed settings controls.
-import { Check, Eye, FileCode2, Play, Save, X } from 'lucide-react'
+import { Blocks, Check, Eye, FileCode2, Play, Save, X } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 import {
   activateCustomizeBinding,
   authorCustomizeDraft,
@@ -359,6 +360,31 @@ export function CustomizeDrawer({
     }
   }
 
+  const handleExtractAsBlock = async () => {
+    if (!activeDraft) return
+    setBusy(true)
+    setFeedback(null)
+    try {
+      const extracted = await useBlockReuseStore
+        .getState()
+        .extractCustomizeBundle({
+          bundle: activeDraft.bundle,
+          settingsOverrides: currentSettings,
+        })
+      setFeedback({
+        tone: 'info',
+        text: `Extracted reusable block ${extracted.definitionId}@${extracted.revisionId} (${extracted.operations.map((o) => o.name).join(', ')}).`,
+      })
+    } catch (err: unknown) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <aside
       role="dialog"
@@ -607,6 +633,17 @@ export function CustomizeDrawer({
         >
           <Check aria-hidden="true" className="size-3" />
           Use here
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={busy || !activeDraft}
+          data-slot="drawer-extract-block"
+          onClick={() => void handleExtractAsBlock()}
+        >
+          <Blocks aria-hidden="true" className="size-3" />
+          Extract as block
         </Button>
         {store.activeProjectId && (
           <Button

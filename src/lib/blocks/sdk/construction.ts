@@ -1548,7 +1548,10 @@ export class Construction {
   /**
    * Registers a definition an extract act saved, composing it from the members
    * it names. The composed definition derives from the declaration and those
-   * members; no member's state shape is copied into a second place.
+   * members; no member's state shape is copied into a second place. When the
+   * extraction explicitly exports member operations (`BS-012`), each exported
+   * operation is registered and routes once to the remapped member identity
+   * `${outerInstanceId}::${memberId}` inside the target outer instance.
    */
   private declare(declaration: ExtractedDefinition): void {
     if (this.definitions.has(declaration.id))
@@ -1575,6 +1578,83 @@ export class Construction {
       declaration.id,
       composedDefinition(declaration, members),
     )
+
+    const memberMap = new Map(members.map((m) => [m.id, m.definition]))
+    for (const binding of declaration.operations ?? []) {
+      if (this.operations.describe(binding.name)) continue
+      const memberDef = memberMap.get(binding.memberId)
+      if (!memberDef) continue
+      const underlying = semanticDescriptor(
+        this.operations,
+        binding.memberOperation,
+      )
+      const effect = underlying?.effect ?? 'construction'
+      const routedOperation: SemanticOperation<unknown, Change> = {
+        name: binding.name,
+        version: declaration.version,
+        summary: `Exported member operation ${binding.memberId}.${binding.memberOperation} on ${declaration.id}.`,
+        effect,
+        target: declaration.id,
+        input: underlying?.input ?? { type: 'object' },
+        output: underlying?.output ?? { type: 'object' },
+        representation: { schema: SDK_SCHEMA, version: declaration.version },
+        reproducibility: 'deterministic',
+        recovery: ['rerun', 'reopen'],
+        ...(underlying?.units && { units: underlying.units }),
+        ...(underlying?.preconditions && {
+          preconditions: underlying.preconditions,
+        }),
+        accepts: (input): input is SemanticCall<unknown> =>
+          typeof input === 'object' && input !== null && 'args' in input,
+        run: async (call) => {
+          const composed =
+            (call.state as {
+              members?: Record<string, unknown>
+              settings?: Record<string, unknown>
+            }) ?? {}
+          const currentMembers = composed.members ?? {}
+          const remappedId = `${call.target.id}::${binding.memberId}`
+          const memberCall: SemanticCall<unknown> = {
+            target: {
+              id: remappedId,
+              definition: { id: memberDef.id, version: memberDef.version },
+            },
+            state: structuredClone(currentMembers[binding.memberId]),
+            args: structuredClone(call.args),
+          }
+          const memberChange = await this.operations.evaluate<Change>(
+            binding.memberOperation,
+            memberCall,
+          )
+          const nextMembers = {
+            ...structuredClone(currentMembers),
+            ...(memberChange.state !== undefined
+              ? { [binding.memberId]: memberChange.state }
+              : {}),
+          }
+          return {
+            state: {
+              members: nextMembers,
+              ...(composed.settings !== undefined
+                ? { settings: structuredClone(composed.settings) }
+                : {}),
+            },
+            'x-change': {
+              routedMemberId: remappedId,
+              memberId: binding.memberId,
+              memberOperation: binding.memberOperation,
+              outerInstanceId: call.target.id,
+            },
+          }
+        },
+      }
+      this.operations.define(routedOperation)
+    }
+  }
+
+  /** Canonical remapped member identity for an outer extracted instance (`BS-012`). */
+  remappedMemberId(outerInstanceId: string, memberId: string): string {
+    return `${outerInstanceId}::${memberId}`
   }
 
   /**
@@ -1915,23 +1995,40 @@ function composedDefinition(
   declaration: ExtractedDefinition,
   members: ReadonlyArray<{ id: string; definition: AnyDefinition }>,
 ): AnyDefinition {
+  const hasSettings = (declaration.settings?.length ?? 0) > 0
+  const defaultSettings = (): Record<string, unknown> => {
+    const out: Record<string, unknown> = {}
+    for (const spec of declaration.settings ?? []) {
+      if (spec.default !== undefined) out[spec.name] = structuredClone(spec.default)
+    }
+    return out
+  }
   const codec: OpaqueCodec = {
     name: declaration.state.codec.name,
     version: declaration.state.codec.version,
     encode: (state: never) => {
       const composed =
-        (state as { members?: Record<string, unknown> } | undefined) ?? {}
+        (state as
+          | { members?: Record<string, unknown>; settings?: Record<string, unknown> }
+          | undefined) ?? {}
       const written: Record<string, unknown> = {}
       for (const member of members)
         written[member.id] = writeState(
           member.definition.state.codec,
           composed.members?.[member.id],
         ).value
-      return { members: written }
+      return hasSettings
+        ? {
+            members: written,
+            settings: structuredClone(composed.settings ?? defaultSettings()),
+          }
+        : { members: written }
     },
     decode: (encoded) => {
       const composed =
-        (encoded as { members?: Record<string, unknown> } | undefined) ?? {}
+        (encoded as
+          | { members?: Record<string, unknown>; settings?: Record<string, unknown> }
+          | undefined) ?? {}
       const read: Record<string, unknown> = {}
       for (const member of members) {
         const state = readState(member.definition.state.codec, {
@@ -1945,23 +2042,38 @@ function composedDefinition(
           throw new Error(`${member.id}: ${state.reason.message}`)
         read[member.id] = state.state
       }
-      return { members: read }
+      return hasSettings
+        ? {
+            members: read,
+            settings: structuredClone(composed.settings ?? defaultSettings()),
+          }
+        : { members: read }
     },
   }
   return {
     id: declaration.id,
     version: declaration.version,
-    operations: [],
+    operations: (declaration.operations ?? []).map((binding) => binding.name),
     ports: structuredClone(declaration.ports),
     dependencies: structuredClone(declaration.dependencies),
     state: { schema: declaration.state.schema, codec },
-    initial: () => ({
-      members: Object.fromEntries(
+    initial: (args?: unknown) => {
+      const argSettings =
+        args && typeof args === 'object' && 'settings' in args
+          ? ((args as { settings?: Record<string, unknown> }).settings ?? {})
+          : {}
+      const baseMembers = Object.fromEntries(
         members.map((member) => [
           member.id,
           member.definition.initial(undefined),
         ]),
-      ),
-    }),
+      )
+      return hasSettings
+        ? {
+            members: baseMembers,
+            settings: { ...defaultSettings(), ...structuredClone(argSettings) },
+          }
+        : { members: baseMembers }
+    },
   }
 }

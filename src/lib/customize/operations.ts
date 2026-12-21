@@ -28,6 +28,7 @@ import type {
   SyncCursor,
 } from './contracts'
 import { useCustomizeStore } from './store'
+import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 
 export const CUSTOMIZE_OPERATE = 'customize.operate'
 
@@ -55,6 +56,7 @@ export const CUSTOMIZE_OPERATIONS = [
             'set_settings',
             'restore',
             'refresh_review',
+            'extract_block',
           ],
         },
         instance: { type: 'string', minLength: 1, maxLength: 120 },
@@ -506,6 +508,39 @@ export async function answerCustomizeRequest(
           fileCount: projection?.files.length ?? 0,
           files: projection?.files.map((f) => f.path) ?? [],
           headOid: projection?.headOid ?? '',
+        },
+      }
+    }
+
+    if (action === 'extract_block') {
+      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
+      const stored = store.drafts[draftId]
+      if (!stored) {
+        return {
+          outcome: 'rejected',
+          reason: `Unknown customize draft "${draftId}".`,
+        }
+      }
+      const extracted = await useBlockReuseStore
+        .getState()
+        .extractCustomizeBundle({
+          bundle: stored.bundle,
+          definitionId:
+            typeof args.moduleId === 'string' && args.moduleId
+              ? args.moduleId
+              : undefined,
+          settingsOverrides:
+            args.settings && typeof args.settings === 'object'
+              ? (args.settings as Record<string, unknown>)
+              : undefined,
+        })
+      return {
+        outcome: 'applied',
+        result: {
+          definitionId: extracted.definitionId,
+          revisionId: extracted.revisionId,
+          operations: extracted.operations.map((o) => o.name),
+          defaults: extracted.defaults,
         },
       }
     }
