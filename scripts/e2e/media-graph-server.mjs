@@ -48,10 +48,9 @@ const partial = page
   .catch(() => undefined)
 await runToEnd(page)
 const answered = await partial
-await served(
+check(
   'results can be read while a run goes on (run_result)',
   answered?.status() === 200,
-  'nothing shows until the run ends',
 )
 const first = await printOf()
 await page.getByRole('button', { name: 'Fork' }).click()
@@ -78,27 +77,19 @@ const doomed = await answerTo(
 )
 const cancel = page.getByRole('button', { name: 'Cancel run' })
 const cancelled = await answerTo(page, asks('cancel_run'), () => cancel.click())
-const took = cancelled.status < 400 && cancelled.body.ok !== false
-if (!took)
-  check(
-    'a refused cancel says the run may still be going',
-    await panel(page)
-      .getByText('Could not cancel the run')
-      .waitFor()
-      .then(() => true),
-  )
-await served(
+check(
   'a run can be cancelled (cancel_run)',
-  took,
-  'the run goes on to its end',
-  async () => {
-    await runButton(page).waitFor({ timeout: 120_000 })
-    const { status } = await readTool(page, 'programmable_graph', {
-      action: 'run_result',
-      run_id: doomed.body.run_id,
-    })
-    return [status === 'cancelled', `the run settled as ${status}`]
-  },
+  cancelled.status < 400 && cancelled.body.ok !== false,
+)
+await runButton(page).waitFor({ timeout: 120_000 })
+const { status } = await readTool(page, 'programmable_graph', {
+  action: 'run_result',
+  run_id: doomed.body.run_id,
+})
+check(
+  'and the run settles as cancelled',
+  status === 'cancelled',
+  `it settled as ${status}`,
 )
 await shot(page, '8-cancel')
 

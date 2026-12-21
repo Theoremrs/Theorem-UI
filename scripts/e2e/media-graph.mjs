@@ -238,17 +238,11 @@ const held = await readTool(page, 'programmable_graph', {
   action: 'load',
   node_id: new URL(graph).searchParams.get('program'),
 })
-await served(
-  'a reload finds the same run (latest_run)',
-  Boolean(held?.latest_run),
-  'the Run tab looks as if the graph never ran: no run, results or print',
-  async () => {
-    await panel(page).getByText('Results').waitFor({ timeout: 90_000 })
-    return [
-      streams.every((followed) => followed === run),
-      'and follows no other',
-    ]
-  },
+check('a reload finds the same run (latest_run)', Boolean(held?.latest_run))
+await panel(page).getByText('Results').waitFor({ timeout: 90_000 })
+check(
+  'and follows no other',
+  streams.every((followed) => followed === run),
 )
 await shot(page, '6-reloaded')
 
