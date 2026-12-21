@@ -26,6 +26,10 @@ export interface BlockReuseClientOptions {
 }
 
 export interface BlockReuseClient {
+  stageBlob(input: {
+    text?: string
+    bytesBase64?: string
+  }): Promise<{ digest: string; bytes: number }>
   saveComposition(
     composition: Record<string, unknown>,
   ): Promise<Record<string, unknown>>
@@ -89,12 +93,19 @@ async function defaultHeaders(): Promise<Record<string, string>> {
   try {
     const info = await bootstrap()
     if (info?.csrfToken) {
-      headers['x-theorem-csrf'] = info.csrfToken
+      headers['x-csrf-token'] = info.csrfToken
     }
   } catch {
     // Offline or test environments may run without bootstrap CSRF.
   }
   return headers
+}
+
+function makeIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID()
+  }
+  return `reuse-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 async function requestJson<T>(
@@ -106,12 +117,21 @@ async function requestJson<T>(
   const extraHeaders = options.getHeaders
     ? await options.getHeaders()
     : await defaultHeaders()
+  const callerHeaders = (init.headers as Record<string, string> | undefined) ?? {}
+  const mergedHeaders: Record<string, string> = {
+    ...extraHeaders,
+    ...callerHeaders,
+  }
+  const method = (init.method ?? 'GET').toUpperCase()
+  const hasIdempotencyKey = Object.keys(mergedHeaders).some(
+    (k) => k.toLowerCase() === 'idempotency-key',
+  )
+  if (method !== 'GET' && method !== 'HEAD' && !hasIdempotencyKey) {
+    mergedHeaders['idempotency-key'] = makeIdempotencyKey()
+  }
   const response = await fetchFn(url, {
     ...init,
-    headers: {
-      ...extraHeaders,
-      ...(init.headers as Record<string, string> | undefined),
-    },
+    headers: mergedHeaders,
   })
   const text = await response.text()
   const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
@@ -143,6 +163,15 @@ export function createBlockReuseClient(
   const base = (options.baseUrl ?? '/api/apps/v1').replace(/\/$/, '')
 
   return {
+    stageBlob: (input) =>
+      requestJson(
+        `${base}/reuse/revisions`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ action: 'stage_blob', ...input }),
+        },
+        options,
+      ),
     saveComposition: (composition) =>
       requestJson(
         `${base}/compositions`,
@@ -173,54 +202,114 @@ export function createBlockReuseClient(
         { method: 'POST', body: JSON.stringify(input) },
         options,
       ),
-    commitRevision: (revision) =>
-      requestJson(
+    commitRevision: (revision) => {
+      const payload =
+        typeof revision.action === 'string'
+          ? revision
+          : 'revision' in revision
+            ? { action: 'commit', ...revision }
+            : { action: 'commit', revision }
+      return requestJson(
         `${base}/reuse/revisions`,
-        { method: 'POST', body: JSON.stringify(revision) },
+        { method: 'POST', body: JSON.stringify(payload) },
         options,
-      ),
-    getRevision: ({ definitionId, revisionId }) => {
+      )
+    },
+    getRevision: async ({ definitionId, revisionId }) => {
       const qs = new URLSearchParams({ definitionId })
       if (revisionId) qs.set('revisionId', revisionId)
-      return requestJson(
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/revisions?${qs.toString()}`,
         { method: 'GET' },
         options,
       )
+      return (res.revision ?? res.head ?? res) as BlockDefinitionRevision
     },
-    forkRevision: (input) =>
-      requestJson(
+    forkRevision: async (input) => {
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/revisions`,
         { method: 'POST', body: JSON.stringify({ action: 'fork', ...input }) },
         options,
-      ),
-    upsertInstance: (input) =>
-      requestJson(
+      )
+      return (res.revision ?? res) as BlockDefinitionRevision
+    },
+    upsertInstance: async (input) => {
+      const payload =
+        typeof input.action === 'string'
+          ? input
+          : 'definitionId' in input || 'definition_id' in input
+            ? { action: 'create', ...input }
+            : { action: 'update', ...input }
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/instances`,
-        { method: 'POST', body: JSON.stringify(input) },
+        { method: 'POST', body: JSON.stringify(payload) },
         options,
-      ),
-    promoteOverrides: (input) =>
-      requestJson(
+      )
+      return {
+        instance: (res.instance ?? res) as BlockInstanceRecord,
+      }
+    },
+    promoteOverrides: async (input) => {
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/instances`,
         {
           method: 'POST',
           body: JSON.stringify({ action: 'promote', ...input }),
         },
         options,
-      ),
-    mutatePlacement: (input) =>
-      requestJson(
+      )
+      const promotion = res.promotion as
+        | { preview?: unknown; newRevision?: unknown }
+        | undefined
+      const impact = (res.impact ??
+        res.preview ??
+        promotion?.preview) as PromotionImpact
+      const revision = (res.revision ?? promotion?.newRevision) as
+        | BlockDefinitionRevision
+        | undefined
+      return revision ? { impact, revision } : { impact }
+    },
+    mutatePlacement: async (input) => {
+      const payload =
+        typeof input.action === 'string'
+          ? input
+          : { action: 'create', ...input }
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/placements`,
-        { method: 'POST', body: JSON.stringify(input) },
+        { method: 'POST', body: JSON.stringify(payload) },
         options,
-      ),
-    executeHeadless: (input) =>
-      requestJson(
+      )
+      return {
+        ...(res.placement
+          ? { placement: res.placement as BlockPlacementRecord }
+          : {}),
+        ...(res.removed !== undefined
+          ? { removed: Boolean(res.removed) }
+          : {}),
+      }
+    },
+    executeHeadless: (input) => {
+      const payload =
+        'target' in input
+          ? input
+          : 'definitionId' in input && 'revisionId' in input
+            ? {
+                target: {
+                  targetKind: 'revision_pin',
+                  definitionId: input.definitionId,
+                  revisionId: input.revisionId,
+                },
+                operation:
+                  typeof input.operation === 'string' ? input.operation : 'run',
+                ...input,
+              }
+            : input
+      return requestJson(
         `${base}/reuse/execute`,
-        { method: 'POST', body: JSON.stringify(input) },
+        { method: 'POST', body: JSON.stringify(payload) },
         options,
-      ),
+      )
+    },
     rebuildProjections: () =>
       requestJson(
         `${base}/reuse/projections/rebuild`,

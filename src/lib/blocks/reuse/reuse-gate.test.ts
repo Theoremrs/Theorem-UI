@@ -1425,12 +1425,19 @@ describe('BS-017: Two-Phase Staging->Commit Fault, Projection Rebuild, 3-Way Mer
 describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Operation', () => {
   test('client calls native /api/apps/v1/* endpoints (never /mcp) and surfaces HTTP 409 stale_basis_conflict', async () => {
     const seenUrls: Array<string> = []
+    const seenPostHeaders: Array<Record<string, string>> = []
     const client = createBlockReuseClient({
       baseUrl: 'https://theorem.local/api/apps/v1',
-      getHeaders: () => ({ 'content-type': 'application/json' }),
-      fetchImpl: (async (url: string | URL | Request) => {
+      getHeaders: () => ({
+        'content-type': 'application/json',
+        'x-csrf-token': 'csrf-test-token',
+      }),
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
         const u = String(url)
         seenUrls.push(u)
+        if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+          seenPostHeaders.push((init?.headers as Record<string, string>) ?? {})
+        }
         if (u.endsWith('/reuse/admit')) {
           return new Response(
             JSON.stringify({
@@ -1442,6 +1449,33 @@ describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Op
             { status: 409 },
           )
         }
+        if (u.includes('/reuse/revisions') && (init?.method ?? 'GET') === 'GET') {
+          return new Response(
+            JSON.stringify({
+              revision: { definitionId: 'def-1', revisionId: 'rev-1' },
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/reuse/instances')) {
+          return new Response(
+            JSON.stringify({
+              promotion: {
+                preview: {
+                  definitionId: 'def-1',
+                  sourceInstanceId: 'inst-1',
+                  settingKeys: ['otherLabel'],
+                  affectedInstances: ['inst-1'],
+                  affectedDeclarations: [],
+                  currentDefaults: { otherLabel: 'Other' },
+                  proposedDefaults: { otherLabel: 'Root' },
+                },
+                newRevision: { definitionId: 'def-1', revisionId: 'rev-2' },
+              },
+            }),
+            { status: 200 },
+          )
+        }
         return new Response(
           JSON.stringify({ projectedAtRoot: 'sha256:abc', projectedAtSeq: 3 }),
           { status: 200 },
@@ -1451,6 +1485,19 @@ describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Op
 
     const rebuilt = await client.rebuildProjections()
     expect(rebuilt).toEqual({ projectedAtRoot: 'sha256:abc', projectedAtSeq: 3 })
+    const fetchedRev = await client.getRevision({
+      definitionId: 'def-1',
+      revisionId: 'rev-1',
+    })
+    expect(fetchedRev.revisionId).toBe('rev-1')
+    const promoted = await client.promoteOverrides({
+      definitionId: 'def-1',
+      instanceId: 'inst-1',
+      settingKeys: ['otherLabel'],
+      authority: { actor: 'alice', canEditDefinition: true },
+    })
+    expect(promoted.impact.proposedDefaults.otherLabel).toBe('Root')
+    expect(promoted.revision?.revisionId).toBe('rev-2')
     await expect(
       client.admitProgram({
         definitionId: 'x',
@@ -1462,6 +1509,11 @@ describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Op
     expect(seenUrls.every((u) => u.includes('/api/apps/v1/') && !u.includes('/mcp'))).toBe(
       true,
     )
+    expect(
+      seenPostHeaders.every(
+        (h) => h['x-csrf-token'] === 'csrf-test-token' && Boolean(h['idempotency-key']),
+      ),
+    ).toBe(true)
   })
 
   test('blocks.reuse operation is discoverable in clientSurfaceTurnOptions when active and executes reuse actions', async () => {
