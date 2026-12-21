@@ -41,7 +41,9 @@ export function ChromeMenuPopup({
   const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <Menu.Popup
+      data-slot="chrome-menu-popup"
       data-appearance-part="popover"
+      data-appearance-radius-role="field"
       data-cdf-profile={profile.profileId}
       data-cdf-profile-revision={profile.profileRevision}
       {...dataAttributes}

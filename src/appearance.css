@@ -1615,6 +1615,10 @@
   border-radius: var(--cdf-field-radius);
   corner-shape: var(--cdf-field-corner);
 }
+/* Menu rows need room at both ends, even when the profile requests a capsule. */
+[data-appearance-part='popover'][data-slot='chrome-menu-popup'] {
+  border-radius: min(var(--cdf-field-radius), calc(var(--appearance-control-min) / 2));
+}
 @media (forced-colors: active) {
   :is([data-appearance-part='popover'], [data-appearance-part='tooltip']) {
     backdrop-filter: none !important;
