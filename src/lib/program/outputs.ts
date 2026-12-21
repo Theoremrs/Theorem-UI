@@ -2,7 +2,7 @@
 // receipt's inline node values; Theorem's run_result answers the same shape when it is read
 // from a run id instead.
 import type { ProgramDefinition, ProgramRunReceipt } from './contracts'
-import { mediaValue, mixedValue } from './media-contracts'
+import { mediaValue, mixedValue, publishedValue } from './media-contracts'
 import type { ProgramOutput } from './media-contracts'
 
 const declared = (program: ProgramDefinition): Array<ProgramOutput> => {
@@ -36,7 +36,9 @@ export function outputsOfReceipt(
       ? 'mixed_artifact'
       : mediaValue(value)
         ? 'media'
-        : undefined
+        : publishedValue(value)
+          ? 'published_artifact'
+          : undefined
     if (value === undefined || !kind) return []
     return [{ name: node.id, nodeId: node.id, port: '', kind, value }]
   })

@@ -19,6 +19,7 @@ import {
   assetDigest,
   mediaValue,
   mixedValue,
+  publishedValue,
 } from '@/lib/program/media-contracts'
 import type { MediaValue, ProgramOutput } from '@/lib/program/media-contracts'
 import { useReuseImage } from '@/lib/program/reuse'
@@ -169,6 +170,7 @@ export function RunOutputs({
       {outputs.map((output) => {
         const mixed = mixedValue(output.value)
         const media = mixed ? undefined : mediaValue(output.value)
+        const published = publishedValue(output.value)
         return (
           <li key={`${output.nodeId}:${output.name}`}>
             {media ? (
@@ -181,6 +183,19 @@ export function RunOutputs({
                 revision={mixed.revision}
                 origin={origin}
               />
+            ) : published ? (
+              <div className="flex flex-col gap-1">
+                <p className="text-xs text-ink">
+                  {published.title ?? output.name}, published as a page. It has
+                  no print to edit here.
+                </p>
+                <Provenance
+                  rows={[
+                    ...originRows(output, origin),
+                    ['Artifact', published.artifactId],
+                  ]}
+                />
+              </div>
             ) : (
               <p role="alert" className="text-xs text-destructive">
                 {output.name} has no result that can be opened.

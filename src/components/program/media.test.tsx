@@ -20,10 +20,12 @@ import {
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
+import { outputsOfReceipt } from '@/lib/program/outputs'
 import { reattachProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { ParameterWidgets } from './parameter-widgets'
 import { SchemaNodeView } from './program-node'
+import { RunOutputs } from './run-outputs'
 import { RunRail } from './run-rail'
 import { ApprovalSection, PermissionSection } from './standing-sections'
 
@@ -535,4 +537,40 @@ test('a cleared control goes back to the default it then shows', async () => {
     slot_id: 'hero',
   })
   expect(input.value).toBe('hero')
+})
+
+test('a published page is not opened as a print', async () => {
+  fake = installMediaFake({})
+  // What the Process an image starter's viewer block returns (engine 2485ab93).
+  const receipt = {
+    run_id: 'run-1',
+    program_id: 'content-1',
+    inspections: {
+      viewer: {
+        outputs: {
+          storage: 'inline',
+          value: {
+            artifactId: 'html:viewer',
+            form: 'html-app',
+            revision: 2,
+            title: 'Processed image',
+          },
+        },
+      },
+    },
+  } as never
+  const outputs = outputsOfReceipt(receipt, {
+    nodes: [{ id: 'viewer', kind: 'sink' }],
+    metadata: {},
+  } as unknown as ProgramDefinition)
+  const { container } = await view(
+    <RunOutputs outputs={outputs} origin={{ operationOf: () => undefined }} />,
+  )
+  expect(container.textContent).toContain(
+    'Processed image, published as a page',
+  )
+  expect(buttonNamed(container, 'Edit')).toBeUndefined()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(fake.calls.filter((call) => call.path.includes('/mixed/'))).toEqual([])
+  expect(container.querySelector('[role="alert"]')).toBeNull()
 })

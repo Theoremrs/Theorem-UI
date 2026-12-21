@@ -170,7 +170,7 @@ export function mediaValue(value: unknown): MediaValue | undefined {
   }
 }
 
-export function mixedValue(value: unknown): MixedValue | undefined {
+const artifactValue = (value: unknown): MixedValue | undefined => {
   const found = record(value)
   const artifactId = text(found.artifactId)
   if (!artifactId) return undefined
@@ -180,6 +180,18 @@ export function mixedValue(value: unknown): MixedValue | undefined {
     title: text(found.title),
   }
 }
+
+// Theorem's publish operations name what they made by `form` (html-app, openui,
+// observable). A mixed artifact carries none.
+const publishedAs = (value: unknown) => text(record(value).form)
+
+/** A print: an artifact with image slots. */
+export const mixedValue = (value: unknown): MixedValue | undefined =>
+  publishedAs(value) ? undefined : artifactValue(value)
+
+/** An artifact published as a page, which has no slots to show or edit. */
+export const publishedValue = (value: unknown): MixedValue | undefined =>
+  publishedAs(value) ? artifactValue(value) : undefined
 
 /** The content digest an asset id carries (`asset:sha256:<hex>`). */
 export const assetDigest = (assetId: string) =>
