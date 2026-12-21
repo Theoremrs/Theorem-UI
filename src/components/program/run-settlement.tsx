@@ -14,7 +14,7 @@ import { programKeys, resolveProgramEffect } from '@/lib/program/api'
 import type { EffectResolution } from '@/lib/program/api'
 import { isLiveRun } from '@/lib/program/media-contracts'
 import type { ProgramEffect, RunResult } from '@/lib/program/media-contracts'
-import { dollars } from './effect-quotes'
+import { DOLLAR_DIGITS, dollars } from './effect-quotes'
 import { Labeled, ToolError } from './section'
 
 /** Why Theorem would not settle one, in words. */
@@ -120,6 +120,7 @@ function OpenEffect({
             size="sm"
             min={0}
             step="any"
+            format={DOLLAR_DIGITS}
             value={charged}
             onValueChange={setCharged}
           >

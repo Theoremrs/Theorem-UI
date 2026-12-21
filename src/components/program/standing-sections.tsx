@@ -40,7 +40,7 @@ import {
   startProgramRun,
 } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
-import { EffectQuotes, dollars } from './effect-quotes'
+import { DOLLAR_DIGITS, EffectQuotes, dollars } from './effect-quotes'
 import { Choice, Labeled, Section, ToolError } from './section'
 
 const POLL_MS = 15_000
@@ -263,6 +263,12 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     (doc) => doc.program?.approval.mode === 'preapproved_within_grants',
   )
   const client = useQueryClient()
+  // The request is for the saved graph; unsaved edits are not what it would send.
+  const program = useProgramDoc((doc) => doc.program)
+  const tweaks = useProgramDoc((doc) => doc.tweaks)
+  const edited = useProgramDoc(
+    (doc) => doc.definitionRevision !== doc.savedDefinition,
+  )
   const refresh = () => {
     void client.invalidateQueries({
       queryKey: programKeys.approvals(proposal.program_id),
@@ -295,7 +301,10 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     <li>
       <FramePanel className="flex flex-col gap-2 border-separator bg-raised p-2">
         <p className="text-ink">{proposal.what_changed}</p>
-        <EffectQuotes quotes={proposal.effects ?? []} />
+        <EffectQuotes
+          quotes={proposal.effects ?? []}
+          quoted={program && !edited ? { program, tweaks } : undefined}
+        />
         {proposal.disclosures.map((disclosure) => (
           <p key={disclosure.id}>{disclosure.text}</p>
         ))}
@@ -382,7 +391,14 @@ function Count({
 }) {
   return (
     <Labeled label={label}>
-      <NumberField size="sm" step={step} value={value} onValueChange={onChange}>
+      <NumberField
+        size="sm"
+        step={step}
+        // A dollar field takes what a quote can say.
+        format={step === 'any' ? DOLLAR_DIGITS : undefined}
+        value={value}
+        onValueChange={onChange}
+      >
         <NumberFieldGroup>
           <NumberFieldDecrement aria-label={`Fewer ${unit}`} />
           <NumberFieldInput />

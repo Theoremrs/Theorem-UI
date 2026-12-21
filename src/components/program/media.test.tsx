@@ -274,6 +274,21 @@ test('the canvas approves and runs with the same two calls as chat', async () =>
   await waitFor(() => useProgramDoc.getState().receipt?.run_id === 'run-2')
 })
 
+test('an approval shows the prompt that will be sent, a tweak ahead of the node', async () => {
+  fake = installMediaFake({
+    tools: { agency_proposals: () => ({ proposals: [proposal] }) },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() =>
+    container.textContent.includes('Prompt: A concrete courtyard'),
+  )
+  await act(async () => {
+    useProgramDoc.getState().setTweak('generate', { prompt: 'At dusk' })
+  })
+  await waitFor(() => container.textContent.includes('Prompt: At dusk'))
+})
+
 test('only this program’s requests are offered, whatever Theorem lists', async () => {
   const other = {
     ...proposal,

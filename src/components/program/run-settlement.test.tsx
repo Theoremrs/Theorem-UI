@@ -222,3 +222,30 @@ test('an interrupted run says so and resumes as the same start', async () => {
   expect(second!.body.approval_receipt_id).toBe('receipt-1')
   await waitFor(() => useProgramDoc.getState().run?.active === false)
 })
+
+test('a ceiling held by an uncertain request is stated and settled to the micro-dollar', async () => {
+  fake = installMediaFake({ routes: { [RESOLVE]: () => ({}) } })
+  const { container } = await view(
+    <RunSettlement result={result([effect({ reservedMicroUsd: 69_424 })])} />,
+  )
+  expect(container.textContent).toContain('$0.069424 is held')
+  expect(container.textContent).toContain('at most $0.069424')
+  const input = container.querySelector('input')!
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!
+    input.focus()
+    set.call(input, '0.069424')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.blur()
+  })
+  expect(input.value).toContain('0.069424')
+  await click(buttonNamed(container, 'Settle as charged')!)
+  await waitFor(() => fake!.at('POST', RESOLVED).length === 1)
+  expect(fake.at('POST', RESOLVED)[0]!.body).toEqual({
+    resolution: 'charged',
+    amount_micro_usd: 69_424,
+  })
+})

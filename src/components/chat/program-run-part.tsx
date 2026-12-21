@@ -181,7 +181,13 @@ function ProgramRunCard({ part }: { part: Part }) {
       </div>
 
       {(awaiting || (runId && !result.data?.outputs.length)) && (
-        <EffectQuotes quotes={part.effects} />
+        <EffectQuotes
+          quotes={part.effects}
+          // An edited graph is not the one quoted, so its text is not shown as sent.
+          quoted={
+            saved.data && !changed ? { program: saved.data.program } : undefined
+          }
+        />
       )}
 
       {awaiting && (

@@ -78,6 +78,7 @@ const program = {
       id: 'generate',
       block_id: 'theorem.media.image_generate',
       contract: { capabilities: [] },
+      parameters: { prompt: 'A courtyard at golden hour' },
     },
     {
       id: 'artifact',
@@ -479,4 +480,27 @@ test('two clients approving one part at once make one run', async () => {
     expect(container.querySelector('[data-run="run-1"]')).toBeTruthy()
     expect(container.querySelector('[role="alert"]')).toBeNull()
   }
+})
+
+test('the card shows the prompt beside the model and the price ceiling', async () => {
+  fake = installMediaFake({ tools: { load: load() } })
+  const priced = { ...part.effects[0]!, maxCostMicroUsd: 69_424 }
+  const { container } = await view(card({ ...part, effects: [priced] }))
+  await waitFor(() =>
+    container.textContent.includes('Prompt: A courtyard at golden hour'),
+  )
+  expect(container.textContent).toContain('google/gemini-2.5-flash-image')
+  expect(container.textContent).toContain('Up to $0.069424')
+})
+
+test('a prompt a wire supplies is named by its node, not quoted', async () => {
+  fake = installMediaFake({ tools: { load: load() } })
+  const wired = {
+    ...part.effects[0]!,
+    inputs: [{ role: 'prompt', fromNode: 'words' }],
+  }
+  const { container } = await view(card({ ...part, effects: [wired] }))
+  await waitFor(() => container.textContent.includes('Prompt from node words'))
+  expect(container.textContent).not.toContain('golden hour')
+  expect(container.textContent).not.toContain('Sends prompt')
 })
