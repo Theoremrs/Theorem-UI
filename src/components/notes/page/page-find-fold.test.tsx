@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
 import { createBlock, createPage } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { pagesServer } from '@/lib/sync/automerge/test-pages'
@@ -14,7 +13,8 @@ import { NotePageEditor } from './note-page-editor'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { pageEditorIn } from './page-editors'
-import { FindBar, findMatchesInPage, useFindBar } from './page-find-bar'
+import { FindBar, useFindBar } from './page-find-bar'
+import { findMatchesInPage } from './page-find'
 import { usePageFolds } from './page-folding'
 
 const DOCUMENT = 'note-page-find-fold'
@@ -33,7 +33,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -77,7 +77,7 @@ function noteOf(server: PagesServer): Note {
     title: 'Note',
     markdown: '',
     savedMarkdown: '',
-    revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+    revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable: true,
@@ -200,7 +200,7 @@ describe('Heading folding and in-note Find & Replace', () => {
     })
 
     await waitFor(() =>
-      container.querySelector('[aria-live="polite"]')?.textContent?.includes('1/3'),
+      container.querySelector('[aria-live="polite"]')?.textContent.includes('1/3'),
     )
 
     // Navigating Next twice reaches match 3/3 inside folded section h2 -> p2, unfolding h2 automatically!

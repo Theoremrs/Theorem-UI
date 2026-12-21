@@ -1,27 +1,19 @@
 // SOURCING: CSS Custom Highlight API (`CSS.highlights` + `Highlight`, Modern Web Guidance
 // `highlight-text-ranges`) for non-mutating search highlights over Editor.js contenteditable DOM,
-// page-editors (`usePageEditor`) for page reads and undoable batch replaces, ui/input and ui/button.
-import { blockView, outline } from '@theorem/automerge-editorjs'
-import type { PageDocument } from '@theorem/automerge-editorjs'
+// page-editors (`usePageEditor`) for page reads, ./page-find for what matches and what a replace writes,
+// ui/input and ui/button.
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { usePageEditor } from './page-editors'
-import type { PageEditor } from './page-editors'
-
-export interface FindOptions {
-  readonly caseSensitive: boolean
-  readonly regexp: boolean
-}
-
-export interface PageFindMatch {
-  readonly blockId: string
-  readonly start: number
-  readonly end: number
-  readonly text: string
-}
+import {
+  findMatchesInPage,
+  replaceAllMatches,
+  replaceOneMatch,
+} from './page-find'
+import type { FindOptions, PageFindMatch } from './page-find'
 
 /** Which pane's find bar is open, and whether replace controls are shown. */
 export const useFindBar = create<{
@@ -35,121 +27,6 @@ export const useFindBar = create<{
   show: (paneId, replace) => set({ paneId, replace }),
   hide: () => set({ paneId: undefined, replace: false }),
 }))
-
-export function buildFindRegex(
-  search: string,
-  options: FindOptions,
-): RegExp | null {
-  if (!search) return null
-  const pattern = options.regexp
-    ? search
-    : search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const flags = options.caseSensitive ? 'g' : 'gi'
-  try {
-    return new RegExp(pattern, flags)
-  } catch {
-    return null
-  }
-}
-
-/** Finds every match across all visible text-bearing blocks of `page` in reading order. */
-export function findMatchesInPage(
-  page: PageDocument,
-  search: string,
-  options: FindOptions,
-): PageFindMatch[] {
-  const regex = buildFindRegex(search, options)
-  if (!regex) return []
-  const matches: PageFindMatch[] = []
-  for (const [blockId] of outline(page).ordered) {
-    const view = blockView(page, blockId)
-    if (!view.text) continue
-    regex.lastIndex = 0
-    for (;;) {
-      const hit = regex.exec(view.text)
-      if (!hit) break
-      if (hit[0].length === 0) {
-        regex.lastIndex += 1
-        if (regex.lastIndex > view.text.length) break
-        continue
-      }
-      matches.push({
-        blockId,
-        start: hit.index,
-        end: hit.index + hit[0].length,
-        text: hit[0],
-      })
-    }
-  }
-  return matches
-}
-
-function replacementFor(
-  matchedText: string,
-  search: string,
-  replaceWith: string,
-  options: FindOptions,
-): string {
-  if (!options.regexp) return replaceWith
-  const single = buildFindRegex(search, options)
-  if (!single) return replaceWith
-  const nonGlobal = new RegExp(
-    single.source,
-    options.caseSensitive ? '' : 'i',
-  )
-  return matchedText.replace(nonGlobal, replaceWith)
-}
-
-/** Replaces a single match as one undo step on `editor`. */
-export function replaceOneMatch(
-  editor: PageEditor,
-  match: PageFindMatch,
-  search: string,
-  replaceWith: string,
-  options: FindOptions,
-): void {
-  editor.edit('replace', (session) => {
-    const current = blockView(session.doc, match.blockId).text
-    const slice = current.slice(match.start, match.end)
-    if (slice !== match.text) return
-    const next = replacementFor(slice, search, replaceWith, options)
-    session.deleteText(match.blockId, match.start, match.end - match.start)
-    if (next.length > 0) session.insertText(match.blockId, match.start, next)
-  })
-}
-
-/** Replaces every match across the page in one atomic undo batch. */
-export function replaceAllMatches(
-  editor: PageEditor,
-  matches: readonly PageFindMatch[],
-  search: string,
-  replaceWith: string,
-  options: FindOptions,
-): number {
-  if (matches.length === 0) return 0
-  const byBlock = new Map<string, PageFindMatch[]>()
-  for (const match of matches) {
-    const group = byBlock.get(match.blockId) ?? []
-    group.push(match)
-    byBlock.set(match.blockId, group)
-  }
-  let replaced = 0
-  editor.edit('replace all', (session) => {
-    for (const [blockId, group] of byBlock) {
-      const sorted = [...group].sort((a, b) => b.start - a.start)
-      for (const match of sorted) {
-        const current = blockView(session.doc, blockId).text
-        const slice = current.slice(match.start, match.end)
-        if (slice !== match.text) continue
-        const next = replacementFor(slice, search, replaceWith, options)
-        session.deleteText(blockId, match.start, match.end - match.start)
-        if (next.length > 0) session.insertText(blockId, match.start, next)
-        replaced += 1
-      }
-    }
-  })
-  return replaced
-}
 
 function clearCssHighlights() {
   if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
@@ -247,18 +124,19 @@ function applyCssHighlights(
     return
   }
 
-  const allRanges: Range[] = []
-  let activeRange: Range | null = null
-  matches.forEach((match, index) => {
+  const drawn = matches.flatMap((match, index) => {
     const blockEl = holder.querySelector<HTMLElement>(
       `.ce-block[data-id="${CSS.escape(match.blockId)}"]`,
     )
-    if (!blockEl) return
-    const range = buildDomRangeInBlock(blockEl, match.start, match.end)
-    if (!range) return
-    if (index === activeIndex) activeRange = range
-    else allRanges.push(range)
+    const range = blockEl
+      ? buildDomRangeInBlock(blockEl, match.start, match.end)
+      : null
+    return range ? [{ range, index }] : []
   })
+  const allRanges = drawn
+    .filter((entry) => entry.index !== activeIndex)
+    .map((entry) => entry.range)
+  const activeRange = drawn.find((entry) => entry.index === activeIndex)?.range
 
   if (allRanges.length > 0) {
     registry.set('note-find-matches', new globalThis.Highlight(...allRanges))
@@ -302,10 +180,6 @@ export function FindBar({ paneId }: { paneId: string }) {
 
   const clampedIndex =
     matches.length === 0 ? 0 : Math.min(activeIndex, matches.length - 1)
-
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [search, caseSensitive, regexp])
 
   useEffect(() => {
     if (!shown || !editor) {
@@ -362,7 +236,10 @@ export function FindBar({ paneId }: { paneId: string }) {
           autoFocus
           aria-label="Find"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            setActiveIndex(0)
+          }}
           onKeyDown={(event) => {
             if (
               event.nativeEvent.isComposing ||
@@ -413,7 +290,10 @@ export function FindBar({ paneId }: { paneId: string }) {
           size="xs"
           aria-label="Match case"
           aria-pressed={caseSensitive}
-          onClick={() => setCaseSensitive(!caseSensitive)}
+          onClick={() => {
+            setCaseSensitive(!caseSensitive)
+            setActiveIndex(0)
+          }}
         >
           Aa
         </Button>
@@ -423,7 +303,10 @@ export function FindBar({ paneId }: { paneId: string }) {
           size="xs"
           aria-label="Regular expression"
           aria-pressed={regexp}
-          onClick={() => setRegexp(!regexp)}
+          onClick={() => {
+            setRegexp(!regexp)
+            setActiveIndex(0)
+          }}
         >
           .*
         </Button>
@@ -453,7 +336,7 @@ export function FindBar({ paneId }: { paneId: string }) {
               if (event.key === 'Enter') {
                 event.preventDefault()
                 const active = matches[clampedIndex]
-                if (active) replaceOneMatch(editor, active, search, replace, options)
+                if (active) replaceOneMatch(editor, active, replace, options)
               }
             }}
             className="h-7 w-44"
@@ -465,7 +348,7 @@ export function FindBar({ paneId }: { paneId: string }) {
             disabled={matches.length === 0}
             onClick={() => {
               const active = matches[clampedIndex]
-              if (active) replaceOneMatch(editor, active, search, replace, options)
+              if (active) replaceOneMatch(editor, active, replace, options)
             }}
           >
             Replace
@@ -476,7 +359,7 @@ export function FindBar({ paneId }: { paneId: string }) {
             size="xs"
             disabled={matches.length === 0}
             onClick={() =>
-              replaceAllMatches(editor, matches, search, replace, options)
+              replaceAllMatches(editor, matches, replace, options)
             }
           >
             Replace all

@@ -46,7 +46,11 @@ export function markExpand(
   const declared = capabilities.kinds
     .get(kind)
     ?.marks.find((entry) => entry.key === mark)?.expand
-  if (declared !== undefined) return declared as MarkExpand
+  return declared === undefined ? defaultMarkExpand(mark) : (declared as MarkExpand)
+}
+
+/** How a mark grows when the registry says nothing: a mark that names something stays put. */
+export function defaultMarkExpand(mark: string): MarkExpand {
   return ['link', 'mention', 'citation', 'reference'].includes(mark)
     ? 'none'
     : 'after'
