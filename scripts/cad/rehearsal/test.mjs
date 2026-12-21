@@ -19,6 +19,7 @@ assert.throws(() => assertDestination('staging', {
 }))
 console.log('explicit destination, crossover, unknown destination and endpoint controls passed')
 
+const failures = []
 for (const unit of ['spatial', 'studio']) {
   const packageDir = join(source, unit)
   const manifest = JSON.parse(await readFile(join(packageDir, 'manifest.json')))
@@ -56,15 +57,46 @@ for (const unit of ['spatial', 'studio']) {
   }, transport)
   await assert.rejects(verifyRehearsal(receipt, options, production, never), /destination/)
   const beforeRead = events.length
-  await verifyRehearsal(receipt, options, {
+  const reader = {
     ...staging, THEOREM_CAD_R2_READ_ACCESS_KEY_ID: 'fake-reader',
     THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY: 'fake-reader-secret',
-  }, async (request) => {
+  }
+  const read = () => verifyRehearsal(receipt, options, reader, async (request) => {
     assert.match(request.headers.get('authorization'), /Credential=fake-reader\//)
     return transport(request)
   })
+  await read()
   assert.equal(events.length - beforeRead, manifest.files.length + 2)
   assert.ok(events.slice(beforeRead).every(([method, key]) => method === 'GET' && key.startsWith('cad/v1/')))
   assert.ok([...objects.keys()].every((key) => key.startsWith('cad/v1/') || key.startsWith(receipt.rehearsal + '/')))
+  const entry = receipt.entry
+  for (const [record, key] of [
+    ['mapping', `cad/v1/${unit}/inputs/${entry.inputId}.json`],
+    ['manifest', `cad/v1/${unit}/${entry.releaseId}/manifest.json`],
+  ]) {
+    const object = objects.get(key)
+    for (const [label, mutate, code] of [
+      ['wrong content type', (item) => item.headers.set('content-type', 'text/plain'), 'object_metadata'],
+      ['missing content type', (item) => item.headers.delete('content-type'), 'object_metadata'],
+      ['wrong digest metadata', (item) => item.headers.set('x-amz-meta-sha256', '0'.repeat(64)), 'object_metadata'],
+      ['missing digest metadata', (item) => item.headers.delete('x-amz-meta-sha256'), 'object_metadata'],
+      ['encoded object', (item) => item.headers.set('content-encoding', 'gzip'), 'object_metadata'],
+      ['altered bytes', (item) => { item.bytes = Buffer.concat([Buffer.from(item.bytes), Buffer.from(' ')]); },
+        record === 'mapping' ? 'mapping_mismatch' : 'manifest_mismatch'],
+    ]) {
+      const altered = { bytes: object.bytes, headers: new Headers(object.headers) }
+      mutate(altered)
+      objects.set(key, altered)
+      try {
+        const actual = await read().then(() => 'accepted', (error) => error.code ?? error.name)
+        console.log(unit, record, label, actual)
+        if (actual !== code) failures.push(`${unit} ${record} ${label}: ${actual}`)
+      } finally {
+        objects.set(key, object)
+      }
+    }
+  }
+  await read()
   console.log(unit, receipt.entry.releaseId, 'rehearsal and independent readback passed')
 }
+assert.deepEqual(failures, [], "staging reader must refuse changed bytes and metadata")

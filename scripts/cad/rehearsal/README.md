@@ -46,7 +46,9 @@ The workflow checks run and artifact metadata, the raw ZIP digests, exact
 member set and sizes, then manifest and every file digest. Both packages
 are verified before any write. Historical A uses conditional file, manifest,
 then mapping creates, with independent read-only verification of both
-canonical staging selections. Neither candidate tooling nor historical code
+canonical staging selections. Both staging readers check exact canonical
+mapping bytes and JSON object metadata. Manifest metadata is checked on
+the same response used to verify the manifest bytes. Neither candidate tooling nor historical code
 runs with storage credentials. The verified original selection is retained
 as `cad-historical-selection`.
 

@@ -4,10 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { INPUT_SCHEMA, RELEASE_ID, SHA256 } from '../identity.mjs'
+import { RELEASE_ID, SHA256 } from '../identity.mjs'
 import { publish, releaseMapping, verifyQualificationApproval } from '../publish.mjs'
 import {
-  inputKey, md5Hex, r2Settings, r2Store, readVerifiedRelease, releaseKey, sha256Hex,
+  ReleaseError, checkObjectMetadata, inputKey, md5Hex, r2Settings, r2Store,
+  readVerifiedRelease, releaseKey, sha256Hex,
 } from '../release.mjs'
 
 const buckets = {
@@ -143,6 +144,29 @@ export async function rehearse(options, env, fetchImpl) {
   return { unit, entry: published.entry, rehearsal: prefix }
 }
 
+export async function verifyStagingMapping(store, unit, entry) {
+  const key = inputKey(unit, entry.inputId)
+  const object = await store.get(key)
+  const expected = sha256Hex(releaseMapping(unit, entry))
+  if (!object || sha256Hex(object.bytes) !== expected)
+    throw new ReleaseError('mapping_mismatch', 'missing or changed staging mapping')
+  checkObjectMetadata(object.headers, { type: 'application/json', sha256: expected }, key)
+}
+
+export function readStagingRelease(store, unit, declaration, entry) {
+  const manifestKey = releaseKey(unit, entry.releaseId, 'manifest.json')
+  return readVerifiedRelease({
+    async get(key) {
+      const object = await store.get(key)
+      if (object && key === manifestKey)
+        checkObjectMetadata(object.headers, {
+          type: 'application/json', sha256: entry.manifestSha256,
+        }, key)
+      return object
+    },
+  }, unit, declaration, entry)
+}
+
 export async function verifyRehearsal(receipt, options, env, fetchImpl) {
   const store = stageStore(env, 'read', fetchImpl)
   const { unit, entry } = receipt
@@ -159,16 +183,8 @@ export async function verifyRehearsal(receipt, options, env, fetchImpl) {
   assert.equal(entry.provenance?.run?.workflow, 'CAD WebAssembly')
   assert.match(entry.releaseId, RELEASE_ID)
   assert.match(entry.manifestSha256, SHA256)
-  const mapping = await store.get(inputKey(unit, entry.inputId))
-  assert.ok(mapping, 'canonical staging input mapping is missing')
-  const parsed = JSON.parse(Buffer.from(mapping.bytes))
-  assert.equal(parsed.schema, 'theorem-ui.cad-input-release/1')
-  assert.equal(parsed.inputSchema, INPUT_SCHEMA)
-  assert.equal(parsed.unit, unit)
-  assert.equal(parsed.inputId, entry.inputId)
-  assert.equal(parsed.releaseId, entry.releaseId)
-  assert.equal(parsed.manifestSha256, entry.manifestSha256)
-  await readVerifiedRelease(store, unit, units.units[unit], entry)
+  await verifyStagingMapping(store, unit, entry)
+  await readStagingRelease(store, unit, units.units[unit], entry)
   return receipt
 }
 

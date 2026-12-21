@@ -8,7 +8,7 @@ import {
   checkObjectMetadata, inputKey, lockEntry, md5Hex, readVerifiedRelease,
   releaseKey, sha256Hex, verifyPackage,
 } from '../release.mjs'
-import { stageStore } from './index.mjs'
+import { readStagingRelease, stageStore, verifyStagingMapping } from './index.mjs'
 
 const trusted = new URL('./', import.meta.url)
 const data = async (name) => JSON.parse(await readFile(new URL(name, trusted)))
@@ -39,15 +39,6 @@ async function compareOrCreate(store, key, bytes, type) {
   checkObjectMetadata(object.headers, metadata, key)
 }
 
-async function checkMapping(store, unit, entry) {
-  const object = await store.get(inputKey(unit, entry.inputId))
-  assert.ok(object, 'historical input mapping is missing')
-  const digest = sha256Hex(releaseMapping(unit, entry))
-  assert.equal(sha256Hex(object.bytes), digest)
-  checkObjectMetadata(object.headers, { type: 'application/json', sha256: digest },
-    inputKey(unit, entry.inputId))
-}
-
 export async function restoreHistorical(packageRoot, env, fetchImpl) {
   const store = stageStore(env, 'publish', fetchImpl)
   const { lock, declarations } = await selection()
@@ -72,7 +63,7 @@ export async function restoreHistorical(packageRoot, env, fetchImpl) {
   for (const { unit, entry } of verified) {
     const key = inputKey(unit, entry.inputId)
     const existing = await store.get(key)
-    if (existing) await checkMapping(store, unit, entry)
+    if (existing) await verifyStagingMapping(store, unit, entry)
   }
   for (const { unit, entry, manifest, manifestBytes, files } of verified) {
     for (const file of manifest.files)
@@ -91,15 +82,9 @@ export async function verifyHistorical(env, fetchImpl) {
   const store = stageStore(env, 'read', fetchImpl)
   const { lock, declarations } = await selection()
   for (const unit of units) {
-    await checkMapping(store, unit, lock.units[unit])
     const entry = lock.units[unit]
-    const key = releaseKey(unit, entry.releaseId, 'manifest.json')
-    const manifest = await store.get(key)
-    assert.ok(manifest)
-    checkObjectMetadata(manifest.headers, {
-      type: 'application/json', sha256: entry.manifestSha256,
-    }, key)
-    await readVerifiedRelease(store, unit, declarations[unit], entry)
+    await verifyStagingMapping(store, unit, entry)
+    await readStagingRelease(store, unit, declarations[unit], entry)
   }
   return lock
 }
