@@ -186,11 +186,11 @@ export function terminalGate(input: {
   }
 }
 
-/** A `.md` file in a folder on this machine. */
-function FolderMarkdown({ file }: { file: FileViewProps }) {
-  const { project } = useActiveProject()
-  const { runtime, access, loading } = useWorkspaceRuntime(project?.projectId)
-  const text = useTextFile(file)
+/**
+ * The heading a link asked this file to open at, kept after the request is taken: the launch reads it
+ * when edamame starts, which may be after the request is done.
+ */
+function useRevealedSubpath(file: FileViewProps): string | undefined {
   const reveal = useRevealRequest((s) =>
     s.request &&
     s.request.workspaceId === file.client.workspace.id &&
@@ -203,6 +203,15 @@ function FolderMarkdown({ file }: { file: FileViewProps }) {
   useEffect(() => {
     if (reveal !== undefined) revealDone()
   }, [reveal])
+  return subpath
+}
+
+/** A `.md` file in a folder on this machine. */
+function FolderMarkdown({ file }: { file: FileViewProps }) {
+  const { project } = useActiveProject()
+  const { runtime, access, loading } = useWorkspaceRuntime(project?.projectId)
+  const text = useTextFile(file)
+  const subpath = useRevealedSubpath(file)
 
   const gate = terminalGate({
     hasProject: project !== undefined,
@@ -298,6 +307,8 @@ function EdamameView({
             <span className="me-auto truncate font-mono text-xs text-ink-muted">
               edamame {path}
             </span>
+            {/* The file changes only when it is saved, and edamame saves on Ctrl-S. */}
+            <span className="shrink-0 text-xs text-ink-faint">Ctrl-S saves</span>
             <NativeEditorButton file={file} />
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term">

@@ -130,30 +130,33 @@ function escapable(text: string): Set<number> {
   return found
 }
 
-/** Whether `char` at `index` can pair with another to make Markdown. */
-function pairs(text: string, index: number): boolean {
-  const char = text[index]!
-  const other = (at: number) => text.indexOf(char, at) >= 0
-  const elsewhere = text.indexOf(char) !== index || other(index + 1)
-  const word = (at: number) => /[\p{L}\p{N}]/u.test(text[at] ?? '')
-  switch (char) {
-    case '\\':
-      return (
-        index === text.length - 1 ||
-        text[index + 1] === '\n' ||
-        PUNCTUATION.test(text[index + 1]!)
-      )
-    case '_':
-      // Between two letters it is part of a word, and Markdown reads it so.
-      return elsewhere && !(word(index - 1) && word(index + 1))
-    case '[':
-      return text.indexOf('](', index) >= 0
-    case ']':
-      return false
-    default:
-      return elsewhere
-  }
+const isWord = (char: string | undefined) =>
+  char !== undefined && /[\p{L}\p{N}]/u.test(char)
+
+/**
+ * Whether `char` at `index` can pair with another to make Markdown. A backslash escapes what follows it,
+ * a `_` between two letters is part of a word, a `[` opens a link only if `](` comes after it, a lone `]`
+ * opens nothing, and the rest pair with another of their own.
+ */
+const PAIRS: Readonly<
+  Record<string, (text: string, index: number) => boolean>
+> = {
+  '\\': (text, index) =>
+    index === text.length - 1 ||
+    text[index + 1] === '\n' ||
+    PUNCTUATION.test(text[index + 1]!),
+  _: (text, index) =>
+    hasAnother(text, index) &&
+    !(isWord(text[index - 1]) && isWord(text[index + 1])),
+  '[': (text, index) => text.indexOf('](', index) >= 0,
+  ']': () => false,
 }
+
+const hasAnother = (text: string, index: number): boolean =>
+  text.indexOf(text[index]!) !== index || text.indexOf(text[index]!, index + 1) >= 0
+
+const pairs = (text: string, index: number): boolean =>
+  (PAIRS[text[index]!] ?? hasAnother)(text, index)
 
 /** The characters of `candidates` that `escaping` says are written escaped. */
 function escapedAt(

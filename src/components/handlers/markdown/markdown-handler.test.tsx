@@ -266,6 +266,7 @@ describe('a folder file in edamame, or the reason it is not', () => {
     })
     expect(container.querySelector('[contenteditable="true"]')).toBeNull()
     expect(container.textContent).toContain('edamame /tmp/vault/Plan.md')
+    expect(container.textContent).toContain('Ctrl-S saves')
   })
 
   test('closing the view does not end edamame, and opening the file again finds it', async () => {
