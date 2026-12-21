@@ -128,9 +128,14 @@ async function openCanvasTransport(
         session = fresh
         envelope = await call()
       }
-      const result = (envelope.result ?? envelope.structuredContent) as
+      const structured =
+        'structuredContent' in envelope ? envelope.structuredContent : undefined
+      const result = (envelope.result ?? structured) as
         Record<string, unknown> | undefined
-      if (envelope.ok === false || envelope.isError)
+      if (
+        envelope.ok === false ||
+        ('isError' in envelope && envelope.isError === true)
+      )
         throw new NativeToolError(
           'patch',
           'Canvas request refused',
