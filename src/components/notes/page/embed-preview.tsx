@@ -2,7 +2,8 @@
 // portals, as the Notes kinds are drawn (./kind-tools), CollectionBlock (with `update` writing view/pin
 // settings back to the page block), QueryBlock, live inline NoteEditor for embedded documents/slices, and
 // EmbedBlock / NoteExcerpt for other embed kinds.
-import type { CodePreview } from '@theorem/automerge-editorjs'
+import { blockView } from '@theorem/automerge-editorjs'
+import type { CodePreview, PageSession } from '@theorem/automerge-editorjs'
 import { useContext, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icons'
@@ -19,6 +20,7 @@ import { useNoteView } from '../note-view'
 import { QueryBlock } from '../queries/query-block'
 import { OWN_EVENTS } from './kind-tools'
 import type { PageSlice } from './page-headings'
+import { writeTextDiff } from './page-text-diff'
 
 interface EmbedSlot {
   readonly key: string
@@ -328,4 +330,13 @@ export function EmbedPortals({
       key,
     )
   })
+}
+
+/** Writes an embed block's changed source into the page: only the characters that differ, so a setting changed here does not replace a block someone else is also editing. */
+export function writeEmbedSource(
+  session: PageSession,
+  blockId: string,
+  nextSource: string,
+): void {
+  writeTextDiff(session, blockId, blockView(session.doc, blockId).text, nextSource)
 }

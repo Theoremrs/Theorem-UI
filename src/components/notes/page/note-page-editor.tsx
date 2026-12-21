@@ -11,7 +11,6 @@
 // duplicate-heading retargeting.
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { blockView } from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
 import { BlockHandle, BubbleMenu, Editorcn, InsertMenu, KeyboardShortcuts } from 'editorjs-cn/react'
 import 'editorjs-cn/style.css'
@@ -24,7 +23,7 @@ import { cn } from '@/lib/utils'
 import { HostObjectContext } from '../queries/query-block'
 import type { EngineDocumentDeps, NoteEngineDocument } from '../engine/document'
 import { NOTE_ICONS } from './block-icons'
-import { EmbedPortals, EmbedPreviews } from './embed-preview'
+import { EmbedPortals, EmbedPreviews, writeEmbedSource } from './embed-preview'
 import { useKindPrepare } from './kind-prepare'
 import { KindSlots } from './kind-tools'
 import { KindPortals } from './kind-views'
@@ -221,10 +220,7 @@ export function NotePageEditor({
           previews={embeds}
           onWriteCode={(blockId, nextSource) => {
             mountOwnerRef.current?.edit('update embed settings', (session) => {
-              const current = blockView(session.doc, blockId).text
-              if (current === nextSource) return
-              if (current.length > 0) session.deleteText(blockId, 0, current.length)
-              if (nextSource.length > 0) session.insertText(blockId, 0, nextSource)
+              writeEmbedSource(session, blockId, nextSource)
             })
           }}
         />

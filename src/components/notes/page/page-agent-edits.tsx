@@ -21,6 +21,7 @@ import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
 import type { MarkSpan } from '@/lib/pages/markdown-blocks'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import { useBlockDecorations } from './page-decorations'
+import { writeTextDiff } from './page-text-diff'
 import { insertBlockSpecsInSession } from './page-paste-write'
 
 /** One agent edit: who made it and what changed, with Undo for that block alone. */
@@ -88,28 +89,8 @@ function restoreBlockText(
   id: string,
   spec: { text: string; marks?: readonly MarkSpan[] },
 ): void {
-  const now = blockView(session.doc, id).text
   const target = spec.text
-  let head = 0
-  while (
-    head < now.length &&
-    head < target.length &&
-    now[head] === target[head]
-  )
-    head += 1
-  let tail = 0
-  while (
-    tail < now.length - head &&
-    tail < target.length - head &&
-    now[now.length - 1 - tail] === target[target.length - 1 - tail]
-  ) {
-    tail += 1
-  }
-  if (now.length - head - tail > 0)
-    session.deleteText(id, head, now.length - head - tail)
-  if (target.length - head - tail > 0) {
-    session.insertText(id, head, target.slice(head, target.length - tail))
-  }
+  writeTextDiff(session, id, blockView(session.doc, id).text, target)
   const kind = blockView(session.doc, id).kind
   const want = wantedMarks(spec)
   const have = marksOf(session.doc, id)
