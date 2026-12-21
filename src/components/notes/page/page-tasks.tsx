@@ -1,28 +1,15 @@
 // SOURCING: Editorcn's `ActionContribution` (`group: 'structure'` for BlockHandle's grip menu),
 // records/queries (`useCreateRecord`, `useUpdateRecord`) and notes/tasks/use-tasks (`useTasks`),
-// lib/theorem/notes-index/tasks (`sourceRef`, `statusLabels`, `useCompleteTask`), and objects/object-actions
+// lib/theorem/notes-index/tasks (`sourceRef`, `statusLabels`, `useCompleteTask`), ./page-task-lines (which
+// line a task is made from), ./page-decorations (the chips drawn beside blocks) and objects/object-actions
 // (`useOpenObject`).
-import {
-  blockView,
-  checkedFlags,
-  marksOf,
-  outline,
-} from '@theorem/automerge-editorjs'
-import type {
-  PageCapabilities,
-  PageDocument,
-  PageSession,
-} from '@theorem/automerge-editorjs'
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { blockView, checkedFlags, outline } from '@theorem/automerge-editorjs'
+import type { PageDocument } from '@theorem/automerge-editorjs'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type {
   ActionContribution,
+  ActionDescriptor,
   ExecuteRequest,
   ExecuteResult,
   SelectionTarget,
@@ -34,7 +21,6 @@ import {
   useUpdateRecord,
 } from '@/components/records/queries'
 import { useNotesWorkspace } from '../notes-workspace-state'
-import { markExpand, newBlockId } from '@/lib/pages/markdown-blocks'
 import { describeError } from '@/lib/theorem/client'
 import {
   sourceRef,
@@ -44,170 +30,11 @@ import {
 import type { TaskView } from '@/lib/theorem/notes-index/tasks'
 import { useTasks } from '../tasks/use-tasks'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
+import { useBlockDecorations } from './page-decorations'
+import { isolateTaskLine, planTaskLine } from './page-task-lines'
+import type { TaskLinePlan } from './page-task-lines'
 
 const NO_TYPE = { object_type_id: '', node_label: '' } as ObjectType
-
-function lineIndexAtOffset(text: string, offset: number): number {
-  const clamped = Math.max(0, Math.min(offset, text.length))
-  return text.slice(0, clamped).split('\n').length - 1
-}
-
-function lineRangesOf(
-  text: string,
-): Array<{ index: number; start: number; end: number; line: string }> {
-  const lines = text.split('\n')
-  let cursor = 0
-  return lines.map((line, index) => {
-    const start = cursor
-    const end = cursor + line.length
-    cursor = end + 1
-    return { index, start, end, line }
-  })
-}
-
-/**
- * Isolates line `lineIndex` of `blockId` into its own 1-item `checklist` block inside `session`
- * (or converts `blockId` directly when it is already a single-line block) so a Task record's
- * `sourceRef(documentId, itemBlockId)` points unambiguously to that single item.
- */
-export function isolateTaskChecklistBlock(
-  session: PageSession,
-  capabilities: PageCapabilities,
-  blockId: string,
-  caretOffset = 0,
-): { blockId: string; text: string; checked: boolean } {
-  const view = blockView(session.doc, blockId)
-  const ranges = lineRangesOf(view.text)
-  const flags =
-    view.kind === 'checklist'
-      ? checkedFlags(view)
-      : ranges.map(() => false)
-
-  if (ranges.length <= 1) {
-    const checked = flags[0] === true
-    if (view.kind !== 'checklist' && capabilities.kinds.has('checklist')) {
-      session.changeKind(blockId, 'checklist', capabilities)
-      if (checked) session.setChecked(blockId, [true])
-    }
-    return { blockId, text: view.text.trim(), checked }
-  }
-
-  const lineIndex = Math.min(
-    ranges.length - 1,
-    Math.max(0, lineIndexAtOffset(view.text, caretOffset)),
-  )
-  const target = ranges[lineIndex]!
-  const checked = flags[lineIndex] === true
-  const allMarks = marksOf(session.doc, blockId)
-
-  const marksWithin = (from: number, to: number) =>
-    allMarks
-      .filter((m) => m.end > from && m.start < to)
-      .map((m) => ({
-        name: m.name,
-        value: m.value,
-        start: Math.max(m.start, from) - from,
-        end: Math.min(m.end, to) - from,
-      }))
-
-  const itemBlockId = newBlockId()
-  const itemMarks = marksWithin(target.start, target.end)
-
-  if (lineIndex === 0) {
-    // Remove line 0 + its trailing `\n` from `blockId`, and place `itemBlockId` right before `blockId`.
-    session.createBlock(
-      itemBlockId,
-      { kind: 'checklist', text: target.line },
-      view.parent,
-      { at: 'before', block: blockId },
-    )
-    for (const m of itemMarks) {
-      session.setMark(
-        itemBlockId,
-        m.start,
-        m.end,
-        m.name,
-        m.value,
-        markExpand(capabilities, 'checklist', m.name),
-      )
-    }
-    if (checked) session.setChecked(itemBlockId, [true])
-    session.deleteText(blockId, 0, target.end + 1)
-    if (view.kind === 'checklist') {
-      session.setChecked(blockId, flags.slice(1))
-    }
-    return { blockId: itemBlockId, text: target.line.trim(), checked }
-  }
-
-  const tailRanges = ranges.slice(lineIndex + 1)
-  const removeStart = target.start - 1
-  const tailStart = tailRanges[0]?.start ?? view.text.length
-  const tailText = tailRanges.map((r) => r.line).join('\n')
-  const tailMarks =
-    tailRanges.length > 0 ? marksWithin(tailStart, view.text.length) : []
-
-  // Truncate `blockId` to lines `0 .. lineIndex - 1`.
-  session.deleteText(blockId, removeStart, view.text.length - removeStart)
-  if (view.kind === 'checklist') {
-    session.setChecked(blockId, flags.slice(0, lineIndex))
-  }
-
-  // Create the 1-line `checklist` block right after `blockId`.
-  session.createBlock(
-    itemBlockId,
-    { kind: 'checklist', text: target.line },
-    view.parent,
-    { at: 'after', block: blockId },
-  )
-  for (const m of itemMarks) {
-    session.setMark(
-      itemBlockId,
-      m.start,
-      m.end,
-      m.name,
-      m.value,
-      markExpand(capabilities, 'checklist', m.name),
-    )
-  }
-  if (checked) session.setChecked(itemBlockId, [true])
-
-  // If there were lines after `lineIndex`, place them in a sibling block of the original kind after `itemBlockId`.
-  if (tailRanges.length > 0) {
-    const tailBlockId = newBlockId()
-    session.createBlock(
-      tailBlockId,
-      {
-        kind: view.kind,
-        text: tailText,
-        ...(Object.keys(view.attrs).length > 0
-          ? {
-              attrs: Object.fromEntries(
-                Object.entries(view.attrs).filter(([k]) => k !== 'checked'),
-              ),
-            }
-          : {}),
-      },
-      view.parent,
-      { at: 'after', block: itemBlockId },
-    )
-    for (const m of tailMarks) {
-      session.setMark(
-        tailBlockId,
-        m.start,
-        m.end,
-        m.name,
-        m.value,
-        markExpand(capabilities, view.kind, m.name),
-      )
-    }
-    if (view.kind === 'checklist') {
-      const tailFlags = flags.slice(lineIndex + 1)
-      if (tailFlags.includes(true)) session.setChecked(tailBlockId, tailFlags)
-    }
-  }
-
-  return { blockId: itemBlockId, text: target.line.trim(), checked }
-}
 
 export interface TaskDeps {
   readonly tasks?: readonly TaskView[]
@@ -268,19 +95,103 @@ function targetBlockAndOffset(
   return first ? { blockId: first, offset: 0 } : null
 }
 
+/** The flags `view`'s block should hold for `task`: its first line's box says what the register says. */
+function flagsFor(doc: PageDocument, blockId: string, done: boolean): boolean[] | null {
+  if (!doc.blocks[blockId]) return null
+  const view = blockView(doc, blockId)
+  if (view.trashed || view.kind !== 'checklist') return null
+  const flags = checkedFlags(view)
+  if (flags[0] === done) return null
+  const next = flags.length > 0 ? [...flags] : [false]
+  next[0] = done
+  return next
+}
+
+/** Every linked block whose box disagrees with its task's status, with the flags to write: one line changed. */
+export function statusChanges(
+  doc: PageDocument,
+  byBlock: ReadonlyMap<string, TaskView>,
+): Array<[string, boolean[]]> {
+  const changes: Array<[string, boolean[]]> = []
+  for (const [blockId, task] of byBlock) {
+    const flags = flagsFor(doc, blockId, task.category === 'done')
+    if (flags) changes.push([blockId, flags])
+  }
+  return changes
+}
+
+/** Tasks of this note whose line is no longer in it (joined into another block, or deleted). */
+export function orphanedTasks(
+  doc: PageDocument,
+  byBlock: ReadonlyMap<string, TaskView>,
+): TaskView[] {
+  return [...byBlock].flatMap(([blockId, task]) =>
+    !doc.blocks[blockId] || blockView(doc, blockId).trashed ? [task] : [],
+  )
+}
+
+/** Writes the register's status into the page as no undo step: the person did not do it. */
+function syncStatus(
+  doc: NotePageDocument | null,
+  byBlock: ReadonlyMap<string, TaskView>,
+  editable: boolean,
+): void {
+  if (!doc || !editable || byBlock.size === 0) return
+  const changes = statusChanges(doc.session.doc, byBlock)
+  if (changes.length === 0) return
+  doc.owner.edit('sync task status', (session) => {
+    session.untracked(() => {
+      for (const [blockId, flags] of changes) session.setChecked(blockId, flags)
+    })
+  })
+}
+
+/** Draws the status pill beside each linked block and takes away the ones whose task is gone. */
+function drawChips(holder: HTMLElement, byBlock: ReadonlyMap<string, TaskView>): void {
+  for (const stale of Array.from(
+    holder.querySelectorAll<HTMLElement>('button.note-task-chip'),
+  )) {
+    const blockId = stale.dataset.taskBlock
+    if (!blockId || !byBlock.has(blockId)) stale.remove()
+  }
+  for (const [blockId, task] of byBlock) {
+    const blockEl = holder.querySelector<HTMLElement>(
+      `.ce-block[data-id="${CSS.escape(blockId)}"]`,
+    )
+    if (!blockEl) continue
+    const contentEl =
+      blockEl.querySelector<HTMLElement>('.ce-block__content') ?? blockEl
+    let chip = contentEl.querySelector<HTMLButtonElement>(
+      `button.note-task-chip[data-task-block="${CSS.escape(blockId)}"]`,
+    )
+    if (!chip) {
+      chip = document.createElement('button')
+      chip.type = 'button'
+      chip.dataset.pageAside = ''
+      chip.className = 'note-task-chip'
+      chip.dataset.taskBlock = blockId
+      contentEl.append(chip)
+    }
+    chip.dataset.taskId = task.id
+    chip.dataset.taskCategory = task.category
+    chip.textContent = task.status
+    chip.setAttribute('aria-label', `Open task: ${task.title} (${task.status})`)
+  }
+}
+
 export function usePageTasks({
   documentId,
   editable,
   holderRef,
   documentRef,
-  revision,
   deps,
 }: {
   documentId: string
   editable: boolean
   holderRef: RefObject<HTMLDivElement | null>
   documentRef: RefObject<NotePageDocument | null>
-  revision: string | undefined
+  /** No longer read: chips redraw when the editor draws a block, not when a revision is read at render. */
+  revision?: string | undefined
   deps?: TaskDeps
 }) {
   const { type, tasks: liveTasks } = useTasks()
@@ -288,6 +199,7 @@ export function usePageTasks({
   const complete = useCompleteTask(type ?? NO_TYPE)
   const update = useUpdateRecord(type ?? NO_TYPE)
   const [taskError, setTaskError] = useState<string>()
+  const [orphans, setOrphans] = useState<readonly TaskView[]>([])
 
   const tasks = deps?.tasks ?? liveTasks
   const byBlock = useMemo(
@@ -302,267 +214,264 @@ export function usePageTasks({
     [tasks, documentId],
   )
 
-  const latest = useRef({
-    byBlock,
-    type,
-    create,
-    complete,
-    update,
-    deps,
-    editable,
-  })
+  const latest = useRef({ byBlock, type, create, complete, update, deps, editable })
   useLayoutEffect(() => {
-    latest.current = {
-      byBlock,
-      type,
-      create,
-      complete,
-      update,
-      deps,
-      editable,
-    }
+    latest.current = { byBlock, type, create, complete, update, deps, editable }
   })
 
-  // Keep page checklist flag synchronized when a linked Task record's status changes in the register.
-  useEffect(() => {
+  // Status from the register into the page, chips beside the blocks, and a notice for a task whose line left.
+  const settle = useCallback(() => {
     const doc = documentRef.current
-    if (!doc || !editable || byBlock.size === 0) return
-    const mismatches: Array<[string, boolean]> = []
-    for (const [blockId, task] of byBlock) {
-      if (!doc.session.doc.blocks[blockId]) continue
-      const view = blockView(doc.session.doc, blockId)
-      if (view.trashed || view.kind !== 'checklist') continue
-      const wantDone = task.category === 'done'
-      const nowDone = checkedFlags(view)[0] === true
-      if (wantDone !== nowDone) mismatches.push([blockId, wantDone])
+    syncStatus(doc, byBlock, editable)
+    const holder = holderRef.current
+    if (holder) drawChips(holder, byBlock)
+    const lost = doc ? orphanedTasks(doc.session.doc, byBlock) : []
+    setOrphans((was) =>
+      was.length === lost.length && was.every((task, i) => task.id === lost[i]?.id)
+        ? was
+        : lost,
+    )
+  }, [byBlock, documentRef, editable, holderRef])
+  useBlockDecorations(holderRef, settle)
+
+  useTaskClicks(holderRef, documentRef, latest, setTaskError)
+
+  const contribution = useConvertToTask({ documentId, documentRef, latest, setTaskError })
+
+  const openTask = (task: TaskView) => {
+    if (deps?.openTask) deps.openTask(task)
+    else if (type) {
+      useNotesWorkspace.getState().open({ kind: 'record', key: recordItemId(type, task.id) })
     }
-    if (mismatches.length === 0) return
-    doc.owner.edit('sync task status', (session) => {
-      for (const [blockId, wantDone] of mismatches) {
-        session.setChecked(blockId, [wantDone])
-      }
+  }
+
+  return {
+    contribution,
+    errorElement: (
+      <>
+        {taskError && (
+          <p role="alert" className="text-xs text-error-ink">
+            {taskError}
+          </p>
+        )}
+        {orphans.map((task) => (
+          <p key={task.id} role="status" className="text-xs text-ink-muted">
+            The task “{task.title}” no longer has its line in this note.{' '}
+            <button type="button" className="underline" onClick={() => openTask(task)}>
+              Open task
+            </button>
+          </p>
+        ))}
+      </>
+    ),
+  }
+}
+
+/** What the hooks below read at the moment they run, kept current by usePageTasks. */
+interface TaskLatest {
+  readonly byBlock: ReadonlyMap<string, TaskView>
+  readonly type: ObjectType | undefined
+  readonly create: ReturnType<typeof useCreateRecord>
+  readonly complete: ReturnType<typeof useCompleteTask>
+  readonly update: ReturnType<typeof useUpdateRecord>
+  readonly deps: TaskDeps | undefined
+  readonly editable: boolean
+}
+
+/** Asks the register to make `task` done or not; resolves when it has, rejects with why not. */
+async function setTaskDone(
+  latest: TaskLatest,
+  task: TaskView,
+  done: boolean,
+): Promise<void> {
+  if (latest.deps?.toggleTask) return latest.deps.toggleTask(task, done)
+  const type = latest.type
+  if (!type) return
+  if (done) {
+    await latest.complete.mutateAsync({ id: task.id })
+  } else {
+    await latest.update.mutateAsync({
+      id: task.id,
+      patch: { status: statusLabels(type, 'not_started')[0] ?? 'To do' },
     })
-  }, [byBlock, documentRef, editable])
+  }
+}
 
-  // Draw task status pills beside linked blocks and listen for `.page-check` toggles.
+/** Puts a box back to what the register says, as no undo step. */
+function showRegisterStatus(
+  doc: NotePageDocument,
+  blockId: string,
+  task: TaskView,
+): void {
+  const flags = flagsFor(doc.session.doc, blockId, task.category === 'done')
+  if (!flags) return
+  doc.owner.edit('restore task status', (session) => {
+    session.untracked(() => session.setChecked(blockId, flags))
+  })
+}
+
+/** The chip of a linked block opens its task. */
+function openChipTask(event: MouseEvent, latest: TaskLatest): void {
+  const chip = (event.target as Element | null)?.closest<HTMLElement>(
+    'button.note-task-chip[data-task-block]',
+  )
+  const task = chip?.dataset.taskBlock
+    ? latest.byBlock.get(chip.dataset.taskBlock)
+    : undefined
+  if (!task) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (latest.deps?.openTask) latest.deps.openTask(task)
+  else if (latest.type) {
+    useNotesWorkspace.getState().open({ kind: 'record', key: recordItemId(latest.type, task.id) })
+  }
+}
+
+/** The linked block and task a ticked box belongs to, with what the box now says; null when it is none. */
+function tickedTask(
+  event: Event,
+  latest: TaskLatest,
+): { blockId: string; task: TaskView; done: boolean } | null {
+  const blockEl = (event.target as Element | null)?.closest<HTMLElement>('.ce-block[data-id]')
+  const blockId = blockEl?.dataset.id
+  const task = blockId ? latest.byBlock.get(blockId) : undefined
+  const box = blockEl?.querySelector<HTMLElement>('.page-check')
+  if (!blockId || !task || !box) return null
+  const done = box.getAttribute('aria-checked') === 'true'
+  return (task.category === 'done') === done ? null : { blockId, task, done }
+}
+
+/** The chip opens its task; ticking a linked box asks the register, and shows its answer when it refuses. */
+function useTaskClicks(
+  holderRef: RefObject<HTMLDivElement | null>,
+  documentRef: RefObject<NotePageDocument | null>,
+  latest: RefObject<TaskLatest>,
+  setTaskError: (message: string | undefined) => void,
+): void {
   useEffect(() => {
     const holder = holderRef.current
     if (!holder) return
-
-    for (const stale of Array.from(
-      holder.querySelectorAll<HTMLElement>('button.note-task-chip'),
-    )) {
-      const bid = stale.dataset.taskBlock
-      if (!bid || !byBlock.has(bid)) stale.remove()
-    }
-
-    for (const [blockId, task] of byBlock) {
-      const blockEl = holder.querySelector<HTMLElement>(
-        `.ce-block[data-id="${CSS.escape(blockId)}"]`,
-      )
-      if (!blockEl) continue
-      const contentEl =
-        blockEl.querySelector<HTMLElement>('.ce-block__content') ?? blockEl
-      let chip = contentEl.querySelector<HTMLButtonElement>(
-        `button.note-task-chip[data-task-block="${CSS.escape(blockId)}"]`,
-      )
-      if (!chip) {
-        chip = document.createElement('button')
-        chip.type = 'button'
-        chip.dataset.pageAside = ''
-        chip.className = 'note-task-chip'
-        chip.dataset.taskBlock = blockId
-        contentEl.append(chip)
-      }
-      chip.dataset.taskId = task.id
-      chip.dataset.taskCategory = task.category
-      chip.textContent = task.status
-      chip.setAttribute('aria-label', `Open task: ${task.title} (${task.status})`)
-    }
-  }, [byBlock, holderRef, revision])
-
-  useEffect(() => {
-    const holder = holderRef.current
-    if (!holder) return
-
-    const onClick = (event: MouseEvent) => {
-      const chip = (event.target as Element | null)?.closest<HTMLElement>(
-        'button.note-task-chip[data-task-block]',
-      )
-      if (chip?.dataset.taskBlock) {
-        const task = latest.current.byBlock.get(chip.dataset.taskBlock)
-        if (!task) return
-        event.preventDefault()
-        event.stopPropagation()
-        if (latest.current.deps?.openTask) {
-          latest.current.deps.openTask(task)
-        } else if (latest.current.type) {
-          useNotesWorkspace.getState().open({
-            kind: 'record',
-            key: recordItemId(latest.current.type, task.id),
-          })
-        }
-      }
-    }
-
+    const onClick = (event: MouseEvent) => openChipTask(event, latest.current)
     const onPageCheck = (event: Event) => {
-      const blockEl = (event.target as Element | null)?.closest<HTMLElement>(
-        '.ce-block[data-id]',
-      )
-      const blockId = blockEl?.dataset.id
-      if (!blockId) return
-      const task = latest.current.byBlock.get(blockId)
-      if (!task) return
-      const box = blockEl.querySelector<HTMLElement>('.page-check')
-      const nextDone =
-        box?.getAttribute('aria-checked') === 'true'
-          ? true
-          : task.category !== 'done'
-      if ((task.category === 'done') === nextDone) return
+      const ticked = tickedTask(event, latest.current)
+      if (!ticked) return
       setTaskError(undefined)
-      if (latest.current.deps?.toggleTask) {
-        void latest.current.deps
-          .toggleTask(task, nextDone)
-          .catch((err) => setTaskError(describeError(err)))
-        return
-      }
-      const { type: t, complete: done, update: edit } = latest.current
-      if (!t) return
-      if (nextDone) {
-        done.mutate(
-          { id: task.id },
-          { onError: (err) => setTaskError(describeError(err)) },
-        )
-      } else {
-        edit.mutate(
-          {
-            id: task.id,
-            patch: { status: statusLabels(t, 'not_started')[0] ?? 'To do' },
-          },
-          { onError: (err) => setTaskError(describeError(err)) },
-        )
-      }
+      setTaskDone(latest.current, ticked.task, ticked.done).catch((err: unknown) => {
+        setTaskError(describeError(err))
+        const doc = documentRef.current
+        if (doc) showRegisterStatus(doc, ticked.blockId, ticked.task)
+      })
     }
-
     holder.addEventListener('click', onClick)
     holder.addEventListener('page-check', onPageCheck)
     return () => {
       holder.removeEventListener('click', onClick)
       holder.removeEventListener('page-check', onPageCheck)
     }
-  }, [holderRef])
+  }, [documentRef, holderRef, latest, setTaskError])
+}
 
-  const contribution = useMemo<ActionContribution>(
+/** Makes the Task for `plan`'s line; the refusal to give back instead, when it cannot be made. */
+async function createTaskFor(
+  latest: TaskLatest,
+  documentId: string,
+  plan: TaskLinePlan,
+): Promise<ExecuteResult | null> {
+  const source = sourceRef(documentId, plan.itemId)
+  const title = plan.text || 'Untitled task'
+  if (latest.deps?.createTask) {
+    await latest.deps.createTask({ title, checked: plan.checked, source })
+    return null
+  }
+  const type = latest.type
+  if (!type) {
+    return { status: 'refused', reason: 'unsupported', message: 'There is no Task class.' }
+  }
+  await latest.create.mutateAsync({
+    [type.label_identifier_field]: title,
+    status: plan.checked ? (statusLabels(type, 'done')[0] ?? 'Done') : 'To do',
+    source,
+  })
+  return null
+}
+
+/** What the grip menu shows for Convert to task at `target`, and why it is off when it is. */
+function describeConvert(
+  target: SelectionTarget | null,
+  state: { editable: boolean; readOnlyReason?: string | null },
+  doc: NotePageDocument | null,
+  latest: TaskLatest,
+): ActionDescriptor {
+  const loc = doc ? targetBlockAndOffset(doc.session.doc, target) : null
+  const alreadyTask = loc ? latest.byBlock.has(loc.blockId) : false
+  const hasTaskClass = Boolean(latest.deps?.createTask ?? latest.type)
+  const why = !state.editable
+    ? (state.readOnlyReason ?? 'Read-only')
+    : alreadyTask
+      ? 'This item is already a Task'
+      : !hasTaskClass
+        ? 'No Task class is declared'
+        : undefined
+  return {
+    id: 'structure:convert-to-task',
+    label: alreadyTask ? 'Linked to task' : 'Convert to task',
+    group: 'structure',
+    kind: 'command',
+    effect: 'transform',
+    applicability: 'any',
+    icon: 'task',
+    enabled: why === undefined,
+    ...(why === undefined ? {} : { disabledReason: why }),
+  }
+}
+
+/**
+ * Convert to task: the Task is made first, with the id its block will have, and the page changes only once
+ * it exists, so a register that refuses leaves the note exactly as it was.
+ */
+function useConvertToTask({
+  documentId,
+  documentRef,
+  latest,
+  setTaskError,
+}: {
+  documentId: string
+  documentRef: RefObject<NotePageDocument | null>
+  latest: RefObject<TaskLatest>
+  setTaskError: (message: string | undefined) => void
+}): ActionContribution {
+  return useMemo<ActionContribution>(
     () => ({
-      describe: (target, { state }) => {
-        const doc = documentRef.current
-        const loc = doc
-          ? targetBlockAndOffset(doc.session.doc, target)
-          : null
-        const alreadyTask = loc ? latest.current.byBlock.has(loc.blockId) : false
-        const hasTaskClass = Boolean(
-          latest.current.deps?.createTask || latest.current.type,
-        )
-        const enabled = state.editable && !alreadyTask && hasTaskClass
-        return {
-          id: 'structure:convert-to-task',
-          label: alreadyTask ? 'Linked to task' : 'Convert to task',
-          group: 'structure',
-          kind: 'command',
-          effect: 'transform',
-          applicability: 'any',
-          icon: 'task',
-          enabled,
-          ...(!state.editable
-            ? { disabledReason: state.readOnlyReason ?? 'Read-only' }
-            : alreadyTask
-              ? { disabledReason: 'This item is already a Task' }
-              : !hasTaskClass
-                ? { disabledReason: 'No Task class is declared' }
-                : {}),
-        }
-      },
+      describe: (target, { state }) =>
+        describeConvert(target, state, documentRef.current, latest.current),
       run: async (request: ExecuteRequest): Promise<ExecuteResult> => {
         const doc = documentRef.current
         if (!doc) {
-          return {
-            status: 'refused',
-            reason: 'not-ready',
-            message: 'The page is still opening',
-          }
+          return { status: 'refused', reason: 'not-ready', message: 'The page is still opening' }
         }
-        const loc = targetBlockAndOffset(
-          doc.session.doc,
-          request.target ?? null,
-        )
-        if (!loc) {
-          return {
-            status: 'refused',
-            reason: 'target-missing',
-            message: 'Place the cursor on an item first',
-          }
+        const loc = targetBlockAndOffset(doc.session.doc, request.target ?? null)
+        if (!loc || !doc.session.doc.blocks[loc.blockId]) {
+          return { status: 'refused', reason: 'target-missing', message: 'Place the cursor on an item first' }
         }
-        let isolated:
-          | { blockId: string; text: string; checked: boolean }
-          | undefined
-        const edited = doc.owner.edit('convert to task', (session) => {
-          isolated = isolateTaskChecklistBlock(
-            session,
-            doc.capabilities,
-            loc.blockId,
-            loc.offset,
-          )
-        })
-        if (edited.status !== 'accepted' || !isolated) return edited
-
-        const ref = sourceRef(documentId, isolated.blockId)
-        const title = isolated.text || 'Untitled task'
+        const plan = planTaskLine(blockView(doc.session.doc, loc.blockId), loc.offset)
         setTaskError(undefined)
         try {
-          if (latest.current.deps?.createTask) {
-            await latest.current.deps.createTask({
-              title,
-              checked: isolated.checked,
-              source: ref,
-            })
-          } else {
-            const t = latest.current.type
-            if (!t) {
-              return {
-                status: 'refused',
-                reason: 'unsupported',
-                message: 'There is no Task class.',
-              }
-            }
-            await latest.current.create.mutateAsync({
-              [t.label_identifier_field]: title,
-              status: isolated.checked
-                ? (statusLabels(t, 'done')[0] ?? 'Done')
-                : 'To do',
-              source: ref,
-            })
-          }
+          const refused = await createTaskFor(latest.current, documentId, plan)
+          if (refused) return refused
         } catch (err) {
           const message = describeError(err)
           setTaskError(message)
-          return {
-            status: 'refused',
-            reason: 'unsupported',
-            message,
-          }
+          return { status: 'refused', reason: 'unsupported', message }
+        }
+        const edited = doc.owner.edit('convert to task', (session) => {
+          isolateTaskLine(session, doc.capabilities, plan)
+        })
+        if (edited.status === 'refused') {
+          setTaskError(`The task was made, but the note could not change: ${edited.message}`)
         }
         return edited
       },
     }),
-    [documentId, documentRef],
+    [documentId, documentRef, latest, setTaskError],
   )
-
-  return {
-    contribution,
-    errorElement: taskError ? (
-      <p role="alert" className="text-xs text-error-ink">
-        {taskError}
-      </p>
-    ) : null,
-  }
 }
