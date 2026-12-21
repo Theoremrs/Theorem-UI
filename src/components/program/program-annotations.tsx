@@ -51,9 +51,10 @@ async function newNote(
 /**
  * Puts a new page note on the program's canvas. The note is written first, so
  * the layout only ever points at a document that exists; `error` is why the
- * last one could not be made.
+ * last one could not be made, and `onError` hears of it when the caller has
+ * gone by the time it is known (a palette that closed).
  */
-export function usePlaceNote() {
+export function usePlaceNote(onError?: (error: unknown) => void) {
   const addNote = useProgramDoc((doc) => doc.addNote)
   const queryClient = useQueryClient()
   const [error, setError] = useState<unknown>()
@@ -65,6 +66,7 @@ export function usePlaceNote() {
       return true
     } catch (caught) {
       setError(caught)
+      onError?.(caught)
       return false
     }
   }

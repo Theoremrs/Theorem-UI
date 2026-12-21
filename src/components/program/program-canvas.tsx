@@ -37,11 +37,8 @@ import type {
   OnNodeDrag,
 } from '@xyflow/react'
 import { Icon } from '@/components/icons'
-import {
-  linkBlock,
-  useBlockPickers,
-  type PickedBlock,
-} from '@/components/notes/kinds/pickers'
+import { linkBlock, useBlockPickers } from '@/components/notes/kinds/pickers'
+import type { PickedBlock } from '@/components/notes/kinds/pickers'
 import { useFloatingComposerInset } from '@/components/shell/composer-float'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { freeSpot } from '@/lib/free-spot'
@@ -71,7 +68,7 @@ import {
 } from './connection-toast'
 import { DeleteConfirm, useDeleteConfirm } from './delete-confirm'
 import { Palette, usePalette } from './palette'
-import { GroupNodeView, NoteNodeView } from './program-annotations'
+import { GroupNodeView, NoteNodeView, usePlaceNote } from './program-annotations'
 import { ProgramEdgeView } from './program-edge'
 import { ProgramNodeView, SchemaNodeView } from './program-node'
 import { ProposalReview } from './proposal-review'
@@ -202,6 +199,8 @@ function Flow({
     [mediaClient, freeSpotFor],
   )
 
+  // A picked document, link or file is a new page note, written first so the canvas points at a real one.
+  const notePlacer = usePlaceNote((error) => refuseAt(null, describeError(error)))
   const placePickedBlock = useCallback(
     (picked: PickedBlock, at?: { x: number; y: number }) => {
       const targetAt = at ?? pendingPickAtRef.current
@@ -244,18 +243,16 @@ function Flow({
           return
         }
       }
-      const size = BLOCK_SIZES[picked.shape] ?? { width: 340, height: 240 }
+      const size = (BLOCK_SIZES as Partial<Record<string, { width: number; height: number }>>)[picked.shape] ?? { width: 340, height: 240 }
       const spot = freeSpotFor(size, targetAt)
-      useProgramDoc.getState().addNote({
-        id: `card-${crypto.randomUUID().slice(0, 8)}`,
+      void notePlacer.place(picked.markdown, {
         x: spot.x,
         y: spot.y,
         width: size.width,
         height: size.height,
-        text: picked.markdown,
       })
     },
-    [freeSpotFor],
+    [freeSpotFor, notePlacer],
   )
 
   const pickers = useBlockPickers<{ x: number; y: number }>({
@@ -963,9 +960,9 @@ function Flow({
               const data = node.data as Partial<ProgramNodeData> | undefined
               const progNode = data?.node
               if (!progNode) return 'var(--ink-faint)'
-              if (data?.liveness === 'running' || data?.liveness === 'verifying')
+              if (data.liveness === 'running' || data.liveness === 'verifying')
                 return 'var(--color-primary)'
-              if (data?.liveness === 'failed' || data?.liveness === 'refused' || data?.refused)
+              if (data.liveness === 'failed' || data.liveness === 'refused' || data.refused)
                 return 'var(--color-destructive)'
               if (progNode.muted || progNode.bypassed)
                 return 'color-mix(in oklab, var(--ink-faint) 40%, transparent)'

@@ -28,6 +28,7 @@ import { SpacesSidebar } from '@/components/canvas/spaces-sidebar'
 import { SidebarProvider } from '@/components/coss/sidebar'
 import { setPatchTransport } from '@/lib/patch/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
+import { fakeVault } from '@/components/notes/blocks/fake-vault'
 import { useProgramDoc } from '@/lib/program/store'
 import { ComputeMachinePopover } from './compute-machine-popover'
 import { NoteNodeView } from './program-annotations'
@@ -219,7 +220,7 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
       </QueryClientProvider>,
     )
     const { container } = await render(<RouterProvider router={router} />)
-    await waitFor(() => container.textContent?.includes('RunPod RTX 4090'))
+    await waitFor(() => container.textContent.includes('RunPod RTX 4090'))
     expect(container.textContent).toContain('RunPod RTX 4090')
   })
 
@@ -312,9 +313,9 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
     const { container } = await render(<RouterProvider router={router} />)
     await waitFor(
       () =>
-        container.textContent?.includes('Design Studio') &&
-        container.textContent?.includes('Portrait Lighting Pipeline') &&
-        container.textContent?.includes('Quick Scratchpad'),
+        container.textContent.includes('Design Studio') &&
+        container.textContent.includes('Portrait Lighting Pipeline') &&
+        container.textContent.includes('Quick Scratchpad'),
     )
     expect(container.textContent).toContain('New canvas')
     expect(container.textContent).toContain('Spaces')
@@ -523,7 +524,7 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
       </QueryClientProvider>,
     )
     const startView = await render(<RouterProvider router={startRouter} />)
-    await waitFor(() => startView.container.textContent?.includes('Objects'))
+    await waitFor(() => startView.container.textContent.includes('Objects'))
     expect(startView.container.textContent).toContain('Objects')
     expect(startView.container.textContent).toContain('Documents')
     expect(startView.container.textContent).toContain('Programs')
@@ -531,12 +532,22 @@ describe('Computational Workbench 1.0 & Spaces absorption', () => {
 
     const docsButton = Array.from(
       startView.container.querySelectorAll('button'),
-    ).find((b) => b.textContent?.includes('Documents'))
+    ).find((b) => b.textContent.includes('Documents'))
     expect(docsButton).toBeTruthy()
-    await act(async () => {
-      docsButton?.click()
-    })
-    expect(useProgramDoc.getState().layout.notes?.length).toBe(1)
+    // A new document is a page note, which Theorem makes: the note routes answer from an in-memory vault.
+    const vault = fakeVault({}, { pages: true }).install()
+    try {
+      await act(async () => {
+        docsButton?.click()
+      })
+      // Written first, then pointed at by the layout, which keeps no text of its own for it.
+      await waitFor(() => useProgramDoc.getState().layout.notes?.length === 1)
+    } finally {
+      vault()
+    }
+    const placed = useProgramDoc.getState().layout.notes![0]!
+    expect(placed.documentId).toBeTruthy()
+    expect(placed.text).toBeUndefined()
     await startView.unmount()
 
     // NoteNodeView classifies Object, Artifact, and Document cards cleanly on the shared canvas
