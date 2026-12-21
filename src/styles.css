@@ -73,6 +73,11 @@
   --ring: var(--focus);
 }
 
+/* Puck uses the same bundled variable Inter face as the rest of the app. */
+:root {
+  --puck-font-family: 'Inter Variable', var(--puck-fallback-font-stack);
+}
+
 :root {
   /* The rail is the base the sheet sits on; the active row is cut from it. */
   --surface-pill: var(--surface-rail);
