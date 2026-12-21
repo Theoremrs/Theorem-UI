@@ -71,6 +71,12 @@ console.log(
   `quote: ${(await quote().first().innerText()).replace(/\n/g, ' / ')}`,
 )
 check(
+  'the approval shows the prompt it would send',
+  (await quote().first().innerText()).includes(
+    `Prompt: A fictional courtyard with one olive tree ${STAMP}`,
+  ),
+)
+check(
   'the run waits for a person, with nothing sent',
   (await approve().isVisible()) && provider.requests === 0,
   `${provider.requests} provider requests`,
