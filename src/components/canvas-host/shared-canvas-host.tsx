@@ -61,9 +61,8 @@ import type {
 import {
   readPersistedViewport,
   useScopedCanvasViews,
-  type CanvasLod,
-  type SavedCanvasSummary,
 } from '@/lib/canvas/scoped-views'
+import type { CanvasLod, SavedCanvasSummary } from '@/lib/canvas/scoped-views'
 import { cn } from '@/lib/utils'
 
 const SharedCanvasProviderContext = createContext(false)
@@ -494,7 +493,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
       onDrop={onDrop}
       onFocusCapture={(event) => {
         if (isEditableFocusTarget(event.target)) {
-          const nodeEl = (event.target as HTMLElement).closest('[data-id]')
+          const nodeEl = event.target.closest('[data-id]')
           setActiveEditorNode(
             canvasViewId,
             nodeEl?.getAttribute('data-id') ?? '__editor__',
