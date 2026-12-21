@@ -6,17 +6,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useComposerReferences } from '@/components/chat/composer-references'
-import { useCodeWorkspace } from '@/components/pages/code-modules'
+import { workspaceIdOf } from '@/components/ide/follow'
 import { useHasEventRoute, useModuleAction } from '@/components/pages/page-runtime'
+import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
+import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import {
   activateCustomizeBinding,
+  executeBundleExportPure,
   installCustomizeVariant,
   restoreCustomizeRole,
 } from '@/lib/customize/authoring'
 import { getCustomizeClient } from '@/lib/customize/client'
 import {
   BROWSER_TARGET_PROFILE,
+  CustomizeRefusalError,
   REVIEW_ROLE_ID,
   validateBundleAgainstRole,
 } from '@/lib/customize/contracts'
@@ -55,7 +59,12 @@ export function RoleModuleHost({
 }: RoleModuleHostProps) {
   const roleId = definition.id
   const instanceId = view.instanceId
-  const { projectId, projectTitle, workspaceId, runtime } = useCodeWorkspace()
+  const { project } = useActiveProject()
+  const { runtime } = useWorkspaceRuntime(project?.projectId)
+  const projectId = runtime?.projectId ?? project?.projectId
+  const workspaceId =
+    runtime?.workspaceId ?? (projectId ? workspaceIdOf(projectId) : undefined)
+  const projectTitle = project?.title ?? 'Workspace'
   const threadId = useShell((s) => s.chatThreadId)
   const defaultDraftKey = threadId
     ? `thread:${threadId}`
@@ -79,11 +88,16 @@ export function RoleModuleHost({
   )
   const [activeBundle, setActiveBundle] =
     useState<CustomizeArtifactBundle | null>(null)
+  const [unknownRoleError, setUnknownRoleError] = useState<string | null>(null)
   const [revokedReason, setRevokedReason] = useState<string | null>(null)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [swapStatus, setSwapStatus] = useState<SafeBoundaryStatus | null>(null)
   const hostRootRef = useRef<HTMLDivElement | null>(null)
+  const pendingBundlesRef = useRef<Map<string, CustomizeArtifactBundle>>(
+    new Map(),
+  )
+  const activeAttemptByInstanceRef = useRef<string | null>(null)
 
   const settingsRef = `settings:${instanceId}`
   const settingsValues = customizeState.settingsByRef[settingsRef] ?? {}
@@ -99,6 +113,22 @@ export function RoleModuleHost({
         targetInstance: instanceId,
         client: getCustomizeClient(),
         onStatusChange: setSwapStatus,
+        onApplyImplementation: (candidate) => {
+          if (candidate.implementation.moduleId === roleId) {
+            setActiveBundle(null)
+            return
+          }
+          const nextBundle =
+            pendingBundlesRef.current.get(
+              candidate.implementation.artifactDigest,
+            ) ??
+            useCustomizeStore.getState().bundlesByDigest[
+              candidate.implementation.artifactDigest
+            ] ??
+            null
+          setActiveBundle(nextBundle)
+          setStatusMessage(null)
+        },
         onFallback: (_candidate, _reason, message) => {
           setStatusMessage(
             `Custom view unavailable (${message}); fell back to original.`,
@@ -106,7 +136,7 @@ export function RoleModuleHost({
           setActiveBundle(null)
         },
       }),
-    [instanceId],
+    [instanceId, roleId],
   )
 
   useEffect(() => {
@@ -147,11 +177,13 @@ export function RoleModuleHost({
           target: BROWSER_TARGET_PROFILE,
         })
         if (!active) return
+        setUnknownRoleError(null)
         setResolution(described.resolution)
         useCustomizeStore.getState().setResolution(instanceId, described.resolution)
 
         const eff = described.resolution.effective
         if (eff.moduleId === roleId) {
+          swapController.cancelPending('Resolved back to stock implementation.')
           setActiveBundle(null)
           return
         }
@@ -177,8 +209,10 @@ export function RoleModuleHost({
         }
 
         // Load user-scoped typed settings if available.
+        let loadedSettings: Record<string, unknown> = {}
         try {
           const settingsRes = await client.getSettings(settingsRef)
+          loadedSettings = settingsRes.values
           if (active) {
             useCustomizeStore
               .getState()
@@ -188,13 +222,50 @@ export function RoleModuleHost({
           // Use manifest defaults if no custom settings saved yet.
         }
 
-        setActiveBundle(bundle)
-        setStatusMessage(null)
-      } catch {
-        // Offline or customize service not configured: fall back cleanly to stock original.
-        if (active) {
+        if (!active) return
+        pendingBundlesRef.current.set(eff.artifactDigest, bundle)
+        const attemptId =
+          activeAttemptByInstanceRef.current ??
+          `resolve-${instanceId}-${eff.artifactDigest.slice(-12)}`
+        await swapController.stageSwap({
+          attemptId,
+          requestId: `swap-${attemptId}`,
+          targetInstance: instanceId,
+          implementation: eff,
+          revision: described.resolution.effectiveRevision ?? null,
+          verifyReady: async () => {
+            if (!bundle.exportFunction) return { ok: true }
+            const dry = executeBundleExportPure(
+              bundle,
+              {
+                projectId: projectId ?? 'default',
+                workspaceId: wsId,
+                repoId,
+                worktreeId,
+                headOid: '0000000000000000000000000000000000000000',
+                sourceKind: 'working',
+                attribution: null,
+                files: [],
+              },
+              loadedSettings,
+            )
+            return dry.ok ? { ok: true } : { ok: false, reason: dry.error }
+          },
+        })
+      } catch (err: unknown) {
+        if (!active) return
+        if (
+          err instanceof CustomizeRefusalError &&
+          err.code === 'role_incompatible'
+        ) {
+          // V1-01 negative control: when the role declaration is withheld, report the
+          // unknown role explicitly and do not render hardcoded success.
+          setUnknownRoleError(err.message)
           setActiveBundle(null)
+          return
         }
+        // Offline or customize service not configured: fall back cleanly to stock original.
+        setActiveBundle(null)
       }
     })()
 
@@ -560,6 +631,7 @@ export function RoleModuleHost({
                     revision: activePreview.revision.revisionId,
                   },
                 }).then((res) => {
+                  activeAttemptByInstanceRef.current = res.attemptId
                   useCustomizeStore.getState().setRoot(res.root)
                   if (res.delta) {
                     useCustomizeStore
@@ -584,6 +656,7 @@ export function RoleModuleHost({
                     revision: activePreview.revision.revisionId,
                   },
                 }).then((res) => {
+                  activeAttemptByInstanceRef.current = res.attemptId
                   useCustomizeStore.getState().setRoot(res.root)
                   if (res.delta) {
                     useCustomizeStore
@@ -604,6 +677,17 @@ export function RoleModuleHost({
                 useCustomizeStore.getState().stopComparePreview()
               }}
             />
+          ) : unknownRoleError && !sessionRecoveryActive ? (
+            <div
+              data-slot="customize-unknown-role"
+              role="alert"
+              className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+            >
+              <p className="font-medium">
+                Unknown role: <code>{roleId}</code>
+              </p>
+              <p className="text-muted-foreground">{unknownRoleError}</p>
+            </div>
           ) : isCustomized && activeBundle ? (
             <BundleSandboxedView
               bundle={activeBundle}

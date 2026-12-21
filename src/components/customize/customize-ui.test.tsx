@@ -468,4 +468,68 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         ?.getAttribute('data-active-module-id'),
     ).toBe(REVIEW_ROLE_ID)
   })
+
+  test('V1-01 negative control: withheld role contract surfaces unknown-role diagnostic with zero hardcoded stock success', async () => {
+    const { CustomizeRefusalError } = await import('@/lib/customize/contracts')
+    const withheldClient = {
+      ensureInstance: async () => {
+        throw new CustomizeRefusalError(422, {
+          error: 'customize_refused',
+          operation: 'customize.instances.ensure',
+          code: 'role_incompatible',
+          message: 'no contract is published for role theorem.code.review',
+        })
+      },
+      targetDescribe: async () => {
+        throw new CustomizeRefusalError(422, {
+          error: 'customize_refused',
+          operation: 'customize.target.describe',
+          code: 'role_incompatible',
+          message: 'no contract is published for role theorem.code.review',
+        })
+      },
+      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+    } as unknown as CustomizeClient
+
+    setCustomizeClientOverride(withheldClient)
+
+    const def = builtin({
+      id: REVIEW_ROLE_ID,
+      label: 'Review',
+      Component: () => <div>Stock Review</div>,
+    })
+    const moduleView: ModuleViewProps = {
+      instanceId: 'review',
+      path: 'review',
+      settings: {},
+      inputs: {},
+      output: () => {},
+      emit: () => {},
+      arranging: false,
+    }
+
+    const rendered = await render(
+      <PageRuntimeProvider>
+        <RoleModuleHost
+          definition={def}
+          view={moduleView}
+          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+        />
+      </PageRuntimeProvider>,
+    )
+
+    await waitFor(
+      () =>
+        rendered.container.querySelector('[data-slot="customize-unknown-role"]') !==
+        null,
+    )
+    expect(
+      rendered.container.querySelector('[data-slot="stock-review-live"]'),
+    ).toBeNull()
+    expect(
+      rendered.container
+        .querySelector('[data-slot="customize-unknown-role"]')
+        ?.textContent,
+    ).toContain('no contract is published for role theorem.code.review')
+  })
 })

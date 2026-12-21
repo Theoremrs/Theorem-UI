@@ -108,7 +108,7 @@ export interface CustomizeClient {
     base: ImplementationRef
     baseSourceDigest: string
     lineageParent?: VariantRevisionRef | null
-    visibility: 'private' | 'workspace' | 'project' | 'public'
+    visibility: 'private' | 'workspace' | 'shared'
     source: SourceAvailability
   }): Promise<{
     operation: 'customize.variant.fork'
