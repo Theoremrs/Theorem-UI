@@ -1,5 +1,5 @@
 // SOURCING: edamame (a terminal Markdown editor: `edamame /abs/notes.md#github-slug`, explicit Ctrl-S),
-// POSIX sh (`/bin/sh -c`, `exec`, `command -v`) and the login shell's own PATH, sha256sum / shasum, the
+// POSIX sh (`/bin/sh -c`, `exec`, `command -v`) and the login shell's PATH (`printenv PATH`), sha256sum / shasum, the
 // terminal host's argv rule (apps/theorem-ide-host session.rs `terminal_argv`: the caller's program and
 // arguments, passed directly with no shell reading them, empty arguments forwarded), mdast-util-to-string
 // and remark-parse for a heading's text.
@@ -19,22 +19,30 @@ export const EXIT_NOT_HERE = 71
 export const EXIT_NOT_INSTALLED = 72
 
 /**
- * What the host's login shell runs, with the file, its sha256 and the anchor as `$1`, `$2` and `$3`. The
- * file is checked on the machine that runs it, first for being there and holding what the app read, then
- * for `edamame` itself; only then does edamame replace the shell. Nothing is interpolated: the path is an
- * argument, so a space, a quote, a `#` or a leading dash in a name is only that.
+ * What `/bin/sh` runs, with the file, its sha256 and the anchor as `$1`, `$2` and `$3`. The file is checked
+ * on the machine that runs it, first for being there and holding what the app read, then for `edamame`
+ * itself; only then does edamame replace the shell. Nothing is interpolated: the path is an argument, so a
+ * space, a quote, a `#` or a leading dash in a name is only that.
+ *
+ * The script is always POSIX sh. The person's login shell (whatever it is: zsh, fish, nushell) is asked for
+ * one thing, its PATH, because that is where a profile puts brew and cargo; its last line is taken, since a
+ * profile may print. The inherited PATH and the usual install places follow it, so a login shell that fails
+ * or prints nothing costs only what its profile added.
  */
 export const LAUNCH_SCRIPT = [
   'file=$1 want=$2 at=$3',
   `[ -f "$file" ] || exit ${EXIT_NOT_HERE}`,
   'have=$({ sha256sum || shasum -a 256; } < "$file" 2>/dev/null | cut -d " " -f 1)',
   `[ "$have" = "$want" ] || exit ${EXIT_NOT_HERE}`,
+  `login=$("\${SHELL:-/bin/sh}" -lc 'printenv PATH' </dev/null 2>/dev/null | tail -n 1)`,
+  'PATH="${login:+$login:}$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"',
+  'export PATH',
   `command -v edamame >/dev/null 2>&1 || exit ${EXIT_NOT_INSTALLED}`,
   '[ -z "$at" ] || exec edamame "$file#$at"',
   'exec edamame "$file"',
 ].join('\n')
 
-/** What the host starts: `/bin/sh` that hands the script to the user's own login shell. */
+/** What the host starts: `/bin/sh` running the script. */
 export function launchArgv(launch: {
   /** The file's absolute path on this machine. */
   path: string
@@ -46,8 +54,6 @@ export function launchArgv(launch: {
   return [
     '/bin/sh',
     '-c',
-    'exec "${SHELL:-/bin/sh}" -lc "$@"',
-    'sh',
     LAUNCH_SCRIPT,
     'edamame',
     launch.path,

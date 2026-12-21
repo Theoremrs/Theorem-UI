@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -45,14 +46,25 @@ function fakeEdamame(code = 0): string {
   return bin
 }
 
+/** A file the host would run as `$SHELL`: `body` is its script, run as /bin/sh would not be asked to. */
+function fakeShell(body: string): string {
+  const path = join(mkdtempSync(join(root, 'shell-')), 'shell')
+  writeFileSync(path, `#!/bin/sh\n${body}\n`)
+  chmodSync(path, 0o755)
+  return path
+}
+
 /** A PATH with the system tools and no edamame. */
 const SYSTEM = '/usr/bin:/bin'
 
 async function launch(
   argv: string[],
-  { path, shell }: { path: string; shell?: string },
+  {
+    path,
+    shell,
+    home = mkdtempSync(join(root, 'home-')),
+  }: { path: string; shell?: string; home?: string },
 ) {
-  const home = mkdtempSync(join(root, 'home-'))
   const child = Bun.spawn(argv, {
     env: {
       PATH: path,
@@ -167,9 +179,56 @@ describe('the launch, run by the machine shell', () => {
     expect(run.code).toBe(3)
   })
 
-  test('the host is given the shell, the script and the three arguments last', () => {
+  test('the script runs in /bin/sh whatever the login shell is: a shell that reads none of it still finds edamame', async () => {
+    const target = file('Plan.md')
+    const bin = fakeEdamame()
+    // A login shell that would take the script for a syntax error (fish, nushell) is only asked for its PATH.
+    const strange = fakeShell(
+      `case "$2" in 'printenv PATH') echo "${bin}:${SYSTEM}";; *) echo 'syntax error: unexpected {' >&2; exit 2;; esac`,
+    )
+    const run = await launch(launchArgv(target), { path: SYSTEM, shell: strange })
+    expect(run).toEqual({ code: 0, args: [target.path] })
+  })
+
+  test('the login shell may print noise before its PATH: the last line is the PATH', async () => {
+    const target = file('Plan.md')
+    const bin = fakeEdamame()
+    const noisy = fakeShell(
+      `echo 'Welcome back'; echo 'fortune: none'; echo "${bin}:${SYSTEM}"`,
+    )
+    const run = await launch(launchArgv(target), { path: SYSTEM, shell: noisy })
+    expect(run).toEqual({ code: 0, args: [target.path] })
+  })
+
+  test('a login shell that fails or prints nothing still works from the rest of the PATH', async () => {
+    const target = file('Plan.md')
+    for (const broken of [fakeShell('exit 1'), fakeShell('echo noise >&2; exit 0'), '/no/such/shell']) {
+      const run = await launch(launchArgv(target), {
+        path: `${fakeEdamame()}:${SYSTEM}`,
+        shell: broken,
+      })
+      expect(run).toEqual({ code: 0, args: [target.path] })
+    }
+  })
+
+  test('the places edamame is installed are tried when no PATH names them', async () => {
+    const target = file('Plan.md')
+    const home = mkdtempSync(join(root, 'home-'))
+    mkdirSync(join(home, '.cargo', 'bin'), { recursive: true })
+    const program = join(home, '.cargo', 'bin', 'edamame')
+    writeFileSync(program, `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a"; done\n`)
+    chmodSync(program, 0o755)
+    const run = await launch(launchArgv(target), {
+      path: SYSTEM,
+      shell: fakeShell('exit 1'),
+      home,
+    })
+    expect(run).toEqual({ code: 0, args: [target.path] })
+  })
+
+  test('the host is given /bin/sh, the script and the three arguments last', () => {
     const argv = launchArgv({ path: '/a b/c.md', sha256: 'f'.repeat(64) })
-    expect(argv[0]).toBe('/bin/sh')
+    expect(argv.slice(0, 2)).toEqual(['/bin/sh', '-c'])
     expect(argv.slice(-3)).toEqual(['/a b/c.md', 'f'.repeat(64), ''])
   })
 })
