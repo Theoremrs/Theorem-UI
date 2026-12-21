@@ -396,3 +396,134 @@ describe('patch store', () => {
     expect(listed()).toBeUndefined()
   })
 })
+
+test('admitted edits drain in order after disposal', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await gate.promise
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load(SEED.id)
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  const settled = store.getState().settled()
+  store.getState().dispose()
+  gate.resolve()
+  expect(
+    await Promise.race([
+      settled.then(() => true),
+      Bun.sleep(100).then(() => false),
+    ]),
+  ).toBe(true)
+  const result = await host.send({ action: 'get', patch_id: SEED.id })
+  expect(result.result === 'patch' && result.view.revision).toBe(3)
+})
+
+test('loading a new view waits for admitted edits and ignores the superseded load', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const editGate = Promise.withResolvers<void>()
+  const oldLoadStarted = Promise.withResolvers<void>()
+  const oldLoadGate = Promise.withResolvers<void>()
+  let holdOldLoad = false
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await editGate.promise
+      if (
+        request.action === 'get' &&
+        request.patch_id === 'p1' &&
+        holdOldLoad
+      ) {
+        oldLoadStarted.resolve()
+        await oldLoadGate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  const run = store.getState().run('a')
+  const share = store.getState().share(true)
+  holdOldLoad = true
+  const reopen = store.getState().load('p1')
+  editGate.resolve()
+  await oldLoadStarted.promise
+  await store.getState().load('p2')
+  oldLoadGate.resolve()
+  await Promise.all([reopen, run, share])
+  expect(store.getState().view?.patch.id).toBe('p2')
+  expect(
+    host.requests.filter(
+      ({ action }) => action === 'run' || action === 'publish',
+    ),
+  ).toEqual([])
+  const old = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(old.result === 'patch' && old.view.revision).toBe(3)
+})
+
+test('disposing resolves run waiters and ignores a pending poll response', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const polling = Promise.withResolvers<void>()
+  const pollGate = Promise.withResolvers<void>()
+  const pollReturned = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    pollMs: 0,
+    send: async (request) => {
+      const result = await host.send(request)
+      if (request.action === 'run_status') {
+        polling.resolve()
+        await pollGate.promise
+        pollReturned.resolve()
+      }
+      return result
+    },
+  })
+  stores.push(store)
+  await store.getState().load(SEED.id)
+  const runId = await store.getState().run('t')
+  if (!runId) throw new Error('expected a run id')
+  const done = store.getState().runDone(runId)
+  await polling.promise
+  store.getState().dispose()
+  expect(await Promise.race([done.then(() => true), Bun.sleep(250).then(() => false)])).toBe(true)
+  pollGate.resolve()
+  await pollReturned.promise
+  await store.getState().load(SEED.id)
+  expect(store.getState().runs).toEqual({})
+  expect(store.getState().lastRun).toEqual({})
+})

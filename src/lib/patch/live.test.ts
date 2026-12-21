@@ -175,3 +175,51 @@ describe.skipIf(!base)('canvas store against a live server', () => {
     }
   }, 120_000)
 })
+
+describe.skipIf(!base)('canvas navigation against a live server', () => {
+  test('drains two admitted edits after closing and reads them on a new connection', async () => {
+    const send = await connect()
+    const patchId = answerOf(
+      await send({ action: 'create', title: 'Navigation fixture' }),
+      'patch',
+    ).view.patch.id
+    const gate = Promise.withResolvers<void>()
+    const store = createPatchStore({
+      send: async (request) => {
+        if (request.action === 'edit') await gate.promise
+        return send(request)
+      },
+    })
+    try {
+      await store.getState().load(patchId)
+      store
+        .getState()
+        .edit([{ edit: 'add_node', node: { id: 'first', op: 'input' } }])
+      store
+        .getState()
+        .edit([{ edit: 'add_node', node: { id: 'second', op: 'input' } }])
+      const done = store.getState().settled()
+      store.getState().dispose()
+      gate.resolve()
+      expect(
+        await Promise.race([
+          done.then(() => true),
+          Bun.sleep(5000).then(() => false),
+        ]),
+      ).toBe(true)
+      const read = await connect()
+      const { view } = answerOf(
+        await read({ action: 'get', patch_id: patchId }),
+        'patch',
+      )
+      expect(view.revision).toBe(3)
+      expect(view.patch.nodes.map((node) => node.id)).toEqual([
+        'first',
+        'second',
+      ])
+    } finally {
+      store.getState().dispose()
+      await send({ action: 'delete', patch_id: patchId })
+    }
+  }, 30_000)
+})
