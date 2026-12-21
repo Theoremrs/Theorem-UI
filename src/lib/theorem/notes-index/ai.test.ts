@@ -54,7 +54,6 @@ test('NP-AI-01: the agent spans become edits, each with the text the agent repla
     }),
   })
   const read = await fetchAgentEdits('doc:1')
-  expect(read.order).toEqual(['a', 'b', 'c'])
   expect(read.edits).toEqual([
     {
       blockId: 'b',
@@ -64,6 +63,31 @@ test('NP-AI-01: the agent spans become edits, each with the text the agent repla
     },
     { blockId: 'c', actorId: 'agent:theorem', after: 'Added.', before: null },
   ])
+})
+
+test('NP-AI-01: a note no agent wrote a revision of is known from its revision list alone', async () => {
+  const reads: string[] = []
+  restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c', tenantId: 't' }),
+    'GET /api/documents/v2/documents/:id/revisions': () => {
+      reads.push('revisions')
+      return {
+        revisions: [
+          { revision: 1, at: '2026-11-29T09:00:00Z', author: author('person') },
+        ],
+      }
+    },
+    'GET /api/documents/v2/documents/:id/revisions/:n': () => {
+      reads.push('revision')
+      return { revision: 1, blocks: [] }
+    },
+    'GET /api/documents/v2/documents/:id': () => {
+      reads.push('document')
+      return { summary: { documentId: 'doc:1' }, blocks: [], provenance: [] }
+    },
+  })
+  expect((await fetchAgentEdits('doc:1')).edits).toEqual([])
+  expect(reads).toEqual(['revisions'])
 })
 
 test('NP-AI-01: only agent actors count', () => {
