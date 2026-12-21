@@ -714,6 +714,13 @@ describe('the Cloudflare build', () => {
         await mkdir(join(root, folder))
       }
       await cp(join(repo, 'scripts/build-cloudflare.sh'), join(root, 'scripts/build-cloudflare.sh'))
+      await cp(join(repo, 'scripts/build-cloudflare-staged.sh'), join(root, 'scripts/build-cloudflare-staged.sh'))
+      await writeFile(join(root, 'bin/dirname'), `#!/bin/sh
+set -eu
+test -z "\${THEOREM_CAD_R2_READ_ACCESS_KEY_ID+x}\${THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY+x}"
+test -z "\${cad_read_key_id+x}\${cad_read_secret_key+x}"
+exec /usr/bin/dirname "$@"
+`, { mode: 0o700 })
       const check = `#!/bin/sh
 set -eu
 test "$THEOREM_CAD_R2_BUCKET" = dummy-bucket
@@ -759,10 +766,10 @@ esac
   })
 
   test('stages releases before anything else is built and never compiles CAD', async () => {
-    const script = await readFile(
-      join(repo, 'scripts/build-cloudflare.sh'),
-      'utf8',
-    )
+    const entry = await readFile(join(repo, 'scripts/build-cloudflare.sh'), 'utf8')
+    const staged = await readFile(join(repo, 'scripts/build-cloudflare-staged.sh'), 'utf8')
+    assert.match(entry, /bun scripts\/cad\/stage.mjs --deploy\nunset .*\n\nexec sh scripts\/build-cloudflare-staged.sh/)
+    const script = entry + staged
     const commands = script
       .split('\n')
       .filter((line) => line.trim() && !line.trim().startsWith('#'))
