@@ -217,3 +217,33 @@ test('an edit to a moved revision says so, reloads it and writes nothing over it
   const posts = fake.calls.filter((call) => call.method === 'POST')
   expect(posts[1]!.body.expectedRevision).toBe(5)
 })
+
+test('a print a graph made opens that graph; one without a graph offers none', async () => {
+  fake = installMediaFake({
+    routes: {
+      [GET]: () => ({ artifact: printOf(1) }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const plain = readMixedArtifact({ artifactId: 'mixed:1', revision: 1 })!
+  const without = await renderRouted(
+    <MixedArtifactReply artifact={plain} latest />,
+  )
+  await waitFor(() => without.container.querySelector('img'))
+  expect(buttonNamed(without.container, 'Open graph')).toBeUndefined()
+  await cleanup()
+
+  const made = readMixedArtifact({
+    artifactId: 'mixed:1',
+    revision: 1,
+    nodeId: 'graph-1',
+    runId: 'run-1',
+  })!
+  expect(made.runId).toBe('run-1')
+  const { container, router } = await renderRouted(
+    <MixedArtifactReply artifact={made} latest />,
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Open graph')))
+  await waitFor(() => router.state.location.pathname === '/canvas')
+  expect(router.state.location.search).toEqual({ program: 'graph-1' })
+})

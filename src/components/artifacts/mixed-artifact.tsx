@@ -4,6 +4,7 @@
 // binds a stored asset or its crop (./crop-editor) to a slot: a new revision of the
 // artifact, never a new generation.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { useContext, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { useOpenMode } from '@/components/shell/modes'
@@ -264,7 +265,25 @@ export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
   )
 }
 
-/** The reply's own card: the artifact's images as they are now, and Edit. */
+/** The graph that made the print, when a program did. */
+function OpenGraph({ nodeId }: { nodeId: string | undefined }) {
+  const navigate = useNavigate()
+  if (!nodeId) return null
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="self-start"
+      onClick={() =>
+        void navigate({ to: '/canvas', search: { program: nodeId } })
+      }
+    >
+      Open graph
+    </Button>
+  )
+}
+
+/** The reply's own card: the artifact's images as they are now, Edit and its graph. */
 export function MixedArtifactReply({ artifact, latest }: RendererProps) {
   const inline = useContext(ArtifactPlacement) === 'inline'
   const openMode = useOpenMode()
@@ -287,6 +306,7 @@ export function MixedArtifactReply({ artifact, latest }: RendererProps) {
         </Button>
       </div>
       <PrintImages artifactId={artifact.artifactId} />
+      <OpenGraph nodeId={artifact.graphNodeId} />
     </div>
   )
 }
@@ -295,5 +315,10 @@ export function MixedArtifactReply({ artifact, latest }: RendererProps) {
 // A declaration, not a const: the renderer table reads it, and this module and that one
 // import each other through the shell.
 export function MixedArtifactPanel({ artifact }: RendererProps) {
-  return <MixedArtifactEditor artifactId={artifact.artifactId} />
+  return (
+    <div className="flex flex-col gap-3">
+      <OpenGraph nodeId={artifact.graphNodeId} />
+      <MixedArtifactEditor artifactId={artifact.artifactId} />
+    </div>
+  )
 }

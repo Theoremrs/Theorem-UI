@@ -29,6 +29,8 @@ export type TheoremArtifact = {
   payloadRef: string | undefined
   runId: string | undefined
   sourceTool: string | undefined
+  /** The saved program that made this artifact, when one did. */
+  graphNodeId?: string
   documentId?: string
   documentPosition?: string | number
   /** How the content is written, when the part says: "openui" for a program. */
@@ -175,6 +177,7 @@ export function readMixedArtifact(data: unknown): TheoremArtifact | undefined {
     payloadRef: undefined,
     runId: text(part.runId),
     sourceTool: undefined,
+    graphNodeId: text(part.nodeId),
   }
 }
 
