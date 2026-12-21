@@ -446,10 +446,17 @@ export type AgencyProposalRow = {
   effects?: Array<EffectQuote>
 }
 
+/**
+ * Theorem lists every program's requests, seven at a time and soonest to expire first,
+ * whatever it is asked to filter by: so ask for all it will give and keep this program's.
+ */
 export const listProgramApprovals = (programId: string) =>
   callTool<{ proposals: Array<AgencyProposalRow> }>('agency_proposals', {
     program_id: programId,
-  }).then((answer) => answer.proposals)
+    limit: 100,
+  }).then((answer) =>
+    answer.proposals.filter((proposal) => proposal.program_id === programId),
+  )
 
 const APPROVALS_ROUTE = '/api/environment/v1/program-approvals'
 const GRANTS_ROUTE = '/api/environment/v1/program-grants'

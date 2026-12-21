@@ -274,6 +274,25 @@ test('the canvas approves and runs with the same two calls as chat', async () =>
   await waitFor(() => useProgramDoc.getState().receipt?.run_id === 'run-2')
 })
 
+test('only this program’s requests are offered, whatever Theorem lists', async () => {
+  const other = {
+    ...proposal,
+    id: 'proposal-0',
+    program_id: 'content-0',
+    what_changed: 'Run the version before',
+  }
+  fake = installMediaFake({
+    // As the engine answers: every program's rows, the filter ignored.
+    tools: { agency_proposals: () => ({ proposals: [other, proposal] }) },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => container.textContent.includes('Run Courtyard'))
+  expect(container.textContent).not.toContain('Run the version before')
+  const asked = fake.calls.find((call) => call.path.endsWith('/call'))!
+  expect(asked.body.limit).toBe(100)
+})
+
 test('a result of an earlier revision is labelled and leaves the edited draft alone', async () => {
   fake = installMediaFake({
     tools: catalog({ state: 'executable' }),
