@@ -1,9 +1,8 @@
-// SOURCING: the organized thread tree and the IDE's sessions panel (components/organize), the shell's Explorer (headless-tree), Base UI Menu (project switcher), @tanstack/react-query via the shell's project and tenant hooks, FoldersSection (@headless-tree/react, desktop only), SpaceNotes (the canvas's note list), the Index panel, the Notes panel
+// SOURCING: the organized thread tree and the IDE's sessions panel (components/organize), the shell's Explorer (headless-tree), Base UI Menu (project switcher), @tanstack/react-query via the shell's project and tenant hooks, FoldersSection (@headless-tree/react, desktop only), SpaceNotes (the canvas's note list), the Index panel, the Notes panel, SidebarFoot (the tools along the foot), the GPU control (Spaces' own tool at the foot)
 import { Menu } from '@base-ui/react/menu'
 import { useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useState } from 'react'
 import type { ReactNode } from 'react'
-import { SpaceNotes } from '@/components/canvas/space-notes'
 import { Icon } from '@/components/icons'
 import { IndexPanel } from '@/components/index/index-panel'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
@@ -11,29 +10,30 @@ import { OrganizedPanel } from '@/components/organize/organized-panel'
 import { SessionsPanel } from '@/components/organize/sessions-panel'
 import { CodeStatusBar } from '@/components/code/code-status-bar'
 import { Button } from '@/components/ui/button'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { FoldersSection } from '@/components/workspace/folders'
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarProvider,
-} from '@/components/coss/sidebar'
-import { filesUnderPanel, hasOwnView, useShellMode } from './modes'
+import { Sidebar, SidebarProvider } from '@/components/coss/sidebar'
+import { hasOwnView, useShellMode } from './modes'
 import { useActiveProject, useTenant } from './projects'
 import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Explorer } from './explorer'
+import { SidebarFoot } from './sidebar-foot'
 
 import { PagesPanel } from '@/components/pages/pages-panel'
 import { NotesPanel } from '@/components/notes/notes-panel'
 
-// Canvas's graph list loads with the canvas, not with every panel that imports this file.
-const ProgramsPanel = lazy(() =>
-  import('@/components/program/programs-panel').then((module) => ({
-    default: module.ProgramsPanel,
+// Spaces sidebar (Spaces → Canvases tree, absorbing legacy Canvas graphs).
+const SpacesSidebar = lazy(() =>
+  import('@/components/canvas/spaces-sidebar').then((module) => ({
+    default: module.SpacesSidebar,
+  })),
+)
+// Spaces' own tool at the sidebar's foot: the machines its 3D work runs on.
+const ComputeMachinePopover = lazy(() =>
+  import('@/components/program/compute-machine-popover').then((module) => ({
+    default: module.ComputeMachinePopover,
   })),
 )
 
@@ -68,7 +68,10 @@ function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
           }
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm leading-tight font-medium">
+            <span
+              data-cdf-role="body"
+              className="truncate text-sm leading-tight font-medium"
+            >
               {project?.title ?? 'Project'}
             </span>
             <span className="truncate text-xs leading-tight text-ink-faint-sheet">
@@ -133,39 +136,12 @@ function ProjectSwitcher({ stay = false }: { stay?: boolean }) {
   )
 }
 
-/** Spaces' panel: the project, then the notes on its canvas. */
-function SpacesPanel() {
-  const { project } = useActiveProject()
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center px-1.5">
-        <ProjectSwitcher />
-      </div>
-      <SidebarContent role="navigation" aria-label="Notes on the canvas">
-        <SidebarGroup>
-          <SidebarGroupLabel>Notes</SidebarGroupLabel>
-          <SidebarGroupContent>
-            {project && (
-              <SpaceNotes
-                key={project.projectId}
-                projectId={project.projectId}
-                title={project.title}
-              />
-            )}
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-    </div>
-  )
-}
-
 /**
- * The navigator beside the rail: the active mode's list above the files. The
- * IDE has its sessions, and Theia its own explorer, so the folders show there
- * only when the rail's Files control reveals them. Chat's panel stays mounted
- * behind the IDE, Index, Notes, Pages, Spaces, Canvas and the revealed files,
- * so its search, scroll and open branches survive a switch. The rail's Files
- * control reveals the files over the mode's list.
+ * The navigator beside the rail: the active mode's list, and along its foot
+ * the tools that are the same under every mode (SidebarFoot). The files are
+ * behind the foot's Files tool, which shows them in place of the mode's list.
+ * Chat's panel stays mounted behind the IDE, Index, Notes, Pages, Spaces and
+ * the revealed files, so its search, scroll and open branches survive a switch.
  */
 /** Composition slots share the existing project/thread/runtime context. */
 export function ContextPanel({
@@ -173,10 +149,15 @@ export function ContextPanel({
   footer,
 }: { sections?: ReactNode; footer?: ReactNode } = {}) {
   const mode = useShellMode()
+  const cdfProfile = useScopedCdfProfile()
   const filesShown = useShell((s) => s.filesShown)
   const threads = !hasOwnView(mode) && mode !== 'code'
   return (
     <SidebarProvider
+      data-cdf-surface="navigation-sidebar"
+      data-surface-role="navigation"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       data-appearance-recipe="ui.label"
       className="appearance-navigation on-sheet h-full min-h-0"
     >
@@ -196,7 +177,9 @@ export function ContextPanel({
         )}
         {mode === 'spaces' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
-            <SpacesPanel />
+            <Suspense>
+              <SpacesSidebar />
+            </Suspense>
           </div>
         )}
         {mode === 'notes' && (
@@ -209,22 +192,22 @@ export function ContextPanel({
             <PagesPanel />
           </div>
         )}
-        {mode === 'canvas' && (
-          <div hidden={filesShown} className="min-h-0 flex-1">
-            <Suspense>
-              <ProgramsPanel />
-            </Suspense>
-          </div>
-        )}
-        {/* The rail's Files control shows the project's own files above the workspace folders. */}
+        {/* The foot's Files tool shows the project's own files above the workspace folders. */}
         {filesShown && <Explorer />}
-        {(filesShown || filesUnderPanel(mode)) && (
-          <FoldersSection fill={filesShown} />
-        )}
+        {filesShown && <FoldersSection fill />}
         {sections}
         {/* Code's branch, changes and Follow, as the sidebar's own toolbar. */}
         {mode === 'code' && <CodeStatusBar />}
         {footer}
+        <SidebarFoot
+          end={
+            mode === 'spaces' ? (
+              <Suspense>
+                <ComputeMachinePopover variant="sidebar" />
+              </Suspense>
+            ) : undefined
+          }
+        />
       </Sidebar>
     </SidebarProvider>
   )

@@ -2,6 +2,11 @@
 import { Menu } from '@base-ui/react/menu'
 import type { ComponentProps } from 'react'
 import { useMenuGlass } from '@/components/glass/menu-glass'
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+  useScopedCdfProfile,
+} from '@/components/ui/cdf-profile-scope'
 import { cn } from '@/lib/utils'
 
 export const menuItem =
@@ -25,17 +30,27 @@ export function useChromeMenuGlass() {
 /** A Base UI menu popup in the chrome's menu style, on the theme's glass. */
 export function ChromeMenuPopup({
   className,
+  style,
   ...props
 }: Omit<ComponentProps<typeof Menu.Popup>, 'className' | 'ref'> & {
   className?: string
 }) {
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
+  const profile = useScopedCdfProfile()
+  // The popup is portaled out of any profile scope, so it carries the scope's values.
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <Menu.Popup
+      data-slot="chrome-menu-popup"
       data-appearance-part="popover"
+      data-appearance-radius-role="field"
+      data-cdf-profile={profile.profileId}
+      data-cdf-profile-revision={profile.profileRevision}
+      {...dataAttributes}
       {...props}
-      ref={attachGlass}
-      className={cn(glassClass, className)}
+      style={mergeCdfPortalStyle(scopeStyle, style)}
+      ref={scopeStyle ? undefined : attachGlass}
+      className={cn(scopeStyle ? menuPopup : glassClass, className)}
     />
   )
 }

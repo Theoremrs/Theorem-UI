@@ -19,9 +19,14 @@ __unconfig*
 .wrangler
 src/assets/icons/.theorem
 
-# The agent terminal's WebAssembly build (terminal/build.sh).
+# The agent terminal's WebAssembly build (terminal/build.sh) and CADrs spatial kernel build (spatial/build.sh).
 src/terminal-wasm
 terminal/target
+src/spatial-wasm
+spatial/target
+
+# CADrs's Part Studio's browser build and its source checkout (studio/build.sh).
+.studio
 
 # The browser Q8 producer's staged same-origin assets (scripts/semantic-q8).
 .semantic-q8
@@ -37,3 +42,8 @@ nushell/target
 !packages/cables-runtime/dist/**
 !packages/luma-v10/dist/
 !packages/luma-v10/dist/**
+
+# What scripts/cad/stage.mjs staged for this build (vite.config.ts reads it).
+.cad-release.json
+# A unit being staged (scripts/cad/stage.mjs) before it is renamed into place.
+*.staging-*

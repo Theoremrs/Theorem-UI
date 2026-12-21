@@ -56,7 +56,11 @@ function useCurrentSection() {
 export function SettingsLayout({ children }: { children: ReactNode }) {
   const current = useCurrentSection()
   return (
-    <div className="flex h-dvh flex-col bg-rail text-ink md:flex-row">
+    <div
+      data-cdf-surface="settings-appearance"
+      data-surface-role="canvas"
+      className="flex h-dvh flex-col bg-rail text-ink md:flex-row"
+    >
       <div className="hidden md:contents">
         <SettingsNav />
       </div>

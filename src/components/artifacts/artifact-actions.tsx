@@ -1,10 +1,13 @@
 // SOURCING: useCopyToClipboard and ui/button; what Copy and Download hand over comes from the registry's sourceOf;
 // Save as page is save-as-page.tsx (an App only)
-import { useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useContext, useState } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { BlockMessage } from '@/components/blocks/block-status'
+import { useActiveProject } from '@/components/shell/projects'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { placeArtifactOnCanvas } from '@/lib/artifacts/mixed-artifact'
 import { describeError } from '@/lib/theorem/client'
 import { fileNameFor } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
@@ -48,6 +51,7 @@ export function ArtifactActions({
   latest?: boolean
   copy?: boolean
 }) {
+  const queryClient = useContext(QueryClientContext)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const fail = (failure: unknown) =>
@@ -82,6 +86,14 @@ export function ArtifactActions({
         />
       )}
       <SaveAsPage artifact={artifact} latest={latest} />
+      {queryClient ? (
+        <PlaceOnCanvasAction
+          artifact={artifact}
+          queryClient={queryClient}
+          pending={pending}
+          attempt={attempt}
+        />
+      ) : null}
       <Button
         variant="ghost"
         size="icon"
@@ -99,6 +111,57 @@ export function ArtifactActions({
       </Button>
       {error && <BlockMessage tone="error">{error}</BlockMessage>}
     </div>
+  )
+}
+
+function PlaceOnCanvasAction({
+  artifact,
+  queryClient,
+  pending,
+  attempt,
+}: {
+  artifact: TheoremArtifact
+  queryClient: NonNullable<React.ContextType<typeof QueryClientContext>>
+  pending: boolean
+  attempt: (action: () => Promise<void>) => Promise<void>
+}) {
+  const { project } = useActiveProject()
+  const [placed, setPlaced] = useState(false)
+  if (!project) return null
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={placed ? 'Placed on canvas' : 'Place on canvas'}
+      title={
+        placed
+          ? 'Placed on active project canvas'
+          : 'Place a canonical reference on the active canvas'
+      }
+      className="size-8 p-1.5"
+      disabled={pending}
+      onClick={() =>
+        void attempt(async () => {
+          await placeArtifactOnCanvas({
+            queryClient,
+            projectId: project.projectId,
+            projectTitle: project.title,
+            embed: {
+              kind:
+                artifact.kind === 'mixed_artifact'
+                  ? 'mixed_artifact'
+                  : 'artifact',
+              id: artifact.artifactId,
+              title: artifact.title,
+              documentId: artifact.documentId,
+            },
+          })
+          setPlaced(true)
+        })
+      }
+    >
+      <Icon.Canvas className="size-4" />
+    </Button>
   )
 }
 

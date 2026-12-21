@@ -1,7 +1,8 @@
 // SOURCING: next-themes (light/dark), lib/palette (colours), lib/appearance (preset, sizes, custom CSS), lib/life/store (the field behind the chat), the shell state (whether the Workspace is a drawer or part of the screen), coss ui SegmentedControl for choices and Switch for on and off, the settings frame
 import { createFileRoute } from '@tanstack/react-router'
 import { useTheme } from 'next-themes'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { CdfProfileScope } from '@/components/ui/cdf-profile-scope'
 import { Button } from '@/components/ui/button'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import {
@@ -42,8 +43,10 @@ import {
   appearanceOverridesSchema,
   customCssSchema,
   customFontInputSchema,
+  useAppearanceSettings,
   useAppearance,
 } from '@/lib/appearance'
+import { BUILTIN_CDF_PROFILES, CDF_PROFILE_SCHEMA } from '@/lib/cdf'
 import type {
   AppearanceMode,
   AppearanceSelection,
@@ -52,6 +55,7 @@ import type {
 } from '@/lib/appearance'
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
+import { SidebarRowLayoutDialog } from '@/components/settings/sidebar-row-layout-dialog'
 import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
 
 export const Route = createFileRoute('/settings/appearance')({
@@ -69,7 +73,9 @@ export function Choice({
   pressed,
   onPress,
   label,
+  disabled,
 }: {
+  disabled?: boolean
   pressed: boolean
   onPress: () => void
   label: string
@@ -79,6 +85,7 @@ export function Choice({
       size="sm"
       aria-pressed={pressed}
       data-pressed={pressed ? '' : undefined}
+      disabled={disabled}
       onClick={onPress}
     >
       {label}
@@ -91,7 +98,7 @@ export function Choice({
  * screen or part of it (components/workbench/workbench-dock.tsx). It is kept
  * with the shell's other preferences on this device.
  */
-function WorkspaceSection() {
+function WorkspaceSection({ disabled }: { disabled: boolean }) {
   const attachment = useShell((s) => s.workbenchAttachment)
   const setAttachment = useShell((s) => s.setWorkbenchAttachment)
   return (
@@ -114,11 +121,13 @@ function WorkspaceSection() {
           >
             <Choice
               label="Drawer"
+              disabled={disabled}
               pressed={attachment === 'drawer'}
               onPress={() => setAttachment('drawer')}
             />
             <Choice
               label="Part of the screen"
+              disabled={disabled}
               pressed={attachment === 'docked'}
               onPress={() => setAttachment('docked')}
             />
@@ -131,18 +140,30 @@ function WorkspaceSection() {
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
-  const { appearance, overrides, selectPreset, setOverrides, resetOverrides } =
-    useAppearance()
+  const appearanceState = useAppearanceSettings()
+  const {
+    selectPreset,
+    setOverrides,
+    resetOverrides,
+    previewSelection,
+    saveError,
+  } = appearanceState
+  const { appearance, overrides } = appearanceState
+  const previewing = Boolean(previewSelection)
+  useEffect(() => () => useAppearance.getState().cancelPreview(), [])
   const lifeShown = useLifeShown()
   const lifeOverride = useLifeControls((state) => state.shown)
   const lifePlaying = useLifeControls((state) => state.playing)
   const calculations = useCalculationsShown()
+  const [customizingSidebarRows, setCustomizingSidebarRows] = useState(false)
   const reset = () => {
     resetOverrides()
-    setTheme('system')
-    useLifeControls.setState({ shown: undefined })
+    if (!previewSelection && !useAppearance.getState().saveError) {
+      setTheme('system')
+      useLifeControls.setState({ shown: undefined })
+    }
   }
-  return (
+  const page = (
     <SettingsPage
       title="Appearance"
       description="How Theorem looks on this device."
@@ -152,6 +173,7 @@ export function AppearanceSettings() {
         </Button>
       }
     >
+      {saveError && <p role="alert">{saveError}</p>}
       <SettingsSection title="Display">
         <SettingsBox>
           <SettingsRow
@@ -173,7 +195,11 @@ export function AppearanceSettings() {
           </SettingsRow>
           <SettingsRow
             title="Theme"
-            description="Light, dark, or whatever the system uses."
+            description={
+              previewing
+                ? 'Finish the preview to change the app theme.'
+                : 'Light, dark, or whatever the system uses.'
+            }
           >
             <SegmentedControl size="sm" aria-label="Theme">
               {THEMES.map(({ value, label }) => (
@@ -181,6 +207,7 @@ export function AppearanceSettings() {
                   key={value}
                   label={label}
                   pressed={theme === value}
+                  disabled={previewing}
                   onPress={() => setTheme(value)}
                 />
               ))}
@@ -194,7 +221,12 @@ export function AppearanceSettings() {
               items={[
                 ...PALETTES,
                 ...(appearance.customPalette
-                  ? [{ value: 'custom', label: appearance.customPalette.name }]
+                  ? [
+                      {
+                        value: 'custom',
+                        label: appearance.customPalette.name,
+                      },
+                    ]
                   : []),
               ]}
               value={appearance.palette}
@@ -240,7 +272,10 @@ export function AppearanceSettings() {
               onChange={(content) => setOverrides({ scales: { content } })}
             />
           </SettingsRow>
-          <SettingsRow title="Density" description="Spacing and control sizes.">
+          <SettingsRow
+            title="Density"
+            description={appearance.cdfProfile.origins.density?.adaptationReason ?? 'Spacing and control sizes.'}
+          >
             <Select
               items={DENSITY_OPTIONS}
               value={appearance.density}
@@ -292,14 +327,41 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Calculations under record tables"
               checked={calculations}
+              disabled={previewing}
               onCheckedChange={setCalculationsShown}
             />
           </SettingsRow>
         </SettingsBox>
       </SettingsSection>
       <PaletteColors />
+      <SettingsSection
+        title="Sidebar"
+        description="Arrange the details shown on thread rows in the navigation panel."
+      >
+        <SettingsBox>
+          <SettingsRow
+            title="Sidebar thread rows"
+            description="Choose what each thread row shows across its top, middle, and bottom bands, and whether empty bands fold."
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-slot="customize-sidebar-rows"
+              disabled={previewing}
+              onClick={() => setCustomizingSidebarRows(true)}
+            >
+              Customize
+            </Button>
+          </SettingsRow>
+        </SettingsBox>
+      </SettingsSection>
+      <SidebarRowLayoutDialog
+        open={!previewing && customizingSidebarRows}
+        onOpenChange={setCustomizingSidebarRows}
+      />
       <TerminalAppearanceSettings />
-      <WorkspaceSection />
+      <WorkspaceSection disabled={previewing} />
       <SettingsSection
         title="Background"
         description="What runs behind the conversation."
@@ -312,6 +374,7 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Life field"
               checked={lifeShown}
+              disabled={previewing}
               onCheckedChange={(shown) => useLifeControls.setState({ shown })}
             />
           </SettingsRow>
@@ -328,7 +391,7 @@ export function AppearanceSettings() {
             <Switch
               aria-label="Background animation playing"
               checked={lifeShown && lifePlaying}
-              disabled={!lifeShown}
+              disabled={previewing || !lifeShown}
               onCheckedChange={(playing) =>
                 useLifeControls.setState({ playing })
               }
@@ -336,12 +399,16 @@ export function AppearanceSettings() {
           </SettingsRow>
         </SettingsBox>
       </SettingsSection>
+      <SettingsSection title="Design profile">
+        <CdfDesignProfileControls appearance={appearance} />
+      </SettingsSection>
       <SettingsSection
         title="Customize"
         description="The preset chooses materials, layout and motion. Adjust anything else with a CSS snippet, or edit the full settings as JSON."
       >
         <CustomCss
           value={appearance.css}
+          previewing={previewing}
           onApply={(css) => setOverrides({ css })}
         />
         <AppearanceImport
@@ -349,9 +416,19 @@ export function AppearanceSettings() {
           mode={theme as AppearanceMode | undefined}
           life={lifeOverride}
           onModeChange={setTheme}
+          disabled={Boolean(previewSelection)}
         />
       </SettingsSection>
     </SettingsPage>
+  )
+  return (
+    <CdfProfileScope
+      className="contents"
+      enabled={Boolean(previewSelection)}
+      appearance={previewSelection ? appearance : undefined}
+    >
+      {page}
+    </CdfProfileScope>
   )
 }
 
@@ -412,6 +489,115 @@ function TextSizeControl({
   )
 }
 
+function CdfDesignProfileControls({
+  appearance,
+}: {
+  appearance: ReturnType<typeof useAppearanceSettings>['appearance']
+}) {
+  const {
+    preset,
+    overrides,
+    customProfiles,
+    previewSelection,
+    selectCdfProfile,
+    setOverrides,
+    beginPreview,
+    commitPreview,
+    cancelPreview,
+  } = useAppearance()
+  const profileOptions = [
+    {
+      value: 'compat-current',
+      label: BUILTIN_CDF_PROFILES['compat-current'].label,
+    },
+    {
+      value: 'theorem-calm-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-calm-v12'].label,
+    },
+    {
+      value: 'theorem-expressive-v12',
+      label: BUILTIN_CDF_PROFILES['theorem-expressive-v12'].label,
+    },
+    ...Object.values(customProfiles).map((p) => ({
+      value: p.id,
+      label: `${p.label} (custom)`,
+    })),
+  ]
+  return (
+    <SettingsBox>
+      <SettingsRow title="Profile">
+        <Select
+          items={profileOptions}
+          value={appearance.cdfProfileId}
+          onValueChange={(value) => {
+            if (typeof value === 'string') selectCdfProfile(value)
+          }}
+        >
+          <SelectTrigger
+            aria-label="Design profile"
+            data-appearance-recipe="ui.label"
+            className="w-56 max-w-full min-h-[max(2.25rem,var(--appearance-control-min))]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {profileOptions.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </SettingsRow>
+      <SettingsRow
+        title="Interface text size"
+        description="Controls, sidebar and labels."
+      >
+        <TextSizeControl
+          label="Interface text size"
+          value={appearance.scales.ui}
+          onChange={(ui) => setOverrides({ scales: { ui } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Code text size"
+        description="Code, diffs and terminals."
+      >
+        <TextSizeControl
+          label="Code text size"
+          value={appearance.scales.code}
+          onChange={(code) => setOverrides({ scales: { code } })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        title="Preview"
+        description={previewSelection ? 'Previewing changes.' : undefined}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {previewSelection ? (
+            <>
+              <Button size="sm" onClick={commitPreview}>
+                Keep changes
+              </Button>
+              <Button size="sm" variant="outline" onClick={cancelPreview}>
+                Cancel preview
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => beginPreview({ preset, overrides })}
+            >
+              Start preview
+            </Button>
+          )}
+        </div>
+      </SettingsRow>
+    </SettingsBox>
+  )
+}
+
 const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
 :root {
   --appearance-scale-ui: 1.1;     /* sidebar and controls, 1 = 14px */
@@ -429,10 +615,12 @@ const CSS_EXAMPLE = `/* Applied after Theorem's own styles. Examples: */
  */
 function CustomCss({
   value,
+  previewing,
   onApply,
 }: {
   value: string
-  onApply: (css: string) => void
+  previewing: boolean
+  onApply: (css: string) => boolean
 }) {
   const [text, setText] = useState<string>()
   const [message, setMessage] = useState('')
@@ -444,10 +632,20 @@ function CustomCss({
       setMessage(parsed.error.issues.map((issue) => issue.message).join(' '))
       return
     }
-    onApply(parsed.data)
+    if (!onApply(parsed.data)) {
+      setInvalid(true)
+      setMessage('Custom CSS could not be saved.')
+      return
+    }
     setText(undefined)
     setInvalid(false)
-    setMessage(parsed.data ? 'Custom CSS applied.' : 'Custom CSS removed.')
+    setMessage(
+      previewing
+        ? 'Custom CSS will update when you keep changes.'
+        : parsed.data
+          ? 'Custom CSS applied.'
+          : 'Custom CSS removed.',
+    )
   }
   return (
     <details
@@ -506,10 +704,12 @@ function AppearanceImport({
   mode: currentMode,
   life: currentLife,
   onModeChange,
+  disabled,
 }: {
   selection: AppearanceSelection
   mode: AppearanceMode | undefined
   life: boolean | undefined
+  disabled: boolean
   onModeChange: (mode: AppearanceMode) => void
 }) {
   const [text, setText] = useState<string>()
@@ -531,12 +731,33 @@ function AppearanceImport({
   }
   const documentText = JSON.stringify(documentValue, null, 2)
   const apply = async () => {
+    if (disabled) return
     let candidate: unknown
     try {
       candidate = JSON.parse(text ?? documentText)
     } catch {
       setInvalid(true)
       setMessage('Enter valid JSON.')
+      return
+    }
+    if (
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      (candidate as { schema?: unknown }).schema === CDF_PROFILE_SCHEMA
+    ) {
+      const receipt = useAppearance
+        .getState()
+        .importCdfProfile(text ?? documentText)
+      if (!receipt.accepted) {
+        setInvalid(true)
+        setMessage(receipt.rejectedReason ?? 'Invalid CDF 1.2 profile.')
+        return
+      }
+      setInvalid(false)
+      setMessage(
+        `Design profile "${receipt.profileId}" (rev ${receipt.profileRevision}) imported.`,
+      )
       return
     }
     const parsed = appearanceDocumentSchema.safeParse(candidate)
@@ -555,7 +776,14 @@ function AppearanceImport({
     const { preset, overrides, mode, life } = parsed.data
     try {
       const calibrated = await calibrateOverrides(overrides)
-      useAppearance.getState().loadSelection({ preset, overrides: calibrated })
+      if (useAppearance.getState().previewSelection)
+        throw new Error(
+          'Finish or cancel the preview before importing appearance settings.',
+        )
+      const result = useAppearance
+        .getState()
+        .loadSelection({ preset, overrides: calibrated })
+      if (!result.ok) throw new Error(result.reason)
       if (mode) onModeChange(mode)
       useLifeControls.setState({ shown: life })
       // Resume the live export, but keep edits made while calibration ran.
@@ -589,7 +817,9 @@ function AppearanceImport({
           onChange={(event) => setText(event.currentTarget.value)}
         />
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void apply()}>Apply custom appearance</Button>
+          <Button disabled={disabled} onClick={() => void apply()}>
+            Apply custom appearance
+          </Button>
           <Button
             variant="outline"
             onClick={() => {

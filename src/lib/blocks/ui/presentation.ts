@@ -19,6 +19,13 @@ export interface Box {
  * carries (sandbox/protocol.ts: Presentation), every part optional beyond the
  * mode and the room so an older page that sends less changes nothing.
  */
+export interface SafeArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
 export interface FramePresentation {
   mode: 'inline' | 'panel' | 'expanded'
   width: number
@@ -27,6 +34,10 @@ export interface FramePresentation {
   dpr?: number
   /** The host's own overlays, in CSS pixels from the frame's top left. */
   exclusions?: ReadonlyArray<Box>
+  /** Rectangular convenience safe-area insets derived from host overlays (N-07). */
+  safeArea?: SafeArea
+  /** Primary unobstructed usable interaction bounds within the frame (N-07). */
+  clearBounds?: Box
   /** Whether the frame is on screen; a hidden frame need not draw. */
   visible?: boolean
 }
