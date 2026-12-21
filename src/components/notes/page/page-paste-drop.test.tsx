@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
-import { blockView, marksOf, outline } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
+import { blockView, createBlock, marksOf, outline } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { pagesServer, seedPage } from '@/lib/sync/automerge/test-pages'
@@ -14,7 +13,7 @@ import { NotePageEditor } from './note-page-editor'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { EMBED_INSERT_SPECS } from './page-embed-actions'
-import { usePageEditor } from './page-editors'
+import { pageEditorIn, usePageEditor } from './page-editors'
 
 const DOCUMENT = 'note-page-paste'
 
@@ -31,7 +30,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -42,7 +41,7 @@ function noteOf(server: PagesServer): Note {
     title: 'Note',
     markdown: '',
     savedMarkdown: '',
-    revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+    revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable: true,
@@ -282,5 +281,131 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     for (const spec of EMBED_INSERT_SPECS) {
       expect(ids).toContain(spec.id)
     }
+  })
+
+  /** Pastes `data` into the first editable line of the open pane. */
+  const pasteInto = async (content: HTMLElement, data: Record<string, string>, files: File[] = []) =>
+    act(async () => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { files, getData: (type: string) => data[type] ?? '' },
+      })
+      content.dispatchEvent(paste)
+    })
+
+  test('an upload that finishes after its line was deleted goes in at the nearest line, not nowhere', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const server = pagesServer({
+      documentId: DOCUMENT,
+      page: A.change(seedPage('p1', ''), (doc) => {
+        createBlock(doc, 'p2', { kind: 'paragraph', text: 'keep' }, null, { at: 'last' })
+      }),
+    })
+    const { container } = await render(
+      <div data-note-pane="pane-paste">
+        <NotePageEditor
+          note={noteOf(server)}
+          deps={depsFor(server)}
+          pasteDeps={{ projectId: 'proj-1', upload: async () => (await gate, 'upl_1') }}
+        />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block[data-id="p1"] [contenteditable="true"]'),
+    )
+    const editor = pageEditorIn('pane-paste')!
+    placeCaretAtStart(content)
+    await pasteInto(content, {}, [new File(['png'], 'a.png', { type: 'image/png' })])
+    await act(async () => {
+      editor.edit('delete the line', (session) => session.trashBlock('p1'))
+    })
+    await act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    })
+    const kinds = outline(editor.page()).ordered.map(([id]) => blockView(editor.page(), id).kind)
+    expect(kinds).toContain('image')
+    expect(kinds).toContain('paragraph')
+  })
+
+  test('a second paste while one uploads keeps the status of both until each finishes', async () => {
+    const gates: Array<() => void> = []
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', '') })
+    const { container } = await render(
+      <div data-note-pane="pane-paste">
+        <NotePageEditor
+          note={noteOf(server)}
+          deps={depsFor(server)}
+          pasteDeps={{
+            projectId: 'proj-1',
+            upload: (_project, file) =>
+              new Promise<string>((resolve) => gates.push(() => resolve(`upl_${file.name}`))),
+          }}
+        />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
+    )
+    placeCaretAtStart(content)
+    await pasteInto(content, {}, [new File(['x'], 'one.png', { type: 'image/png' })])
+    await pasteInto(content, {}, [new File(['x'], 'two.png', { type: 'image/png' })])
+    const status = () =>
+      Array.from(container.querySelectorAll('[role="status"]')).map((node) => node.textContent).join('|')
+    expect(status()).toContain('one.png')
+    expect(status()).toContain('two.png')
+    await act(async () => {
+      gates[0]!()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    expect(status()).toContain('two.png')
+    expect(status()).not.toContain('one.png')
+  })
+
+  test('Markdown is pasted as blocks even when the clipboard also carries rich text', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', '') })
+    const { container } = await render(
+      <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
+    )
+    placeCaretAtStart(content)
+    await pasteInto(content, {
+      'text/plain': '# Plan\n\n- one\n- two',
+      'text/html': '<h1>Plan</h1><ul><li>one</li><li>two</li></ul>',
+    })
+    await waitFor(() =>
+      outline(server.doc).ordered.some(([id]) => blockView(server.doc, id).kind === 'heading'),
+    )
+    expect(outline(server.doc).ordered.map(([id]) => blockView(server.doc, id).kind)).toEqual([
+      'heading',
+      'list',
+    ])
+  })
+
+  test('pasted blocks take the place of the selected text', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro DELETE ME tail') })
+    const { container } = await render(
+      <div data-note-pane="pane-paste">
+        <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
+    )
+    const text = content.firstChild!
+    content.focus()
+    const range = document.createRange()
+    range.setStart(text, 6)
+    range.setEnd(text, 15)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    await pasteInto(content, { 'text/plain': '# Plan\n\n- one' })
+    await waitFor(() =>
+      outline(server.doc).ordered.some(([id]) => blockView(server.doc, id).kind === 'heading'),
+    )
+    expect(blockView(server.doc, 'p1').text).toBe('Intro  tail')
   })
 })

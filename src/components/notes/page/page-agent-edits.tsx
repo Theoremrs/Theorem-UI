@@ -1,6 +1,6 @@
 // SOURCING: lib/theorem/notes-index/ai (`useAgentEdits`, `isAgentActor`, `AgentBlockEdit`),
 // crm/model `actorName`, ui/text-diff (`TextDiff`), ui/dialog and ui/button, and lib/pages/note-markdown
-// (`importNoteBlocks`) + ./page-paste-drop (`insertBlockSpecsInSession`).
+// (`importNoteBlocks`) + ./page-paste-write (`insertBlockSpecsInSession`).
 import { blockView, marksOf } from '@theorem/automerge-editorjs'
 import type {
   PageCapabilities,
@@ -19,7 +19,7 @@ import { isAgentActor, useAgentEdits } from '@/lib/theorem/notes-index/ai'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import { useBlockDecorations } from './page-decorations'
-import { insertBlockSpecsInSession } from './page-paste-drop'
+import { insertBlockSpecsInSession } from './page-paste-write'
 
 /** One agent edit: who made it and what changed, with Undo for that block alone. */
 export function AgentEditReview({

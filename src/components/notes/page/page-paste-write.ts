@@ -1,0 +1,202 @@
+// SOURCING: ../engine/document (`NoteEngineDocument`: the owner's `edit` and `insert`), lib/pages/write-specs
+// (`writeSpecs`), lib/pages/note-markdown (`importNoteBlocks`), lib/theorem/embeds (`EMBED_LANGUAGE`) and
+// ./page-paste-plan (what to write and where).
+//
+// What a paste or a drop writes into the page. Every function answers with what happened, never throws for
+// a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
+import { blockView } from '@theorem/automerge-editorjs'
+import type { PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
+import type { PasteDecision } from './page-paste-plan'
+import { importNoteBlocks } from '@/lib/pages/note-markdown'
+import { newBlockId } from '@/lib/pages/markdown-blocks'
+import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
+import { EMBED_LANGUAGE } from '@/lib/theorem/embeds'
+import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
+import {
+  isEmptyTextLine,
+  nearestLiveBlock,
+  placementOf,
+} from './page-paste-plan'
+
+/** Where the next thing goes, or why nothing was written. */
+export type Placed =
+  { readonly anchor: string | null } | { readonly error: string }
+
+/**
+ * Inserts `specs` (and any nested children + marks) into a live `PageSession`, optionally trashing an
+ * empty `replace` block. Returns the inserted top-level block IDs.
+ */
+export function insertBlockSpecsInSession(
+  session: PageSession,
+  specs: readonly BlockSpec[],
+  capabilities: PageCapabilities,
+  options: {
+    parent: string | null
+    after: string | null
+    replace?: string | null
+  },
+): string[] {
+  const { top } = writeSpecs(
+    sessionWriter(session),
+    specs,
+    capabilities,
+    options,
+  )
+  if (options.replace) session.trashBlock(options.replace)
+  return top
+}
+
+/** `specs` after `anchor` (which an empty text line gives way to), taking `over`'s selected text out first. */
+export function pasteBlocks(
+  doc: NotePageDocument,
+  specs: readonly BlockSpec[],
+  anchor: string | null,
+  over: { blockId: string; start: number; end: number } | null = null,
+): Placed {
+  let last: string | null = anchor
+  const result = doc.owner.edit('paste markdown', (session) => {
+    const at = nearestLiveBlock(session.doc, anchor)
+    if (over && at === over.blockId) {
+      session.deleteText(over.blockId, over.start, over.end - over.start)
+    }
+    const view = at ? blockView(session.doc, at) : undefined
+    const replace = at && isEmptyTextLine(doc.capabilities, view) ? at : null
+    const created = insertBlockSpecsInSession(
+      session,
+      specs,
+      doc.capabilities,
+      {
+        parent: view?.parent ?? null,
+        after: at,
+        replace,
+      },
+    )
+    last = created.at(-1) ?? at
+  })
+  return result.status === 'refused'
+    ? { error: result.message }
+    : { anchor: last }
+}
+
+/** A Markdown file, imported as blocks after `anchor`; nothing to do for an empty one. */
+export async function placeMarkdownFile(
+  doc: NotePageDocument,
+  file: File,
+  anchor: string | null,
+): Promise<Placed> {
+  const specs = importNoteBlocks(await file.text(), doc.capabilities)
+  if (specs.length === 0) return { anchor }
+  return pasteBlocks(doc, specs, anchor)
+}
+
+/** An uploaded file as an image, an attachment or a file embed, after `anchor` or the block nearest to it. */
+export function placeUploaded(
+  doc: NotePageDocument,
+  file: File,
+  uploadId: string,
+  anchor: string | null,
+): Placed {
+  const kind = placementOf(file, doc.capabilities)
+  const at = nearestLiveBlock(doc.session.doc, anchor)
+  const view = at ? blockView(doc.session.doc, at) : undefined
+  const replace = at && isEmptyTextLine(doc.capabilities, view) ? at : null
+  if (kind === 'image' || kind === 'attachment') {
+    const inserted = doc.owner.insert(
+      kind,
+      kind === 'image'
+        ? { upload_id: uploadId }
+        : { upload_id: uploadId, name: file.name },
+      { after: at, replace },
+    )
+    return inserted.status === 'accepted'
+      ? { anchor: inserted.blockId }
+      : { error: inserted.message }
+  }
+  const embedId = newBlockId()
+  const embedJson = JSON.stringify({
+    kind: 'file',
+    id: uploadId,
+    title: file.name,
+    ...(file.type ? { mime: file.type } : {}),
+  })
+  const result = doc.owner.edit('insert uploaded file', (session) => {
+    session.createBlock(
+      embedId,
+      { kind: 'code', text: embedJson, attrs: { language: EMBED_LANGUAGE } },
+      view?.parent ?? null,
+      at === null ? { at: 'first' } : { at: 'after', block: at },
+    )
+    if (replace) session.trashBlock(replace)
+  })
+  return result.status === 'refused'
+    ? { error: result.message }
+    : { anchor: embedId }
+}
+
+/** Link mark over `[start, end)` of a block, as one step; the owner's reason when it refuses. */
+export function linkSpan(
+  doc: NotePageDocument,
+  span: { blockId: string; start: number; end: number },
+  url: string,
+): string | undefined {
+  const result = doc.owner.edit('paste link on selection', (session) => {
+    const max = blockView(session.doc, span.blockId).text.length
+    const from = Math.min(span.start, max)
+    const to = Math.min(span.end, max)
+    if (to > from) session.setMark(span.blockId, from, to, 'link', url, 'none')
+  })
+  return result.status === 'refused' ? result.message : undefined
+}
+
+/** The address as linked text at the caret (or the end), where it landed; or the owner's reason. */
+export function insertLinkedUrl(
+  doc: NotePageDocument,
+  blockId: string,
+  caret: number | null,
+  url: string,
+): { from: number; to: number } | { error: string } {
+  let range = { from: 0, to: url.length }
+  const result = doc.owner.edit('paste link', (session) => {
+    const text = blockView(session.doc, blockId).text
+    const from = caret === null ? text.length : Math.min(caret, text.length)
+    range = { from, to: from + url.length }
+    session.insertText(blockId, from, url)
+    session.setMark(blockId, from, range.to, 'link', url, 'none')
+  })
+  return result.status === 'refused' ? { error: result.message } : range
+}
+
+/**
+ * An address pasted as a link: over the selected text, or at the caret as linked text the person may still
+ * turn into a bookmark or a Weblink (`choice`, which the bar completes with where to stand).
+ */
+export function pasteLink(
+  doc: NotePageDocument,
+  decision: Extract<PasteDecision, { kind: 'link' | 'link-selection' }>,
+  caretAt: number | null,
+): {
+  error?: string
+  choice?: {
+    blockId: string
+    url: string
+    from: number
+    to: number
+    bookmarkable: boolean
+  }
+} {
+  if (decision.kind === 'link-selection') {
+    return { error: linkSpan(doc, decision.span, decision.url) }
+  }
+  const written = insertLinkedUrl(doc, decision.blockId, caretAt, decision.url)
+  if ('error' in written) return { error: written.error }
+  return {
+    choice: {
+      blockId: decision.blockId,
+      url: decision.url,
+      from: written.from,
+      to: written.to,
+      bookmarkable: doc.capabilities.kinds.has('bookmark'),
+    },
+  }
+}

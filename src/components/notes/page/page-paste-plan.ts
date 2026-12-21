@@ -1,0 +1,153 @@
+// SOURCING: lib/pages/note-markdown (`importNoteBlocks`), @theorem/automerge-editorjs (`blockView`) and the
+// controller's `SelectionTarget`.
+//
+// What a paste or a drop means, decided from what the clipboard carries and where the caret is, with no
+// page written and no event touched: the hook in ./page-paste-drop does what this says.
+import { blockView } from '@theorem/automerge-editorjs'
+import type { PageCapabilities, PageDocument } from '@theorem/automerge-editorjs'
+import type { SelectionTarget } from 'editorjs-cn/controller'
+import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { importNoteBlocks } from '@/lib/pages/note-markdown'
+
+const BARE_URL = /^https?:\/\/[^\s]+$/i
+/** Blocks whose text is code or source: a paste there is theirs, whatever it looks like. */
+const LITERAL_KINDS = new Set(['code', 'math', 'mermaid'])
+
+/** True when plain pasted text carries multi-block or block-level Markdown syntax. */
+export function looksLikeStructuredMarkdown(text: string): boolean {
+  if (text.includes('\n\n') || text.includes('\r\n\r\n')) return true
+  return /^(#{1,6}\s|```|~~~|>\s|[-*+]\s|\d+\.\s|---\s*$|\|.+\||\$\$)/m.test(
+    text,
+  )
+}
+
+/** A text block with nothing in it: where a pasted block takes the place of the line. */
+export function isEmptyTextLine(
+  capabilities: PageCapabilities,
+  view: { kind: string; text: string; trashed: boolean } | undefined,
+): boolean {
+  return (
+    view !== undefined &&
+    !view.trashed &&
+    capabilities.kinds.get(view.kind)?.textBearing === true &&
+    view.text.trim() === ''
+  )
+}
+
+/** The block the caret or selection is in, when the selection sits in one. */
+export function focusedBlockOf(selection: SelectionTarget | null | undefined): string | null {
+  if (selection?.kind === 'caret') return selection.at.blockId
+  if (selection?.kind === 'range') return selection.start.blockId
+  return null
+}
+
+/** The selected span when it lies inside one block and is not empty. */
+export function selectedSpan(
+  selection: SelectionTarget | null | undefined,
+): { blockId: string; start: number; end: number } | null {
+  if (selection?.kind !== 'range') return null
+  if (selection.start.blockId !== selection.end.blockId) return null
+  if (selection.end.offset <= selection.start.offset) return null
+  return {
+    blockId: selection.start.blockId,
+    start: selection.start.offset,
+    end: selection.end.offset,
+  }
+}
+
+export type PasteDecision =
+  /** Leave the paste to the editor. */
+  | { readonly kind: 'native' }
+  /** A bare address pasted over selected text: the text becomes the link. */
+  | { readonly kind: 'link-selection'; readonly span: { blockId: string; start: number; end: number }; readonly url: string }
+  /** A bare address pasted at the caret: a link, and the choice of what else it could be. */
+  | { readonly kind: 'link'; readonly blockId: string; readonly url: string }
+  /** Markdown that is more than a line: blocks, taking the selected text's place when there is some. */
+  | {
+      readonly kind: 'blocks'
+      readonly specs: readonly BlockSpec[]
+      readonly after: string | null
+      readonly over: { blockId: string; start: number; end: number } | null
+    }
+
+export interface PasteInput {
+  readonly plain: string
+  readonly selection: SelectionTarget | null | undefined
+  /** The block the caret is in, from the selection, the editor's focus or the event's target. */
+  readonly focusedId: string | null
+  readonly page: PageDocument
+  readonly capabilities: PageCapabilities
+}
+
+/**
+ * Text pasted into the page. Markdown that is more than a line becomes blocks, preferred even when the
+ * clipboard also carries rich HTML (a copy from a rendered page carries both); an address becomes a link.
+ */
+export function decidePaste(input: PasteInput): PasteDecision {
+  const trimmed = input.plain.trim()
+  const { focusedId, page } = input
+  if (!trimmed) return { kind: 'native' }
+  const focusedKind =
+    focusedId && page.blocks[focusedId] ? blockView(page, focusedId).kind : 'paragraph'
+  if (LITERAL_KINDS.has(focusedKind)) return { kind: 'native' }
+
+  if (BARE_URL.test(trimmed) && focusedId) {
+    const span = selectedSpan(input.selection)
+    return span
+      ? { kind: 'link-selection', span, url: trimmed }
+      : { kind: 'link', blockId: focusedId, url: trimmed }
+  }
+  if (!looksLikeStructuredMarkdown(input.plain)) return { kind: 'native' }
+  const specs = importNoteBlocks(input.plain, input.capabilities)
+  const isMoreThanALine =
+    specs.length > 1 || (specs.length === 1 && specs[0]!.kind !== 'paragraph')
+  if (!isMoreThanALine) return { kind: 'native' }
+  return {
+    kind: 'blocks',
+    specs,
+    after: focusedId,
+    over: selectedSpan(input.selection),
+  }
+}
+
+/** What a dropped or pasted file becomes in this page. */
+export type FilePlacement = 'markdown' | 'image' | 'attachment' | 'embed'
+
+export function placementOf(file: File, capabilities: PageCapabilities): FilePlacement {
+  const name = file.name.toLowerCase()
+  if (name.endsWith('.md') || file.type === 'text/markdown') return 'markdown'
+  if (file.type.startsWith('image/') && capabilities.kinds.has('image')) return 'image'
+  return capabilities.kinds.has('attachment') ? 'attachment' : 'embed'
+}
+
+/**
+ * The block to place something after: `id` when it is still in the page, else the closest block that is.
+ * A block taken out of the page keeps its parent and place, so the nearest earlier sibling is the line the
+ * person was on; failing that the next one, then the parent, then the last block, then the start (null).
+ */
+export function nearestLiveBlock(page: PageDocument, id: string | null): string | null {
+  if (id === null) return null
+  const live = (candidate: string) =>
+    page.blocks[candidate] !== undefined && !blockView(page, candidate).trashed
+  if (live(id)) return id
+  if (page.blocks[id] === undefined) return lastLiveBlock(page)
+  const gone = blockView(page, id)
+  const siblings = Object.keys(page.blocks)
+    .filter((other) => live(other))
+    .map((other) => blockView(page, other))
+    .filter((view) => view.parent === gone.parent)
+    .sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+  const before = siblings.filter((view) => view.orderKey < gone.orderKey).at(-1)
+  const found = before ?? siblings.find((view) => view.orderKey > gone.orderKey)
+  if (found) return found.id
+  return gone.parent === null ? lastLiveBlock(page) : nearestLiveBlock(page, gone.parent)
+}
+
+function lastLiveBlock(page: PageDocument): string | null {
+  const ids = Object.keys(page.blocks).filter((id) => !blockView(page, id).trashed)
+  const roots = ids
+    .map((id) => blockView(page, id))
+    .filter((view) => view.parent === null)
+    .sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+  return roots.at(-1)?.id ?? null
+}
