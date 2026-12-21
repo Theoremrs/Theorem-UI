@@ -3,8 +3,9 @@
 //
 // Common host code never implies a singleton canvas or shared global view state:
 // every mounted canvas host binds an explicit (canvasId, canvasViewId) pair.
+import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
-import { bootstrap, mutate, subscribeSessionOwner } from '@/lib/theorem/client'
+import { bootstrap, isCurrentBootstrap, mutate, subscribeSessionOwner } from '@/lib/theorem/client'
 
 export type CanvasViewport = {
   x: number
@@ -333,6 +334,45 @@ export async function listSavedCanvases(
   }))
 }
 
+async function dispatchCanvasMutation<T>(
+  options: { fetchImpl?: typeof fetch; csrfToken?: string; authority?: SavedCanvasAuthority },
+  run: (headers: Headers) => Promise<T>,
+): Promise<T> {
+  if (options.fetchImpl || options.csrfToken) {
+    const headers = new Headers({ 'Idempotency-Key': crypto.randomUUID() })
+    if (options.csrfToken) headers.set('X-CSRF-Token', options.csrfToken)
+    return run(headers)
+  }
+
+  const authority = await (options.authority ?? captureSavedCanvasMutation())
+  if (!authority?.isCurrent()) {
+    throw new Error('The canvas request is no longer current.')
+  }
+
+  // A paused write keeps the original owner epoch, and uses the currently
+  // verified proof at dispatch. A same-owner refresh can rotate credentials.
+  const session = await bootstrap()
+  return mutate((headers) => run(new Headers(headers)), {
+    owner: session,
+    isCurrent: authority.isCurrent,
+  }, session)
+}
+
+export function captureSavedCanvasMutation() {
+  void startCanvasViewportOwner()
+  const previous = useScopedCanvasViews.getState()
+  // Resolve to a continuity check only. TanStack retains mutation variables;
+  // neither the bootstrap value nor part of its credential belongs there.
+  return bootstrap().then((session) => {
+    const { owner, epoch } = useScopedCanvasViews.getState()
+    if (!isCurrentBootstrap(session) || !owner ||
+        (previous.owner && epoch !== previous.epoch)) return undefined
+    return { isCurrent: () => useScopedCanvasViews.getState().epoch === epoch }
+  }, () => undefined)
+}
+
+type SavedCanvasAuthority = ReturnType<typeof captureSavedCanvasMutation>
+
 export async function createSavedCanvas(params: {
   title: string
   spaceId?: string
@@ -340,25 +380,24 @@ export async function createSavedCanvas(params: {
   csrfToken?: string
   fetchImpl?: typeof fetch
 }): Promise<SavedCanvasSummary> {
-  const run = async (csrfHeaders: Record<string, string>) => {
-    const fetcher = params.fetchImpl ?? fetch
-    const headers: Record<string, string> = {
-      ...csrfHeaders,
-      'content-type': 'application/json',
-      'idempotency-key': `create-canvas:${crypto.randomUUID()}`,
-    }
-    if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
+  const fetcher = params.fetchImpl ?? fetch
+  const body = JSON.stringify({
+    title: params.title,
+    ...(params.spaceId ? { spaceId: params.spaceId } : {}),
+    ...(params.parent ? { parent: params.parent } : {}),
+  })
+  return dispatchCanvasMutation(params, async (headers) => {
+    headers.set('Content-Type', 'application/json')
     const res = await fetcher('/api/spaces/v1', {
       method: 'POST',
       credentials: 'include',
       headers,
-      body: JSON.stringify({
-        title: params.title,
-        ...(params.spaceId ? { spaceId: params.spaceId } : {}),
-        ...(params.parent ? { parent: params.parent } : {}),
-      }),
+      body,
     })
-    if (!res.ok) throw new Error(`Failed to create canvas (${res.status})`)
+    if (!res.ok) throw new TheoremError({
+      message: `Failed to create canvas (${res.status})`,
+      statusCode: res.status,
+    })
     const record = (await res.json()) as {
       revision: number
       space: {
@@ -379,8 +418,7 @@ export async function createSavedCanvas(params: {
       parent: record.space.parent,
       projectId: record.space.project?.id,
     }
-  }
-  return params.fetchImpl || params.csrfToken ? run({}) : mutate(run)
+  })
 }
 
 export async function mutateCanvasLifecycle(params: {
@@ -390,26 +428,25 @@ export async function mutateCanvasLifecycle(params: {
   body?: Record<string, unknown>
   csrfToken?: string
   fetchImpl?: typeof fetch
+  authority?: SavedCanvasAuthority
 }): Promise<SavedCanvasSummary> {
-  const run = async (csrfHeaders: Record<string, string>) => {
-    const fetcher = params.fetchImpl ?? fetch
-    const headers: Record<string, string> = {
-      ...csrfHeaders,
-      'content-type': 'application/json',
-      'idempotency-key': `${params.action}-canvas:${params.spaceId}:${crypto.randomUUID()}`,
-    }
-    if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
-    if (params.revision !== undefined) headers['if-match'] = `"${params.revision}"`
-    const res = await fetcher(
-      `/api/spaces/v1/${encodeURIComponent(params.spaceId)}/${params.action}`,
-      {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify(params.body ?? {}),
-      },
-    )
-    if (!res.ok) throw new Error(`Canvas ${params.action} failed (${res.status})`)
+  const fetcher = params.fetchImpl ?? fetch
+  const { action, revision } = params
+  const path = `/api/spaces/v1/${encodeURIComponent(params.spaceId)}/${action}`
+  const body = JSON.stringify(params.body ?? {})
+  return dispatchCanvasMutation(params, async (headers) => {
+    headers.set('Content-Type', 'application/json')
+    if (revision !== undefined) headers.set('If-Match', `"${revision}"`)
+    const res = await fetcher(path, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body,
+    })
+    if (!res.ok) throw new TheoremError({
+      message: `Canvas ${action} failed (${res.status})`,
+      statusCode: res.status,
+    })
     const record = (await res.json()) as {
       revision: number
       space: {
@@ -426,6 +463,5 @@ export async function mutateCanvasLifecycle(params: {
       archived: Boolean(record.space.archived),
       duplicatedFrom: record.space.duplicated_from,
     }
-  }
-  return params.fetchImpl || params.csrfToken ? run({}) : mutate(run)
+  })
 }

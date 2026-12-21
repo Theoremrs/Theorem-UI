@@ -113,13 +113,22 @@ let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
 let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
 let bootstrapGeneration = 0
+let authoritativeBootstrap: Theorem.Bootstrap | undefined
 
 type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
 export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
   sessionOwnerListeners.add(listener)
+  if (authoritativeBootstrap) {
+    const { tenantId, principalId } = authoritativeBootstrap
+    listener(tenantId && principalId ? { tenantId, principalId } : null)
+  }
   return () => { sessionOwnerListeners.delete(listener) }
+}
+
+export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
+  return session === authoritativeBootstrap
 }
 
 function publishSessionOwner(owner: SessionOwner | null): void {
@@ -142,6 +151,7 @@ function forgetSessionOnLeave() {
   forgetsOnLeave = true
   window.addEventListener('pagehide', () => {
     bootstrapGeneration++
+    authoritativeBootstrap = undefined
     bootstrapPromise = undefined
     latestCsrfToken = undefined
   })
@@ -152,10 +162,12 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
     const generation = ++bootstrapGeneration
+    authoritativeBootstrap = undefined
     bootstrapPromise = Promise.resolve()
       .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
       .then((session) => {
         if (generation === bootstrapGeneration) {
+          authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
           const { tenantId, principalId } = session
           publishSessionOwner(tenantId && principalId ? { tenantId, principalId } : null)
@@ -188,33 +200,48 @@ export type MutationGuard = {
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
+  verifiedSession?: Theorem.Bootstrap,
 ): Promise<T> {
   const key = crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
       throw new Error('The canvas request is no longer current.')
   }
-  const dispatch = async (session: Theorem.Bootstrap) => {
+  const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
+    if (verifiedSession && !isCurrentBootstrap(session))
+      throw new Error('The canvas request is no longer current.')
+  }
+  const dispatch = async (session: Theorem.Bootstrap) => {
+    checkSession(session)
     if (guard && (
       !guard.owner.tenantId || !guard.owner.principalId ||
       session.tenantId !== guard.owner.tenantId ||
       session.principalId !== guard.owner.principalId
     )) throw new Error('The canvas account changed before the request could finish.')
-    const result = await run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
-    checkCurrent()
-    return result
+    return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
-  const session = await bootstrap()
-  try {
-    return await dispatch(session)
-  } catch (error) {
-    // Each API (chat, documents, spaces) has its own error classes; match the status.
+  const session = verifiedSession ?? await bootstrap()
+  const result = await dispatch(session).catch((error: unknown) => {
+    // Only a refusal from the dispatch itself can trigger a retry.
     if (!hasStatus(error, 403)) throw error
-    checkCurrent()
-    return dispatch(await bootstrap(true))
+    checkSession(session)
+    return bootstrap(true).then(dispatch)
+  })
+  checkCurrent()
+  if (verifiedSession) {
+    // A successful write used a valid proof at dispatch. An unrelated refresh
+    // can replace that proof, but only continuity of the verified owner can
+    // make the acknowledgment applicable to this view.
+    const latest = await bootstrap()
+    checkSession(latest)
+    if (!guard || latest.tenantId !== guard.owner.tenantId ||
+        latest.principalId !== guard.owner.principalId) {
+      throw new Error('The canvas request is no longer current.')
+    }
   }
+  return result
 }
 
 /** Revisioned thread mutation: read the current revision, retry once on a stale If-Match. */

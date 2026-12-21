@@ -23,7 +23,7 @@ import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { FolderPlus, SquarePen } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ThreadSearch,
   matchSearchQuery,
@@ -69,6 +69,7 @@ import { useOpenCanvas } from '@/lib/patch/open-canvas'
 import type { PatchSummary } from '@/lib/patch/types'
 import { ToolError } from '@/components/program/section'
 import {
+  captureSavedCanvasMutation,
   listSavedCanvases,
   mutateCanvasLifecycle,
   savedCanvasesKey,
@@ -600,19 +601,34 @@ export function SpacesSidebar() {
   const patchActions = usePatchActions()
   const newCanvas = useNewCanvas()
 
+  const mounted = useRef(false)
+  const duplicateSequence = useRef(0)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  type SavedBoardIntent = {
+    canvas: SavedCanvasSummary
+    authority: ReturnType<typeof captureSavedCanvasMutation>
+  }
+
   const duplicateBoard = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
+    mutationFn: ({ canvas, authority }: SavedBoardIntent & { sequence: number }) =>
       mutateCanvasLifecycle({
         spaceId: canvas.id,
         action: 'duplicate',
         revision: canvas.revision,
+        authority,
         body: {
           title: `${canvas.title} (Copy)`,
           mode: 'shared_references',
         },
       }),
-    onSuccess: (created) => {
+    onSuccess: async (created, { authority, sequence }) => {
+      const scope = await authority
+      if (!mounted.current || !scope?.isCurrent()) return
       void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+      if (sequence !== duplicateSequence.current) return
       useCanvasView
         .getState()
         .switchTo({ spaceId: created.id, title: created.title })
@@ -624,16 +640,29 @@ export function SpacesSidebar() {
   })
 
   const archiveBoard = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
+    mutationFn: ({ canvas, authority }: SavedBoardIntent) =>
       mutateCanvasLifecycle({
         spaceId: canvas.id,
         action: 'archive',
         revision: canvas.revision,
+        authority,
       }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+    onSuccess: async (_, { authority }) => {
+      const scope = await authority
+      if (mounted.current && scope?.isCurrent()) {
+        void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+      }
     },
   })
+
+  const duplicateSavedBoard = (canvas: SavedCanvasSummary) =>
+    duplicateBoard.mutate({
+      canvas,
+      authority: captureSavedCanvasMutation(),
+      sequence: ++duplicateSequence.current,
+    })
+  const archiveSavedBoard = (canvas: SavedCanvasSummary) =>
+    archiveBoard.mutate({ canvas, authority: captureSavedCanvasMutation() })
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -965,8 +994,8 @@ export function SpacesSidebar() {
                       }
                       activeCanvasId={search.canvas}
                       onNewCanvas={handleNewSpaceCanvas}
-                      onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
-                      onArchiveBoard={(c) => archiveBoard.mutate(c)}
+                      onDuplicateBoard={duplicateSavedBoard}
+                      onArchiveBoard={archiveSavedBoard}
                       creatingCanvas={newCanvas.isPending}
                       dragging={dragging}
                     />
@@ -982,8 +1011,8 @@ export function SpacesSidebar() {
               freeBoards={grouped.freeBoards}
               allSpaces={spaces}
               activeCanvasId={search.canvas}
-              onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
-              onArchiveBoard={(c) => archiveBoard.mutate(c)}
+              onDuplicateBoard={duplicateSavedBoard}
+              onArchiveBoard={archiveSavedBoard}
               dragging={dragging}
             />
 
