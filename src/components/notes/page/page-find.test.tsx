@@ -52,7 +52,7 @@ function noteOf(server: PagesServer): Note {
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable: true,
-    origin: { kind: 'user_authored' },
+    origin: { kind: 'user_authored' } as Note['origin'],
     retired: false,
   }
 }
