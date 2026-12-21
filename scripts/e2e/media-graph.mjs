@@ -36,7 +36,8 @@ const runPosts = []
 const streams = []
 page.on('request', (request) => {
   if (request.method() === 'POST' && request.url().endsWith('/program-runs'))
-    runPosts.push(request.postDataJSON())
+    // A start retried while the server is full keeps its key: still one start.
+    runPosts.push(request.headers()['idempotency-key'])
   if (request.url().includes('/program-events/stream'))
     streams.push(runOf(request.url()))
 })
@@ -79,7 +80,11 @@ await page.getByRole('button', { name: 'Follow again' }).click()
 await runButton(page).waitFor({ timeout: 120_000 })
 await panel(page).locator('img').first().waitFor()
 await page.waitForTimeout(2000)
-check('one Run press sends one program-runs POST', runPosts.length === 1)
+check(
+  'one Run press starts one run',
+  new Set(runPosts).size === 1,
+  runPosts.length > 1 ? `${runPosts.length} POSTs under one key` : '',
+)
 check(
   'following again follows the same run',
   streams.length > 0 && new Set(streams).size === 1,
