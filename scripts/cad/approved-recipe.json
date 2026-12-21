@@ -1,0 +1,21 @@
+{
+  ".github/workflows/cad-wasm.yml": "37993540504f8ed24d127521d5d6eb01280fce1a1cbacf9c10bfaadbeffd8181",
+  "scripts/cad/build-evidence-test.py": "8c6fe2455a8d72a0953d73bc084412bbf5cf52eb7fbdbf1cff003803721ccb58",
+  "scripts/cad/build-evidence.py": "5a7e4a1448b15678eb39f6d2acbf18aa1c1d4769e51c330fb02d6d39f853656a",
+  "scripts/cad/builder-measure/build.mjs": "aeff6f0b7eece4bdf93e23dda278bcac8071cb05952c91138c0f5e06f3939693",
+  "scripts/cad/builder-measure/measure.py": "97df1d71215400841cc89ba938744b8cf908a6958607b3fa3245e7b51313c2a9",
+  "scripts/cad/builder-measure/provision.sh": "039a640b049199456f530dd6e28fc57e8a38e548e79f1b24ee1f4fafa677491b",
+  "scripts/cad/ensure-trace.sh": "5f0b8787c6cdeefa16d5a06cb1bd937b653c8ef753eb6da5d0bba22fd5ae0cd7",
+  "scripts/cad/identity.mjs": "a2672a46e481544d6cac70c033df28045a6572f58ca6bd70fa028051987da17f",
+  "scripts/cad/package.mjs": "8dfa199fd7ccc5c6feea9f24e51eb5caca0e717851fd2dadf1c7ab84bec90bc8",
+  "scripts/cad/plan.mjs": "f7920bd7fde3996488db4ddd6ce6584d96a58343f27b4240cdd4dc608f6c78b3",
+  "scripts/cad/qualify-browser.mjs": "83f94d897b97686c8f3e4a11d8daf70e2bfb560929ce74ba44798c181ed9e477",
+  "scripts/cad/qualify.mjs": "8f90c11d7bfa6103b55d847162742b1b576471ecaba8b86c6d8455074c365acb",
+  "scripts/cad/release.mjs": "4b00fa4cef14ea8f2624dcc2359f1c9ca0fdcd695361f4bcafc118b6269172c0",
+  "scripts/cad/stage.mjs": "f85145f6f623132c0b88f20c0a458bddb22d2177dee80f763ae196c7340068d0",
+  "spatial/build.sh": "e9fe21b54d349ad29609f99f775789e44904fed119f05ff04045d34f93b44744",
+  "studio/build.sh": "17dda561b37b0962aecda08751304057c016073090744a052f88e1c0c6915f28",
+  "vendor/cad/builder/spatial.json": "384b59d10eab854b2c99073cc28014678547842dc373d17401da1c04b4678551",
+  "vendor/cad/builder/studio.json": "0a70a1bc87984eb27a7fee75563156f230e69f54ed5bf968afdfd6509c6444b7",
+  "vendor/cad/units.json": "04782b4e4dc018e8bc52151fdd0d9032755d5fbe57e6d2472c74d5e1aed15b16"
+}
