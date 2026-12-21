@@ -58,7 +58,7 @@ import {
 const MAPPING_SCHEMA = 'theorem-ui.cad-input-release/1'
 const decode = (bytes) => JSON.parse(new TextDecoder().decode(bytes))
 
-async function createOrMatch(store, key, bytes, meta) {
+export async function createOrMatch(store, key, bytes, meta) {
   const outcome = await store.putIfAbsent(key, bytes, meta)
   if (outcome === 'created') return 'created'
   const existing = await store.get(key)
@@ -68,6 +68,23 @@ async function createOrMatch(store, key, bytes, meta) {
       `${key} already holds other bytes`,
     )
   return 'exists'
+}
+
+export function releaseMapping(unit, entry) {
+  return new TextEncoder().encode(
+    `${JSON.stringify(
+      {
+        schema: MAPPING_SCHEMA,
+        inputSchema: INPUT_SCHEMA,
+        unit,
+        inputId: entry.inputId,
+        releaseId: entry.releaseId,
+        manifestSha256: entry.manifestSha256,
+      },
+      null,
+      2,
+    )}\n`,
+  )
 }
 
 export async function verifyQualificationApproval(root, unit, approvedId) {
@@ -97,6 +114,7 @@ export async function publish({
   approvedQualificationId,
   env = process.env,
   fetchImpl,
+  stagingStore,
   log = () => {},
 }) {
   if (!UNIT_NAMES.includes(unit))
@@ -158,7 +176,7 @@ export async function publish({
 
   if (runId) verifyBuildTools(units, unit, manifest.provenance?.builder, identity[unit].input)
 
-  const store = r2Store(r2Settings(env, 'publish'), fetchImpl)
+  const store = stagingStore ?? r2Store(r2Settings(env, 'publish'), fetchImpl)
   const expected = lockEntry(manifest, manifestBytes)
 
   // 2. One release per input.
@@ -206,20 +224,7 @@ export async function publish({
   await readVerifiedRelease(store, unit, declaredUnit, expected)
 
   // 7. The input now resolves to this release.
-  const mapping = new TextEncoder().encode(
-    `${JSON.stringify(
-      {
-        schema: MAPPING_SCHEMA,
-        inputSchema: INPUT_SCHEMA,
-        unit,
-        inputId: manifest.inputId,
-        releaseId: manifest.releaseId,
-        manifestSha256: expected.manifestSha256,
-      },
-      null,
-      2,
-    )}\n`,
-  )
+  const mapping = releaseMapping(unit, expected)
   const outcome = await store.putIfAbsent(mappingKey, mapping, {
     type: 'application/json',
     sha256: sha256Hex(mapping),
