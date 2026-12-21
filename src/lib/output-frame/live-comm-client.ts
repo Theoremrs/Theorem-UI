@@ -159,12 +159,44 @@ export function createLiveKernelCommClient(
   let waitingCustom: Array<
     Extract<NotebookSessionSseEvent, { type: 'comm_custom' }>
   > = []
+  type Callback = NonNullable<NotebookCommMutationResponse['customMessages']>[number]
+  const callbacks = new Map<number, Callback>()
+  const writes = new Set<Promise<void>>()
+  let cursor: number | undefined
+  let terminal = false
+  const sequence = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  const retain = (message: Callback) => {
+    const seq = message.callbackSeq
+    if (!sequence(seq) || seq === 0) throw new Error('Invalid notebook callback sequence.')
+    if (cursor !== undefined && seq <= cursor) return
+    if (!callbacks.has(seq) && callbacks.size >= 256)
+      throw new Error('Notebook callback delivery queue is full.')
+    callbacks.set(seq, message)
+  }
+  const deliverCallback = async (message: Callback, current: () => boolean) => {
+    const seq = message.callbackSeq
+    if (cursor !== undefined) {
+      if (!sequence(seq) || seq === 0) throw new Error('Invalid notebook callback sequence.')
+      if (seq <= cursor) return
+      if (seq !== cursor + 1) throw new Error('Notebook callback gap cannot be recovered.')
+    }
+    const buffers = await resolveWireBuffers(message.buffers, readBlob)
+    if (!current()) return
+    options.onRemoteCustom(message.content, buffers)
+    if (cursor !== undefined && seq !== undefined) {
+      cursor = seq
+      callbacks.delete(seq)
+    }
+  }
   let delivery = Promise.resolve()
+  let queuedDelivery = 0
   const invalidate = () => {
     generation++
     snapshotRead?.abort()
     waitingCustom = []
     delivery = Promise.resolve()
+    queuedDelivery = 0
     if (debounceTimer !== null) clearTimeout(debounceTimer)
     debounceTimer = null
     pendingPatch = {}
@@ -191,6 +223,7 @@ export function createLiveKernelCommClient(
       next.state === 'superseded'
     ) {
       invalidate()
+      callbacks.clear()
       clearAttachTimeout()
       sse?.close()
       sse = null
@@ -206,7 +239,7 @@ export function createLiveKernelCommClient(
       if (
         isDisposed() ||
         generation !== version ||
-        currentStatus.state !== 'connected'
+        currentStatus.state !== 'connected' || terminal
       ) {
         throw new Error(
           `Live kernel comm is ${currentStatus.state}: ${currentStatus.reason ?? 'unavailable'}`,
@@ -214,7 +247,8 @@ export function createLiveKernelCommClient(
       }
     }
     assertWritable()
-    return mutateFn(async (headers) => {
+    if (writes.size >= 256) throw new Error('Too many pending notebook writes.')
+    const write = mutateFn(async (headers) => {
       assertWritable()
       const response = await fetchFn(commUrl, {
         method: 'POST',
@@ -228,7 +262,6 @@ export function createLiveKernelCommClient(
           ...body,
         }),
       })
-      assertWritable()
       if (!response.ok) {
         const { code, detail } = await parseErrorDetail(response)
         assertWritable()
@@ -257,13 +290,27 @@ export function createLiveKernelCommClient(
         )
       }
       const result = (await response.json()) as NotebookCommMutationResponse
-      assertWritable()
-      // Native mutations publish their updates and custom messages on the
-      // session stream. The HTTP copy can arrive on either side of newer events.
+      if (cursor === undefined) {
+        assertWritable()
+        if (result.closed || result.comm?.closed)
+          setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
+        return
+      }
+      if (isDisposed() || currentStatus.state === 'superseded' ||
+          currentStatus.state === 'error' || currentStatus.state === 'closed') return
+      for (const message of result.customMessages ?? []) retain(message)
       if (result.closed || result.comm?.closed) {
-        setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
+        if (!sequence(result.lastCallbackSeq))
+          throw new Error('Missing terminal notebook callback sequence.')
+        terminal = true
       }
     })
+    writes.add(write)
+    try {
+      await write
+    } finally {
+      writes.delete(write)
+    }
   }
 
   const sendUpdateNow = async (
@@ -383,20 +430,28 @@ export function createLiveKernelCommClient(
           attached() &&
           version === generation &&
           currentStatus.state === 'connected'
+        if (queuedDelivery >= 256) {
+          setStatus({ state: 'error', reason: 'Notebook event delivery queue is full.' })
+          return
+        }
+        queuedDelivery++
         delivery = delivery
           .then(async () => {
             if (!current()) return
-            const buffers = await resolveWireBuffers(event.buffers, readBlob)
-            if (!current()) return
             if (event.type === 'comm_custom') {
-              options.onRemoteCustom(event.content, buffers)
+              await deliverCallback(event, current)
             } else {
+              const buffers = await resolveWireBuffers(event.buffers, readBlob)
+              if (!current()) return
               if (Object.keys(event.stateDelta).length || buffers.length)
                 options.onRemoteUpdate(event.stateDelta, buffers, event.bufferPaths)
             }
           })
           .catch((error: unknown) => {
             if (current()) setStatus({ state: 'error', reason: String(error) })
+          })
+          .finally(() => {
+            if (version === generation) queuedDelivery--
           })
       }
 
@@ -459,6 +514,28 @@ export function createLiveKernelCommClient(
               return
             }
             const comm = snapshot.comms?.[options.commId]
+            if (comm?.commId === options.commId && sequence(comm.lastCallbackSeq)) {
+              const high = comm.lastCallbackSeq
+              if (cursor === undefined) {
+                const first = waitingCustom[0]?.callbackSeq
+                cursor = sequence(first) && first > 0 ? Math.min(high, first - 1) : high
+              } else {
+                // Only recover gaps confirmed by the authorized snapshot.
+                // A request already dispatched before the cut may still reply.
+                while (cursor < high) {
+                  if (!callbacks.has(cursor + 1) && writes.size > 0) {
+                    await Promise.allSettled(writes)
+                    if (!current()) return
+                  }
+                  const message = callbacks.get(cursor + 1)
+                  if (!message) throw new Error('Notebook callback gap cannot be recovered.')
+                  await deliverCallback(message, current)
+                  if (!current()) return
+                }
+              }
+            } else if (cursor !== undefined) {
+              throw new Error('Notebook callback cursor unavailable.')
+            }
             if (
               snapshot.status !== 'running' ||
               comm?.commId !== options.commId ||
@@ -518,6 +595,21 @@ export function createLiveKernelCommClient(
             state: 'superseded',
             reason: 'Notebook kernel lease changed.',
           })
+        } else if (event.type === 'comm_close' && event.commId === options.commId && cursor !== undefined) {
+          terminal = true
+          if (currentStatus.state === 'connecting') {
+            updates++
+            return
+          }
+          const version = generation
+          delivery = delivery.then(() => {
+            if (!attached() || generation !== version) return
+            if (!sequence(event.lastCallbackSeq) || event.lastCallbackSeq !== cursor) {
+              setStatus({ state: 'error', reason: 'Notebook terminal callback gap cannot be recovered.' })
+              return
+            }
+            setStatus({ state: 'closed', reason: 'Notebook session or widget comm closed.' })
+          })
         } else if (
           event.type === 'session_closed' ||
           (event.type === 'comm_close' && event.commId === options.commId)
@@ -530,6 +622,18 @@ export function createLiveKernelCommClient(
           (event.type === 'comm_update' || event.type === 'comm_custom') &&
           event.commId === options.commId
         ) {
+          if (event.type === 'comm_custom' && cursor !== undefined) {
+            try {
+              retain(event)
+            } catch (error) {
+              setStatus({ state: 'error', reason: String(error) })
+              return
+            }
+          }
+          if (waitingCustom.length >= 256) {
+            setStatus({ state: 'error', reason: 'Notebook callback delivery queue is full.' })
+            return
+          }
           if (currentStatus.state === 'connected') deliver(event)
           else if (event.type === 'comm_update') updates++
           else waitingCustom.push(event)
@@ -571,6 +675,7 @@ export function createLiveKernelCommClient(
     status: () => currentStatus,
     dispose() {
       lifecycle.disposed = true
+      callbacks.clear()
       invalidate()
       clearAttachTimeout()
       sse?.close()

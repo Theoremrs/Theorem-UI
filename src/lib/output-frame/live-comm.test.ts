@@ -633,3 +633,67 @@ test.each([
     }
   },
 )
+
+test.each(['http-first', 'cut-first', 'close-first', 'stream-first', 'closed-snapshot'] as const)(
+  'correlates callbacks across %s without collapsing identical messages',
+  async (order) => {
+    const source = Object.assign(new EventTarget(), { close() {} })
+    const reply = Promise.withResolvers<Response>()
+    const posted = Promise.withResolvers<void>()
+    const received: Array<unknown> = []
+    const binding = { notebookId: 'n', sessionId: 's', commId: 'c', leaseEpoch: 1 }
+    const message = (callbackSeq: number) => ({ callbackSeq, content: 'same', buffers: [] })
+    const close = order === 'close-first' || order === 'stream-first' || order === 'closed-snapshot'
+    let cursor = 0
+    const emit = (type: string, data = {}) => source.dispatchEvent(
+      new MessageEvent(type, { data: JSON.stringify({ type, ...binding, ...data }) }),
+    )
+    const client = createLiveKernelCommClient({
+      ...binding,
+      eventSourceFactory: () => source as unknown as EventSource,
+      mutateFn: (send) => send({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'id' }),
+      fetchFn: async (_, init) => {
+        if (init?.method === 'POST') {
+          posted.resolve()
+          return reply.promise
+        }
+        return Response.json({
+          ...binding, schema: 'theorem.notebook-runtime-session/1', status: 'running',
+          comms: { c: { ...binding, lastCallbackSeq: cursor, closed: cursor > 0 && close,
+            state: {}, buffers: [], bufferPaths: [] } },
+        })
+      },
+      onRemoteUpdate() {},
+      onRemoteCustom: (content) => received.push(content),
+    })
+    try {
+      client.connectEvents()
+      emit('open')
+      await Bun.sleep(0)
+      const write = client.sendCustom({}, [])
+      await posted.promise
+      cursor = 2
+      const acknowledge = async () => {
+        reply.resolve(Response.json({
+          closed: close, lastCallbackSeq: 2, customMessages: [message(1), message(2)],
+        }))
+        await write
+      }
+      if (order === 'http-first' || order === 'close-first' || order === 'closed-snapshot') await acknowledge()
+      if (close && order !== 'closed-snapshot') {
+        emit('comm_custom', message(1))
+        emit('comm_custom', message(2))
+        emit('comm_close', { lastCallbackSeq: 2 })
+      } else {
+        emit('error')
+        emit('open')
+      }
+      if (order === 'cut-first' || order === 'stream-first') await acknowledge()
+      await Bun.sleep(0)
+      expect(received).toEqual(['same', 'same'])
+      expect(client.status().state).toBe(close ? 'closed' : 'connected')
+    } finally {
+      client.dispose()
+    }
+  },
+)

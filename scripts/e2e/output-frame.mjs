@@ -88,6 +88,7 @@ const commStates = new Map([
       state: { ...openedComm.state },
       bufferPaths: [],
       buffers: [],
+      lastCallbackSeq: 0,
       closed: false,
     },
   ],
@@ -244,6 +245,7 @@ const notebookApiMiddleware = async (req, res, next) => {
       const bufferPaths = ans.buffer_paths ?? []
       const buffers = (ans.buffers ?? []).map(sha256Digest)
       const customMessages = (ans.custom_messages ?? []).map((message) => ({
+        callbackSeq: ++held.lastCallbackSeq,
         content: message.content,
         buffers: (message.buffers ?? []).map(sha256Digest),
       }))

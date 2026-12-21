@@ -24,6 +24,7 @@ export interface NotebookCommSnapshot {
   state: Record<string, unknown>
   bufferPaths: Array<Array<string | number>>
   buffers: Array<NotebookWireBufferRef>
+  lastCallbackSeq?: number
   closed: boolean
 }
 
@@ -60,11 +61,13 @@ export interface NotebookSessionSnapshot {
 
 export interface NotebookCommMutationResponse {
   comm?: NotebookCommSnapshot
+  lastCallbackSeq?: number
   closed?: boolean
   stateDelta?: Record<string, unknown>
   bufferPaths?: Array<Array<string | number>>
   buffers?: Array<NotebookWireBufferRef>
   customMessages?: Array<{
+    callbackSeq?: number
     content: unknown
     buffers: Array<NotebookWireBufferRef>
   }>
@@ -92,6 +95,7 @@ export type NotebookSessionSseEvent =
     }
   | {
       type: 'comm_custom'
+      callbackSeq?: number
       sessionId: string
       leaseEpoch: number
       commId: string
@@ -100,6 +104,7 @@ export type NotebookSessionSseEvent =
     }
   | {
       type: 'comm_close'
+      lastCallbackSeq?: number
       sessionId: string
       leaseEpoch: number
       commId: string
