@@ -191,7 +191,9 @@ function WidgetRow({
   const setParameter = useProgramDoc((doc) => doc.setParameter)
   const promote = useProgramDoc((doc) => doc.promoteParameter)
   const shown = value ?? parameter.defaultValue
-  const commit = (next: unknown) => setParameter(nodeId, parameter.name, next)
+  // A cleared control goes back to its default, which is what it then shows.
+  const commit = (next: unknown) =>
+    setParameter(nodeId, parameter.name, next ?? parameter.defaultValue)
   const { title } = parameter
   return (
     <li className="flex min-h-8 items-center gap-2 px-3 text-xs">

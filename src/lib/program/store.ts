@@ -25,6 +25,7 @@ import type {
 import { validateEdge } from './api'
 import { nodeIdFor } from './flow'
 import { sinkEffect } from './operations'
+import { declaredParameters } from './parameters'
 
 type Positions = Record<string, { x: number; y: number }>
 type Sizes = Record<string, { width: number; height: number }>
@@ -741,7 +742,9 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
         target_derivation_id: '',
       }
     case 'rule':
-      return { kind, expression_root: '' }
+      // A catalog rule is named by its block, as Theorem's own starters name it.
+      // An empty root is refused by every validation.
+      return { kind, expression_root: `expr:sha256:${entry.id}` }
     case 'verify':
       return { kind, verifier_id: entry.id }
     case 'fold':
@@ -777,7 +780,15 @@ export function nodeFromEntry(
   entry: CatalogEntry,
 ): ProgramNode {
   const id = nodeIdFor(program, entry.class_name ?? entry.id)
+  // A new block carries the defaults its controls show, so what a person reads is
+  // what runs; an operation may read a missing value from elsewhere.
+  const defaults = declaredParameters(entry).flatMap((parameter) =>
+    parameter.defaultValue === undefined || parameter.defaultValue === null
+      ? []
+      : [[parameter.name, parameter.defaultValue]],
+  )
   return {
+    ...(defaults.length > 0 && { parameters: Object.fromEntries(defaults) }),
     id,
     block_id: entry.id,
     contract: entry.contract,
@@ -801,6 +812,24 @@ export type Placement = {
 }
 
 /**
+ * The first of a block's ports Theorem lets this wire use, with its verdict. A block
+ * can take several kinds of input, and the one that fits need not be listed first;
+ * when none fits, the refusal is about the first.
+ */
+async function firstThatFits(
+  ports: Array<ProgramPort>,
+  judge: (port: ProgramPort) => Promise<EdgeVerdict>,
+): Promise<{ port: ProgramPort; verdict: EdgeVerdict } | undefined> {
+  let refused: { port: ProgramPort; verdict: EdgeVerdict } | undefined
+  for (const port of ports) {
+    const verdict = await judge(port)
+    if (verdict.status !== 'mismatch') return { port, verdict }
+    refused ??= { port, verdict }
+  }
+  return refused
+}
+
+/**
  * The connections a placement would make, judged by Theorem. All of them land or none
  * do: a refused splice leaves the wire it would have replaced in place.
  */
@@ -814,32 +843,37 @@ async function judgeEdges(
   const stamp = crypto.randomUUID().slice(0, 8)
   const edges: Array<ProgramEdge> = []
   const verdicts: Record<string, EdgeVerdict> = {}
-  if (connect.from && node.inputs[0]) {
-    const verdict = await validateEdge(connect.from.port, node.inputs[0])
-    if (verdict.status === 'mismatch')
-      return { refused: { message: verdict, at: 'from' } }
-    const id = `${connect.from.node}-${node.id}-${stamp}`
-    verdicts[id] = verdict
+  const { from, to } = connect
+  const entry =
+    from &&
+    (await firstThatFits(node.inputs, (port) => validateEdge(from.port, port)))
+  if (from && entry) {
+    if (entry.verdict.status === 'mismatch')
+      return { refused: { message: entry.verdict, at: 'from' } }
+    const id = `${from.node}-${node.id}-${stamp}`
+    verdicts[id] = entry.verdict
     edges.push({
       id,
-      from_node: connect.from.node,
-      from_port: connect.from.port.id,
+      from_node: from.node,
+      from_port: from.port.id,
       to_node: node.id,
-      to_port: node.inputs[0].id,
+      to_port: entry.port.id,
     })
   }
-  if (connect.to && node.outputs[0]) {
-    const verdict = await validateEdge(node.outputs[0], connect.to.port)
-    if (verdict.status === 'mismatch')
-      return { refused: { message: verdict, at: 'to' } }
-    const id = `${node.id}-${connect.to.node}-${stamp}`
-    verdicts[id] = verdict
+  const exit =
+    to &&
+    (await firstThatFits(node.outputs, (port) => validateEdge(port, to.port)))
+  if (to && exit) {
+    if (exit.verdict.status === 'mismatch')
+      return { refused: { message: exit.verdict, at: 'to' } }
+    const id = `${node.id}-${to.node}-${stamp}`
+    verdicts[id] = exit.verdict
     edges.push({
       id,
       from_node: node.id,
-      from_port: node.outputs[0].id,
-      to_node: connect.to.node,
-      to_port: connect.to.port.id,
+      from_port: exit.port.id,
+      to_node: to.node,
+      to_port: to.port.id,
     })
   }
   return { edges, verdicts }

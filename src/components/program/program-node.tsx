@@ -677,7 +677,10 @@ export const SchemaNodeView = memo(function SchemaNodeView({
 }: NodeProps<ProgramFlowNode>) {
   const { node } = data
   const ports = allPorts(node)
-  const declared = new Set(declaredParameters(node).map((entry) => entry.name))
+  const parameters = declaredParameters(node)
+  const declared = new Set(parameters.map((entry) => entry.name))
+  // An upload block takes its image from the person, not from a table of this tenant.
+  const uploads = parameters.some((entry) => entry.control === 'image_upload')
   return (
     <NodeFrame
       id={id}
@@ -688,9 +691,9 @@ export const SchemaNodeView = memo(function SchemaNodeView({
         .join()}
     >
       <DatabaseSchemaNodeBody className={PANEL}>
-        {node.kind === 'source' && node.selector.plane === 'tenant_graph' && (
-          <TablePicker node={node} />
-        )}
+        {!uploads &&
+          node.kind === 'source' &&
+          node.selector.plane === 'tenant_graph' && <TablePicker node={node} />}
         {ports.map(({ port, direction }) => (
           <SchemaPortRow
             key={`${direction}:${port.id}`}

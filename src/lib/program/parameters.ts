@@ -58,7 +58,9 @@ export const isLongParameter = (parameter: Parameter) =>
   parameter.control === 'code' || parameter.control === 'json'
 
 /** What the node's contract lets a person set, in the order it declares them. */
-export function declaredParameters(node: ProgramNode): Array<Parameter> {
+export function declaredParameters(
+  node: Pick<ProgramNode, 'contract'>,
+): Array<Parameter> {
   return node.contract.capabilities.flatMap((capability) => {
     const schema = capability.input_schema as {
       properties?: Record<string, Declaration>

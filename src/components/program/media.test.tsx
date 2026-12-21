@@ -2,6 +2,7 @@
 // test/media-theorem's typed fixtures (contracts.md C1 descriptors) answering the SDK.
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ReactFlowProvider } from '@xyflow/react'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -22,6 +23,7 @@ import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { reattachProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { ParameterWidgets } from './parameter-widgets'
+import { SchemaNodeView } from './program-node'
 import { RunRail } from './run-rail'
 import { ApprovalSection, PermissionSection } from './standing-sections'
 
@@ -461,4 +463,76 @@ test('a grant is offered only to a program that runs within grants, and is named
     maximum_frequency: 10,
     maximum_cost_micro_usd: 400_000,
   })
+})
+
+test('an upload block offers its image and no table of rows', async () => {
+  fake = installMediaFake({ tools: catalog({ state: 'executable' }) })
+  const source = (properties: Record<string, unknown>) =>
+    ({
+      id: 'image',
+      block_id: 'theorem.media.image_input',
+      kind: 'source',
+      selector: { plane: 'tenant_graph', label: '', predicates: {} },
+      contract: contract(properties),
+      inputs: [],
+      outputs: [{ id: 'asset', shape_id: 'theorem.media.asset.v1' }],
+      muted: false,
+      bypassed: false,
+    }) as unknown as ProgramNode
+  const draw = (node: ProgramNode) => {
+    open({ ...program('advisory', 'advisory'), nodes: [node] })
+    return view(
+      <ReactFlowProvider>
+        <SchemaNodeView
+          {...({ id: node.id, data: { node }, selected: false } as never)}
+        />
+      </ReactFlowProvider>,
+    )
+  }
+  const upload = await draw(
+    source({ assetId: { type: 'string', 'x-control': 'image_upload' } }),
+  )
+  expect(buttonNamed(upload.container, 'Upload image')).toBeTruthy()
+  expect(upload.container.querySelector('[aria-label="Table"]')).toBeNull()
+  await cleanup()
+  // The same source with no upload control still reads a table.
+  const rows = await draw(source({}))
+  expect(rows.container.querySelector('[aria-label="Table"]')).toBeTruthy()
+})
+
+test('a cleared control goes back to the default it then shows', async () => {
+  fake = installMediaFake({})
+  const node = {
+    id: 'compose',
+    block_id: 'theorem.artifact.compose_mixed',
+    contract: contract({
+      slot_id: { type: 'string', title: 'Media slot', default: 'hero' },
+    }),
+    inputs: [],
+    outputs: [],
+    parameters: { slot_id: 'side' },
+  } as unknown as ProgramNode
+  open({ ...program('advisory', 'advisory'), nodes: [node] })
+  const Widgets = () => {
+    const current = useProgramDoc((doc) => doc.program!.nodes[0]!)
+    return <ParameterWidgets node={current} />
+  }
+  const { container } = await view(<Widgets />)
+  const input = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Media slot"]',
+  )!
+  const set = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(input),
+    'value',
+  )!.set!
+  await act(async () => {
+    input.focus()
+    set.call(input, '')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => input.blur())
+  expect(useProgramDoc.getState().program?.nodes[0]!.parameters).toEqual({
+    slot_id: 'hero',
+  })
+  expect(input.value).toBe('hero')
 })
