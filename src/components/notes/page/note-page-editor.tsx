@@ -69,11 +69,11 @@ import { usePageEmbedInserts } from './page-embed-actions'
 import { usePageHeadingFolds } from './page-folding'
 import {
   blockBeforeSlice,
-  matchingHeadings,
   pageSlides,
+  recheckSlice,
   resolvePageSlice,
 } from './page-headings'
-import type { Heading, PageSlice } from './page-headings'
+import type { PageSlice, SliceIssue } from './page-headings'
 import {
   CandidatePicker,
   followLink,
@@ -389,17 +389,6 @@ export function noteVariants(
   })
 }
 
-type SliceIssue =
-  | {
-      readonly status: 'ambiguous'
-      readonly heading: string
-      readonly matches: readonly Heading[]
-    }
-  | {
-      readonly status: 'missing'
-      readonly reason: string
-    }
-
 function lockHeadingElement(holder: HTMLElement, headingId: string): void {
   const row = holder.querySelector<HTMLElement>(
     `.ce-block[data-id="${CSS.escape(headingId)}"]`,
@@ -450,6 +439,9 @@ export function NotePageEditor({
   projectIdOverride,
 }: NotePageEditorProps) {
   const holder = useRef<HTMLDivElement>(null)
+  // The Editorcn controls' layers go here, not into the holder: Editor.js empties the holder when it is
+  // destroyed, and React must still be able to take its own layers away afterwards.
+  const chrome = useRef<HTMLDivElement>(null)
   const documentRef = useRef<NoteEngineDocument | null>(null)
   const mountOwnerRef = useRef<PageOwner | null>(null)
   const bindingRef = useRef<PageBinding | null>(null)
@@ -629,22 +621,6 @@ export function NotePageEditor({
     let stopOwnerSync: (() => void) | null = null
     let stopSliceWatch: (() => void) | null = null
     let unregister: (() => void) | null = null
-
-    const teardownMounted = () => {
-      unregister?.()
-      unregister = null
-      made?.dispose()
-      made = null
-      setController(undefined)
-      setWrites(undefined)
-      if (binding !== null) {
-        binding.flush()
-        localOwner?.bind(null)
-        binding.destroy()
-        binding = null
-      }
-      bindingRef.current = null
-    }
 
     void (async () => {
       try {
@@ -869,84 +845,54 @@ export function NotePageEditor({
             ownerForMount.setAttrs(id, attrs, { fromTool: true }),
         })
 
-        // Watch live changes on a slice for external heading rename/delete or durable label sync.
+        // A slice that stops holding (its root removed or renamed away) closes this editor and says why: the
+        // effect runs again, finds the slice missing, and watches for it to come back.
         if (sliceSpec !== undefined) {
+          const rootId =
+            sliceSpec.kind === 'section'
+              ? sliceSpec.headingBlockId
+              : sliceSpec.kind === 'block'
+                ? sliceSpec.blockId
+                : undefined
           let lastHeadingText =
             sliceSpec.kind === 'section' &&
             document.session.doc.blocks[sliceSpec.headingBlockId] !== undefined
               ? blockView(document.session.doc, sliceSpec.headingBlockId).text
               : undefined
-          stopSliceWatch = document.session.onChange(() => {
+          stopSliceWatch = document.session.onChange((change) => {
             if (lockedRootHeadingId !== undefined) {
               queueMicrotask(() => {
                 if (!abandoned()) lockHeadingElement(element, lockedRootHeadingId)
               })
             }
-            if (sliceSpec.kind === 'section') {
-              const rootId = sliceSpec.headingBlockId
-              const rootRecord = document.session.doc.blocks[rootId]
-              if (
-                rootRecord === undefined ||
-                blockView(document.session.doc, rootId).trashed
-              ) {
-                activeMountRef.current = {
-                  documentId: note.documentId,
-                  deps,
-                  kind: 'unresolved',
-                }
-                teardownMounted()
-                setSliceIssue({
-                  status: 'missing',
-                  reason: `Section "${latestSliceRef.current?.heading ?? rootId}" was removed from this note.`,
-                })
-                return
-              }
-              const currentText = blockView(document.session.doc, rootId).text
-              if (
-                lockedRootHeadingId !== undefined &&
-                latestSliceRef.current?.heading !== undefined
-              ) {
-                const wanted = latestSliceRef.current.heading
-                const stillMatches = matchingHeadings(
-                  document.session.doc,
-                  wanted,
-                ).some((h) => h.id === rootId)
-                if (!stillMatches) {
-                  activeMountRef.current = {
-                    documentId: note.documentId,
-                    deps,
-                    kind: 'unresolved',
-                  }
-                  teardownMounted()
-                  setSliceIssue({
-                    status: 'missing',
-                    reason: `Heading "${wanted}" was renamed to "${currentText}" in the source note.`,
-                  })
-                  return
-                }
-              } else if (
-                onBindSliceRef.current &&
-                currentText !== lastHeadingText
-              ) {
-                lastHeadingText = currentText
-                onBindSliceRef.current({
-                  ...latestSliceRef.current,
-                  heading: currentText,
-                  headingBlockId: rootId,
-                })
-              }
-            } else if (sliceSpec.kind === 'block') {
-              const rootId = sliceSpec.blockId
-              if (
-                document.session.doc.blocks[rootId] === undefined ||
-                blockView(document.session.doc, rootId).trashed
-              ) {
-                teardownMounted()
-                setSliceIssue({
-                  status: 'missing',
-                  reason: `Block ^${rootId} was removed from this note.`,
-                })
-              }
+            const latest = latestSliceRef.current
+            if (
+              rootId === undefined ||
+              latest === undefined ||
+              !(change.structure || change.blocks.has(rootId))
+            ) {
+              return
+            }
+            if (
+              recheckSlice(document.session.doc, sliceSpec, latest).status !==
+              'resolved'
+            ) {
+              setAttempt((value) => value + 1)
+              return
+            }
+            const currentText = blockView(document.session.doc, rootId).text
+            if (
+              sliceSpec.kind === 'section' &&
+              lockedRootHeadingId === undefined &&
+              onBindSliceRef.current &&
+              currentText !== lastHeadingText
+            ) {
+              lastHeadingText = currentText
+              onBindSliceRef.current({
+                ...latest,
+                heading: currentText,
+                headingBlockId: rootId,
+              })
             }
           })
         }
@@ -1012,6 +958,7 @@ export function NotePageEditor({
 
   return (
     <div
+      ref={chrome}
       className={cn(
         'theorem-note note-engine note-page-editor relative',
         className,
@@ -1211,7 +1158,7 @@ export function NotePageEditor({
       {controller !== undefined && (
         <Editorcn
           controller={controller}
-          container={holder.current}
+          container={chrome.current}
           icons={NOTE_ICONS}
         >
           <BubbleMenu />
