@@ -782,7 +782,10 @@ export function nodeFromEntry(
   const id = nodeIdFor(program, entry.class_name ?? entry.id)
   // A new block carries the defaults its controls show, so what a person reads is
   // what runs; an operation may read a missing value from elsewhere.
-  const defaults = declaredParameters(entry).flatMap((parameter) =>
+  const declared = entry.contract
+    ? declaredParameters({ contract: entry.contract })
+    : []
+  const defaults = declared.flatMap((parameter) =>
     parameter.defaultValue === undefined || parameter.defaultValue === null
       ? []
       : [[parameter.name, parameter.defaultValue]],

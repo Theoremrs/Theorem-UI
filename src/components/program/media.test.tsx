@@ -4,7 +4,7 @@ import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactFlowProvider } from '@xyflow/react'
 import { act } from 'react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import {
   ASSET,
   installMediaFake,
@@ -486,7 +486,11 @@ test('an upload block offers its image and no table of rows', async () => {
     return view(
       <ReactFlowProvider>
         <SchemaNodeView
-          {...({ id: node.id, data: { node }, selected: false } as never)}
+          {...({
+            id: node.id,
+            data: { node },
+            selected: false,
+          } as unknown as ComponentProps<typeof SchemaNodeView>)}
         />
       </ReactFlowProvider>,
     )
