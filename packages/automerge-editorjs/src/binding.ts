@@ -235,7 +235,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // are drawn once the redraw is over.
   let toggling = false
 
-  const initial = outline(session.doc).ordered.map(([id]) => {
+  const initialDoc = session.doc
+  const initial = outline(initialDoc).ordered.map(([id]) => {
     const { tool, data } = blockData(session, id)
     return { id, type: tool, data }
   })
@@ -447,6 +448,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         structureDirty = false
         unplaced = false
       }
+      // Typing into Editor.js's placeholder does not insert a new DOM row.
+      if (!structure) structure = [...changed].some((id) => !known(id))
       if (structure) flushStructure(all, changed)
       for (const id of full ? editorOrder() : changed) syncContent(id)
       if (structure) reconcile(new Set(), true)
@@ -457,7 +460,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
-  /** Blocks the person added, removed or moved: DOM -> page. Reads the block list, never block content. */
+  /** Blocks the person added, removed or moved: DOM -> page. */
   function flushStructure(all: boolean, changed: Set<string>): void {
     const order = editorOrder()
     const inEditor = new Set(order)
@@ -471,6 +474,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         localStep()
         session.trashBlock(id)
       }
+    }
+    // Editor.js keeps an empty default paragraph after deleting the last row.
+    // Its delayed block-added event does not make it a page block.
+    const only = order.length === 1 ? blocks.getBlockByIndex(0) : undefined
+    if (only?.name === 'paragraph' && !known(only.id) && outline(session.doc).ordered.length === 0) {
+      const site = siteOf(only.holder, only.name)
+      if (site !== null && (site.surface?.read() ?? fromElement(site.element)).text === '') return
     }
     // Added or moved by the person, in editor order so each one's neighbour is already placed. The page's
     // order is read again only after a write changed it.
@@ -518,7 +528,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       // Hidden now (trashed, or under a trashed parent): out of the view, still in the page.
       const order = editorOrder()
       for (let index = order.length - 1; index >= 0; index -= 1) {
-        if (!keep.has(order[index] as string)) {
+        const id = order[index] as string
+        // Removing Editor.js's last row synchronously creates a replacement.
+        if (wanted.length === 0 && order.length === 1 && !known(id)) break
+        if (!keep.has(id)) {
           blocks.delete(index)
           order.splice(index, 1)
         }
@@ -539,7 +552,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         }
       }
       // Editor.js keeps one empty block in an empty editor; it is not the page's.
-      while (blocks.getBlocksCount() > wanted.length) {
+      while (blocks.getBlocksCount() > Math.max(1, wanted.length)) {
         const last = blocks.getBlockByIndex(blocks.getBlocksCount() - 1)
         if (last === undefined || keep.has(last.id)) break
         blocks.delete(blocks.getBlocksCount() - 1)
@@ -655,6 +668,15 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
+  // The session can receive changes while Editor.js draws the initial snapshot.
+  // Catch up before enabling editing so a flush never interprets missing rows
+  // from that snapshot as blocks the person deleted.
+  if (session.doc !== initialDoc) {
+    const visible = outline(session.doc).ordered
+    if (initial.length > 0 || visible.length > 0) {
+      reconcile(new Set(visible.map(([id]) => id)), true)
+    }
+  }
   paintDepths()
 
   return {
