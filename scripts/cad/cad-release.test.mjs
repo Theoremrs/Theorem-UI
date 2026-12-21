@@ -707,6 +707,57 @@ describe('deploy preflight (AC06)', () => {
 })
 
 describe('the Cloudflare build', () => {
+  test('exposes CAD read credentials only to the deploy preflight', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cad-build-env-'))
+    try {
+      for (const folder of ['scripts', 'bin', 'terminal']) {
+        await mkdir(join(root, folder))
+      }
+      await cp(join(repo, 'scripts/build-cloudflare.sh'), join(root, 'scripts/build-cloudflare.sh'))
+      const check = `#!/bin/sh
+set -eu
+test "$THEOREM_CAD_R2_BUCKET" = dummy-bucket
+test -z "\${cad_read_key_id+x}\${cad_read_secret_key+x}"
+case "$*" in
+  'scripts/cad/stage.mjs --deploy')
+    test "$THEOREM_CAD_R2_READ_ACCESS_KEY_ID" = dummy-id
+    test "$THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY" = dummy-key
+    ;;
+  *)
+    test -z "\${THEOREM_CAD_R2_READ_ACCESS_KEY_ID+x}\${THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY+x}"
+    ;;
+esac
+case "$*" in
+  -e*) echo 0.2.0 ;;
+  --version) ;;
+  *) echo "$*" ;;
+esac
+`
+      await writeFile(join(root, 'bin/bun'), check, { mode: 0o700 })
+      await writeFile(join(root, 'bin/rustup'), check, { mode: 0o700 })
+      await writeFile(join(root, 'bin/wasm-bindgen'), check + "echo 'wasm-bindgen 0.2.0'\n", { mode: 0o700 })
+      await writeFile(join(root, 'terminal/build.sh'), check + "echo terminal\n")
+      const output = execFileSync('/bin/sh', ['scripts/build-cloudflare.sh'], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          PATH: join(root, 'bin') + ':/usr/bin:/bin',
+          WORKERS_CI: '1',
+          THEOREM_CAD_R2_BUCKET: 'dummy-bucket',
+          THEOREM_CAD_R2_READ_ACCESS_KEY_ID: 'dummy-id',
+          THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY: 'dummy-key',
+          cad_read_key_id: 'inherited-export',
+          cad_read_secret_key: 'inherited-export',
+        },
+      })
+      assert.match(output, /auth-authority.live.test.ts\n.*stage.mjs --deploy\ntoolchain install/)
+      assert.match(output, /terminal\nrun build:output-frame/)
+      assert.match(output, /vite build\nscripts\/semantic-q8\/check-output.mjs/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test('stages releases before anything else is built and never compiles CAD', async () => {
     const script = await readFile(
       join(repo, 'scripts/build-cloudflare.sh'),

@@ -5,6 +5,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# cad-read-credentials: preflight-only
+# Save the read credentials as unexported shell variables before running auth.
+unset cad_read_key_id cad_read_secret_key
+cad_read_key_id=${THEOREM_CAD_R2_READ_ACCESS_KEY_ID-}
+cad_read_secret_key=${THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY-}
+unset THEOREM_CAD_R2_READ_ACCESS_KEY_ID THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY
+
 # The predeploy authority gate (scripts/auth-authority.live.test.ts): sign in
 # the way the deployed Worker will, with its own variables, against the
 # authority it is configured with, before the long build. Workers Builds
@@ -22,7 +29,10 @@ fi
 # checked against the lock before spatial is staged into src/spatial-wasm. No
 # CAD crate is compiled in this build. Any refusal stops it here, before the
 # long build and before Wrangler, so the running version stays.
-bun scripts/cad/stage.mjs --deploy
+THEOREM_CAD_R2_READ_ACCESS_KEY_ID="$cad_read_key_id" \
+  THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY="$cad_read_secret_key" \
+  bun scripts/cad/stage.mjs --deploy
+unset cad_read_key_id cad_read_secret_key
 
 # Workers Builds starts from a clean checkout. Provision the Rust tools only
 # there; local developers keep their existing toolchain and credentials.
