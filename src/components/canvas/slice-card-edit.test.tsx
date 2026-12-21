@@ -196,3 +196,36 @@ test('an image card is edited in its card like any other note, as the page that 
     restore()
   }
 }, 30000)
+
+test('a card whose heading is gone from its note offers the note\'s headings in place and binds the one picked', async () => {
+  const restore = fakeVault({ b: B }, { pages: true }).install()
+  try {
+    const bound: string[] = []
+    const view = await render(
+      <ReactFlowProvider>
+        <NoteNodeView
+          {...({
+            id: 'c',
+            data: { documentId: 'b#Gone', onBindTarget: (next: string) => bound.push(next) },
+            selected: true,
+          } as unknown as NodeProps<NoteNode>)}
+        />
+      </ReactFlowProvider>,
+    )
+    await act(async () => {
+      useCanvasView.setState({ editing: 'c' })
+    })
+    await waitFor(() => view.container.querySelector('[data-slice-missing]'))
+    const use = [...view.container.querySelectorAll<HTMLElement>('[data-bind-heading-id]')].find((button) =>
+      button.textContent.includes('Use'),
+    )!
+    await act(async () => {
+      use.click()
+    })
+    await waitFor(() => view.container.textContent.includes('Run the thing.'))
+    expect(cardTarget(bound.at(-1)!).slice).toMatchObject({ heading: 'Use' })
+    expect(view.container.querySelector('[data-slice-missing]')).toBeNull()
+  } finally {
+    restore()
+  }
+}, 30000)

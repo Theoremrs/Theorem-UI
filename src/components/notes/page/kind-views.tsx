@@ -29,6 +29,7 @@ import { EmbedBlock, NoteImage } from '../kinds/embed-block'
 import { asUrl } from '../kinds/pickers'
 import { EmbeddedNoteAncestorsContext, NoteEditor } from '../note-editor'
 import type { KindSlot, KindSlots } from './kind-tools'
+import type { PageSlice } from './page-headings'
 
 type Attrs = Readonly<Record<string, unknown>>
 
@@ -531,6 +532,9 @@ function TransclusionLiveView({
   const ancestors = useContext(EmbeddedNoteAncestorsContext)
   const cyclic = ancestors.has(reference.id)
   const note = useNote(cyclic ? '' : reference.id)
+  // The reference's `source` is written once and kept, so a section chosen here is this view's, kept while
+  // the note is open, not written back.
+  const [chosen, setChosen] = useState<PageSlice>()
   const record = reference as unknown as Record<string, unknown>
   const heading =
     typeof record.heading === 'string' && record.heading
@@ -543,17 +547,23 @@ function TransclusionLiveView({
         ? record.blockId
         : undefined
   if (cyclic || !note.data) return <>{fallback}</>
-  const slice = block
+  const slice: PageSlice | undefined = block
     ? { block }
-    : heading
-      ? { heading, lockSectionRootHeading: true }
-      : undefined
+    : chosen !== undefined
+      ? chosen
+      : heading
+        ? { heading, lockSectionRootHeading: true }
+        : undefined
   return (
     <div
       data-transclusion-live={reference.id}
       className="rounded-lg border border-border bg-card/30 p-3"
     >
-      <NoteEditor note={note.data} slice={slice} />
+      <NoteEditor
+        note={note.data}
+        slice={slice}
+        onBindSlice={block || !heading ? undefined : setChosen}
+      />
     </div>
   )
 }

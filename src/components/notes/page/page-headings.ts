@@ -132,21 +132,12 @@ export type PageSliceResolution =
   | {
       readonly status: 'missing'
       readonly reason: string
+      /** The headings the person may point the reference at instead. */
+      readonly choices?: readonly Heading[]
     }
 
-/** A locked section whose root heading was renamed away from the name the reference holds. */
-export interface RenamedSlice {
-  readonly status: 'renamed'
-  /** The name the reference holds. */
-  readonly heading: string
-  /** What the root heading says now. */
-  readonly now: string
-  /** Every heading the person may point the reference at instead. */
-  readonly matches: readonly Heading[]
-}
-
 /** What a slice that is not showing says: the whole of it, for the notice that stands in its place. */
-export type SliceIssue = Exclude<PageSliceResolution, { status: 'resolved' }> | RenamedSlice
+export type SliceIssue = Exclude<PageSliceResolution, { status: 'resolved' }>
 
 /**
  * Whether the slice that opened as `mounted` still holds in `page`. The root is held by its block id, so a
@@ -156,7 +147,7 @@ export function recheckSlice(
   page: PageDocument,
   mounted: PageSliceSpec,
   slice: PageSlice,
-): PageSliceResolution | RenamedSlice {
+): PageSliceResolution {
   if (mounted.kind === 'block') return resolvePageSlice(page, { block: mounted.blockId })
   if (mounted.kind !== 'section') return { status: 'resolved', spec: mounted }
   const root = mounted.headingBlockId
@@ -170,7 +161,12 @@ export function recheckSlice(
   ) {
     return resolved
   }
-  return { status: 'renamed', heading: wanted, now: blockView(page, root).text, matches: headingsOf(page) }
+  // The root heading was renamed away from the name this reference holds: it names nothing now.
+  return {
+    status: 'missing',
+    reason: `Heading "${wanted}" was renamed to "${blockView(page, root).text}" in the source note.`,
+    choices: headingsOf(page),
+  }
 }
 
 /** Splits a page's top-level blocks into presentation slides (before every H2 and at every divider). */
@@ -245,6 +241,7 @@ export function resolvePageSlice(
       return {
         status: 'missing',
         reason: `Section "${slice.heading ?? slice.headingBlockId}" is no longer in this note.`,
+        choices: headingsOf(page),
       }
     }
     const boundHeading = headingsOf(page).find(
@@ -263,6 +260,7 @@ export function resolvePageSlice(
       return {
         status: 'missing',
         reason: `No heading "${slice.heading}" in this note.`,
+        choices: headingsOf(page),
       }
     }
     if (matches.length > 1) {

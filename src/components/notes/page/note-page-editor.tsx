@@ -37,7 +37,6 @@ import {
 } from 'editorjs-cn/react'
 import 'editorjs-cn/style.css'
 import 'katex/dist/katex.min.css'
-import { Button } from '@/components/ui/button'
 import { pageOwner } from '@/lib/pages/editorcn-owner'
 import type { PageOwner } from '@/lib/pages/editorcn-owner'
 import { describeError } from '@/lib/theorem/client'
@@ -92,6 +91,7 @@ import {
   openNativeReferenceMark,
   openSpecialNoteHref,
 } from './page-suggestions'
+import { SliceNotice } from './slice-notice'
 import { usePageTasks } from './page-tasks'
 import type { TaskDeps } from './page-tasks'
 
@@ -734,8 +734,10 @@ export function NotePageEditor({
         bindingRef.current = binding
         localOwner.bind(binding)
 
+        // A section held by its name (a transclusion) is not rebound to its block.
         if (
           sliceSpec?.kind === 'section' &&
+          lockedRootHeadingId === undefined &&
           resolved?.boundHeading !== undefined &&
           onBindSliceRef.current
         ) {
@@ -1098,49 +1100,8 @@ export function NotePageEditor({
         </div>
       )}
       {failure !== undefined && fallback}
-      {sliceIssue?.status === 'ambiguous' && (
-        <div
-          role="alert"
-          data-slice-ambiguous={sliceIssue.heading}
-          className="flex flex-col gap-2 rounded-md border border-border bg-card/50 px-3 py-2 text-xs text-ink-muted"
-        >
-          <p>
-            Multiple headings named &ldquo;{sliceIssue.heading}&rdquo; exist in
-            this note. Pick a section to bind so edits never target the wrong
-            heading.
-          </p>
-          {onBindSlice !== undefined && (
-            <div className="flex flex-wrap gap-2">
-              {sliceIssue.matches.map((match, index) => (
-                <Button
-                  key={match.id}
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  data-bind-heading-id={match.id}
-                  onClick={() =>
-                    onBindSlice({
-                      ...slice,
-                      heading: match.text,
-                      headingBlockId: match.id,
-                    })
-                  }
-                >
-                  Section {index + 1}: H{match.level} {match.text}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      {sliceIssue?.status === 'missing' && (
-        <p
-          role="status"
-          data-slice-missing=""
-          className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-ink-muted"
-        >
-          {sliceIssue.reason}
-        </p>
+      {sliceIssue !== undefined && (
+        <SliceNotice issue={sliceIssue} slice={slice} onBindSlice={onBindSlice} />
       )}
       {refusal !== undefined && (
         <p role="status" data-undo-refused="" className="px-3 py-1 text-xs text-ink-muted">
