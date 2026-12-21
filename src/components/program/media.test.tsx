@@ -568,9 +568,7 @@ test('a published page is not opened as a print', async () => {
     nodes: [{ id: 'viewer', kind: 'sink' }],
     metadata: {},
   } as unknown as ProgramDefinition)
-  const { container } = await view(
-    <RunOutputs outputs={outputs} origin={{ operationOf: () => undefined }} />,
-  )
+  const { container } = await view(<RunOutputs outputs={outputs} origin={{}} />)
   expect(container.textContent).toContain(
     'Processed image, published as a page',
   )
@@ -715,4 +713,67 @@ test('the palette lists what can run before what cannot, browsing and searching'
   await waitFor(() => names().length === 2)
   expect(names()).toEqual(['Grade with a log curve', 'LogTransformer'])
   usePalette.getState().close()
+})
+
+test('a result is called what the person titled it, else what its block is called', async () => {
+  const block = (id: string, class_name: string) => ({ id, class_name })
+  fake = installMediaFake({
+    tools: {
+      catalog: () => ({
+        catalog: {
+          entries: [
+            block('theorem.media.image_transform', 'Transform Image'),
+            block('theorem.artifact.compose_mixed', 'Compose Mixed Artifact'),
+          ],
+        },
+        published_blocks: [],
+      }),
+    },
+  })
+  const node = (
+    id: string,
+    block_id: string,
+    parameters: Record<string, unknown> = {},
+  ) =>
+    ({
+      id,
+      block_id,
+      parameters,
+      contract: contract({
+        title: { type: 'string', default: 'Composed Mixed Artifact' },
+      }),
+    }) as unknown as ProgramNode
+  const nodes = [
+    node('transform-image', 'theorem.media.image_transform'),
+    // The default title is written on a new node; no person chose it.
+    node('print', 'theorem.artifact.compose_mixed', {
+      title: 'Composed Mixed Artifact',
+    }),
+    node('poster', 'theorem.artifact.compose_mixed', {
+      title: 'Courtyard poster',
+    }),
+  ]
+  const image = (nodeId: string) => ({
+    name: nodeId,
+    nodeId,
+    port: '',
+    kind: 'media',
+    value: { assetId: ASSET, mediaType: 'image/png' },
+  })
+  const { container } = await view(
+    <RunOutputs
+      outputs={nodes.map((made) => image(made.id))}
+      origin={{ nodeOf: (id) => nodes.find((made) => made.id === id) }}
+    />,
+  )
+  const titles = () =>
+    [...container.querySelectorAll('figcaption span')].map(
+      (span) => span.textContent,
+    )
+  await waitFor(() => titles().includes('Transform Image'))
+  expect(titles()).toEqual([
+    'Transform Image',
+    'Compose Mixed Artifact',
+    'Courtyard poster',
+  ])
 })

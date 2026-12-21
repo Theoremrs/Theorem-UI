@@ -1,9 +1,14 @@
 // SOURCING: none — reading a program's declared outputs (metadata.outputs) and a run
 // receipt's inline node values; Theorem's run_result answers the same shape when it is read
 // from a run id instead.
-import type { ProgramDefinition, ProgramRunReceipt } from './contracts'
+import type {
+  ProgramDefinition,
+  ProgramNode,
+  ProgramRunReceipt,
+} from './contracts'
 import { mediaValue, mixedValue, publishedValue } from './media-contracts'
-import type { ProgramOutput } from './media-contracts'
+import type { OperationDescriptor, ProgramOutput } from './media-contracts'
+import { declaredParameters } from './parameters'
 
 const declared = (program: ProgramDefinition): Array<ProgramOutput> => {
   const found = (program.metadata as Record<string, unknown> | undefined)
@@ -42,4 +47,21 @@ export function outputsOfReceipt(
     if (value === undefined || !kind) return []
     return [{ name: node.id, nodeId: node.id, port: '', kind, value }]
   })
+}
+
+/**
+ * What a result is called: the title the person set on its node, else the block's name.
+ * A title still at the contract's default was not set by anyone.
+ */
+export function resultTitle(
+  node: ProgramNode | undefined,
+  operation: OperationDescriptor | undefined,
+): string | undefined {
+  const set = node?.parameters?.title
+  const unset =
+    node &&
+    declaredParameters(node).find((parameter) => parameter.name === 'title')
+      ?.defaultValue
+  if (typeof set === 'string' && set.trim() && set !== unset) return set
+  return operation?.class_name ?? undefined
 }

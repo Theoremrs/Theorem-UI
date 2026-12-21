@@ -22,15 +22,18 @@ import {
   publishedValue,
 } from '@/lib/program/media-contracts'
 import type { MediaValue, ProgramOutput } from '@/lib/program/media-contracts'
+import { useOperations } from '@/lib/program/operations'
+import { resultTitle } from '@/lib/program/outputs'
 import { useReuseImage } from '@/lib/program/reuse'
+import type { ProgramNode } from '@/lib/program/contracts'
 import { describeError } from '@/lib/theorem/client'
 import { MediaImage } from './media-image'
 
 export type RunOrigin = {
   runId?: string
   programId?: string
-  /** The operation behind a node, when the graph is at hand to say. */
-  operationOf?: (nodeId: string) => string | undefined
+  /** The node behind a result, when the graph is at hand to say. */
+  nodeOf?: (nodeId: string) => ProgramNode | undefined
 }
 
 function Provenance({ rows }: { rows: Array<[string, string | undefined]> }) {
@@ -57,17 +60,19 @@ const originRows = (
   output: ProgramOutput,
   origin: RunOrigin,
 ): Array<[string, string | undefined]> => [
-  ['Operation', origin.operationOf?.(output.nodeId) ?? output.nodeId],
+  ['Operation', origin.nodeOf?.(output.nodeId)?.block_id ?? output.nodeId],
   ['Program revision', origin.programId],
   ['Run', origin.runId],
 ]
 
 function ImageOutput({
   output,
+  name,
   media,
   origin,
 }: {
   output: ProgramOutput
+  name: string
   media: MediaValue
   origin: RunOrigin
 }) {
@@ -76,10 +81,10 @@ function ImageOutput({
     <figure className="flex flex-col gap-1">
       <MediaImage
         assetId={media.assetId}
-        alt={media.prompt ?? `Image output ${output.name}`}
+        alt={media.prompt ?? `Image output ${name}`}
       />
       <figcaption className="flex flex-wrap items-center gap-1 text-xs">
-        <span className="min-w-0 flex-1 truncate text-ink">{output.name}</span>
+        <span className="min-w-0 flex-1 truncate text-ink">{name}</span>
         <Button
           size="xs"
           variant="ghost"
@@ -123,7 +128,7 @@ function ArtifactOutput({
 }: {
   output: ProgramOutput
   artifactId: string
-  title?: string
+  title: string
   revision?: number
   origin: RunOrigin
 }) {
@@ -132,7 +137,7 @@ function ArtifactOutput({
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2 text-xs">
         <span className="min-w-0 flex-1 truncate text-ink">
-          {title ?? output.name}
+          {title}
           {revision !== undefined && `, revision ${revision}`}
         </span>
         <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
@@ -146,10 +151,12 @@ function ArtifactOutput({
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetPopup side="right">
           <SheetHeader>
-            <SheetTitle>{title ?? output.name}</SheetTitle>
+            <SheetTitle>{title}</SheetTitle>
           </SheetHeader>
           <SheetPanel>
-            {open && <MixedArtifactEditor artifactId={artifactId} />}
+            {open && (
+              <MixedArtifactEditor artifactId={artifactId} title={title} />
+            )}
           </SheetPanel>
         </SheetPopup>
       </Sheet>
@@ -165,29 +172,50 @@ export function RunOutputs({
   outputs: Array<ProgramOutput>
   origin: RunOrigin
 }) {
+  const operations = useOperations()
+  const named = outputs.map((output) => {
+    const node = origin.nodeOf?.(output.nodeId)
+    const value = mixedValue(output.value) ?? publishedValue(output.value)
+    const title =
+      resultTitle(node, node && operations.get(node.block_id)) ??
+      // With no graph at hand, what Theorem called it.
+      value?.title ??
+      output.name
+    return { output, title }
+  })
+  // Two results of the same block are told apart by their node.
+  const nameOf = (title: string, nodeId: string) =>
+    named.filter((other) => other.title === title).length > 1
+      ? `${title} (${nodeId})`
+      : title
   return (
     <ul className="flex flex-col gap-3">
-      {outputs.map((output) => {
+      {named.map(({ output, title }) => {
+        const name = nameOf(title, output.nodeId)
         const mixed = mixedValue(output.value)
         const media = mixed ? undefined : mediaValue(output.value)
         const published = publishedValue(output.value)
         return (
           <li key={`${output.nodeId}:${output.name}`}>
             {media ? (
-              <ImageOutput output={output} media={media} origin={origin} />
+              <ImageOutput
+                output={output}
+                name={name}
+                media={media}
+                origin={origin}
+              />
             ) : mixed ? (
               <ArtifactOutput
                 output={output}
                 artifactId={mixed.artifactId}
-                title={mixed.title}
+                title={name}
                 revision={mixed.revision}
                 origin={origin}
               />
             ) : published ? (
               <div className="flex flex-col gap-1">
                 <p className="text-xs text-ink">
-                  {published.title ?? output.name}, published as a page. It has
-                  no print to edit here.
+                  {name}, published as a page. It has no print to edit here.
                 </p>
                 <Provenance
                   rows={[

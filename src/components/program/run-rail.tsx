@@ -276,8 +276,8 @@ export function RunRail() {
             origin={{
               runId,
               programId: receipt?.program_id ?? partial.data?.program_id,
-              operationOf: (nodeId) =>
-                program?.nodes.find((node) => node.id === nodeId)?.block_id,
+              nodeOf: (nodeId) =>
+                program?.nodes.find((node) => node.id === nodeId),
             }}
           />
         </Section>

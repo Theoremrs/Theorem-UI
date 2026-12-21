@@ -363,8 +363,8 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
   const pinned = pins?.[nodeId]
   const output = inspection.outputs
   const receipt = useProgramDoc((doc) => doc.receipt)
-  const blockId = useProgramDoc(
-    (doc) => doc.program?.nodes.find((node) => node.id === nodeId)?.block_id,
+  const node = useProgramDoc((doc) =>
+    doc.program?.nodes.find((candidate) => candidate.id === nodeId),
   )
   const value = output?.storage === 'inline' ? output.value : undefined
   const kind = mixedValue(value)
@@ -380,7 +380,7 @@ function Output({ inspection }: { inspection: ProgramNodeInspection }) {
           origin={{
             runId: receipt?.run_id,
             programId: receipt?.program_id,
-            operationOf: () => blockId,
+            nodeOf: () => node,
           }}
         />
       ) : (

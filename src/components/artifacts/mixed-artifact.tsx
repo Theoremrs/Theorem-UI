@@ -230,7 +230,14 @@ export function PrintImages({ artifactId }: { artifactId: string }) {
 }
 
 /** The editable print: its current revision, read from Theorem, with its slots. */
-export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
+export function MixedArtifactEditor({
+  artifactId,
+  title,
+}: {
+  artifactId: string
+  /** What the surface that opened the editor calls this print. */
+  title?: string
+}) {
   const artifact = useMixedArtifact(artifactId)
   if (artifact.error)
     return (
@@ -255,7 +262,7 @@ export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
     <div data-slot="mixed-artifact" className="flex flex-col gap-3">
       <header className="flex items-baseline justify-between gap-2">
         <h4 className="min-w-0 truncate text-sm font-medium text-ink">
-          {found.title}
+          {title ?? found.title}
         </h4>
         <span className="shrink-0 text-xs text-ink-faint">
           Revision {found.revision}

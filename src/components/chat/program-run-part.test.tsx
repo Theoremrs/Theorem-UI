@@ -74,8 +74,16 @@ const program = {
   name: 'Courtyard',
   authority: 'authorization_commit',
   nodes: [
-    { id: 'generate', block_id: 'theorem.media.image_generate' },
-    { id: 'artifact', block_id: 'theorem.artifact.compose_mixed' },
+    {
+      id: 'generate',
+      block_id: 'theorem.media.image_generate',
+      contract: { capabilities: [] },
+    },
+    {
+      id: 'artifact',
+      block_id: 'theorem.artifact.compose_mixed',
+      contract: { capabilities: [] },
+    },
   ],
   edges: [],
 }

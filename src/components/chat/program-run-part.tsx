@@ -139,8 +139,8 @@ function ProgramRunCard({ part }: { part: Part }) {
   const origin = {
     runId,
     programId: result.data?.program_id,
-    operationOf: (nodeId: string) =>
-      saved.data?.program.nodes.find((node) => node.id === nodeId)?.block_id,
+    nodeOf: (nodeId: string) =>
+      saved.data?.program.nodes.find((node) => node.id === nodeId),
   }
   const failed = isFailedRun(status)
   const awaiting = !runId && part.state === 'awaiting_approval'
