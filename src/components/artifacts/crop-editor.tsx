@@ -75,7 +75,10 @@ export function CropEditor({
   const empty = !(selection.width > 0 && selection.height > 0)
   return (
     <div data-slot="crop-editor" className="flex flex-col gap-2">
+      {/* The crop surface must be exactly the image, or the fractions are of the
+          wrong rectangle: it shrinks to it, and carries the height limit itself. */}
       <ReactCrop
+        className="max-h-80 self-center"
         crop={selection}
         keepSelection
         ariaLabels={{
@@ -91,11 +94,11 @@ export function CropEditor({
         }}
         onChange={(_, next) => setSelection(next)}
       >
-        <img src={src} alt={alt} className="max-h-80" />
+        <img src={src} alt={alt} />
       </ReactCrop>
       <p className="text-xs text-ink-muted">
-        Drag, or focus the area or a handle and use the arrow keys. Shift moves
-        further.
+        Drag a corner or an edge, or focus it and use the arrow keys. Shift
+        moves further.
       </p>
       <div className="flex flex-wrap gap-1">
         <Button

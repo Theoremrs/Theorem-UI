@@ -119,6 +119,8 @@ test('a crop drawn with the keyboard is saved, drawn on the print, and reset', a
     await key(handle, 'ArrowLeft', true)
   await click(buttonNamed(container, 'Save crop')!)
   await waitFor(() => container.textContent.includes('Revision 2'))
+  // This server kept the rectangle, so nothing is said about it.
+  expect(container.querySelector('[role="alert"]')).toBeNull()
   const [saved] = fake.at('POST', SLOT)
   expect(saved!.body.expectedRevision).toBe(1)
   expect(saved!.body.assetId).toBe(ASSET)
@@ -135,6 +137,36 @@ test('a crop drawn with the keyboard is saved, drawn on the print, and reset', a
   expect(fake.at('POST', SLOT)[1]!.body.crop).toBeNull()
   // No operation ran and nothing was generated.
   expect(fake.at('POST', '/api/environment/v1/program-runs')).toEqual([])
+})
+
+test('a server that saves the slot without the crop is reported, not shown as cropped', async () => {
+  // The lane server today: 200, a new revision, and no crop on the slot.
+  let revision = 1
+  fake = installMediaFake({
+    routes: {
+      [GET]: () => ({ artifact: printOf(revision) }),
+      [POST]: () => ({ artifact: printOf((revision += 1)) }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+  measured = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockReturnValue(new DOMRect(0, 0, 200, 100))
+  const { container } = await renderRouted(
+    <MixedArtifactEditor artifactId="mixed:1" />,
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Crop')))
+  const handle = await waitFor(() =>
+    container.querySelector('[aria-label="Right edge"]'),
+  )
+  await key(handle, 'ArrowLeft', true)
+  await click(buttonNamed(container, 'Save crop')!)
+  await waitFor(() =>
+    container
+      .querySelector('[role="alert"]')
+      ?.textContent.includes('did not keep the crop'),
+  )
 })
 
 test('the card and run outputs draw the crop; the raw image output does not', async () => {

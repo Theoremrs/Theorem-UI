@@ -73,6 +73,13 @@ function Slot({
   })
   const reuse = useReuseImage()
   const busy = upload.isPending || edit.isPending
+  // A server that answers without the rectangle it was sent did not store it, and
+  // the selection left on screen would otherwise read as saved.
+  const cropDropped = Boolean(
+    edit.variables?.change.crop &&
+    edit.data &&
+    !edit.data.mediaSlots[edit.variables.target]?.crop,
+  )
   const conflict = isRevisionConflict(edit.error)
   const alt = slot.prompt || `Image in slot ${slot.slotId}`
   return (
@@ -170,6 +177,12 @@ function Slot({
         </p>
       ) : (
         <Failure error={edit.error} />
+      )}
+      {cropDropped && (
+        <p role="alert" className="text-xs text-destructive">
+          Theorem saved the print but did not keep the crop, so it still shows
+          the whole image.
+        </p>
       )}
       {uploaded && !busy && edit.error && (
         <Button
