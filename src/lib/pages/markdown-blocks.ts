@@ -1,6 +1,6 @@
 // SOURCING: mdast-util-from-markdown (the Markdown import), @theorem/automerge-editorjs (`createPage`,
-// `createBlock`, `setMark`, the registry's mark expansions through `PageCapabilities`) and
-// packages/document-engine's `DEFAULT_KIND`.
+// `createBlock`, `setMark`) and ./write-specs (the writing of blocks into a page),
+// with packages/document-engine's `DEFAULT_KIND`.
 //
 // A page made from blocks, and a composer draft's blocks from its Markdown: the boundary where text from
 // elsewhere becomes blocks. It parses the whole text once; no keystroke takes this path. A note's Markdown,
@@ -8,13 +8,12 @@
 import * as A from '@automerge/automerge'
 import { createBlock, createPage, setMark } from '@theorem/automerge-editorjs'
 import type {
-  MarkExpand,
   PageCapabilities,
   PageDocument,
-  PageRoot,
 } from '@theorem/automerge-editorjs'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { List, PhrasingContent, Root, RootContent } from 'mdast'
+import { writeSpecs, writerOver } from './write-specs'
 
 const DEFAULT_KIND = 'paragraph'
 
@@ -28,6 +27,8 @@ export interface MarkSpan {
 
 /** A block to create, in the canonical schema's own terms (its marks in its text's units). */
 export interface BlockSpec {
+  /** The id the block had where it came from; writing keeps it when no block of the page has it. */
+  readonly id?: string
   readonly kind: string
   readonly text: string
   readonly attrs?: Readonly<Record<string, unknown>>
@@ -36,42 +37,7 @@ export interface BlockSpec {
   readonly children?: readonly BlockSpec[]
 }
 
-/** A fresh, unguessable block id (Editor.js takes any string). */
-export function newBlockId(): string {
-  const bytes = new Uint8Array(8)
-  globalThis.crypto.getRandomValues(bytes)
-  return `c${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-}
-
-/** A link mark's address, from the stored href or a `{ href }` value; undefined when it names none. */
-export function linkHref(value: unknown): string | undefined {
-  const href =
-    typeof value === 'string'
-      ? value
-      : value !== null && typeof value === 'object'
-        ? (value as { href?: unknown }).href
-        : undefined
-  const address = typeof href === 'string' ? href.trim() : ''
-  return address === '' ? undefined : address
-}
-
-/**
- * How a mark grows when text is typed at its edge: the registry's declared expansion for the kind, else
- * none for a mark that names something (a link, a mention, a citation, a reference) and after otherwise.
- */
-export function markExpand(
-  capabilities: PageCapabilities,
-  kind: string,
-  mark: string,
-): MarkExpand {
-  const declared = capabilities.kinds
-    .get(kind)
-    ?.marks.find((entry) => entry.key === mark)?.expand
-  if (declared !== undefined) return declared as MarkExpand
-  return ['link', 'mention', 'citation', 'reference'].includes(mark)
-    ? 'none'
-    : 'after'
-}
+export { linkHref, markExpand, newBlockId } from './write-specs'
 
 /**
  * A fresh page holding `specs` in order, one empty paragraph for none, as one change by `actor`.
@@ -86,53 +52,18 @@ export function buildPage(
   const blocks: readonly BlockSpec[] =
     specs.length === 0 ? [{ kind: DEFAULT_KIND, text: '' }] : specs
   return A.change(createPage(actor), { message }, (doc) => {
-    writeBlocks(doc, blocks, null, capabilities)
-  })
-}
-
-function writeBlocks(
-  doc: PageRoot,
-  blocks: readonly BlockSpec[],
-  parent: string | null,
-  capabilities: PageCapabilities,
-): void {
-  let previous: string | undefined
-  for (const spec of blocks) {
-    const id = newBlockId()
-    createBlock(
-      doc,
-      id,
-      {
-        kind: spec.kind,
-        text: spec.text,
-        ...(spec.attrs === undefined ? {} : { attrs: { ...spec.attrs } }),
-      },
-      parent,
-      previous === undefined
-        ? { at: 'last' }
-        : { at: 'after', block: previous },
+    writeSpecs(
+      writerOver(() => doc, {
+        createBlock: (id, block, parent, placement) =>
+          createBlock(doc, id, block, parent, placement),
+        setMark: (id, start, end, name, value, expand) =>
+          setMark(doc, id, start, end, name, value, expand),
+      }),
+      blocks,
+      capabilities,
+      { parent: null, after: null },
     )
-    for (const mark of spec.marks ?? []) {
-      const value =
-        mark.mark === 'link'
-          ? (linkHref(mark.value) ?? null)
-          : typeof mark.value === 'string'
-            ? mark.value
-            : true
-      if (value === null || mark.end <= mark.start) continue
-      setMark(
-        doc,
-        id,
-        mark.start,
-        mark.end,
-        mark.mark,
-        value,
-        markExpand(capabilities, spec.kind, mark.mark),
-      )
-    }
-    writeBlocks(doc, spec.children ?? [], id, capabilities)
-    previous = id
-  }
+  })
 }
 
 /**

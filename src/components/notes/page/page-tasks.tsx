@@ -218,6 +218,37 @@ export interface TaskDeps {
   }) => Promise<void>
   readonly toggleTask?: (task: TaskView, nextDone: boolean) => Promise<void>
   readonly openTask?: (task: TaskView) => void
+  /** Points a task at the block's new home, `source` being `sourceRef(document, block)`. */
+  readonly relinkTask?: (task: TaskView, source: string) => Promise<void>
+}
+
+/**
+ * Moves the tasks whose source is one of `blockIds` of `documentId` to the same blocks in `toDocumentId`:
+ * a block that moves keeps its id, so the task follows it instead of pointing at a trashed block.
+ */
+export function useTaskRelink(
+  documentId: string,
+  deps?: Pick<TaskDeps, 'tasks' | 'relinkTask'>,
+): (blockIds: readonly string[], toDocumentId: string) => Promise<void> {
+  const { type, tasks: liveTasks } = useTasks()
+  const { mutateAsync } = useUpdateRecord(type ?? NO_TYPE)
+  const tasks = deps?.tasks ?? liveTasks
+  const relink =
+    deps?.relinkTask ??
+    ((task: TaskView, source: string) =>
+      mutateAsync({ id: task.id, patch: { source } }).then(() => undefined))
+  return async (blockIds, toDocumentId) => {
+    const moved = new Set(blockIds)
+    const owned = tasks.filter(
+      (task) =>
+        task.source?.documentId === documentId && moved.has(task.source.blockId),
+    )
+    await Promise.all(
+      owned.map((task) =>
+        relink(task, sourceRef(toDocumentId, task.source!.blockId)),
+      ),
+    )
+  }
 }
 
 function targetBlockAndOffset(

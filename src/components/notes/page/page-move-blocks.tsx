@@ -1,9 +1,13 @@
 // SOURCING: Editorcn's `ActionContribution` (`group: 'structure'` for BlockHandle's grip menu),
 // NotePicker (../note-picker), lib/theorem/notes (`createNote`, `primeNote`, `noteLibraryKey`),
-// ./page-edit (`editPageNote`) and ./page-paste-drop (`insertBlockSpecsInSession`).
+// ./page-edit (`editPageNote`), lib/pages/write-specs (`writeSpecs`) and ./page-tasks (`useTaskRelink`).
 import { useQueryClient } from '@tanstack/react-query'
 import { blockView, marksOf, outline } from '@theorem/automerge-editorjs'
-import type { PageDocument } from '@theorem/automerge-editorjs'
+import type {
+  PageCapabilities,
+  PageDocument,
+  PageSession,
+} from '@theorem/automerge-editorjs'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type {
@@ -15,6 +19,7 @@ import type {
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
 import { pageTitle } from '@/lib/pages/page-copy'
+import { sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
 import { describeError } from '@/lib/theorem/client'
 import {
   createNote,
@@ -30,13 +35,16 @@ import type {
 } from '../engine/document'
 import { editPageNote } from './page-edit'
 import { noteHrefForDocument } from './page-link-api'
-import { insertBlockSpecsInSession } from './page-paste-drop'
+import { useTaskRelink } from './page-tasks'
+import type { TaskDeps } from './page-tasks'
+
+type Ordered = ReturnType<typeof outline>['ordered']
 
 function selectedTopBlockIds(
   doc: PageDocument,
+  ordered: Ordered,
   target: SelectionTarget | null,
 ): string[] {
-  const ordered = outline(doc).ordered
   if (ordered.length === 0) return []
   if (!target) return [ordered[0]![0]]
   if (target.kind === 'caret') {
@@ -65,46 +73,51 @@ function selectedTopBlockIds(
     })
 }
 
-/** Converts `rootIds` (and their nested children) from `doc` into canonical `BlockSpec[]`, preserving marks & attrs. */
+/**
+ * Converts `rootIds` (and their nested children) from `doc` into canonical `BlockSpec[]`, preserving marks,
+ * attrs and each block's own id. `ordered` is the page's reading order, read once by the caller; only the
+ * moved blocks are read besides it.
+ */
 export function specsFromBlocks(
   doc: PageDocument,
   rootIds: readonly string[],
+  ordered: Ordered = outline(doc).ordered,
 ): { specs: BlockSpec[]; allIds: string[] } {
-  const ordered = outline(doc).ordered
-  const childrenByParent = new Map<string, string[]>()
-  for (const [id] of ordered) {
-    const parent = blockView(doc, id).parent
-    if (parent !== null) {
-      const list = childrenByParent.get(parent) ?? []
-      list.push(id)
-      childrenByParent.set(parent, list)
-    }
-  }
-
+  const indexOf = new Map(ordered.map(([id], index) => [id, index]))
   const allIds: string[] = []
-  const buildSpec = (id: string): BlockSpec => {
+  const specAt = (index: number): { spec: BlockSpec; next: number } => {
+    const [id, depth] = ordered[index]!
     allIds.push(id)
     const view = blockView(doc, id)
     const marks: MarkSpan[] = marksOf(doc, id).map((m) => ({
       start: m.start,
       end: m.end,
       mark: m.name,
-      value: m.name === 'link' ? { href: String(m.value) } : m.value,
+      value: m.value,
     }))
-    const kids = (childrenByParent.get(id) ?? []).map(buildSpec)
-    return {
+    const kids: BlockSpec[] = []
+    let next = index + 1
+    while (next < ordered.length && ordered[next]![1] > depth) {
+      const child = specAt(next)
+      kids.push(child.spec)
+      next = child.next
+    }
+    const spec: BlockSpec = {
+      id,
       kind: view.kind,
       text: view.text,
       ...(Object.keys(view.attrs).length > 0 ? { attrs: { ...view.attrs } } : {}),
       ...(marks.length > 0 ? { marks } : {}),
       ...(kids.length > 0 ? { children: kids } : {}),
     }
+    return { spec, next }
   }
 
-  return {
-    specs: rootIds.filter((id) => Boolean(doc.blocks[id])).map(buildSpec),
-    allIds,
-  }
+  const specs = rootIds.flatMap((id) => {
+    const index = indexOf.get(id)
+    return index === undefined ? [] : [specAt(index).spec]
+  })
+  return { specs, allIds }
 }
 
 /** Promotes the first moved block's opening line to an H1 heading when turning blocks into a new Page. */
@@ -218,9 +231,85 @@ function replaceBlocksWithLink(
 }
 
 export interface MoveBlocksDeps {
+  readonly tasks?: TaskDeps['tasks']
+  readonly relinkTask?: TaskDeps['relinkTask']
   readonly createPageNote?: (specs: readonly BlockSpec[]) => Promise<Note>
   readonly targetPageDeps?: (targetDocumentId: string) => PageDocumentDeps | undefined
   readonly openCreatedNote?: (documentId: string) => void
+}
+
+const NOT_READY: ExecuteResult = {
+  status: 'refused',
+  reason: 'not-ready',
+  message: 'The page is still opening',
+}
+
+/** Where a note takes moved blocks: after its last block, which an empty text line gives way to. */
+function receivingPlace(
+  session: PageSession,
+  capabilities: PageCapabilities,
+): { after: string | null; replace: string | null } {
+  const last = outline(session.doc).ordered.at(-1)?.[0] ?? null
+  if (last === null) return { after: null, replace: null }
+  const view = blockView(session.doc, last)
+  const empty =
+    capabilities.kinds.get(view.kind)?.textBearing === true && view.text.trim() === ''
+  return { after: last, replace: empty ? last : null }
+}
+
+export interface MoveSteps {
+  /** Writes the blocks into the other note; the ids it created and the title to link by. */
+  readonly writeTarget: () => Promise<{ written: readonly string[]; title: string }>
+  /** Replaces the blocks here with a link; refused when this note will not take the edit. */
+  readonly linkSource: (title: string) => ExecuteResult
+  readonly takeBack: (written: readonly string[]) => Promise<void>
+  readonly relink: () => Promise<void>
+  readonly report: (message: string | undefined) => void
+}
+
+/**
+ * Two documents cannot be one transaction, so the order is fixed: write the other note, then change this
+ * one. When this one refuses, exactly the blocks the other note received are taken back and the person is
+ * told, so a refusal never leaves the blocks in both notes.
+ */
+export async function settleMove(steps: MoveSteps): Promise<ExecuteResult> {
+  steps.report(undefined)
+  try {
+    const { written, title } = await steps.writeTarget()
+    const linked = steps.linkSource(title)
+    if (linked.status === 'refused') {
+      await steps.takeBack(written).catch(() => undefined)
+      steps.report(linked.message)
+      return linked
+    }
+    await steps.relink().catch((err) => steps.report(describeError(err)))
+    return linked
+  } catch (err) {
+    const message = describeError(err)
+    steps.report(message)
+    return { status: 'refused', reason: 'unsupported', message }
+  }
+}
+
+/** Trashes exactly the blocks a move wrote into `documentId`, so a refused source leaves one copy. */
+async function takeBack(
+  documentId: string,
+  written: readonly string[],
+  deps: PageDocumentDeps | undefined,
+): Promise<void> {
+  if (written.length === 0) return
+  await editPageNote(
+    documentId,
+    'take back moved blocks',
+    (session) => {
+      for (const id of written) {
+        if (session.doc.blocks[id] && !blockView(session.doc, id).trashed) {
+          session.trashBlock(id)
+        }
+      }
+    },
+    deps,
+  )
 }
 
 export function usePageMoveBlocks({
@@ -252,66 +341,66 @@ export function usePageMoveBlocks({
     askRef.current = askTargetNote
   })
 
+  const relinkTasks = useTaskRelink(documentId, {
+    tasks: deps?.tasks,
+    relinkTask: deps?.relinkTask,
+  })
+  // The actions below are built once; they must see the tasks as they are when one is run.
+  const relinkRef = useRef(relinkTasks)
+  useLayoutEffect(() => {
+    relinkRef.current = relinkTasks
+  })
+
+  /** The blocks the target selects, as specs that keep their ids, or the refusal to give instead. */
+  const selection = (
+    doc: NotePageDocument,
+    target: SelectionTarget | null,
+    none: string,
+  ):
+    | { rootIds: string[]; specs: BlockSpec[]; allIds: string[] }
+    | { refusal: ExecuteResult } => {
+    const ordered = outline(doc.session.doc).ordered
+    const rootIds = selectedTopBlockIds(doc.session.doc, ordered, target)
+    const { specs, allIds } = specsFromBlocks(doc.session.doc, rootIds, ordered)
+    if (specs.length > 0) return { rootIds, specs, allIds }
+    return {
+      refusal: { status: 'refused', reason: 'target-missing', message: none },
+    }
+  }
+
   const moveIntoExistingNote = async (
     target: SelectionTarget | null,
     into: { documentId: string; title: string },
   ): Promise<ExecuteResult> => {
     const doc = documentRef.current
-    if (!doc) {
-      return {
-        status: 'refused',
-        reason: 'not-ready',
-        message: 'The page is still opening',
-      }
-    }
-    const rootIds = selectedTopBlockIds(doc.session.doc, target)
-    const { specs } = specsFromBlocks(doc.session.doc, rootIds)
-    if (specs.length === 0) {
-      return {
-        status: 'refused',
-        reason: 'target-missing',
-        message: 'Select a block to move',
-      }
-    }
-    setMoveError(undefined)
-    try {
-      const targetDeps = latestDeps.current?.targetPageDeps?.(into.documentId)
-      const destTitle = await editPageNote(
-        into.documentId,
-        'receive moved blocks',
-        (targetSession, targetCaps) => {
-          const last =
-            outline(targetSession.doc).ordered.at(-1)?.[0] ?? null
-          const lastView = last
-            ? blockView(targetSession.doc, last)
-            : undefined
-          const replace =
-            last &&
-            lastView &&
-            targetCaps.kinds.get(lastView.kind)?.textBearing === true &&
-            lastView.text.trim() === ''
-              ? last
-              : null
-          insertBlockSpecsInSession(targetSession, specs, targetCaps, {
-            parent: null,
-            after: last,
-            replace,
-          })
-          return into.title || pageTitle(targetSession.doc)
-        },
-        targetDeps,
-      )
-      return replaceBlocksWithLink(
-        doc,
-        rootIds,
-        into.documentId,
-        destTitle,
-      )
-    } catch (err) {
-      const message = describeError(err)
-      setMoveError(message)
-      return { status: 'refused', reason: 'unsupported', message }
-    }
+    if (!doc) return NOT_READY
+    const picked = selection(doc, target, 'Select a block to move')
+    if ('refusal' in picked) return picked.refusal
+    const targetDeps = latestDeps.current?.targetPageDeps?.(into.documentId)
+    return settleMove({
+      writeTarget: () =>
+        editPageNote(
+          into.documentId,
+          'receive moved blocks',
+          (session, capabilities) => {
+            const { after, replace } = receivingPlace(session, capabilities)
+            const { written } = writeSpecs(
+              sessionWriter(session),
+              picked.specs,
+              capabilities,
+              { parent: null, after },
+            )
+            if (replace) session.trashBlock(replace)
+            return { written, title: into.title || pageTitle(session.doc) }
+          },
+          targetDeps,
+        ),
+      linkSource: (title) =>
+        replaceBlocksWithLink(doc, picked.rootIds, into.documentId, title),
+      takeBack: (written) => takeBack(into.documentId, written, targetDeps),
+      relink: () => relinkRef.current(picked.allIds, into.documentId),
+      report: setMoveError,
+    })
   }
 
   const contributions = useMemo<readonly ActionContribution[]>(
@@ -332,48 +421,38 @@ export function usePageMoveBlocks({
         }),
         run: async (request: ExecuteRequest): Promise<ExecuteResult> => {
           const doc = documentRef.current
-          if (!doc) {
-            return {
-              status: 'refused',
-              reason: 'not-ready',
-              message: 'The page is still opening',
-            }
-          }
-          const rootIds = selectedTopBlockIds(
-            doc.session.doc,
+          if (!doc) return NOT_READY
+          const picked = selection(
+            doc,
             request.target ?? null,
+            'Select a block to turn into a page',
           )
-          const { specs } = specsFromBlocks(doc.session.doc, rootIds)
-          if (specs.length === 0) {
-            return {
-              status: 'refused',
-              reason: 'target-missing',
-              message: 'Select a block to turn into a page',
-            }
-          }
-          const promoted = promotedPageSpecs(specs)
-          setMoveError(undefined)
-          try {
-            const make = latestDeps.current?.createPageNote ?? createNote
-            const created = await make(promoted.specs)
-            primeNote(queryClient, created)
-            void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
-            const replaced = replaceBlocksWithLink(
-              doc,
-              rootIds,
-              created.documentId,
-              created.title || promoted.title,
-            )
+          if ('refusal' in picked) return picked.refusal
+          const promoted = promotedPageSpecs(picked.specs)
+          let created: Note | undefined
+          const settled = await settleMove({
+            writeTarget: async () => {
+              created = await (latestDeps.current?.createPageNote ?? createNote)(
+                promoted.specs,
+              )
+              primeNote(queryClient, created)
+              void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
+              // A new note has nothing to take back: only the source can still refuse.
+              return { written: [], title: created.title || promoted.title }
+            },
+            linkSource: (title) =>
+              replaceBlocksWithLink(doc, picked.rootIds, created!.documentId, title),
+            takeBack: async () => undefined,
+            relink: () => relinkRef.current(picked.allIds, created!.documentId),
+            report: setMoveError,
+          })
+          if (settled.status === 'accepted' && created) {
             const openFn =
               latestDeps.current?.openCreatedNote ??
               ((id: string) => useNoteView.getState().open(id))
             openFn(created.documentId)
-            return replaced
-          } catch (err) {
-            const message = describeError(err)
-            setMoveError(message)
-            return { status: 'refused', reason: 'unsupported', message }
           }
+          return settled
         },
       },
       {

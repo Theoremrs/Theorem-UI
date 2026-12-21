@@ -1,0 +1,183 @@
+// SOURCING: @theorem/automerge-editorjs (`blockView`, `Placement`, `NewBlock`, `MarkExpand`, the registry's
+// mark expansions through `PageCapabilities`) and ./markdown-blocks (the `BlockSpec` shape, types only).
+//
+// The one place blocks described as `BlockSpec`s become blocks of a page, whether the page is being built
+// (a draft) or edited (a session). Pasting, moving, undoing an agent's edit and importing all write through
+// it, so a mark's value, a block's id and the order of the writes are decided here and nowhere else.
+import { blockView } from '@theorem/automerge-editorjs'
+import type {
+  MarkExpand,
+  NewBlock,
+  PageCapabilities,
+  PageRoot,
+  PageSession,
+  Placement,
+} from '@theorem/automerge-editorjs'
+import type { BlockSpec, MarkSpan } from './markdown-blocks'
+
+/** A fresh, unguessable block id (Editor.js takes any string). */
+export function newBlockId(): string {
+  const bytes = new Uint8Array(8)
+  globalThis.crypto.getRandomValues(bytes)
+  return `c${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** A link mark's address, from the stored href or a `{ href }` value; undefined when it names none. */
+export function linkHref(value: unknown): string | undefined {
+  const href =
+    typeof value === 'string'
+      ? value
+      : value !== null && typeof value === 'object'
+        ? (value as { href?: unknown }).href
+        : undefined
+  const address = typeof href === 'string' ? href.trim() : ''
+  return address === '' ? undefined : address
+}
+
+/**
+ * How a mark grows when text is typed at its edge: the registry's declared expansion for the kind, else
+ * none for a mark that names something (a link, a mention, a citation, a reference) and after otherwise.
+ */
+export function markExpand(
+  capabilities: PageCapabilities,
+  kind: string,
+  mark: string,
+): MarkExpand {
+  const declared = capabilities.kinds
+    .get(kind)
+    ?.marks.find((entry) => entry.key === mark)?.expand
+  if (declared !== undefined) return declared as MarkExpand
+  return ['link', 'mention', 'citation', 'reference'].includes(mark)
+    ? 'none'
+    : 'after'
+}
+
+/**
+ * What the page stores for a mark: a link's address, a valued mark's string (a reference, a mention),
+ * `true` for a plain one; null when the mark names nothing and is not written.
+ */
+export function markValue(mark: MarkSpan): string | true | null {
+  if (mark.end <= mark.start) return null
+  if (mark.mark === 'link') return linkHref(mark.value) ?? null
+  return typeof mark.value === 'string' ? mark.value : true
+}
+
+/** What the writer needs of a page: a draft being built and a live session both fit. */
+export interface SpecWriter {
+  /** 'live' when a block has this id, 'parked' when it is in the trash, else 'free'. */
+  state: (id: string) => 'free' | 'live' | 'parked'
+  createBlock: (
+    id: string,
+    block: NewBlock,
+    parent: string | null,
+    placement: Placement,
+  ) => void
+  setMark: (
+    id: string,
+    start: number,
+    end: number,
+    name: string,
+    value: string | true,
+    expand: MarkExpand,
+  ) => void
+}
+
+/** A writer over any page the package can read: `page` is the document the writes land in. */
+export function writerOver(
+  page: () => PageRoot,
+  write: Pick<SpecWriter, 'createBlock' | 'setMark'>,
+): SpecWriter {
+  return {
+    state: (id) =>
+      page().blocks[id] === undefined
+        ? 'free'
+        : blockView(page(), id).trashed
+          ? 'parked'
+          : 'live',
+    ...write,
+  }
+}
+
+/** The writer for a live page: every write is one the session records for undo and sends. */
+export function sessionWriter(session: PageSession): SpecWriter {
+  return writerOver(() => session.doc, {
+    createBlock: (id, block, parent, placement) =>
+      session.createBlock(id, block, parent, placement),
+    setMark: (id, start, end, name, value, expand) =>
+      session.setMark(id, start, end, name, value, expand),
+  })
+}
+
+export interface WrittenSpecs {
+  /** The ids of the top-level blocks, in order, whether written now or already there. */
+  readonly top: string[]
+  /** The ids this call created, so a caller can take back exactly those. */
+  readonly written: string[]
+}
+
+/**
+ * Writes `specs` after `at.after` under `at.parent` (the start of the parent for null). A spec that names
+ * its `id` keeps it when no block has it, so a moved block stays the block tasks and references point at;
+ * when a live block already has that id the spec is already there and is skipped, so a write repeated
+ * after a crash does not duplicate. A parked id, or none, gets a fresh one.
+ */
+export function writeSpecs(
+  writer: SpecWriter,
+  specs: readonly BlockSpec[],
+  capabilities: PageCapabilities,
+  at: { parent: string | null; after: string | null },
+): WrittenSpecs {
+  const result: WrittenSpecs = { top: [], written: [] }
+  const write = (
+    list: readonly BlockSpec[],
+    parent: string | null,
+    after: string | null,
+  ): void => {
+    let previous = after
+    for (const spec of list) {
+      const id = placeSpec(writer, spec, parent, previous, capabilities, result.written)
+      if (parent === at.parent) result.top.push(id)
+      write(spec.children ?? [], id, null)
+      previous = id
+    }
+  }
+  write(specs, at.parent, at.after)
+  return result
+}
+
+function placeSpec(
+  writer: SpecWriter,
+  spec: BlockSpec,
+  parent: string | null,
+  after: string | null,
+  capabilities: PageCapabilities,
+  written: string[],
+): string {
+  const named = spec.id === undefined ? 'free' : writer.state(spec.id)
+  if (spec.id !== undefined && named === 'live') return spec.id
+  const id = spec.id !== undefined && named === 'free' ? spec.id : newBlockId()
+  writer.createBlock(
+    id,
+    {
+      kind: spec.kind,
+      text: spec.text,
+      ...(spec.attrs ? { attrs: { ...spec.attrs } } : {}),
+    },
+    parent,
+    after === null ? { at: 'first' } : { at: 'after', block: after },
+  )
+  written.push(id)
+  for (const mark of spec.marks ?? []) {
+    const value = markValue(mark)
+    if (value === null) continue
+    writer.setMark(
+      id,
+      mark.start,
+      mark.end,
+      mark.mark,
+      value,
+      markExpand(capabilities, spec.kind, mark.mark),
+    )
+  }
+  return id
+}

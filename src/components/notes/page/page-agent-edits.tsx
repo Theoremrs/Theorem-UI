@@ -12,7 +12,8 @@ import { actorName } from '@/components/crm/model'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { TextDiff } from '@/components/ui/text-diff'
-import { linkHref, markExpand } from '@/lib/pages/markdown-blocks'
+import { markExpand } from '@/lib/pages/markdown-blocks'
+import { markValue } from '@/lib/pages/write-specs'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { isAgentActor, useAgentEdits } from '@/lib/theorem/notes-index/ai'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
@@ -95,8 +96,8 @@ export function undoAgentEditInSession(
       session.insertText(edit.blockId, 0, only!.text)
     }
     for (const mark of only!.marks ?? []) {
-      const val = mark.mark === 'link' ? (linkHref(mark.value) ?? null) : true
-      if (val === null || mark.end <= mark.start) continue
+      const val = markValue(mark)
+      if (val === null) continue
       session.setMark(
         edit.blockId,
         mark.start,

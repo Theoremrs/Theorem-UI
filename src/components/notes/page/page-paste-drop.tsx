@@ -15,12 +15,9 @@ import type {
 import type { EditorJsController } from 'editorjs-cn/controller'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
-import {
-  linkHref,
-  markExpand,
-  newBlockId,
-} from '@/lib/pages/markdown-blocks'
+import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { describeError } from '@/lib/theorem/client'
 import { EMBED_LANGUAGE } from '@/lib/theorem/embeds'
@@ -59,8 +56,8 @@ export function looksLikeStructuredMarkdown(text: string): boolean {
 }
 
 /**
- * Inserts `specs` (and any nested children + marks) into a live `PageSession` inside a batch,
- * optionally trashing an empty `replaceBlockId`. Returns the inserted top-level block IDs.
+ * Inserts `specs` (and any nested children + marks) into a live `PageSession`, optionally trashing an
+ * empty `replace` block. Returns the inserted top-level block IDs.
  */
 export function insertBlockSpecsInSession(
   session: PageSession,
@@ -72,51 +69,9 @@ export function insertBlockSpecsInSession(
     replace?: string | null
   },
 ): string[] {
-  const insertedTop: string[] = []
-  const writeList = (
-    list: readonly BlockSpec[],
-    parent: string | null,
-    initialAfter: string | null,
-  ) => {
-    let prev = initialAfter
-    for (const spec of list) {
-      const id = newBlockId()
-      session.createBlock(
-        id,
-        {
-          kind: spec.kind,
-          text: spec.text,
-          ...(spec.attrs ? { attrs: { ...spec.attrs } } : {}),
-        },
-        parent,
-        prev === null ? { at: 'first' } : { at: 'after', block: prev },
-      )
-      for (const mark of spec.marks ?? []) {
-        const value =
-          mark.mark === 'link' ? (linkHref(mark.value) ?? null) : true
-        if (value === null || mark.end <= mark.start) continue
-        session.setMark(
-          id,
-          mark.start,
-          mark.end,
-          mark.mark,
-          value,
-          markExpand(capabilities, spec.kind, mark.mark),
-        )
-      }
-      if (spec.children?.length) {
-        writeList(spec.children, id, null)
-      }
-      if (parent === options.parent) insertedTop.push(id)
-      prev = id
-    }
-  }
-
-  writeList(specs, options.parent, options.after)
-  if (options.replace) {
-    session.trashBlock(options.replace)
-  }
-  return insertedTop
+  const { top } = writeSpecs(sessionWriter(session), specs, capabilities, options)
+  if (options.replace) session.trashBlock(options.replace)
+  return top
 }
 
 export interface PastedUrlChoice {
