@@ -398,7 +398,7 @@ export class PageSession {
     change: Omit<PageChange, 'origin'>,
   ): void {
     this.current = A.change(this.current, { message: this.label ?? message }, fn)
-    if (this.origin === 'local') this.redoStack = []
+    if (this.origin === 'local' && this.keepHistory) this.redoStack = []
     this.emit({ origin: this.origin, ...change })
   }
 
@@ -704,7 +704,7 @@ export class PageSession {
     const next = before.map((_, index) => flags[index] === true)
     const changed = next.flatMap((flag, index) => (flag === before[index] ? [] : [index]))
     if (changed.length === 0) return
-    this.closeGroup()
+    if (this.keepHistory) this.closeGroup()
     this.local('set checked', (d) => writeFlags(d, id, next), { blocks: new Set([id]), structure: false })
     this.record((doc) => {
       const now = checkedFlags(blockView(doc, id))
@@ -727,7 +727,7 @@ export class PageSession {
               },
       }
     })
-    this.closeGroup()
+    if (this.keepHistory) this.closeGroup()
   }
 
   /** Write attributes the block's kind declares editable (`null` clears one), as one undo step. */
@@ -762,9 +762,27 @@ export class PageSession {
   }
 
   private record(inverse: Inverse): void {
+    if (!this.keepHistory) return
     this.openGroup ??= []
     this.writers.set(inverse, this.writer)
     this.openGroup.push(inverse)
+  }
+
+  private keepHistory = true
+
+  /**
+   * Runs `run` so that what it writes is on the page, and sent, but is no step to undo or redo: a state the
+   * page is made to show (a task's status from its register), not something the person did. Today it
+   * covers a checklist's flags.
+   */
+  untracked(run: () => void): void {
+    const was = this.keepHistory
+    this.keepHistory = false
+    try {
+      run()
+    } finally {
+      this.keepHistory = was
+    }
   }
 
   /**

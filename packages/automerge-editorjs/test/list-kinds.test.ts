@@ -111,6 +111,19 @@ describe('setChecked', () => {
     expect(checkedFlags(blockView(session.doc, 't'))).toEqual([true, false])
   })
 
+  test('a flag written untracked is on the page and sent, but is no step to undo, and keeps the redo stack', () => {
+    const session = seeded()
+    const since = session.heads()
+    session.setChecked('t', [true, true])
+    expect(session.undo()).toBe(true)
+    expect(session.canRedo).toBe(true)
+    session.untracked(() => session.setChecked('t', [true, false]))
+    expect(checkedFlags(blockView(session.doc, 't'))).toEqual([true, false])
+    expect(session.exportSince(since).length).toBeGreaterThan(0)
+    expect(session.canUndo).toBe(false)
+    expect(session.canRedo).toBe(true)
+  })
+
   test('two peers ticking different items both keep their tick', () => {
     const session = seeded()
     const agent = new PageSession(loadPage(session.save(), 'agent'))
