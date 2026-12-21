@@ -1,9 +1,8 @@
 name: CAD publish
 
-# The trusted CAD release publisher. It runs only from the default branch, in
-# the protected `cad-release` environment (required reviewers; the only holder
-# of the publication credential, scoped to the CAD bucket), and publishes one
-# unit's package from a finished CAD WebAssembly run.
+# Publish one qualified CAD package from main. Staging uses the protected
+# cad-release-rehearsal environment. Explicit production uses cad-release.
+# Each writer has its own bucket-scoped credential and required reviewer.
 #
 # The candidate is data here. Its commit is checked out beside this trusted
 # checkout only so the trusted scripts can hash its sources; none of its
@@ -16,6 +15,12 @@ name: CAD publish
 on:
   workflow_dispatch:
     inputs:
+      destination:
+        description: Protected publication destination
+        type: choice
+        required: true
+        options: [staging, production]
+        default: staging
       run_id:
         description: The CAD WebAssembly run whose package to publish
         required: true
@@ -42,16 +47,18 @@ permissions:
   actions: read
 
 concurrency:
-  group: cad-publish-${{ inputs.unit }}
+  group: cad-publish-${{ inputs.unit }}${{ inputs.destination == 'staging' && '-rehearsal' || '' }}
   cancel-in-progress: false
 
 jobs:
   publish:
     name: Publish ${{ inputs.unit }}
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.destination == 'production' || inputs.destination == 'staging')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    environment: cad-release
+    environment: ${{ inputs.destination == 'staging' && 'cad-release-rehearsal' || 'cad-release' }}
+    outputs:
+      selection: ${{ steps.rehearsal.outputs.selection }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -141,6 +148,7 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
       - name: Verify and publish
+        if: inputs.destination == 'production'
         env:
           UNIT: ${{ inputs.unit }}
           SHA: ${{ steps.run.outputs.sha }}
@@ -156,6 +164,7 @@ jobs:
           # publish.mjs was hidden by `| tee` and the step passed. Run
           # 49480880976 refused spatial on provenance and still showed success.
           set -o pipefail
+          node scripts/cad/rehearsal/index.mjs guard production
           node scripts/cad/publish.mjs "$UNIT" "$RUNNER_TEMP/package" \
             --root "$RUNNER_TEMP/candidate" --commit "$SHA" --repository "$GITHUB_REPOSITORY" \
             --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --approved-qualification-id "$APPROVED_QUALIFICATION" \
@@ -168,3 +177,62 @@ jobs:
             echo
             awk '/^{/ { entry = 1 } entry { print "    " $0 }' "$RUNNER_TEMP/publish.log"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rehearse conditional writes and publish to staging
+        id: rehearsal
+        if: inputs.destination == 'staging'
+        env:
+          UNIT: ${{ inputs.unit }}
+          SHA: ${{ steps.run.outputs.sha }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ steps.run.outputs.attempt }}
+          APPROVED_QUALIFICATION: ${{ inputs.approved_qualification_id }}
+          THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
+          THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
+          THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID }}
+          THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY }}
+        run: node scripts/cad/rehearsal/index.mjs publish
+
+  read-rehearsal:
+    name: Read staging selection independently
+    needs: publish
+    if: github.ref == 'refs/heads/main' && inputs.destination == 'staging'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: cad-read-rehearsal
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check out reviewed sources as data
+        env:
+          SHA: ${{ inputs.approved_sha }}
+        run: |
+          echo "$SHA" | grep -Eq '^[0-9a-f]{40}$'
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$SHA"
+          git -c core.hooksPath=/dev/null worktree add --detach "$RUNNER_TEMP/candidate" "$SHA"
+      - name: Verify the mapping, manifest and all bytes with the read credential
+        env:
+          UNIT: ${{ inputs.unit }}
+          SHA: ${{ inputs.approved_sha }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          APPROVED_QUALIFICATION: ${{ inputs.approved_qualification_id }}
+          SELECTION: ${{ needs.publish.outputs.selection }}
+          THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
+          THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
+          THEOREM_CAD_R2_READ_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_READ_ACCESS_KEY_ID }}
+          THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY }}
+        run: node scripts/cad/rehearsal/index.mjs read
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cad-rehearsal-selection-${{ inputs.unit }}
+          path: ${{ runner.temp }}/cad-rehearsal-selection.json
+          if-no-files-found: error
+          retention-days: 30
