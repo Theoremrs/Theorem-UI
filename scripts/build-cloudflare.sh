@@ -52,5 +52,8 @@ bun run build:output-frame
 # The browser Q8 producer's pinned code assets ship as Worker static assets;
 # its weights exceed the 25 MiB asset limit and are streamed by the Worker.
 bun scripts/semantic-q8/stage.mjs --code-only
-NITRO_PRESET=cloudflare_module bun --bun vite build
+# The public bootstrap only permits theorem.rs to frame it. Local rehearsals
+# can supply their own separate bootstrap with a matching parent policy.
+VITE_THEOREM_OUTPUT_FRAME_URL="${VITE_THEOREM_OUTPUT_FRAME_URL:-https://theorem-output-frame.travisgilbert-portfolio.workers.dev/__output-frame/v2/}" \
+  NITRO_PRESET=cloudflare_module bun --bun vite build
 bun scripts/semantic-q8/check-output.mjs .output/public
