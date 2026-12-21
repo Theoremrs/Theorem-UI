@@ -1,6 +1,4 @@
 // SOURCING: reveal.js 6.0.2 (the deck: slides, arrow-key and touch navigation, fragments, progress), react-markdown with remark-gfm (a slide's Markdown as the page's own elements), @tanstack/react-query through useNote and editNote (an edit made on a slide is an edit of the note, saved like any other). Capacities' presentation mode, docs.capacities.io/reference/presentation-mode.
-import { checkedFlags, projectPage } from '@theorem/automerge-editorjs'
-import type { PageDocument, ProjectedBlock } from '@theorem/automerge-editorjs'
 import Reveal from 'reveal.js'
 import 'reveal.js/reveal.css'
 import { useQueryClient } from '@tanstack/react-query'
@@ -10,55 +8,11 @@ import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { editNote, isPageNote, useNote } from '@/lib/theorem/notes'
-import { openEngineDocument } from '../engine/document'
+import { heldPage } from '@/components/canvas/slice-markdown'
 import { NoteEditor } from '../note-editor'
 import { pageSlides } from '../page/page-headings'
 import { replaceSlide, splitSlides } from './split-slides'
-import type { Slide } from './split-slides'
 import { useSlidesPrefs } from './slides-state'
-
-function slideBlockMarkdown({ view }: ProjectedBlock): string {
-  if (view.kind === 'heading') {
-    const level = Math.max(1, Math.min(6, Number(view.attrs.level) || 1))
-    return `${'#'.repeat(level)} ${view.text}`
-  }
-  if (view.kind === 'list') {
-    const ordered = view.attrs.style === 'ordered'
-    return view.text
-      .split('\n')
-      .map((line, i) => (ordered ? `${i + 1}. ${line}` : `- ${line}`))
-      .join('\n')
-  }
-  if (view.kind === 'checklist') {
-    const flags = checkedFlags(view)
-    return view.text
-      .split('\n')
-      .map((line, i) => `- [${flags[i] ? 'x' : ' '}] ${line}`)
-      .join('\n')
-  }
-  if (view.kind === 'code') {
-    const lang = typeof view.attrs.language === 'string' ? view.attrs.language : ''
-    return `\`\`\`${lang}\n${view.text}\n\`\`\``
-  }
-  if (view.kind === 'divider') return '---'
-  return view.text
-}
-
-function slidesFromLivePage(doc: PageDocument): Slide[] {
-  const projected = new Map(
-    projectPage(doc).blocks.map((b) => [b.view.id, slideBlockMarkdown(b).trimEnd()]),
-  )
-  return pageSlides(doc).map(({ heading, blockIds }) => ({
-    heading,
-    markdown: blockIds
-      .map((id) => projected.get(id) ?? '')
-      .filter((part) => part.length > 0)
-      .join('\n\n'),
-    ...(blockIds[0] !== undefined && { anchor: blockIds[0] }),
-    from: 0,
-    to: 0,
-  }))
-}
 
 /**
  * A note presented as slides, one per H2 section or divider-separated part.
@@ -81,53 +35,29 @@ export function SlideDeck({
   const markdown = note.data?.markdown ?? ''
   const pageNote =
     note.data !== undefined && isPageNote(note.data) ? note.data : null
-  const page = pageNote !== null
   const editable = prefs.editable && Boolean(note.data?.editable ?? true)
   const ready = note.data !== undefined
-  const liveKey = `${documentId}:${String(page)}:${String(ready)}`
-  const [liveState, setLiveState] = useState<{
-    key: string
-    slides: Slide[]
-  } | null>(null)
-  const liveSlides = liveState?.key === liveKey ? liveState.slides : null
-
+  // Slides at rest are the note's own Markdown (the server's projection: marks, tables, images, embeds).
+  const slides = useMemo(() => splitSlides(markdown), [markdown])
+  // Each slide's first block in the page the note holds, when the page and the Markdown agree on the slides:
+  // what an editor on a slide holds it by, so it stays that slide as the slides around it change.
+  const anchors = useMemo(() => {
+    const held = pageNote === null ? null : heldPage(pageNote)
+    const blocks = held === null ? [] : pageSlides(held)
+    return blocks.length === slides.length ? blocks.map((slide) => slide.blockIds[0]) : []
+  }, [pageNote, slides.length])
+  const anchorsRef = useRef(anchors)
   useEffect(() => {
-    if (!page || !ready) return
-    let cancelled = false
-    let stopChange: (() => void) | undefined
-    let release: (() => Promise<void> | void) | undefined
-    void openEngineDocument(documentId)
-      .then((opened) => {
-        if (cancelled) return
-        release = opened.retain()
-        setLiveState({
-          key: liveKey,
-          slides: slidesFromLivePage(opened.session.doc),
-        })
-        stopChange = opened.session.onChange(() => {
-          if (!cancelled) {
-            setLiveState({
-              key: liveKey,
-              slides: slidesFromLivePage(opened.session.doc),
-            })
-          }
-        })
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-      stopChange?.()
-      void release?.()
-    }
-  }, [documentId, liveKey, page, ready])
-
-  const slides = useMemo(
-    () => (page && liveSlides !== null ? liveSlides : splitSlides(markdown)),
-    [liveSlides, markdown, page],
-  )
+    anchorsRef.current = anchors
+  })
+  // The slide being edited: by position when the person arrived at it, and by its block from then on.
+  const [editAt, setEditAt] = useState<{ index: number; anchor: string | undefined }>({
+    index: 0,
+    anchor: undefined,
+  })
+  const hold = (index: number) => ({ index, anchor: anchorsRef.current[index] })
   const root = useRef<HTMLDivElement>(null)
   const deck = useRef<InstanceType<typeof Reveal> | undefined>(undefined)
-  const [current, setCurrent] = useState(0)
   const here = useRef(0)
   const leave = useRef(() => {})
   useEffect(() => {
@@ -156,11 +86,11 @@ export function SlideDeck({
       const start = useSlidesPrefs.getState().last[documentId] ?? 0
       instance.slide(Math.min(start, Math.max(0, countSlides(element) - 1)))
       here.current = instance.getIndices().h
-      setCurrent(here.current)
+      setEditAt(hold(here.current))
     })
     instance.on('slidechanged', (event) => {
       here.current = (event as unknown as { indexh: number }).indexh
-      setCurrent(here.current)
+      setEditAt(hold(here.current))
       leftAt(documentId, here.current)
     })
     element.focus()
@@ -179,6 +109,13 @@ export function SlideDeck({
     deck.current?.sync()
   }, [count])
 
+  // The slide in the editor is the one held by its block: where the Markdown now puts it, not where it was.
+  const heldAt = editAt.anchor === undefined ? -1 : anchors.indexOf(editAt.anchor)
+  const hostIndex = !editable ? -1 : heldAt >= 0 ? heldAt : editAt.index
+  useEffect(() => {
+    if (hostIndex >= 0 && hostIndex !== here.current) deck.current?.slide(hostIndex)
+  }, [hostIndex])
+
   return (
     <div
       ref={root}
@@ -196,7 +133,7 @@ export function SlideDeck({
       <div className="slides">
         {slides.map((slide, index) => (
           <section key={index} data-slide={index}>
-            {editable && index === current ? (
+            {index === hostIndex ? (
               pageNote !== null ? (
                 <div
                   aria-label="Slide editor"
@@ -208,9 +145,9 @@ export function SlideDeck({
                   <NoteEditor
                     note={pageNote}
                     slice={
-                      slide.anchor === undefined
+                      anchors[index] === undefined
                         ? { slide: index }
-                        : { slideBlock: slide.anchor }
+                        : { slideBlock: anchors[index] }
                     }
                     autoFocus
                   />

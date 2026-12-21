@@ -7,8 +7,6 @@ export type Slide = {
   markdown: string
   /** The slide's first heading, if its text opens with one. */
   heading?: string
-  /** A page's slide: the id of its first block, which keeps it the same slide as the slides around it change. */
-  anchor?: string
   /** `note.slice(from, to)` is `markdown`, so an edit replaces exactly that. */
   from: number
   to: number
