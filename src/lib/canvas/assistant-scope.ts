@@ -8,7 +8,7 @@
 // Canvas A's reply to Canvas B.
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { create } from 'zustand'
-import { openCanvasSnapshot } from '@/lib/patch/open-canvas'
+import { openCanvasSaved, openCanvasSnapshot, useOpenCanvas } from '@/lib/patch/open-canvas'
 
 /** The `objectType` Core reads as "a canvas the assistant can work on". */
 export const CANVAS_OBJECT_TYPE = 'theorem.canvas.patch'
@@ -124,6 +124,13 @@ export function buildSpacesCanvasContextReference(
     excerpt: JSON.stringify({ selectedNodeIds: target.selectedNodeIds }),
   } as unknown as TheoremContextReference
   return { reference, target }
+}
+
+export async function prepareSpacesCanvasContextReference() {
+  const { store } = useOpenCanvas.getState()
+  const scope = buildSpacesCanvasContextReference()
+  if (scope.reference && store) await openCanvasSaved(undefined, store)
+  return scope
 }
 
 /** Look up the origin canvas target for a rendered message in `SpacesAssistantPanel`. */

@@ -31,7 +31,11 @@ export function announceCanvas(
   return () => {
     // A newer canvas may already have taken its place.
     if (useOpenCanvas.getState().store === store)
-      useOpenCanvas.setState({ store: undefined, tools: undefined, selected: [] })
+      useOpenCanvas.setState({
+        store: undefined,
+        tools: undefined,
+        selected: [],
+      })
   }
 }
 
@@ -63,7 +67,7 @@ export function openCanvasSnapshot(): OpenCanvasSnapshot | undefined {
   const { store, selected } = useOpenCanvas.getState()
   const state = store?.getState()
   const patch = state?.view?.patch
-  if (!state || !patch?.id) return undefined
+  if (!state || state.loading || !patch?.id) return undefined
   const chosen = patch.nodes.filter((node) => selected.includes(node.id))
   const only = chosen.length === 1 ? chosen[0] : undefined
   const selectedLabel = only
@@ -83,18 +87,33 @@ export function openCanvasSnapshot(): OpenCanvasSnapshot | undefined {
  * Wait until every change made on the open canvas has been saved, so a message sent
  * from it is read against what the person sees.
  */
-export async function openCanvasSaved(waitMs = 4000): Promise<void> {
-  const saved = useOpenCanvas.getState().store?.getState().settled()
+export async function openCanvasSaved(
+  waitMs = 4000,
+  target?: PatchStore,
+): Promise<void> {
+  const saved = target
+    ? target.getState().waitForSave()
+    : useOpenCanvas.getState().store?.getState().settled()
   if (!saved) return
-  // A save that never answers must not hold a message back for good.
   let timer: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([
-    saved,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, waitMs)
-    }),
-  ])
-  clearTimeout(timer)
+  try {
+    await Promise.race([
+      saved,
+      new Promise<void>((resolve, reject) => {
+        timer = setTimeout(() => {
+          if (target)
+            reject(
+              new Error(
+                'The canvas is still saving. Send again once the edits are saved.',
+              ),
+            )
+          else resolve()
+        }, waitMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**

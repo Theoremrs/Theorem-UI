@@ -52,11 +52,10 @@ import {
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import { useShell } from '@/components/shell/shell-state'
 import {
-  buildSpacesCanvasContextReference,
+  prepareSpacesCanvasContextReference,
   useSpacesAssistantScope,
 } from '@/lib/canvas/assistant-scope'
 import { documentThreadIds } from '@/lib/documents/ask-store'
-import { openCanvasSaved } from '@/lib/patch/open-canvas'
 import { settleKitExpression, useKitClock, useKitSource } from '@/lib/kit/store'
 import {
   describeError,
@@ -1124,9 +1123,8 @@ function useTheoremThreadRuntime() {
             options.runConfig.custom?.theoremRunInput !== true
           // The assistant reads the canvas as it is saved, so what the person just
           // changed is saved before the message that asks about it goes.
-          if (fromSpaces) await openCanvasSaved()
           const spacesScope = fromSpaces
-            ? buildSpacesCanvasContextReference()
+            ? await prepareSpacesCanvasContextReference()
             : undefined
           const references = spacesScope?.reference
             ? [...composerRefs, spacesScope.reference]
