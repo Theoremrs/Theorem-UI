@@ -14,8 +14,7 @@ export type VisibilityApi = {
  * Renders `children` from the first time the panel's tab is shown, and keeps
  * them mounted after. The notes dock renders every panel (`defaultRenderer`
  * "always"), so a tool added as a background tab would otherwise run its
- * loaders on open; Publish and Calendar each read the whole vault that way
- * (files-namespace PLAN.md, "Not in scope here").
+ * loaders on open; Publish and Calendar each read the whole vault that way.
  */
 export function ShownOnce({
   api,

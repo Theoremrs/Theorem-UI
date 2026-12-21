@@ -38,9 +38,8 @@ function countingTool(id: string, order: number, mounted: string[]) {
   })
 }
 
-// files-namespace PLAN.md: the dock keeps every panel rendered, so the tools
-// behind the one in front ran their loaders when a note opened, and some of
-// those read the whole vault.
+// The dock keeps every panel rendered, so the tools behind the one in front
+// ran their loaders when a note opened, and some of those read the whole vault.
 test('a tool behind another loads when its tab is first shown, not when a note opens', async () => {
   window.fetch = fixtureFetch(createFixtureServer())
   fakeVault({ a: '# A\n' }).install()

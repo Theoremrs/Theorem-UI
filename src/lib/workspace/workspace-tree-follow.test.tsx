@@ -14,9 +14,9 @@ import { useWorkspaceTree } from './workspaces'
 
 afterEach(cleanup)
 
-// files-namespace Notes evidence (2026-12-18): a reopened /notes read the
-// whole tree three times at one instant. Each view holding the tree followed
-// the workspace itself, and each answered the event loop's one resync.
+// A reopened /notes once read the whole tree three times at one instant. Each
+// view holding the tree followed the workspace itself, and each answered the
+// event loop's one resync.
 test('one resync reads the tree again once, however many views hold it', async () => {
   const fake = fakeWorkspace({ 'Notes/a.md': 'a', 'Notes/b.md': 'b' })
   let held = 0

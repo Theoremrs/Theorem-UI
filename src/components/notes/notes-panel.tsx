@@ -384,8 +384,7 @@ const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 function SidebarSelection({ order }: { order: NoteOrder }) {
   const marked = useSelection((s) => s.refs.size > 0)
   // Nothing marked reads nothing: the Files paths behind Export come from the
-  // vault's whole listing, which opening Notes must not wait on
-  // (files-namespace PLAN.md, "Not in scope here").
+  // vault's whole listing, which opening Notes must not wait on.
   return marked ? <MarkedNotes order={order} /> : null
 }
 

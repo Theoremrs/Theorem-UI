@@ -249,11 +249,11 @@ test('closing the tools leaves focus where it was when another pane has it', () 
   expect(dock.api.activePanel?.id).toBe('library:books')
 })
 
-// files-namespace Notes evidence (2026-12-18): opening /notes mounted Info
-// though Outline was the tab in front. Putting the tabs in the registry's
-// order moved each tool with dockview's moveTo, which makes the moved tab the
-// group's active one, so every tool it moved was shown for a moment (and the
-// last one moved stayed in front). A tool mounts the first time it is shown.
+// Opening /notes once mounted Info though Outline was the tab in front.
+// Putting the tabs in the registry's order moved each tool with dockview's
+// moveTo, which makes the moved tab the group's active one, so every tool it
+// moved was shown for a moment (and the last one moved stayed in front). A tool
+// mounts the first time it is shown.
 test('putting the tool tabs in order shows none of them and keeps the one in front', () => {
   const element = document.createElement('div')
   document.body.append(element)

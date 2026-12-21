@@ -59,9 +59,8 @@ afterEach(async () => {
   await cleanup()
 })
 
-// files-namespace Notes evidence (2026-12-18): an open note's meta row read
-// the vault's whole Files tree and link graph, though it shows only what the
-// note is and when it was written.
+// An open note's meta row once read the vault's whole Files tree and link
+// graph, though it shows only what the note is and when it was written.
 test("a page's meta row draws without listing the vault", async () => {
   const vault = fakeWorkspace(
     Object.fromEntries(

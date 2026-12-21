@@ -13,7 +13,7 @@ import { connectedEntries, useLocalGraph } from './notes-explore'
 /** What a page is and where it is filed, above its title. */
 export function PageMeta({ documentId }: { documentId: string }) {
   // The note's own entry, not its graph: the graph reads the vault's whole
-  // Files listing (files-namespace PLAN.md, "Not in scope here").
+  // Files listing.
   const { registry } = useClassRegistry()
   const one = useObjectEntry(registry, documentId)
   const folders = useNoteFolders()
