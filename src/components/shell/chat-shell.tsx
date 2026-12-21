@@ -61,7 +61,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, Ref } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
@@ -248,7 +248,75 @@ function DockView() {
   )
 }
 const PANEL = 'panel'
-const SidebarVisible = createContext(true)
+export const SidebarVisible = createContext(true)
+
+/**
+ * Whether a control in the shell can currently be seen and focused. A
+ * collapsed sidebar slot carries `hidden` and `inert`, so both are checked as
+ * well as the browser's own visibility, for environments that do not follow
+ * a hidden ancestor.
+ */
+export function isShellControlVisible(element: HTMLElement): boolean {
+  if (element.closest('[hidden], [inert]')) return false
+  if (typeof element.checkVisibility === 'function')
+    return element.checkVisibility({ visibilityProperty: true })
+  return true
+}
+
+/**
+ * Moves keyboard focus off a navigation control that just left the screen,
+ * whether the sidebar collapsed beside the sheet or became the drawer on a
+ * narrow window. A hidden navigation command hands focus to its visible
+ * counterpart, otherwise to the drawer trigger (or the first visible command).
+ * Returns the control focused, or null when focus stays where it is.
+ */
+export function transferCollapsedNavigationFocus(
+  shell: Element | null | undefined,
+  previous: { element: HTMLElement; inShell: boolean } | null,
+  sidebarVisible: boolean,
+): HTMLElement | null {
+  if (!previous?.inShell) return null
+  const navigationHidden =
+    !sidebarVisible &&
+    Boolean(previous.element.closest('[data-appearance-part="navigation"]'))
+  if (!navigationHidden && isShellControlVisible(previous.element)) return null
+  if (
+    document.activeElement !== document.body &&
+    document.activeElement !== previous.element
+  )
+    return null
+  const controls = [
+    ...(shell?.querySelectorAll<HTMLElement>('button,a,[role="button"]') ?? []),
+  ].filter(isShellControlVisible)
+  const label = previous.element.getAttribute('aria-label')
+  const counterpart = controls.find(
+    (control) => label && control.getAttribute('aria-label') === label,
+  )
+  const trigger = controls.find(
+    (control) => control.getAttribute('aria-label') === 'Open sidebar',
+  )
+  const next = counterpart ?? trigger ?? controls[0] ?? null
+  next?.focus()
+  return next
+}
+
+/**
+ * The split slot the sidebar is placed in. A zero-width split can still
+ * expose its overflow to keyboard navigation, so while the sidebar is not
+ * visible the slot is `hidden` and `inert`, without unmounting its state.
+ */
+export function SidebarSlot({ ref }: { ref?: Ref<HTMLDivElement> }) {
+  const visible = useContext(SidebarVisible)
+  return (
+    <div
+      ref={ref}
+      hidden={!visible}
+      inert={!visible}
+      data-sidebar-slot=""
+      className="h-full w-full"
+    />
+  )
+}
 
 function DrawerGlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
@@ -299,12 +367,7 @@ function GlassPanel() {
 
   return (
     <>
-      <div
-        ref={slot}
-        hidden={!visible}
-        data-sidebar-slot=""
-        className="h-full w-full"
-      />
+      <SidebarSlot ref={slot} />
       {createPortal(
         <FloatingCard grounded={grounded}>
           <ContextPanel />
@@ -412,38 +475,11 @@ function SheetSplit({
     const element = host.current?.querySelector<HTMLElement>('.sheet-split')
     const frame = requestAnimationFrame(() => {
       if (element) split?.layout(element.clientWidth, element.clientHeight)
-      const previous = lastFocus.current
-      if (!previous?.inShell) return
-      const navigationHidden =
-        overlay &&
-        previous.element.closest('[data-appearance-part="navigation"]')
-      if (
-        !navigationHidden &&
-        previous.element.checkVisibility({ visibilityProperty: true })
+      transferCollapsedNavigationFocus(
+        host.current?.closest('.appearance-shell'),
+        lastFocus.current,
+        sidebarVisible,
       )
-        return
-      if (
-        document.activeElement !== document.body &&
-        document.activeElement !== previous.element
-      )
-        return
-      const shell = host.current?.closest('.appearance-shell')
-      const controls = [
-        ...(shell?.querySelectorAll<HTMLElement>('button,a,[role="button"]') ??
-          []),
-      ].filter((control) =>
-        control.checkVisibility({ visibilityProperty: true }),
-      )
-      // A hidden navigation command hands focus to its visible counterpart,
-      // otherwise to the drawer trigger (or the first docked rail command).
-      const label = previous.element.getAttribute('aria-label')
-      const counterpart = controls.find(
-        (control) => label && control.getAttribute('aria-label') === label,
-      )
-      const trigger = controls.find(
-        (control) => control.getAttribute('aria-label') === 'Open sidebar',
-      )
-      ;(counterpart ?? trigger ?? controls[0])?.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [split, sidebarVisible, overlay])
