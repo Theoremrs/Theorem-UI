@@ -1,0 +1,325 @@
+// SOURCING: none — bun:test over the program_run card, the media image and the mixed print,
+// with test/media-theorem's typed fixtures answering the SDK's own requests.
+import { afterEach, beforeAll, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import type { ReactNode } from 'react'
+import { act } from 'react'
+import {
+  ASSET,
+  installMediaFake,
+  png,
+  problem,
+  settledStream,
+} from '../../../test/media-theorem'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import {
+  MixedArtifactEditor,
+  MixedArtifactReply,
+} from '@/components/artifacts/mixed-artifact'
+import {
+  MIXED_PART,
+  readMixedArtifact,
+  threadArtifacts,
+} from '@/components/artifacts/artifact-model'
+import { MediaImage } from '@/components/program/media-image'
+import { ProgramRunPart } from './program-run-part'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+
+let fake: ReturnType<typeof installMediaFake> | undefined
+afterEach(async () => {
+  await cleanup()
+  fake?.restore()
+  fake = undefined
+})
+
+async function view(node: ReactNode) {
+  const route = createRootRoute({ component: () => node })
+  const router = createRouter({
+    routeTree: route,
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+const RUNS = '/api/environment/v1/program-runs'
+const APPROVALS = '/api/environment/v1/program-approvals'
+const ASSET_ROUTE = 'GET /api/media/v1/assets/:asset'
+const EVENTS = 'GET /api/environment/v1/runs/:runId/program-events/stream'
+
+const program = {
+  name: 'Courtyard',
+  authority: 'authorization_commit',
+  nodes: [
+    { id: 'generate', block_id: 'theorem.media.image_generate' },
+    { id: 'artifact', block_id: 'theorem.artifact.compose_mixed' },
+  ],
+  edges: [],
+}
+
+// A `program_run` part in contracts.md C2's shape.
+const part = {
+  type: 'program_run',
+  partId: 'part-1',
+  nodeId: 'graph-1',
+  programId: 'content-1',
+  name: 'Courtyard study',
+  state: 'awaiting_approval',
+  proposalId: 'proposal-1',
+  runId: null,
+  outputs: [],
+  effects: [
+    {
+      nodeId: 'generate',
+      operation: 'theorem.media.image_generate',
+      modelId: 'google/gemini-2.5-flash-image',
+      endpointHost: 'openrouter.ai',
+      outputCount: 1,
+      inputs: [],
+      maxCostMicroUsd: 40_000,
+      billable: true,
+    },
+  ],
+}
+
+// A `run_result` answer in contracts.md C5's shape.
+const finished = {
+  run_id: 'run-1',
+  program_id: 'content-1',
+  status: 'completed',
+  effects: [],
+  outputs: [
+    {
+      name: 'image',
+      nodeId: 'generate',
+      port: 'asset',
+      kind: 'media',
+      value: { assetId: ASSET, mediaType: 'image/png', prompt: 'A courtyard' },
+    },
+  ],
+}
+
+const load =
+  (layout: Record<string, unknown> = {}) =>
+  () => ({
+    node_id: 'graph-1',
+    content_id: 'content-1',
+    program,
+    layout,
+  })
+
+// The part reads only its data; the rest of assistant-ui's part props are not its concern.
+const Part = ProgramRunPart as unknown as (props: {
+  data: unknown
+}) => ReactNode
+const card = (data: unknown) => <Part data={data} />
+
+test('approving sends the quoted graph once, keeps the run on it, and shows the image', async () => {
+  let layout: Record<string, unknown> = {}
+  fake = installMediaFake({
+    tools: {
+      load: () => load(layout)(),
+      authorization: () => ({ authorization: null }),
+      save: (args) => {
+        layout = args.layout
+        return { node_id: 'graph-1', content_id: 'content-1' }
+      },
+      run_result: () => finished,
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-1' }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const { container } = await view(card(part))
+  const approve = await waitFor(() => {
+    const button = buttonNamed(container, 'Approve and run')
+    return button && !button.disabled ? button : undefined
+  })
+  // What it will send is shown before anything is sent.
+  expect(container.textContent).toContain('openrouter.ai')
+  expect(container.textContent).toContain('Up to $0.04')
+  expect(fake.at('POST', RUNS)).toEqual([])
+
+  await click(approve)
+  const image = await waitFor(() => container.querySelector('img'))
+  expect(image.getAttribute('src')).toStartWith('blob:')
+  expect(image.getAttribute('alt')).toBe('A courtyard')
+  const [started] = fake.at('POST', RUNS)
+  expect(fake.at('POST', RUNS)).toHaveLength(1)
+  expect(started!.body.approval_receipt_id).toBe('receipt-1')
+  expect(started!.body.agency_proposal_id).toBe('proposal-1')
+  expect(started!.body.options.invocation_id).toBe('chat:part-1')
+  expect(layout.last_run_id).toBe('run-1')
+  expect(buttonNamed(container, 'Open graph')).toBeDefined()
+  expect(buttonNamed(container, 'Use as input')).toBeDefined()
+  expect(container.textContent).toContain('Provenance')
+})
+
+test('reopening the chat follows the run kept on the graph and starts no other', async () => {
+  fake = installMediaFake({
+    tools: { load: load({ last_run_id: 'run-1' }), run_result: () => finished },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  const { container } = await view(card(part))
+  await waitFor(() => container.querySelector('img'))
+  expect(buttonNamed(container, 'Approve and run')).toBeUndefined()
+  expect(fake.at('POST', RUNS)).toEqual([])
+  expect(fake.at('POST', APPROVALS)).toEqual([])
+})
+
+test('stopping following leaves the run alone; cancel is its own request', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({ ...finished, status: 'running', outputs: [] }),
+      cancel_run: () => ({}),
+    },
+    routes: { [EVENTS]: () => settledStream([]) },
+  })
+  const { container } = await view(
+    card({ ...part, state: 'started', runId: 'run-1' }),
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Stop following')))
+  await waitFor(() => container.textContent.includes('Stopped following'))
+  expect(fake.actions()).not.toContain('cancel_run')
+
+  await click(buttonNamed(container, 'Cancel run')!)
+  await waitFor(() => fake!.actions().includes('cancel_run'))
+  expect(fake.at('POST', RUNS)).toEqual([])
+})
+
+test('a failed run says why, and an edited graph cannot be approved as proposed', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({
+        ...finished,
+        status: 'failed',
+        outputs: [],
+        settlement: { message: 'The provider refused the prompt.' },
+      }),
+    },
+  })
+  const failed = await view(card({ ...part, state: 'started', runId: 'run-1' }))
+  await waitFor(() =>
+    failed.container.textContent.includes('The provider refused the prompt.'),
+  )
+  await cleanup()
+
+  const edited = await view(card({ ...part, programId: 'content-0' }))
+  await waitFor(() => edited.container.textContent.includes('graph changed'))
+  expect(buttonNamed(edited.container, 'Approve and run')!.disabled).toBe(true)
+})
+
+test('an image that cannot be read says so; a readable one is drawn', async () => {
+  let answer: () => Response = () =>
+    problem(404, 'media_asset_not_found', 'gone')
+  fake = installMediaFake({ routes: { [ASSET_ROUTE]: () => answer() } })
+  const missing = await view(<MediaImage assetId={ASSET} alt="Study" />)
+  await waitFor(() => missing.container.querySelector('[role="alert"]'))
+  expect(missing.container.querySelector('img')).toBeNull()
+
+  // A page answered in place of bytes is not an image either.
+  answer = () =>
+    new Response('<html></html>', { headers: { 'content-type': 'text/html' } })
+  await click(buttonNamed(missing.container, 'Try again')!)
+  await waitFor(() =>
+    missing.container.textContent.includes('did not answer an image'),
+  )
+
+  answer = png
+  await click(buttonNamed(missing.container, 'Try again')!)
+  await waitFor(() => missing.container.querySelector('img'))
+})
+
+const mixed = {
+  artifactId: 'mixed:1',
+  title: 'Courtyard print',
+  revision: 1,
+  parameters: {},
+  mediaSlots: {
+    hero: { slotId: 'hero', assetId: ASSET, generationId: 'g', prompt: '' },
+  },
+}
+const SLOT = '/api/artifacts/v1/mixed/mixed%3A1/slots/second'
+
+test('a mixed_artifact part is an artifact of the thread, not a hidden part', () => {
+  const data = { partId: 'p', artifactId: 'mixed:1', revision: 1, title: 'T' }
+  expect(readMixedArtifact(data)?.kind).toBe('mixed')
+  const found = threadArtifacts([
+    {
+      id: 'm',
+      role: 'assistant',
+      content: [{ type: 'data', name: MIXED_PART, data }],
+    },
+  ] as never)
+  expect([...found.keys()]).toEqual(['mixed:1'])
+  expect(readMixedArtifact({ title: 'no id' })).toBeUndefined()
+})
+
+test('the print shows its image, and placing it twice generates nothing', async () => {
+  fake = installMediaFake({
+    routes: {
+      'GET /api/artifacts/v1/mixed/:id': () => ({ artifact: mixed }),
+      'POST /api/artifacts/v1/mixed/:id/slots/:slot': () => ({
+        artifact: {
+          ...mixed,
+          revision: 2,
+          mediaSlots: {
+            ...mixed.mediaSlots,
+            second: { ...mixed.mediaSlots.hero, slotId: 'second' },
+          },
+        },
+      }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const artifact = readMixedArtifact({ artifactId: 'mixed:1', revision: 1 })!
+  const reply = await view(<MixedArtifactReply artifact={artifact} latest />)
+  await waitFor(() => reply.container.querySelector('img'))
+  expect(buttonNamed(reply.container, 'Edit')).toBeDefined()
+  await cleanup()
+
+  const { container } = await view(<MixedArtifactEditor artifactId="mixed:1" />)
+  const input = await waitFor(() =>
+    container.querySelector<HTMLInputElement>('input[placeholder]'),
+  )
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(input, 'second')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click(buttonNamed(container, 'Place there too')!)
+  await waitFor(() => container.textContent.includes('Revision 2'))
+  const [bound] = fake.at('POST', SLOT)
+  expect(bound!.body).toEqual({ assetId: ASSET })
+  expect(fake.at('POST', RUNS)).toEqual([])
+  expect(fake.at('POST', '/api/media/v1/generate')).toEqual([])
+})
