@@ -16,6 +16,7 @@ import { NotePageEditor } from './note-page-editor'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { pageEditorIn } from './page-editors'
+import type { PageEditor } from './page-editors'
 
 const DOCUMENT = 'page-embed-actions'
 const PANE = 'pane-page-embeds'
@@ -109,7 +110,7 @@ const option = (label: string) =>
     (el) => el.textContent.includes(label),
   )
 
-const shape = (editor: { page: () => never }) =>
+const shape = (editor: PageEditor) =>
   outline(editor.page()).ordered.map(([id]) => {
     const view = blockView(editor.page(), id)
     return [view.kind, view.text] as const
