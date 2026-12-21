@@ -466,3 +466,100 @@ describe('link editor', () => {
     )
   })
 })
+
+describe('typed menus on one line', () => {
+  const typeInto = async (input: HTMLElement, text: string) =>
+    act(async () => {
+      input.textContent = text
+      mounted!.select(0, text.length)
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text.at(-1) ?? '', inputType: 'insertText' }))
+      await settle()
+    })
+  const enter = async (input: HTMLElement) =>
+    act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await settle()
+    })
+
+  test('when two menus match one line only the one nearest the caret opens, and Enter picks once', async () => {
+    const picked: string[] = []
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          trigger="@"
+          allowSpaces
+          label="Mention"
+          items={[{ id: 'ada', label: 'Ada', onSelect: () => void picked.push('@') }]}
+        />
+        <InsertMenu
+          trigger="/"
+          label="Blocks"
+          items={[{ id: 'blk', label: 'Block', onSelect: () => void picked.push('/') }]}
+        />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await typeInto(input, '@ada /')
+    // A menu that just closed stays in the page while it animates out; only an open one is on screen.
+    const open = document.querySelectorAll('.ec-insert-menu[data-open] [role="listbox"]')
+    expect(open).toHaveLength(1)
+    expect(open[0]?.getAttribute('aria-label')).toBe('Blocks')
+    await enter(input)
+    expect(picked).toEqual(['/'])
+  })
+
+  test('a menu that needs a mark stays closed in a block whose kind holds none', async () => {
+    mounted = await mount([paragraph('')], {
+      capabilities: () => ({ editable: true, marks: ['bold'] }),
+    })
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          trigger="#"
+          requiresMark="link"
+          items={[{ id: 'tag', label: '#todo', onSelect: () => undefined }]}
+        />
+      </Editorcn>,
+    )
+    await typeInto(mounted.input(0), 'x #to')
+    expect(document.querySelectorAll('.ec-insert-menu[data-open]')).toHaveLength(0)
+  })
+
+  test('a pick that waits can ask where the query is now, and gets the text typed meanwhile', async () => {
+    let seen: { before: string; end: number } | null | undefined
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu
+          trigger="[["
+          allowSpaces
+          closeSequence="]]"
+          items={[
+            {
+              id: 'road',
+              label: 'Roadmap',
+              prefiltered: true,
+              onSelect: async (_caret, _range, live) => {
+                await gate
+                const now = live()
+                seen = now && { before: now.range.before, end: now.range.end }
+              },
+            },
+          ]}
+        />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await typeInto(input, 'See [[Road')
+    await enter(input)
+    await typeInto(input, 'See [[Roadmap')
+    await act(async () => {
+      release()
+      await settle()
+    })
+    expect(seen).toEqual({ before: 'See [[Roadmap', end: 13 })
+  })
+})

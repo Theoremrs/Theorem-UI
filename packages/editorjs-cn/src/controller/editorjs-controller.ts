@@ -454,6 +454,11 @@ export class EditorJsController implements EditorController {
     return null
   }
 
+  /** What the owner allows in block `blockId`: whether it takes text, which marks, whether it moves. */
+  capabilityOf(blockId: string): BlockCapability {
+    return this.#capability(blockId)
+  }
+
   #capability(blockId: string): BlockCapability {
     if (this.#capabilities === undefined) return EDITABLE
     const block = this.#editor.blocks.getById(blockId)

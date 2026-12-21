@@ -11,6 +11,7 @@ import {
 
 import type { ActionDescriptor, CaretTarget } from '../controller/types.ts'
 import { useActions, useEditorcn } from './context.tsx'
+import { useMenuSlot } from './menu-slot.ts'
 
 export interface InsertTriggerRange {
   readonly start: number
@@ -31,6 +32,11 @@ export interface InsertMenuItem {
   readonly onSelect: (
     caret: CaretTarget,
     range: InsertTriggerRange,
+    /**
+     * Where the typed trigger and query are now, for a pick that waits (a lookup) before it writes: the
+     * person may have kept typing. Null when the caret has left the query.
+     */
+    live: () => { readonly caret: CaretTarget; readonly range: InsertTriggerRange } | null,
   ) => void | Promise<void>
 }
 
@@ -62,6 +68,8 @@ export interface InsertMenuProps {
   /** When true, hide the popover instead of showing `emptyLabel` when zero options match. */
   readonly hideWhenEmpty?: boolean
   readonly maxQuery?: number
+  /** Opens only in blocks whose kind holds this mark (a link menu where a link cannot be written). */
+  readonly requiresMark?: string
 }
 
 function textBeforeCaret(): string | null {
@@ -81,6 +89,16 @@ function textBeforeCaret(): string | null {
   range.setStart(input, 0)
   range.setEnd(focus, selection.focusOffset)
   return range.toString()
+}
+
+/** Whether the block at `caret` is one that can hold `mark`. */
+function holdsMark(
+  controller: { capabilityOf: (blockId: string) => { editable: boolean; marks?: readonly string[] } },
+  caret: CaretTarget,
+  mark: string,
+): boolean {
+  const capability = controller.capabilityOf(caret.at.blockId)
+  return capability.editable && (capability.marks === undefined || capability.marks.includes(mark))
 }
 
 function matchesText(
@@ -158,6 +176,7 @@ export function InsertMenu({
   emptyLabel,
   hideWhenEmpty = false,
   maxQuery = 32,
+  requiresMark,
 }: InsertMenuProps) {
   const { controller, labels, icons, container, run } = useEditorcn()
   const [state, setState] = useState<Open | null>(null)
@@ -176,30 +195,58 @@ export function InsertMenu({
   )
   const all = useActions(filter)
 
+  /** The query the person has now, when it is still the one `current` opened; null once the caret left it. */
+  const liveQuery = useCallback(
+    (current: Open) => {
+      const caret = controller.captureSelection()
+      const before = textBeforeCaret()
+      if (caret?.kind !== 'caret' || before === null) return null
+      if (caret.at.blockId !== current.caret.at.blockId) return null
+      const matched = matchTrigger(before, trigger, { allowSpaces, closeSequence, maxQuery })
+      if (matched === null || matched.triggerStart !== current.triggerStart) return null
+      return {
+        caret,
+        range: { start: current.start, end: caret.at.offset, before, triggerStart: current.triggerStart },
+      }
+    },
+    [allowSpaces, closeSequence, controller, maxQuery, trigger],
+  )
+
+  // One menu answers when several match the line; the others behave as if closed.
+  const wins = useMenuSlot(
+    controller,
+    state === null ? null : state.triggerStart * 8 + Math.min(trigger.length, 7),
+  )
+  const shown = wins ? state : null
+
   const options = useMemo((): readonly ResolvedOption[] => {
-    if (state === null) return []
+    if (shown === null) return []
     if (items !== undefined) {
       const list =
-        typeof items === 'function' ? items(state.query, state.caret) : items
+        typeof items === 'function' ? items(shown.query, shown.caret) : items
       return list
-        .filter((item) => item.prefiltered || matchesText(item, state.query))
+        .filter((item) => item.prefiltered || matchesText(item, shown.query))
         .map((item) => ({
           id: item.id,
           label: item.label,
           detail: item.detail,
           icon: item.icon,
           select: async (current: Open) => {
-            await item.onSelect(current.caret, {
-              start: current.start,
-              end: current.caret.at.offset,
-              before: current.before,
-              triggerStart: current.triggerStart,
-            })
+            await item.onSelect(
+              current.caret,
+              {
+                start: current.start,
+                end: current.caret.at.offset,
+                before: current.before,
+                triggerStart: current.triggerStart,
+              },
+              () => liveQuery(current),
+            )
           },
         }))
     }
     return all
-      .filter((action) => action.enabled && matchesText(action, state.query))
+      .filter((action) => action.enabled && matchesText(action, shown.query))
       .map((action) => ({
         id: action.id,
         label: action.label,
@@ -210,7 +257,7 @@ export function InsertMenu({
           })
         },
       }))
-  }, [all, items, run, state])
+  }, [all, items, liveQuery, run, shown])
 
   useEffect(() => {
     if (active >= options.length && options.length > 0) {
@@ -220,10 +267,10 @@ export function InsertMenu({
 
   useEffect(() => {
     queryCallback.current?.(
-      state === null ? null : state.query,
-      state === null ? null : state.caret,
+      shown === null ? null : shown.query,
+      shown === null ? null : shown.caret,
     )
-  }, [state])
+  }, [shown])
 
   const close = useCallback((rememberDismissed = false) => {
     setState((prev) => {
@@ -240,6 +287,10 @@ export function InsertMenu({
     const caret = controller.captureSelection()
     const before = textBeforeCaret()
     if (caret?.kind !== 'caret' || before === null) {
+      dismissedKey.current = null
+      return close()
+    }
+    if (requiresMark !== undefined && !holdsMark(controller, caret, requiresMark)) {
       dismissedKey.current = null
       return close()
     }
@@ -267,7 +318,7 @@ export function InsertMenu({
         triggerStart,
       }
     })
-  }, [allowSpaces, close, closeSequence, controller, maxQuery, trigger])
+  }, [allowSpaces, close, closeSequence, controller, maxQuery, requiresMark, trigger])
 
   const pick = useCallback(
     async (option: ResolvedOption) => {
@@ -299,7 +350,7 @@ export function InsertMenu({
     }
   }, [controller, refresh, state])
 
-  const visible = state !== null && (!hideWhenEmpty || options.length > 0)
+  const visible = shown !== null && (!hideWhenEmpty || options.length > 0)
 
   useEffect(() => {
     const root = controller.root
@@ -359,12 +410,12 @@ export function InsertMenu({
   const anchor = useMemo(
     () => ({
       getBoundingClientRect: () =>
-        state === null
+        shown === null
           ? new DOMRect()
-          : (controller.geometry(state.caret) ?? new DOMRect()),
+          : (controller.geometry(shown.caret) ?? new DOMRect()),
       ...(controller.root !== null && { contextElement: controller.root }),
     }),
-    [controller, state],
+    [controller, shown],
   )
 
   return (
