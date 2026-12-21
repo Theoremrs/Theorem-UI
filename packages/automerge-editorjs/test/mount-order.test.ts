@@ -120,3 +120,64 @@ for (const removalPath of ['during mount', 'after mount', 'through the editor'])
     }
   })
 }
+
+test('failed initial paint tears down the binding before retry', async () => {
+  const session = new PageSession(createPage('failed-paint'))
+  session.createBlock('heading', { kind: 'heading', text: 'Original' }, null, { at: 'first' })
+  const holder = document.createElement('div')
+  document.body.append(holder)
+  const failure = new Error('initial paint')
+  const errors: unknown[] = []
+  let destroyed = 0
+  let reads = 0
+  let lateChange = () => {}
+  const EditorWithFailedPaint = function (options: ConstructorParameters<EditorFactory>[0]) {
+    const notify = options.onChange as (api: unknown, event: unknown) => void
+    lateChange = () => notify(undefined, { type: 'block-added', detail: { target: { id: 'heading' } } })
+    const editor = new EditorJS(options as ConstructorParameters<typeof EditorJS>[0])
+    const ready = editor.isReady.then(() => {
+      editor.blocks.getBlocksCount = () => {
+        reads += 1
+        throw failure
+      }
+      const destroy = editor.destroy.bind(editor)
+      editor.destroy = () => {
+        destroyed += 1
+        destroy()
+        throw new Error('cleanup failed after destroy')
+      }
+    })
+    Object.defineProperty(editor, 'isReady', { value: ready })
+    return editor
+  } as unknown as EditorFactory
+  const heads = session.heads()
+  let retry: Awaited<ReturnType<typeof mountPage>> | undefined
+  try {
+    await expect(mountPage({
+      session, holder, EditorJS: EditorWithFailedPaint, onError: (error) => errors.push(error),
+    })).rejects.toBe(failure)
+    expect(destroyed).toBe(1)
+    expect(holder.querySelector('.codex-editor')).toBeNull()
+    retry = await mountPage({ session, holder, EditorJS: EditorJS as unknown as EditorFactory })
+    lateChange()
+    holder.dispatchEvent(new Event('page-check'))
+    expect(reads).toBe(1)
+    expect(session.heads()).toEqual(heads)
+    expect(errors.map(String)).toEqual(['Error: cleanup failed after destroy'])
+    const element = holder.querySelector('[contenteditable="true"]')
+    if (element === null) throw new Error('retry has no editable heading')
+    element.textContent = 'Edited after retry'
+    retry.flush()
+    expect(blockView(session.doc, 'heading').text).toBe('Edited after retry')
+    const peer = new PageSession(loadPage(A.save(session.doc), 'retry-peer'))
+    const beforeRemote = peer.heads()
+    peer.createBlock('body', { kind: 'paragraph', text: 'Remote body' }, null, { at: 'last' })
+    session.importRemote(peer.exportSince(beforeRemote))
+    expect(holder.textContent).toContain('Remote body')
+    expect(reads).toBe(1)
+    expect(errors.map(String)).toEqual(['Error: cleanup failed after destroy'])
+  } finally {
+    retry?.destroy()
+    holder.remove()
+  }
+})

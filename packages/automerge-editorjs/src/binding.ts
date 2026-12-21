@@ -243,6 +243,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   let pending: MutationEventLike[] = []
   let ready = false
+  let destroyed = false
   let flushing = false
   let lastLocal = 0
   // What the person changed in the DOM since the last flush, from a MutationObserver (immediate, unlike
@@ -260,6 +261,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     tools,
     readOnly,
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
+      if (destroyed) return
       pending.push(...(Array.isArray(event) ? event : [event]))
       if (ready) flush(false)
     },
@@ -668,16 +670,41 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
-  // The session can receive changes while Editor.js draws the initial snapshot.
-  // Catch up before enabling editing so a flush never interprets missing rows
-  // from that snapshot as blocks the person deleted.
-  if (session.doc !== initialDoc) {
-    const visible = outline(session.doc).ordered
-    if (initial.length > 0 || visible.length > 0) {
-      reconcile(new Set(visible.map(([id]) => id)), true)
-    }
+  function destroy(): void {
+    if (destroyed) return
+    destroyed = true
+    observer.disconnect()
+    pending = []
+    holder.removeEventListener('keydown', onKey, true)
+    holder.removeEventListener('page-check', onCheck)
+    unsubscribe()
+    unsubscribeBeforeRemote()
+    editor.destroy()
   }
-  paintDepths()
+
+  try {
+    // The session can receive changes while Editor.js draws the initial snapshot.
+    // Catch up before enabling editing so a flush never interprets missing rows
+    // from that snapshot as blocks the person deleted.
+    if (session.doc !== initialDoc) {
+      const visible = outline(session.doc).ordered
+      if (initial.length > 0 || visible.length > 0) {
+        reconcile(new Set(visible.map(([id]) => id)), true)
+      }
+    }
+    paintDepths()
+  } catch (error) {
+    try {
+      destroy()
+    } catch (cleanupError) {
+      try {
+        report(cleanupError)
+      } finally {
+        throw error
+      }
+    }
+    throw error
+  }
 
   return {
     editor,
@@ -735,14 +762,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       placeCaret(site.element, at, tool)
       return true
     },
-    destroy() {
-      observer.disconnect()
-      holder.removeEventListener('keydown', onKey, true)
-      holder.removeEventListener('page-check', onCheck)
-      unsubscribe()
-      unsubscribeBeforeRemote()
-      editor.destroy()
-    },
+    destroy,
   }
 }
 
