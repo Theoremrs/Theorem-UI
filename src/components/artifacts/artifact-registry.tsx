@@ -153,6 +153,21 @@ export const UI_CONTRIBUTIONS: ReadonlyArray<ArtifactContribution> = [
     locators: ['entity', 'table_rows'],
     followsTheme: true,
   }),
+  // An editable print Theorem composed from stored images. In the reply it
+  // shows its images; the larger view edits its slots. Neither runs code.
+  contribution('theorem.mixed', 'Editable artifact', {
+    provider: 'theorem-ui',
+    kinds: ['mixed'],
+    media: ['application/json'],
+    presentations: [
+      presentation('artifact_native', 'theorem-mixed.reply', ['preview']),
+      presentation('artifact_native', 'theorem-mixed', [
+        'thing',
+        'interactive',
+      ]),
+    ],
+    followsTheme: true,
+  }),
   // An interactive scene the agent wrote, on SceneOS. In the reply it is the
   // whole surface, with its own Expand and Ask; in a panel it fills the
   // panel in its full layout. Its code runs only in the scene's sandboxed
@@ -340,7 +355,9 @@ async function headOf<TForm extends SavedPublication['form']>(
   if (!latest || !artifact.documentId) return undefined
   const head = await appDocumentFor(artifact.documentId).load()
   if (!head.publication)
-    throw new Error(head.unreadable ?? `The saved ${head.form} could not be read.`)
+    throw new Error(
+      head.unreadable ?? `The saved ${head.form} could not be read.`,
+    )
   return head.publication.form === form
     ? (head.publication as Extract<SavedPublication, { form: TForm }>)
     : undefined
@@ -395,6 +412,11 @@ const SOURCES: Record<
   }),
   'theorem.graph': (artifact) => ({
     noun: '',
+    mediaType: 'application/json',
+    load: inline(artifact),
+  }),
+  'theorem.mixed': (artifact) => ({
+    noun: 'Artifact record',
     mediaType: 'application/json',
     load: inline(artifact),
   }),

@@ -47,6 +47,8 @@ export type TheoremArtifact = {
 }
 
 export const ARTIFACT_PART = 'theorem-artifact'
+/** Theorem's `mixed_artifact` chat part: an editable print and its image slots. */
+export const MIXED_PART = 'theorem-mixed_artifact'
 
 type Json = Record<string, unknown>
 
@@ -145,13 +147,46 @@ export function readSceneArtifact(data: unknown): TheoremArtifact | undefined {
   }
 }
 
+/**
+ * A `mixed_artifact` part as the artifact it is: one identity per artifact, one revision
+ * per saved revision. The panel reads the current revision from Theorem; the part only
+ * says which artifact this reply made.
+ */
+export function readMixedArtifact(data: unknown): TheoremArtifact | undefined {
+  const outer = object(data)
+  const part = text(outer.artifactId) ? outer : object(outer.payload)
+  const artifactId = text(part.artifactId)
+  if (!artifactId) return undefined
+  const revision = typeof part.revision === 'number' ? part.revision : 0
+  const title = text(part.title) ?? 'Editable artifact'
+  return {
+    partId: text(part.partId) ?? text(outer.partId) ?? artifactId,
+    artifactId,
+    revision: `${artifactId}@${revision}`,
+    kind: 'mixed',
+    rendererId: 'theorem-mixed',
+    contractVersion: 'theorem-mixed-artifact-v1',
+    lifecycle: 'ready',
+    patchSequence: revision,
+    title,
+    content: JSON.stringify(part.artifact ?? {}, null, 2),
+    language: undefined,
+    fallbackText: title,
+    payloadRef: undefined,
+    runId: text(part.runId),
+    sourceTool: undefined,
+  }
+}
+
 /** The artifact a data part carries, if it carries one. */
 function partArtifact(part: { name: string; data: unknown }) {
   return part.name === ARTIFACT_PART
     ? readArtifact(part.data)
     : part.name === SCENE_PART
       ? readSceneArtifact(part.data)
-      : undefined
+      : part.name === MIXED_PART
+        ? readMixedArtifact(part.data)
+        : undefined
 }
 
 /**
@@ -274,6 +309,8 @@ export function kindLabel(artifact: TheoremArtifact): string {
       return 'Interface'
     case 'scene':
       return 'Scene'
+    case 'mixed':
+      return 'Editable artifact'
     case 'output':
     case 'anywidget':
       return 'Interactive output'

@@ -1,0 +1,279 @@
+// SOURCING: @assistant-ui/react data parts (mounted by theorem-parts), @tanstack/react-query
+// for the saved program, its run result and the mutations, lib/program/run for the same
+// approve, start and event-follow calls the canvas makes, components/program's effect quote
+// and run outputs, @tanstack/react-router to open the graph, coss Badge and ui Button.
+//
+// Theorem's `program_run` part: a graph chat saved for a media request. The run belongs to
+// Theorem, not to this message, so closing the chat loses nothing: the card finds the run
+// by the part, or by the pointer on the saved graph.
+import type { DataMessagePartComponent } from '@assistant-ui/react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { Badge } from '@/components/coss/badge'
+import { EffectQuotes } from '@/components/program/effect-quotes'
+import { RunOutputs } from '@/components/program/run-outputs'
+import { Button } from '@/components/ui/button'
+import {
+  cancelRun,
+  loadProgram,
+  programAuthorization,
+  programKeys,
+  runResult,
+} from '@/lib/program/api'
+import { isLiveRun, readProgramRunPart } from '@/lib/program/media-contracts'
+import type { ProgramRunPart as Part } from '@/lib/program/media-contracts'
+import {
+  authorizationFrom,
+  followRunEvents,
+  rememberRun,
+  startDetachedRun,
+} from '@/lib/program/run'
+import type { LiveRunEvent } from '@/lib/program/store'
+import { describeError } from '@/lib/theorem/client'
+
+const POLL_MS = 1500
+const EVENTS_SHOWN = 4
+
+/** The run's node events while it is followed; node outputs come from run_result. */
+function useRunEvents(runId: string | undefined, follow: boolean) {
+  const client = useQueryClient()
+  const [seen, setSeen] = useState<{
+    runId?: string
+    events: Array<LiveRunEvent>
+  }>({ events: [] })
+  useEffect(() => {
+    if (!runId || !follow) return
+    const controller = new AbortController()
+    // A follow reads the log from its start, so an event already held is passed over.
+    void followRunEvents(runId, controller.signal, (event) =>
+      setSeen((held) => {
+        const events = held.runId === runId ? held.events : []
+        const last = events.at(-1)
+        return last && event.sequence <= last.sequence
+          ? held
+          : { runId, events: [...events, event] }
+      }),
+    )
+      .catch(() => undefined) // run_result is what says how it went
+      .finally(() => {
+        if (!controller.signal.aborted)
+          void client.invalidateQueries({ queryKey: programKeys.result(runId) })
+      })
+    return () => controller.abort()
+  }, [runId, follow, client])
+  return seen.runId === runId ? seen.events : []
+}
+
+function Failure({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="text-xs break-words text-destructive">
+      {children}
+    </p>
+  )
+}
+
+function ProgramRunCard({ part }: { part: Part }) {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const [started, setStarted] = useState<string>()
+  const [stopped, setStopped] = useState(false)
+  const saved = useQuery({
+    queryKey: programKeys.load(part.nodeId),
+    queryFn: () => loadProgram(part.nodeId),
+    retry: false,
+  })
+  // The part names a run once Theorem started it; one approved here is kept on the graph.
+  const runId =
+    started ?? part.runId ?? saved.data?.layout?.last_run_id ?? undefined
+  const result = useQuery({
+    queryKey: programKeys.result(runId),
+    queryFn: () => runResult(runId!),
+    enabled: Boolean(runId) && !stopped,
+    retry: false,
+    refetchInterval: (query) =>
+      isLiveRun(query.state.data?.status) ? POLL_MS : false,
+  })
+  const status = result.data?.status
+  const live =
+    isLiveRun(status) || Boolean(runId && !result.data && !result.error)
+  const events = useRunEvents(runId, live && !stopped)
+
+  const changed = saved.data && saved.data.content_id !== part.programId
+  const approve = useMutation({
+    mutationFn: async () => {
+      const program = saved.data!.program
+      // The canvas's own path: spend an authorization that exists, else approve.
+      const authorization =
+        (await programAuthorization(program)) ??
+        (await authorizationFrom(part.proposalId!))
+      const id = await startDetachedRun(program, authorization, {
+        // One card starts one run, however often it is pressed or reloaded.
+        invocation_id: `chat:${part.partId}`,
+        pinned_nodes: saved.data!.layout?.pins ?? {},
+        tweaks: {},
+      })
+      setStarted(id)
+      await rememberRun(part.nodeId, id)
+      return id
+    },
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
+  })
+  const cancel = useMutation({ mutationFn: cancelRun })
+
+  const origin = {
+    runId,
+    programId: result.data?.program_id,
+    operationOf: (nodeId: string) =>
+      saved.data?.program.nodes.find((node) => node.id === nodeId)?.block_id,
+  }
+  const failed =
+    status && !live && status !== 'completed' && status !== 'parked'
+  const awaiting = !runId && part.state === 'awaiting_approval'
+  return (
+    <div
+      data-slot="program-run"
+      data-run={runId}
+      className="my-3 flex w-full max-w-md flex-col gap-2 rounded-artifact border border-separator bg-artifact p-3 text-xs text-ink-muted"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-medium text-ink">
+          {part.name}
+        </p>
+        {status && (
+          <Badge size="sm" variant={failed ? 'error' : 'secondary'}>
+            {status.replaceAll('_', ' ')}
+          </Badge>
+        )}
+      </div>
+
+      {(awaiting || (runId && !result.data?.outputs.length)) && (
+        <EffectQuotes quotes={part.effects} />
+      )}
+
+      {awaiting && (
+        <>
+          <p role="status">Waiting for your approval. Nothing has been sent.</p>
+          {changed && (
+            <p>
+              The graph changed since this was proposed. Open it to run the
+              current version.
+            </p>
+          )}
+          <Button
+            size="xs"
+            className="self-start"
+            disabled={
+              !saved.data ||
+              !part.proposalId ||
+              Boolean(changed) ||
+              approve.isPending
+            }
+            onClick={() => approve.mutate()}
+          >
+            {approve.isPending ? 'Starting' : 'Approve and run'}
+          </Button>
+        </>
+      )}
+
+      {live && runId && (
+        <>
+          <p role="status">
+            {stopped
+              ? 'Stopped following. The run continues in Theorem.'
+              : 'Running in Theorem. You can close this chat.'}
+          </p>
+          <ol aria-label="Run progress" className="flex flex-col gap-0.5">
+            {events.slice(-EVENTS_SHOWN).map((event) => (
+              <li key={event.sequence}>
+                {event.node_id} {event.kind.replaceAll('_', ' ')}
+              </li>
+            ))}
+          </ol>
+          <div className="flex gap-1">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setStopped((now) => !now)}
+            >
+              {stopped ? 'Follow again' : 'Stop following'}
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate(runId)}
+            >
+              Cancel run
+            </Button>
+          </div>
+        </>
+      )}
+
+      {result.data && result.data.outputs.length > 0 && (
+        <>
+          {result.data.program_id !== part.programId && (
+            <p role="status">From a later version of this graph.</p>
+          )}
+          <RunOutputs outputs={result.data.outputs} origin={origin} />
+        </>
+      )}
+      {failed && (
+        <Failure>
+          {result.data?.settlement?.message ??
+            result.data?.settlement?.code ??
+            `The run ended ${status}.`}
+        </Failure>
+      )}
+      {status === 'completed' && result.data?.outputs.length === 0 && (
+        <Failure>The run finished without a result to show.</Failure>
+      )}
+
+      {saved.error && (
+        <Failure>
+          Could not open the graph. {describeError(saved.error)}
+        </Failure>
+      )}
+      {result.error && (
+        <>
+          <Failure>
+            Could not read the run. {describeError(result.error)}
+          </Failure>
+          <Button
+            size="xs"
+            variant="outline"
+            className="self-start"
+            onClick={() => void result.refetch()}
+          >
+            Try again
+          </Button>
+        </>
+      )}
+      {approve.error && <Failure>{describeError(approve.error)}</Failure>}
+      {cancel.error && <Failure>{describeError(cancel.error)}</Failure>}
+
+      <Button
+        size="xs"
+        variant="ghost"
+        className="self-start"
+        onClick={() =>
+          void navigate({ to: '/canvas', search: { program: part.nodeId } })
+        }
+      >
+        Open graph
+      </Button>
+    </div>
+  )
+}
+
+export const ProgramRunPart: DataMessagePartComponent = ({ data }) => {
+  const part = readProgramRunPart(data)
+  return part ? (
+    <ProgramRunCard key={part.partId} part={part} />
+  ) : (
+    <p role="alert" className="text-xs text-destructive">
+      This program run could not be read.
+    </p>
+  )
+}

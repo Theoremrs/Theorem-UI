@@ -1,10 +1,13 @@
 // SOURCING: lib/program/media-api (react-query over Theorem's mixed artifact and media
 // routes), components/program/media-image for the authenticated bytes, lib/program/reuse,
-// coss Input and ui Button. An edit binds a stored asset to a slot: a new revision of the
-// artifact, never a new generation.
+// the artifact panel's own store to open the larger view, coss Input and ui Button. An edit
+// binds a stored asset to a slot: a new revision of the artifact, never a new generation.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Input } from '@/components/coss/input'
+import { useOpenMode } from '@/components/shell/modes'
+import type { RendererProps } from './artifact-registry'
+import { ArtifactPlacement, useArtifactView } from './artifact-view'
 import { ImageFileButton, MediaImage } from '@/components/program/media-image'
 import { Button } from '@/components/ui/button'
 import {
@@ -137,3 +140,52 @@ export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
     </div>
   )
 }
+
+/** The reply's own card: the artifact's images as they are now, and Edit. */
+export function MixedArtifactReply({ artifact, latest }: RendererProps) {
+  const found = useMixedArtifact(artifact.artifactId)
+  const inline = useContext(ArtifactPlacement) === 'inline'
+  const openMode = useOpenMode()
+  const edit = () => {
+    useArtifactView
+      .getState()
+      .open(artifact.artifactId, latest ? undefined : artifact.revision)
+    // The dock is chat's; from a page the larger view is there.
+    if (inline) void openMode('chat')
+  }
+  return (
+    <div
+      data-slot="mixed-artifact-card"
+      className="my-3 flex w-full max-w-md flex-col gap-2 rounded-artifact border border-separator bg-artifact p-3"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-medium">{artifact.title}</p>
+        <Button size="xs" variant="outline" onClick={edit}>
+          Edit
+        </Button>
+      </div>
+      {found.error ? (
+        <p role="alert" className="text-xs text-destructive">
+          Could not open this artifact. {describeError(found.error)}
+        </p>
+      ) : !found.data ? (
+        <p role="status" className="text-xs text-ink-faint">
+          Opening the artifact
+        </p>
+      ) : (
+        Object.values(found.data.mediaSlots).map((slot) => (
+          <MediaImage
+            key={slot.slotId}
+            assetId={slot.assetId}
+            alt={slot.prompt || `Image in slot ${slot.slotId}`}
+          />
+        ))
+      )}
+    </div>
+  )
+}
+
+/** The panel's view of the same artifact, editable. */
+export const MixedArtifactPanel = ({ artifact }: RendererProps) => (
+  <MixedArtifactEditor artifactId={artifact.artifactId} />
+)

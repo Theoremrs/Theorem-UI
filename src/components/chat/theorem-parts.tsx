@@ -44,9 +44,12 @@ import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.a
 import { thingProps, toolState } from '@/lib/face/things'
 import {
   ARTIFACT_PART,
+  MIXED_PART,
   readArtifact,
+  readMixedArtifact,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import { ProgramRunPart } from '@/components/chat/program-run-part'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
 import { SkillLoadPart } from '@/components/chat/skill-load-part'
@@ -127,6 +130,18 @@ const ArtifactPart: DataMessagePartComponent = ({ data }) => {
     />
   ) : (
     <PartNotice name="theorem-artifact" />
+  )
+}
+
+const MixedPart: DataMessagePartComponent = ({ data }) => {
+  const artifact = readMixedArtifact(data)
+  return artifact ? (
+    <ArtifactMessage
+      key={`${artifact.artifactId}:${artifact.revision}`}
+      artifact={artifact}
+    />
+  ) : (
+    <PartNotice name={MIXED_PART} />
   )
 }
 
@@ -1299,6 +1314,9 @@ const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
 const RENDERERS = (
   [
     [ARTIFACT_PART, ArtifactPart],
+    // An editable print, and a media graph chat saved and Theorem runs.
+    [MIXED_PART, MixedPart],
+    ['theorem-program_run', ProgramRunPart],
     [SCENE_PART, ScenePart],
     ['theorem-review_answer', ReviewAnswerPart],
     ['theorem-reasoning_summary', ReasoningSummaryPart],
