@@ -4,12 +4,15 @@
 // What a person does in a card that shows part of a note, and what the page and the card hold after.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { blockView, outline } from '@theorem/automerge-editorjs'
+import { QueryClient } from '@tanstack/react-query'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
+import { cardTarget } from '@/components/notes/blocks/card-target'
 import { fakeVault } from '@/components/notes/blocks/fake-vault'
 import { closeEngineDocuments, openEngineDocument } from '@/components/notes/engine/document'
+import { settleNote } from '@/lib/theorem/notes'
 import { useCanvasView } from './canvas-view'
 import { NoteNodeView } from './note-node'
 import type { NoteNode } from './note-node'
@@ -105,6 +108,56 @@ test('pasting a heading as large as the root in a section card keeps the rest of
       .map((id) => blockView(doc.session.doc, id))
       .find((view) => view.text === 'Same level')?.attrs.level
     expect(level).toBe(3)
+  } finally {
+    restore()
+  }
+}, 30000)
+
+const typeInto = async (element: HTMLElement, text: string) => {
+  await act(async () => {
+    element.textContent = text
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+    await settleNote(new QueryClient(), 'b')
+  })
+}
+
+test('a section card is bound to its heading block once, when it resolves, not on every keystroke in the heading', async () => {
+  const restore = fakeVault({ b: B }, { pages: true }).install()
+  try {
+    const bound: string[] = []
+    const view = await editingCard('b#Setup', 2, (next) => bound.push(next))
+    await waitFor(() => bound.length >= 1)
+    const heading = view.container.querySelectorAll<HTMLElement>('[contenteditable="true"]')[0]!
+    for (const text of ['Se', 'Set', 'Setu', 'Setup 2']) await typeInto(heading, text)
+    expect(bound).toHaveLength(1)
+    // Leaving the heading is when its new name is kept.
+    await act(async () => {
+      heading.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    expect(bound).toHaveLength(2)
+    expect(cardTarget(bound[1]!).slice).toMatchObject({ heading: 'Setup 2' })
+    expect(cardTarget(bound[1]!).slice?.headingBlockId).toBe(cardTarget(bound[0]!).slice?.headingBlockId)
+  } finally {
+    restore()
+  }
+}, 30000)
+
+test('clearing the heading of a section card never turns it into a block card, and the name is not kept empty', async () => {
+  const restore = fakeVault({ b: B }, { pages: true }).install()
+  try {
+    const bound: string[] = []
+    const view = await editingCard('b#Setup', 2, (next) => bound.push(next))
+    await waitFor(() => bound.length >= 1)
+    const heading = view.container.querySelectorAll<HTMLElement>('[contenteditable="true"]')[0]!
+    await typeInto(heading, '')
+    await act(async () => {
+      heading.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
+    for (const ref of bound) {
+      expect(cardTarget(ref).slice?.block).toBeUndefined()
+      expect(cardTarget(ref).slice?.headingBlockId).toBeTruthy()
+    }
+    expect(bound).toHaveLength(1)
   } finally {
     restore()
   }

@@ -141,6 +141,10 @@ test('renaming a section heading and remounting with a duplicate heading stays b
     await act(async () => {
       await settleNote(new QueryClient(), 'b')
     })
+    // The new name is kept when the person leaves the heading.
+    await act(async () => {
+      headingEl.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
     expect(boundRef).toMatch(/^b#Renamed%20Setup\^/)
 
     // Unmount and cold-close open engine documents, then append a duplicate '## Setup' section on the server page.

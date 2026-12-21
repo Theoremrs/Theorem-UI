@@ -23,6 +23,11 @@ export function cardTarget(ref: string): CardTarget {
   const documentId = ref.slice(0, hash)
   const raw = ref.slice(hash + 1)
   if (!raw) return { documentId }
+  // A section held by its heading block alone (`doc##id`): `#` in a name is always encoded, so this is only that.
+  if (raw.startsWith('#')) {
+    const headingBlockId = safeDecode(raw.slice(1)).trim()
+    return headingBlockId ? { documentId, slice: { headingBlockId } } : { documentId }
+  }
   const decodedAll = safeDecode(raw)
   if (!decodedAll) return { documentId }
   if (raw.startsWith('^') || decodedAll.startsWith('^')) {
@@ -51,7 +56,9 @@ export const cardRef = ({ documentId, slice }: CardTarget) =>
   slice?.block
     ? `${documentId}#^${slice.block}`
     : slice?.headingBlockId
-      ? `${documentId}#${encodeURIComponent(slice.heading ?? '')}^${encodeURIComponent(slice.headingBlockId)}`
+      ? slice.heading
+        ? `${documentId}#${encodeURIComponent(slice.heading)}^${encodeURIComponent(slice.headingBlockId)}`
+        : `${documentId}##${encodeURIComponent(slice.headingBlockId)}`
       : slice?.heading
         ? `${documentId}#${encodeURIComponent(slice.heading)}`
         : documentId

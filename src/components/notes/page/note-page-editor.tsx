@@ -620,6 +620,8 @@ export function NotePageEditor({
     let stopCommitted: (() => void) | null = null
     let stopOwnerSync: (() => void) | null = null
     let stopSliceWatch: (() => void) | null = null
+    let stopFocusWatch: (() => void) | null = null
+    let keepName: (() => void) | null = null
     let unregister: (() => void) | null = null
 
     void (async () => {
@@ -856,11 +858,39 @@ export function NotePageEditor({
               : sliceSpec.kind === 'block'
                 ? sliceSpec.blockId
                 : undefined
-          let lastHeadingText =
-            sliceSpec.kind === 'section' &&
-            document.session.doc.blocks[sliceSpec.headingBlockId] !== undefined
+          // The section's name is kept when the heading is left (and when this editor closes), not on every
+          // keystroke in it, and never empty: a card keeps the name it had until the heading has one again.
+          let keptName =
+            sliceSpec.kind === 'section'
               ? blockView(document.session.doc, sliceSpec.headingBlockId).text
-              : undefined
+              : ''
+          keepName = () => {
+            const latest = latestSliceRef.current
+            if (
+              sliceSpec.kind !== 'section' ||
+              latest === undefined ||
+              !onBindSliceRef.current ||
+              lockedRootHeadingId !== undefined ||
+              document.session.doc.blocks[sliceSpec.headingBlockId] ===
+                undefined
+            ) {
+              return
+            }
+            const name = blockView(document.session.doc, sliceSpec.headingBlockId).text
+            if (name.trim() === '' || name === keptName) return
+            keptName = name
+            onBindSliceRef.current({
+              ...latest,
+              heading: name,
+              headingBlockId: sliceSpec.headingBlockId,
+            })
+          }
+          const onFocusOut = (event: FocusEvent) => {
+            const row = (event.target as Element | null)?.closest<HTMLElement>('.ce-block[data-id]')
+            if (row?.dataset.id === rootId) keepName?.()
+          }
+          element.addEventListener('focusout', onFocusOut)
+          stopFocusWatch = () => element.removeEventListener('focusout', onFocusOut)
           stopSliceWatch = document.session.onChange((change) => {
             if (lockedRootHeadingId !== undefined) {
               queueMicrotask(() => {
@@ -880,21 +910,6 @@ export function NotePageEditor({
               'resolved'
             ) {
               setAttempt((value) => value + 1)
-              return
-            }
-            const currentText = blockView(document.session.doc, rootId).text
-            if (
-              sliceSpec.kind === 'section' &&
-              lockedRootHeadingId === undefined &&
-              onBindSliceRef.current &&
-              currentText !== lastHeadingText
-            ) {
-              lastHeadingText = currentText
-              onBindSliceRef.current({
-                ...latest,
-                heading: currentText,
-                headingBlockId: rootId,
-              })
             }
           })
         }
@@ -933,6 +948,8 @@ export function NotePageEditor({
       stopCommitted?.()
       stopOwnerSync?.()
       stopSliceWatch?.()
+      stopFocusWatch?.()
+      keepName?.()
       unregister?.()
       made?.dispose()
       setController(undefined)
