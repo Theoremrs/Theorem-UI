@@ -2,7 +2,7 @@
 // (TR-NC-012). Connects Theorem's host page to the tenant- and grant-isolated
 // `/api/artifacts/v1/notebooks/:notebook_id/sessions/:session_id` routes with
 // CSRF + Idempotency-Key + leaseEpoch fencing, 50ms JSON patch debounce,
-// immediate binary buffer flush, 500ms self-echo suppression, SHA-256 verified
+// immediate binary buffer flush, SHA-256 verified
 // ArtifactStore blob resolution, and authenticated EventSource SSE push.
 // Zero network access or credentials ever enter the opaque-origin output iframe.
 import { digestBytes } from '../blocks/artifact-runtime'
@@ -22,7 +22,6 @@ import type {
 
 export const NOTEBOOK_RUNTIME_ROUTE = '/api/artifacts/v1/notebooks'
 export const DEFAULT_COMM_DEBOUNCE_MS = 50
-export const DEFAULT_ECHO_GRACE_MS = 500
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -42,19 +41,6 @@ function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
-function scalarEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (
-    a !== null &&
-    b !== null &&
-    typeof a === 'object' &&
-    typeof b === 'object'
-  ) {
-    return JSON.stringify(a) === JSON.stringify(b)
-  }
-  return false
-}
-
 export interface LiveKernelCommBinding {
   notebookId: string
   sessionId: string
@@ -69,7 +55,6 @@ export type FetchLike = (
 
 export interface LiveKernelCommClientOptions extends LiveKernelCommBinding {
   debounceMs?: number
-  echoGraceMs?: number
   fetchFn?: FetchLike
   mutateFn?: typeof mutate
   readBlobBytes?: (digest: string) => Promise<Uint8Array>
@@ -150,7 +135,6 @@ export function createLiveKernelCommClient(
   options: LiveKernelCommClientOptions,
 ): LiveKernelCommClient {
   const debounceMs = options.debounceMs ?? DEFAULT_COMM_DEBOUNCE_MS
-  const echoGraceMs = options.echoGraceMs ?? DEFAULT_ECHO_GRACE_MS
   const fetchFn =
     options.fetchFn ?? ((input, init) => window.fetch(input, init))
   const mutateFn = options.mutateFn ?? mutate
@@ -184,9 +168,7 @@ export function createLiveKernelCommClient(
     if (debounceTimer !== null) clearTimeout(debounceTimer)
     debounceTimer = null
     pendingPatch = {}
-    recentWrites.clear()
   }
-  const recentWrites = new Map<string, { value: unknown; expiresAt: number }>()
 
   const clearAttachTimeout = () => {
     clearTimeout(attachTimer)
@@ -216,85 +198,10 @@ export function createLiveKernelCommClient(
     options.onStatusChange?.(next)
   }
 
-  const recordOutgoingKeys = (
-    patch: Record<string, unknown>,
-    hasBinaryForKey: Set<string>,
-  ) => {
-    const expiresAt = Date.now() + echoGraceMs
-    for (const [k, v] of Object.entries(patch)) {
-      if (!hasBinaryForKey.has(k)) {
-        recentWrites.set(k, { value: v, expiresAt })
-      }
-    }
-  }
-
-  const filterEchoedDelta = (
-    delta: Record<string, unknown>,
-    bufferPaths: ReadonlyArray<ReadonlyArray<string | number>>,
-  ): Record<string, unknown> => {
-    const now = Date.now()
-    const binaryTopKeys = new Set(
-      bufferPaths
-        .map((p) => (p[0] !== undefined ? String(p[0]) : ''))
-        .filter(Boolean),
-    )
-    const filtered: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(delta)) {
-      if (binaryTopKeys.has(key)) {
-        filtered[key] = val
-        continue
-      }
-      const recent = recentWrites.get(key)
-      if (recent) {
-        if (recent.expiresAt < now) {
-          recentWrites.delete(key)
-        } else if (scalarEqual(recent.value, val)) {
-          continue
-        }
-      }
-      filtered[key] = val
-    }
-    return filtered
-  }
-
-  const applyServerResponse = async (
-    payload: NotebookCommMutationResponse,
-    version: number,
-  ): Promise<void> => {
-    const current = () =>
-      !isDisposed() &&
-      generation === version &&
-      currentStatus.state === 'connected'
-    if (!current()) return
-    if (payload.closed || payload.comm?.closed) {
-      setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
-      return
-    }
-    if (payload.stateDelta) {
-      const bPaths = payload.bufferPaths ?? []
-      const filtered = filterEchoedDelta(payload.stateDelta, bPaths)
-      const resolvedBuffers = await resolveWireBuffers(
-        payload.buffers,
-        readBlob,
-      )
-      if (!current()) return
-      if (Object.keys(filtered).length > 0 || resolvedBuffers.length > 0) {
-        options.onRemoteUpdate(filtered, resolvedBuffers, bPaths)
-      }
-    }
-    if (payload.customMessages) {
-      for (const msg of payload.customMessages) {
-        const bufs = await resolveWireBuffers(msg.buffers, readBlob)
-        if (!current()) return
-        options.onRemoteCustom(msg.content, bufs)
-      }
-    }
-  }
-
   const postComm = async (
     body: Record<string, unknown>,
     version: number,
-  ): Promise<NotebookCommMutationResponse> => {
+  ): Promise<void> => {
     const assertWritable = () => {
       if (
         isDisposed() ||
@@ -351,7 +258,11 @@ export function createLiveKernelCommClient(
       }
       const result = (await response.json()) as NotebookCommMutationResponse
       assertWritable()
-      return result
+      // Native mutations publish their updates and custom messages on the
+      // session stream. The HTTP copy can arrive on either side of newer events.
+      if (result.closed || result.comm?.closed) {
+        setStatus({ state: 'closed', reason: 'Kernel comm closed.' })
+      }
     })
   }
 
@@ -361,17 +272,11 @@ export function createLiveKernelCommClient(
     bufferPaths: ReadonlyArray<ReadonlyArray<string | number>>,
   ): Promise<void> => {
     const version = generation
-    const binaryTop = new Set(
-      bufferPaths
-        .map((p) => (p[0] !== undefined ? String(p[0]) : ''))
-        .filter(Boolean),
-    )
-    recordOutgoingKeys(patch, binaryTop)
     const wireBuffers = buffers.map((ab) => ({
       base64: bytesToBase64(new Uint8Array(ab)),
       mediaType: 'application/octet-stream',
     }))
-    const answer = await postComm(
+    await postComm(
       {
         action: 'update',
         stateDelta: patch,
@@ -380,7 +285,6 @@ export function createLiveKernelCommClient(
       },
       version,
     )
-    await applyServerResponse(answer, version)
   }
 
   const flushPending = async (): Promise<void> => {
@@ -424,7 +328,7 @@ export function createLiveKernelCommClient(
         base64: bytesToBase64(new Uint8Array(ab)),
         mediaType: 'application/octet-stream',
       }))
-      const answer = await postComm(
+      await postComm(
         {
           action: 'custom',
           content,
@@ -432,7 +336,6 @@ export function createLiveKernelCommClient(
         },
         version,
       )
-      await applyServerResponse(answer, version)
     },
     async closeComm() {
       if (debounceTimer !== null) {
@@ -441,8 +344,7 @@ export function createLiveKernelCommClient(
       }
       pendingPatch = {}
       const version = generation
-      const answer = await postComm({ action: 'close' }, version)
-      await applyServerResponse(answer, version)
+      await postComm({ action: 'close' }, version)
     },
     connectEvents() {
       if (isDisposed() || sse || currentStatus.state !== 'connecting') return
@@ -489,12 +391,8 @@ export function createLiveKernelCommClient(
             if (event.type === 'comm_custom') {
               options.onRemoteCustom(event.content, buffers)
             } else {
-              const delta = filterEchoedDelta(
-                event.stateDelta,
-                event.bufferPaths,
-              )
-              if (Object.keys(delta).length || buffers.length)
-                options.onRemoteUpdate(delta, buffers, event.bufferPaths)
+              if (Object.keys(event.stateDelta).length || buffers.length)
+                options.onRemoteUpdate(event.stateDelta, buffers, event.bufferPaths)
             }
           })
           .catch((error: unknown) => {

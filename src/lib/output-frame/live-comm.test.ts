@@ -142,7 +142,7 @@ describe('live AFM comm protocol and model', () => {
 })
 
 describe('LiveKernelCommClient host transport', () => {
-  test('debounces scalar state updates (50ms), suppresses 500ms self-echoes, resolves ArtifactStore blobs, and surfaces 409 lease supersession', async () => {
+  test('debounces scalar state writes, delivers SSE buffers, and surfaces HTTP 409 lease supersession', async () => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = []
     const blobBytes = enc.encode('binary-tensor-payload-from-kernel')
     const blobDigest = await sha256Prefixed(blobBytes)
@@ -172,6 +172,11 @@ describe('LiveKernelCommClient host transport', () => {
     const statuses: Array<string> = []
 
     const source = Object.assign(new EventTarget(), { close() {} })
+    const emit = (type: string, data: Record<string, unknown>) =>
+      source.dispatchEvent(new MessageEvent(type, {
+        data: JSON.stringify({ type, sessionId: 'sess-1', commId: 'comm-1', leaseEpoch: 3, ...data }),
+      }))
+    const receivedCustom = Promise.withResolvers<void>()
     const client = createLiveKernelCommClient({
       eventSourceFactory: () => source as unknown as EventSource,
       notebookId: 'nb-1',
@@ -179,7 +184,6 @@ describe('LiveKernelCommClient host transport', () => {
       commId: 'comm-1',
       leaseEpoch: 3,
       debounceMs: 25,
-      echoGraceMs: 500,
       fetchFn: async (input, init) => {
         const url =
           typeof input === 'string'
@@ -211,44 +215,28 @@ describe('LiveKernelCommClient host transport', () => {
           )
         }
         if (body.action === 'update') {
-          const delta = (body.stateDelta ?? {}) as Record<string, unknown>
-          const count = typeof delta.count === 'number' ? delta.count : 0
-          return Response.json({
-            comm: {
-              ...initialComm,
-              state: { ...initialComm.state, ...delta, doubled: count * 2 },
-            },
-            // Echoes count (should be suppressed by echoGraceMs) + derived doubled (must arrive!) + blob-backed buffer
-            stateDelta: { count, doubled: count * 2, tensor: null },
+          const stateDelta = { count: 5, doubled: 10, tensor: null }
+          const event = {
+            stateDelta,
             bufferPaths: [['tensor']],
-            buffers: [
-              {
-                digest: blobDigest,
-                bytes: blobBytes.byteLength,
-                mediaType: 'application/octet-stream',
-              },
-            ],
-            customMessages: [],
-            commsHeads: ['head-2'],
-          })
+            buffers: [{ digest: blobDigest, bytes: blobBytes.byteLength }],
+          }
+          emit('comm_update', event)
+          return Response.json(event)
         }
         if (body.action === 'custom') {
-          return Response.json({
-            comm: initialComm,
-            customMessages: [
+          const message = {
+            content: { reply: 'ack', sent: body.content },
+            buffers: [
               {
-                content: { reply: 'ack', sent: body.content },
-                buffers: [
-                  {
-                    digest: await sha256Prefixed(new Uint8Array([5, 6, 7])),
-                    bytes: 3,
-                    base64: toBase64(new Uint8Array([5, 6, 7])),
-                  },
-                ],
+                digest: await sha256Prefixed(new Uint8Array([5, 6, 7])),
+                bytes: 3,
+                base64: toBase64(new Uint8Array([5, 6, 7])),
               },
             ],
-            commsHeads: ['head-2'],
-          })
+          }
+          emit('comm_custom', message)
+          return Response.json({ customMessages: [message] })
         }
         return Response.json({ closed: true, commsHeads: ['head-3'] })
       },
@@ -264,8 +252,10 @@ describe('LiveKernelCommClient host transport', () => {
       },
       onRemoteUpdate: (delta, buffers, bufferPaths) =>
         remoteUpdates.push({ delta, buffers, bufferPaths }),
-      onRemoteCustom: (content, buffers) =>
-        remoteCustoms.push({ content, buffers }),
+      onRemoteCustom: (content, buffers) => {
+        remoteCustoms.push({ content, buffers })
+        receivedCustom.resolve()
+      },
       onStatusChange: (status) =>
         statuses.push(`${status.state}:${status.reason ?? ''}`),
     })
@@ -286,9 +276,9 @@ describe('LiveKernelCommClient host transport', () => {
     expect(requests[0]!.body.leaseEpoch).toBe(3)
     expect(requests[0]!.body.stateDelta).toEqual({ count: 5, label: 'a' })
 
-    // Echoed `count: 5` was suppressed, while Python-computed `doubled: 10` and blob-backed `tensor` arrived!
+    // The ordered stream delivers kernel state and the blob-backed tensor.
     expect(remoteUpdates).toHaveLength(1)
-    expect(remoteUpdates[0]!.delta).toEqual({ doubled: 10, tensor: null })
+    expect(remoteUpdates[0]!.delta).toEqual({ count: 5, doubled: 10, tensor: null })
     expect(remoteUpdates[0]!.bufferPaths).toEqual([['tensor']])
     expect(new TextDecoder().decode(remoteUpdates[0]!.buffers[0])).toBe(
       'binary-tensor-payload-from-kernel',
@@ -298,6 +288,7 @@ describe('LiveKernelCommClient host transport', () => {
     await client.sendCustom({ cmd: 'compute' }, [new Uint8Array([1, 2]).buffer])
     expect(requests).toHaveLength(2)
     expect(requests[1]!.body.action).toBe('custom')
+    await receivedCustom.promise
     expect(remoteCustoms).toHaveLength(1)
     expect(remoteCustoms[0]!.content).toEqual({
       reply: 'ack',
@@ -551,3 +542,94 @@ describe('native snapshot attachment lifecycle', () => {
     }
   })
 })
+
+test.each([
+  ['update', 'before'],
+  ['update', 'after'],
+  ['custom', 'before'],
+  ['custom', 'after'],
+] as const)(
+  'delivers ordered SSE state and custom messages when HTTP %s returns %s SSE',
+  async (action, order) => {
+    const source = Object.assign(new EventTarget(), { close() {} })
+    const reply = Promise.withResolvers<Response>()
+    const posted = Promise.withResolvers<void>()
+    const counts: Array<unknown> = []
+    const messages: Array<unknown> = []
+    const binding = {
+      notebookId: 'n',
+      sessionId: 's',
+      commId: 'c',
+      leaseEpoch: 1,
+    }
+    const emit = (type: string, payload: Record<string, unknown>) =>
+      source.dispatchEvent(
+        new MessageEvent(type, {
+          data: JSON.stringify({
+            ...binding, type, buffers: [], bufferPaths: [], ...payload,
+          }),
+        }),
+      )
+    const client = createLiveKernelCommClient({
+      ...binding,
+      eventSourceFactory: () => source as unknown as EventSource,
+      mutateFn: async (send) =>
+        send({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'id' }),
+      fetchFn: async (_url, init) => {
+        if (init?.method === 'POST') {
+          posted.resolve()
+          return reply.promise
+        }
+        return Response.json({
+          ...binding,
+          schema: 'theorem.notebook-runtime-session/1',
+          status: 'running',
+          comms: {
+            c: {
+              commId: 'c',
+              closed: false,
+              state: { count: 1 },
+              buffers: [],
+              bufferPaths: [],
+            },
+          },
+        })
+      },
+      onRemoteUpdate: (delta) => counts.push(delta.count),
+      onRemoteCustom: (content) => messages.push(content),
+    })
+    try {
+      client.connectEvents()
+      source.dispatchEvent(new Event('open'))
+      await Bun.sleep(0)
+      expect(client.status().state).toBe('connected')
+      if (action === 'update') client.queueStateUpdate({ count: 2 }, [], [])
+      const mutation = action === 'update'
+        ? client.flushStateUpdates()
+        : client.sendCustom({ action: 'increment' }, [])
+      await posted.promise
+      const finish = async () => {
+        reply.resolve(Response.json({
+          stateDelta: { count: 2 }, customMessages: [{ content: 'ack' }],
+        }))
+        await mutation
+      }
+      if (order === 'before') {
+        await finish()
+        expect(messages).toEqual([])
+      }
+      emit('comm_update', { stateDelta: { count: 2 } })
+      emit('comm_custom', { content: 'ack' })
+      emit('comm_update', { stateDelta: { count: 3 } })
+      await Bun.sleep(0)
+      if (order === 'after') await finish()
+      expect(counts.at(-1)).toBe(3)
+      emit('comm_update', { stateDelta: { count: 2 } })
+      await Bun.sleep(0)
+      expect(counts).toEqual([1, 2, 3, 2])
+      expect(messages).toEqual(['ack'])
+    } finally {
+      client.dispose()
+    }
+  },
+)

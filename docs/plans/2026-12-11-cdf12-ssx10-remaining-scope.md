@@ -175,3 +175,11 @@ attachment read, the client repeats the read within a bounded attachment
 window. Custom events received during that read retain their delivery order.
 Events missed during disconnection are outside the replay contract. A
 continuous overlap or an unavailable session fails attachment visibly.
+
+Once attached, the session stream is the ordered source of widget state and
+custom messages. Native mutation responses also carry these values, so the
+client uses those responses for request success, refusals and closure only.
+An HTTP response cannot roll back a newer streamed value or deliver a custom
+message twice. Streamed values are applied even when they match an earlier
+local write, since another participant can restore that value after an
+intervening change.

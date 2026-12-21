@@ -229,62 +229,40 @@ const notebookApiMiddleware = async (req, res, next) => {
       res.end(JSON.stringify({ code: 'notebook_comm_closed', detail: 'Comm closed' }))
       return
     }
-    if (body.action === 'update') {
-      const delta = body.stateDelta ?? {}
-      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
+    if (body.action === 'update' || body.action === 'custom') {
+      const isUpdate = body.action === 'update'
+      const delta = isUpdate ? (body.stateDelta ?? {}) : {}
       const ans = await pyRpc({
-        op: 'comm_update',
+        op: isUpdate ? 'comm_update' : 'comm_custom',
         comm_id: commId,
-        state_delta: delta,
-        buffer_paths: body.bufferPaths ?? [],
-        buffers: bufsB64,
+        ...(isUpdate
+          ? { state_delta: delta, buffer_paths: body.bufferPaths ?? [] }
+          : { content: body.content }),
+        buffers: (body.buffers ?? []).map((buffer) => buffer.base64),
       })
-      held.state = { ...held.state, ...delta, ...(ans.state_delta ?? {}) }
-      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
-      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
-        content: m.content,
-        buffers: (m.buffers ?? []).map(sha256Digest),
+      const stateDelta = { ...delta, ...(ans.state_delta ?? {}) }
+      const bufferPaths = ans.buffer_paths ?? []
+      const buffers = (ans.buffers ?? []).map(sha256Digest)
+      const customMessages = (ans.custom_messages ?? []).map((message) => ({
+        content: message.content,
+        buffers: (message.buffers ?? []).map(sha256Digest),
       }))
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          comm: held,
-          stateDelta: { ...delta, ...(ans.state_delta ?? {}) },
-          bufferPaths: ans.buffer_paths ?? [],
-          buffers: wireBufs,
-          customMessages: wireCustom,
-          commsHeads: ['cm-head-2'],
-        }),
-      )
-      return
-    }
-    if (body.action === 'custom') {
-      const bufsB64 = (body.buffers ?? []).map((b) => b.base64)
-      const ans = await pyRpc({
-        op: 'comm_custom',
-        comm_id: commId,
-        content: body.content,
-        buffers: bufsB64,
-      })
-      if (ans.state_delta && Object.keys(ans.state_delta).length > 0) {
-        held.state = { ...held.state, ...ans.state_delta }
+      held.state = { ...held.state, ...stateDelta }
+
+      const identity = { sessionId: 'sess-e2e', leaseEpoch: activeLeaseEpoch, commId }
+      const commsHeads = ['cm-head-2']
+      if (isUpdate || Object.keys(stateDelta).length > 0 || buffers.length > 0) {
+        broadcastSse('comm_update', {
+          ...identity, type: 'comm_update', stateDelta, bufferPaths, buffers, commsHeads,
+        })
       }
-      const wireBufs = (ans.buffers ?? []).map(sha256Digest)
-      const wireCustom = (ans.custom_messages ?? []).map((m) => ({
-        content: m.content,
-        buffers: (m.buffers ?? []).map(sha256Digest),
-      }))
+      for (const message of customMessages) {
+        broadcastSse('comm_custom', { ...identity, type: 'comm_custom', ...message })
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          comm: held,
-          stateDelta: ans.state_delta ?? {},
-          bufferPaths: ans.buffer_paths ?? [],
-          buffers: wireBufs,
-          customMessages: wireCustom,
-          commsHeads: ['cm-head-2'],
-        }),
-      )
+      res.end(JSON.stringify({
+        comm: held, stateDelta, bufferPaths, buffers, customMessages, commsHeads,
+      }))
       return
     }
   }
