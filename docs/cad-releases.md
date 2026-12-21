@@ -150,7 +150,7 @@ credentials or tenant data go under `cad/v1/`.
    pins `vendor/cad/units.json` as well as the executable recipe. The separate
    qualification identity covers the shared CAD script suite, Studio route
    suite, both Bun preloads, lockfile/configuration inputs and each unit's
-   declared tests. Shared qualification includes all five Bun patches and both
+   declared tests. Shared qualification includes all four Bun patches and both
    local archives by their exact declared paths. The trusted identity checks
    declarations against the frozen Bun lock, refuses missing inputs, and
    requires explicit coverage for a new local resolution or workspace.

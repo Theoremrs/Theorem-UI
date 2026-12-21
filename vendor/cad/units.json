@@ -16,7 +16,6 @@
     "test/vite-imports.ts",
     "tsconfig.json",
     "src/server/cad-studio*.ts",
-    "patches/@milkdown%2Fcomponents@7.22.3.patch",
     "patches/@paper-design%2Fshaders@0.0.82.patch",
     "patches/@pierre%2Fdiffs@1.6.1.patch",
     "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch",
