@@ -481,6 +481,19 @@ const unrelatedSiblingStub = {
 }
 
 const pageServer = await servePage('output-frame', [
+  {
+    name: 'e2e:output-frame-wasm-dependencies',
+    // Use the same URL-based WASM initialization as the app's Vite client.
+    config: () => ({
+      optimizeDeps: { exclude: ['@automerge/automerge'] },
+      resolve: {
+        alias: [{
+          find: /^@automerge\/automerge$/,
+          replacement: resolve(root, 'src/lib/sync/automerge/browser.ts'),
+        }],
+      },
+    }),
+  },
   liveNotebookApiPlugin,
   injectBootstrapMeta,
   unrelatedSiblingStub,
@@ -682,8 +695,14 @@ try {
     (await page.locator('#asked-refs').textContent()) || '[]',
   )
   assert.equal(asked.length, 1)
-  assert.ok(asked[0].excerpt.includes('run-live-1'))
-  assert.ok(asked[0].excerpt.includes('artifact:telemetry-follow'))
+  const followView = page.locator('#view-follow [data-slot="theorem-output-frame"]')
+  const followViewId = await followView.getAttribute('data-view-id')
+  assert.ok(followViewId)
+  const { selection } = JSON.parse(asked[0].excerpt)
+  assert.equal(selection.state.runId, 'run-live-1')
+  assert.equal(selection.state.artifactId, 'telemetry-follow')
+  assert.equal(selection.state.viewId, followViewId)
+  assert.equal(selection.entityId, followViewId)
 
   // Close (unmount) Follow view, verify clean teardown (0 iframes inside #view-follow), then reopen!
   await page.locator('#btn-toggle-follow').click()
@@ -699,6 +718,7 @@ try {
     'Selected',
     'selection must survive close/reopen',
   )
+  assert.equal(await followView.getAttribute('data-view-id'), followViewId)
   assert.equal(
     await page.locator('#view-follow [data-slot="run-ref"]').textContent(),
     'run:run-live-1',
