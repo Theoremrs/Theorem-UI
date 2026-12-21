@@ -578,3 +578,16 @@ test('a published page is not opened as a print', async () => {
   expect(fake.calls.filter((call) => call.path.includes('/mixed/'))).toEqual([])
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
+
+test('grants that did not load are an error, not an empty list', async () => {
+  // The lane server today: no grant routes at all.
+  fake = installMediaFake({})
+  const definition = program('authorization_commit', 'external')
+  open({
+    ...definition,
+    approval: { mode: 'preapproved_within_grants', grant_ids: [] },
+  })
+  const { container } = await view(<PermissionSection />)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.textContent).not.toContain('Approve a run to allow repeats')
+})

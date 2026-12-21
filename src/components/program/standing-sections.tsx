@@ -545,7 +545,8 @@ export function PermissionSection() {
               </li>
             ))}
           </ul>
-          {!mine?.length && (
+          {/* Only a list that loaded can be called empty. */}
+          {mine?.length === 0 && (
             <p>Approve a run to allow repeats of it without asking.</p>
           )}
         </>
