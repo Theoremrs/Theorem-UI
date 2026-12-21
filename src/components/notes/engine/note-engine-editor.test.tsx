@@ -37,7 +37,10 @@ import {
   settleClosedEngineNote,
 } from './document'
 import type { EngineDocumentDeps } from './document'
-import { NoteEngineEditor, paneOnScreen } from './note-engine-editor'
+import {
+  NotePageEditor as NoteEngineEditor,
+  paneOnScreen,
+} from '../page/note-page-editor'
 import { pagesServer, SCHEMA } from './test-pages'
 
 const DOCUMENT = 'note-engine-1'

@@ -16,7 +16,7 @@ import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import { closeEngineDocuments, openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
-import { NoteEngineEditor } from './note-engine-editor'
+import { NotePageEditor as NoteEngineEditor } from '../page/note-page-editor'
 import { pagesServer } from './test-pages'
 
 const DOCUMENT = 'note-nested-1'
