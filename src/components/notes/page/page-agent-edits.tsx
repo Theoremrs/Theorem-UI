@@ -6,7 +6,7 @@ import type {
   PageCapabilities,
   PageSession,
 } from '@theorem/automerge-editorjs'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { RefObject } from 'react'
 import { actorName } from '@/components/crm/model'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { isAgentActor, useAgentEdits } from '@/lib/theorem/notes-index/ai'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
+import { useBlockDecorations } from './page-decorations'
 import { insertBlockSpecsInSession } from './page-paste-drop'
 
 /** One agent edit: who made it and what changed, with Undo for that block alone. */
@@ -122,14 +123,14 @@ export function usePageAgentEdits({
   editable,
   holderRef,
   documentRef,
-  revision,
   editsOverride,
 }: {
   documentId: string
   editable: boolean
   holderRef: RefObject<HTMLDivElement | null>
   documentRef: RefObject<NotePageDocument | null>
-  revision: string | undefined
+  /** No longer read: badges redraw when the editor draws a block, not when a revision is read at render. */
+  revision?: string | undefined
   editsOverride?: readonly AgentBlockEdit[]
 }) {
   const fetched = useAgentEdits(documentId)
@@ -148,7 +149,7 @@ export function usePageAgentEdits({
     [activeEdits],
   )
 
-  useEffect(() => {
+  const drawBadges = useCallback(() => {
     const holder = holderRef.current
     if (!holder) return
 
@@ -184,7 +185,8 @@ export function usePageAgentEdits({
         contentEl.append(badge)
       }
     }
-  }, [byBlock, holderRef, revision])
+  }, [byBlock, holderRef])
+  useBlockDecorations(holderRef, drawBadges)
 
   useEffect(() => {
     const holder = holderRef.current

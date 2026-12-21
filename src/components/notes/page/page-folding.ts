@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { RefObject } from 'react'
 import { create } from 'zustand'
 import type { EditorJsController } from 'editorjs-cn/controller'
+import { useBlockDecorations } from './page-decorations'
 import { headingAbove, headingsOf, sectionOf } from './page-headings'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
@@ -128,7 +129,6 @@ export function usePageHeadingFolds({
 
   const key = foldScopeKey(scope, documentId)
   const folded = usePageFolds((state) => state.folds[key] ?? EMPTY_SET)
-  const revision = controller?.getState().revision
 
   const revealBlock = useCallback(
     (blockId: string) => {
@@ -169,10 +169,10 @@ export function usePageHeadingFolds({
   }, [bindingRef, controller, holderRef, key, page])
 
   // Sync disclosure buttons on headings and `hidden="until-found"` on folded section blocks.
-  useEffect(() => {
+  const drawFolds = useCallback(() => {
     const holder = holderRef.current
     const doc = page()
-    if (!holder || !doc || !controller) return
+    if (!holder || !doc) return
 
     const headings = headingsOf(doc)
     const headingIds = new Set(headings.map((h) => h.id))
@@ -229,7 +229,8 @@ export function usePageHeadingFolds({
         delete blockEl.dataset.foldHidden
       }
     }
-  }, [controller, folded, holderRef, page, revision])
+  }, [folded, holderRef, page])
+  useBlockDecorations(holderRef, drawFolds)
 
   // Delegate clicks on `.note-fold-chevron` and sync state on native browser Find `beforematch`.
   useEffect(() => {
