@@ -376,9 +376,12 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   // Read any persisted viewport synchronously on initial render so `<ReactFlow defaultViewport>`
   // and `fitView` never hit a mount-order race before `openView` lands.
   const initialPersistedViewport = useMemo(
-    () =>
-      useScopedCanvasViews.getState().views[canvasViewId]?.viewport ??
-      readPersistedViewport(canvasId, canvasViewId),
+    () => {
+      const view = useScopedCanvasViews.getState().views[canvasViewId]
+      return view?.hasViewport && view.canvasId === canvasId
+        ? view.viewport
+        : readPersistedViewport(canvasId, canvasViewId)
+    },
     [canvasId, canvasViewId],
   )
 
@@ -470,7 +473,11 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
       return { id: node.id, label, kind, status }
     })
 
-  const effectiveDefaultViewport = viewState?.viewport ?? initialPersistedViewport
+  // Opening the scoped view installs a default viewport before React Flow
+  // measures the nodes. Only a restored or completed viewport can skip fit.
+  const effectiveDefaultViewport = viewState?.hasViewport
+    ? viewState.viewport
+    : initialPersistedViewport
   const effectiveFitView = fitView ?? !effectiveDefaultViewport
 
   return (

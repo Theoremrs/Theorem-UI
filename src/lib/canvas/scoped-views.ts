@@ -18,6 +18,8 @@ export type ScopedCanvasViewState = {
   viewId: string
   canvasId: string
   viewport: CanvasViewport
+  /** A restored viewport or the result of a completed pan, zoom, or fit. */
+  hasViewport: boolean
   selection: string[]
   focusedNodeId: string | null
   /** Node currently hosting an active text/code editor so graph shortcuts yield to it (C-02). */
@@ -86,10 +88,6 @@ export function readPersistedViewport(
   return undefined
 }
 
-function loadPersistedViewport(canvasId: string, viewId: string): CanvasViewport {
-  return readPersistedViewport(canvasId, viewId) ?? DEFAULT_VIEWPORT
-}
-
 function savePersistedViewport(canvasId: string, viewId: string, viewport: CanvasViewport): void {
   if (typeof window === 'undefined' || !window.localStorage) return
   try {
@@ -120,11 +118,13 @@ export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => 
     if (existing && existing.canvasId === canvasId) {
       return existing
     }
-    const viewport = initialViewport ?? loadPersistedViewport(canvasId, viewId)
+    const savedViewport = initialViewport ?? readPersistedViewport(canvasId, viewId)
+    const viewport = savedViewport ?? DEFAULT_VIEWPORT
     const created: ScopedCanvasViewState = {
       viewId,
       canvasId,
       viewport,
+      hasViewport: savedViewport !== undefined,
       selection: [],
       focusedNodeId: null,
       activeEditorNodeId: null,
@@ -156,6 +156,7 @@ export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => 
           [viewId]: {
             ...current,
             viewport,
+            hasViewport: true,
             lod: lodForZoom(viewport.zoom),
           },
         },

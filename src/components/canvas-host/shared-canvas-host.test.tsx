@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { useStore } from '@xyflow/react'
 import { act } from 'react'
 import { buttonNamed, cleanup, click, render } from '../../../test/blocks/render'
 import {
@@ -77,6 +78,49 @@ describe('SharedCanvasHost operational consolidation', () => {
       backBtn!.click()
     })
     expect(container.querySelector('[data-slot="shared-canvas-host"]')).not.toBeNull()
+  })
+
+  test('keeps the first fit queued until a viewport is received and does not refit on node updates', async () => {
+    function FitState() {
+      const queued = useStore((state) => state.fitViewQueued)
+      return <output data-fit-queued={queued} />
+    }
+
+    const canvas = (x: number) => (
+      <SharedCanvasProvider>
+        <SharedCanvasHost
+          canvasId="space:canvas:board"
+          canvasViewId="board-view"
+          title="Board"
+          nodes={[{ id: 'note', position: { x, y: 30 }, data: {} }]}
+          edges={[]}
+        >
+          <FitState />
+        </SharedCanvasHost>
+      </SharedCanvasProvider>
+    )
+
+    const { container, rerender } = await render(canvas(80))
+    const isFitQueued = () =>
+      container.querySelector('output')?.getAttribute('data-fit-queued')
+    expect(isFitQueued()).toBe('true')
+
+    const viewport = { x: 96, y: 117, zoom: 0.83 }
+    await act(async () => {
+      useScopedCanvasViews.getState().setViewport('board-view', viewport)
+    })
+    await rerender(canvas(170))
+    expect(isFitQueued()).toBe('false')
+    expect(useScopedCanvasViews.getState().views['board-view']?.viewport).toEqual(
+      viewport,
+    )
+
+    await rerender(null)
+    await rerender(canvas(170))
+    expect(isFitQueued()).toBe('false')
+    expect(useScopedCanvasViews.getState().views['board-view']?.viewport).toEqual(
+      viewport,
+    )
   })
 
   test('isEditableFocusTarget yields canvas shortcuts to Milkdown, CodeMirror, and form inputs', () => {
