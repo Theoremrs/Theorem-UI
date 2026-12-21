@@ -284,6 +284,29 @@ test('stopping following leaves the run alone; cancel is its own request', async
   expect(fake.at('POST', RUNS)).toEqual([])
 })
 
+test('a refused cancel says the run may still be going, and what Theorem answered', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({ ...finished, status: 'running', outputs: [] }),
+      // The lane server today: it has no cancel_run.
+      cancel_run: () => problem(400, 'jsonrpc_-32602', 'missing program'),
+    },
+    routes: { [EVENTS]: () => settledStream([]) },
+  })
+  const { container } = await view(
+    card({ ...part, state: 'started', runId: 'run-1' }),
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Cancel run')))
+  await waitFor(() =>
+    container
+      .querySelector('[role="alert"]')
+      ?.textContent.includes(
+        'Could not cancel the run, so it may still be running. Theorem answered: missing program',
+      ),
+  )
+})
+
 test('a failed run says why, and an edited graph cannot be approved as proposed', async () => {
   fake = installMediaFake({
     tools: {

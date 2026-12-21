@@ -2,6 +2,7 @@
 // tool); calls go through the generated SDK in ../theorem/native.ts, and a person's
 // approvals and grants through ../theorem/route.ts (routes, not agent tools). The action
 // names and payloads are Theorem's own, typed by the generated contracts.
+import { describeError } from '@/lib/theorem/client'
 import { callTool } from '@/lib/theorem/native'
 import { getRoute, postJson } from '@/lib/theorem/route'
 import type {
@@ -530,7 +531,15 @@ export const runResult = (runId: string) =>
 
 /** Asks Theorem to stop the run itself; following it is separate. */
 export const cancelRun = (runId: string) =>
-  apply<unknown>({ action: 'cancel_run', run_id: runId })
+  apply<unknown>({ action: 'cancel_run', run_id: runId }).catch(
+    (error: unknown) => {
+      // Theorem's words alone do not say what became of the run.
+      throw new Error(
+        `Could not cancel the run, so it may still be running. Theorem answered: ${describeError(error)}`,
+        { cause: error },
+      )
+    },
+  )
 
 /** A compound change saves the exterior again: over a draft in place, else as a new draft. */
 export type CompoundChange = { node_id: string; content_id: string }

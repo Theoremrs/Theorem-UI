@@ -102,9 +102,11 @@ export function installMediaFake({
       // programmable_graph names its work by action; other tools by their own name.
       const asked = (body.action as string | undefined) ?? params.name!
       const handler = tools[asked]
-      return handler
-        ? toolAnswer(await handler(body))
-        : problem(404, 'unknown_action', `no fixture for ${asked}`)
+      if (!handler)
+        return problem(404, 'unknown_action', `no fixture for ${asked}`)
+      // A handler may refuse as the server does, with a whole response.
+      const answer = await handler(body)
+      return answer instanceof Response ? answer : toolAnswer(answer)
     },
     ...logged,
   })
