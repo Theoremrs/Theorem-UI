@@ -1,199 +1,219 @@
-// SOURCING: scripts/e2e/media-stack.mjs (engine, UI and stand-in image provider) and
-// ./media-lib.mjs (playwright-core, whose request routing stands in for the chat model).
+// SOURCING: scripts/e2e/media-stack.mjs (engine, UI, stand-in image provider and stand-in
+// chat model) and ./media-lib.mjs (playwright-core).
 //
-// The chat proof: a person asks for the courtyard in chat, gets a program_run card,
-// approves it, closes the chat, comes back to the same run with its image and print, and
-// opens its graph. The engine here has no chat model, so one thing is a fixture: the
-// reply that carries the card (contracts.md C2). The proposal on it, the approval, the
-// run, the image and the print are the engine's; the image comes from the STAND-IN
-// provider, so it is never evidence of real generation.
+// The chat proof, with no fixture part: a person asks for the courtyard in chat, gets the
+// program_run card the engine wrote, approves it, closes the chat at once, comes back to
+// the same run with its image and print, opens its graph, crops, and fills a second slot.
+// Then the image alone. Both the chat model and the image provider are STAND-INS served by
+// the script, so this is never evidence of what a model would decide or make.
 //
 //   E2E_CHROMIUM=<chrome> node scripts/e2e/media-chat.mjs
-import { provider, startStack } from './media-stack.mjs'
+import { chatModel, provider, startStack, turnedAway } from './media-stack.mjs'
 
 const stack = await startStack({
   name: 'media-chat',
   serverPort: 18382,
   uiPort: 3312,
+  chat: true,
 })
-const {
-  ORIGIN,
-  STAMP,
-  answerTo,
-  check,
-  finish,
-  node,
-  open,
-  readTool,
-  rename,
-  served,
-  shot,
-  startFrom,
-} = await import('./media-lib.mjs')
+const { ORIGIN, answerTo, check, finish, node, open, panel, shot } =
+  await import('./media-lib.mjs')
 
-const PROMPT = `Generate an image of a concrete courtyard as an editable print (${STAMP}).`
+const ASK = 'Make a warm afternoon photograph of a concrete courtyard.'
+const BOTH = `${ASK} Return the image and an editable print.`
+const ALONE = `${ASK} Return the image only.`
 
-const page = await open()
-// The graph the card stands for, and the request Theorem files for a person to approve.
-await startFrom(page, 'Image to mixed artifact')
-await rename(page, `stand-in ${STAMP} chat courtyard`)
-await page.waitForURL(/program=/)
-await page.waitForTimeout(2500)
-const nodeId = new URL(page.url()).searchParams.get('program')
-const graph = await readTool(page, 'programmable_graph', {
-  action: 'load',
-  node_id: nodeId,
-})
-const filed = await readTool(page, 'programmable_graph_apply', {
-  action: 'request_approval',
-  program: graph.program,
-})
-const { proposals } = await readTool(page, 'agency_proposals', { limit: 100 })
-const proposal = proposals.find((row) => row.id === filed.proposal_id)
-
-const card = page.locator('[data-slot="program-run"]')
-const part = {
-  type: 'program_run',
-  partId: `part-${STAMP}`,
-  nodeId,
-  programId: graph.content_id,
-  name: graph.program.name,
-  state: 'awaiting_approval',
-  proposalId: proposal.id,
-  runId: null,
-  outputs: [],
-  effects: proposal.effects,
-}
-/** Whether the reply that carries the card had to be written here. */
-let replyIsFixture = false
-
-/** The server's own thread, with the reply it could not write added to it. */
-await page.route('**/api/chat/v1/threads/*', async (route) => {
-  if (route.request().method() !== 'GET' || !replyIsFixture)
-    return route.continue()
-  const response = await route.fetch()
-  const body = await response.json()
-  const asked = body.messages?.findLast((message) => message.role === 'user')
-  if (!asked) return route.fulfill({ response })
-  body.thread.pendingTurn = null
-  body.messages.push({
-    ...asked,
-    messageId: `chatmsg_fixture_${STAMP}`,
-    parentMessageId: asked.messageId,
-    role: 'assistant',
-    runId: `chatrun_fixture_${STAMP}`,
-    createdAtMs: asked.createdAtMs + 1,
-    parts: [
-      { partId: part.partId, type: 'program_run', payload: part },
-      { partId: 'done', type: 'completion', payload: { stopReason: 'stop' } },
-    ],
-  })
-  return route.fulfill({ response, json: body })
-})
 const runPosts = []
-page.on('request', (request) => {
-  if (request.method() === 'POST' && request.url().endsWith('/program-runs'))
-    runPosts.push(request.postDataJSON())
-})
-
-// Ask in real chat.
-await page.goto(`${ORIGIN}/`, { waitUntil: 'commit' })
-const composer = page.getByRole('textbox', { name: 'Message input' })
-await composer.fill(PROMPT)
-const sent = await answerTo(
-  page,
-  (response) =>
-    response.request().method() === 'POST' &&
-    response.url().endsWith('/messages'),
-  () => composer.press('Enter'),
-)
-const replied =
-  sent.status < 300 &&
-  (await card
-    .first()
-    .waitFor({ timeout: 60_000 })
-    .then(() => true)
-    .catch(() => false))
-await served(
-  'the chat turn answers with a program_run card (C2)',
-  replied,
-  `the server answers ${sent.status}: ${(sent.body.detail ?? sent.body.title ?? 'no card').slice(0, 90)}`,
-)
-if (!replied) {
-  replyIsFixture = true
-  await page.reload({ waitUntil: 'commit' })
+let page, card, approve
+/** A browser of its own: nothing carries over from the one before but the server. */
+async function browse() {
+  page = await open()
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/program-runs'))
+      runPosts.push(request.postDataJSON())
+  })
+  card = page.locator('[data-slot="program-run"]')
+  approve = card.getByRole('button', { name: 'Approve and run' })
 }
-await card.first().waitFor()
-const chat = page.url()
-const approve = card.getByRole('button', { name: 'Approve and run' })
-await approve.waitFor()
-const quoted = (await card.innerText()).replace(/\s+/g, ' ')
-check(
-  'the card says what would be sent and waits for the person',
-  quoted.includes(proposal.effects[0].endpointHost) &&
-    quoted.includes('Not billed') &&
-    quoted.includes('Nothing has been sent') &&
-    runPosts.length === 0 &&
-    provider.requests === 0,
-)
-await shot(page, '11-card-waiting')
-
-await approve.click()
-await card.locator('img').first().waitFor({ timeout: 120_000 })
-const run = await card.getAttribute('data-run')
-// The starter declares no outputs, so run_result names its sink: the print, which
-// holds the generated picture (384 by 256).
-const showsPrint = async () => {
-  await page.waitForTimeout(1500)
-  const drawn = await card
+await browse()
+/** How many pictures shown are the one the provider drew, by its size. */
+const drawn = (holder) =>
+  holder
     .locator('img')
     .evaluateAll(
       (all) =>
         all.filter((i) => i.naturalWidth === 384 && i.naturalHeight === 256)
           .length,
     )
-  return (
-    drawn === 1 &&
-    (await card.getByRole('button', { name: 'Edit' }).count()) === 1
+/** Waits for the run on the card to finish and its pictures to load. */
+const finished = async () => {
+  await card
+    .getByText('finished', { exact: true })
+    .waitFor({ timeout: 120_000 })
+  await card.locator('img').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(1500)
+}
+
+/** Types the request and waits for the card the engine's reply carries. */
+async function ask(words) {
+  const composer = page.getByRole('textbox', { name: 'Message input' })
+  await composer.fill(words)
+  const sent = await answerTo(
+    page,
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/messages'),
+    () => composer.press('Enter'),
+  )
+  await card
+    .first()
+    .waitFor({ timeout: 120_000 })
+    .catch(async (error) => {
+      const last = chatModel.requests.at(-1)
+      console.log(
+        `no card. message answered ${sent.status} ${JSON.stringify(sent.body).slice(0, 300)}`,
+      )
+      console.log(
+        `the chat model was asked ${chatModel.requests.length} times; tools offered: ${last?.tools?.map((tool) => tool.function.name).join(', ')}; last message: ${JSON.stringify(last?.messages.at(-1)).slice(0, 900)}`,
+      )
+      console.log((await page.locator('body').innerText()).slice(0, 600))
+      throw error
+    })
+  // The card can be read once its graph has loaded, which is when it can be approved.
+  await approve.waitFor()
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-slot="program-run"] button')].some(
+      (button) => button.textContent === 'Approve and run' && !button.disabled,
+    ),
   )
 }
+
+// Ask in real chat.
+await page.goto(`${ORIGIN}/`, { waitUntil: 'commit' })
+await ask(BOTH)
+const chat = page.url()
+const quoted = (await card.innerText()).replace(/\s+/g, ' ')
 check(
-  'one approval from the card starts one run and asks the provider once',
-  Boolean(run) && runPosts.length === 1 && provider.requests === 1,
-  `${runPosts.length} program-runs POST, ${provider.requests} provider requests`,
+  'the card says what would be sent: prompt, model and price',
+  quoted.includes(`Prompt: ${ASK}`) &&
+    quoted.includes('google/gemini-2.5-flash-image') &&
+    quoted.includes('Not billed'),
+  quoted.slice(0, 220),
 )
-check('the card shows the print holding the image', await showsPrint())
+check(
+  'and nothing is sent until the person approves',
+  quoted.includes('Nothing has been sent') &&
+    runPosts.length === 0 &&
+    provider.requests === 0,
+)
+await shot(page, '11-card-waiting')
+
+// Approve, and close the tab as soon as the start is accepted.
+const started = page.waitForResponse((response) =>
+  response.url().endsWith('/program-runs'),
+)
+await approve.click()
+const run = (await (await started).json()).run_id
+await page.close()
+await browse()
+await page.goto(chat, { waitUntil: 'commit' })
+await card
+  .first()
+  .waitFor({ timeout: 120_000 })
+  .catch(async (error) => {
+    console.log(`no card on reopening ${chat}, now ${page.url()}`)
+    console.log(
+      await page.evaluate(async () => {
+        const id = decodeURIComponent(location.pathname.split('/c/')[1])
+        const thread = await (
+          await fetch(`/api/chat/v1/threads/${encodeURIComponent(id)}`)
+        ).json()
+        return JSON.stringify(
+          thread.messages
+            .flatMap((message) => message.parts)
+            .filter((part) => part.type === 'program_run'),
+        )
+      }),
+    )
+    await shot(page, '11b-reopen-failed')
+    throw error
+  })
+await finished()
+check(
+  'closed and reopened, the card shows the same run, finished',
+  (await card.getAttribute('data-run')) === run && runPosts.length === 1,
+  `${runPosts.length} program-runs POST`,
+)
+check(
+  'with the image and the editable print',
+  (await drawn(card)) === 2 &&
+    (await card.getByRole('button', { name: 'Edit' }).count()) === 1,
+  `${await drawn(card)} pictures`,
+)
 await shot(page, '12-card-finished')
 
-// Close the chat and come back.
-await page.goto(`${ORIGIN}/canvas`, { waitUntil: 'commit' })
-await page.getByTestId('rf__wrapper').waitFor()
-await page.goto(chat, { waitUntil: 'commit' })
-await card.first().waitFor({ timeout: 120_000 })
-await card.locator('img').first().waitFor({ timeout: 120_000 })
-check(
-  'reopened, it is the same run and starts no other',
-  (await card.getAttribute('data-run')) === run &&
-    runPosts.length === 1 &&
-    provider.requests === 1,
-  `${await card.getAttribute('data-run')}`,
-)
-check('with the print and its image', await showsPrint())
-await shot(page, '13-reopened')
-
+// Its graph: change the crop, put the image in a second slot.
 await card.getByRole('button', { name: 'Open graph' }).click()
 await node(page, 'generate').waitFor({ timeout: 120_000 })
+await page.getByRole('tab', { name: 'Run' }).click()
+await panel(page).locator('img').first().waitFor({ timeout: 120_000 })
+await page.waitForTimeout(1500)
 check(
-  'Open graph opens the card’s own graph',
-  new URL(page.url()).searchParams.get('program') === nodeId &&
-    (await node(page, 'generate')
-      .getByRole('textbox', { name: 'Prompt' })
-      .inputValue()) !== '',
+  'Open graph shows the graph and the run’s results',
+  (await drawn(panel(page))) === 2,
 )
-await shot(page, '14-open-graph')
+await shot(page, '13-open-graph')
+await panel(page).getByRole('button', { name: 'Edit', exact: true }).click()
+const sheet = page.getByRole('dialog').last()
+await sheet.getByRole('button', { name: 'Crop', exact: true }).first().click()
+await sheet.getByRole('button', { name: 'Right edge' }).focus()
+for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft')
+const slotAnswer = (response) =>
+  response.request().method() === 'POST' && response.url().includes('/slots/')
+const cropped = await answerTo(page, slotAnswer, () =>
+  sheet.getByRole('button', { name: 'Save crop' }).click(),
+)
+check(
+  'the crop is kept on the slot',
+  Boolean(cropped.body.artifact?.mediaSlots?.hero?.crop),
+  JSON.stringify(cropped.body.artifact?.mediaSlots?.hero?.crop ?? cropped.body),
+)
+const slot = sheet.getByRole('textbox', { name: /Name of another slot/ })
+await slot.fill('side')
+const placed = await answerTo(page, slotAnswer, () => slot.press('Enter'))
+await sheet.getByText('side', { exact: true }).waitFor()
+check(
+  'the image is in a second slot',
+  Object.keys(placed.body.artifact?.mediaSlots ?? {}).includes('side'),
+)
+await shot(page, '14-crop-and-slot')
+check(
+  'all of that asked the image provider once',
+  provider.requests === 1,
+  `${provider.requests} image requests`,
+)
+
+// The image alone, with no print asked for.
+await page.goto(`${ORIGIN}/`, { waitUntil: 'commit' })
+await page.getByRole('button', { name: 'New thread' }).first().click()
+await card.first().waitFor({ state: 'detached', timeout: 30_000 })
+await ask(ALONE)
+await approve.click()
+await finished()
+check(
+  'asked for the image alone, the card shows it and no print',
+  (await drawn(card)) === 1 &&
+    (await card.getByRole('button', { name: 'Edit' }).count()) === 0 &&
+    provider.requests === 2,
+  `${await drawn(card)} picture, ${provider.requests} image requests in all`,
+)
+await shot(page, '15-image-alone')
 
 console.log(
-  `answered by a fixture: ${replyIsFixture ? 'the chat reply' : 'nothing'}`,
+  `${chatModel.requests.length} chat model requests, ${provider.requests} image requests`,
+)
+console.log(
+  `refused on the way out of the engine: ${[...turnedAway].join(', ') || 'nothing'}`,
 )
 stack.finished()
 await finish()

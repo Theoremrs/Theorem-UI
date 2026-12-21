@@ -1,14 +1,22 @@
 // SOURCING: node:http for the provider, node:zlib for its PNG, node:child_process for the
 // engine binary and Vite's own CLI. Nothing here reaches past 127.0.0.1.
 //
-// A real engine and a real UI of a script's own, with a STAND-IN image provider served by
-// the script: nothing made here is evidence of real generation. The engine gets a
-// throwaway data directory and an environment holding nothing of yours.
+// A real engine and a real UI of a script's own, with a STAND-IN image provider and, where
+// a script chats, a STAND-IN chat model, both served by the script: nothing made here is
+// evidence of real generation. The engine gets a throwaway data directory and an
+// environment holding nothing of yours: no saved keys, and a proxy that refuses anything
+// bound for another host.
 //
-//   THEOREM_SERVER=<binary>   defaults to ../demo/rustyred-thg-server-4383547d
+//   THEOREM_SERVER=<binary>   defaults to ../demo/rustyred-thg-server-c6a0e9b0
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -86,20 +94,119 @@ const listener = createServer((request, response) => {
     answerImage(response, provider.mode !== 'nocost')
   })
 })
+/** The stand-in chat model: what it was asked, for a failing script to show. */
+export const chatModel = { requests: [] }
+const CHAT = { provider: 'standin', model: 'standin-chat' }
+
+/** Finds the image tool, describes it and calls it, the way the default profile does. */
+const imageCall = (prompt, editable) => ({
+  language: 'python',
+  code: [
+    "found = search_tools(query='generate an image')['hits']",
+    "target = [h['canonical_id'] for h in found if h['canonical_id'].endswith('image_generate')][0]",
+    "binding = describe_tool(target=target)['binding_id']",
+    `invoke(binding=binding, arguments={'modelId': 'google/gemini-2.5-flash-image', 'prompt': ${JSON.stringify(prompt)}, 'editable': ${editable ? 'True' : 'False'}})['result']`,
+  ].join('\n'),
+})
+
+/** One reply: a call of the tool for a person's request, one sentence after it. */
+function reply({ messages = [], tools = [] }) {
+  const last = messages.at(-1)
+  const text =
+    typeof last?.content === 'string'
+      ? last.content
+      : (last?.content ?? []).map((part) => part.text ?? '').join(' ')
+  const wanted = /Make a [^.]*photograph[^.]*\./.exec(text)
+  if (last?.role === 'user' && wanted && tools.length) {
+    const call = imageCall(wanted[0], /print/i.test(text))
+    return {
+      tool_calls: [
+        {
+          index: 0,
+          id: `call_${chatModel.requests.length}`,
+          type: 'function',
+          function: { name: 'codemode', arguments: JSON.stringify(call) },
+        },
+      ],
+    }
+  }
+  return { content: 'The request is waiting for your approval.' }
+}
+
+const chatListener = createServer((request, response) => {
+  let raw = ''
+  request.on('data', (chunk) => (raw += chunk))
+  request.on('end', () => {
+    if (request.method !== 'POST') return response.writeHead(404).end()
+    const asked = JSON.parse(raw)
+    chatModel.requests.push(asked)
+    const message = reply(asked)
+    const finish = message.tool_calls ? 'tool_calls' : 'stop'
+    const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
+    const base = { id: 'chatcmpl-standin', model: CHAT.model, created: 0 }
+    if (!asked.stream) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      return response.end(
+        JSON.stringify({
+          ...base,
+          object: 'chat.completion',
+          choices: [
+            {
+              index: 0,
+              finish_reason: finish,
+              message: { role: 'assistant', content: null, ...message },
+            },
+          ],
+          usage,
+        }),
+      )
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const chunk = (more) =>
+      response.write(
+        `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', ...more })}\n\n`,
+      )
+    chunk({ choices: [{ index: 0, delta: { role: 'assistant', ...message } }] })
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })
+    chunk({ choices: [], usage })
+    response.end('data: [DONE]\n\n')
+  })
+})
+
+/** Hosts the engine tried to reach past this machine. Each is refused here. */
+export const turnedAway = new Set()
+const proxy = createServer((request, response) => {
+  turnedAway.add(new URL(request.url, 'http://unknown').host)
+  response.writeHead(403).end()
+})
+proxy.on('connect', (request, socket) => {
+  turnedAway.add(request.url)
+  socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+})
+
 /**
  * Starts the provider, the engine and the UI, and sets UI_ORIGIN: import media-lib after
  * this. Every line the script prints from here on is labelled. All stop when it exits.
  */
-export async function startStack({ name, serverPort, uiPort }) {
+export async function startStack({ name, serverPort, uiPort, chat }) {
   const say = console.log
-  console.log = (...words) => say('stand-in provider |', ...words)
+  const label = chat
+    ? 'stand-in provider and chat model |'
+    : 'stand-in provider |'
+  console.log = (...words) => say(label, ...words)
   const SERVER_PORT = serverPort
   const UI_PORT = uiPort
   const binary = resolve(
-    process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-4383547d',
+    process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-c6a0e9b0',
   )
   process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
-  await new Promise((done) => listener.listen(0, '127.0.0.1', done))
+  const listening = (server) =>
+    new Promise((done) =>
+      server.listen(0, '127.0.0.1', () => done(server.address().port)),
+    )
+  const [providerPort, chatPort, proxyPort] = await Promise.all(
+    [listener, chatListener, proxy].map(listening),
+  )
 
   const home = mkdtempSync(join(tmpdir(), `${name}-`))
   for (const part of ['data', 'home', 'ui-home', 'tmp'])
@@ -124,7 +231,7 @@ export async function startStack({ name, serverPort, uiPort }) {
         maxRetries: 10,
         retryDelay: 100,
       })
-    else say(`stand-in provider | logs kept in ${home}`)
+    else say(`${label} logs kept in ${home}`)
   })
   const answering = async (url) => {
     for (let i = 0; i < 240; i++) {
@@ -144,8 +251,41 @@ export async function startStack({ name, serverPort, uiPort }) {
     RUSTY_RED_DATA_DIR: join(home, 'data'),
     RUSTY_RED_REQUIRE_AUTH: 'true',
     RUSTY_RED_API_TOKENS: `${token}=tenant:media-standin|tenant:read|tenant:write|graph:read|graph:write|models:invoke`,
-    THEOREM_IMAGE_ENDPOINT: `http://127.0.0.1:${listener.address().port}/api/v1/chat/completions`,
+    THEOREM_IMAGE_ENDPOINT: `http://127.0.0.1:${providerPort}/api/v1/chat/completions`,
     THEOREM_IMAGE_API_KEY: 'test-key',
+    THEOREM_DISABLE_KEYCHAIN: '1',
+    HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+    HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+    NO_PROXY: '127.0.0.1,localhost',
+  }
+  // A chat model the deployment points at its own address: a user catalog row, pinned.
+  if (chat) {
+    const catalog = join(home, 'models.json')
+    writeFileSync(
+      catalog,
+      JSON.stringify({
+        models: {
+          [CHAT.provider]: {
+            [CHAT.model]: {
+              provider: CHAT.provider,
+              model_id: CHAT.model,
+              endpoint: `http://127.0.0.1:${chatPort}/v1`,
+              credential_ref: 'env:STANDIN_CHAT_KEY',
+              request_shape: 'openai_chat_completions',
+              // Without it the engine offers the model no tools.
+              native_tools: true,
+              context_window: 128000,
+              max_output_tokens: 4096,
+            },
+          },
+        },
+      }),
+    )
+    Object.assign(serverEnv, {
+      THEOREM_MODELS_JSON: catalog,
+      THEOREMWEB_CHAT_MODEL: `${CHAT.provider}/${CHAT.model}`,
+      STANDIN_CHAT_KEY: 'test-key',
+    })
   }
   const startServer = async () => {
     const server = start('server', binary, [], serverEnv)
