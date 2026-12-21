@@ -75,10 +75,10 @@ test('30 cards at rest open no live document and ask the server for nothing once
   const inner = window.fetch
   window.fetch = Object.assign(
     ((input: RequestInfo | URL, init?: RequestInit) => {
-      requests.push(new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url).pathname)
+      requests.push(new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname)
       return inner(input, init)
     }) as typeof fetch,
-    { preconnect: (inner as typeof fetch).preconnect },
+    { preconnect: inner.preconnect },
   )
   try {
     const { container } = await render(

@@ -56,14 +56,8 @@ function followTarget(
   })
 }
 
-export function handleNoteClick(event: MouseEvent, context: ClickContext): void {
-  if (event.defaultPrevented || event.button !== 0) return
-  const target = event.target as Element | null
-  const anchor = target?.closest<HTMLAnchorElement>('.note-page-holder a[href]')
-  if (!anchor) {
-    clickReference(event, target?.closest<HTMLElement>('.note-page-holder [data-mark="reference"][data-value]'), context)
-    return
-  }
+/** A click on a link: the note or block it names, the note it would make, or the web address. */
+function clickLink(event: MouseEvent, anchor: HTMLAnchorElement, context: ClickContext): void {
   const href = anchor.getAttribute('href') ?? ''
   const special = openSpecialNoteHref(href, event.metaKey || event.ctrlKey)
   if (special?.kind === 'handled') event.preventDefault()
@@ -74,5 +68,16 @@ export function handleNoteClick(event: MouseEvent, context: ClickContext): void 
   else if ((context.readOnly || event.metaKey || event.ctrlKey) && WEB.test(href)) {
     event.preventDefault()
     window.open(href, '_blank', 'noopener,noreferrer')
+  }
+}
+
+export function handleNoteClick(event: MouseEvent, context: ClickContext): void {
+  if (event.defaultPrevented || event.button !== 0) return
+  const target = event.target as Element | null
+  const anchor = target?.closest<HTMLAnchorElement>('.note-page-holder a[href]')
+  if (anchor) clickLink(event, anchor, context)
+  else {
+    const mark = target?.closest<HTMLElement>('.note-page-holder [data-mark="reference"][data-value]')
+    clickReference(event, mark, context)
   }
 }

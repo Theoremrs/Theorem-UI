@@ -105,23 +105,31 @@ export function scopePlace(
   if (slice === undefined || slice.kind === 'blocks') return ask
   const root = slice.kind === 'section' ? slice.headingBlockId : slice.blockId
   if (doc.blocks[root] === undefined || blockView(doc, root).trashed) return ask
-  const rooted = slice.kind === 'section' ? sectionBlocks(doc, root) : subtreeBlocks(doc, root)
-  const inSlice = new Set(rooted)
-  const anchor = 'block' in ask.placement ? ask.placement.block : undefined
-  const anchored =
-    anchor !== undefined &&
-    inSlice.has(anchor) &&
-    !(slice.kind === 'block' ? anchor === root : anchor === root && ask.placement.at === 'before')
-  const parented = anchor === undefined && ask.parent !== null && inSlice.has(ask.parent)
-  // A place inside the slice is kept, its parent being its anchor's own.
-  const place: NewPlace =
-    anchored || parented
-      ? { ...ask, parent: anchor === undefined ? ask.parent : blockView(doc, anchor).parent }
-      : slice.kind === 'block'
-        ? { parent: root, placement: { at: 'first' }, attrs: ask.attrs }
-        : { parent: blockView(doc, root).parent, placement: { at: 'after', block: root }, attrs: ask.attrs }
+  const place = isInside(doc, slice, root, ask) ? keptPlace(doc, ask) : firstPlace(doc, slice, root, ask)
   const attrs = scopeAttrs(doc, slice, kind, ask.attrs)
   return attrs === ask.attrs ? place : { ...place, attrs }
+}
+
+/** Whether `ask` is a place in the slice: beside a block of it (the root's own siblings are not), or under one. */
+function isInside(doc: PageRoot, slice: PageSliceSpec, root: string, ask: NewPlace): boolean {
+  const rooted = slice.kind === 'section' ? sectionBlocks(doc, root) : subtreeBlocks(doc, root)
+  const inSlice = new Set(rooted)
+  if (!('block' in ask.placement)) return ask.parent !== null && inSlice.has(ask.parent)
+  const anchor = ask.placement.block
+  const beforeRoot = anchor === root && ask.placement.at === 'before'
+  return inSlice.has(anchor) && !(slice.kind === 'block' ? anchor === root : beforeRoot)
+}
+
+/** A place inside the slice is kept, its parent being its anchor's own. */
+function keptPlace(doc: PageRoot, ask: NewPlace): NewPlace {
+  return 'block' in ask.placement ? { ...ask, parent: blockView(doc, ask.placement.block).parent } : ask
+}
+
+/** Where a block goes when it was asked for outside the slice: first in a block, right after a section's heading. */
+function firstPlace(doc: PageRoot, slice: PageSliceSpec, root: string, ask: NewPlace): NewPlace {
+  return slice.kind === 'block'
+    ? { parent: root, placement: { at: 'first' }, attrs: ask.attrs }
+    : { parent: blockView(doc, root).parent, placement: { at: 'after', block: root }, attrs: ask.attrs }
 }
 
 /**

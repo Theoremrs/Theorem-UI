@@ -6,7 +6,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
 import { createBlock, createPage } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { fakeVault } from '@/components/notes/blocks/fake-vault'
@@ -38,7 +37,7 @@ function depsFor(server: PagesServer): EngineDocumentDeps {
       store: (account) => createLocalStore({ directory: account, account, open: async () => database }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -48,7 +47,7 @@ const hostNote = (server: PagesServer): Note => ({
   title: 'Host',
   markdown: 'Host',
   savedMarkdown: 'Host',
-  revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+  revision: { position: 1n, contentDigest: 'sha256:x' },
   canonical: A.save(server.doc),
   documentKind: 'authored',
   editable: true,

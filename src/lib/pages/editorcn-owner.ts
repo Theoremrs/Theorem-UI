@@ -149,6 +149,35 @@ const STALE = 'The page changed while it opened; it is being redrawn'
 const cursorOfSession = (session: PageSession): string =>
   toBase64(encodeHeads(session.heads()))
 
+/**
+ * The session as the editor of `slice` sees it: a block written through it (a paste or drop made of several,
+ * one a controller adds) is placed by the slice's rule, a heading never ends the section, and the slice's
+ * root is never trashed (a paste that would take an empty root's place leaves it, and what was pasted goes
+ * inside it).
+ */
+function scopedSession(session: PageSession, slice: PageSliceSpec | undefined, protectedRoot: string | null): PageSession {
+  if (slice === undefined) return session
+  const create = (id: string, spec: NewBlock, parent: string | null, placement: Placement) => {
+    const place = scopePlace(session.doc, slice, spec.kind, { parent, placement, attrs: spec.attrs })
+    session.createBlock(id, { ...spec, ...(place.attrs !== undefined && { attrs: place.attrs }) }, place.parent, place.placement)
+  }
+  const move = (id: string, parent: string | null, placement: Placement) => {
+    const place = scopePlace(session.doc, slice, blockView(session.doc, id).kind, { parent, placement })
+    session.moveBlock(id, place.parent, place.placement)
+  }
+  const trash = (id: string) => {
+    if (id !== protectedRoot) session.trashBlock(id)
+  }
+  const own: Record<string, unknown> = { createBlock: create, moveBlock: move, trashBlock: trash }
+  return new Proxy(session, {
+    get(target, name) {
+      if (typeof name === 'string' && name in own) return own[name]
+      const member = Reflect.get(target, name, target) as unknown
+      return typeof member === 'function' ? member.bind(target) : member
+    },
+  })
+}
+
 export function pageOwner(options: PageOwnerOptions): PageOwner {
   const { capabilities, readOnly } = options
   const { slice } = options
@@ -280,38 +309,7 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
   // The slice's root is what the editor is about; taking its place would take the editor's subject away.
   const protectedRoot = slice === undefined || slice.kind === 'blocks' ? null : sliceRoot(slice)
 
-  /**
-   * The session as this owner's editor sees it: a block written through it (a paste or drop made of
-   * several, one a controller adds) is placed by the slice's rule, and a heading never ends the section.
-   */
-  const scoped = (session: PageSession): PageSession =>
-    slice === undefined
-      ? session
-      : new Proxy(session, {
-          get(target, name) {
-            if (name === 'createBlock') {
-              return (id: string, spec: NewBlock, parent: string | null, placement: Placement) => {
-                const place = scopePlace(target.doc, slice, spec.kind, { parent, placement, attrs: spec.attrs })
-                target.createBlock(id, { ...spec, ...(place.attrs !== undefined && { attrs: place.attrs }) }, place.parent, place.placement)
-              }
-            }
-            // The slice's root is what the editor is about: a paste that would take an empty root's place
-            // leaves it, and what was pasted goes inside it.
-            if (name === 'trashBlock') {
-              return (id: string) => {
-                if (id !== protectedRoot) target.trashBlock(id)
-              }
-            }
-            if (name === 'moveBlock') {
-              return (id: string, parent: string | null, placement: Placement) => {
-                const place = scopePlace(target.doc, slice, blockView(target.doc, id).kind, { parent, placement })
-                target.moveBlock(id, place.parent, place.placement)
-              }
-            }
-            const member = Reflect.get(target, name, target) as unknown
-            return typeof member === 'function' ? member.bind(target) : member
-          },
-        })
+  const scoped = (session: PageSession): PageSession => scopedSession(session, slice, protectedRoot)
 
   /** What the slice's rule makes of a heading's level: the root's own is the person's to set. */
   const scopedAttrs = (

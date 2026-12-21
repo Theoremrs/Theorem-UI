@@ -11,7 +11,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MutableRefObject, RefObject } from 'react'
 import { blockView, mountPage } from '@theorem/automerge-editorjs'
-import type { PageBinding, PageCapabilities, PageSliceSpec } from '@theorem/automerge-editorjs'
+import type { PageBinding, PageCapabilities, PageChange, PageSliceSpec } from '@theorem/automerge-editorjs'
 import { createEditorJsController, lockedBlock } from 'editorjs-cn/controller'
 import type {
   BlockCapabilityPolicy,
@@ -224,41 +224,45 @@ interface MountEnv {
   }
 }
 
-/** Open the document, then either the slice's notice (it does not hold) or the editor. */
-async function openMount(env: MountEnv): Promise<void> {
-  const { latest, state, teardowns, element, setters } = env
-  const { note, deps, slice } = latest.current
-  const document = await openEngineDocument(note.documentId, deps)
-  if (state.cancelled) return
-  const release = document.retain()
-  teardowns.push(() => void release())
+/** What the slice resolved to, or null when it does not hold (its notice is shown, and it is watched for). */
+interface Target {
+  readonly spec: PageSliceSpec | undefined
+  /** The heading whose name this editor holds the section by (a transclusion), if any. */
+  readonly lockedRootId: string | undefined
+  readonly boundHeading: { id: string; text: string } | undefined
+}
 
+function resolveTarget(env: MountEnv, document: NoteEngineDocument): Target | null {
+  const { slice } = env.latest.current
   const resolved = slice === undefined ? undefined : resolvePageSlice(document.session.doc, slice)
   if (resolved !== undefined && resolved.status !== 'resolved') {
-    setters.setSliceIssue(resolved)
-    setters.setOpening('ready')
-    teardowns.push(watchForRecovery(env, document))
-    return
+    env.setters.setSliceIssue(resolved)
+    env.setters.setOpening('ready')
+    env.teardowns.push(watchForRecovery(env, document))
+    return null
   }
   const spec = resolved?.spec
-  const lockedRootId =
-    slice?.lockSectionRootHeading === true && spec?.kind === 'section' ? spec.headingBlockId : undefined
+  const locked = slice?.lockSectionRootHeading === true
   if (spec?.kind === 'section') {
-    env.mountedSection.current = {
-      rootId: spec.headingBlockId,
-      name: slice?.heading ?? '',
-      locked: slice?.lockSectionRootHeading === true,
-    }
+    env.mountedSection.current = { rootId: spec.headingBlockId, name: slice?.heading ?? '', locked }
   }
+  return {
+    spec,
+    lockedRootId: locked && spec?.kind === 'section' ? spec.headingBlockId : undefined,
+    boundHeading: resolved?.boundHeading,
+  }
+}
 
+/** The owner of this editor's part of the page, and the features' view of the document through it. */
+function makeOwner(env: MountEnv, document: NoteEngineDocument, spec: PageSliceSpec | undefined): PageOwner {
+  const { latest, teardowns } = env
   const owner = pageOwner({
     session: document.session,
     capabilities: document.capabilities,
     ...(spec !== undefined && { slice: spec }),
-    ...(note.editable ? {} : { readOnly: 'This note is read-only.' }),
+    ...(latest.current.note.editable ? {} : { readOnly: 'This note is read-only.' }),
   })
   latest.current.mountOwnerRef.current = owner
-  // The features that write to the page reach it through this editor's view of the document.
   latest.current.documentRef.current = documentAsEditorSees(document, owner)
   teardowns.push(() => {
     latest.current.mountOwnerRef.current = null
@@ -266,19 +270,18 @@ async function openMount(env: MountEnv): Promise<void> {
     owner.dispose()
   })
   teardowns.push(document.subscribeOwnerSync((report) => owner.sync(report)))
+  return owner
+}
 
-  const binding = await mountBinding(env, document, spec)
-  if (cancelled(env)) {
-    binding.destroy()
-    return
-  }
-  latest.current.bindingRef.current = binding
-  owner.bind(binding)
-  teardowns.push(() => closeBinding(env, binding, owner))
-
-  if (spec?.kind === 'section' && lockedRootId === undefined) bindResolvedHeading(env, resolved?.boundHeading)
-  if (lockedRootId !== undefined) lockHeadingElement(element, lockedRootId)
-
+/** Everything that follows the binding: the controller and what is registered with it. */
+function attachController(
+  env: MountEnv,
+  document: NoteEngineDocument,
+  binding: PageBinding,
+  owner: PageOwner,
+  lockedRootId: string | undefined,
+): void {
+  const { latest, element, setters, teardowns } = env
   const controller = makeController(env, document, binding, owner, lockedRootId)
   setters.setController(controller)
   teardowns.push(() => {
@@ -288,7 +291,7 @@ async function openMount(env: MountEnv): Promise<void> {
   })
   teardowns.push(
     registerPageEditor(element, {
-      documentId: note.documentId,
+      documentId: latest.current.note.documentId,
       controller,
       edit: (label, run) => owner.edit(label, run),
       page: () => document.session.doc,
@@ -301,8 +304,34 @@ async function openMount(env: MountEnv): Promise<void> {
     read: (id) => blockView(document.session.doc, id).attrs,
     write: (id, attrs) => owner.setAttrs(id, attrs, { fromTool: true }),
   })
-  if (spec !== undefined) teardowns.push(...watchSlice(env, document, spec, lockedRootId))
+}
 
+/** Open the document, then either the slice's notice (it does not hold) or the editor. */
+async function openMount(env: MountEnv): Promise<void> {
+  const { latest, element, setters, teardowns } = env
+  const { note, deps } = latest.current
+  const document = await openEngineDocument(note.documentId, deps)
+  if (cancelled(env)) return
+  const release = document.retain()
+  teardowns.push(() => void release())
+
+  const target = resolveTarget(env, document)
+  if (target === null) return
+  const { spec, lockedRootId } = target
+  const owner = makeOwner(env, document, spec)
+  const binding = await mountBinding(env, document, spec)
+  if (cancelled(env)) {
+    binding.destroy()
+    return
+  }
+  latest.current.bindingRef.current = binding
+  owner.bind(binding)
+  teardowns.push(() => closeBinding(env, binding, owner))
+
+  if (spec?.kind === 'section' && lockedRootId === undefined) bindResolvedHeading(env, target.boundHeading)
+  if (lockedRootId !== undefined) lockHeadingElement(element, lockedRootId)
+  attachController(env, document, binding, owner, lockedRootId)
+  if (spec !== undefined) teardowns.push(...watchSlice(env, document, spec, lockedRootId))
   teardowns.push(
     onLeavePage((reason) => {
       binding.flush()
@@ -436,6 +465,32 @@ function watchForRecovery(env: MountEnv, document: NoteEngineDocument): () => vo
   })
 }
 
+const rootOf = (spec: PageSliceSpec): string | undefined =>
+  spec.kind === 'section' ? spec.headingBlockId : spec.kind === 'block' ? spec.blockId : undefined
+
+/** Keeps a section's name once its heading has one different from the last kept: never empty, never twice. */
+function nameKeeper(env: MountEnv, document: NoteEngineDocument, spec: PageSliceSpec, locked: boolean): () => void {
+  if (spec.kind !== 'section' || locked) return () => undefined
+  let kept = blockView(document.session.doc, spec.headingBlockId).text
+  return () => {
+    const { slice, onBindSlice } = env.latest.current
+    if (slice === undefined || onBindSlice === undefined) return
+    if (document.session.doc.blocks[spec.headingBlockId] === undefined) return
+    const name = blockView(document.session.doc, spec.headingBlockId).text
+    if (name.trim() === '' || name === kept) return
+    kept = name
+    onBindSlice({ ...slice, heading: name, headingBlockId: spec.headingBlockId })
+  }
+}
+
+/** A change to the slice's root closes the editor when the slice no longer holds there. */
+function onSliceChange(env: MountEnv, document: NoteEngineDocument, spec: PageSliceSpec, change: PageChange): void {
+  const slice = env.latest.current.slice
+  const rootId = rootOf(spec)
+  if (rootId === undefined || slice === undefined || !(change.structure || change.blocks.has(rootId))) return
+  if (recheckSlice(document.session.doc, spec, slice).status !== 'resolved') env.attempt()
+}
+
 /**
  * While the editor shows a slice: a root that goes missing (or a locked heading renamed away) closes it with
  * the reason; the name of a section is kept when its heading is left, and when the editor closes.
@@ -446,33 +501,20 @@ function watchSlice(
   spec: PageSliceSpec,
   lockedRootId: string | undefined,
 ): Array<() => void> {
-  const { element, latest, state } = env
-  const rootId =
-    spec.kind === 'section' ? spec.headingBlockId : spec.kind === 'block' ? spec.blockId : undefined
-  let kept = spec.kind === 'section' ? blockView(document.session.doc, spec.headingBlockId).text : ''
-  const keepName = () => {
-    const { slice, onBindSlice } = latest.current
-    if (spec.kind !== 'section' || slice === undefined || onBindSlice === undefined || lockedRootId !== undefined) return
-    if (document.session.doc.blocks[spec.headingBlockId] === undefined) return
-    const name = blockView(document.session.doc, spec.headingBlockId).text
-    if (name.trim() === '' || name === kept) return
-    kept = name
-    onBindSlice({ ...slice, heading: name, headingBlockId: spec.headingBlockId })
-  }
+  const { element } = env
+  const keepName = nameKeeper(env, document, spec, lockedRootId !== undefined)
   const onFocusOut = (event: FocusEvent) => {
     const row = (event.target as Element | null)?.closest<HTMLElement>('.ce-block[data-id]')
-    if (row?.dataset.id === rootId) keepName()
+    if (row?.dataset.id === rootOf(spec)) keepName()
   }
   element.addEventListener('focusout', onFocusOut)
   const stopWatch = document.session.onChange((change) => {
     if (lockedRootId !== undefined) {
       queueMicrotask(() => {
-        if (!state.cancelled) lockHeadingElement(element, lockedRootId)
+        if (!cancelled(env)) lockHeadingElement(element, lockedRootId)
       })
     }
-    const slice = latest.current.slice
-    if (rootId === undefined || slice === undefined || !(change.structure || change.blocks.has(rootId))) return
-    if (recheckSlice(document.session.doc, spec, slice).status !== 'resolved') env.attempt()
+    onSliceChange(env, document, spec, change)
   })
   return [() => element.removeEventListener('focusout', onFocusOut), keepName, stopWatch]
 }
