@@ -54,6 +54,7 @@ function slidesFromLivePage(doc: PageDocument): Slide[] {
       .map((id) => projected.get(id) ?? '')
       .filter((part) => part.length > 0)
       .join('\n\n'),
+    ...(blockIds[0] !== undefined && { anchor: blockIds[0] }),
     from: 0,
     to: 0,
   }))
@@ -206,7 +207,11 @@ export function SlideDeck({
                 >
                   <NoteEditor
                     note={pageNote}
-                    slice={{ slide: index }}
+                    slice={
+                      slide.anchor === undefined
+                        ? { slide: index }
+                        : { slideBlock: slide.anchor }
+                    }
                     autoFocus
                   />
                 </div>

@@ -115,7 +115,10 @@ export interface PageSlice {
   /** Durable block ID of the heading block for section slices, surviving heading renames and duplicate headings. */
   readonly headingBlockId?: string
   readonly block?: string
+  /** A slide by position. It moves when slides are added or removed before it: prefer `slideBlock`. */
   readonly slide?: number
+  /** A slide by any block of it (its first, when opened): it stays that slide as the slides around it change. */
+  readonly slideBlock?: string
   /**
    * Set on immutable text-anchored section transclusions (`transclusion.attrs.source`), where the
    * section's root heading cannot be rebound to a new name inside the reference.
@@ -280,6 +283,18 @@ export function resolvePageSlice(
       status: 'resolved',
       spec: { kind: 'section', headingBlockId: match.id },
       boundHeading: match,
+    }
+  }
+
+  if (slice.slideBlock !== undefined) {
+    const anchor = slice.slideBlock
+    const slideOf = (doc: PageDocument) => pageSlides(doc).find((slide) => slide.blockIds.includes(anchor))
+    if (slideOf(page) === undefined) {
+      return { status: 'missing', reason: 'This slide is no longer in this note.' }
+    }
+    return {
+      status: 'resolved',
+      spec: { kind: 'blocks', anchorBlockId: anchor, resolve: (doc) => slideOf(doc)?.blockIds ?? [] },
     }
   }
 

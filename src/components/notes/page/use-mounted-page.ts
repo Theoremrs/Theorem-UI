@@ -1,0 +1,478 @@
+// SOURCING: @editorjs/editorjs 2.31.7, the page binding (@theorem/automerge-editorjs `mountPage`), the Editorcn
+// controller (editorjs-cn `createEditorJsController`) over the page owner (@/lib/pages/editorcn-owner), the
+// note's single open engine document (../engine/document `openEngineDocument`), and React effects.
+//
+// Opening a note's page (or a slice of it) in an Editor.js and keeping it open: the engine document is
+// opened and held, the owner and binding are made over it, the controller is made over those, and every
+// piece is given back, in the reverse order, when the editor closes. A slice that stops holding (its root
+// removed or renamed away) closes the editor and says why, and opens it again when it holds again.
+import EditorJS from '@editorjs/editorjs'
+import { useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { MutableRefObject, RefObject } from 'react'
+import { blockView, mountPage } from '@theorem/automerge-editorjs'
+import type { PageBinding, PageCapabilities, PageSliceSpec } from '@theorem/automerge-editorjs'
+import { createEditorJsController, lockedBlock } from 'editorjs-cn/controller'
+import type {
+  BlockCapabilityPolicy,
+  BlockInsertResult,
+  ActionContribution,
+  EditorJsController,
+  EditorJsLike,
+} from 'editorjs-cn/controller'
+import { pageOwner } from '@/lib/pages/editorcn-owner'
+import type { PageOwner } from '@/lib/pages/editorcn-owner'
+import { describeError } from '@/lib/theorem/client'
+import { noteKey, noteLibraryKey, onLeavePage, useNoteStatus } from '@/lib/theorem/notes'
+import type { Note } from '@/lib/theorem/notes'
+import { openEngineDocument } from '../engine/document'
+import type { EngineDocumentDeps, NoteEngineDocument } from '../engine/document'
+import { mathPreview, mermaidPreview } from './code-preview'
+import type { EmbedPreviews } from './embed-preview'
+import type { useKindPrepare } from './kind-prepare'
+import { noteKindTools } from './kind-tools'
+import type { KindSlots } from './kind-tools'
+import type { KindWrites } from './kind-views'
+import { NOTE_MARKS, noteVariants } from './note-page-config'
+import { documentAsEditorSees } from './page-document-view'
+import { registerPageEditor } from './page-editors'
+import { blockBeforeSlice, pageSlides, recheckSlice, resolvePageSlice } from './page-headings'
+import type { PageSlice, SliceIssue } from './page-headings'
+import { noteValidateLink } from './page-link-api'
+import { onScreen, placeOf, places, restore } from './pane-place'
+import { sliceIdentity, staysMounted } from './slice-mount'
+import type { MountedSection } from './slice-mount'
+
+export type Opening = 'loading' | 'ready' | { failure: string }
+
+/** What the editor takes from the features written around it, as they are when it opens. */
+export interface MountFeatures {
+  /** The controls the features add to the controller (insert menu, asks, tasks, moves). */
+  readonly contributions: () => readonly ActionContribution[]
+  readonly prepare: ReturnType<typeof useKindPrepare>['prepare']
+  readonly revealBlock: (blockId: string) => void
+  readonly toggleFoldAtCursor: () => boolean
+}
+
+export interface MountedPageInput {
+  readonly note: Note
+  readonly slice: PageSlice | undefined
+  readonly deps: EngineDocumentDeps | undefined
+  readonly autoFocus: boolean | undefined
+  readonly paneKey: string | undefined
+  readonly onBindSlice: ((next: PageSlice) => void) | undefined
+  readonly holder: RefObject<HTMLDivElement | null>
+  readonly documentRef: MutableRefObject<NoteEngineDocument | null>
+  readonly mountOwnerRef: MutableRefObject<PageOwner | null>
+  readonly bindingRef: MutableRefObject<PageBinding | null>
+  readonly slots: KindSlots
+  readonly embeds: EmbedPreviews
+  readonly features: RefObject<MountFeatures>
+}
+
+export interface MountedPage {
+  readonly controller: EditorJsController | undefined
+  readonly writes: KindWrites | undefined
+  readonly opening: Opening
+  /** The registration the open page is edited under. */
+  readonly capabilities: PageCapabilities | undefined
+  /** A named operation through the open page's owner, refused while it is still opening. */
+  readonly edit: PageOwner['edit']
+  readonly sliceIssue: SliceIssue | undefined
+  /** Why an undo was not done here, for a moment. */
+  readonly refusal: string | undefined
+  /** Open again after a failure. */
+  readonly retry: () => void
+}
+
+type State = { cancelled: boolean }
+
+/** Whether the editor was closed while the mount was waiting (a read of what an await may have changed). */
+const cancelled = (env: MountEnv): boolean => env.state.cancelled
+
+/** Editor.js paints editable blocks before it binds Enter; a browser line break in that gap would merge two paragraphs. */
+const inert = (element: HTMLElement, on: boolean) => {
+  element.inert = on
+}
+
+function lockHeadingElement(holder: HTMLElement, headingId: string): void {
+  const row = holder.querySelector<HTMLElement>(`.ce-block[data-id="${CSS.escape(headingId)}"]`)
+  if (!row) return
+  for (const editable of row.querySelectorAll<HTMLElement>('[contenteditable]')) {
+    editable.setAttribute('contenteditable', 'false')
+    editable.setAttribute('data-locked-section-heading', '')
+  }
+}
+
+const LOCKED_HEADING = 'Section transclusion heading is anchored by name; rename it in the source note'
+
+/** A section held by its name keeps its root heading: it cannot be converted or edited from inside. */
+const policyFor = (owner: PageOwner, lockedRootId: string | undefined): BlockCapabilityPolicy =>
+  lockedRootId === undefined
+    ? owner.capabilities
+    : (block) =>
+        block.id === lockedRootId
+          ? { ...lockedBlock(LOCKED_HEADING), kind: 'heading' }
+          : owner.capabilities(block)
+
+export function useMountedPage(input: MountedPageInput): MountedPage {
+  const { note, deps } = input
+  const queryClient = useQueryClient()
+  const [controller, setController] = useState<EditorJsController>()
+  const [writes, setWrites] = useState<KindWrites>()
+  const [capabilities, setCapabilities] = useState<PageCapabilities>()
+  const [opening, setOpening] = useState<Opening>('loading')
+  const [sliceIssue, setSliceIssue] = useState<SliceIssue>()
+  const [refusal, setRefusal] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
+  const [epoch, setEpoch] = useState(0)
+
+  // What the mount reads when it starts, kept current after every commit (never written while rendering).
+  const latest = useRef(input)
+  const mountedSection = useRef<MountedSection | null>(null)
+  const shownIdentity = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    latest.current = input
+  })
+  const identity = sliceIdentity(input.slice)
+
+  useEffect(() => {
+    if (refusal === undefined) return
+    const timer = setTimeout(() => setRefusal(undefined), 6000)
+    return () => clearTimeout(timer)
+  }, [refusal])
+
+  // The editor stays on a section whose name was bound to its heading block, or whose heading was renamed;
+  // any other change of what is shown is another editor.
+  useEffect(() => {
+    const was = shownIdentity.current
+    shownIdentity.current = identity
+    if (was === undefined || was === identity) return
+    if (!staysMounted(mountedSection.current, latest.current.slice)) setEpoch((value) => value + 1)
+  }, [identity])
+
+  useEffect(() => {
+    const element = input.holder.current
+    if (element === null) return
+    inert(element, true)
+    const state: State = { cancelled: false }
+    const teardowns: Array<() => void> = []
+    const env: MountEnv = {
+      latest,
+      mountedSection,
+      state,
+      teardowns,
+      element,
+      queryClient,
+      attempt: () => setAttempt((value) => value + 1),
+      setters: { setController, setWrites, setCapabilities, setOpening, setSliceIssue, setRefusal },
+    }
+    void openMount(env).catch((error: unknown) => {
+      if (state.cancelled) return
+      useNoteStatus.getState().set(note.documentId, 'error')
+      setOpening({ failure: describeError(error, 'document') })
+    })
+    return () => {
+      state.cancelled = true
+      mountedSection.current = null
+      for (const teardown of teardowns.reverse()) teardown()
+      // What the next mount starts from.
+      setOpening('loading')
+      setSliceIssue(undefined)
+      setCapabilities(undefined)
+    }
+    // The mount follows the document, the route it opens over, and a request to open again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note.documentId, epoch, deps, attempt])
+
+  const { mountOwnerRef } = input
+  const edit = useCallback<PageOwner['edit']>(
+    (label, run) =>
+      mountOwnerRef.current === null
+        ? { status: 'refused', reason: 'not-ready', message: 'The page is still opening' }
+        : mountOwnerRef.current.edit(label, run),
+    [mountOwnerRef],
+  )
+
+  return {
+    controller,
+    writes,
+    capabilities,
+    edit,
+    opening,
+    sliceIssue,
+    refusal,
+    retry: () => setAttempt((value) => value + 1),
+  }
+}
+
+interface MountEnv {
+  readonly latest: MutableRefObject<MountedPageInput>
+  readonly mountedSection: MutableRefObject<MountedSection | null>
+  readonly state: State
+  readonly teardowns: Array<() => void>
+  readonly element: HTMLDivElement
+  readonly queryClient: ReturnType<typeof useQueryClient>
+  readonly attempt: () => void
+  readonly setters: {
+    setController: (value: EditorJsController | undefined) => void
+    setWrites: (value: KindWrites | undefined) => void
+    setCapabilities: (value: PageCapabilities | undefined) => void
+    setOpening: (value: Opening) => void
+    setSliceIssue: (value: SliceIssue | undefined) => void
+    setRefusal: (value: string | undefined) => void
+  }
+}
+
+/** Open the document, then either the slice's notice (it does not hold) or the editor. */
+async function openMount(env: MountEnv): Promise<void> {
+  const { latest, state, teardowns, element, setters } = env
+  const { note, deps, slice } = latest.current
+  const document = await openEngineDocument(note.documentId, deps)
+  if (state.cancelled) return
+  const release = document.retain()
+  teardowns.push(() => void release())
+
+  const resolved = slice === undefined ? undefined : resolvePageSlice(document.session.doc, slice)
+  if (resolved !== undefined && resolved.status !== 'resolved') {
+    setters.setSliceIssue(resolved)
+    setters.setOpening('ready')
+    teardowns.push(watchForRecovery(env, document))
+    return
+  }
+  const spec = resolved?.spec
+  const lockedRootId =
+    slice?.lockSectionRootHeading === true && spec?.kind === 'section' ? spec.headingBlockId : undefined
+  if (spec?.kind === 'section') {
+    env.mountedSection.current = {
+      rootId: spec.headingBlockId,
+      name: slice?.heading ?? '',
+      locked: slice?.lockSectionRootHeading === true,
+    }
+  }
+
+  const owner = pageOwner({
+    session: document.session,
+    capabilities: document.capabilities,
+    ...(spec !== undefined && { slice: spec }),
+    ...(note.editable ? {} : { readOnly: 'This note is read-only.' }),
+  })
+  latest.current.mountOwnerRef.current = owner
+  // The features that write to the page reach it through this editor's view of the document.
+  latest.current.documentRef.current = documentAsEditorSees(document, owner)
+  teardowns.push(() => {
+    latest.current.mountOwnerRef.current = null
+    latest.current.documentRef.current = null
+    owner.dispose()
+  })
+  teardowns.push(document.subscribeOwnerSync((report) => owner.sync(report)))
+
+  const binding = await mountBinding(env, document, spec)
+  if (cancelled(env)) {
+    binding.destroy()
+    return
+  }
+  latest.current.bindingRef.current = binding
+  owner.bind(binding)
+  teardowns.push(() => closeBinding(env, binding, owner))
+
+  if (spec?.kind === 'section' && lockedRootId === undefined) bindResolvedHeading(env, resolved?.boundHeading)
+  if (lockedRootId !== undefined) lockHeadingElement(element, lockedRootId)
+
+  const controller = makeController(env, document, binding, owner, lockedRootId)
+  setters.setController(controller)
+  teardowns.push(() => {
+    controller.dispose()
+    setters.setController(undefined)
+    setters.setWrites(undefined)
+  })
+  teardowns.push(
+    registerPageEditor(element, {
+      documentId: note.documentId,
+      controller,
+      edit: (label, run) => owner.edit(label, run),
+      page: () => document.session.doc,
+      revealBlock: (blockId) => latest.current.features.current.revealBlock(blockId),
+      toggleFoldAtCursor: () => latest.current.features.current.toggleFoldAtCursor(),
+    }),
+  )
+  setters.setCapabilities(document.capabilities)
+  setters.setWrites({
+    read: (id) => blockView(document.session.doc, id).attrs,
+    write: (id, attrs) => owner.setAttrs(id, attrs, { fromTool: true }),
+  })
+  if (spec !== undefined) teardowns.push(...watchSlice(env, document, spec, lockedRootId))
+
+  teardowns.push(
+    onLeavePage((reason) => {
+      binding.flush()
+      return reason === 'settle' ? document.settle() : document.flush()
+    }, note.documentId),
+  )
+  inert(element, false)
+  const place = places.get(placeKeyOf(latest.current))
+  if (place !== undefined && onScreen(element)) restore(binding, element, place)
+  teardowns.push(
+    document.onCommitted(() => {
+      void env.queryClient.invalidateQueries({ queryKey: noteKey(note.documentId) })
+      void env.queryClient.invalidateQueries({ queryKey: noteLibraryKey })
+    }),
+  )
+  setters.setOpening('ready')
+}
+
+const placeKeyOf = ({ paneKey, note, slice }: MountedPageInput): string =>
+  paneKey ?? (slice === undefined ? note.documentId : `${note.documentId}:slice:${sliceIdentity(slice)}`)
+
+function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSliceSpec | undefined) {
+  const { note, autoFocus, slots, embeds } = env.latest.current
+  const readOnly = !note.editable
+  return mountPage({
+    session: document.session,
+    holder: env.element,
+    EditorJS,
+    readOnly,
+    indent: 24,
+    onRefuse: env.setters.setRefusal,
+    kindTools: noteKindTools(slots),
+    capabilities: document.capabilities,
+    ...(spec !== undefined && { slice: spec }),
+    tools: {
+      pageCode: { config: { preview: embeds.preview(mermaidPreview()) } },
+      pageMermaid: { config: { preview: mermaidPreview() } },
+      pageMath: { config: { preview: mathPreview() } },
+    },
+    editorConfig: {
+      placeholder: readOnly ? '' : 'Type / for blocks',
+      autofocus: autoFocus === true,
+      inlineToolbar: false,
+    },
+  })
+}
+
+/** The editor closes: where the person was is kept for the next time, what they wrote is written. */
+function closeBinding(env: MountEnv, binding: PageBinding, owner: PageOwner): void {
+  const place = placeOf(binding, env.element)
+  if (place !== null) places.set(placeKeyOf(env.latest.current), place)
+  binding.flush()
+  owner.bind(null)
+  binding.destroy()
+  env.latest.current.bindingRef.current = null
+}
+
+/** A section first asked for by name is bound to its heading block, so a rename or a twin cannot move it. */
+function bindResolvedHeading(env: MountEnv, bound: { id: string; text: string } | undefined): void {
+  const { slice, onBindSlice } = env.latest.current
+  if (bound === undefined || onBindSlice === undefined) return
+  if (slice?.headingBlockId === bound.id && slice.heading === bound.text) return
+  onBindSlice({ ...slice, heading: bound.text, headingBlockId: bound.id })
+}
+
+function makeController(
+  env: MountEnv,
+  document: NoteEngineDocument,
+  binding: PageBinding,
+  owner: PageOwner,
+  lockedRootId: string | undefined,
+): EditorJsController {
+  const { latest, element } = env
+  const { note, slice } = latest.current
+  return createEditorJsController({
+    editor: binding.editor as unknown as EditorJsLike,
+    holder: element,
+    documentId: note.documentId,
+    marks: NOTE_MARKS,
+    validateLink: noteValidateLink,
+    variants: noteVariants(document.capabilities),
+    contributions: [...latest.current.features.current.contributions()],
+    owner: owner.owner,
+    capabilities: policyFor(owner, lockedRootId),
+    history: owner.history,
+    convertBlock: (id, kind, data) =>
+      id === lockedRootId
+        ? { status: 'refused', reason: 'not-applicable', message: LOCKED_HEADING }
+        : owner.changeKind(id, kind, { ...(data ?? {}) }),
+    insertBlock: async (kind, data, at): Promise<BlockInsertResult> => {
+      const prepared = await latest.current.features.current.prepare(kind, data)
+      if (prepared.status === 'cancelled') {
+        return { status: 'refused', reason: 'not-applicable', message: 'Nothing was added.', code: 'cancelled' }
+      }
+      if (prepared.status === 'failed') {
+        return { status: 'refused', reason: 'unsupported', message: prepared.message }
+      }
+      const replace =
+        at.replace !== null && blockView(document.session.doc, at.replace).text === '' ? at.replace : null
+      const after = at.replace !== null && replace === null ? at.replace : at.after
+      return owner.insert(kind, prepared.attrs, {
+        after: after ?? beforeSlide(document, slice, replace),
+        replace,
+      })
+    },
+  })
+}
+
+/** A slide's blocks are the page's top level: the first of them goes after what precedes the slide. */
+function beforeSlide(document: NoteEngineDocument, slice: PageSlice | undefined, replace: string | null): string | null {
+  if (replace !== null || slice === undefined) return null
+  const page = document.session.doc
+  const index = slice.slide
+  const first =
+    slice.slideBlock !== undefined
+      ? pageSlides(page).find((slide) => slide.blockIds.includes(slice.slideBlock!))?.blockIds[0]
+      : index === undefined
+        ? undefined
+        : pageSlides(page)[index]?.blockIds[0]
+  return blockBeforeSlice(page, first)
+}
+
+/** While the slice does not show: the editor opens when a sync pull makes it resolve. */
+function watchForRecovery(env: MountEnv, document: NoteEngineDocument): () => void {
+  return document.session.onChange(() => {
+    const slice = env.latest.current.slice
+    if (slice === undefined) return
+    const check = resolvePageSlice(document.session.doc, slice)
+    if (check.status === 'resolved') env.attempt()
+    else env.setters.setSliceIssue(check)
+  })
+}
+
+/**
+ * While the editor shows a slice: a root that goes missing (or a locked heading renamed away) closes it with
+ * the reason; the name of a section is kept when its heading is left, and when the editor closes.
+ */
+function watchSlice(
+  env: MountEnv,
+  document: NoteEngineDocument,
+  spec: PageSliceSpec,
+  lockedRootId: string | undefined,
+): Array<() => void> {
+  const { element, latest, state } = env
+  const rootId =
+    spec.kind === 'section' ? spec.headingBlockId : spec.kind === 'block' ? spec.blockId : undefined
+  let kept = spec.kind === 'section' ? blockView(document.session.doc, spec.headingBlockId).text : ''
+  const keepName = () => {
+    const { slice, onBindSlice } = latest.current
+    if (spec.kind !== 'section' || slice === undefined || onBindSlice === undefined || lockedRootId !== undefined) return
+    if (document.session.doc.blocks[spec.headingBlockId] === undefined) return
+    const name = blockView(document.session.doc, spec.headingBlockId).text
+    if (name.trim() === '' || name === kept) return
+    kept = name
+    onBindSlice({ ...slice, heading: name, headingBlockId: spec.headingBlockId })
+  }
+  const onFocusOut = (event: FocusEvent) => {
+    const row = (event.target as Element | null)?.closest<HTMLElement>('.ce-block[data-id]')
+    if (row?.dataset.id === rootId) keepName()
+  }
+  element.addEventListener('focusout', onFocusOut)
+  const stopWatch = document.session.onChange((change) => {
+    if (lockedRootId !== undefined) {
+      queueMicrotask(() => {
+        if (!state.cancelled) lockHeadingElement(element, lockedRootId)
+      })
+    }
+    const slice = latest.current.slice
+    if (rootId === undefined || slice === undefined || !(change.structure || change.blocks.has(rootId))) return
+    if (recheckSlice(document.session.doc, spec, slice).status !== 'resolved') env.attempt()
+  })
+  return [() => element.removeEventListener('focusout', onFocusOut), keepName, stopWatch]
+}

@@ -126,3 +126,23 @@ test('a heading with no level is an H2 to every reader of it', () => {
   s.createBlock('hA', { kind: 'heading', text: 'A' }, null, { at: 'last' })
   expect(headingsOf(s.doc)).toEqual([{ id: 'hA', level: 2, text: 'A' }])
 })
+
+test('a slide held by one of its blocks stays that slide when slides before it come and go', () => {
+  const s = new PageSession(createPage('seed'))
+  s.createBlock('h-one', { kind: 'heading', text: 'One', attrs: { level: 2 } }, null, { at: 'last' })
+  s.createBlock('p-one', { kind: 'paragraph', text: 'first' }, null, { at: 'last' })
+  s.createBlock('h-two', { kind: 'heading', text: 'Two', attrs: { level: 2 } }, null, { at: 'last' })
+  s.createBlock('p-two', { kind: 'paragraph', text: 'second' }, null, { at: 'last' })
+  const held = resolvePageSlice(s.doc, { slideBlock: 'h-two' })
+  if (held.status !== 'resolved' || held.spec.kind !== 'blocks') throw new Error('not resolved')
+  expect(held.spec.resolve(s.doc)).toEqual(['h-two', 'p-two'])
+  // A slide is added before it: by position it would now be the third.
+  s.createBlock('h-new', { kind: 'heading', text: 'New', attrs: { level: 2 } }, null, { at: 'first' })
+  s.createBlock('p-new', { kind: 'paragraph', text: 'new' }, null, { at: 'after', block: 'h-new' })
+  expect(held.spec.resolve(s.doc)).toEqual(['h-two', 'p-two'])
+  expect(resolvePageSlice(s.doc, { slide: 1 }).status).toBe('resolved')
+  // Gone: the slide is reported, not guessed at.
+  s.trashBlock('h-two')
+  s.trashBlock('p-two')
+  expect(resolvePageSlice(s.doc, { slideBlock: 'h-two' })).toMatchObject({ status: 'missing' })
+})
