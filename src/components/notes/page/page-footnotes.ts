@@ -39,10 +39,11 @@ export function footnotePlaces(
   id: string,
 ): {
   definition?: { blockId: string; offset: number }
-  references: Array<{ blockId: string; offset: number }>
+  references: Array<{ blockId: string; start: number; offset: number }>
 } {
   let definition: { blockId: string; offset: number } | undefined
-  const references: Array<{ blockId: string; offset: number }> = []
+  const references: Array<{ blockId: string; start: number; offset: number }> =
+    []
   for (const [blockId] of outline(page).ordered) {
     const text = blockView(page, blockId).text
     const defined = DEFINITION.exec(text)
