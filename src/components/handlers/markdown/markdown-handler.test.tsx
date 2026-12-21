@@ -1,9 +1,10 @@
-// SOURCING: bun:test over the terminal-first Markdown handler (edamame terminal
-// session launch, Rust/Ratzilla Terminal IDE document panel switch, explicit
-// terminal retry/recovery when no terminal runtime is attached or edamame fails,
-// preserved read-only file access + download/copy, zero silent React CodeMirror
-// Markdown fallback, and structured Editor.js blocks for Theorem-backed documents).
-import { afterEach, describe, expect, test } from 'bun:test'
+// SOURCING: bun:test over the Markdown handler: a document of the Theorem vault
+// opens as its page (the in-memory Theorem of notes/blocks/fake-vault behind
+// the real client); a folder's .md file launches edamame in a shell terminal
+// panel through a fake runtime whose terminal host answers as the real one
+// does; and when it cannot, the recovery view says why, with read-only access,
+// download and copy, and no Markdown writer of its own.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { EDIT_ZOOM } from '@/components/canvas/zoom'
 import { PanelMountOverrideContext } from '@/components/workbench/panel-surface'
@@ -19,11 +20,13 @@ import {
   settle,
   waitFor,
 } from '../../../../test/workspace'
+import { fakeVault } from '@/components/notes/blocks/fake-vault'
+import { closeEngineDocuments } from '@/components/notes/engine/document'
+import { launchArgv } from './edamame'
 import {
   MarkdownCard,
   MarkdownPanel,
-  edamameArgv,
-  edamameTarget,
+  terminalGate,
 } from './markdown-handler'
 
 const PLAN = `---
@@ -33,7 +36,13 @@ done: false
 # Plan
 
 Body text in Markdown.
+
+## Details
+
+More.
 `
+const sha256 = (text: string) =>
+  new Bun.CryptoHasher('sha256').update(text).digest('hex')
 
 const entry = (path: string, extra?: Partial<WorkspaceEntry>): WorkspaceEntry => ({
   id: `vf_${path}`,
@@ -44,213 +53,306 @@ const entry = (path: string, extra?: Partial<WorkspaceEntry>): WorkspaceEntry =>
   ...extra,
 })
 
-afterEach(() => {
+const { happyDOM } = window as unknown as {
+  happyDOM: { setURL: (url: string) => void }
+}
+// The fake Theorem answers on the page's own origin.
+beforeAll(() => happyDOM.setURL('http://localhost:3000/'))
+afterAll(() => happyDOM.setURL('about:blank'))
+
+afterEach(async () => {
   cleanup()
+  await closeEngineDocuments()
   useWorkspaceFileView.setState({ file: undefined })
   useRevealRequest.setState({ request: null })
 })
 
-describe('edamameTarget and edamameArgv', () => {
-  test('passes a single file path or path#heading for heading jumps', () => {
-    expect(edamameTarget('Notes/Plan.md')).toBe('Notes/Plan.md')
-    expect(edamameTarget('Notes/Plan.md', '#Details')).toBe(
-      'Notes/Plan.md#Details',
+/** A runtime whose terminal host answers as the real one does; it keeps panel continuity. */
+function fakeRuntime(
+  options: { opens?: Array<Error | { session: string }> } = {},
+) {
+  const opened: Array<Record<string, unknown>> = []
+  const continuity = new Map<string, Record<string, unknown>>()
+  const held = new Set<string>()
+  const listeners = new Set<(event: unknown) => void>()
+  const replies = [...(options.opens ?? [])]
+  let count = 0
+  const runtime = {
+    key: 'rt-1',
+    workspaceId: 'ws-1',
+    getPanelContinuity: (key: string) => continuity.get(key),
+    setPanelContinuity: (key: string, patch: object) =>
+      continuity.set(key, { ...continuity.get(key), ...patch }),
+    clearPanelContinuity: (key: string) => continuity.delete(key),
+    terminalHost: {
+      canList: async () => true,
+      list: async () => ({ sessions: [...held].map((session) => ({ session })) }),
+      onEvent: (listener: (event: unknown) => void) => {
+        listeners.add(listener)
+        return () => void listeners.delete(listener)
+      },
+      open: async (body: Record<string, unknown>) => {
+        opened.push(body)
+        const next = replies.shift()
+        if (next instanceof Error) throw next
+        count += 1
+        const session = next?.session ?? `pty-${count}`
+        held.add(session)
+        return { session, backend: 'native' }
+      },
+    },
+  } as unknown as WorkspaceRuntime
+  return {
+    runtime,
+    opened,
+    exit: (session: string, code: number) => {
+      held.delete(session)
+      for (const listener of listeners)
+        listener({
+          kind: 'terminal.exited',
+          data: { session, exit_code: code, reason: 'exited' },
+        })
+    },
+  }
+}
+
+/** The panel the surface mounts, recorded instead of drawn. */
+function recordingPanels(mounted: Array<{ kind: string; initialStateJson: string }>) {
+  return {
+    mount: ({
+      kind,
+      initialStateJson,
+    }: {
+      kind: string
+      initialStateJson: string
+    }) => {
+      mounted.push({ kind, initialStateJson })
+      return {
+        handle: {
+          revealFile: () => false,
+          setPanel: () => {},
+          panelState: () => initialStateJson,
+          panelTabLabel: () => ({ title: 'edamame Plan.md', modified: false }),
+          act: () => '{}',
+          focus: () => {},
+        },
+        dispose: () => {},
+      }
+    },
+  }
+}
+
+function folderPanel(
+  ws: ReturnType<typeof fakeWorkspace>,
+  rig: ReturnType<typeof fakeRuntime>,
+  mounted: Array<{ kind: string; initialStateJson: string }>,
+) {
+  return (
+    <WorkspaceRuntimeContext.Provider value={rig.runtime}>
+      <PanelMountOverrideContext.Provider value={recordingPanels(mounted)}>
+        <MarkdownPanel client={ws.client} path="Plan.md" entry={entry('Plan.md')} />
+      </PanelMountOverrideContext.Provider>
+    </WorkspaceRuntimeContext.Provider>
+  )
+}
+
+const buttons = (container: HTMLElement) =>
+  [...container.querySelectorAll('button, a')].map((el) => el.textContent.trim())
+
+describe('a document of the Theorem vault is its page', () => {
+  const vaultEntry = (extra: Partial<NonNullable<WorkspaceEntry['theorem']>>) =>
+    entry('Notes/A.md', {
+      theorem: {
+        backing: 'document',
+        readOnly: false,
+        placed: true,
+        agent: false,
+        ...extra,
+      },
+    })
+
+  test('it opens by its document id as blocks, and nothing starts a terminal', async () => {
+    const restore = fakeVault({ a: '# A\n\nBody of a.' }, { pages: true }).install()
+    try {
+      const ws = fakeWorkspace({ 'Notes/A.md': '# A\n\nBody of a.' })
+      const rig = fakeRuntime()
+      const { container } = await render(
+        <WorkspaceRuntimeContext.Provider value={rig.runtime}>
+          <MarkdownPanel
+            client={{ ...ws.client, theorem: {} as never }}
+            path="Notes/A.md"
+            entry={vaultEntry({ documentId: 'a' })}
+          />
+        </WorkspaceRuntimeContext.Provider>,
+      )
+      await waitFor(() =>
+        container.querySelector('[data-markdown-surface="vault-page"] [contenteditable="true"]'),
+      )
+      await waitFor(() => container.textContent.includes('Body of a.'))
+      expect(rig.opened).toHaveLength(0)
+      expect(ws.writes).toHaveLength(0)
+    } finally {
+      restore()
+    }
+  })
+
+  test('a vault file with no document is shown as text, read-only', async () => {
+    const ws = fakeWorkspace({ 'Notes/A.md': PLAN })
+    const rig = fakeRuntime()
+    const { container } = await render(
+      <WorkspaceRuntimeContext.Provider value={rig.runtime}>
+        <MarkdownPanel
+          client={{ ...ws.client, theorem: {} as never }}
+          path="Notes/A.md"
+          entry={vaultEntry({ backing: 'plan', readOnly: true })}
+        />
+      </WorkspaceRuntimeContext.Provider>,
     )
-    expect(edamameTarget('Notes/Plan.md', '#^blk_1')).toBe('Notes/Plan.md')
-    expect(edamameArgv('Notes/Plan.md', '#Overview')).toEqual([
-      'edamame',
-      'Notes/Plan.md#Overview',
-    ])
+    await waitFor(() => container.textContent.includes('Body text in Markdown.'))
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    expect(container.textContent).toContain(
+      'Theorem keeps this plan; agents change it as they work.',
+    )
+    expect(rig.opened).toHaveLength(0)
   })
 })
 
-describe('MarkdownPanel and MarkdownCard (terminal edamame + explicit recovery, zero silent CodeMirror)', () => {
-  test('launches edamame in a shell terminal panel when a workspace runtime is connected, and switches explicitly to the Terminal IDE document panel', async () => {
+describe('terminalGate', () => {
+  const base = { hasProject: true, loading: false, access: undefined, hasRuntime: false }
+  test('says what stands in the way, in its own words', () => {
+    expect(terminalGate({ ...base, hasRuntime: true })).toEqual({ kind: 'ready' })
+    expect(terminalGate({ ...base, hasProject: false })).toEqual({
+      kind: 'blocked',
+      message: 'No project is open, so there is no terminal to edit this file in.',
+    })
+    expect(terminalGate({ ...base, loading: true })).toEqual({ kind: 'waiting' })
+    expect(
+      terminalGate({ ...base, access: { code: 'signed_out', reason: 'x' } }),
+    ).toEqual({
+      kind: 'blocked',
+      message: 'You are signed out. Sign in again to open a terminal.',
+    })
+    expect(
+      terminalGate({ ...base, access: { code: 'forbidden', reason: 'x' } }),
+    ).toEqual({
+      kind: 'blocked',
+      message: 'This account is not allowed to open a terminal in this project.',
+    })
+    expect(terminalGate(base)).toEqual({
+      kind: 'blocked',
+      message: 'The terminal for this project could not be opened.',
+    })
+  })
+})
+
+describe('a folder file in edamame, or the reason it is not', () => {
+  test('edamame is started for the file on this machine, at its heading, in a shell panel', async () => {
     const ws = fakeWorkspace({ 'Plan.md': PLAN })
-    const opened: unknown[] = []
+    const rig = fakeRuntime()
     const mounted: Array<{ kind: string; initialStateJson: string }> = []
     useRevealRequest.setState({
-      request: {
-        workspaceId: ws.client.workspace.id,
-        path: 'Plan.md',
-        subpath: '#Details',
-      },
+      request: { workspaceId: ws.client.workspace.id, path: 'Plan.md', subpath: '#Details' },
     })
-    const fakeRuntime = {
-      key: 'rt-1',
-      workspaceId: 'ws-1',
-      getPanelContinuity: () => undefined,
-      setPanelContinuity: () => {},
-      terminalHost: {
-        open: async (body: unknown) => {
-          opened.push(body)
-          return { session: 'pty-edamame-1', backend: 'native' }
-        },
-      },
-    } as unknown as WorkspaceRuntime
-
-    const { container } = await render(
-      <WorkspaceRuntimeContext.Provider value={fakeRuntime}>
-        <PanelMountOverrideContext.Provider
-          value={{
-            mount: ({ kind, initialStateJson }) => {
-              mounted.push({ kind, initialStateJson })
-              return {
-                handle: {
-                  revealFile: () => false,
-                  setPanel: () => {},
-                  panelState: () => initialStateJson,
-                  panelTabLabel: () => ({ title: 'edamame Plan.md', modified: false }),
-                  act: () => '{}',
-                  focus: () => {},
-                },
-                dispose: () => {},
-              }
-            },
-          }}
-        >
-          <MarkdownPanel
-            client={ws.client}
-            path="Plan.md"
-            entry={entry('Plan.md')}
-          />
-        </PanelMountOverrideContext.Provider>
-      </WorkspaceRuntimeContext.Provider>,
+    const { container } = await render(folderPanel(ws, rig, mounted))
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    expect(rig.opened).toHaveLength(1)
+    expect(rig.opened[0]!.argv).toEqual(
+      launchArgv({ path: '/tmp/vault/Plan.md', sha256: sha256(PLAN), anchor: 'details' }),
     )
-
-    await waitFor(() =>
-      container.querySelector('[data-markdown-surface="edamame"]'),
-    )
-    expect(opened).toHaveLength(1)
-    expect(opened[0]).toMatchObject({
-      argv: ['edamame', 'Plan.md#Details'],
-    })
-    expect(mounted[0]?.kind).toBe('shell')
+    expect(mounted.map((m) => m.kind)).toEqual(['shell'])
     expect(JSON.parse(mounted[0]!.initialStateJson)).toMatchObject({
-      session: 'pty-edamame-1',
+      session: 'pty-1',
       workspace: 'ws-1',
     })
-    expect(container.querySelector('.cm-editor')).toBeNull()
-    expect(container.querySelector('.ProseMirror')).toBeNull()
-
-    // Explicit switch to the Rust/Ratzilla Terminal IDE document surface (kind="document"), never React CodeMirror.
-    const ideBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent.includes('Open in Terminal IDE'),
-    )!
-    await act(async () => {
-      ideBtn.click()
-    })
-    await waitFor(() =>
-      container.querySelector('[data-markdown-surface="terminal-ide"]'),
-    )
-    const docMount = mounted.find((m) => m.kind === 'document')
-    expect(docMount).toBeDefined()
-    expect(JSON.parse(docMount!.initialStateJson)).toEqual({
-      workspace: 'ws-1',
-      path: 'Plan.md',
-    })
-    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    expect(container.textContent).toContain('edamame /tmp/vault/Plan.md')
   })
 
-  test('shows explicit terminal retry/recovery with read-only file access (never silent CodeMirror) when no terminal runtime is attached', async () => {
+  test('closing the view does not end edamame, and opening the file again finds it', async () => {
+    const ws = fakeWorkspace({ 'Plan.md': PLAN })
+    const rig = fakeRuntime()
+    const mounted: Array<{ kind: string; initialStateJson: string }> = []
+    const first = await render(folderPanel(ws, rig, mounted))
+    await waitFor(() => first.container.querySelector('[data-markdown-surface="edamame"]'))
+    cleanup()
+    const second = await render(folderPanel(ws, rig, mounted))
+    await waitFor(() => second.container.querySelector('[data-markdown-surface="edamame"]'))
+    expect(rig.opened).toHaveLength(1)
+    expect(JSON.parse(mounted.at(-1)!.initialStateJson)).toMatchObject({ session: 'pty-1' })
+  })
+
+  test('with no project the reason is said, with read-only access, download and copy and no editor', async () => {
     const ws = fakeWorkspace({ 'Plan.md': PLAN })
     const { container } = await render(
       <MarkdownPanel client={ws.client} path="Plan.md" entry={entry('Plan.md')} />,
     )
-    await waitFor(() =>
-      container.querySelector('[data-markdown-surface="terminal-recovery"]'),
-    )
-    await waitFor(() =>
-      container.textContent.includes('Body text in Markdown.'),
-    )
+    await waitFor(() => container.querySelector('[data-markdown-surface="terminal-recovery"]'))
+    await waitFor(() => container.textContent.includes('Body text in Markdown.'))
     await settle()
-
-    // Strictly zero silent writable React Markdown fallback (neither CodeMirror nor Milkdown).
-    expect(container.querySelector('.ProseMirror')).toBeNull()
-    expect(container.querySelector('.cm-editor')).toBeNull()
-    expect(container.querySelector('.cm-content')).toBeNull()
-    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
-
-    // Explicit status banner, retry/IDE controls, download/copy actions, and read-only frontmatter + preview.
     expect(container.querySelector('[role="status"]')?.textContent).toContain(
-      'Terminal runtime is unavailable',
+      'No project is open, so there is no terminal to edit this file in.',
     )
-    const buttonLabels = [...container.querySelectorAll('button, a')].map((el) =>
-      el.textContent.trim(),
-    )
-    expect(buttonLabels).toContain('Retry in terminal')
-    expect(buttonLabels).toContain('Open in Terminal IDE')
-    expect(buttonLabels).toContain('Download')
-    expect(buttonLabels).toContain('Copy source')
-    expect(
-      container.querySelector('[data-markdown-frontmatter="readonly"]')?.textContent,
-    ).toContain('title')
-    expect(
-      container.querySelector('[data-markdown-frontmatter="readonly"]')?.textContent,
-    ).toContain('Plan')
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(buttons(container)).toEqual(['Download', 'Copy source'])
+    expect(container.querySelector('[data-markdown-frontmatter="readonly"]')?.textContent).toContain('title')
+    // The old document link went nowhere.
+    expect(container.querySelector('a[href^="/code"]')).toBeNull()
   })
 
-  test('shows an alert recovery banner when edamame fails to open and succeeds when Retry in terminal is clicked', async () => {
+  test('a launch the host refuses says why and Retry in terminal starts it again', async () => {
     const ws = fakeWorkspace({ 'Plan.md': PLAN })
-    let calls = 0
-    const fakeRuntime = {
-      key: 'rt-retry',
-      workspaceId: 'ws-retry',
-      getPanelContinuity: () => undefined,
-      setPanelContinuity: () => {},
-      terminalHost: {
-        open: async () => {
-          calls += 1
-          if (calls === 1) {
-            throw new Error('edamame binary not yet ready')
-          }
-          return { session: 'pty-edamame-recovered', backend: 'native' }
-        },
-      },
-    } as unknown as WorkspaceRuntime
-
-    const { container } = await render(
-      <WorkspaceRuntimeContext.Provider value={fakeRuntime}>
-        <PanelMountOverrideContext.Provider
-          value={{
-            mount: ({ initialStateJson }) => ({
-              handle: {
-                revealFile: () => false,
-                setPanel: () => {},
-                panelState: () => initialStateJson,
-                panelTabLabel: () => ({ title: 'edamame Plan.md', modified: false }),
-                act: () => '{}',
-                focus: () => {},
-              },
-              dispose: () => {},
-            }),
-          }}
-        >
-          <MarkdownPanel
-            client={ws.client}
-            path="Plan.md"
-            entry={entry('Plan.md')}
-          />
-        </PanelMountOverrideContext.Provider>
-      </WorkspaceRuntimeContext.Provider>,
-    )
-
-    const alert = await waitFor(() =>
-      container.querySelector<HTMLElement>('[role="alert"]'),
-    )
-    expect(alert.textContent).toContain('edamame binary not yet ready')
-    expect(container.querySelector('.cm-editor')).toBeNull()
-
-    const retryBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent.includes('Retry in terminal'),
+    const rig = fakeRuntime({ opens: [new Error('the host refused the terminal')] })
+    const { container } = await render(folderPanel(ws, rig, []))
+    const alert = await waitFor(() => container.querySelector<HTMLElement>('[role="alert"]'))
+    expect(alert.textContent).toContain('the host refused the terminal')
+    const retry = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Retry in terminal',
     )!
-    await act(async () => {
-      retryBtn.click()
-    })
-    await waitFor(() =>
-      container.querySelector('[data-markdown-surface="edamame"]'),
+    await act(async () => retry.click())
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    expect(rig.opened).toHaveLength(2)
+    expect(rig.opened[1]!.argv).toEqual(rig.opened[0]!.argv)
+  })
+
+  test('edamame not installed says so with both ways to install it, and Reopen opens it again', async () => {
+    const ws = fakeWorkspace({ 'Plan.md': PLAN })
+    const rig = fakeRuntime()
+    const { container } = await render(folderPanel(ws, rig, []))
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    await act(async () => rig.exit('pty-1', 72))
+    const alert = await waitFor(() => container.querySelector<HTMLElement>('[role="alert"]'))
+    expect(alert.textContent).toContain('edamame is not installed. Install it, then reopen.')
+    expect(alert.textContent).toContain('brew install mijowi/tap/edamame')
+    expect(alert.textContent).toContain('cargo install edamame')
+    const reopen = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Reopen in edamame',
+    )!
+    await act(async () => reopen.click())
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    expect(rig.opened).toHaveLength(2)
+  })
+
+  test('a file that is not on the machine running edamame says that, not that edamame failed', async () => {
+    const ws = fakeWorkspace({ 'Plan.md': PLAN })
+    const rig = fakeRuntime()
+    const { container } = await render(folderPanel(ws, rig, []))
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    await act(async () => rig.exit('pty-1', 71))
+    const alert = await waitFor(() => container.querySelector<HTMLElement>('[role="alert"]'))
+    expect(alert.textContent).toContain(
+      'Plan.md is not on this machine, or it changed since it was read.',
     )
-    expect(calls).toBe(2)
+  })
+
+  test('quitting edamame is a close, said plainly', async () => {
+    const ws = fakeWorkspace({ 'Plan.md': PLAN })
+    const rig = fakeRuntime()
+    const { container } = await render(folderPanel(ws, rig, []))
+    await waitFor(() => container.querySelector('[data-markdown-surface="edamame"]'))
+    await act(async () => rig.exit('pty-1', 0))
+    const status = await waitFor(() => container.querySelector<HTMLElement>('[role="status"]'))
+    expect(status.textContent).toContain('edamame closed Plan.md.')
   })
 
   test('MarkdownCard renders read-only excerpt and an explicit Edit in terminal action at EDIT_ZOOM (never CodeMirror)', async () => {

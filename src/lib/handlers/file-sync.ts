@@ -311,6 +311,8 @@ class TextFileSync {
 export interface TextFile {
   /** The text to show: unsaved edits, else the file on disk. */
   text: string | undefined
+  /** The sha256 of the file as last read or written here; undefined until it is read. */
+  hash: string | undefined
   isPending: boolean
   isError: boolean
   /** Holds a NUL byte, as git decides; such a file is not shown as text. */
@@ -363,6 +365,7 @@ export function useTextFile({ client, path, entry }: FileRef): TextFile {
   const readOnly = entry?.theorem?.readOnly ?? false
   return {
     text,
+    hash: query.data?.hash,
     isPending: query.isPending,
     isError: query.isError,
     isBinary: query.data?.text.includes('\u0000') ?? false,

@@ -78,8 +78,9 @@ export function FileStatusBar({ file }: { file: TextFile }) {
 /**
  * Why a Theorem entry cannot be edited here: Theorem keeps plans, and an
  * agent's document stays the agent's until the person makes it their own.
+ * Nothing when the entry can be edited.
  */
-export function TheoremEntryBar({ file }: { file: FileViewProps }) {
+export function TheoremEntryNotice({ file }: { file: FileViewProps }) {
   const source = file.entry.theorem
   const promote = useMutation({
     mutationFn: () => promoteEntry(file.client, file.path),
@@ -87,7 +88,7 @@ export function TheoremEntryBar({ file }: { file: FileViewProps }) {
   if (!source?.readOnly) return null
   const mark = theoremMark(source)
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs text-ink-muted">
+    <>
       {mark && (
         <mark.Mark aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.75} />
       )}
@@ -110,6 +111,16 @@ export function TheoremEntryBar({ file }: { file: FileViewProps }) {
           Make it mine
         </Button>
       )}
+    </>
+  )
+}
+
+/** The notice above an editor, as a bar of its own. */
+export function TheoremEntryBar({ file }: { file: FileViewProps }) {
+  if (!file.entry.theorem?.readOnly) return null
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs text-ink-muted">
+      <TheoremEntryNotice file={file} />
     </div>
   )
 }

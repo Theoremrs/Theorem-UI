@@ -1,50 +1,46 @@
-// SOURCING: PanelSurface (`kind="shell"` for `edamame <path>` / `edamame <path>#<heading>` and
-// `kind="document"` for the Rust/Ratzilla Terminal IDE buffer) over WorkspaceRuntime,
-// StructuredBlocksEditor (Editor.js + Editorcn over an in-memory Automerge page) for Theorem-backed
-// workspace documents, PropertiesEditor for YAML frontmatter on Theorem documents, and NoteExcerpt for
-// read-only previews and canvas file cards.
+// SOURCING: NotePanel (the note's own page in Editor.js) for a document of the Theorem vault, PanelSurface
+// (`kind="shell"`) over WorkspaceRuntime for `edamame <absolute path>[#<heading slug>]`, the launch and
+// session rules of ./edamame and ./edamame-session, the desktop host's openNativeEditor
+// (lib/handlers/actions `hostActions`), and NoteExcerpt for read-only previews and canvas file cards.
 //
-// Real `.md` source files belong in the terminal IDE (`edamame`). When no terminal runtime is available or
-// `edamame` cannot start, this surface shows an explicit retry/recovery view and read-only file access —
-// never a silent React CodeMirror Markdown writer.
+// A document of the Theorem vault is a page and is edited as one: there is no Markdown file to write. A
+// real `.md` file in a folder on this machine is edited in a terminal with edamame, which saves on Ctrl-S;
+// when that cannot be, this says why and offers the native editor, a read-only preview, download and copy,
+// and never a Markdown writer of its own.
 import { basename, extname } from 'pathe'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { EDIT_ZOOM } from '@/components/canvas/zoom'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
+import { NotePanel } from '@/components/notes/note-panel'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import { PanelSurface } from '@/components/workbench/panel-surface'
-import { openFileAt, revealDone, useRevealRequest } from '@/lib/handlers/actions'
+import {
+  absolutePath,
+  hostActions,
+  openFileAt,
+  revealDone,
+  useRevealRequest,
+} from '@/lib/handlers/actions'
 import { useTextFile } from '@/lib/handlers/file-sync'
+import type { TextFile } from '@/lib/handlers/file-sync'
 import type { FileCardProps, FileViewProps } from '@/lib/handlers/types'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
-import type { WorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import type {
+  WorkspaceAccessError,
+  WorkspaceRuntime,
+} from '@/lib/workbench/workspace-runtime'
 import {
   FileMessage,
-  FileStatusBar,
   TheoremEntryBar,
+  TheoremEntryNotice,
   textFileMessage,
 } from '../file-status'
-import { readProperties, splitFrontmatter, writeProperty } from './frontmatter'
-import { PropertiesEditor } from './properties'
-import { StructuredBlocksEditor } from './structured-blocks'
+import { INSTALL_LINES, anchorFor, endingMessage } from './edamame'
+import { sessionKey, useEdamameSession } from './edamame-session'
+import { readProperties, splitFrontmatter } from './frontmatter'
 
 const titleOf = (path: string) => basename(path, extname(path))
-
-/**
- * Target argument passed to `edamame`: `notes.md`, or `notes.md#heading` when a
- * heading reveal subpath is requested (`#^block` anchors open the file itself).
- */
-export function edamameTarget(path: string, subpath?: string): string {
-  if (!subpath) return path
-  const raw = subpath.replace(/^#/, '').trim()
-  if (!raw || raw.startsWith('^')) return path
-  return `${path}#${raw}`
-}
-
-export function edamameArgv(path: string, subpath?: string): [string, string] {
-  return ['edamame', edamameTarget(path, subpath)]
-}
 
 function downloadMarkdownSource(filename: string, source: string) {
   const blob = new Blob([source], { type: 'text/markdown;charset=utf-8' })
@@ -56,101 +52,6 @@ function downloadMarkdownSource(filename: string, source: string) {
   link.click()
   link.remove()
   queueMicrotask(() => URL.revokeObjectURL(url))
-}
-
-function EdamameTerminalView({
-  runtime,
-  path,
-  subpath,
-  attempt,
-  onFailure,
-}: {
-  runtime: WorkspaceRuntime
-  path: string
-  subpath?: string
-  attempt: number
-  onFailure: (reason: string) => void
-}) {
-  const target = edamameTarget(path, subpath)
-  const targetKey = `${runtime.workspaceId}:${target}:${String(attempt)}`
-  const [opened, setOpened] = useState<{
-    key: string
-    sessionId: string
-    backend: 'native' | 'herdr'
-  }>()
-  const active = opened?.key === targetKey ? opened : undefined
-  const failureRef = useRef(onFailure)
-  useLayoutEffect(() => {
-    failureRef.current = onFailure
-  })
-
-  useEffect(() => {
-    let cancelled = false
-    const key = `edamame:${targetKey}:${crypto.randomUUID()}`
-    void runtime.terminalHost
-      .open(
-        {
-          cols: 100,
-          rows: 32,
-          argv: ['edamame', target],
-          name: `edamame ${basename(path)}`,
-          operation_id: key,
-        },
-        key,
-      )
-      .then(
-        (reply) => {
-          if (cancelled) return
-          if (!reply.session) {
-            failureRef.current('Terminal did not return an edamame session.')
-            return
-          }
-          setOpened({
-            key: targetKey,
-            sessionId: reply.session,
-            backend: reply.backend === 'herdr' ? 'herdr' : 'native',
-          })
-        },
-        (error: unknown) => {
-          if (cancelled) return
-          failureRef.current(
-            error instanceof Error
-              ? error.message
-              : 'edamame could not be started in the terminal.',
-          )
-        },
-      )
-    return () => {
-      cancelled = true
-    }
-  }, [runtime, path, target, targetKey])
-
-  if (!active) {
-    return <FileMessage>Opening in edamame…</FileMessage>
-  }
-
-  return (
-    <div
-      data-markdown-surface="edamame"
-      data-edamame-target={target}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term"
-    >
-      <PanelSurface
-        kind="shell"
-        runtime={runtime}
-        continuityKey={`edamame:${runtime.workspaceId}:${target}`}
-        initialStateJson={JSON.stringify({
-          v: 1,
-          session: active.sessionId,
-          workspace: runtime.workspaceId,
-          backend: active.backend,
-        })}
-        label={`edamame ${basename(path)}`}
-        shown
-        focusOnMount
-      />
-    </div>
-  )
 }
 
 function ReadOnlyFrontmatter({ yaml }: { yaml: string }) {
@@ -175,6 +76,23 @@ function ReadOnlyFrontmatter({ yaml }: { yaml: string }) {
   )
 }
 
+/** What the file's text shows read-only: its properties, then the body. */
+function ReadOnlyPreview({ text }: { text: TextFile }) {
+  const issue = textFileMessage(text)
+  if (issue !== null || text.text === undefined)
+    return <FileMessage>{issue}</FileMessage>
+  const { head, yaml, body } = splitFrontmatter(text.text)
+  return (
+    <div
+      data-markdown-preview="readonly"
+      className="min-h-0 flex-1 overflow-y-auto"
+    >
+      {head !== '' && <ReadOnlyFrontmatter yaml={yaml} />}
+      <NoteExcerpt markdown={body} className="p-4" />
+    </div>
+  )
+}
+
 export function MarkdownPanel(file: FileViewProps) {
   return (
     <MarkdownPanelInner
@@ -184,9 +102,95 @@ export function MarkdownPanel(file: FileViewProps) {
   )
 }
 
+/** The Theorem vault is not a folder on this machine: its entries are documents, never files to edit in a terminal. */
+const inVault = (file: FileViewProps) =>
+  Boolean(file.client.theorem) || Boolean(file.entry.theorem)
+
 function MarkdownPanelInner(file: FileViewProps) {
+  return inVault(file) ? (
+    <VaultMarkdown file={file} />
+  ) : (
+    <FolderMarkdown file={file} />
+  )
+}
+
+/**
+ * A Markdown entry of the Theorem vault. A document is the note's own page; what the vault keeps as a
+ * file or a plan has no page, so it is shown read-only as the text it is.
+ */
+function VaultMarkdown({ file }: { file: FileViewProps }) {
+  const documentId = file.entry.theorem?.documentId
+  if (documentId === undefined) return <VaultPreview file={file} />
+  return (
+    <div
+      data-markdown-surface="vault-page"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <NotePanel
+        documentId={documentId}
+        chrome="page"
+        readOnlyNotice={<TheoremEntryNotice file={file} />}
+        className="min-h-0 flex-1"
+      />
+    </div>
+  )
+}
+
+function VaultPreview({ file }: { file: FileViewProps }) {
+  const text = useTextFile(file)
+  return (
+    <div
+      data-markdown-surface="vault-preview"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <TheoremEntryBar file={file} />
+      <ReadOnlyPreview text={text} />
+    </div>
+  )
+}
+
+/** Whether a terminal can be opened now, and if not, why not and whether it will be. */
+export type TerminalGate =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'waiting' }
+  | { readonly kind: 'blocked'; readonly message: string }
+
+/** The decision, from what the runtime hook said. */
+export function terminalGate(input: {
+  hasProject: boolean
+  loading: boolean
+  access: WorkspaceAccessError | undefined
+  hasRuntime: boolean
+}): TerminalGate {
+  if (input.hasRuntime) return { kind: 'ready' }
+  if (!input.hasProject)
+    return {
+      kind: 'blocked',
+      message:
+        'No project is open, so there is no terminal to edit this file in.',
+    }
+  if (input.loading) return { kind: 'waiting' }
+  if (input.access?.code === 'signed_out')
+    return {
+      kind: 'blocked',
+      message: 'You are signed out. Sign in again to open a terminal.',
+    }
+  if (input.access?.code === 'forbidden')
+    return {
+      kind: 'blocked',
+      message: 'This account is not allowed to open a terminal in this project.',
+    }
+  return {
+    kind: 'blocked',
+    message: 'The terminal for this project could not be opened.',
+  }
+}
+
+/** A `.md` file in a folder on this machine. */
+function FolderMarkdown({ file }: { file: FileViewProps }) {
   const { project } = useActiveProject()
-  const { runtime } = useWorkspaceRuntime(project?.projectId)
+  const { runtime, access, loading } = useWorkspaceRuntime(project?.projectId)
+  const text = useTextFile(file)
   const reveal = useRevealRequest((s) =>
     s.request &&
     s.request.workspaceId === file.client.workspace.id &&
@@ -194,192 +198,191 @@ function MarkdownPanelInner(file: FileViewProps) {
       ? s.request.subpath
       : undefined,
   )
-  const [rememberedSubpath, setRememberedSubpath] = useState<
-    string | undefined
-  >(reveal)
-  if (reveal !== undefined && reveal !== rememberedSubpath) {
-    setRememberedSubpath(reveal)
-  }
-  const subpath = reveal ?? rememberedSubpath
+  const [subpath, setSubpath] = useState<string | undefined>(reveal)
+  if (reveal !== undefined && reveal !== subpath) setSubpath(reveal)
   useEffect(() => {
-    if (reveal !== undefined) {
-      revealDone()
-    }
+    if (reveal !== undefined) revealDone()
   }, [reveal])
 
-  const isTheoremDocument =
-    Boolean(file.client.theorem) || Boolean(file.entry.theorem)
-  const text = useTextFile(file)
-
-  const hasTerminalRuntime =
-    Boolean(runtime) && runtime?.workspaceId !== ''
-  const [terminalView, setTerminalView] = useState<'edamame' | 'terminal-ide'>(
-    'edamame',
+  const gate = terminalGate({
+    hasProject: project !== undefined,
+    loading,
+    access,
+    hasRuntime: runtime !== undefined,
+  })
+  if (gate.kind === 'blocked')
+    return <Recovery file={file} text={text} notice={gate.message} />
+  const issue = textFileMessage(text)
+  if (gate.kind === 'waiting' || issue !== null || runtime === undefined)
+    return <FileMessage>{issue ?? 'Opening the terminal…'}</FileMessage>
+  if (text.hash === undefined || text.text === undefined)
+    return <FileMessage>Reading…</FileMessage>
+  return (
+    <EdamameView
+      file={file}
+      runtime={runtime}
+      text={text}
+      hash={text.hash}
+      source={text.text}
+      subpath={subpath}
+    />
   )
+}
+
+/** The file open in edamame, or what became of it. */
+function EdamameView({
+  file,
+  runtime,
+  text,
+  hash,
+  source,
+  subpath,
+}: {
+  file: FileViewProps
+  runtime: WorkspaceRuntime
+  text: TextFile
+  hash: string
+  source: string
+  subpath: string | undefined
+}) {
+  const path = absolutePath(file)
+  const name = basename(file.path)
   const [attempt, setAttempt] = useState(0)
-  const [launchFailure, setLaunchFailure] = useState<string>()
-  const [copied, setCopied] = useState(false)
-
-  // Theorem-backed workspace entries are structured documents, never raw `.md` files.
-  if (isTheoremDocument) {
-    const message = textFileMessage(text)
-    if (message !== null || text.text === undefined) {
-      return <FileMessage>{message}</FileMessage>
-    }
-    const { head, yaml, body } = splitFrontmatter(text.text)
-    return (
-      <div
-        data-markdown-surface="structured-document"
-        className="flex h-full min-h-0 flex-col"
-      >
-        <FileStatusBar file={text} />
-        <TheoremEntryBar file={file} />
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <fieldset disabled={text.readOnly} className="contents">
-            <PropertiesEditor
-              properties={readProperties(yaml)}
-              onChange={(key, value) =>
-                text.setText(writeProperty({ head, yaml }, key, value) + body)
-              }
-            />
-          </fieldset>
-          <StructuredBlocksEditor
-            key={`${file.client.workspace.id}:${file.path}`}
-            body={body}
-            readOnly={text.readOnly}
-            onBody={(next) => text.setText(head + next)}
-            className="p-4"
-          />
-        </div>
-      </div>
-    )
-  }
-
-  // Real `.md` source editing in the terminal (`edamame` or the Rust/Ratzilla Terminal IDE buffer).
-  if (hasTerminalRuntime && runtime && terminalView === 'terminal-ide') {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-separator px-3">
-          <span className="me-auto truncate font-mono text-xs text-ink-muted">
-            Terminal IDE: {file.path}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => {
-              setLaunchFailure(undefined)
-              setAttempt((value) => value + 1)
-              setTerminalView('edamame')
-            }}
-          >
-            Open in edamame
-          </Button>
-        </div>
-        <div
-          data-markdown-surface="terminal-ide"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term"
-        >
-          <PanelSurface
-            kind="document"
-            runtime={runtime}
-            continuityKey={`markdown-terminal-ide:${runtime.workspaceId}:${file.path}`}
-            initialStateJson={JSON.stringify({
-              workspace: runtime.workspaceId,
-              path: file.path,
-            })}
-            label={`Editor (${basename(file.path)})`}
-            shown
-            focusOnMount
-          />
-        </div>
-      </div>
-    )
-  }
-
-  if (hasTerminalRuntime && runtime && !launchFailure) {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-separator px-3">
-          <span className="me-auto truncate font-mono text-xs text-ink-muted">
-            edamame {edamameTarget(file.path, subpath)}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            onClick={() => setTerminalView('terminal-ide')}
-          >
-            Open in Terminal IDE
-          </Button>
-        </div>
-        <EdamameTerminalView
-          runtime={runtime}
-          path={file.path}
-          subpath={subpath}
-          attempt={attempt}
-          onFailure={(reason) => setLaunchFailure(reason)}
+  const anchor = anchorFor(source, file.path, subpath)
+  const state = useEdamameSession(
+    runtime,
+    {
+      path,
+      sha256: hash,
+      ...(anchor === undefined ? {} : { anchor }),
+      name: `edamame ${name}`,
+    },
+    attempt,
+  )
+  const again = (label: string) => ({
+    label,
+    run: () => setAttempt((count) => count + 1),
+  })
+  switch (state.status) {
+    case 'opening':
+      return <FileMessage>Opening in edamame…</FileMessage>
+    case 'failed':
+      return (
+        <Recovery
+          file={file}
+          text={text}
+          notice={state.reason}
+          alert
+          retry={again('Retry in terminal')}
         />
-      </div>
-    )
+      )
+    case 'ended':
+      return (
+        <Recovery
+          file={file}
+          text={text}
+          notice={endingMessage(state.ending, name)}
+          alert={state.ending.kind !== 'exited'}
+          install={state.ending.kind === 'not-installed'}
+          retry={again('Reopen in edamame')}
+        />
+      )
+    case 'running':
+      return (
+        <div
+          data-markdown-surface="edamame"
+          data-edamame-target={path}
+          className="flex h-full min-h-0 flex-col"
+        >
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-separator px-3">
+            <span className="me-auto truncate font-mono text-xs text-ink-muted">
+              edamame {path}
+            </span>
+            <NativeEditorButton file={file} />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-term">
+            <PanelSurface
+              kind="shell"
+              runtime={runtime}
+              continuityKey={sessionKey(runtime, path)}
+              initialStateJson={JSON.stringify({
+                v: 1,
+                session: state.session,
+                workspace: runtime.workspaceId,
+                backend: state.backend,
+              })}
+              label={`edamame ${name}`}
+              shown
+              focusOnMount
+            />
+          </div>
+        </div>
+      )
   }
+}
 
-  // Explicit terminal open/retry or recovery when terminal is unavailable or edamame failed:
-  // preserves read-only file access, download, and copy without any silent React CodeMirror writer.
-  const fileIssue = textFileMessage(text)
-  const parsed =
-    text.text !== undefined ? splitFrontmatter(text.text) : undefined
+function NativeEditorButton({ file }: { file: FileViewProps }) {
+  const host = hostActions(file)
+  if (host === null) return null
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      onClick={() => void host.openInNativeEditor()}
+    >
+      Open in native editor
+    </Button>
+  )
+}
 
+/**
+ * Why the file is not open in edamame, with what can still be done: try again, open it in the desktop's
+ * own editor, download or copy it, and read it here without editing.
+ */
+function Recovery({
+  file,
+  text,
+  notice,
+  alert = false,
+  install = false,
+  retry,
+}: {
+  file: FileViewProps
+  text: TextFile
+  notice: string
+  alert?: boolean
+  install?: boolean
+  retry?: { label: string; run: () => void }
+}) {
+  const [copied, setCopied] = useState(false)
   return (
     <div
       data-markdown-surface="terminal-recovery"
       className="flex h-full min-h-0 flex-col"
     >
       <div
-        role={launchFailure ? 'alert' : 'status'}
+        role={alert ? 'alert' : 'status'}
         className="flex shrink-0 flex-wrap items-center gap-3 border-b border-separator bg-surface-neutral px-4 py-3 text-xs"
       >
         <div className="min-w-48 flex-1">
-          <p className="font-medium text-ink">
-            {launchFailure
-              ? 'Could not open Markdown source in edamame'
-              : 'Terminal runtime is unavailable'}
-          </p>
-          <p className="break-words text-ink-muted">
-            {launchFailure ??
-              'Markdown (.md) source files edit in the terminal IDE (edamame). A read-only preview is shown below.'}
-          </p>
+          <p className="font-medium text-ink">Markdown source is edited in edamame</p>
+          <p className="break-words text-ink-muted">{notice}</p>
+          {install && (
+            <ul className="mt-1 font-mono text-ink-muted">
+              {INSTALL_LINES.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setLaunchFailure(undefined)
-              setAttempt((value) => value + 1)
-              setTerminalView('edamame')
-            }}
-          >
-            Retry in terminal
-          </Button>
-          {hasTerminalRuntime && runtime ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setTerminalView('terminal-ide')}
-            >
-              Open in Terminal IDE
+          {retry && (
+            <Button type="button" variant="outline" size="sm" onClick={retry.run}>
+              {retry.label}
             </Button>
-          ) : (
-            <a
-              href={`/code?path=${encodeURIComponent(file.path)}`}
-              className="inline-flex h-8 items-center rounded-md border border-separator bg-raised px-3 text-xs font-medium text-ink hover:bg-hover"
-            >
-              Open in Terminal IDE
-            </a>
           )}
+          <NativeEditorButton file={file} />
           {text.text !== undefined && (
             <>
               <Button
@@ -411,17 +414,7 @@ function MarkdownPanelInner(file: FileViewProps) {
           )}
         </div>
       </div>
-      {fileIssue !== null || parsed === undefined ? (
-        <FileMessage>{fileIssue}</FileMessage>
-      ) : (
-        <div
-          data-markdown-preview="readonly"
-          className="min-h-0 flex-1 overflow-y-auto"
-        >
-          {parsed.head !== '' && <ReadOnlyFrontmatter yaml={parsed.yaml} />}
-          <NoteExcerpt markdown={parsed.body} className="p-4" />
-        </div>
-      )}
+      <ReadOnlyPreview text={text} />
     </div>
   )
 }

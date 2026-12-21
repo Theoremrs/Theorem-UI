@@ -13,6 +13,8 @@ import {
 } from 'bun:test'
 import type { DockviewApi } from 'dockview-react'
 import { act } from 'react'
+import { fakeVault } from '@/components/notes/blocks/fake-vault'
+import { closeEngineDocuments } from '@/components/notes/engine/document'
 import { registerBuiltinHandlers } from '@/lib/handlers/builtins'
 import { registerHandler, useHandlerRegistry } from '@/lib/handlers/registry'
 import type { FileHandler, FileViewProps } from '@/lib/handlers/types'
@@ -85,9 +87,20 @@ beforeAll(() => {
 afterAll(() => {
   for (const fn of undoSetup) fn()
 })
-afterEach(() => {
+/** The in-memory Theorem a test of the vault installed, taken down after it. */
+let uninstallVault: (() => void) | undefined
+const { happyDOM } = window as unknown as {
+  happyDOM: { setURL: (url: string) => void }
+}
+// The fake Theorem answers on the page's own origin.
+beforeAll(() => happyDOM.setURL('http://localhost:3000/'))
+afterAll(() => happyDOM.setURL('about:blank'))
+afterEach(async () => {
   cleanup()
   client = undefined
+  uninstallVault?.()
+  uninstallVault = undefined
+  await closeEngineDocuments()
   useWorkspaceFileView.setState({ file: undefined, dock: undefined })
 })
 
@@ -301,6 +314,10 @@ describe('with the built-in handlers', () => {
    * deletion and the document's creation together, as the server does.
    */
   function theoremVault(path: string, to: string) {
+    // The vault's documents are pages: the two notes are in the in-memory Theorem the page route reads.
+    const vault = fakeVault({ 'agent-note': NOTE, 'mine-note': NOTE }, { pages: true })
+    vault.encodeByAgent('agent-note')
+    uninstallVault = vault.install()
     const ws = fakeWorkspace({ [path]: NOTE, [to]: NOTE })
     const note: WorkspaceEntry = {
       id: 'doc:agent-note',
@@ -313,13 +330,19 @@ describe('with the built-in handlers', () => {
         readOnly: true,
         placed: path === to,
         agent: true,
+        documentId: 'agent-note',
       },
     }
     const mine: WorkspaceEntry = {
       ...note,
       id: 'doc:mine',
       path: to,
-      theorem: { ...note.theorem!, readOnly: false, agent: false },
+      theorem: {
+        ...note.theorem!,
+        readOnly: false,
+        agent: false,
+        documentId: 'mine-note',
+      },
     }
     let entries = [note]
     const listeners = new Set<(event: WorkspaceEvent) => void>()
@@ -354,7 +377,7 @@ describe('with the built-in handlers', () => {
 
   async function makeItMine(container: HTMLElement) {
     await waitFor(() =>
-      container.querySelector('[data-structured-blocks] [contenteditable]'),
+      container.querySelector('[data-markdown-surface="vault-page"] [contenteditable]'),
     )
     const button = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === 'Make it mine',
@@ -364,7 +387,7 @@ describe('with the built-in handlers', () => {
 
   const editable = (container: HTMLElement) =>
     container
-      .querySelector('[data-structured-blocks] [contenteditable]')
+      .querySelector('[data-markdown-surface="vault-page"] [contenteditable]')
       ?.getAttribute('contenteditable')
 
   test('"Make it mine" turns a placed note into the person\'s, in place', async () => {
