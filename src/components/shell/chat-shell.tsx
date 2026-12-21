@@ -1,7 +1,7 @@
 // SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), the shared context menu (context-actions, coss Menu), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
 import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
-import { useParams } from '@tanstack/react-router'
+import { useParams, useRouterState } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
@@ -124,6 +124,11 @@ function NavigationDrawer({
         <Drawer.Backdrop className="appearance-navigation-backdrop fixed inset-0 z-40 bg-black/30" />
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-stretch justify-start">
           <Drawer.Popup
+            // Following a link is a choice made, even one to where the person already is.
+            onClick={(event) => {
+              if ((event.target as Element).closest('a[href]'))
+                onOpenChange(false)
+            }}
             data-appearance-part="drawer"
             style={{ '--drawer-panel': `${panelWidth}px` } as CSSProperties}
             className={`appearance-navigation-drawer flex h-full max-w-full outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
@@ -504,7 +509,10 @@ function DesktopShell(route: DockRoute) {
   if ((requestedPlacement !== undefined || activitySlot) && !workbenchMounted)
     setWorkbenchMounted(true)
   const { documentId } = useParams({ strict: false })
-  const view = `${mode}:${route.threadId}:${documentId}`
+  // Going somewhere closes the drawer. Canvas graphs differ only in the search, so
+  // the history entry is counted too.
+  const entry = useRouterState({ select: (s) => s.location.state.__TSR_key })
+  const view = `${mode}:${route.threadId}:${documentId}:${entry}`
   const [drawerView, setDrawerView] = useState<string | null>(null)
   const drawerOpen = drawerView === view
   const setDrawerOpen = (open: boolean) => setDrawerView(open ? view : null)

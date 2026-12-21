@@ -498,7 +498,12 @@ function Flow({
       proOptions={{ hideAttribution: true }}
     >
       <Background variant={BackgroundVariant.Dots} gap={16} size={1.5} />
-      <Controls position="bottom-left" fitViewOptions={FRAME}>
+      {/* On a phone the graph's bar spans the canvas, so these stand above it. */}
+      <Controls
+        position="bottom-left"
+        className="max-sm:!mb-16"
+        fitViewOptions={FRAME}
+      >
         <ControlButton
           aria-label="Lay the program out again"
           title="Lay the program out again"

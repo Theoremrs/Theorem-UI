@@ -96,14 +96,18 @@ export function ProgramHeader() {
     )
   return (
     <>
-      <Panel position="bottom-center" className="flex flex-col gap-1">
+      {/* Never wider than the canvas: the name gives way before a button is cut off. */}
+      <Panel
+        position="bottom-center"
+        className="flex w-max max-w-[calc(100%-1rem)] flex-col gap-1"
+      >
         <ToolError error={fork.error} />
-        <Group aria-label="Graph" className="bg-raised">
+        <Group aria-label="Graph" className="max-w-full bg-raised">
           <Input
             size="sm"
             aria-label="Graph name"
             placeholder="Name this graph"
-            className="w-44 font-medium"
+            className="w-44 min-w-0 shrink font-medium"
             value={program.name}
             onChange={(event) => setIdentity({ name: event.target.value })}
           />
