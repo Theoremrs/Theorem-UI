@@ -819,6 +819,7 @@ export function RoleModuleHost({
           <CustomizeDrawer
             open={drawerOpenForMe}
             onClose={() => useCustomizeStore.getState().closeDrawer()}
+            onRecoverLayout={handleRecoverSession}
           />
         )}
       </div>

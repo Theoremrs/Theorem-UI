@@ -45,6 +45,8 @@ export const BROWSER_TARGET_PROFILE: TargetProfile = {
   capabilities: ['customize.variant.private'],
 }
 
+export const WEB_HOST_BUILD = 'theorem-ui@web-1.0'
+
 export const NATIVE_TARGET_PROFILE: TargetProfile = {
   runtime: 'native',
   renderer: 'gpui',
@@ -434,6 +436,7 @@ export const customizeArtifactBundleSchema = z.object({
 export type CustomizeArtifactBundle = z.infer<typeof customizeArtifactBundleSchema>
 
 export const hostActivationReceiptSchema = z.object({
+  owner: z.string().nullable().optional(),
   attemptId: z.string(),
   targetInstance: z.string(),
   qualifiedTarget: z.string(),

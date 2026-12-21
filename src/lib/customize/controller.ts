@@ -10,6 +10,7 @@
 // - last_working promotion ONLY after a real post-mount refresh succeeds
 import type { FrameInteractionState } from '@/lib/blocks/sandbox/protocol'
 import type { CustomizeClient } from './client'
+import { WEB_HOST_BUILD } from './contracts'
 import type {
   FallbackReason,
   ImplementationRef,
@@ -75,6 +76,7 @@ export interface SafeBoundaryControllerOptions {
 export class SafeBoundarySwapController {
   private epoch = 1
   private activeImplementation: ImplementationRef | null
+  private activeArtifactDigest: string | null = null
   private activeRevision: VariantRevisionRef | null = null
   private activeAttemptId: string | null = null
   private lastWorkingVerified = false
@@ -101,6 +103,7 @@ export class SafeBoundarySwapController {
 
   constructor(private readonly options: SafeBoundaryControllerOptions) {
     this.activeImplementation = options.initialImplementation ?? null
+    this.activeArtifactDigest = options.initialImplementation?.artifactDigest ?? null
   }
 
   get currentEpoch(): number {
@@ -376,6 +379,11 @@ export class SafeBoundarySwapController {
         fallbackReason: null,
         message: `Verified post-mount ${operationName}`,
         verifiedOperation: true,
+        resolvedArtifactDigest:
+          this.activeArtifactDigest ??
+          this.activeImplementation?.artifactDigest ??
+          null,
+        hostBuild: WEB_HOST_BUILD,
       })
       return { promoted: response.lastWorkingPromoted }
     } catch {
@@ -488,6 +496,7 @@ export class SafeBoundarySwapController {
     this.epoch += 1
     const nextEpoch = this.epoch
     this.activeImplementation = entry.candidate.implementation
+    this.activeArtifactDigest = entry.candidate.implementation.artifactDigest
     this.activeRevision = entry.candidate.revision ?? null
     this.activeAttemptId = entry.candidate.attemptId
     this.lastWorkingVerified = false
@@ -533,6 +542,8 @@ export class SafeBoundarySwapController {
         fallbackReason: detail.fallbackReason,
         message: detail.message,
         verifiedOperation: detail.verifiedOperation,
+        resolvedArtifactDigest: candidate.implementation.artifactDigest,
+        hostBuild: WEB_HOST_BUILD,
       })
     } catch {
       // Stale epoch or offline error: host retains local state and reconciles on reconnect.

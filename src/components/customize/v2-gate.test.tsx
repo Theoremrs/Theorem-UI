@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, useState } from 'react'
-import { cleanup, render } from '../../../test/workspace'
+import { cleanup, render, waitFor } from '../../../test/workspace'
+import { PageRuntimeProvider } from '@/components/pages/page-runtime'
 import {
   buildReviewFeedbackItem,
   reconcileFeedbackStaleness,
@@ -43,6 +44,7 @@ import {
   REVIEW_ROLE_ID,
   REVIEW_ROLE_VERSION,
   REVIEW_SHIPPED_ARTIFACT_DIGEST,
+  WEB_HOST_BUILD,
   computeBundleArtifactDigest,
   sha256Hex,
 } from '@/lib/customize/contracts'
@@ -55,9 +57,13 @@ import type {
   TargetRuntime,
   VariantRevision,
 } from '@/lib/customize/contracts'
+import { SafeBoundarySwapController } from '@/lib/customize/controller'
 import { createScopedReviewBridge, projectAuthorizedReview } from '@/lib/customize/review-bridge'
 import { useCustomizeStore } from '@/lib/customize/store'
+import { builtin } from '@/lib/modules/registry'
+import type { ModuleViewProps } from '@/lib/modules/registry'
 import { ArrangementSurface } from './arrangement-surface'
+import { RoleModuleHost } from './role-module-host'
 
 // ---------------------------------------------------------------------------
 // Multi-Target In-Process Customize Server Harness (matches Theorem api::customize)
@@ -98,6 +104,7 @@ function createMultiTargetCustomizeServer() {
   const attempts = new Map<
     string,
     {
+      owner: string
       attemptId: string
       requestId: string
       candidate: { kind: string; revision?: { variant: string; revision: string } }
@@ -115,15 +122,37 @@ function createMultiTargetCustomizeServer() {
 
   const baseInstance = (raw: string) => (raw.trim().split('@')[0] ?? raw).trim()
 
-  const receiptsForAttempt = (attemptId: string): HostActivationReceipt[] =>
+  const resolveCallerOwner = (init?: RequestInit): string => {
+    const hdrs = init?.headers
+    if (!hdrs) return 'alice'
+    if (hdrs instanceof Headers) {
+      return hdrs.get('x-test-owner') ?? 'alice'
+    }
+    if (Array.isArray(hdrs)) {
+      const pair = hdrs.find(([k]) => k.toLowerCase() === 'x-test-owner')
+      return pair?.[1] ?? 'alice'
+    }
+    for (const [k, v] of Object.entries(hdrs)) {
+      if (k.toLowerCase() === 'x-test-owner' && typeof v === 'string') return v
+    }
+    return 'alice'
+  }
+
+  const receiptsForAttempt = (
+    attemptId: string,
+    owner: string,
+  ): HostActivationReceipt[] =>
     Array.from(hostReceipts.values())
-      .filter((r) => r.attemptId === attemptId)
+      .filter((r) => r.attemptId === attemptId && r.owner === owner)
       .sort((a, b) => a.qualifiedTarget.localeCompare(b.qualifiedTarget))
 
-  const receiptsForInstance = (inst: string): HostActivationReceipt[] => {
+  const receiptsForInstance = (
+    inst: string,
+    owner: string,
+  ): HostActivationReceipt[] => {
     const base = baseInstance(inst)
     const matching = Array.from(hostReceipts.values()).filter(
-      (r) => r.targetInstance === base,
+      (r) => r.targetInstance === base && r.owner === owner,
     )
     if (matching.length === 0) return []
     const latest = [...matching].sort(
@@ -285,6 +314,7 @@ function createMultiTargetCustomizeServer() {
   ) => {
     const url = typeof input === 'string' ? input : input.toString()
     const method = (init?.method ?? 'GET').toUpperCase()
+    const callerOwner = resolveCallerOwner(init)
     const bodyText = typeof init?.body === 'string' ? init.body : ''
     const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}
     const json = (status: number, data: unknown) =>
@@ -401,8 +431,15 @@ function createMultiTargetCustomizeServer() {
           message: `Attempt ${attemptId} not found`,
         })
       }
+      if (attempt.owner !== callerOwner) {
+        return json(403, {
+          error: 'customize_refused',
+          code: 'scope_denied',
+          message: `caller ${callerOwner} is not authorized to observe attempt ${attemptId}`,
+        })
+      }
 
-      const fenceKey = `${base}:${runtime}`
+      const fenceKey = `${callerOwner}:${base}:${runtime}`
       const fence = epochFences.get(fenceKey)
       if (
         fence &&
@@ -460,6 +497,7 @@ function createMultiTargetCustomizeServer() {
       })
 
       const receipt: HostActivationReceipt = {
+        owner: callerOwner,
         attemptId,
         targetInstance: base,
         qualifiedTarget: qualified,
@@ -473,13 +511,13 @@ function createMultiTargetCustomizeServer() {
         verifiedOperation,
         lastWorkingPromoted,
       }
-      hostReceipts.set(`${attemptId}:${base}:${runtime}`, receipt)
+      hostReceipts.set(`${callerOwner}:${attemptId}:${base}:${runtime}`, receipt)
       currentRoot = nextRoot()
 
       return json(200, {
         attempt,
         hostReceipt: receipt,
-        hostReceipts: receiptsForAttempt(attemptId),
+        hostReceipts: receiptsForAttempt(attemptId, callerOwner),
         lastWorkingPromoted,
         replayed: false,
         renderer,
@@ -557,6 +595,7 @@ function createMultiTargetCustomizeServer() {
           perTarget[t] = { kind: 'pending' }
         }
         const attempt = {
+          owner: callerOwner,
           attemptId: String(args.attemptId),
           requestId: String(args.requestId),
           candidate: choice,
@@ -626,10 +665,25 @@ function createMultiTargetCustomizeServer() {
           target,
           context.bindingRoot,
         )
-        const receipts =
-          typeof args.attempt === 'string'
-            ? receiptsForAttempt(args.attempt)
-            : receiptsForInstance(instance)
+        let receipts: HostActivationReceipt[]
+        if (typeof args.attempt === 'string') {
+          const foundAttempt = attempts.get(args.attempt)
+          if (foundAttempt && foundAttempt.owner !== callerOwner) {
+            return json(403, {
+              error: 'customize_refused',
+              operation: op,
+              code: 'scope_denied',
+              message: `caller ${callerOwner} is not authorized to inspect attempt ${args.attempt}`,
+              diagnostic: {
+                code: 'scope_denied',
+                message: `caller ${callerOwner} is not authorized to inspect attempt ${args.attempt}`,
+              },
+            })
+          }
+          receipts = receiptsForAttempt(args.attempt, callerOwner)
+        } else {
+          receipts = receiptsForInstance(instance, callerOwner)
+        }
         return json(200, {
           operation: op,
           root: currentRoot,
@@ -678,6 +732,11 @@ function createMultiTargetCustomizeServer() {
 
   return {
     client: createCustomizeClient({ fetchImpl }),
+    clientForOwner: (owner: string) =>
+      createCustomizeClient({
+        fetchImpl,
+        getHeaders: () => ({ 'X-Test-Owner': owner }),
+      }),
     getRoot: () => currentRoot,
     getLastWorking: (variantId: string, runtime: TargetRuntime) =>
       lastWorking.get(`${variantId}:${runtime}`) ?? null,
@@ -2259,5 +2318,326 @@ describe('BS-019: Optional Panel Removal, Action Retirement, Reflow, Focus Trans
     })
     expect(missingReqAudit.ok).toBe(false)
     expect(missingReqAudit.missingRequiredRoles).toEqual([REVIEW_ROLE_ID])
+  })
+})
+
+describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Swap Receipt Metadata & Live Drawer Arrangement Wiring', () => {
+  test('same-digest dual-target withdrawal preserves Web override & hostReceipts are strictly isolated per principal', async () => {
+    const server = createMultiTargetCustomizeServer()
+    const alice = server.clientForOwner('alice')
+    const bob = server.clientForOwner('bob')
+
+    const sharedBundle = await buildArtifactBundle({
+      moduleId: 'review.portable-shared-ui',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
+        'index.js': TOP_LEVEL_DIR_SCRIPT,
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+    await alice.putBundle(sharedBundle)
+
+    const forked = await alice.variantFork({
+      requestId: 'att2-fork-shared',
+      expectedRoot: server.getRoot(),
+      variantId: 'review.portable-shared-ui',
+      name: 'Shared Portable Bundle',
+      role: REVIEW_ROLE_ID,
+      base: {
+        moduleId: REVIEW_ROLE_ID,
+        version: REVIEW_ROLE_VERSION,
+        artifactDigest: REVIEW_SHIPPED_ARTIFACT_DIGEST,
+      },
+      baseSourceDigest: 'sha256:att2-base',
+      visibility: 'private',
+      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+    })
+
+    // Register BOTH Browser/Web and Native/Gpui with the EXACT SAME artifactDigest!
+    const rev: VariantRevision = {
+      revisionId: 'rev-shared-portable-1',
+      variantId: 'review.portable-shared-ui',
+      schemaVersion: 'theorem.customize.v1',
+      sourceRef: 'module:review.portable-shared-ui',
+      sourceDigest: sharedBundle.sourceDigest,
+      buildProfile: {},
+      artifacts: [
+        { renderer: 'web', runtime: 'browser', artifactDigest: sharedBundle.artifactDigest },
+        { renderer: 'gpui', runtime: 'native', artifactDigest: sharedBundle.artifactDigest },
+      ],
+      roleVersion: REVIEW_ROLE_VERSION,
+      settingsSchemaVersion: '1.0.0',
+      modes: ['replace_presentation'],
+      operations: [...REVIEW_REQUIRED_OPERATIONS],
+      fixtures: [],
+      createdBy: { kind: 'human' },
+      summary: 'Single portable bundle on Web + Native',
+    }
+    const installed = await alice.variantInstall({
+      requestId: 'att2-install-shared',
+      expectedRoot: forked.root,
+      revision: rev,
+      evaluation: {
+        revision: rev.revisionId,
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
+    })
+
+    const bound = await alice.bindingSet({
+      requestId: 'att2-bind-shared',
+      expectedRoot: installed.root,
+      scope: { kind: 'project', owner: 'alice', projectId: 'proj-shared' },
+      selector: { kind: 'role', role: REVIEW_ROLE_ID },
+      choice: {
+        kind: 'revision',
+        revision: { variant: rev.variantId, revision: rev.revisionId },
+      },
+      targets: ['review'],
+      attemptId: 'att-alice-shared',
+    })
+
+    // Drive SafeBoundarySwapController (live Web activation + post-mount verification)
+    // and confirm resolvedArtifactDigest & hostBuild (WEB_HOST_BUILD) are emitted on BOTH!
+    const swapCtrl = new SafeBoundarySwapController({
+      targetInstance: 'review',
+      client: alice,
+      scheduleFrame: (cb) => {
+        cb(0)
+        return 1
+      },
+      cancelFrame: () => {},
+    })
+    const swapRes = await swapCtrl.stageSwap({
+      attemptId: 'att-alice-shared',
+      requestId: 'swap-alice-shared',
+      targetInstance: 'review',
+      implementation: {
+        moduleId: REVIEW_ROLE_ID,
+        version: REVIEW_ROLE_VERSION,
+        artifactDigest: sharedBundle.artifactDigest,
+      },
+      revision: { variant: rev.variantId, revision: rev.revisionId },
+      verifyReady: async () => ({ ok: true }),
+    })
+    expect(swapRes.status).toBe('applied')
+
+    const describeAfterApply = await alice.targetDescribe({
+      role: REVIEW_ROLE_ID,
+      instance: 'review',
+      context: {
+        workspaceId: 'ws-a',
+        projectId: 'proj-shared',
+        followsSharedProject: false,
+        followsSharedWorkspace: false,
+        bindingRoot: bound.root,
+      },
+      target: BROWSER_TARGET_PROFILE,
+    })
+    expect(describeAfterApply.hostReceipts).toHaveLength(1)
+    expect(describeAfterApply.hostReceipts?.[0]?.resolvedArtifactDigest).toBe(
+      sharedBundle.artifactDigest,
+    )
+    expect(describeAfterApply.hostReceipts?.[0]?.hostBuild).toBe(WEB_HOST_BUILD)
+    expect(describeAfterApply.hostReceipts?.[0]?.verifiedOperation).toBe(false)
+
+    const verified = await swapCtrl.markVerifiedOperation(swapRes.epoch, 'refresh')
+    expect(verified.promoted).toBe(true)
+
+    const describeAfterVerify = await alice.targetDescribe({
+      role: REVIEW_ROLE_ID,
+      instance: 'review',
+      context: {
+        workspaceId: 'ws-a',
+        projectId: 'proj-shared',
+        followsSharedProject: false,
+        followsSharedWorkspace: false,
+        bindingRoot: server.getRoot(),
+      },
+      target: BROWSER_TARGET_PROFILE,
+    })
+    expect(describeAfterVerify.hostReceipts?.[0]?.resolvedArtifactDigest).toBe(
+      sharedBundle.artifactDigest,
+    )
+    expect(describeAfterVerify.hostReceipts?.[0]?.hostBuild).toBe(WEB_HOST_BUILD)
+    expect(describeAfterVerify.hostReceipts?.[0]?.verifiedOperation).toBe(true)
+    swapCtrl.dispose()
+
+    // Bob in the same tenant receives ZERO receipts on instance describe & 403 scope_denied on Alice's attemptId!
+    const bobDescribe = await bob.targetDescribe({
+      role: REVIEW_ROLE_ID,
+      instance: 'review',
+      context: {
+        workspaceId: 'ws-a',
+        projectId: 'proj-shared',
+        followsSharedProject: false,
+        followsSharedWorkspace: false,
+        bindingRoot: server.getRoot(),
+      },
+      target: BROWSER_TARGET_PROFILE,
+    })
+    expect(bobDescribe.hostReceipts ?? []).toHaveLength(0)
+
+    let bobErr: unknown = null
+    try {
+      await bob.targetDescribe({
+        role: REVIEW_ROLE_ID,
+        instance: 'review',
+        attempt: 'att-alice-shared',
+        context: {
+          workspaceId: 'ws-a',
+          projectId: 'proj-shared',
+          followsSharedProject: false,
+          followsSharedWorkspace: false,
+          bindingRoot: server.getRoot(),
+        },
+        target: BROWSER_TARGET_PROFILE,
+      })
+    } catch (err) {
+      bobErr = err
+    }
+    expect(bobErr).toBeInstanceOf(CustomizeRefusalError)
+    expect((bobErr as CustomizeRefusalError).code).toBe('scope_denied')
+
+    // Withdraw ONLY Native on the shared portable artifactDigest -> Web MUST stay Override!
+    const withdrawn = await alice.withdrawTargetArtifact({
+      requestId: 'att2-withdraw-native-shared',
+      expectedRoot: server.getRoot(),
+      revisionId: rev.revisionId,
+      runtime: 'native',
+    })
+    expect(withdrawn.withdrawn).toBe(true)
+
+    const webAfterWithdraw = await alice.targetDescribe({
+      role: REVIEW_ROLE_ID,
+      instance: 'review',
+      context: {
+        workspaceId: 'ws-a',
+        projectId: 'proj-shared',
+        followsSharedProject: false,
+        followsSharedWorkspace: false,
+        bindingRoot: withdrawn.root,
+      },
+      target: BROWSER_TARGET_PROFILE,
+    })
+    expect(webAfterWithdraw.resolution.winningRule.kind).toBe('override')
+    expect(webAfterWithdraw.resolution.effective.artifactDigest).toBe(
+      sharedBundle.artifactDigest,
+    )
+
+    const nativeAfterWithdraw = await alice.targetDescribe({
+      role: REVIEW_ROLE_ID,
+      instance: 'review',
+      context: {
+        workspaceId: 'ws-a',
+        projectId: 'proj-shared',
+        followsSharedProject: false,
+        followsSharedWorkspace: false,
+        bindingRoot: withdrawn.root,
+      },
+      target: NATIVE_TARGET_PROFILE,
+    })
+    expect(nativeAfterWithdraw.resolution.winningRule.kind).toBe(
+      'degraded_to_shipped',
+    )
+    expect(nativeAfterWithdraw.resolution.fallbacks[0]?.kind).toBe(
+      'artifact_missing',
+    )
+  })
+
+  test('live product RoleModuleHost -> Customize this view -> Arrangement & Panels removes optional panel with reflow and stages required-role removal', async () => {
+    const server = createMultiTargetCustomizeServer()
+    setCustomizeClientOverride(server.client)
+
+    const reviewDef = builtin({
+      id: REVIEW_ROLE_ID,
+      label: 'Review',
+      Component: () => <div>Stock Review</div>,
+    })
+
+    const mockView: ModuleViewProps = {
+      instanceId: 'review',
+      path: 'review',
+      settings: {},
+      inputs: {},
+      output: () => {},
+      emit: () => {},
+      arranging: false,
+    }
+
+    const view = await render(
+      <PageRuntimeProvider>
+        <RoleModuleHost
+          definition={reviewDef}
+          view={mockView}
+          renderStock={() => <div data-slot="stock-review-live">Stock Review</div>}
+        />
+      </PageRuntimeProvider>,
+    )
+
+    // 1. Open "Customize this view" from the real product Host Bar inside RoleModuleHost.
+    const customizeBtn = await waitFor(() => {
+      const btn = view.container.querySelector<HTMLButtonElement>(
+        '[data-slot="customize-this-view-btn"]',
+      )
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    await act(async () => {
+      customizeBtn.click()
+    })
+
+    // 2. Switch to "Arrangement & Panels" inside the live CustomizeDrawer.
+    const arrTab = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="drawer-tab-arrangement"]',
+    )
+    expect(arrTab).not.toBeNull()
+    await act(async () => {
+      arrTab!.click()
+    })
+
+    const arrangementSurface = view.container.querySelector(
+      '[data-slot="arrangement-surface"]',
+    )
+    expect(arrangementSurface).not.toBeNull()
+    expect(
+      view.container.querySelector('[data-placement-id="placement-files"]'),
+    ).not.toBeNull()
+
+    // 3. Remove optional Files panel through the live product drawer -> retires owned actions & reflows.
+    const removeFilesBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-remove-panel="placement-files"]',
+    )
+    expect(removeFilesBtn).not.toBeNull()
+    await act(async () => {
+      removeFilesBtn!.click()
+    })
+
+    expect(
+      view.container.querySelector('[data-placement-id="placement-files"]'),
+    ).toBeNull()
+    const ctrl = useCustomizeStore.getState().arrangementController
+    expect(ctrl.invokeCommand('files.toggleTree').ok).toBe(false)
+
+    // 4. Attempt to remove required Review panel without substitute -> stays staged, preserves active layout!
+    const removeReviewBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-remove-panel="placement-review"]',
+    )
+    expect(removeReviewBtn).not.toBeNull()
+    await act(async () => {
+      removeReviewBtn!.click()
+    })
+
+    const stagedBanner = view.container.querySelector(
+      '[data-slot="arrangement-staged-banner"]',
+    )
+    expect(stagedBanner).not.toBeNull()
+    expect(stagedBanner?.getAttribute('data-missing-roles')).toContain(
+      REVIEW_ROLE_ID,
+    )
+    expect(
+      view.container.querySelector('[data-placement-id="placement-review"]'),
+    ).not.toBeNull()
   })
 })

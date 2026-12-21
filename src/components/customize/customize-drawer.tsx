@@ -3,10 +3,20 @@
 // exposes source/manifest inspection, real fixture evaluation, side-by-side compare
 // preview, inert install (`Save for later`), explicit `Use here` / `My project` scope
 // selection, and auto-generated typed settings controls.
-import { Blocks, Check, Eye, FileCode2, Play, Save, X } from 'lucide-react'
+import {
+  Blocks,
+  Check,
+  Eye,
+  FileCode2,
+  LayoutPanelLeft,
+  Play,
+  Save,
+  X,
+} from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
+import type { ArrangementRemovalOutcome } from '@/lib/customize/arrangement-layout'
 import {
   activateCustomizeBinding,
   authorCustomizeDraft,
@@ -22,6 +32,7 @@ import {
 } from '@/lib/customize/contracts'
 import type { BundleSettingSpec } from '@/lib/customize/contracts'
 import { useCustomizeStore } from '@/lib/customize/store'
+import { ArrangementSurface } from './arrangement-surface'
 
 export interface CustomizeDrawerProps {
   readonly open: boolean
@@ -30,12 +41,14 @@ export interface CustomizeDrawerProps {
     settingsRef: string,
     values: Record<string, unknown>,
   ) => void
+  readonly onRecoverLayout?: () => void
 }
 
 export function CustomizeDrawer({
   open,
   onClose,
   onSettingsApplied,
+  onRecoverLayout,
 }: CustomizeDrawerProps) {
   const store = useCustomizeStore()
   const activeDraft = store.activeDraftId
@@ -73,6 +86,12 @@ export function CustomizeDrawer({
     ),
   )
   const [busy, setBusy] = useState(false)
+  const [activeTab, setActiveTab] = useState<'variant' | 'arrangement'>(
+    'variant',
+  )
+  const [arrangementViewportWidth, setArrangementViewportWidth] = useState<
+    360 | 1440
+  >(360)
   const [feedback, setFeedback] = useState<{
     tone: 'info' | 'error'
     text: string
@@ -385,6 +404,15 @@ export function CustomizeDrawer({
     }
   }
 
+  const handleArrangementRemovalOutcome = (
+    outcome: ArrangementRemovalOutcome,
+  ) => {
+    setFeedback({
+      tone: outcome.status === 'committed' ? 'info' : 'error',
+      text: outcome.message,
+    })
+  }
+
   return (
     <aside
       role="dialog"
@@ -411,6 +439,113 @@ export function CustomizeDrawer({
         </button>
       </header>
 
+      <div
+        role="tablist"
+        aria-label="Customize sections"
+        className="flex shrink-0 items-center gap-1 border-b border-separator bg-raised/70 px-3 py-1.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'variant'}
+          data-slot="drawer-tab-variant"
+          onClick={() => setActiveTab('variant')}
+          className={
+            activeTab === 'variant'
+              ? 'flex items-center gap-1 rounded border border-separator bg-sheet px-2 py-1 text-[11px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus'
+              : 'flex items-center gap-1 rounded px-2 py-1 text-[11px] text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
+          }
+        >
+          <FileCode2 aria-hidden="true" className="size-3" />
+          Variant &amp; Settings
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'arrangement'}
+          data-slot="drawer-tab-arrangement"
+          onClick={() => setActiveTab('arrangement')}
+          className={
+            activeTab === 'arrangement'
+              ? 'flex items-center gap-1 rounded border border-separator bg-sheet px-2 py-1 text-[11px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus'
+              : 'flex items-center gap-1 rounded px-2 py-1 text-[11px] text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
+          }
+        >
+          <LayoutPanelLeft aria-hidden="true" className="size-3" />
+          Arrangement &amp; Panels
+        </button>
+      </div>
+
+      {activeTab === 'arrangement' ? (
+        <div
+          role="tabpanel"
+          aria-label="Arrangement & Panels"
+          data-slot="drawer-arrangement-panel"
+          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-raised/50 p-2">
+            <div>
+              <h3 className="font-medium text-ink">Arrangement &amp; Panels</h3>
+              <p className="text-[11px] text-ink-muted">
+                Inspect active panels &amp; owned commands, remove optional panels with reflow, or stage required-role replacements safely.
+              </p>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant={arrangementViewportWidth === 360 ? 'default' : 'outline'}
+                size="xs"
+                data-slot="drawer-arrangement-narrow"
+                onClick={() => setArrangementViewportWidth(360)}
+              >
+                360px
+              </Button>
+              <Button
+                type="button"
+                variant={arrangementViewportWidth === 1440 ? 'default' : 'outline'}
+                size="xs"
+                data-slot="drawer-arrangement-wide"
+                onClick={() => setArrangementViewportWidth(1440)}
+              >
+                1440px
+              </Button>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-auto rounded border border-separator">
+            <ArrangementSurface
+              key={store.arrangementVersion}
+              controller={store.arrangementController}
+              viewportWidth={arrangementViewportWidth}
+              viewportHeight={460}
+              onRemovalOutcome={handleArrangementRemovalOutcome}
+              onRecover={() => {
+                store.resetArrangement()
+                onRecoverLayout?.()
+                setFeedback({
+                  tone: 'info',
+                  text: 'Restored default workspace arrangement.',
+                })
+              }}
+            />
+          </div>
+
+          {feedback && (
+            <div
+              role={feedback.tone === 'error' ? 'alert' : 'status'}
+              data-slot="customize-drawer-feedback"
+              className={
+                feedback.tone === 'error'
+                  ? 'rounded border border-separator bg-error-container p-2 text-error-ink'
+                  : 'rounded border border-separator bg-raised p-2 text-ink-muted'
+              }
+            >
+              {feedback.text}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
         {/* Role contract & Why this version */}
         <section className="rounded-md border border-separator bg-raised/50 p-2.5">
@@ -658,6 +793,8 @@ export function CustomizeDrawer({
           </Button>
         )}
       </footer>
+      </>
+      )}
     </aside>
   )
 }

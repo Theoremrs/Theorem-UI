@@ -2,6 +2,10 @@
 // of originating chat), active role resolutions, settings cache, compare preview state,
 // and out-of-guest session recovery (`RecoverSession`).
 import { create } from 'zustand'
+import {
+  ArrangementController,
+  createDefaultCodeArrangement,
+} from './arrangement-layout'
 import type {
   BindingDelta,
   CustomizeArtifactBundle,
@@ -91,6 +95,8 @@ interface CustomizeStoreState {
   preview: ComparePreviewState | null
   mountedReviewHandles: Record<string, MountedReviewHandle>
   resolutionVersion: number
+  arrangementController: ArrangementController
+  arrangementVersion: number
 
   openDrawer: (target: {
     roleId?: string
@@ -119,6 +125,7 @@ interface CustomizeStoreState {
   stopComparePreview: () => void
   setSessionRecovery: (active: boolean) => void
   triggerResolutionRefresh: () => void
+  resetArrangement: () => void
   registerMountedReview: (handle: MountedReviewHandle) => () => void
   reset: () => void
 }
@@ -141,6 +148,10 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   preview: null,
   mountedReviewHandles: {},
   resolutionVersion: 0,
+  arrangementController: new ArrangementController(
+    createDefaultCodeArrangement(),
+  ),
+  arrangementVersion: 0,
 
   openDrawer: (target) =>
     set((state) => ({
@@ -242,6 +253,14 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   triggerResolutionRefresh: () =>
     set((state) => ({ resolutionVersion: state.resolutionVersion + 1 })),
 
+  resetArrangement: () =>
+    set((state) => ({
+      arrangementController: new ArrangementController(
+        createDefaultCodeArrangement(),
+      ),
+      arrangementVersion: state.arrangementVersion + 1,
+    })),
+
   registerMountedReview: (handle) => {
     set((state) => ({
       mountedReviewHandles: {
@@ -282,5 +301,9 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
       preview: null,
       mountedReviewHandles: {},
       resolutionVersion: 0,
+      arrangementController: new ArrangementController(
+        createDefaultCodeArrangement(),
+      ),
+      arrangementVersion: 0,
     }),
 }))
