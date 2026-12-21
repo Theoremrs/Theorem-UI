@@ -274,6 +274,7 @@ export function CodeReviewPanel({
   const feedbackItems = useReviewFeedback(
     (state) => state.byDraft[draftKey] ?? EMPTY_FEEDBACK,
   )
+  const feedbackStorageError = useReviewFeedback((state) => state.storageError)
 
   // Load branches once per scm owner so Branch comparison uses real repository refs.
   useEffect(() => {
@@ -980,6 +981,23 @@ export function CodeReviewPanel({
           <button
             type="button"
             onClick={() => setScmNotice(null)}
+            className="shrink-0 underline underline-offset-2"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {feedbackStorageError && (
+        <div
+          role="alert"
+          data-slot="review-draft-storage-warning"
+          className="flex items-center justify-between gap-2 border-b border-separator bg-ochre-container px-2 py-1 text-xs tracking-normal text-ochre-ink"
+        >
+          <span className="min-w-0 flex-1 truncate">{feedbackStorageError}</span>
+          <button
+            type="button"
+            onClick={() => useReviewFeedback.getState().clearStorageError()}
             className="shrink-0 underline underline-offset-2"
           >
             Dismiss

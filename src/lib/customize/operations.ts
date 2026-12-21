@@ -1,0 +1,551 @@
+// SOURCING: public agent-callable Customize operations (`customize.operate`)
+// mirroring src/lib/blocks/app-operations.ts & src/lib/workbench/agent/operations.ts.
+// Callable BOTH by the Theorem agent during a chat turn AND directly through the
+// public Customize SDK without private imports or special-cased presets.
+import type { ThreadMessage } from '@assistant-ui/react'
+import { useEffect } from 'react'
+import { mutate, theorem } from '@/lib/theorem/client'
+import {
+  activateCustomizeBinding,
+  authorCustomizeDraft,
+  evaluateCustomizeDraft,
+  installCustomizeVariant,
+  restoreCustomizeRole,
+} from './authoring'
+import type { AuthorBundleInput } from './authoring'
+import { getCustomizeClient } from './client'
+import type { CustomizeClient } from './client'
+import {
+  BROWSER_TARGET_PROFILE,
+  REVIEW_ROLE_ID,
+  REVIEW_ROLE_VERSION,
+} from './contracts'
+import type {
+  BundleSettingSpec,
+  RestoreKind,
+  ScopeKey,
+  SyncCursor,
+} from './contracts'
+import { useCustomizeStore } from './store'
+
+export const CUSTOMIZE_OPERATE = 'customize.operate'
+
+export const CUSTOMIZE_OPERATIONS = [
+  {
+    name: CUSTOMIZE_OPERATE,
+    description:
+      'Authors, previews, evaluates, installs, selects, configures, refreshes, or restores a surface customization variant through the public theorem-customize lifecycle (actions: describe, author_draft, preview_start, preview_stop, evaluate, install, bind, set_settings, restore, refresh_review).',
+    effect: 'presentation',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: [
+            'describe',
+            'author_draft',
+            'preview_start',
+            'preview_stop',
+            'evaluate',
+            'install',
+            'bind',
+            'set_settings',
+            'restore',
+            'refresh_review',
+          ],
+        },
+        instance: { type: 'string', minLength: 1, maxLength: 120 },
+        roleId: { type: 'string', minLength: 1, maxLength: 120 },
+        variantId: { type: 'string', minLength: 1, maxLength: 120 },
+        draftId: { type: 'string', minLength: 1, maxLength: 120 },
+        name: { type: 'string', minLength: 1, maxLength: 120 },
+        requestText: { type: 'string', maxLength: 2000 },
+        moduleId: { type: 'string', minLength: 1, maxLength: 120 },
+        version: { type: 'string', maxLength: 40 },
+        entryPoint: { type: 'string', maxLength: 120 },
+        exportFunction: { type: 'string', maxLength: 120 },
+        files: { type: 'object' },
+        settingsSchema: { type: 'array', items: { type: 'object' } },
+        declaredOperations: { type: 'array', items: { type: 'string' } },
+        scopeChoice: { type: 'string', enum: ['use_here', 'my_project'] },
+        settingsRef: { type: 'string', maxLength: 120 },
+        settings: { type: 'object' },
+        restoreKind: {
+          type: 'string',
+          enum: [
+            'shipped_default_mask',
+            'use_inherited',
+            'undo_last_customization',
+            'recover_session',
+          ],
+        },
+      },
+    },
+  },
+] as const
+
+/**
+ * Included in `clientSurfaceTurnOptions()` when the Customize workspace or
+ * a customizable Review surface is active, keeping default non-customize sends
+ * within Theorem's client-operation cap.
+ */
+export function customizeTurnOptions(): {
+  clientOperations?: typeof CUSTOMIZE_OPERATIONS
+} {
+  const state = useCustomizeStore.getState()
+  const active =
+    state.drawerOpen || Object.keys(state.mountedReviewHandles).length > 0
+  return active ? { clientOperations: CUSTOMIZE_OPERATIONS } : {}
+}
+
+export interface CustomizeOperationRequest {
+  readonly runId: string
+  readonly requestRef: string
+  readonly operation: string
+  readonly args: Record<string, unknown>
+  readonly expectedRevision: number
+}
+
+export interface CustomizeOperationAnswer {
+  readonly outcome: 'applied' | 'rejected' | 'failed'
+  readonly reason?: string
+  readonly result?: Record<string, unknown>
+}
+
+export async function answerCustomizeRequest(
+  request: CustomizeOperationRequest,
+  client: CustomizeClient = getCustomizeClient(),
+): Promise<CustomizeOperationAnswer> {
+  if (request.operation !== CUSTOMIZE_OPERATE) {
+    return {
+      outcome: 'rejected',
+      reason: `Unsupported customize operation "${request.operation}".`,
+    }
+  }
+  const args = request.args
+  const action = typeof args.action === 'string' ? args.action : ''
+  const store = useCustomizeStore.getState()
+  const instance =
+    typeof args.instance === 'string' && args.instance
+      ? args.instance
+      : store.activeInstanceId
+  const roleId =
+    typeof args.roleId === 'string' && args.roleId
+      ? args.roleId
+      : store.activeRoleId || REVIEW_ROLE_ID
+
+  try {
+    if (action === 'describe') {
+      const workspaceId = store.activeWorkspaceId ?? 'workspace'
+      const described = await client.targetDescribe({
+        role: roleId,
+        instance,
+        context: {
+          workspaceId,
+          projectId: store.activeProjectId ?? null,
+          arrangement: null,
+          followsSharedProject: false,
+          followsSharedWorkspace: false,
+          bindingRoot: store.root,
+        },
+        target: BROWSER_TARGET_PROFILE,
+      })
+      store.setResolution(instance, described.resolution)
+      return {
+        outcome: 'applied',
+        result: {
+          role: described.contract.roleId,
+          version: described.contract.version,
+          effective: described.resolution.effective,
+          winningRule: described.resolution.winningRule,
+          requiredOperations: described.requiredOperations.map((o) => o.actionId),
+          root: described.root,
+        },
+      }
+    }
+
+    if (action === 'author_draft') {
+      const moduleId = String(args.moduleId ?? '')
+      const variantId = String(args.variantId ?? moduleId)
+      const files =
+        args.files && typeof args.files === 'object'
+          ? (args.files as Record<string, string>)
+          : {}
+      const bundleInput: AuthorBundleInput = {
+        moduleId,
+        version: typeof args.version === 'string' ? args.version : '1.0.0',
+        roleId,
+        roleVersion: REVIEW_ROLE_VERSION,
+        entryPoint: typeof args.entryPoint === 'string' ? args.entryPoint : 'index.js',
+        exportFunction:
+          typeof args.exportFunction === 'string' ? args.exportFunction : 'groupChanges',
+        files,
+        settingsSchema: Array.isArray(args.settingsSchema)
+          ? (args.settingsSchema as BundleSettingSpec[])
+          : [],
+        declaredOperations: Array.isArray(args.declaredOperations)
+          ? args.declaredOperations.map(String)
+          : [],
+      }
+      const authored = await authorCustomizeDraft(client, {
+        owner: store.activeOwner,
+        instance,
+        projectId: store.activeProjectId,
+        roleId,
+        name: typeof args.name === 'string' ? args.name : moduleId,
+        requestText:
+          typeof args.requestText === 'string'
+            ? args.requestText
+            : `Customize ${roleId}`,
+        variantId,
+        draftId: typeof args.draftId === 'string' ? args.draftId : undefined,
+        expectedRoot: store.root,
+        bundleInput,
+      })
+      store.setRoot(authored.root)
+      store.saveDraft({
+        draft: authored.draft,
+        bundle: authored.bundle,
+        revision: authored.revision,
+        updatedAt: Date.now(),
+      })
+      return {
+        outcome: 'applied',
+        result: {
+          draftId: authored.draft.draftId,
+          draftRevision: authored.draft.draftRevision,
+          variantId: authored.variantId,
+          revisionId: authored.revisionId,
+          artifactDigest: authored.bundle.artifactDigest,
+          sourceDigest: authored.bundle.sourceDigest,
+          root: authored.root,
+        },
+      }
+    }
+
+    if (action === 'evaluate') {
+      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
+      const stored = store.drafts[draftId]
+      if (!stored) {
+        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
+      }
+      const evalRes = await evaluateCustomizeDraft(client, {
+        bundle: stored.bundle,
+        revision: stored.revision,
+      })
+      store.setRoot(evalRes.root)
+      store.saveDraft({
+        ...stored,
+        evaluation: evalRes.report,
+        updatedAt: Date.now(),
+      })
+      return {
+        outcome: evalRes.installable ? 'applied' : 'rejected',
+        ...(evalRes.installable
+          ? {}
+          : { reason: evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.' }),
+        result: {
+          installable: evalRes.installable,
+          report: evalRes.report,
+          errors: evalRes.localEvaluation.errors,
+          root: evalRes.root,
+        },
+      }
+    }
+
+    if (action === 'preview_start') {
+      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
+      const stored = store.drafts[draftId]
+      if (!stored) {
+        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
+      }
+      const sessionId = `preview-${draftId}-${Date.now()}`
+      const surfaceId = `compare-${instance}`
+      const res = await client.previewStart({
+        draftId: stored.draft.draftId,
+        draftRevision: stored.draft.draftRevision,
+        mode: 'live_read',
+        inputRefs: stored.draft.inputRefs,
+        sessionId,
+        surfaceId,
+      })
+      store.setRoot(res.root)
+      store.startComparePreview({
+        sessionId: res.session.sessionId,
+        surfaceId: res.session.surfaceId,
+        mode: res.session.mode,
+        draftId,
+        bundle: stored.bundle,
+        revision: stored.revision,
+        journal: [],
+      })
+      return {
+        outcome: 'applied',
+        result: { session: res.session, performsRealEffects: false },
+      }
+    }
+
+    if (action === 'preview_stop') {
+      const preview = store.preview
+      if (preview) {
+        await client.previewStop({
+          sessionId: preview.sessionId,
+          released: [preview.surfaceId],
+        })
+        store.stopComparePreview()
+      }
+      return { outcome: 'applied', result: { stopped: true } }
+    }
+
+    if (action === 'install') {
+      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
+      const stored = store.drafts[draftId]
+      if (!stored || !stored.evaluation) {
+        return {
+          outcome: 'rejected',
+          reason: `Draft "${draftId}" must be evaluated before installation.`,
+        }
+      }
+      const installed = await installCustomizeVariant(client, {
+        expectedRoot: store.root,
+        revision: stored.revision,
+        evaluation: stored.evaluation,
+        fromDraft: {
+          draftId: stored.draft.draftId,
+          draftRevision: stored.draft.draftRevision,
+        },
+      })
+      store.setRoot(installed.root)
+      store.saveDraft({ ...stored, installed: true, updatedAt: Date.now() })
+      return {
+        outcome: 'applied',
+        result: {
+          installed: true,
+          activated: false,
+          revisionId: stored.revision.revisionId,
+          root: installed.root,
+        },
+      }
+    }
+
+    if (action === 'bind') {
+      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
+      const stored = store.drafts[draftId]
+      if (!stored) {
+        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
+      }
+      const scopeChoice =
+        args.scopeChoice === 'my_project' ? 'my_project' : 'use_here'
+      const bound = await activateCustomizeBinding(client, {
+        expectedRoot: store.root,
+        owner: store.activeOwner,
+        instance,
+        roleId,
+        projectId: store.activeProjectId,
+        scopeChoice,
+        revision: {
+          variant: stored.revision.variantId,
+          revision: stored.revision.revisionId,
+        },
+      })
+      store.setRoot(bound.root)
+      if (bound.delta) store.recordReverseDelta(instance, bound.delta)
+      store.triggerResolutionRefresh()
+      return {
+        outcome: 'applied',
+        result: {
+          attemptId: bound.attemptId,
+          scope: bound.scope,
+          root: bound.root,
+        },
+      }
+    }
+
+    if (action === 'set_settings') {
+      const settingsRef =
+        typeof args.settingsRef === 'string' && args.settingsRef
+          ? args.settingsRef
+          : `settings:${instance}`
+      const values =
+        args.settings && typeof args.settings === 'object'
+          ? (args.settings as Record<string, unknown>)
+          : {}
+      const saved = await client.putSettings(settingsRef, {
+        requestId: `settings-${settingsRef}-${Date.now()}`,
+        expectedRoot: store.root,
+        values,
+      })
+      store.setRoot(saved.root)
+      store.setSettingsValues(settingsRef, saved.values)
+      return {
+        outcome: 'applied',
+        result: { settingsRef, values: saved.values, root: saved.root },
+      }
+    }
+
+    if (action === 'restore') {
+      const kindName = String(args.restoreKind ?? 'shipped_default_mask')
+      if (kindName === 'recover_session') {
+        store.setSessionRecovery(true)
+        return { outcome: 'applied', result: { recoveredSession: true } }
+      }
+      const scope: ScopeKey = {
+        kind: 'instance',
+        owner: store.activeOwner,
+        instance,
+      }
+      let kind: RestoreKind
+      if (kindName === 'use_inherited') {
+        kind = { kind: 'use_inherited' }
+      } else if (kindName === 'undo_last_customization') {
+        const reverse = store.lastReverseDeltaByInstance[instance]
+        if (!reverse) {
+          return {
+            outcome: 'rejected',
+            reason: 'No prior customization delta available to undo.',
+          }
+        }
+        kind = { kind: 'undo_last_customization', reverse }
+      } else {
+        kind = { kind: 'shipped_default_mask' }
+      }
+      const res = await restoreCustomizeRole(client, {
+        expectedRoot: store.root as SyncCursor,
+        kind,
+        scope,
+        selector: { kind: 'instance', instance },
+        roleId,
+        instance,
+        context: {
+          workspaceId: store.activeWorkspaceId ?? 'workspace',
+          projectId: store.activeProjectId ?? null,
+          arrangement: null,
+          followsSharedProject: false,
+          followsSharedWorkspace: false,
+          bindingRoot: store.root,
+        },
+      })
+      store.setRoot(res.root)
+      if (res.resolution) store.setResolution(instance, res.resolution)
+      store.triggerResolutionRefresh()
+      return {
+        outcome: 'applied',
+        result: { restored: kind.kind, root: res.root },
+      }
+    }
+
+    if (action === 'refresh_review') {
+      const handle = store.mountedReviewHandles[instance]
+      if (!handle) {
+        return {
+          outcome: 'rejected',
+          reason: `Review instance "${instance}" is not mounted.`,
+        }
+      }
+      const projection = await handle.refresh()
+      return {
+        outcome: 'applied',
+        result: {
+          instance,
+          activeModuleId: handle.getActiveModuleId(),
+          fileCount: projection?.files.length ?? 0,
+          files: projection?.files.map((f) => f.path) ?? [],
+          headOid: projection?.headOid ?? '',
+        },
+      }
+    }
+
+    return {
+      outcome: 'rejected',
+      reason: `Unknown customize.operate action "${action}".`,
+    }
+  } catch (err: unknown) {
+    return {
+      outcome: 'failed',
+      reason: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+const servedCustomizeRefs = new Set<string>()
+
+function pendingCustomizeRequests(
+  runId: string,
+  content: ThreadMessage['content'],
+): CustomizeOperationRequest[] {
+  return content.flatMap((part) => {
+    if (part.type !== 'data' || part.name !== 'theorem-client_operation') {
+      return []
+    }
+    const data =
+      part.data && typeof part.data === 'object'
+        ? (part.data as Record<string, unknown>)
+        : {}
+    if (
+      (data.state ?? 'pending') !== 'pending' ||
+      typeof data.requestRef !== 'string' ||
+      data.operation !== CUSTOMIZE_OPERATE
+    ) {
+      return []
+    }
+    return [
+      {
+        runId,
+        requestRef: data.requestRef,
+        operation: data.operation,
+        args:
+          data.args && typeof data.args === 'object'
+            ? (data.args as Record<string, unknown>)
+            : {},
+        expectedRevision:
+          typeof data.expectedRevision === 'number' ? data.expectedRevision : 0,
+      },
+    ]
+  })
+}
+
+interface ThreadSource {
+  readonly thread: {
+    getState: () => {
+      readonly messages: readonly ThreadMessage[]
+      readonly isRunning: boolean
+    }
+    subscribe: (callback: () => void) => () => void
+  }
+}
+
+/** Serves `customize.operate` client operations during live chat turns. */
+export function useCustomizeRequests(runtime: ThreadSource) {
+  useEffect(() => {
+    const check = () => {
+      const { messages, isRunning } = runtime.thread.getState()
+      const last = messages.at(-1)
+      if (!isRunning || last?.role !== 'assistant') return
+      const custom =
+        last.metadata.custom && typeof last.metadata.custom === 'object'
+          ? (last.metadata.custom as Record<string, unknown>)
+          : {}
+      const runId = custom.theoremRunId
+      if (typeof runId !== 'string') return
+      for (const req of pendingCustomizeRequests(runId, last.content)) {
+        if (servedCustomizeRefs.has(req.requestRef)) continue
+        servedCustomizeRefs.add(req.requestRef)
+        void answerCustomizeRequest(req).then((answer) =>
+          mutate((headers) =>
+            theorem().chat.runs.command({
+              runId: req.runId,
+              command: 'client-operation-receipt',
+              requestRef: req.requestRef,
+              receipt: { ...answer, revision: req.expectedRevision },
+              ...headers,
+            }),
+          ).catch(() => {}),
+        )
+      }
+    }
+    check()
+    return runtime.thread.subscribe(check)
+  }, [runtime])
+}

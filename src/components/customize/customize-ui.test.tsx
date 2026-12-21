@@ -1,0 +1,471 @@
+// SOURCING: Mounted React UI integration tests for Gate V1 (`V1-02`, `V1-04`,
+// `V1-06`, `V1-10`, `V1-12`, `V1-17`, `V1-18`, `BS-004`, `BS-005`, `BS-011`).
+// Verifies CustomizeHostBar outside guest iframe, CustomizeDrawer, ComparePreview
+// zero-effect journal, live typed settings, access revocation banner, storage
+// warning banner, and keyboard-reachable recovery even when guest/storage fails.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { act } from 'react'
+import { cleanup, render, waitFor } from '../../../test/workspace'
+import { PageRuntimeProvider } from '@/components/pages/page-runtime'
+import { buildArtifactBundle } from '@/lib/customize/authoring'
+import {
+  BROWSER_TARGET_PROFILE,
+  GENESIS_CURSOR,
+  REVIEW_REQUIRED_OPERATIONS,
+  REVIEW_ROLE_ID,
+  REVIEW_ROLE_VERSION,
+} from '@/lib/customize/contracts'
+import type { CustomizeArtifactBundle } from '@/lib/customize/contracts'
+import { createScopedReviewBridge } from '@/lib/customize/review-bridge'
+import { useCustomizeStore } from '@/lib/customize/store'
+import { setCustomizeClientOverride } from '@/lib/customize/client'
+import type { CustomizeClient } from '@/lib/customize/client'
+import { builtin } from '@/lib/modules/registry'
+import type { ModuleViewProps } from '@/lib/modules/registry'
+import { BundleSandboxedView } from './bundle-sandbox'
+import { ComparePreview } from './compare-preview'
+import { CustomizeDrawer } from './customize-drawer'
+import { CustomizeHostBar } from './customize-host-bar'
+import { RoleModuleHost } from './role-module-host'
+
+beforeEach(() => {
+  useCustomizeStore.getState().reset()
+  setCustomizeClientOverride(undefined)
+})
+
+afterEach(() => {
+  cleanup()
+  setCustomizeClientOverride(undefined)
+})
+
+describe('V1-02, V1-17 & BS-011: Trusted Out-of-Guest CustomizeHostBar & Keyboard Recovery', () => {
+  test('renders Customize this view, Why this version, typed settings, and keyboard-reachable Recovery controls outside guest area', async () => {
+    let openedCustomize = false
+    let usedOriginal = false
+    let inherited = false
+    let undid = false
+    let recoveredSession = false
+    const updatedSettings: Record<string, unknown> = {}
+
+    const view = await render(
+      <CustomizeHostBar
+        roleId={REVIEW_ROLE_ID}
+        instanceId="review"
+        projectName="Project Alpha"
+        activeModuleId="review.grouped-db49b7d4"
+        isCustomized
+        sessionRecoveryActive={false}
+        hasUndoDelta
+        pendingSwap={false}
+        settingsSchema={[
+          {
+            name: 'otherLabel',
+            label: 'Ungrouped label',
+            kind: 'text',
+            default: 'Other',
+          },
+        ]}
+        settingsValues={{ otherLabel: 'Other' }}
+        onOpenCustomize={() => {
+          openedCustomize = true
+        }}
+        onUseOriginal={() => {
+          usedOriginal = true
+        }}
+        onInherit={() => {
+          inherited = true
+        }}
+        onUndo={() => {
+          undid = true
+        }}
+        onRecoverSession={() => {
+          recoveredSession = true
+        }}
+        onSettingChange={(name, value) => {
+          updatedSettings[name] = value
+        }}
+      />,
+    )
+
+    // Customize this view button is reachable
+    const customizeBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="customize-this-view-btn"]',
+    )
+    expect(customizeBtn).not.toBeNull()
+    expect(customizeBtn?.textContent).toContain('Customize this view')
+    await act(async () => {
+      customizeBtn?.click()
+    })
+    expect(openedCustomize).toBe(true)
+
+    // Why this version toggles scope explanation
+    const whyBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="customize-why-toggle"]',
+    )
+    await act(async () => {
+      whyBtn?.click()
+    })
+    expect(
+      view.container.querySelector('[data-slot="customize-why-panel"]'),
+    ).not.toBeNull()
+
+    // Auto-generated typed setting control updates immediately (no model call!)
+    const settingInput = view.container.querySelector<HTMLInputElement>(
+      'input[data-setting-name="otherLabel"]',
+    )
+    expect(settingInput).not.toBeNull()
+    expect(settingInput?.value).toBe('Other')
+    await act(async () => {
+      if (settingInput) {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )?.set
+        setter?.call(settingInput, 'Root-db49b7d4')
+        settingInput.dispatchEvent(new Event('input', { bubbles: true }))
+        settingInput.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    })
+    expect(updatedSettings.otherLabel).toBe('Root-db49b7d4')
+
+    // Recovery menu exposes all 4 escape hatches outside any guest iframe
+    const recoveryToggle = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="customize-recovery-toggle"]',
+    )
+    await act(async () => {
+      recoveryToggle?.click()
+    })
+    const useOrigBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-use-original"]',
+    )
+    const inheritBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-inherit"]',
+    )
+    const undoBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-undo"]',
+    )
+    const recoverBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-recover-session"]',
+    )
+    expect(useOrigBtn).not.toBeNull()
+    expect(inheritBtn).not.toBeNull()
+    expect(undoBtn).not.toBeNull()
+    expect(recoverBtn).not.toBeNull()
+
+    await act(async () => {
+      useOrigBtn?.click()
+      inheritBtn?.click()
+      undoBtn?.click()
+      recoverBtn?.click()
+    })
+    expect(usedOriginal).toBe(true)
+    expect(inherited).toBe(true)
+    expect(undid).toBe(true)
+    expect(recoveredSession).toBe(true)
+  })
+})
+
+describe('V1-04 & BS-005: Side-by-Side ComparePreview Zero-Effect Isolation UI', () => {
+  test('renders stock alongside candidate, shows blocked-effects journal with Owner writes: 0, and Cancel closes cleanly', async () => {
+    const bundle = await buildArtifactBundle({
+      moduleId: 'review.grouped-compare',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root">Candidate</div></body></html>',
+        'index.js': 'export function groupChanges(p) { return p.files }',
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+
+    const bridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      previewMode: true,
+    })
+
+    // Trigger a blocked stage attempt in preview mode
+    await bridge.host.forbidden('stage', { path: 'src/core.rs' })
+
+    let cancelled = false
+    const view = await render(
+      <ComparePreview
+        stockView={<div data-slot="stock-review-stub">Stock Review Content</div>}
+        candidateBundle={bundle}
+        candidateBridge={bridge.host}
+        candidateSettings={{ otherLabel: 'Other' }}
+        journal={bridge.previewJournal}
+        projectId="proj-a"
+        projectName="Project Alpha"
+        installable
+        onSaveForLater={() => {}}
+        onUseHere={() => {}}
+        onUseInProject={() => {}}
+        onCancel={() => {
+          cancelled = true
+        }}
+      />,
+    )
+
+    expect(
+      view.container.querySelector('[data-slot="compare-stock-pane"]')?.textContent,
+    ).toContain('Stock Review Content')
+    expect(
+      view.container.querySelector('[data-slot="compare-candidate-pane"]')?.textContent,
+    ).toContain('review.grouped-compare')
+    expect(
+      view.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
+    ).toContain('Owner writes: 0')
+    expect(
+      view.container.querySelector('[data-slot="preview-journal"]')?.textContent,
+    ).toContain('[BLOCKED] stage')
+
+    const cancelBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-slot="preview-cancel"]',
+    )
+    await act(async () => {
+      cancelBtn?.click()
+    })
+    expect(cancelled).toBe(true)
+  })
+})
+
+describe('V1-10 & BS-011: Access Revocation UI in BundleSandboxedView', () => {
+  test('immediately withholds guest iframe and shows explicit reauthorize UI when access is revoked', async () => {
+    const bundle = await buildArtifactBundle({
+      moduleId: 'review.grouped-revoked',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
+        'index.js': 'export function groupChanges(p) { return p.files }',
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+    const bridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+    })
+
+    let reauthorized = false
+    const view = await render(
+      <BundleSandboxedView
+        bundle={bundle}
+        reviewBridge={bridge.host}
+        settings={{}}
+        revokedReason="403 Forbidden: project read grant revoked"
+        onReauthorize={() => {
+          reauthorized = true
+        }}
+      />,
+    )
+
+    const revokedEl = view.container.querySelector(
+      '[data-slot="review-access-revoked"]',
+    )
+    expect(revokedEl).not.toBeNull()
+    expect(revokedEl?.textContent).toContain('Access revoked')
+    expect(revokedEl?.textContent).toContain('403 Forbidden')
+    // Must NOT mount any guest iframe while revoked!
+    expect(view.container.querySelector('iframe')).toBeNull()
+
+    const reauthBtn = revokedEl?.querySelector('button')
+    await act(async () => {
+      reauthBtn?.click()
+    })
+    expect(reauthorized).toBe(true)
+  })
+})
+
+describe('V1-02 & BS-004: CustomizeDrawer Contract Display & Scope Controls', () => {
+  test('displays role contract, required operations, requested reads, Use here default, and explicit My project with project name', async () => {
+    useCustomizeStore.getState().openDrawer({
+      roleId: REVIEW_ROLE_ID,
+      instanceId: 'review',
+      projectId: 'proj-alpha',
+      projectName: 'Alpha Workspace',
+      workspaceId: 'ws-alpha',
+      owner: 'alice',
+    })
+
+    const view = await render(
+      <CustomizeDrawer open onClose={() => {}} />,
+    )
+
+    const drawer = view.container.querySelector('[data-slot="customize-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer?.textContent).toContain('theorem.code.review@1.0.0')
+    expect(drawer?.textContent).toContain('showDiff')
+    expect(drawer?.textContent).toContain('attach')
+    expect(drawer?.textContent).toContain('scm.read')
+    expect(
+      view.container.querySelector('[data-slot="drawer-use-here"]')?.textContent,
+    ).toContain('Use here')
+    expect(
+      view.container.querySelector('[data-slot="drawer-use-project"]')?.textContent,
+    ).toContain('My project (Alpha Workspace)')
+  })
+})
+
+describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored variant via same path and recovers when storage fails', () => {
+  test('resolves authored variant through theorem-customize and recovers to original via out-of-guest Recovery even when customize store throws', async () => {
+    const bundle: CustomizeArtifactBundle = await buildArtifactBundle({
+      moduleId: 'review.author-mounted',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root">Mounted Custom</div></body></html>',
+        'index.js': 'export function groupChanges(p) { return p.files }',
+      },
+      settingsSchema: [
+        { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+      ],
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+
+    let failRestoreStorage = false
+    const fakeClient = {
+      ensureInstance: async () => ({
+        assignment: {
+          instance: 'review',
+          role: REVIEW_ROLE_ID,
+          contractVersion: REVIEW_ROLE_VERSION,
+          original: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        root: GENESIS_CURSOR,
+      }),
+      targetDescribe: async () => ({
+        operation: 'customize.target.describe' as const,
+        root: GENESIS_CURSOR,
+        contract: {
+          roleId: REVIEW_ROLE_ID,
+          version: REVIEW_ROLE_VERSION,
+          label: 'Review',
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          fallback: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        resolution: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          desired: { variant: 'review.author-mounted', revision: 'rev-1' },
+          effective: {
+            moduleId: bundle.moduleId,
+            version: bundle.version,
+            artifactDigest: bundle.artifactDigest,
+          },
+          effectiveRevision: { variant: 'review.author-mounted', revision: 'rev-1' },
+          roleVersion: REVIEW_ROLE_VERSION,
+          requestedScope: null,
+          effectiveScope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+          bindingRoot: GENESIS_CURSOR,
+          target: BROWSER_TARGET_PROFILE,
+          winningRule: {
+            kind: 'override' as const,
+            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            revision: { variant: 'review.author-mounted', revision: 'rev-1' },
+          },
+          fallbacks: [],
+        },
+        unavailableServices: [],
+        assignment: null,
+        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        settings: [],
+        withheldSettings: [],
+        fixtures: [],
+        requiredOperations: [],
+        optionalOperations: [],
+        observability: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          effective: {
+            moduleId: bundle.moduleId,
+            version: bundle.version,
+            artifactDigest: bundle.artifactDigest,
+          },
+          winningRule: {
+            kind: 'override' as const,
+            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            revision: { variant: 'review.author-mounted', revision: 'rev-1' },
+          },
+          fallbacks: [],
+        },
+      }),
+      getBundle: async () => bundle,
+      getSettings: async () => ({
+        settingsRef: 'settings:review',
+        values: { otherLabel: 'Other' },
+        root: GENESIS_CURSOR,
+      }),
+      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+      restore: async () => {
+        if (failRestoreStorage) throw new Error('customize_store_unavailable')
+        return { operation: 'customize.restore' as const, root: GENESIS_CURSOR }
+      },
+    } as unknown as CustomizeClient
+
+    setCustomizeClientOverride(fakeClient)
+
+    const def = builtin({
+      id: REVIEW_ROLE_ID,
+      label: 'Review',
+      Component: () => <div>Stock Review</div>,
+    })
+    const moduleView: ModuleViewProps = {
+      instanceId: 'review',
+      path: 'review',
+      settings: {},
+      inputs: {},
+      output: () => {},
+      emit: () => {},
+      arranging: false,
+    }
+
+    const rendered = await render(
+      <PageRuntimeProvider>
+        <RoleModuleHost
+          definition={def}
+          view={moduleView}
+          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+        />
+      </PageRuntimeProvider>,
+    )
+
+    // Resolves to authored variant `review.author-mounted`
+    await waitFor(() =>
+      rendered.container
+        .querySelector('[data-slot="role-module-host"]')
+        ?.getAttribute('data-active-module-id') === 'review.author-mounted',
+    )
+
+    // Inject backend storage failure and trigger out-of-guest Use original recovery!
+    failRestoreStorage = true
+    const recoveryToggle = rendered.container.querySelector<HTMLButtonElement>(
+      '[data-slot="customize-recovery-toggle"]',
+    )
+    await act(async () => {
+      recoveryToggle?.click()
+    })
+    const useOriginal = rendered.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-use-original"]',
+    )
+    await act(async () => {
+      useOriginal?.click()
+    })
+
+    // Host immediately recovers to shipped stock Review even though storage threw!
+    await waitFor(
+      () => rendered.container.querySelector('[data-slot="stock-review-live"]') !== null,
+    )
+    expect(
+      rendered.container
+        .querySelector('[data-slot="role-module-host"]')
+        ?.getAttribute('data-active-module-id'),
+    ).toBe(REVIEW_ROLE_ID)
+  })
+})

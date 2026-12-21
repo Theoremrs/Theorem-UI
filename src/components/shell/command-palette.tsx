@@ -34,6 +34,8 @@ import {
 } from '@/lib/theorem/organization'
 import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
+import { useCustomizeStore } from '@/lib/customize/store'
+import { REVIEW_ROLE_ID } from '@/lib/customize/contracts'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
 import { useShell } from './shell-state'
@@ -319,6 +321,28 @@ function useGroups(
         label: 'Go to',
         items: [
           { id: 'new-chat', label: 'New chat', Mark: Icon.NewChat, run: go('/') },
+          {
+            id: 'customize-this-view',
+            label: 'Customize this view',
+            hint: 'Review',
+            keywords: 'customize view review variant grouping compare recovery original undo',
+            Mark: Icon.Plugin,
+            run: () => {
+              useCommandPalette.setState({
+                afterClose: () => {
+                  const store = useCustomizeStore.getState()
+                  const mounted = Object.values(store.mountedReviewHandles)[0]
+                  store.openDrawer({
+                    roleId: mounted?.roleId ?? REVIEW_ROLE_ID,
+                    instanceId: mounted?.instanceId ?? store.activeInstanceId ?? 'review',
+                    projectId: mounted?.projectId ?? store.activeProjectId,
+                    workspaceId: mounted?.workspaceId ?? store.activeWorkspaceId,
+                  })
+                },
+              })
+              close()
+            },
+          },
           // Offered only where a view can show it: not in Settings, the Vault or a full workspace.
           ...(activityHosted
             ? [
