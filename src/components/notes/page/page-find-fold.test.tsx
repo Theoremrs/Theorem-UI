@@ -15,6 +15,7 @@ import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { pageEditorIn } from './page-editors'
 import { FindBar, useFindBar } from './page-find-bar'
 import { findMatchesInPage } from './page-find'
+import { useNotesWorkspace } from '../notes-workspace-state'
 import { usePageFolds } from './page-folding'
 
 const DOCUMENT = 'note-page-find-fold'
@@ -200,7 +201,9 @@ describe('Heading folding and in-note Find & Replace', () => {
     })
 
     await waitFor(() =>
-      container.querySelector('[aria-live="polite"]')?.textContent.includes('1/3'),
+      container
+        .querySelector('[aria-live="polite"]')
+        ?.textContent.includes('1/3'),
     )
 
     // Navigating Next twice reaches match 3/3 inside folded section h2 -> p2, unfolding h2 automatically!
@@ -249,5 +252,69 @@ describe('Heading folding and in-note Find & Replace', () => {
       timeout: 5000,
     })
     expect(server.textOf('p2')).toBe('Gamma alpha delta')
+  })
+
+  test('the folds are kept with the pane, and come back when the note opens in it again', async () => {
+    const params: Record<string, unknown> = {}
+    const fakeApi = {
+      toJSON: () => ({}),
+      get panels() {
+        return [{ id: PANE, params }]
+      },
+      getPanel: (id: string) =>
+        id === PANE
+          ? {
+              params,
+              api: {
+                updateParameters: (next: object) => Object.assign(params, next),
+              },
+            }
+          : undefined,
+    }
+    useNotesWorkspace.setState({ api: fakeApi as never })
+    const show = async () => {
+      const server = pagesServer({
+        documentId: DOCUMENT,
+        page: makeStructuredPage(),
+      })
+      return render(
+        <div data-note-pane={PANE}>
+          <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />
+        </div>,
+      )
+    }
+    const first = await show()
+    const chevron = await waitFor(() =>
+      first.container.querySelector<HTMLButtonElement>(
+        'button.note-fold-chevron[data-note-fold="h1"]',
+      ),
+    )
+    await act(async () => {
+      chevron.click()
+    })
+    await waitFor(() =>
+      (params.folds as { headings: string[] } | undefined)?.headings.includes(
+        'h1',
+      ),
+    )
+    expect(params.folds).toEqual({ document: DOCUMENT, headings: ['h1'] })
+
+    // The workspace is opened again: the store of this visit is empty, the pane's params are not.
+    cleanup()
+    await closePageDocuments()
+    usePageFolds.setState({ folds: {} })
+    const second = await show()
+    await waitFor(
+      () =>
+        second.container
+          .querySelector('button.note-fold-chevron[data-note-fold="h1"]')
+          ?.getAttribute('aria-expanded') === 'false',
+    )
+    expect(
+      second.container
+        .querySelector('.ce-block[data-id="p1"]')
+        ?.getAttribute('hidden'),
+    ).toBe('until-found')
+    useNotesWorkspace.setState({ api: undefined })
   })
 })

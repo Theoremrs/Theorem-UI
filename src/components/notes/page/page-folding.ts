@@ -3,10 +3,11 @@
 // so folded sections remain discoverable by native browser Find and auto-expand with synchronized ARIA state.
 import { blockView } from '@theorem/automerge-editorjs'
 import type { PageBinding, PageDocument } from '@theorem/automerge-editorjs'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { create } from 'zustand'
 import type { EditorJsController } from 'editorjs-cn/controller'
+import { foldsOfPane, keepFolds } from '../commands/pane-view-state'
 import { useBlockDecorations } from './page-decorations'
 import { headingAbove, headingsOf, sectionOf } from './page-headings'
 
@@ -20,6 +21,8 @@ export const usePageFolds = create<{
   toggle: (key: string, headingId: string) => void
   setFolded: (key: string, headingId: string, folded: boolean) => void
   unfoldMany: (key: string, headingIds: readonly string[]) => void
+  /** Sets the folded headings of `key` as a whole, as a pane's remembered folds are restored. */
+  restore: (key: string, headingIds: readonly string[]) => void
 }>()((set) => ({
   folds: {},
   toggle: (key, headingId) =>
@@ -37,6 +40,10 @@ export const usePageFolds = create<{
       else next.delete(headingId)
       return { folds: { ...state.folds, [key]: next } }
     }),
+  restore: (key, headingIds) =>
+    set((state) => ({
+      folds: { ...state.folds, [key]: new Set(headingIds) },
+    })),
   unfoldMany: (key, headingIds) =>
     set((state) => {
       const current = state.folds[key]
@@ -129,6 +136,21 @@ export function usePageHeadingFolds({
 
   const key = foldScopeKey(scope, documentId)
   const folded = usePageFolds((state) => state.folds[key] ?? EMPTY_SET)
+
+  // The pane remembers its folds with its layout: restored when the note first shows in it, kept as they change.
+  const restoredFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (scope === 'default') return
+    if (restoredFor.current !== key) {
+      restoredFor.current = key
+      const saved = foldsOfPane(scope)
+      if (saved?.document === documentId && saved.headings.length > 0 && folded.size === 0) {
+        usePageFolds.getState().restore(key, saved.headings)
+        return
+      }
+    }
+    keepFolds(scope, { document: documentId, headings: [...folded] })
+  }, [documentId, folded, key, scope])
 
   const revealBlock = useCallback(
     (blockId: string) => {
