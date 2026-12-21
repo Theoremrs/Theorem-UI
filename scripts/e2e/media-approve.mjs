@@ -1,171 +1,17 @@
-// SOURCING: scripts/e2e/media-lib.mjs (playwright-core), node:http for the provider and
-// node:zlib for its PNG. Nothing here reaches past 127.0.0.1.
+// SOURCING: scripts/e2e/media-stack.mjs (engine, UI and stand-in provider) and
+// ./media-lib.mjs (playwright-core).
 //
 // Approve, run and settle against a real engine whose image provider is a STAND-IN served
-// by this script: it is never evidence of real generation. The script starts its own
-// engine (a throwaway data directory and an environment holding nothing of yours) and its
-// own UI, and stops both.
+// by the script: it is never evidence of real generation.
 //
-//   E2E_CHROMIUM=<chrome> THEOREM_SERVER=<binary> node scripts/e2e/media-approve.mjs
-import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { crc32, deflateSync } from 'node:zlib'
+//   E2E_CHROMIUM=<chrome> node scripts/e2e/media-approve.mjs
+import { answerImage, provider, startStack } from './media-stack.mjs'
 
-const say = console.log
-console.log = (...words) => say('stand-in provider |', ...words)
-
-const SERVER_PORT = Number(process.env.SERVER_PORT ?? 18381)
-const UI_PORT = Number(process.env.UI_PORT ?? 3311)
-const binary = resolve(
-  process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-4383547d',
-)
-process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
-
-/** An image of this script's own: a yellow disc on a green ground. */
-function picture(width, height) {
-  const rows = Buffer.alloc((width * 3 + 1) * height)
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const inside = (x - width / 3) ** 2 + (y - height / 3) ** 2 < 900
-      rows.set(
-        inside ? [240, 200, 40] : [40, 120, 90],
-        y * (width * 3 + 1) + 1 + x * 3,
-      )
-    }
-  const chunk = (type, data) => {
-    const body = Buffer.concat([Buffer.from(type), data])
-    const framed = Buffer.alloc(body.length + 8)
-    framed.writeUInt32BE(data.length, 0)
-    body.copy(framed, 4)
-    framed.writeUInt32BE(crc32(body), body.length + 4)
-    return framed
-  }
-  const header = Buffer.alloc(13)
-  header.writeUInt32BE(width, 0)
-  header.writeUInt32BE(height, 4)
-  header.set([8, 2, 0, 0, 0], 8)
-  return Buffer.concat([
-    Buffer.from('89504e470d0a1a0a', 'hex'),
-    chunk('IHDR', header),
-    chunk('IDAT', deflateSync(rows)),
-    chunk('IEND', Buffer.alloc(0)),
-  ])
-}
-
-/** The stand-in provider. `mode` is how it answers the next request. */
-const provider = { mode: 'image', requests: 0, held: [] }
-const png = picture(384, 256).toString('base64')
-const answerImage = (response, cost) => {
-  response.writeHead(200, { 'content-type': 'application/json' })
-  response.end(
-    JSON.stringify({
-      id: `gen-standin-${provider.requests}`,
-      choices: [
-        {
-          finish_reason: 'stop',
-          message: {
-            images: [{ image_url: { url: `data:image/png;base64,${png}` } }],
-          },
-        },
-      ],
-      ...(cost && { usage: { cost: 0.012 } }),
-    }),
-  )
-}
-const listener = createServer((request, response) => {
-  request.resume()
-  request.on('end', () => {
-    // An invoice it never has: a cost the answer omits stays unstated.
-    if (request.method !== 'POST') return response.writeHead(404).end()
-    provider.requests += 1
-    if (provider.mode === 'hold') return provider.held.push(response)
-    if (provider.mode === 'refuse') {
-      response.writeHead(200, { 'content-type': 'application/json' })
-      return response.end(
-        JSON.stringify({
-          id: `gen-standin-${provider.requests}`,
-          choices: [{ finish_reason: 'content_filter', message: {} }],
-          usage: { cost: 0 },
-        }),
-      )
-    }
-    answerImage(response, provider.mode !== 'nocost')
-  })
+const stack = await startStack({
+  name: 'media-approve',
+  serverPort: 18381,
+  uiPort: 3311,
 })
-await new Promise((done) => listener.listen(0, '127.0.0.1', done))
-
-const home = mkdtempSync(join(tmpdir(), 'media-approve-'))
-for (const name of ['data', 'home', 'ui-home', 'tmp'])
-  mkdirSync(join(home, name))
-const token = `standin-${randomUUID()}`
-const children = []
-const start = (name, command, args, env) => {
-  const log = openSync(join(home, `${name}.log`), 'w')
-  const child = spawn(command, args, { env, stdio: ['ignore', log, log] })
-  children.push(child)
-  return child
-}
-let done = false
-process.on('exit', (code) => {
-  // Both are throwaways, and neither may still be writing when its data goes.
-  for (const child of children) child.kill('SIGKILL')
-  // A failed run keeps its server and UI logs.
-  if (done && code === 0)
-    rmSync(home, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    })
-  else say(`stand-in provider | logs kept in ${home}`)
-})
-const answering = async (url) => {
-  for (let i = 0; i < 240; i++) {
-    if (await fetch(url).catch(() => undefined)) return
-    await new Promise((again) => setTimeout(again, 500))
-  }
-  throw new Error(`nothing answers at ${url}; see ${home}`)
-}
-
-start('server', binary, [], {
-  PATH: '/usr/bin:/bin',
-  HOME: join(home, 'home'),
-  TMPDIR: join(home, 'tmp'),
-  RUST_LOG: 'warn',
-  RUSTY_RED_HOST: '127.0.0.1',
-  RUSTY_RED_PORT: String(SERVER_PORT),
-  RUSTY_RED_DATA_DIR: join(home, 'data'),
-  RUSTY_RED_REQUIRE_AUTH: 'true',
-  RUSTY_RED_API_TOKENS: `${token}=tenant:media-approve|tenant:read|tenant:write|graph:read|graph:write|models:invoke`,
-  THEOREM_IMAGE_ENDPOINT: `http://127.0.0.1:${listener.address().port}/api/v1/chat/completions`,
-  THEOREM_IMAGE_API_KEY: 'test-key',
-})
-await answering(`http://127.0.0.1:${SERVER_PORT}/`)
-start(
-  'ui',
-  process.execPath,
-  [
-    'node_modules/vite/bin/vite.js',
-    'dev',
-    '--host',
-    '127.0.0.1',
-    '--port',
-    String(UI_PORT),
-    '--strictPort',
-  ],
-  {
-    PATH: process.env.PATH,
-    HOME: join(home, 'ui-home'),
-    TMPDIR: join(home, 'tmp'),
-    THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
-    THEOREM_API_TOKEN: token,
-  },
-)
-await answering(`${process.env.UI_ORIGIN}/`)
 
 const {
   STAMP,
@@ -221,8 +67,8 @@ const ran = async () => {
 await write(`A fictional courtyard with one olive tree ${STAMP}`)
 await pressRun()
 await quote().first().waitFor()
-say(
-  `stand-in provider | quote: ${(await quote().first().innerText()).replace(/\n/g, ' / ')}`,
+console.log(
+  `quote: ${(await quote().first().innerText()).replace(/\n/g, ' / ')}`,
 )
 check(
   'the run waits for a person, with nothing sent',
@@ -234,9 +80,20 @@ await approve().click()
 await panel(page).locator('img').first().waitFor({ timeout: 120_000 })
 await ran()
 const results = await panelText(page)
+/** How many of the pictures shown are the one the provider drew, by its size. */
+const drawn = (holder) =>
+  holder
+    .locator('img')
+    .evaluateAll(
+      (all) =>
+        all.filter((i) => i.naturalWidth === 384 && i.naturalHeight === 256)
+          .length,
+    )
 check(
   'the image and the print appear',
-  results.includes('Generate') && results.includes('revision'),
+  results.includes('Generate Image') &&
+    results.includes('Visual study artifact, revision') &&
+    (await drawn(panel(page))) === 2,
 )
 check(
   'exactly one provider request',
@@ -356,19 +213,15 @@ await answerTo(page, asks('cancel_run'), () =>
 await page.waitForTimeout(3000)
 const running = await page.getByRole('button', { name: 'Running' }).isVisible()
 const shownWhileHeld = await panelText(page)
-say(
-  `stand-in provider | after Cancel, connection still held: ${running ? 'the run is still going' : 'the run has ended'}; ${await held(started.body.run_id)}`,
+console.log(
+  `after Cancel, connection still held: ${running ? 'the run is still going' : 'the run has ended'}; ${await held(started.body.run_id)}`,
 )
-say(
-  `stand-in provider | the Run section reads: ${shownWhileHeld.slice(0, 200)}`,
-)
+console.log(`the Run section reads: ${shownWhileHeld.slice(0, 200)}`)
 await shot(page, 'a4-cancel-held')
 for (const response of provider.held.splice(0)) answerImage(response, true)
 await ran()
 const cancelled = await panelText(page)
-say(
-  `stand-in provider | after the provider answered: ${await held(started.body.run_id)}`,
-)
+console.log(`after the provider answered: ${await held(started.body.run_id)}`)
 check(
   'the page says the run was cancelled',
   /cancel/i.test(cancelled),
@@ -401,10 +254,74 @@ const costless = await runStarted(() =>
 )
 await panel(page).locator('img').first().waitFor({ timeout: 120_000 })
 await ran()
-say(
-  `stand-in provider | an answer without a cost: ${await held(costless.body.run_id)}`,
+console.log(`an answer without a cost: ${await held(costless.body.run_id)}`)
+// 6. No answer at all: the request may or may not have been carried out.
+before = provider.requests
+const dropped = await runStarted(() =>
+  send(`A fictional windmill ${STAMP}`, 'drop'),
 )
-say(`stand-in provider | ${provider.requests} provider requests in all`)
+await ran()
+const settlement = page.locator('[data-slot="run-settlement"]')
+await settlement.waitFor()
+console.log(`the connection dropped: ${await held(dropped.body.run_id)}`)
+check(
+  'an uncertain request says so and offers the three resolutions',
+  (await settlement.innerText()).includes('may or may not') &&
+    (await settlement.getByRole('button').allInnerTexts()).join() ===
+      'Check the invoice,It was not carried out,Settle as charged',
+  (await settlement.innerText()).replace(/\s+/g, ' ').slice(0, 240),
+)
+await shot(page, 'a7-uncertain')
+await settlement.getByRole('button', { name: 'Check the invoice' }).click()
+await settlement.getByRole('alert').waitFor()
+check(
+  'a refusal is said in words',
+  (await settlement.getByRole('alert').innerText()).includes(
+    'No invoice can be read',
+  ),
+  await settlement.getByRole('alert').innerText(),
+)
+await settlement.getByRole('button', { name: 'It was not carried out' }).click()
+await settlement.getByText('recorded as not carried out').waitFor()
+console.log(`settled: ${await held(dropped.body.run_id)}`)
+check('settling sends nothing', provider.requests === before + 1)
 
-done = true
+// 7. The engine dies with the request out. Resume carries on the same run.
+before = provider.requests
+const dying = await runStarted(() => send(`A fictional ferry ${STAMP}`, 'hold'))
+stack.killServer()
+for (const response of provider.held.splice(0)) response.socket.destroy()
+await new Promise((again) => setTimeout(again, 1000))
+await stack.startServer()
+provider.mode = 'image'
+await page.reload({ waitUntil: 'commit' })
+await node(page, 'generate').waitFor({ timeout: 120_000 })
+await runTab()
+await settlement
+  .getByRole('button', { name: 'Resume' })
+  .waitFor({ timeout: 120_000 })
+console.log(`after the restart: ${await held(dying.body.run_id)}`)
+check(
+  'an interrupted run offers Resume, and nothing was sent again',
+  provider.requests === before + 1,
+  (await settlement.innerText()).replace(/\s+/g, ' ').slice(0, 240),
+)
+await shot(page, 'a8-interrupted')
+const resumed = await runStarted(() =>
+  settlement.getByRole('button', { name: 'Resume' }).click(),
+)
+await page.waitForTimeout(5000)
+await ran()
+console.log(`resumed: ${await held(dying.body.run_id)}`)
+check(
+  'Resume posts the same run and sends no second request',
+  resumed.body.run_id === dying.body.run_id && provider.requests === before + 1,
+  `${resumed.status}, ${provider.requests - before} provider requests`,
+)
+console.log(`the page after Resume: ${(await panelText(page)).slice(0, 300)}`)
+await shot(page, 'a9-resumed')
+
+console.log(`${provider.requests} provider requests in all`)
+
+stack.finished()
 await finish()
