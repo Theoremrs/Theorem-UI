@@ -8,6 +8,7 @@ import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { usePageEditor } from './page-editors'
+import { domRangeInBlock, paintHighlight } from './page-text-ranges'
 import {
   findMatchesInPage,
   replaceAllMatches,
@@ -29,74 +30,8 @@ export const useFindBar = create<{
 }))
 
 function clearCssHighlights() {
-  if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
-  const registry = (
-    CSS as unknown as { highlights: { delete: (k: string) => void } }
-  ).highlights
-  registry.delete('note-find-matches')
-  registry.delete('note-find-active')
-}
-
-function buildDomRangeInBlock(
-  blockEl: HTMLElement,
-  startOffset: number,
-  endOffset: number,
-): Range | null {
-  const input =
-    blockEl.querySelector<HTMLElement>(
-      '[contenteditable]:not([data-page-aside], [data-page-aside] *)',
-    ) ?? blockEl
-  // Map canonical block text offsets (which include `\n` between `<li>` items and `<br>`) to DOM text nodes.
-  const segments: Array<{ node: Text; from: number; to: number }> = []
-  let pos = 0
-
-  const listItems = input.querySelectorAll(':scope > li')
-  const walkContainer = (root: Node) => {
-    const walk = (node: Node) => {
-      if (node.nodeType === 3) {
-        const t = node as Text
-        const len = t.data.length
-        if (len > 0) {
-          segments.push({ node: t, from: pos, to: pos + len })
-          pos += len
-        }
-        return
-      }
-      if (node.nodeType !== 1) return
-      const el = node as HTMLElement
-      if (
-        el.getAttribute('contenteditable') === 'false' ||
-        el.hasAttribute('data-page-aside')
-      )
-        return
-      if (el.tagName === 'BR') {
-        if (el.nextSibling !== null || el.parentNode !== root) pos += 1
-        return
-      }
-      el.childNodes.forEach(walk)
-    }
-    root.childNodes.forEach(walk)
-  }
-
-  if (listItems.length > 0) {
-    listItems.forEach((li, index) => {
-      if (index > 0) pos += 1
-      walkContainer(li)
-    })
-  } else {
-    walkContainer(input)
-  }
-
-  const startSeg = segments.find(
-    (s) => startOffset >= s.from && startOffset <= s.to,
-  )
-  const endSeg = segments.find((s) => endOffset >= s.from && endOffset <= s.to)
-  if (!startSeg || !endSeg) return null
-
-  const range = document.createRange()
-  range.setStart(startSeg.node, startOffset - startSeg.from)
-  range.setEnd(endSeg.node, endOffset - endSeg.from)
-  return range
+  paintHighlight('note-find-matches', [])
+  paintHighlight('note-find-active', [])
 }
 
 function applyCssHighlights(
@@ -104,50 +39,27 @@ function applyCssHighlights(
   matches: readonly PageFindMatch[],
   activeIndex: number,
 ) {
-  if (
-    typeof CSS === 'undefined' ||
-    !('highlights' in CSS) ||
-    typeof globalThis.Highlight === 'undefined'
-  ) {
-    return
-  }
-  const registry = (
-    CSS as unknown as {
-      highlights: {
-        set: (k: string, h: unknown) => void
-        delete: (k: string) => void
-      }
-    }
-  ).highlights
   if (!holder || matches.length === 0) {
     clearCssHighlights()
     return
   }
-
   const drawn = matches.flatMap((match, index) => {
     const blockEl = holder.querySelector<HTMLElement>(
       `.ce-block[data-id="${CSS.escape(match.blockId)}"]`,
     )
     const range = blockEl
-      ? buildDomRangeInBlock(blockEl, match.start, match.end)
+      ? domRangeInBlock(blockEl, match.start, match.end)
       : null
     return range ? [{ range, index }] : []
   })
-  const allRanges = drawn
-    .filter((entry) => entry.index !== activeIndex)
-    .map((entry) => entry.range)
-  const activeRange = drawn.find((entry) => entry.index === activeIndex)?.range
-
-  if (allRanges.length > 0) {
-    registry.set('note-find-matches', new globalThis.Highlight(...allRanges))
-  } else {
-    registry.delete('note-find-matches')
-  }
-  if (activeRange) {
-    registry.set('note-find-active', new globalThis.Highlight(activeRange))
-  } else {
-    registry.delete('note-find-active')
-  }
+  paintHighlight(
+    'note-find-matches',
+    drawn.filter((entry) => entry.index !== activeIndex).map((entry) => entry.range),
+  )
+  paintHighlight(
+    'note-find-active',
+    drawn.filter((entry) => entry.index === activeIndex).map((entry) => entry.range),
+  )
 }
 
 /** Find & Replace bar for the page editor open in `paneId`. */

@@ -3777,28 +3777,29 @@
   margin-bottom: 0;
 }
 
-/* The document screen's asks. The passage asked about is underlined in ochre,
-   stronger while its note is read; the agent's comments and edits take teal,
-   its highlights a wash of ochre. */
-.theorem-note .milkdown .theorem-ask-passage {
-  background: color-mix(in oklab, var(--ochre-container) 45%, transparent);
-  border-bottom: 1px solid color-mix(in oklab, var(--ochre) 60%, transparent);
+/* The asks on a note page. The passage asked about is washed in ochre; the agent's comments take a teal
+   underline, its highlights a stronger ochre wash, and an edit waiting for a decision a dotted teal
+   underline on the text it would replace. Drawn with the CSS Custom Highlight API over the editor's text. */
+::highlight(note-ask-passage) {
+  background-color: var(--notes-agent-mark, color-mix(in oklab, var(--ochre-container) 45%, transparent));
+  color: inherit;
 }
-.theorem-note .milkdown .theorem-ask-passage.is-active {
-  background: var(--ochre-container);
-  border-bottom-color: var(--ochre);
+::highlight(note-ask-passage-person) {
+  background-color: var(--notes-human-mark, color-mix(in oklab, var(--ochre-container) 45%, transparent));
+  color: inherit;
 }
-.theorem-note .milkdown .theorem-mark-comment {
-  border-bottom: 2px solid color-mix(in oklab, var(--teal) 70%, transparent);
-  cursor: pointer;
+::highlight(note-ask-comment) {
+  text-decoration: underline solid var(--notes-agent-rule, color-mix(in oklab, var(--teal) 70%, transparent)) 2px;
+  color: inherit;
 }
-.theorem-note .milkdown .theorem-mark-highlight {
-  background: var(--ochre-container);
+::highlight(note-ask-highlight) {
+  background-color: var(--notes-agent-mark, var(--ochre-container));
+  color: inherit;
 }
-.theorem-note .milkdown .theorem-mark-edit {
-  background: var(--teal-container);
+::highlight(note-ask-edit) {
+  background-color: var(--teal-container);
   text-decoration: underline dotted var(--teal);
-  text-underline-offset: 3px;
+  color: inherit;
 }
 
 /* Beside a margin the prose column narrows and pads less; the notes sit in
@@ -4055,29 +4056,6 @@
 .theorem-note .milkdown .theorem-inline-note:has(.notes-margin-note) {
   margin-block: 8px 20px;
 }
-.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage,
-.theorem-markup-frame.is-notes .milkdown .theorem-mark-highlight {
-  padding: 3px 0;
-  border-bottom: 0;
-  border-radius: 3px;
-  background: var(--notes-agent-mark);
-  box-decoration-break: clone;
-}
-.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage.is-person {
-  background: var(--notes-human-mark);
-}
-.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage.is-active {
-  background: color-mix(in oklab, var(--notes-agent-rule) 30%, transparent);
-}
-.theorem-markup-frame.is-notes
-  .milkdown
-  .theorem-ask-passage.is-person.is-active {
-  background: color-mix(in oklab, var(--notes-human-rule) 30%, transparent);
-}
-.theorem-markup-frame.is-notes .milkdown .theorem-mark-comment {
-  border-bottom-color: var(--notes-agent-rule);
-}
-
 /* The canvas draws its lines and dots to be read, as Obsidian Canvas does. */
 .theorem-canvas .react-flow {
   --xy-edge-stroke-width: 1.5;

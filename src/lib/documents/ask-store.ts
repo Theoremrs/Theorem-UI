@@ -7,8 +7,8 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Mark, Quote } from './marks'
 
-/** What became of an edit the agent made in the note. */
-export type EditState = 'applied' | 'undone' | 'missing'
+/** What became of an edit the agent proposed for the note. An edit not listed is still to review. */
+export type EditState = 'applied' | 'undone' | 'missing' | 'dismissed'
 
 export type Ask = {
   id: string

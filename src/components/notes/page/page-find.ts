@@ -124,7 +124,7 @@ export function expandTemplate(template: string, match: PageFindMatch): string {
  * Replaces `[start, end)` of a block with `next`, keeping what covered the old text: a mark over the match
  * (a link, bold) now covers the new text, and a mark that reached past it still does.
  */
-function replaceKeepingMarks(
+export function replaceKeepingMarks(
   session: PageSession,
   blockId: string,
   start: number,
