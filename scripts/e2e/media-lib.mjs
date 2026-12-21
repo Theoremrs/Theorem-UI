@@ -54,6 +54,34 @@ const consoleErrors = new Set()
 let browser
 const started = Date.now()
 
+/** What Theorem and the page said about each run, printed when a run shows nothing. */
+const runTrace = []
+function traceRuns(page) {
+  const note = (line) =>
+    runTrace.push(`${((Date.now() - started) / 1000).toFixed(1)}s ${line}`)
+  page.on('requestfailed', (request) => {
+    if (request.url().includes('program-'))
+      note(`failed ${request.url()} ${request.failure()?.errorText}`)
+  })
+  page.on('requestfinished', async (request) => {
+    const url = request.url()
+    const asked = url.endsWith('/call') ? request.postDataJSON() : undefined
+    const action = asked?.action
+    const wanted =
+      url.includes('/program-events/stream') || url.endsWith('/program-runs')
+    if (!wanted && !/^(run_receipt|run_result|cancel_run)$/.test(action)) return
+    const response = await request.response()
+    const body = await response?.text().catch(() => '(body gone)')
+    note(
+      action
+        ? `${action} ${asked.run_id} -> ${response?.status()} ${body?.slice(0, 600)}`
+        : url.endsWith('/program-runs')
+          ? `start -> ${response?.status()} ${body?.slice(0, 300)}`
+          : `stream ${url.split('/runs/')[1]} -> ${response?.status()} ${body?.length} chars, ends ${JSON.stringify(body?.slice(-400))}`,
+    )
+  })
+}
+
 export async function open(options = DESKTOP) {
   browser ??= await chromium.launch({
     ...(process.env.E2E_CHROMIUM
@@ -70,6 +98,7 @@ export async function open(options = DESKTOP) {
   })
   const page = await context.newPage()
   page.setDefaultTimeout(60_000)
+  traceRuns(page)
   // Vite's dev server covers every open page when a reload cuts off a request (as
   // scripts/e2e/lib.mjs handles it). A page that is really broken still fails its checks.
   await page.addLocatorHandler(
@@ -290,5 +319,12 @@ export async function runToEnd(page) {
     .waitFor({ timeout: 15_000 })
     .catch(() => {})
   await runButton(page).waitFor({ timeout: 120_000 })
-  await panel(page).locator('img').first().waitFor()
+  await panel(page)
+    .locator('img')
+    .first()
+    .waitFor()
+    .catch((error) => {
+      console.log(`no image after the run:\n  ${runTrace.join('\n  ')}`)
+      throw error
+    })
 }
