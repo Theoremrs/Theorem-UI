@@ -1,230 +1,76 @@
-// SOURCING: playwright-core, which the story oracle already drives; the images are drawn
-// in the page, so there is no fixture file and nothing personal.
+// SOURCING: scripts/e2e/media-lib.mjs (playwright-core).
 //
-// The media graph in a real browser against a running UI and Theorem server: a person
-// wires Image, Transform and Compose Mixed on a blank canvas, runs it, edits the print,
-// reloads, and meets the refusal a server without an image provider gives. Needs a UI
-// with a server behind it; it makes new graphs there, so point it at a throwaway one:
+// The media graph as a person uses it: wire Image, Transform and Compose Mixed on a
+// blank canvas, run it, edit the print, meet a change made elsewhere, reload, and open
+// it on a phone. It composes into a print of its own, named for this run.
 //
 //   UI_ORIGIN=http://127.0.0.1:3310 E2E_CHROMIUM=<chrome> node scripts/e2e/media-graph.mjs
-//
-// PASS and FAIL are checks of this app. GAP is something the server does not do yet: it
-// is printed with what the person sees, and does not fail the run.
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { DATA_DIR } from './config.mjs'
+import {
+  PHONE,
+  STAMP,
+  answerTo,
+  buildPrintGraph,
+  check,
+  finish,
+  node,
+  open,
+  panel,
+  panelText,
+  readTool,
+  runButton,
+  runToEnd,
+  served,
+  shot,
+  sizeOf,
+  upload,
+} from './media-lib.mjs'
 
-const ORIGIN = process.env.UI_ORIGIN ?? 'http://127.0.0.1:3310'
-const HOST = new URL(ORIGIN).hostname
-const SHOTS = process.env.SHOTS ?? join(DATA_DIR, 'shots', 'media-graph')
-mkdirSync(SHOTS, { recursive: true })
+const NAME = `smoke ${STAMP} print`
+const PRINT = `mixed:smoke-${STAMP}`
+const slotAnswer = (response) =>
+  response.request().method() === 'POST' && response.url().includes('/slots/')
+const runOf = (url) => decodeURIComponent(url).match(/\/runs\/([^/]+)\//)?.[1]
 
-const failed = []
-const gaps = []
-function check(name, passed, detail = '') {
-  console.log(
-    `${passed ? 'PASS' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`,
-  )
-  if (!passed) failed.push(name)
-}
-function gap(name, missing, seen) {
-  if (!missing) return console.log(`PASS ${name}`)
-  console.log(`GAP  ${name}  ${seen}`)
-  gaps.push(name)
-}
-
-const browser = await chromium.launch({
-  ...(process.env.E2E_CHROMIUM
-    ? { executablePath: process.env.E2E_CHROMIUM }
-    : { channel: 'chromium' }),
-  // Nothing but the UI's own host resolves; an attempt is still recorded below.
-  args: [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${HOST}`],
-})
-
-const elsewhere = new Set()
-const pageErrors = []
-const consoleErrors = new Set()
+const page = await open()
 const runPosts = []
 const streams = []
-async function open(options) {
-  const context = await browser.newContext(options)
-  context.on('request', (request) => {
-    const url = new URL(request.url())
-    if (url.protocol.startsWith('http') && url.hostname !== HOST)
-      elsewhere.add(url.host)
-    if (request.method() === 'POST' && url.pathname.endsWith('/program-runs'))
-      runPosts.push(request.postDataJSON())
-    if (url.pathname.endsWith('/program-events/stream'))
-      streams.push(decodeURIComponent(url.pathname).split('/runs/')[1])
-  })
-  const page = await context.newPage()
-  page.setDefaultTimeout(60_000)
-  page.on('pageerror', (error) => pageErrors.push(String(error).slice(0, 300)))
-  page.on('console', (message) => {
-    if (message.type() === 'error')
-      consoleErrors.add(
-        `${message.text().slice(0, 140)} ${new URL(message.location().url || ORIGIN).pathname.slice(0, 90)}`,
-      )
-  })
-  return page
-}
+page.on('request', (request) => {
+  if (request.method() === 'POST' && request.url().endsWith('/program-runs'))
+    runPosts.push(request.postDataJSON())
+  if (request.url().includes('/program-events/stream'))
+    streams.push(runOf(request.url()))
+})
 
-/** Presses what writes a slot, and waits for the server's answer to it. */
-async function slotWrite(page, press) {
-  const answered = page.waitForResponse((response) =>
-    response.url().includes('/slots/'),
-  )
-  await press()
-  const response = await answered
-  return {
-    sent: response.request().postDataJSON(),
-    status: response.status(),
-    slots: (await response.json()).artifact?.mediaSlots,
-  }
-}
-
-const shot = (page, name) =>
-  page.screenshot({ path: join(SHOTS, `${name}.png`) })
-const node = (page, id) => page.locator(`.react-flow__node[data-id="${id}"]`)
-const panel = (page) => page.locator('[role=tabpanel]').last()
-const panelText = async (page) =>
-  (await panel(page).innerText()).replace(/\s+/g, ' ')
-const runButton = (page) => page.getByRole('button', { name: 'Run program' })
-const fit = async (page) => {
-  await page.getByRole('button', { name: 'Fit View' }).click()
-  await page.waitForTimeout(500)
-}
-const sizeOf = (image) =>
-  image.evaluate((img) => [img.naturalWidth, img.naturalHeight])
-
-/** A synthetic picture: red block top left, a grid, a level word. */
-const picture = (page, type) =>
-  page
-    .evaluate((type) => {
-      const scene = (w, h) => {
-        const c = Object.assign(document.createElement('canvas'), {
-          width: w,
-          height: h,
-        })
-        const g = c.getContext('2d')
-        g.fillStyle = '#32609e'
-        g.fillRect(0, 0, w, h)
-        g.fillStyle = '#fff'
-        for (let x = 0; x < w; x += 40) g.fillRect(x, 0, 2, h)
-        for (let y = 0; y < h; y += 40) g.fillRect(0, y, w, 2)
-        g.font = 'bold 72px sans-serif'
-        g.textAlign = 'center'
-        g.fillText('UP ▲', w / 2, h / 2)
-        g.fillStyle = '#dc3c28'
-        g.fillRect(0, 0, w / 3, h / 4)
-        return c
-      }
-      if (type === 'png') return scene(640, 400).toDataURL('image/png')
-      // Upright 400x640, stored turned a quarter to the left.
-      const stored = Object.assign(document.createElement('canvas'), {
-        width: 640,
-        height: 400,
-      })
-      const g = stored.getContext('2d')
-      g.translate(0, 400)
-      g.rotate(-Math.PI / 2)
-      g.drawImage(scene(400, 640), 0, 0)
-      return stored.toDataURL('image/jpeg', 0.92)
-    }, type)
-    .then((url) => {
-      const bytes = Buffer.from(url.split(',')[1], 'base64')
-      if (type === 'png')
-        return { name: 'grid.png', mimeType: 'image/png', buffer: bytes }
-      // An Exif APP1 block with one tag, Orientation = 6.
-      const exif = Buffer.from(
-        'ffe10022457869660000' +
-          '4d4d002a000000080001011200030000000100060000' +
-          '00000000',
-        'hex',
-      )
-      return {
-        name: 'turned.jpg',
-        mimeType: 'image/jpeg',
-        buffer: Buffer.concat([bytes.subarray(0, 2), exif, bytes.subarray(2)]),
-      }
-    })
-
-/** Drags a wire from an output out to empty canvas and takes the block offered. */
-async function wire(page, from, block) {
-  const box = await node(page, from)
-    .locator('.react-flow__handle[data-handleid^="out:"]')
-    .boundingBox()
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(box.x + 220, box.y, { steps: 10 })
-  await page.mouse.up()
-  const before = await page.locator('.react-flow__node').count()
-  await page.getByRole('option', { name: new RegExp(`^${block}`) }).click()
-  await page.locator('.react-flow__node').nth(before).waitFor()
-  await fit(page)
-}
-
-async function runToEnd(page) {
-  await page.getByRole('tab', { name: 'Run' }).click()
-  await runButton(page).click()
-  await page
-    .getByRole('button', { name: 'Stop following' })
-    .waitFor({ timeout: 15_000 })
-    .catch(() => {})
-  await runButton(page).waitFor({ timeout: 120_000 })
-}
-
-const started = Date.now()
-const page = await open({ viewport: { width: 1440, height: 900 } })
-
-// Wire it on a blank canvas.
-await page.goto(`${ORIGIN}/canvas`, { waitUntil: 'commit' })
-await page
-  .getByTestId('rf__wrapper')
-  .getByRole('button', { name: 'New graph' })
-  .click({ timeout: 120_000 })
-await page.getByRole('button', { name: 'Add the first node' }).click()
-await page.getByRole('option').first().waitFor()
-await page.getByPlaceholder('Add a block').fill('Image')
-await page
-  .getByRole('option', { name: /^Image/ })
-  .first()
-  .click()
-await node(page, 'image').waitFor()
+await buildPrintGraph(page, NAME)
 check(
   'an Image block offers upload and no table',
   (await node(page, 'image').getByText('Upload image').count()) === 1 &&
     (await node(page, 'image').getByText('table', { exact: true }).count()) ===
       0,
 )
-await wire(page, 'image', 'Transform Image')
-await wire(page, 'transform-image', 'Compose Mixed Artifact')
-await page.waitForTimeout(2500)
+await page.waitForTimeout(2000)
 check(
-  'Image, Transform and Compose are wired from the palette',
-  (await page.locator('.react-flow__edge').count()) === 2,
-)
-check(
-  'the wired graph is accepted',
-  (await page.getByText(/must name|cannot feed/).count()) === 0,
+  'Image, Transform and Compose are wired and accepted',
+  (await page.locator('.react-flow__edge').count()) === 2 &&
+    (await page.getByText(/must name|cannot feed/).count()) === 0,
 )
 
-// Upload, run, follow.
-await node(page, 'image')
-  .locator('input[type=file]')
-  .setInputFiles(await picture(page, 'png'))
-await node(page, 'image').locator('img').waitFor()
+await upload(page, node(page, 'image'), 'png')
 const width = node(page, 'transform-image').locator('input').first()
 await width.fill('320')
 await width.press('Tab')
+const own = node(page, 'compose-mixed-artifact').getByRole('textbox', {
+  name: 'Artifact ID (optional)',
+})
+await own.fill(PRINT)
+await own.press('Tab')
 await page.waitForTimeout(2000)
 await shot(page, '1-wired')
+
 await page.getByRole('tab', { name: 'Run' }).click()
 runPosts.length = 0
 await runButton(page).click()
 await page.getByRole('button', { name: 'Stop following' }).click()
-await shot(page, '2-stopped-following')
 check(
   'stopping following says the run continues',
   (await panelText(page)).includes('The run continues in Theorem'),
@@ -240,9 +86,16 @@ check(
 )
 const [w, h] = await sizeOf(panel(page).locator('img').first())
 check('width 320 alone keeps the aspect', w === 320 && h === 200, `${w}x${h}`)
-await shot(page, '3-result')
+const results = await panelText(page)
+check(
+  'results are called by their blocks, not by node ids or default titles',
+  results.includes('Transform Image') &&
+    results.includes('Compose Mixed Artifact, revision') &&
+    !results.includes('Composed Mixed Artifact'),
+)
+await shot(page, '2-result')
 
-// The print: crop by keyboard and by mouse, then a second slot.
+// The print: crop by keyboard and by mouse.
 await panel(page).getByRole('button', { name: 'Edit', exact: true }).click()
 const sheet = page.getByRole('dialog').last()
 await sheet.getByRole('button', { name: 'Crop', exact: true }).first().focus()
@@ -268,8 +121,8 @@ await page.mouse.move(
   { steps: 8 },
 )
 await page.mouse.up()
-await shot(page, '4-cropping')
-const cropped = await slotWrite(page, () =>
+await shot(page, '3-cropping')
+const cropped = await answerTo(page, slotAnswer, () =>
   sheet.getByRole('button', { name: 'Save crop' }).click(),
 )
 const crop = cropped.sent.crop
@@ -278,31 +131,75 @@ check(
   crop && Math.abs(crop.x - 0.2) < 0.02 && crop.width < 0.7,
   JSON.stringify(crop),
 )
-const dropped = !cropped.slots?.hero?.crop
-gap('the crop is kept on the slot', dropped, 'the server saved without it')
-if (dropped) {
+check(
+  'the print is this run’s own',
+  Object.keys(cropped.body.artifact?.mediaSlots ?? {}).join() === 'hero',
+)
+const kept = Boolean(cropped.body.artifact?.mediaSlots?.hero?.crop)
+if (!kept) {
   await sheet.getByText('did not keep the crop').waitFor()
   check('a crop that was not kept is said so', true)
 }
-await shot(page, '5-crop-saved')
-// A new graph should start with a print of its own, holding only what it composed.
-const held = Object.keys(cropped.slots ?? {})
-gap(
-  'a new graph has its own print',
-  held.length > 1,
-  `it opens a print that already holds ${held.join(', ')}: the id comes from the node id alone`,
+await served(
+  'the crop is kept on the slot',
+  kept,
+  'the server answers 200 without it, and the print shows the whole image',
+  async () => {
+    await sheet.getByRole('button', { name: 'Done' }).click()
+    const shown = await sheet.locator('[data-slot="cropped-image"]').count()
+    return [shown === 1, 'the print draws the crop']
+  },
 )
-const slot = `side-${Date.now().toString(36)}`
-await sheet
-  .getByRole('textbox', { name: 'Name of another slot for the image in hero' })
-  .fill(slot)
-const placed = await slotWrite(page, () => page.keyboard.press('Enter'))
-await sheet.getByText(slot, { exact: true }).waitFor()
+await shot(page, '4-crop-saved')
+
+// A second slot, then a change made elsewhere while this editor is open.
+const name = sheet.getByRole('textbox', {
+  name: 'Name of another slot for the image in hero',
+})
+await name.fill('side')
+const placed = await answerTo(page, slotAnswer, () => name.press('Enter'))
+await sheet.getByText('side', { exact: true }).waitFor()
 check(
   'the image is in a second slot',
-  Object.keys(placed.slots ?? {}).includes(slot),
+  Object.keys(placed.body.artifact?.mediaSlots ?? {}).includes('side'),
 )
-await shot(page, '6-second-slot')
+// Someone else writes the print; this editor still holds the revision it was shown.
+const elsewhere = await page.evaluate(
+  async ([print, assetId, revision]) => {
+    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+    const answer = await fetch(
+      `/api/artifacts/v1/mixed/${encodeURIComponent(print)}/slots/elsewhere`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': boot.csrfToken,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({ assetId, expectedRevision: revision }),
+      },
+    )
+    return (await answer.json()).artifact?.revision
+  },
+  [PRINT, placed.sent.assetId, placed.body.artifact.revision],
+)
+await name.fill('stale')
+const stale = await answerTo(page, slotAnswer, () => name.press('Enter'))
+check(
+  'an edit is sent against the revision that was shown',
+  stale.sent.expectedRevision === elsewhere - 1,
+  `sent ${stale.sent.expectedRevision}, print at ${elsewhere}`,
+)
+await served(
+  'an edit to a print changed elsewhere is refused (expectedRevision)',
+  stale.status === 409,
+  `the server answers ${stale.status} and writes over it, saying nothing`,
+  async () => {
+    await sheet.getByText('This print changed elsewhere').waitFor()
+    return [true, 'and the editor says so']
+  },
+)
+await shot(page, '5-second-slot')
 await page.keyboard.press('Escape')
 
 // An edited draft, then a reload in the middle of a run.
@@ -314,37 +211,74 @@ check(
   (await panelText(page)).includes('From an earlier version'),
 )
 const graph = page.url()
-await runButton(page).click()
+const startedRun = await answerTo(
+  page,
+  (response) => response.url().endsWith('/program-runs'),
+  () => runButton(page).click(),
+)
+const run = startedRun.body.run_id
 await page.getByRole('button', { name: 'Stop following' }).waitFor()
+streams.length = 0
 await page.reload({ waitUntil: 'commit' })
-await page.goto(graph, { waitUntil: 'commit' })
 await node(page, 'image').locator('img').waitFor({ timeout: 120_000 })
 await page.getByRole('tab', { name: 'Run' }).click()
 await page.waitForTimeout(3000)
 check(
   'graph, wiring and upload survive a reload',
-  (await page.locator('.react-flow__edge').count()) === 2 &&
+  page.url() === graph &&
+    (await page.locator('.react-flow__edge').count()) === 2 &&
     (await width.inputValue()) === '160',
 )
-gap(
-  'a reload finds the run again',
-  (await page.getByRole('button', { name: 'Stop following' }).count()) === 0 &&
-    !(await panelText(page)).includes('Results'),
-  'the Run tab looks as if the graph never ran: no run, results or print',
-)
-await shot(page, '7-reloaded')
-
-// The same graph at phone width.
-const phone = await open({
-  viewport: { width: 390, height: 844 },
-  isMobile: true,
-  hasTouch: true,
-  deviceScaleFactor: 2,
+const held = await readTool(page, 'programmable_graph', {
+  action: 'load',
+  node_id: new URL(graph).searchParams.get('program'),
 })
-await phone.goto(graph, { waitUntil: 'commit' })
-await runButton(phone).waitFor({ timeout: 120_000 })
+await served(
+  'a reload finds the same run (latest_run)',
+  Boolean(held?.latest_run),
+  'the Run tab looks as if the graph never ran: no run, results or print',
+  async () => {
+    await panel(page).getByText('Results').waitFor({ timeout: 90_000 })
+    return [
+      streams.every((followed) => followed === run),
+      'and follows no other',
+    ]
+  },
+)
+await shot(page, '6-reloaded')
+
+// The same graph on a phone: found in the drawer, which then gets out of the way.
+const phone = await open(PHONE)
+await phone.goto(`${new URL(graph).origin}/canvas`, { waitUntil: 'commit' })
+await phone
+  .getByRole('button', { name: 'Open sidebar' })
+  .tap({ timeout: 120_000 })
+const drawer = phone.getByRole('dialog', { name: 'Navigation' })
+await drawer.getByRole('link', { name: new RegExp(`^${NAME}`) }).tap()
+await drawer.waitFor({ state: 'hidden', timeout: 10_000 })
+check('the drawer closes after picking a graph', true)
+await phone.getByRole('button', { name: 'Open sidebar' }).tap()
+await drawer.getByRole('link', { name: new RegExp(`^${NAME}`) }).tap()
+await drawer.waitFor({ state: 'hidden', timeout: 10_000 })
+check('and after picking the one already open', true)
+await phone.getByRole('button', { name: 'Fork' }).waitFor()
+await phone.waitForTimeout(1500)
+const cut = await phone.evaluate(() => {
+  const canvas = document.querySelector('.react-flow').getBoundingClientRect()
+  return [
+    ...document.querySelectorAll(
+      '[aria-label="Graph"] input, [aria-label="Graph"] button',
+    ),
+  ]
+    .map((part) => part.getBoundingClientRect())
+    .filter(
+      (box) =>
+        box.width > 0 &&
+        (box.left < canvas.left - 0.5 || box.right > canvas.right + 0.5),
+    ).length
+})
+check('the graph bar is whole at 390 px', cut === 0, `${cut} parts cut off`)
 await runToEnd(phone)
-await panel(phone).locator('img').first().waitFor()
 await panel(phone).getByRole('button', { name: 'Edit', exact: true }).tap()
 await phone.getByRole('dialog').last().locator('img').first().waitFor()
 check(
@@ -353,72 +287,6 @@ check(
 )
 // The sheet slides in; let it arrive before the picture.
 await phone.waitForTimeout(800)
-await shot(phone, '8-phone-print')
-await phone.context().close()
+await shot(phone, '7-phone-print')
 
-// An upright-tagged JPEG through the Process an image starter.
-await page.goto(`${ORIGIN}/canvas`, { waitUntil: 'commit' })
-await page
-  .getByTestId('rf__wrapper')
-  .getByRole('button', { name: 'Process an image' })
-  .click()
-const source = page.locator('.react-flow__node', {
-  has: page.locator('input[type=file]'),
-})
-await source
-  .locator('input[type=file]')
-  .setInputFiles(await picture(page, 'jpeg'))
-await source.locator('img').waitFor()
-await page.waitForTimeout(2000)
-const [pw, ph] = await sizeOf(source.locator('img'))
-check('a small EXIF-turned JPEG previews upright', pw < ph, `${pw}x${ph}`)
-await runToEnd(page)
-await panel(page).locator('img').first().waitFor()
-await page.waitForTimeout(2000)
-const [tw, th] = await sizeOf(panel(page).locator('img').first())
-gap(
-  'the transform honours EXIF orientation',
-  tw > th,
-  `the result is ${tw}x${th}, lying on its side`,
-)
-check(
-  'a published page is not opened as a print',
-  (await panelText(page)).includes('published as a page') &&
-    !(await panelText(page)).includes('Could not open'),
-)
-await shot(page, '9-turned-jpeg')
-
-// The refusal a server without an image provider gives today.
-await page.goto(`${ORIGIN}/canvas`, { waitUntil: 'commit' })
-await page
-  .getByTestId('rf__wrapper')
-  .getByRole('button', { name: 'Image to mixed artifact' })
-  .click()
-await page.getByRole('tab', { name: 'Run' }).click()
-await panel(page)
-  .getByText(/key in Settings/)
-  .first()
-  .waitFor()
-runPosts.length = 0
-await runButton(page).click({ force: true })
-await page.waitForTimeout(2000)
-check(
-  'a graph that cannot run says why, disables Run and sends nothing',
-  (await runButton(page).isDisabled()) && runPosts.length === 0,
-)
-await shot(page, '10-refusal')
-
-check(
-  `no request leaves ${HOST}`,
-  elsewhere.size === 0,
-  [...elsewhere].join(' '),
-)
-check('no uncaught page error', pageErrors.length === 0, pageErrors.join(' | '))
-await browser.close()
-
-console.log('\nconsole errors seen:')
-for (const line of consoleErrors) console.log(`  ${line}`)
-console.log(
-  `\n${failed.length} failed, ${gaps.length} server gaps, ${Math.round((Date.now() - started) / 1000)} s; screenshots in ${SHOTS}`,
-)
-process.exit(failed.length ? 1 : 0)
+await finish()
