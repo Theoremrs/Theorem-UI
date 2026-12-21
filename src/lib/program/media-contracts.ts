@@ -81,10 +81,20 @@ export type ProgramRunPart = {
   effects: Array<EffectQuote>
 }
 
+/** The engine's status words (contracts.md C8.1). A run that succeeded is `finished`. */
+export type RunStatus =
+  | 'running'
+  | 'parked'
+  | 'finished'
+  | 'failed'
+  | 'refused'
+  | 'cancelled'
+  | 'interrupted'
+
 export type RunResult = {
   run_id: string
   program_id: string
-  status: string
+  status: RunStatus
   outputs: Array<ProgramOutput>
   effects: Array<Record<string, JsonValue>>
   settlement?: {
@@ -94,10 +104,18 @@ export type RunResult = {
   } | null
 }
 
-const LIVE_RUN = new Set(['queued', 'running'])
+const FAILED_RUN: ReadonlySet<string> = new Set([
+  'failed',
+  'refused',
+  'cancelled',
+  'interrupted',
+] satisfies Array<RunStatus>)
 
-export const isLiveRun = (status: string | undefined) =>
-  status !== undefined && LIVE_RUN.has(status)
+export const isLiveRun = (status: string | undefined) => status === 'running'
+
+/** Over without success. `finished` and a parked question are neither. */
+export const isFailedRun = (status: string | undefined) =>
+  status !== undefined && FAILED_RUN.has(status)
 
 export type MediaValue = {
   assetId: string

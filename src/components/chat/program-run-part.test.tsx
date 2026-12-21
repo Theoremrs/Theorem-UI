@@ -109,7 +109,7 @@ const part = {
 const finished = {
   run_id: 'run-1',
   program_id: 'content-1',
-  status: 'completed',
+  status: 'finished',
   effects: [],
   outputs: [
     {
@@ -178,6 +178,8 @@ test('approving sends the quoted graph once, keeps the run on it, and shows the 
   expect(buttonNamed(container, 'Open graph')).toBeDefined()
   expect(buttonNamed(container, 'Use as input')).toBeDefined()
   expect(container.textContent).toContain('Provenance')
+  // A run that finished is a success: nothing on the card reads as an error.
+  expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
 test('reopening the chat follows the run kept on the graph and starts no other', async () => {
@@ -190,6 +192,22 @@ test('reopening the chat follows the run kept on the graph and starts no other',
   expect(buttonNamed(container, 'Approve and run')).toBeUndefined()
   expect(fake.at('POST', RUNS)).toEqual([])
   expect(fake.at('POST', APPROVALS)).toEqual([])
+})
+
+test('an image a running run has already made is shown while it runs', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({ ...finished, status: 'running' }),
+    },
+    routes: { [ASSET_ROUTE]: png, [EVENTS]: () => settledStream([]) },
+  })
+  const { container } = await view(
+    card({ ...part, state: 'started', runId: 'run-1' }),
+  )
+  await waitFor(() => container.querySelector('img'))
+  expect(buttonNamed(container, 'Cancel run')).toBeDefined()
+  expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
 test('stopping following leaves the run alone; cancel is its own request', async () => {

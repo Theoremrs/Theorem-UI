@@ -6,6 +6,7 @@
 import {
   useIsMutating,
   useMutation,
+  useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
@@ -21,7 +22,9 @@ import {
   programAuthorization,
   programKeys,
   requestApproval,
+  runResult,
 } from '@/lib/program/api'
+import { isLiveRun } from '@/lib/program/media-contracts'
 import {
   blockedNodes,
   externalNodes,
@@ -47,6 +50,8 @@ import {
   NoticesSection,
   ScheduleStatus,
 } from './standing-sections'
+
+const RESULT_POLL_MS = 1500
 
 /**
  * Anything past advisory runs on a person's durable approval. With none to spend, the
@@ -142,8 +147,20 @@ export function RunRail() {
     (event) => event.kind !== 'node_token_chunk',
   )
   const runId = receipt?.run_id ?? run?.runId
+  // A receipt exists once the run settles; until then run_result carries what is made.
+  const followed = receipt ? undefined : (run?.runId ?? undefined)
+  const partial = useQuery({
+    queryKey: programKeys.result(followed),
+    queryFn: () => runResult(followed!),
+    enabled: Boolean(followed) && Boolean(run?.active),
+    retry: false,
+    refetchInterval: (query) =>
+      isLiveRun(query.state.data?.status) ? RESULT_POLL_MS : false,
+  })
   const outputs =
-    receipt && program ? outputsOfReceipt(receipt, program) : undefined
+    receipt && program
+      ? outputsOfReceipt(receipt, program)
+      : partial.data?.outputs
   // A result of an earlier revision is shown for what it is; the draft stays as edited.
   const stale = Boolean(
     receipt && (edited || (contentId && receipt.program_id !== contentId)),
@@ -259,7 +276,7 @@ export function RunRail() {
             outputs={outputs}
             origin={{
               runId,
-              programId: receipt?.program_id,
+              programId: receipt?.program_id ?? partial.data?.program_id,
               operationOf: (nodeId) =>
                 program?.nodes.find((node) => node.id === nodeId)?.block_id,
             }}

@@ -23,7 +23,8 @@ export const png = () =>
 /** A durable event log that has settled, as the follow stream sends it. */
 export function settledStream(
   events: Array<Record<string, unknown>>,
-  settlement: Record<string, unknown> = { status: 'completed' },
+  // The engine's own status words (contracts.md C8.1): a run that succeeds is `finished`.
+  settlement: Record<string, unknown> = { status: 'finished' },
 ) {
   const frames = [...events, { settlement }]
     .map((frame) => `data: ${JSON.stringify(frame)}\n\n`)

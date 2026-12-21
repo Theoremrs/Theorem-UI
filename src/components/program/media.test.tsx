@@ -19,6 +19,7 @@ import {
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
+import { reattachProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { ParameterWidgets } from './parameter-widgets'
 import { RunRail } from './run-rail'
@@ -300,4 +301,50 @@ test('a result of an earlier revision is labelled and leaves the edited draft al
   expect(useProgramDoc.getState().program?.nodes[0]!.parameters?.prompt).toBe(
     'At dusk',
   )
+})
+
+test('the canvas shows what a run has made while it is still running', async () => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  fake = installMediaFake({
+    tools: {
+      ...catalog({ state: 'executable' }),
+      run_receipt: () => ({
+        run_id: 'run-4',
+        program_id: 'content-1',
+        inspections: {},
+        events: [],
+        final_liveness: {},
+      }),
+      run_result: () => ({
+        run_id: 'run-4',
+        program_id: 'content-1',
+        status: 'running',
+        effects: [],
+        outputs: [
+          {
+            name: 'image',
+            nodeId: 'generate',
+            port: 'asset',
+            kind: 'media',
+            value: { assetId: ASSET },
+          },
+        ],
+      }),
+    },
+    routes: {
+      'GET /api/media/v1/assets/:asset': png,
+      'GET /api/environment/v1/runs/:runId/program-events/stream': async () => {
+        await held
+        return settledStream([])
+      },
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const following = reattachProgramRun('run-4')
+  const { container } = await view(<RunRail />)
+  await waitFor(() => container.querySelector('img'))
+  expect(buttonNamed(container, 'Cancel run')).toBeDefined()
+  release()
+  await act(() => following)
 })

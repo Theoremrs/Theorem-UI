@@ -13,6 +13,7 @@ import {
 } from './api'
 import type { ProgramAuthorization } from './api'
 import type { ProgramDefinition } from './contracts'
+import { isFailedRun } from './media-contracts'
 import { sameDocument, useProgramDoc } from './store'
 import type { LiveRunEvent } from './store'
 
@@ -23,12 +24,6 @@ export type Settlement = {
 }
 
 const STREAM_TIMEOUT_SECONDS = 24 * 60 * 60
-const UNSETTLED_STATUSES = new Set([
-  'refused',
-  'failed',
-  'interrupted',
-  'cancelled',
-])
 
 let following: AbortController | undefined
 /** Counts runs started here, so a late answer to an older start leaves the newer one. */
@@ -149,8 +144,7 @@ async function settle(
   settlement: Settlement | undefined,
   signal: AbortSignal,
 ) {
-  const unsettled =
-    settlement?.status && UNSETTLED_STATUSES.has(settlement.status)
+  const unsettled = isFailedRun(settlement?.status)
   const stopped = unsettled ? stoppingEvent() : undefined
   const told = stopped
     ? `${stopped.node_id}: ${stopped.message}`

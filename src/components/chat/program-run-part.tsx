@@ -21,7 +21,11 @@ import {
   programKeys,
   runResult,
 } from '@/lib/program/api'
-import { isLiveRun, readProgramRunPart } from '@/lib/program/media-contracts'
+import {
+  isFailedRun,
+  isLiveRun,
+  readProgramRunPart,
+} from '@/lib/program/media-contracts'
 import type { ProgramRunPart as Part } from '@/lib/program/media-contracts'
 import {
   authorizationFrom,
@@ -128,8 +132,7 @@ function ProgramRunCard({ part }: { part: Part }) {
     operationOf: (nodeId: string) =>
       saved.data?.program.nodes.find((node) => node.id === nodeId)?.block_id,
   }
-  const failed =
-    status && !live && status !== 'completed' && status !== 'parked'
+  const failed = isFailedRun(status)
   const awaiting = !runId && part.state === 'awaiting_approval'
   return (
     <div
@@ -226,7 +229,10 @@ function ProgramRunCard({ part }: { part: Part }) {
             `The run ended ${status}.`}
         </Failure>
       )}
-      {status === 'completed' && result.data?.outputs.length === 0 && (
+      {status === 'parked' && (
+        <p role="status">The run is waiting on you. Open the graph to answer.</p>
+      )}
+      {status === 'finished' && result.data?.outputs.length === 0 && (
         <Failure>The run finished without a result to show.</Failure>
       )}
 
