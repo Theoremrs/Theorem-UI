@@ -394,3 +394,58 @@ test('the print shows its image, and placing it twice generates nothing', async 
   expect(fake.at('POST', RUNS)).toEqual([])
   expect(fake.at('POST', '/api/media/v1/generate')).toEqual([])
 })
+
+test('two clients approving one part at once make one run', async () => {
+  // The server's side of contracts.md C8.5: one invocation id, one run; one approval each.
+  const runs = new Map<string, string>()
+  let approved = false
+  fake = installMediaFake({
+    tools: {
+      load: () => load(runs.size ? LATEST : null)(),
+      authorization: () => ({
+        authorization: approved ? { approval_receipt_id: 'receipt-1' } : null,
+      }),
+      run_result: () => finished,
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => {
+        if (approved)
+          return problem(409, 'approval_state_refused', 'not awaiting approval')
+        approved = true
+        return { approval_receipt_id: 'receipt-1' }
+      },
+      [`POST ${RUNS}`]: async (_, request) => {
+        const id = (await request.json()).options.invocation_id as string
+        const started = !runs.has(id)
+        if (started) runs.set(id, `run-${runs.size + 1}`)
+        return { run_id: runs.get(id), started }
+      },
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const first = await view(card(part))
+  const second = await view(card(part))
+  const button = (root: ParentNode) =>
+    waitFor(() => {
+      const found = buttonNamed(root, 'Approve and run')
+      return found && !found.disabled ? found : undefined
+    })
+  const buttons = [
+    await button(first.container),
+    await button(second.container),
+  ]
+  await act(async () => {
+    for (const one of buttons)
+      one.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await waitFor(() => first.container.querySelector('img'))
+  await waitFor(() => second.container.querySelector('img'))
+  expect(runs.size).toBe(1)
+  expect(
+    fake.at('POST', RUNS).map((call) => call.body.options.invocation_id),
+  ).toEqual(['chat:part-1', 'chat:part-1'])
+  for (const { container } of [first, second]) {
+    expect(container.querySelector('[data-run="run-1"]')).toBeTruthy()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  }
+})

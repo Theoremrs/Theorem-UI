@@ -106,10 +106,16 @@ function ProgramRunCard({ part }: { part: Part }) {
   const approve = useMutation({
     mutationFn: async () => {
       const program = saved.data!.program
-      // The canvas's own path: spend an authorization that exists, else approve.
+      // The canvas's own path: spend an authorization that exists, else approve. Another
+      // client can approve first; its approval then serves, and the shared invocation id
+      // below makes the two starts one run.
       const authorization =
         (await programAuthorization(program)) ??
-        (await authorizationFrom(part.proposalId!))
+        (await authorizationFrom(part.proposalId!).catch(async (error) => {
+          const held = await programAuthorization(program)
+          if (!held) throw error
+          return held
+        }))
       // Carries on when the card is gone: Theorem records the run on the graph itself.
       const id = await startDetachedRun(
         program,
