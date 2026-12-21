@@ -96,12 +96,14 @@ export function installMediaFake({
       principalId: 'p',
       projects: { items: [] },
     }),
-    'POST /api/environment/v1/tools/:name/call': async (_, request) => {
+    'POST /api/environment/v1/tools/:name/call': async (params, request) => {
       const body = await record(request)
-      const handler = tools[body.action as string]
+      // programmable_graph names its work by action; other tools by their own name.
+      const asked = (body.action as string | undefined) ?? params.name!
+      const handler = tools[asked]
       return handler
         ? toolAnswer(await handler(body))
-        : problem(404, 'unknown_action', `no fixture for ${body.action}`)
+        : problem(404, 'unknown_action', `no fixture for ${asked}`)
     },
     ...logged,
   })

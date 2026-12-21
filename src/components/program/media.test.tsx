@@ -4,7 +4,12 @@ import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import type { ReactNode } from 'react'
-import { ASSET, installMediaFake, png } from '../../../test/media-theorem'
+import {
+  ASSET,
+  installMediaFake,
+  png,
+  settledStream,
+} from '../../../test/media-theorem'
 import {
   buttonNamed,
   cleanup,
@@ -17,6 +22,7 @@ import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
 import { ParameterWidgets } from './parameter-widgets'
 import { RunRail } from './run-rail'
+import { ApprovalSection } from './standing-sections'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -193,4 +199,105 @@ test('the prompt has a text field and an uploaded image stays on the node', asyn
   const [upload] = fake.at('POST', '/api/media/v1/assets/upload')
   expect(upload!.headers.get('x-csrf-token')).toBe('csrf-fixture')
   expect(upload!.headers.get('content-type')).toBe('image/png')
+})
+
+const proposal = {
+  id: 'proposal-1',
+  program_id: 'content-1',
+  what_changed: 'Run Courtyard',
+  action_class: 'program',
+  target_identity: 'program:Courtyard:content-1',
+  disclosures: [],
+  risk_tier: 'low',
+  reversibility: 'irreversible',
+  expires_at_ms: 99,
+  authoritative_state: 'awaiting_approval',
+  trigger_refs: [],
+  effects: [
+    {
+      nodeId: 'generate',
+      operation: BLOCK,
+      modelId: 'gemini',
+      endpointHost: 'openrouter.ai',
+      outputCount: 1,
+      inputs: [],
+      maxCostMicroUsd: null,
+      billable: true,
+    },
+  ],
+}
+
+const APPROVALS = '/api/environment/v1/program-approvals'
+const RUNS = '/api/environment/v1/program-runs'
+
+test('the canvas approves and runs with the same two calls as chat', async () => {
+  fake = installMediaFake({
+    tools: {
+      agency_proposals: () => ({ proposals: [proposal] }),
+      run_receipt: () => ({
+        run_id: 'run-2',
+        program_id: 'content-1',
+        inspections: {},
+        events: [],
+        final_liveness: {},
+      }),
+    },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-2' }),
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-2' }),
+      'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+        settledStream([]),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await waitFor(() => buttonNamed(container, 'Approve and run'))
+  expect(container.textContent).toContain('No price limit is known')
+  expect(fake.at('POST', RUNS)).toEqual([])
+
+  await click(buttonNamed(container, 'Approve and run')!)
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
+  expect(fake.at('POST', APPROVALS)[0]!.body.proposal_id).toBe('proposal-1')
+  expect(fake.at('POST', RUNS)[0]!.body).toMatchObject({
+    approval_receipt_id: 'receipt-2',
+    agency_proposal_id: 'proposal-1',
+  })
+  // The run it started settles before the fixtures are taken away.
+  await waitFor(() => useProgramDoc.getState().receipt?.run_id === 'run-2')
+})
+
+test('a result of an earlier revision is labelled and leaves the edited draft alone', async () => {
+  fake = installMediaFake({
+    tools: catalog({ state: 'executable' }),
+    routes: { 'GET /api/media/v1/assets/:asset': png },
+  })
+  open(program('authorization_commit', 'external'))
+  const receipt = (programId: string) =>
+    ({
+      run_id: 'run-3',
+      program_id: programId,
+      events: [],
+      final_liveness: {},
+      inspections: {
+        generate: {
+          node_id: 'generate',
+          outputs: { storage: 'inline', value: { assetId: ASSET } },
+        },
+      },
+    }) as never
+  const { container } = await view(<RunRail />)
+
+  // Control: the current revision's result carries no such label.
+  await act(async () => useProgramDoc.getState().report(receipt('content-1')))
+  await waitFor(() => container.querySelector('img'))
+  expect(container.textContent).not.toContain('earlier version')
+
+  await act(async () => {
+    useProgramDoc.getState().setParameter('generate', 'prompt', 'At dusk')
+    useProgramDoc.getState().report(receipt('content-1'))
+  })
+  await waitFor(() => container.textContent.includes('earlier version'))
+  expect(useProgramDoc.getState().program?.nodes[0]!.parameters?.prompt).toBe(
+    'At dusk',
+  )
 })

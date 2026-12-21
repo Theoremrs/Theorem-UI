@@ -38,7 +38,7 @@ import {
   openRunOptions,
   startProgramRun,
 } from '@/lib/program/run'
-import { useProgramDoc } from '@/lib/program/store'
+import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { EffectQuotes } from './effect-quotes'
 import { Choice, Labeled, Section, ToolError } from './section'
 
@@ -267,10 +267,13 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
   const manual = proposal.trigger_refs.length === 0
   const approve = useMutation({
     mutationFn: async () => {
+      // Another graph opened while Theorem answers must not be the one that runs.
+      const still = sameDocument()
       const authorization = await authorizationFrom(
         proposal.id,
         proposal.expires_at_ms,
       )
+      if (!still()) return
       useProgramDoc.getState().setRunFailure(undefined)
       // The run is followed by the graph from here on, not by this card.
       if (manual) void startProgramRun(openRunOptions(), authorization)
