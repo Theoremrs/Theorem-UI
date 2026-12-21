@@ -269,8 +269,9 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     })
     void client.invalidateQueries({ queryKey: programKeys.triggers() })
   }
-  // A triggered request resumes on its own once approved; a person's own run is started here.
-  const manual = proposal.trigger_refs.length === 0
+  // A triggered request resumes on its own once approved; a person's own run is started
+  // here. Theorem files that one under `manual:<when>`.
+  const manual = proposal.trigger_refs.every((ref) => ref.startsWith('manual:'))
   const approve = useMutation({
     mutationFn: async () => {
       // The graph as approved: it is the one that runs, even if closed meanwhile.

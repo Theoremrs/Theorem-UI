@@ -219,7 +219,8 @@ const proposal = {
   reversibility: 'irreversible',
   expires_at_ms: 99,
   authoritative_state: 'awaiting_approval',
-  trigger_refs: [],
+  // What request_approval files for a person's own run.
+  trigger_refs: ['manual:1790000000000'],
   effects: [
     {
       nodeId: 'generate',
