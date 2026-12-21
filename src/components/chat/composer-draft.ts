@@ -17,8 +17,10 @@ import {
 } from '@theorem/automerge-editorjs'
 import type { MarkExpand, PageCapabilities } from '@theorem/automerge-editorjs'
 import { buildPage, newBlockId } from '@/lib/pages/markdown-blocks'
-import type { BlockSpec } from '@/lib/pages/markdown-blocks'
-import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
+import {
+  importMarkdownBlocks,
+  withDeclaredMarks,
+} from '@/lib/pages/markdown-import'
 import {
   BLOCK_SEPARATOR,
   modelOffset,
@@ -590,21 +592,10 @@ export class ComposerDraft {
     const specs = text === undefined ? [] : importMarkdownBlocks(text)
     return buildPage(
       this.actor,
-      specs.map((spec) => offered(spec, this.capabilities)),
+      withDeclaredMarks(specs, this.capabilities),
       this.capabilities,
       'draft:import',
     )
-  }
-}
-
-/** A block with only the marks its kind declares: a mark it does not is dropped, not written as another. */
-function offered(spec: BlockSpec, capabilities: PageCapabilities): BlockSpec {
-  const allowed = new Set(
-    capabilities.kinds.get(spec.kind)?.marks.map((mark) => mark.key) ?? [],
-  )
-  return {
-    ...spec,
-    marks: (spec.marks ?? []).filter((mark) => allowed.has(mark.mark)),
   }
 }
 

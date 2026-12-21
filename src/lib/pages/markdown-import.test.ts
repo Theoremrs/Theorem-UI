@@ -1,7 +1,7 @@
 // SOURCING: ./markdown-import, read against the blocks it must give: the
 // composer's kinds, and for what it has no kind for, the text as written.
 import { describe, expect, test } from 'bun:test'
-import { importMarkdownBlocks } from './markdown-import'
+import { importMarkdownBlocks, importMarkdownSpans } from './markdown-import'
 
 describe('the blocks a Markdown text describes', () => {
   test('a blank text has none', () => {
@@ -66,6 +66,26 @@ describe('the blocks a Markdown text describes', () => {
   test('an address written bare is text, not a link over itself', () => {
     expect(importMarkdownBlocks('go https://a.b/c_d_e now')).toEqual([
       { kind: 'paragraph', text: 'go https://a.b/c_d_e now', marks: [] },
+    ])
+  })
+
+  test('front matter is a block of its own source', () => {
+    expect(importMarkdownBlocks('---\ntitle: A\ntags: [x]\n---\n\nBody')).toEqual([
+      { kind: 'paragraph', text: '---\ntitle: A\ntags: [x]\n---' },
+      { kind: 'paragraph', text: 'Body', marks: [] },
+    ])
+  })
+
+  test('each block says where it stands in the text, and a line ending is a newline in its text', () => {
+    const text = 'One\r\ntwo\r\n\r\n| a |\r\n| - |\r\n'
+    const spans = importMarkdownSpans(text)
+    expect(spans.map((span) => text.slice(span.from, span.to))).toEqual([
+      'One\r\ntwo',
+      '| a |\r\n| - |',
+    ])
+    expect(spans.map((span) => span.spec.text)).toEqual([
+      'One\ntwo',
+      '| a |\n| - |',
     ])
   })
 })

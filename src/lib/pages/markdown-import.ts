@@ -1,5 +1,6 @@
-// SOURCING: remark-parse + remark-gfm (the grammar the composer and the sent message are read in),
-// mdast (the node types), @theorem/automerge-editorjs (`CHECKED_ATTR`, the checklist's stored flags) and
+// SOURCING: mdast-util-from-markdown with micromark-extension-gfm / mdast-util-gfm and the frontmatter pair
+// (the grammar the composer, the sent message and a canvas text card are read in), mdast (the node types),
+// @theorem/automerge-editorjs (`CHECKED_ATTR`, the checklist's stored flags, `PageCapabilities`) and
 // ./markdown-blocks (`BlockSpec`, `MarkSpan`: the blocks a page is built from).
 //
 // The blocks a person's Markdown describes: a reopened composer draft, an edited message, a transcript.
@@ -16,23 +17,66 @@ import type {
   Root,
   RootContent,
 } from 'mdast'
-import remarkGfm from 'remark-gfm'
-import remarkParse from 'remark-parse'
-import { unified } from 'unified'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { frontmatterFromMarkdown } from 'mdast-util-frontmatter'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { frontmatter } from 'micromark-extension-frontmatter'
+import { gfm } from 'micromark-extension-gfm'
+import type { PageCapabilities } from '@theorem/automerge-editorjs'
 import type { BlockSpec, MarkSpan } from './markdown-blocks'
 
-const parser = unified().use(remarkParse).use(remarkGfm)
+const parse = (text: string): Root =>
+  fromMarkdown(text, {
+    extensions: [gfm(), frontmatter(['yaml'])],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(['yaml'])],
+  })
+
+/** A line ending is `\n` in a block's text, whatever the file used. */
+const unixLines = (text: string): string => text.replace(/\r\n?/gu, '\n')
 
 const PARAGRAPH = 'paragraph'
 
 /** A backslash before ASCII punctuation is an escape; any other backslash is the character. */
 const ESCAPE = /\\([!-/:-@[-`{-~])/gu
 
+/** A block, and where its source stands in the text: `text.slice(from, to)` is what it was written as. */
+export interface SourceSpan {
+  readonly spec: BlockSpec
+  readonly from: number
+  readonly to: number
+}
+
+/** The blocks a Markdown text describes, each with its place in the text; none for a text that is blank. */
+export function importMarkdownSpans(text: string): SourceSpan[] {
+  if (text.trim() === '') return []
+  return parse(text).children.flatMap((node) => {
+    const from = node.position?.start.offset
+    const to = node.position?.end.offset
+    return from === undefined || to === undefined
+      ? []
+      : [{ spec: blockOf(text, node), from, to }]
+  })
+}
+
 /** The blocks a Markdown text describes, in order; none for a text that is blank. */
 export function importMarkdownBlocks(text: string): BlockSpec[] {
-  if (text.trim() === '') return []
-  const root: Root = parser.parse(text)
-  return root.children.map((node) => blockOf(text, node))
+  return importMarkdownSpans(text).map((span) => span.spec)
+}
+
+/** The blocks with only the marks their kind declares: a mark it does not is dropped, not written as another. */
+export function withDeclaredMarks(
+  specs: readonly BlockSpec[],
+  capabilities: PageCapabilities,
+): BlockSpec[] {
+  return specs.map((spec) => {
+    const allowed = new Set(
+      capabilities.kinds.get(spec.kind)?.marks.map((mark) => mark.key) ?? [],
+    )
+    return {
+      ...spec,
+      marks: (spec.marks ?? []).filter((mark) => allowed.has(mark.mark)),
+    }
+  })
 }
 
 /** A node exactly as it was written. */
@@ -43,7 +87,7 @@ function written(
   const { start, end } = node.position ?? {}
   return start?.offset === undefined || end?.offset === undefined
     ? ''
-    : source.slice(start.offset, end.offset)
+    : unixLines(source.slice(start.offset, end.offset))
 }
 
 /** What a node the draft has no block for becomes: its own source, as prose. */
@@ -68,7 +112,7 @@ function blockOf(source: string, node: RootContent): BlockSpec {
         ? asSource(source, node)
         : {
             kind: 'code',
-            text: node.value,
+            text: unixLines(node.value),
             ...(node.lang ? { attrs: { language: node.lang } } : {}),
           }
     case 'blockquote':
@@ -164,7 +208,7 @@ function inlineOf(
       case 'text': {
         // A character reference stays as it was written: decoding it would change what was sent.
         const raw = written(source, node)
-        text += raw.includes('&') ? raw.replace(ESCAPE, '$1') : node.value
+        text += unixLines(raw.includes('&') ? raw.replace(ESCAPE, '$1') : node.value)
         break
       }
       case 'break':
@@ -172,7 +216,7 @@ function inlineOf(
         break
       case 'inlineCode': {
         const start = text.length
-        text += node.value
+        text += unixLines(node.value)
         marks.push({ start, end: text.length, mark: 'code', value: true })
         break
       }
