@@ -6,7 +6,7 @@
 //
 //   node --test scripts/cad/cad-release.test.mjs
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cp,
@@ -26,6 +26,50 @@ import { packageUnit } from './package.mjs'
 import { publish, writeLockEntry } from './publish.mjs'
 import { releaseKey, inputKey } from './release.mjs'
 import { stage } from './stage.mjs'
+
+test('deploy identity Git receives no CAD credentials', async () => {
+  const bin = await mkdtemp(join(tmpdir(), 'cad-git-canary-'))
+  const credentials = [
+    'THEOREM_CAD_R2_READ_ACCESS_KEY_ID',
+    'THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY',
+    'THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID',
+    'THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY',
+  ]
+  try {
+    await writeFile(
+      join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        'test "$1" = ls-files && test "$GIT_OPTIONAL_LOCKS" = 0 || exit 90',
+        ...credentials.map(
+          (name) => `if test "\${${name}+x}" = x; then echo "${name} present" >&2; else echo "${name} absent" >&2; fi`,
+        ),
+        'exit 91',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('./stage.mjs', import.meta.url)), '--deploy'],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: bin,
+          GIT_OPTIONAL_LOCKS: '0',
+          ...Object.fromEntries(credentials.map((name) => [name, 'dummy'])),
+        },
+      },
+    )
+    assert.ifError(result.error)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /CAD release preflight refused/)
+    assert.doesNotMatch(result.stderr, / present/)
+    for (const name of credentials)
+      assert.match(result.stderr, new RegExp(`${name} absent`))
+  } finally {
+    await rm(bin, { recursive: true, force: true })
+  }
+})
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
 const scratch = []

@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import {
   RELEASE_SCHEMA,
   UNIT_NAMES,
+  cadSubprocessEnv,
   computeIdentity,
   defaultRoot,
   releaseIdOf,
@@ -31,7 +32,10 @@ const digest = (algorithm, bytes) =>
 function fingerprint(unit) {
   const run = (command, args) => {
     try {
-      return execFileSync(command, args, { encoding: 'utf8' })
+      return execFileSync(command, args, {
+        encoding: 'utf8',
+        env: cadSubprocessEnv(),
+      })
         .trim()
         .split('\n')[0]
     } catch {

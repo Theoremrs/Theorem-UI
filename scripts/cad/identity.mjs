@@ -72,6 +72,16 @@ export async function readUnits(root = defaultRoot) {
   return units
 }
 
+/** Preserve Git and toolchain settings while keeping R2 credentials in Node. */
+export function cadSubprocessEnv() {
+  const env = { ...process.env }
+  for (const role of ['READ', 'PUBLISH']) {
+    delete env[`THEOREM_CAD_R2_${role}_ACCESS_KEY_ID`]
+    delete env[`THEOREM_CAD_R2_${role}_SECRET_ACCESS_KEY`]
+  }
+  return env
+}
+
 /** Tracked and untracked-but-not-ignored files under the given globs. */
 function listFiles(root, patterns) {
   if (patterns.length === 0) return []
@@ -86,7 +96,12 @@ function listFiles(root, patterns) {
       '--',
       ...patterns.map((pattern) => `:(glob)${pattern}`),
     ],
-    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      env: cadSubprocessEnv(),
+    },
   )
   return [...new Set(out.split('\0').filter(Boolean))].sort()
 }
