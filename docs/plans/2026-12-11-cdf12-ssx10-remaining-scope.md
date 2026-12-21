@@ -158,3 +158,20 @@ The mounted React renderer regression selects one canvas view and checks that
 the second canvas and conversation renderer remain unselected, then remounts
 the first. The iframe runtime is stubbed at this test boundary. The signed-in
 three-surface live notebook case and native session readback remain open.
+
+### Live output attachment and reconnect
+
+A live AnyWidget subscribes to native notebook events before inspecting the
+session. The renderer waits for the authorized session snapshot to match the
+notebook, session, lease and comm. It resolves and verifies retained buffers
+through the existing artifact store. The live client withholds writes until
+attachment succeeds and invalidates pending work on disconnect, disposal,
+lease loss or closure. Pinned and local AFM views retain their published
+state.
+
+The native event stream carries future updates and a lag signal but offers no
+snapshot cursor or custom-message replay. If a state update overlaps an
+attachment read, the client repeats the read within a bounded attachment
+window. Custom events received during that read retain their delivery order.
+Events missed during disconnection are outside the replay contract. A
+continuous overlap or an unavailable session fails attachment visibly.

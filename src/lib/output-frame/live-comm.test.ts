@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import { digestBytes } from '../blocks/artifact-runtime'
 import {
   createLiveAfmModel,
@@ -171,7 +171,9 @@ describe('LiveKernelCommClient host transport', () => {
     }> = []
     const statuses: Array<string> = []
 
+    const source = Object.assign(new EventTarget(), { close() {} })
     const client = createLiveKernelCommClient({
+      eventSourceFactory: () => source as unknown as EventSource,
       notebookId: 'nb-1',
       sessionId: 'sess-1',
       commId: 'comm-1',
@@ -179,11 +181,25 @@ describe('LiveKernelCommClient host transport', () => {
       debounceMs: 25,
       echoGraceMs: 500,
       fetchFn: async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<
           string,
           unknown
         >
+        if (init?.method !== 'POST')
+          return Response.json({
+            schema: 'theorem.notebook-runtime-session/1',
+            notebookId: 'nb-1',
+            sessionId: 'sess-1',
+            leaseEpoch: 3,
+            status: 'running',
+            comms: { 'comm-1': initialComm },
+          })
         requests.push({ url, body })
         if (nextStatus === 409) {
           return Response.json(
@@ -242,15 +258,23 @@ describe('LiveKernelCommClient host transport', () => {
           'Idempotency-Key': 'idem-1',
         }),
       readBlobBytes: async (digest) => {
-        if (digest !== blobDigest) throw new Error(`unexpected digest ${digest}`)
+        if (digest !== blobDigest)
+          throw new Error(`unexpected digest ${digest}`)
         return blobBytes
       },
       onRemoteUpdate: (delta, buffers, bufferPaths) =>
         remoteUpdates.push({ delta, buffers, bufferPaths }),
       onRemoteCustom: (content, buffers) =>
         remoteCustoms.push({ content, buffers }),
-      onStatusChange: (status) => statuses.push(`${status.state}:${status.reason ?? ''}`),
+      onStatusChange: (status) =>
+        statuses.push(`${status.state}:${status.reason ?? ''}`),
     })
+
+    client.connectEvents()
+    source.dispatchEvent(new Event('open'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(client.status().state).toBe('connected')
+    remoteUpdates.length = 0
 
     // Rapid scalar writes coalesce into 1 HTTP POST
     client.queueStateUpdate({ count: 1, label: 'a' }, [], [])
@@ -279,7 +303,9 @@ describe('LiveKernelCommClient host transport', () => {
       reply: 'ack',
       sent: { cmd: 'compute' },
     })
-    expect([...new Uint8Array(remoteCustoms[0]!.buffers[0]!)]).toEqual([5, 6, 7])
+    expect([...new Uint8Array(remoteCustoms[0]!.buffers[0]!)]).toEqual([
+      5, 6, 7,
+    ])
 
     // Lease supersession (409) transitions client to `superseded` immediately
     nextStatus = 409
@@ -289,5 +315,239 @@ describe('LiveKernelCommClient host transport', () => {
     expect(statuses.some((s) => s.startsWith('superseded:'))).toBe(true)
 
     client.dispose()
+  })
+})
+
+test('attaches from the native snapshot before allowing writes and re-reads an overlapping update', async () => {
+  const source = new EventTarget()
+  const remote: Array<unknown> = []
+  let reads = 0
+  let writes = 0
+  const update = (count: number) =>
+    new MessageEvent('comm_update', {
+      data: JSON.stringify({
+        type: 'comm_update',
+        sessionId: 's',
+        leaseEpoch: 1,
+        commId: 'c',
+        stateDelta: { count },
+        buffers: [],
+        bufferPaths: [],
+        commsHeads: [],
+      }),
+    })
+  const client = createLiveKernelCommClient({
+    notebookId: 'n',
+    sessionId: 's',
+    commId: 'c',
+    leaseEpoch: 1,
+    eventSourceFactory: () =>
+      Object.assign(source, { close() {} }) as EventSource,
+    mutateFn: async (call) =>
+      call({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'id' }),
+    fetchFn: async (_url, init) => {
+      if (init?.method === 'POST') {
+        writes++
+        return Response.json({})
+      }
+      const count = ++reads === 1 ? 3 : 4
+      if (reads === 1) source.dispatchEvent(update(4))
+      return Response.json({
+        schema: 'theorem.notebook-runtime-session/1',
+        notebookId: 'n',
+        sessionId: 's',
+        leaseEpoch: 1,
+        status: 'running',
+        comms: {
+          c: {
+            commId: 'c',
+            closed: false,
+            state: { count },
+            buffers: [],
+            bufferPaths: [],
+          },
+        },
+      })
+    },
+    onRemoteUpdate: (state) => remote.push(state),
+    onRemoteCustom() {},
+  })
+  try {
+    client.connectEvents()
+    await expect(client.sendCustom({}, [])).rejects.toThrow(/connecting/)
+    source.dispatchEvent(new Event('open'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(remote).toEqual([{ count: 4 }])
+    expect(reads).toBe(2)
+    expect(writes).toBe(0)
+    expect(client.status().state).toBe('connected')
+  } finally {
+    client.dispose()
+  }
+})
+
+describe('native snapshot attachment lifecycle', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const snapshot = (count: number, leaseEpoch = 1) =>
+    Response.json({
+      schema: 'theorem.notebook-runtime-session/1',
+      notebookId: 'n',
+      sessionId: 's',
+      leaseEpoch,
+      status: 'running',
+      comms: {
+        c: {
+          commId: 'c',
+          closed: false,
+          state: { count },
+          buffers: [],
+          bufferPaths: [],
+        },
+      },
+    })
+
+  function attachment(
+    fetchFn: NonNullable<
+      Parameters<typeof createLiveKernelCommClient>[0]['fetchFn']
+    >,
+  ) {
+    const close = mock(() => {})
+    const source = Object.assign(new EventTarget(), { readyState: 1, close })
+    const states = mock((_state: Record<string, unknown>) => {})
+    const customs = mock((_message: unknown) => {})
+    const client = createLiveKernelCommClient({
+      notebookId: 'n',
+      sessionId: 's',
+      commId: 'c',
+      leaseEpoch: 1,
+      eventSourceFactory: () => source as unknown as EventSource,
+      fetchFn,
+      onRemoteUpdate: states,
+      onRemoteCustom: customs,
+    })
+    client.connectEvents()
+    source.dispatchEvent(new Event('open'))
+    return { source, client, states, customs, close }
+  }
+
+  test('reconnect hydrates current state and delivers a custom event received during the read', async () => {
+    let finish: (response: Response) => void = () => {}
+    let reads = 0
+    const { source, client, states, customs } = attachment(async () => {
+      if (++reads === 1) return snapshot(3)
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    })
+    try {
+      await tick()
+      source.dispatchEvent(new Event('error'))
+      expect(client.status().state).toBe('connecting')
+      await expect(client.sendCustom({}, [])).rejects.toThrow(/connecting/)
+      source.dispatchEvent(new Event('open'))
+      source.dispatchEvent(
+        new MessageEvent('comm_custom', {
+          data: JSON.stringify({
+            type: 'comm_custom',
+            sessionId: 's',
+            leaseEpoch: 1,
+            commId: 'c',
+            content: { notification: 1 },
+            buffers: [],
+          }),
+        }),
+      )
+      finish(snapshot(4))
+      await tick()
+      expect(states.mock.calls.map(([value]) => value)).toEqual([
+        { count: 3 },
+        { count: 4 },
+      ])
+      expect(customs).toHaveBeenCalledWith({ notification: 1 }, [])
+    } finally {
+      client.dispose()
+    }
+  })
+
+  test.each(['dispose', 'supersede'] as const)(
+    '%s aborts an in-flight snapshot and rejects late delivery',
+    async (action) => {
+      let finish: (response: Response) => void = () => {}
+      let signal: AbortSignal | null | undefined
+      const { source, client, states, close } = attachment(
+        async (_url, init) => {
+          signal = init?.signal
+          return new Promise((resolve) => {
+            finish = resolve
+          })
+        },
+      )
+      try {
+        if (action === 'dispose') client.dispose()
+        else
+          source.dispatchEvent(
+            new MessageEvent('session_superseded', {
+              data: JSON.stringify({
+                type: 'session_superseded',
+                sessionId: 's',
+                leaseEpoch: 1,
+                supersededByEpoch: 2,
+              }),
+            }),
+          )
+        expect(signal?.aborted).toBe(true)
+        expect(close).toHaveBeenCalled()
+        finish(snapshot(4))
+        await tick()
+        expect(states).not.toHaveBeenCalled()
+        await expect(client.sendCustom({}, [])).rejects.toThrow()
+        if (action === 'supersede')
+          expect(client.status().state).toBe('superseded')
+      } finally {
+        client.dispose()
+      }
+    },
+  )
+
+  test('hydrates snapshot buffers through the same digest-verified transport', async () => {
+    const bytes = new Uint8Array([4, 5, 6])
+    const value = await snapshot(4).json()
+    value.comms.c.bufferPaths = [['tensor']]
+    value.comms.c.buffers = [
+      {
+        digest: await sha256Prefixed(bytes),
+        bytes: bytes.length,
+        base64: toBase64(bytes),
+      },
+    ]
+    const { client, states } = attachment(async () => Response.json(value))
+    try {
+      await tick()
+      expect(client.status().state).toBe('connected')
+      expect(states).toHaveBeenCalledWith(
+        { count: 4 },
+        [bytes.buffer],
+        [['tensor']],
+      )
+    } finally {
+      client.dispose()
+    }
+  })
+
+  test('refuses a different epoch or a missing session without delivering data', async () => {
+    for (const [response, status] of [
+      [snapshot(4, 2), 'superseded'],
+      [new Response(null, { status: 404 }), 'closed'],
+    ] as const) {
+      const { client, states, close } = attachment(async () => response)
+      try {
+        await tick()
+        expect(client.status().state).toBe(status)
+        expect(states).not.toHaveBeenCalled()
+        expect(close).toHaveBeenCalled()
+      } finally {
+        client.dispose()
+      }
+    }
   })
 })

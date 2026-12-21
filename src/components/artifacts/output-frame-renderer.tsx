@@ -376,7 +376,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
           loaded.mountLiveCommOutput &&
           loaded.liveRuntimeText
         ) {
-          setCommStatus({ state: 'connected' })
+          setCommStatus({ state: 'connecting' })
           let liveHandle: ReturnType<typeof MountLiveCommOutputFn> | null = null
           const commClient = createLiveKernelCommClient({
             ...effectiveLiveComm,
@@ -398,14 +398,14 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
               setCommStatus(status)
               if (
                 status.state === 'closed' ||
-                status.state === 'superseded'
+                status.state === 'superseded' ||
+                status.state === 'error'
               ) {
                 liveHandle?.markCommClosed(status.reason)
               }
             },
           })
           commClientRef.current = commClient
-          commClient.connectEvents()
 
           liveHandle = loaded.mountLiveCommOutput(container, output, {
             frameUrl,
@@ -445,6 +445,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
               }
             },
           })
+          commClient.connectEvents()
           handle = liveHandle
         } else {
           handle = loaded.mountModuleOutput(container, output, {
@@ -634,13 +635,22 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
     destroyHandle,
   ])
 
-  const effectiveUiState: FrameUiState = compiledResult.ok
-    ? uiState
-    : {
-        status: 'unavailable',
-        code: 'invalid_spec',
-        reason: compiledResult.error,
-      }
+  let effectiveUiState: FrameUiState = uiState
+  if (!compiledResult.ok) {
+    effectiveUiState = {
+      status: 'unavailable',
+      code: 'invalid_spec',
+      reason: compiledResult.error,
+    }
+  } else if (effectiveLiveComm && commStatus.state === 'connecting' && uiState.status === 'ready') {
+    effectiveUiState = { status: 'loading', detail: 'Connecting to the notebook session…' }
+  } else if (effectiveLiveComm && commStatus.state !== 'connected' && commStatus.state !== 'connecting') {
+    effectiveUiState = {
+      status: 'unavailable',
+      code: 'frame_failed',
+      reason: commStatus.reason ?? 'Notebook session unavailable.',
+    }
+  }
 
   const displayTitle =
     titleOverride ||
@@ -827,6 +837,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
         className={cn(
           'w-full bg-background',
           effectiveUiState.status === 'unavailable' && 'hidden',
+          effectiveLiveComm && commStatus.state === 'connecting' && 'invisible',
         )}
       />
     </figure>

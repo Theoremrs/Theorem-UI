@@ -18,7 +18,7 @@ import { chromium } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
-const workerPyPath = resolve(
+const workerPyPath = process.env.E2E_NOTEBOOK_WORKER ?? resolve(
   root,
   '../Theorem/rustyredcore_THG/crates/theorem-compute/python/notebook_kernel_worker.py',
 )
@@ -489,7 +489,9 @@ const pageServer = await servePage('output-frame', [
 ])
 allowedAppOrigin = new URL(pageServer.url).origin
 
-const browser = await chromium.launch()
+const browser = await chromium.launch(
+  process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : undefined,
+)
 
 try {
   const context = await browser.newContext({
@@ -802,7 +804,8 @@ try {
 
   const liveCommFrame = page.frameLocator('#view-live-comm iframe')
   const livePinnedFrame = page.frameLocator('#view-live-pinned iframe')
-  await liveCommFrame.locator('#live-state').waitFor()
+  await liveCommFrame.locator('#live-state').filter({ hasText: 'count:2/doubled:4' }).waitFor()
+  await page.locator('#view-live-comm [data-output-state="ready"][data-comm-state="connected"]').waitFor()
   await livePinnedFrame.locator('#live-state').waitFor()
   assert.equal(
     await liveCommFrame.locator('#live-state').textContent(),
@@ -810,7 +813,7 @@ try {
   )
   assert.equal(
     await livePinnedFrame.locator('#live-state').textContent(),
-    'count:2/doubled:4',
+    'count:-1/doubled:-2',
   )
 
   // Real save_changes() -> Python @w.on_change("count") computes w.doubled = 22!
@@ -819,10 +822,10 @@ try {
     .locator('#live-state')
     .filter({ hasText: 'count:11/doubled:22' })
     .waitFor({ timeout: 10_000 })
-  // Historical pinned view stays completely frozen at count:2/doubled:4!
+  // Historical pinned view stays frozen at the published -1/-2.
   assert.equal(
     await livePinnedFrame.locator('#live-state').textContent(),
-    'count:2/doubled:4',
+    'count:-1/doubled:-2',
     'pinned historical revision must not mutate when live kernel comm advances',
   )
 
@@ -849,11 +852,12 @@ try {
       '#view-live-comm [data-slot="output-comm-status"][data-comm-status="superseded"]',
     )
     .waitFor({ timeout: 10_000 })
-  await liveCommFrame.locator('#live-send-binary').click()
+  assert.equal(await page.locator('#view-live-comm iframe').isVisible(), false)
+  await liveCommFrame.locator('#live-send-binary').evaluate((button) => button.click())
   await liveCommFrame
     .locator('#live-err')
     .filter({ hasText: 'err:' })
-    .waitFor({ timeout: 5_000 })
+    .waitFor({ state: 'attached', timeout: 5_000 })
 
   // 9. Zero page errors & zero unsolicited model/MCP calls!
   assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`)
