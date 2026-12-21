@@ -9,7 +9,13 @@ import {
 } from '../../../test/media-theorem'
 import { Route as mediaProxy } from '@/routes/api/media/v1/$'
 import { proxyHandlers } from '@/server/theorem-proxy'
-import { approveProposal, issueGrant, loadProgram, runPointer } from './api'
+import {
+  approveProposal,
+  forkProgram,
+  issueGrant,
+  loadProgram,
+  runPointer,
+} from './api'
 import type { CatalogEntry, ProgramDefinition } from './contracts'
 import { blockedBy, mediaValue, mixedValue } from './media-contracts'
 import type { OperationDescriptor } from './media-contracts'
@@ -347,4 +353,16 @@ describe('following the original run', () => {
 
 test('media bytes and uploads are proxied to Theorem', () => {
   expect(mediaProxy.options.server?.handlers).toBe(proxyHandlers as never)
+})
+
+test('a fork is the program, whether or not the server leaves its result around it', async () => {
+  const copy = { tenant_id: 't', name: 'Print fork', nodes: [] }
+  let answer: unknown = { Ok: copy }
+  fake = installMediaFake({ tools: { fork: () => answer } })
+  const fork = () => forkProgram({} as never, 'Print fork', 'why')
+  expect(await fork()).toEqual(copy as never)
+  answer = copy
+  expect(await fork()).toEqual(copy as never)
+  answer = { Err: { code: 'fork_refused', message: 'This cannot be forked.' } }
+  await expect(fork()).rejects.toThrow('This cannot be forked.')
 })

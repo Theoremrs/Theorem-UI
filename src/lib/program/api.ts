@@ -21,6 +21,7 @@ import type {
   ProgramRunReceipt,
   JsonValue,
   SchemaMismatch,
+  ProgramRefusal,
 } from './contracts'
 
 /** Node positions and per-canvas state. Layout never enters a program's content id. */
@@ -600,11 +601,21 @@ export const extractSubgraph = (
     name,
   })
 
-export const forkProgram = (
+/**
+ * A copy of a program under its own name. Engine 2485ab93 answers with the Rust result
+ * still around it (`{ Ok }` or `{ Err }`), which saved as it stands is no program.
+ */
+export async function forkProgram(
   program: ProgramDefinition,
   name: string,
   intent: string,
-) => read<ProgramDefinition>({ action: 'fork', program, name, intent })
+): Promise<ProgramDefinition> {
+  const answer = await read<
+    ProgramDefinition | { Ok: ProgramDefinition } | { Err: ProgramRefusal }
+  >({ action: 'fork', program, name, intent })
+  if ('Err' in answer) throw new Error(answer.Err.message)
+  return 'Ok' in answer ? answer.Ok : answer
+}
 
 export type PendingProposal = {
   proposal_id: string
