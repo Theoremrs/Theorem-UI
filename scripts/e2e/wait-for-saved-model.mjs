@@ -6,9 +6,9 @@ export async function waitForSavedModel(page, modelRef, { timeout = 30_000 } = {
   const deadline = performance.now() + timeout
   const url = new URL('/api/chat/v1/preferences', page.url()).href
 
-  while (performance.now() < deadline) {
+  for (let remaining = deadline - performance.now(); remaining > 0;) {
     const response = await page.request.get(url, {
-      timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+      timeout: Math.ceil(remaining),
       maxRedirects: 0,
       headers: { 'Cache-Control': 'no-cache' },
     })
@@ -20,7 +20,14 @@ export async function waitForSavedModel(page, modelRef, { timeout = 30_000 } = {
     } finally {
       await response.dispose()
     }
-    await delay(Math.min(100, Math.max(0, deadline - performance.now())))
+    remaining = deadline - performance.now()
+    // The final timer can wake early. Do not turn that wake into another read.
+    if (remaining <= 100) {
+      if (remaining > 0) await delay(Math.ceil(remaining))
+      break
+    }
+    await delay(100)
+    remaining = deadline - performance.now()
   }
 
   throw new Error('Timed out waiting for the model preference to be saved')
