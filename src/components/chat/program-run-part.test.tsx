@@ -528,4 +528,6 @@ test('a card read back from a saved thread is the same card, under the same star
   expect(fake.at('POST', RUNS)[0]!.body.options.invocation_id).toBe(
     `chat:${partId}`,
   )
+  // Nothing of this card may still be working when the next test takes the page.
+  await waitFor(() => container.textContent.includes('far enough'))
 })
