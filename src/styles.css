@@ -4233,13 +4233,8 @@
 }
 
 /* Blocks other notes link to, and how a link to a note shows (NP-BLOCK-03,
-   NP-BLOCK-04). Crepe's reset outranks utilities inside the editor. */
-.theorem-note .milkdown .note-block-id {
-  color: var(--ink-faint);
-  font-size: 0.85em;
-}
-
-.theorem-note .milkdown .note-block-count {
+   NP-BLOCK-04). */
+.note-page-holder .note-block-count {
   margin-inline-start: 6px;
   padding: 0 6px;
   border: 1px solid var(--line-separator);
@@ -4251,8 +4246,7 @@
   line-height: 16px;
   cursor: pointer;
 }
-
-.theorem-note .milkdown .note-block-count:hover {
+.note-page-holder .note-block-count:hover {
   background: var(--surface-hover);
 }
 

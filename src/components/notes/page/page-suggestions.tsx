@@ -17,6 +17,7 @@ import {
 } from './page-link-api'
 import { narrowTo, suggestionItems } from './page-suggest-items'
 import type { PageSuggestion } from './page-suggest-items'
+import { PageBlockRefs } from './page-block-refs'
 import { applyPlan, planSelection } from './page-suggest-write'
 
 export { findTypedSpan } from './page-suggest-write'
@@ -403,6 +404,7 @@ export function PageSuggestions({
 
   return (
     <>
+      <PageBlockRefs source={source} />
       <InsertMenu
         trigger="[["
         requiresMark="link"

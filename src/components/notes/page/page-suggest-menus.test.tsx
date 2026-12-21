@@ -5,6 +5,7 @@ import {
   createBlock,
   marksOf,
   outline,
+  setMark,
 } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
@@ -19,6 +20,7 @@ import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { NoteLinksContext } from './page-link-api'
 import { pageEditorIn } from './page-editors'
+import { recordKeys } from '../../records/queries'
 
 import type { LinkApi } from './page-link-api'
 
@@ -110,11 +112,12 @@ function makeApi(
     ...over,
   }
 }
-async function mount(api: LinkApi, text = '') {
-  const server = pagesServer({
-    documentId: DOCUMENT,
-    page: seedPage('p1', text),
-  })
+async function mount(
+  api: LinkApi,
+  text = '',
+  page: ReturnType<typeof seedPage> = seedPage('p1', text),
+) {
+  const server = pagesServer({ documentId: DOCUMENT, page })
   const deps = depsFor(server)
   const note = noteOf(server)
   const view = await render(
@@ -397,6 +400,268 @@ describe('links typed out in full', () => {
     const second = await typeFully('issue #12 ')
     expect(marksOf(second.ed.page(), 'p1').some((m) => m.name === 'link')).toBe(
       false,
+    )
+  })
+})
+
+const press = async (content: HTMLElement, key: string) =>
+  act(async () => {
+    content.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+    )
+    await new Promise((r) => setTimeout(r, 300))
+  })
+const openOptions = (container: HTMLElement) =>
+  Array.from(
+    container.ownerDocument.querySelectorAll<HTMLElement>(
+      '.ec-insert-menu[data-open] [role="option"]',
+    ),
+  )
+const TWO_NOTES = [
+  { title: 'Roadmap', path: 'Roadmap.md', entryId: 'doc:roadmap' },
+  { title: 'Roadmap Plan', path: 'RoadmapPlan.md', entryId: 'doc:plan' },
+]
+
+describe('the suggestion menu with the keyboard', () => {
+  const twoNotes = () =>
+    makeApi({
+      search: async () => TWO_NOTES,
+      documentIdOf: async (ref) => ref.entryId?.replace('doc:', 'doc-'),
+    })
+
+  test('the arrow keys move through the options and Enter picks the one they are on', async () => {
+    const { content, container } = await mount(twoNotes())
+    await type(content, 'See [[Road')
+    await waitFor(() => openOptions(container).length >= 2)
+    expect(openOptions(container)[0]!.getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    await press(content, 'ArrowDown')
+    await press(content, 'ArrowDown')
+    await press(content, 'ArrowUp')
+    expect(openOptions(container)[1]!.getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    await press(content, 'Enter')
+    const ed = pageEditorIn(PANE)!
+    expect(blockView(ed.page(), 'p1').text).toBe('See Roadmap Plan')
+    expect(marksOf(ed.page(), 'p1').find((m) => m.name === 'link')?.value).toBe(
+      '/notes/doc-plan',
+    )
+  })
+
+  test('Tab picks like Enter', async () => {
+    const { content, container } = await mount(twoNotes())
+    await type(content, 'See [[Road')
+    await waitFor(() => openOptions(container).length >= 2)
+    await press(content, 'Tab')
+    expect(blockView(pageEditorIn(PANE)!.page(), 'p1').text).toBe('See Roadmap')
+  })
+
+  test('Escape closes the menu and keeps the text that was typed', async () => {
+    const { content, container } = await mount(twoNotes())
+    await type(content, 'See [[Road')
+    await waitFor(() => openOptions(container).length >= 2)
+    await press(content, 'Escape')
+    expect(openOptions(container)).toHaveLength(0)
+    expect(content.textContent).toBe('See [[Road')
+    expect(marksOf(pageEditorIn(PANE)!.page(), 'p1')).toEqual([])
+  })
+
+  test('a |label after the target is what the link shows', async () => {
+    const { content, container } = await mount(twoNotes())
+    await type(content, '[[Road|the plan')
+    await waitFor(() => openOptions(container).length > 0)
+    await press(content, 'Enter')
+    const ed = pageEditorIn(PANE)!
+    expect(blockView(ed.page(), 'p1').text).toBe('the plan')
+    expect(
+      marksOf(ed.page(), 'p1').find((m) => m.name === 'link'),
+    ).toMatchObject({
+      value: '/notes/doc-roadmap',
+      start: 0,
+      end: 8,
+    })
+  })
+
+  test('![[ on an empty line offers notes and Enter embeds the one picked', async () => {
+    const { content, container } = await mount(twoNotes())
+    await type(content, '![[Road')
+    await waitFor(() => openOptions(container).length >= 2)
+    await press(content, 'Enter')
+    const ed = pageEditorIn(PANE)!
+    const blocks = outline(ed.page()).ordered.map(([id]) =>
+      blockView(ed.page(), id),
+    )
+    expect(blocks.map((b) => b.kind)).toEqual(['code'])
+    expect(blocks[0]!.text).toContain('doc-roadmap')
+  })
+})
+
+describe('links to notes that are not one note', () => {
+  const linked = () =>
+    A.change(seedPage('p1', 'See Roadmap now'), (doc) => {
+      setMark(doc, 'p1', 4, 11, 'link', '/notes?target=Roadmap', 'none')
+    })
+
+  test('a link two notes answer to asks which, and opens the one picked', async () => {
+    const log = { created: [] as string[], opened: [] as string[] }
+    const api = makeApi(
+      {
+        resolve: async () => ({
+          candidates: [
+            { path: 'Work/Roadmap.md', entryId: 'doc:work', title: 'Roadmap' },
+            { path: 'Home/Roadmap.md', entryId: 'doc:home', title: 'Roadmap' },
+          ],
+        }),
+        documentIdOf: async (ref) => ref.entryId?.replace('doc:', 'doc-'),
+      },
+      log,
+    )
+    const { container } = await mount(api, '', linked())
+    const anchor = await waitFor(() =>
+      container.querySelector<HTMLAnchorElement>(
+        'a[href="/notes?target=Roadmap"]',
+      ),
+    )
+    await act(async () => {
+      anchor.click()
+    })
+    const picker = await waitFor(() =>
+      document.querySelector('[data-slot="note-link-candidates"]'),
+    )
+    const rows = Array.from(
+      picker.querySelectorAll<HTMLElement>('[role="option"]'),
+    )
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'RoadmapWork/Roadmap.md',
+      'RoadmapHome/Roadmap.md',
+    ])
+    expect(log.created).toEqual([])
+    await act(async () => {
+      rows[1]!.click()
+    })
+    await waitFor(() => log.opened.length > 0)
+    expect(log.opened).toEqual(['doc-home'])
+    expect(log.created).toEqual([])
+  })
+
+  test("a link that resolves to a note is the note's address, and one that does not is marked as not there yet", async () => {
+    const page = A.change(seedPage('p1', 'Roadmap and Ideas'), (doc) => {
+      setMark(doc, 'p1', 0, 7, 'link', '/notes/doc-roadmap', 'none')
+      setMark(doc, 'p1', 12, 17, 'link', '/notes?target=Ideas', 'none')
+    })
+    const { container } = await mount(makeApi(), '', page)
+    await waitFor(() =>
+      container.querySelector('a[href="/notes?target=Ideas"]'),
+    )
+    expect(
+      container.querySelector('a[href="/notes/doc-roadmap"]'),
+    ).not.toBeNull()
+  })
+})
+
+describe('a block other notes link to', () => {
+  const backlink = (from: string, block: string | undefined, line: number) =>
+    ({
+      from,
+      fromEntryId: `doc:${from}`,
+      line,
+      block,
+      context: { text: `see ${from}` },
+    }) as never
+
+  test('shows how many notes link to it, and pressing the count lists them, each opening where it is', async () => {
+    const log = { created: [] as string[], opened: [] as string[] }
+    const api = makeApi(
+      {
+        backlinks: async () => [
+          backlink('Notes/A.md', 'p1', 1),
+          backlink('Notes/C.md', 'p1', 4),
+          backlink('Notes/D.md', undefined, 2),
+        ],
+        documentIdOf: async (ref) => ref.entryId?.replace('doc:', 'doc-'),
+      },
+      log,
+    )
+    const { container } = await mount(api, 'Setup steps are short.')
+    const count = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>(
+        'button[data-block-refs="p1"]',
+      ),
+    )
+    expect(count.textContent).toBe('2')
+    expect(count.getAttribute('aria-label')).toBe('2 notes link here')
+    expect(container.querySelectorAll('button[data-block-refs]')).toHaveLength(
+      1,
+    )
+    await act(async () => {
+      count.click()
+    })
+    const rows = await waitFor(() => {
+      const found = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-slot="note-block-refs"] [role="option"]',
+        ),
+      )
+      return found.length ? found : undefined
+    })
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Asee Notes/A.md',
+      'Csee Notes/C.md',
+    ])
+    await act(async () => {
+      rows[1]!.click()
+    })
+    await waitFor(() => log.opened.length > 0)
+    expect(log.opened).toEqual(['doc-Notes/C.md'])
+  })
+
+  test('shows nothing on a block no note links to', async () => {
+    const { container } = await mount(makeApi(), 'Plain.')
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    expect(container.querySelector('button[data-block-refs]')).toBeNull()
+  })
+})
+
+describe('@Person/ creates the person', () => {
+  test('naming a class and a new name offers to create it, creates it, and links the name', async () => {
+    const made: Array<[string, string]> = []
+    const api = makeApi({
+      createObject: async (type, title) =>
+        void made.push([type.object_type_id, title]),
+    })
+    const { content, container, queryClient } = await mount(api)
+    queryClient.setQueryData(recordKeys.model, {
+      objectTypes: [
+        {
+          object_type_id: 'person',
+          node_label: 'Person',
+          name_singular: 'person',
+          label_singular: 'Person',
+          label_plural: 'People',
+          label_identifier_field: 'name',
+          system: false,
+          retired: false,
+          fields: [],
+        },
+      ],
+    })
+    await type(content, 'Call @Person/Zed')
+    await waitFor(() =>
+      openOptions(container).some((o) =>
+        o.textContent.includes('Create "Zed" as Person'),
+      ),
+    )
+    await press(content, 'Enter')
+    await waitFor(() => made.length > 0)
+    expect(made).toEqual([['person', 'Zed']])
+    const ed = pageEditorIn(PANE)!
+    expect(blockView(ed.page(), 'p1').text).toBe('Call Zed')
+    expect(marksOf(ed.page(), 'p1').find((m) => m.name === 'link')?.value).toBe(
+      '/notes?target=Zed',
     )
   })
 })
