@@ -23,7 +23,10 @@ export async function waitForSavedModel(page, modelRef, { timeout = 30_000 } = {
     remaining = deadline - performance.now()
     // The final timer can wake early. Do not turn that wake into another read.
     if (remaining <= 100) {
-      if (remaining > 0) await delay(Math.ceil(remaining))
+      while (remaining > 0) {
+        await delay(Math.ceil(remaining))
+        remaining = deadline - performance.now()
+      }
       break
     }
     await delay(100)
