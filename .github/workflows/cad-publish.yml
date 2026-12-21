@@ -19,6 +19,18 @@ on:
       run_id:
         description: The CAD WebAssembly run whose package to publish
         required: true
+      run_attempt:
+        description: Exact reviewed producer attempt number
+        required: true
+      artifact_id:
+        description: Immutable artifact ID from that attempt
+        required: true
+      approved_qualification_id:
+        description: Independently reviewed qualification ID for this SHA and unit
+        required: true
+      approved_sha:
+        description: Full reviewed candidate SHA
+        required: true
       unit:
         description: The unit to publish
         required: true
@@ -55,10 +67,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
+          APPROVED_ATTEMPT: ${{ inputs.run_attempt }}
+          APPROVED_ARTIFACT: ${{ inputs.artifact_id }}
+          APPROVED_QUALIFICATION: ${{ inputs.approved_qualification_id }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
           UNIT: ${{ inputs.unit }}
         run: |
-          case "$RUN_ID" in *[!0-9]*|'') echo "run_id must be a number" >&2; exit 1 ;; esac
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          for value in "$RUN_ID" "$APPROVED_ATTEMPT" "$APPROVED_ARTIFACT"; do
+            echo "$value" | grep -Eq '^[1-9][0-9]*$' ||
+              { echo "run, attempt and artifact IDs must be positive integers" >&2; exit 1; }
+          done
+          case "$UNIT" in spatial|studio) ;; *) exit 1 ;; esac
+          echo "$APPROVED_QUALIFICATION" | grep -Eq '^[0-9a-f]{64}$'
+          attempt="$APPROVED_ATTEMPT"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$attempt")"
+          [ "$(jq -r .id <<< "$run")" = "$RUN_ID" ] ||
+            { echo "attempt belongs to another run" >&2; exit 1; }
+          [ "$(jq -r .run_attempt <<< "$run")" = "$attempt" ] ||
+            { echo "attempt response differs from approval" >&2; exit 1; }
           path="$(echo "$run" | jq -r .path)"
           status="$(echo "$run" | jq -r .status)"
           sha="$(echo "$run" | jq -r .head_sha)"
@@ -67,19 +93,50 @@ jobs:
           [ "$status" = completed ] || { echo "run $RUN_ID is $status" >&2; exit 1; }
           [ "$repo" = "$GITHUB_REPOSITORY" ] || { echo "run $RUN_ID is in $repo" >&2; exit 1; }
           echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "no head commit" >&2; exit 1; }
-          job="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq ".jobs[] | select(.name == \"Build $UNIT\") | .conclusion")"
-          [ "$job" = success ] || { echo "Build $UNIT in run $RUN_ID concluded ${job:-never}" >&2; exit 1; }
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          [ "$sha" = "$APPROVED_SHA" ] || { echo "run head differs from approved SHA" >&2; exit 1; }
+          [ "$(echo "$run" | jq -r .head_repository.full_name)" = "$GITHUB_REPOSITORY" ] ||
+            { echo "fork candidate refused" >&2; exit 1; }
+          event="$(echo "$run" | jq -r .event)"
+          case "$event" in pull_request|push|workflow_dispatch) ;; *) exit 1 ;; esac
+          jobs="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$attempt/jobs?per_page=100")"
+          jq -e --arg build "Build $UNIT" --arg sha "$sha" '
+            [.[].jobs[]] as $jobs |
+            all([$build, "CAD release scripts"][]; . as $name |
+              [$jobs[] | select(.name == $name) | [.head_sha, .status, .conclusion]] == [[$sha, "completed", "success"]])
+          ' <<< "$jobs" >/dev/null
+          artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100")"
+          artifact="$(jq -er --arg name "cad-$UNIT-attempt-$attempt" --arg sha "$sha" --arg id "$APPROVED_ARTIFACT" --arg run "$RUN_ID" '
+            [.[].artifacts[] | select((.id | tostring) == $id and .name == $name and .expired == false and .workflow_run.head_sha == $sha and (.workflow_run.id | tostring) == $run)]
+            | if length == 1 then .[0].id else error("expected exactly one live attempt artifact") end
+          ' <<< "$artifacts")"
+          {
+            echo "artifact=$artifact"
+            echo "attempt=$attempt"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
       - name: Check out the candidate's sources as data
         env:
           SHA: ${{ steps.run.outputs.sha }}
         run: |
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY" "$SHA"
           git -c core.hooksPath=/dev/null worktree add --detach "$RUNNER_TEMP/candidate" "$SHA"
+      - name: Match the candidate to the trusted qualification recipe
+        env:
+          UNIT: ${{ inputs.unit }}
+          APPROVED_QUALIFICATION: ${{ inputs.approved_qualification_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import { join } from "node:path"
+          import { verifyQualificationApproval } from "./scripts/cad/publish.mjs"
+          await verifyQualificationApproval(
+            join(process.env.RUNNER_TEMP, "candidate"),
+            process.env.UNIT,
+            process.env.APPROVED_QUALIFICATION,
+          )
+          JS
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cad-${{ inputs.unit }}
+          artifact-ids: ${{ steps.run.outputs.artifact }}
           path: ${{ runner.temp }}/package
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
@@ -87,6 +144,9 @@ jobs:
         env:
           UNIT: ${{ inputs.unit }}
           SHA: ${{ steps.run.outputs.sha }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ steps.run.outputs.attempt }}
+          APPROVED_QUALIFICATION: ${{ inputs.approved_qualification_id }}
           THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
           THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
           THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID }}
@@ -98,13 +158,13 @@ jobs:
           set -o pipefail
           node scripts/cad/publish.mjs "$UNIT" "$RUNNER_TEMP/package" \
             --root "$RUNNER_TEMP/candidate" --commit "$SHA" --repository "$GITHUB_REPOSITORY" \
+            --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --approved-qualification-id "$APPROVED_QUALIFICATION" \
             | tee "$RUNNER_TEMP/publish.log"
           {
             echo "### $UNIT published from $SHA"
+            echo "Producer run $RUN_ID, attempt $RUN_ATTEMPT, artifact ${{ steps.run.outputs.artifact }}"
             echo
-            echo 'Commit this entry to `vendor/cad/releases.lock.json`:'
+            echo 'Commit this entry to vendor/cad/releases.lock.json:'
             echo
-            echo '```json'
-            sed -n '/^{/,$p' "$RUNNER_TEMP/publish.log"
-            echo '```'
+            awk '/^{/ { entry = 1 } entry { print "    " $0 }' "$RUNNER_TEMP/publish.log"
           } >> "$GITHUB_STEP_SUMMARY"

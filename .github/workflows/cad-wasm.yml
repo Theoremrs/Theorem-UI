@@ -32,6 +32,7 @@ jobs:
     outputs:
       spatial: ${{ steps.plan.outputs.spatial }}
       studio: ${{ steps.plan.outputs.studio }}
+      selected: ${{ steps.plan.outputs.selected }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -42,19 +43,17 @@ jobs:
       - name: Compute input IDs and what the lock already selects
         id: plan
         run: |
-          node --input-type=module -e '
-            import { readFile, appendFile } from "node:fs/promises"
-            import { computeIdentity, LOCK_FILE } from "./scripts/cad/identity.mjs"
-            const { identity } = await computeIdentity()
-            const lock = JSON.parse(await readFile(LOCK_FILE, "utf8").catch(() => "{}"))
-            for (const unit of ["spatial", "studio"]) {
-              const entry = lock.units?.[unit]
-              const selected = entry?.releaseId && entry.inputId === identity[unit].inputId
-              const plan = selected ? "selected" : "build"
-              console.log(`${unit} ${identity[unit].inputId} ${plan}`)
-              await appendFile(process.env.GITHUB_OUTPUT, `${unit}=${plan}\n`)
+          node --input-type=module <<'JS'
+            import { appendFile } from "node:fs/promises"
+            import { plan } from "./scripts/cad/plan.mjs"
+            const decisions = await plan(new URL("./", import.meta.url))
+            const outputs = {
+              ...decisions,
+              selected: JSON.stringify(decisions.selected),
             }
-          '
+            for (const [key, value] of Object.entries(outputs))
+              await appendFile(process.env.GITHUB_OUTPUT, `${key}=${value}\n`)
+          JS
 
   spatial:
     name: Build spatial
@@ -63,8 +62,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      CC_wasm32_unknown_unknown: clang-18
-      AR_wasm32_unknown_unknown: llvm-ar-18
+      CAD_HOST_RUST: '1.96.1'
+      CAD_TARGET_RUST: '1.96.1'
+      CAD_BINDGEN: '0.2.127'
+      CAD_UNIT: spatial
+      CAD_MEASURE_ROOT: /tmp/theorem-cad-builder-measure
+      THEOREM_CAD_BUILDER_OBSERVATION: /tmp/theorem-cad-builder-measure/observation.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -75,17 +78,16 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.3'
-      # vendor/cad/units.json declares these; identity.mjs refuses a mismatch.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: '1.96.1'
-          targets: wasm32-unknown-unknown
-      - name: Install the declared wasm-bindgen
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.127
-      - name: Build
-        run: SPATIAL_OUT="$RUNNER_TEMP/cad/spatial" sh spatial/build.sh
+      - name: Check trace support before provisioning
+        run: sh scripts/cad/ensure-trace.sh
+      - name: Provision measured LLVM
+        run: bash scripts/cad/builder-measure/provision.sh llvm
+      - name: Observe Rust and bindgen setup
+        run: python3 -I -B scripts/cad/build-evidence.py setup "$CAD_UNIT" bash scripts/cad/builder-measure/provision.sh rust
+      - name: Verify effective builder and compile
+        run: python3 -I -B scripts/cad/build-evidence.py compile "$CAD_UNIT" node scripts/cad/builder-measure/build.mjs
       - name: Package with its manifest
-        run: THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" THEOREM_CAD_RUSTC="$(rustc --version)" node scripts/cad/package.mjs spatial "$RUNNER_TEMP/cad/spatial"
+        run: THEOREM_CAD_VERIFY_BUILDER=1 THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" node scripts/cad/package.mjs spatial "$RUNNER_TEMP/cad/spatial"
       - name: Load it and call into it
         run: node scripts/cad/qualify.mjs spatial "$RUNNER_TEMP/cad/spatial"
       - name: Install locked dependencies
@@ -93,10 +95,11 @@ jobs:
       - name: Stage the candidate and run the app's CAD tests against it
         run: |
           node scripts/cad/stage.mjs --candidate --from spatial="$RUNNER_TEMP/cad/spatial"
+          node scripts/cad/qualify-browser.mjs spatial
           bun test src/lib/patch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cad-spatial
+          name: cad-spatial-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cad/spatial
           if-no-files-found: error
           retention-days: 30
@@ -108,9 +111,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      CC_wasm32_unknown_unknown: clang-18
-      AR_wasm32_unknown_unknown: llvm-ar-18
-      CADRS_SRC: ${{ github.workspace }}/.studio/src
+      CAD_HOST_RUST: '1.96.1'
+      CAD_TARGET_RUST: 'nightly-2026-10-21'
+      CAD_BINDGEN: '0.2.128'
+      CAD_UNIT: studio
+      CAD_MEASURE_ROOT: /tmp/theorem-cad-builder-measure
+      THEOREM_CAD_BUILDER_OBSERVATION: /tmp/theorem-cad-builder-measure/observation.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -118,31 +124,90 @@ jobs:
           # Build the reviewed head, not GitHub's synthetic merge commit: the
           # publisher checks the package against the run's head commit.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      # Upstream's rust-toolchain.toml (the nightly units.json declares) is
-      # installed by rustup when cargo first runs in the CADrs checkout.
-      - name: Install the declared wasm-bindgen
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
-      - name: Build inside CADrs's workspace with the frozen lock
-        run: STUDIO_OUT="$RUNNER_TEMP/cad/studio" sh studio/build.sh
+      - name: Check trace support before provisioning
+        run: sh scripts/cad/ensure-trace.sh
+      - name: Provision measured LLVM
+        run: bash scripts/cad/builder-measure/provision.sh llvm
+      - name: Observe Rust and bindgen setup
+        run: python3 -I -B scripts/cad/build-evidence.py setup "$CAD_UNIT" bash scripts/cad/builder-measure/provision.sh rust
+      - name: Verify effective builder and compile
+        run: python3 -I -B scripts/cad/build-evidence.py compile "$CAD_UNIT" node scripts/cad/builder-measure/build.mjs
       # CADrs's .cargo/config.toml links native Linux builds with clang and
       # mold; the wasm build above does not use it, the native tests do.
       - name: Install mold for the native tests
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mold
       - name: Run Studio's native tests on the same lock
-        working-directory: .studio/src
-        run: cargo test --locked -p theorem_studio
+        run: |
+          python3 -I -B scripts/cad/build-evidence.py native studio bash -e <<'NATIVE'
+          cd .studio/src
+          cargo "+$CAD_TARGET_RUST" test --locked -p theorem_studio
+          NATIVE
       - name: Package with its manifest
         run: |
-          rustc_version="$(cd .studio/src && rustc --version)"
-          THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" THEOREM_CAD_RUSTC="$rustc_version" node scripts/cad/package.mjs studio "$RUNNER_TEMP/cad/studio"
+          THEOREM_CAD_VERIFY_BUILDER=1 THEOREM_CAD_COMMIT="$(git rev-parse HEAD)" node scripts/cad/package.mjs studio "$RUNNER_TEMP/cad/studio"
       - name: Decompress once, load it and call into it
         run: node scripts/cad/qualify.mjs studio "$RUNNER_TEMP/cad/studio"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Stage Studio and qualify in Chromium
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          node scripts/cad/stage.mjs --candidate --from studio="$RUNNER_TEMP/cad/studio"
+          node scripts/cad/qualify-browser.mjs studio
+          bun test src/server/cad-studio.test.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cad-studio
+          name: cad-studio-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cad/studio
           if-no-files-found: error
           retention-days: 30
+
+  selected:
+    name: Requalify selected ${{ matrix.release.unit }}
+    needs: identity
+    if: needs.identity.outputs.selected != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.identity.outputs.selected) }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check trace support before selected qualification
+        run: sh scripts/cad/ensure-trace.sh
+      - name: Retrieve the selected run artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cad-${{ matrix.release.unit }}-attempt-${{ matrix.release.attempt }}
+          path: ${{ runner.temp }}/selected
+          run-id: ${{ matrix.release.run }}
+          github-token: ${{ github.token }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Verify selected bytes and run WASM qualification
+        env:
+          UNIT: ${{ matrix.release.unit }}
+        run: |
+          python3 -I -B scripts/cad/build-evidence.py selected "$UNIT" bash -e <<'QUALIFY'
+          bun install --frozen-lockfile --ignore-scripts
+          node scripts/cad/stage.mjs --selected --from "$UNIT=$RUNNER_TEMP/selected"
+          node scripts/cad/qualify.mjs "$UNIT" "$RUNNER_TEMP/selected"
+          node scripts/cad/qualify-browser.mjs "$UNIT"
+          if [ "$UNIT" = spatial ]; then
+            bun test src/lib/patch
+          else
+            bun test src/server/cad-studio.test.ts
+          fi
+          QUALIFY
 
   scripts:
     name: CAD release scripts
@@ -152,40 +217,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: '1.4.3'
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
       - name: Identity, publication and deploy preflight against a fake store
         run: node --test scripts/cad/cad-release.test.mjs
+      - name: CAD evidence parser fixtures
+        run: python3 -I -B scripts/cad/build-evidence-test.py
       - name: The Studio route
         run: bun test src/server/cad-studio.test.ts
 
   # One check that always reports, so branch protection can require it whether
-  # or not a unit needed building. It passes when every unit is either selected
-  # by the lock or built and qualified here. A lock that does not yet select a
+  # or not a unit needed building. The job that qualifies each unit must pass,
+  # including requalification on selected hits. A lock that does not yet select a
   # release fails it with what to do: publish this run's package, then commit
   # the lock entry the publisher prints.
   cad:
     name: CAD releases
-    needs: [identity, spatial, studio, scripts]
+    needs: [identity, spatial, studio, selected, scripts]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Builds and qualification
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS" | node -e '
-            const needs = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
-            const bad = Object.entries(needs).filter(([, job]) => !["success", "skipped"].includes(job.result))
-            for (const [name, job] of bad) console.error(`${name}: ${job.result}`)
-            if (bad.length || needs.identity.result !== "success" || needs.scripts.result !== "success") process.exit(1)
-          '
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+          node --input-type=module <<'JS'
+          import { plan, verifyJobs } from "./scripts/cad/plan.mjs"
+          verifyJobs(JSON.parse(process.env.RESULTS), await plan(new URL("./", import.meta.url)))
+          JS
       - name: The lock selects a release for every unit
         run: |
           if ! node scripts/cad/identity.mjs --check-lock; then

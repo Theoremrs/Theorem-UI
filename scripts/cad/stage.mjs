@@ -16,7 +16,8 @@
 //       Stage packages built by scripts/cad/package.mjs. --candidate (the
 //       qualification lane) requires each package to be built from these exact
 //       sources. --local (an explicit local source build) checks only that each
-//       package is internally consistent.
+//       package is internally consistent. --selected verifies a retained Actions
+//       package against the exact lock entry for credential-free requalification.
 //
 // Spatial lands at src/spatial-wasm, the app's existing import boundary.
 // Studio lands at .studio/v1/<release-id>/, which src/server/cad-studio.ts
@@ -37,6 +38,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  canonical,
   LOCK_FILE,
   UNIT_NAMES,
   computeIdentity,
@@ -45,6 +47,7 @@ import {
 } from './identity.mjs'
 import {
   ReleaseError,
+  lockEntry,
   r2Settings,
   r2Store,
   readVerifiedRelease,
@@ -108,6 +111,14 @@ export async function stage({
       )
     lock = JSON.parse(await readFile(join(root, LOCK_FILE), 'utf8'))
   }
+  if (mode === 'selected') {
+    lock = JSON.parse(await readFile(join(root, LOCK_FILE), 'utf8'))
+    const problems = (await lockProblems(root)).filter((problem) =>
+      !problem.unit || Object.hasOwn(from, problem.unit),
+    )
+    if (problems.length)
+      throw new ReleaseError(problems[0].code, problems[0].message)
+  }
   // A failed stage must not leave an earlier receipt for vite.config.ts to trust.
   const receiptPath = join(root, '.cad-release.json')
   const previous =
@@ -136,6 +147,13 @@ export async function stage({
       )
     } else {
       release = await readPackage(resolve(from[name]), name, declaredUnit)
+      if (mode === 'selected') {
+        const entry = lockEntry(release.manifest, release.manifestBytes)
+        if (Object.keys(entry).some((field) =>
+          canonical(entry[field]) !== canonical(lock.units[name][field]),
+        ))
+          throw new ReleaseError('manifest_mismatch', `${name} artifact differs from its selected release`)
+      }
       if (
         mode === 'candidate' &&
         release.manifest.inputId !== identity[name].inputId
@@ -145,6 +163,8 @@ export async function stage({
           `${name} package was built from input ${release.manifest.inputId}; these sources are ${identity[name].inputId}`,
         )
     }
+    if (mode === 'candidate' && release.manifest.qualificationId !== identity[name].qualificationId)
+      throw new ReleaseError('qualification_mismatch', `${name} package names other qualification inputs`)
     releases.push([name, declaredUnit, release])
   }
   const staged = previous?.mode === mode ? { ...previous.units } : {}
@@ -174,6 +194,7 @@ function parse(argv) {
     const arg = argv[at]
     if (arg === '--deploy') mode = 'deploy'
     else if (arg === '--candidate') mode = 'candidate'
+    else if (arg === '--selected') mode = 'selected'
     else if (arg === '--local') mode = 'local'
     else if (arg === '--from') {
       const [unit, dir] = (argv[++at] ?? '').split('=')

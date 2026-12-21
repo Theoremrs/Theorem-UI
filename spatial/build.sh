@@ -10,14 +10,14 @@
 set -eu
 cd "$(dirname "$0")"
 out="${SPATIAL_OUT:-$(pwd)/../src/spatial-wasm}"
-want="$(node -p "require('../vendor/cad/units.json').units.spatial.wasmBindgen")"
+want="$("${CAD_NODE:-node}" -p "require('../vendor/cad/units.json').units.spatial.wasmBindgen")"
 wasm_bindgen="${SPATIAL_WASM_BINDGEN:-wasm-bindgen}"
 have="$("$wasm_bindgen" --version 2>/dev/null | cut -d' ' -f2 || true)"
 if [ "$have" != "$want" ]; then
   echo "wasm-bindgen-cli $want is needed (found: ${have:-none})" >&2
   exit 1
 fi
-cargo build --locked --release --target wasm32-unknown-unknown
-target=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+"${CAD_CARGO:-cargo}" build --locked --release --target wasm32-unknown-unknown
+target=$("${CAD_CARGO:-cargo}" metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 "$wasm_bindgen" --target web --out-dir "$out" \
   "$target/wasm32-unknown-unknown/release/theorem_spatial_cadrs.wasm"

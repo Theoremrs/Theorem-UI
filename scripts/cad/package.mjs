@@ -13,47 +13,20 @@
 // releaseIdOf), so the same input with different bytes is a different release
 // and never replaces one already published.
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   RELEASE_SCHEMA,
   UNIT_NAMES,
-  cadSubprocessEnv,
   computeIdentity,
   defaultRoot,
   releaseIdOf,
+  verifyBuildTools,
 } from './identity.mjs'
 
 const digest = (algorithm, bytes) =>
   createHash(algorithm).update(bytes).digest('hex')
-
-function fingerprint(unit) {
-  const run = (command, args) => {
-    try {
-      return execFileSync(command, args, {
-        encoding: 'utf8',
-        env: cadSubprocessEnv(),
-      })
-        .trim()
-        .split('\n')[0]
-    } catch {
-      return null
-    }
-  }
-  const bindgen =
-    (unit === 'studio'
-      ? process.env.CADRS_WASM_BINDGEN
-      : process.env.SPATIAL_WASM_BINDGEN) || 'wasm-bindgen'
-  return {
-    os: process.env.ImageOS ?? process.platform,
-    image: process.env.ImageVersion ?? null,
-    rustc: process.env.THEOREM_CAD_RUSTC ?? null,
-    wasmBindgen: run(bindgen, ['--version']),
-    clang: run(process.env.CC_wasm32_unknown_unknown || 'clang', ['--version']),
-  }
-}
 
 export async function packageUnit(unit, dir, root = defaultRoot) {
   if (!UNIT_NAMES.includes(unit)) throw new Error(`unknown unit ${unit}`)
@@ -80,6 +53,10 @@ export async function packageUnit(unit, dir, root = defaultRoot) {
     })
   }
   const { inputId, qualificationId, input } = identity[unit]
+  const tools = process.env.THEOREM_CAD_VERIFY_BUILDER === '1'
+    ? JSON.parse(await readFile(process.env.THEOREM_CAD_BUILDER_OBSERVATION, 'utf8'))
+    : null
+  if (tools) verifyBuildTools(units, unit, tools, input)
   const manifest = {
     schema: RELEASE_SCHEMA,
     unit,
@@ -108,7 +85,7 @@ export async function packageUnit(unit, dir, root = defaultRoot) {
             workflow: process.env.GITHUB_WORKFLOW ?? null,
           }
         : null,
-      builder: fingerprint(unit),
+      builder: tools,
     },
   }
   await writeFile(

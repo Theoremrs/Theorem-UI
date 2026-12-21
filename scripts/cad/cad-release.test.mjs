@@ -20,8 +20,10 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { computeIdentity, lockProblems, sdkVersion } from './identity.mjs'
+import { runVerifiedBuild } from './builder-measure/build.mjs'
+import { plan, verifyJobs } from './plan.mjs'
 import { packageUnit } from './package.mjs'
 import { publish, writeLockEntry } from './publish.mjs'
 import { releaseKey, inputKey } from './release.mjs'
@@ -100,6 +102,26 @@ async function fixture() {
       'vendor/cad',
       'package.json',
       '.gitignore',
+      '.github/workflows/cad-wasm.yml',
+      'scripts/cad',
+      'bun.lock',
+      'bunfig.toml',
+      'test/happy-dom.ts',
+      'test/vite-imports.ts',
+      'tsconfig.json',
+      'vendor/*.tgz',
+      'patches',
+      'src/lib/canvas/scoped-views.ts',
+      'src/components/patch/patch-canvas.tsx',
+      'src/components/canvas-host/shared-canvas-host.tsx',
+      'src/components/ui/cdf-profile-scope.tsx',
+      'src/lib/patch',
+      'src/lib/spatial-xanadu',
+      'src/lib/theorem',
+      'src/lib/tracker',
+      'src/routes/_chat/spaces.tsx',
+      'src/stories/patch-canvas-story*',
+      'src/server/cad-studio*.ts',
     ],
     { cwd: repo, encoding: 'utf8' },
   )
@@ -262,9 +284,6 @@ describe('input identity (AC02)', () => {
   test('a file outside every unit changes nothing', async () => {
     const copy = await fixture()
     await edit(copy, 'README.md', () => '# chat change\n')
-    await edit(copy, 'package.json', (text) =>
-      text.replace('"type": "module"', '"type": "module" '),
-    )
     assert.deepEqual(await ids(copy), base)
   })
 
@@ -277,6 +296,86 @@ describe('input identity (AC02)', () => {
     )
     const next = await ids(copy)
     assert.equal(next.studio, base.studio)
+    assert.notEqual(next.studioQ, base.studioQ)
+  })
+
+  for (const [path, unit, other] of [
+    ['spatial/Cargo.lock', 'spatial', 'studio'],
+    ['studio/Cargo.lock', 'studio', 'spatial'],
+    ['studio/Cargo.toml', 'studio', 'spatial'],
+    ['spatial/vendor/cadrs_featurescript/src/lib.rs', 'spatial', 'studio'],
+  ]) {
+    test(`changing ${path} invalidates only ${unit}`, async () => {
+      const copy = await fixture()
+      await edit(copy, path, (text) => text + '\n')
+      const next = await ids(copy)
+      assert.notEqual(next[unit], base[unit])
+      assert.equal(next[other], base[other])
+    })
+  }
+
+  test('a reviewed fingerprint change invalidates only the affected unit', async () => {
+    const copy = await fixture()
+    await edit(copy, 'vendor/cad/units.json', (text) => {
+      const units = JSON.parse(text)
+      units.units.studio.toolFingerprint = 'b'.repeat(64)
+      return JSON.stringify(units)
+    })
+    const next = await ids(copy)
+    assert.equal(next.spatial, base.spatial)
+    assert.notEqual(next.studio, base.studio)
+  })
+
+  test('refuses a missing mandatory CADrs revision', async () => {
+    const copy = await fixture()
+    await edit(copy, 'spatial/Cargo.toml', (text) =>
+      text.replace(/, rev = "[0-9a-f]{40}"/, ''),
+    )
+    await assert.rejects(computeIdentity(copy), refusal('upstream_pin'))
+  })
+
+  test('rejects a hosted runner declaration that disagrees with the jobs', async () => {
+    const copy = await fixture()
+    await edit(copy, 'vendor/cad/units.json', (text) =>
+      text.replace('ubuntu-24.04', 'ubuntu-26.04'),
+    )
+    await assert.rejects(computeIdentity(copy), refusal('declaration_mismatch'))
+  })
+
+  test('test dependencies and the workflow recipe affect qualification only', async () => {
+    for (const [path, spatial, studio] of [
+      ['src/lib/patch/api.test.ts', true, false],
+      ['src/server/cad-studio.test.ts', true, true],
+      ['bun.lock', true, true],
+      ['.github/workflows/cad-wasm.yml', true, true],
+    ]) {
+      const copy = await fixture()
+      await edit(copy, path, (text) => text + '\n')
+      const next = await ids(copy)
+      assert.equal(next.spatial, base.spatial, path)
+      assert.equal(next.studio, base.studio, path)
+      assert.equal(next.spatialQ !== base.spatialQ, spatial, path)
+      assert.equal(next.studioQ !== base.studioQ, studio, path)
+    }
+  })
+
+  test('changing the Studio gzip recipe leaves Spatial reusable', async () => {
+    const copy = await fixture()
+    await edit(copy, 'vendor/cad/units.json', (text) =>
+      text.replace('"gzipLevel": 9', '"gzipLevel": 8'),
+    )
+    const next = await ids(copy)
+    assert.notEqual(next.studio, base.studio)
+    assert.equal(next.spatial, base.spatial)
+  })
+
+  test('editing the qualification program changes qualification IDs only', async () => {
+    const copy = await fixture()
+    await edit(copy, 'scripts/cad/qualify.mjs', (text) => text + '\n// revision\n')
+    const next = await ids(copy)
+    assert.equal(next.spatial, base.spatial)
+    assert.equal(next.studio, base.studio)
+    assert.notEqual(next.spatialQ, base.spatialQ)
     assert.notEqual(next.studioQ, base.studioQ)
   })
 
@@ -308,7 +407,212 @@ async function published() {
   return { root, store }
 }
 
+async function pendingSelection(root, names) {
+  const { identity } = await computeIdentity(root)
+  await edit(root, 'vendor/cad/releases.lock.json', (text) => {
+    const lock = JSON.parse(text)
+    for (const name of names) {
+      lock.units[name] = {
+        inputId: identity[name].inputId,
+        qualificationId: identity[name].qualificationId,
+        abi: identity[name].input.declaration.abi,
+        releaseId: null,
+      }
+    }
+    return JSON.stringify(lock)
+  })
+}
+
+test('gate binds decisions and the exact selected matrix to the lock', async () => {
+  const { root } = await published()
+  await edit(root, 'vendor/cad/releases.lock.json', (text) => {
+    const lock = JSON.parse(text)
+    for (const [index, unit] of Object.values(lock.units).entries())
+      unit.provenance.run = { id: String(100 + index), attempt: '2', workflow: 'CAD WebAssembly' }
+    return JSON.stringify(lock)
+  })
+  const expected = await plan(pathToFileURL(`${root}/`))
+  const results = {
+    identity: { result: 'success', outputs: {
+      spatial: 'selected', studio: 'selected', selected: JSON.stringify(expected.selected),
+    } },
+    scripts: { result: 'success' },
+    spatial: { result: 'skipped' },
+    studio: { result: 'skipped' },
+    selected: { result: 'success' },
+  }
+  verifyJobs(results, expected)
+  const [spatial, studio] = expected.selected
+  for (const matrix of [[], [spatial, spatial], [spatial, { ...studio, run: '999' }],
+    [spatial, { ...studio, attempt: '1' }], [spatial, studio, studio]]) {
+    results.identity.outputs.selected = JSON.stringify(matrix)
+    assert.throws(() => verifyJobs(results, expected), /plan differs/)
+  }
+  results.identity.outputs = { spatial: 'build', studio: 'build', selected: '[{}]' }
+  assert.throws(() => verifyJobs(results, expected), /plan differs/)
+})
+
+async function observedBuild(root, unit) {
+  const { units, identity } = await computeIdentity(root)
+  const input = identity[unit].input
+  const observed = JSON.parse(await readFile(join(root, 'vendor/cad/builder', `${unit}.json`)))
+  observed.build_script = input.files.find(({ path }) => path === `${unit}/build.sh`).sha256
+  return { units, input, observed, qualificationId: identity[unit].qualificationId }
+}
+
+test('reviewed tools pass and drift refuses before the compile callback', async () => {
+  for (const unit of ['spatial', 'studio']) {
+    const { units, input, observed } = await observedBuild(repo, unit)
+    assert.equal(runVerifiedBuild(units, unit, observed, input, () => 'compile'), 'compile')
+    const fields = [
+      'bindgen', 'clang', 'archiver', 'wasm_linker', 'host_linker', 'node',
+      'host_cc', 'bindgen_host_rust', 'bindgen_install_lock', 'bindgen_install_flags',
+      'build_script', 'target_libraries', ...(unit === 'studio' ? ['gzip', 'gzip_flags'] : []),
+    ]
+    for (const field of fields)
+      assert.throws(() => runVerifiedBuild(units, unit, { ...observed, [field]: null }, input,
+        () => assert.fail('drift reached compilation')), refusal('builder_mismatch'))
+  }
+})
+
+test('tampered observation cannot reach release storage', async () => {
+  const root = await fixture()
+  const dir = await candidate(root, 'studio')
+  const { observed, qualificationId } = await observedBuild(root, 'studio')
+  await edit(dir, 'manifest.json', (text) => {
+    const manifest = JSON.parse(text)
+    manifest.provenance.run = { id: '123', attempt: '1', workflow: 'CAD WebAssembly' }
+    manifest.provenance.builder = { ...observed, gzip: null }
+    return JSON.stringify(manifest)
+  })
+  const publishers = [publish]
+  if (process.env.CAD_BOOTSTRAP_TEST_ROOT)
+    publishers.push((await import(join(process.env.CAD_BOOTSTRAP_TEST_ROOT, 'scripts/cad/publish.mjs'))).publish)
+  for (const publishCandidate of publishers)
+    await assert.rejects(publishCandidate({
+      root, unit: 'studio', packageDir: dir, commit: COMMIT,
+      runId: '123', runAttempt: '1', approvedQualificationId: qualificationId,
+      env: ENV('PUBLISH'), fetchImpl: () => assert.fail('builder drift reached storage'),
+    }), refusal('builder_mismatch'))
+})
+
 describe('publication (AC05)', () => {
+  test('refuses historical qualification on a new candidate before storage', async () => {
+    const root = await fixture()
+    const dir = await candidate(root, 'studio')
+    await edit(root, 'studio/tests/studio.rs', (text) => text + '\n// revised qualification\n')
+    const unexpectedFetch = () => assert.fail('publication touched storage')
+    await assert.rejects(publish({
+      root, unit: 'studio', packageDir: dir, commit: COMMIT,
+      env: ENV('PUBLISH'), fetchImpl: unexpectedFetch,
+    }), refusal('qualification_mismatch'))
+    await assert.rejects(stage({
+      root, mode: 'candidate', from: { studio: dir },
+    }), refusal('qualification_mismatch'))
+  })
+
+  test('refuses candidate provenance from another run before storage', async () => {
+    const root = await fixture()
+    const dir = await candidate(root, 'studio')
+    const approvedQualificationId = (await ids(root)).studioQ
+    await assert.rejects(publish({
+      root, unit: 'studio', packageDir: dir, commit: COMMIT,
+      approvedQualificationId, runId: '123', runAttempt: '2',
+      env: ENV('PUBLISH'), fetchImpl: () => assert.fail('publication touched storage'),
+    }), refusal('provenance'))
+  })
+
+  for (const [path, modify, code] of [
+    ['scripts/cad/cad-release.test.mjs', (text) => text + '\n// changed test\n', 'qualification_approval'],
+    ['src/server/cad-studio.test.ts', (text) => text + '\n// changed route test\n', 'qualification_approval'],
+    ['test/happy-dom.ts', (text) => text + '\n// changed preload\n', 'qualification_approval'],
+    ['test/vite-imports.ts', (text) => text + '\n// changed import preload\n', 'qualification_approval'],
+    ['vendor/cad/units.json', (text) => {
+      const data = JSON.parse(text)
+      data.qualification = data.qualification.filter((file) => file !== 'test/happy-dom.ts')
+      return JSON.stringify(data)
+    }, 'recipe_unapproved'],
+  ]) {
+    test(`refuses self-consistent changed qualification input ${path} before storage`, async () => {
+      const root = await fixture()
+      const approvedQualificationId = (await ids(root)).studioQ
+      await edit(root, path, modify)
+      const dir = await candidate(root, 'studio')
+      const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+      assert.notEqual(manifest.qualificationId, approvedQualificationId)
+      assert.equal(manifest.qualificationId, (await ids(root)).studioQ)
+      for (const publishCandidate of [publish, ...(process.env.CAD_BOOTSTRAP_TEST_ROOT
+        ? [(await import(join(process.env.CAD_BOOTSTRAP_TEST_ROOT, 'scripts/cad/publish.mjs'))).publish]
+        : [])]) {
+        await assert.rejects(publishCandidate({
+          root, unit: 'studio', packageDir: dir, commit: COMMIT, approvedQualificationId,
+          env: ENV('PUBLISH'), fetchImpl: () => assert.fail('publication touched storage'),
+        }), refusal(code))
+      }
+    })
+  }
+
+  test('all declared local dependency bytes bind both trusted approvals', async () => {
+    const root = await fixture()
+    const base = await ids(root)
+    const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+    const paths = [...Object.values(pkg.patchedDependencies),
+      ...Object.values(pkg.dependencies).filter((value) => value.startsWith('file:')).map((value) => value.slice(5))]
+    assert.equal(paths.length, 7)
+    const publishers = [publish]
+    if (process.env.CAD_BOOTSTRAP_TEST_ROOT)
+      publishers.push((await import(join(process.env.CAD_BOOTSTRAP_TEST_ROOT, 'scripts/cad/publish.mjs'))).publish)
+    for (const path of paths) {
+      const file = join(root, path)
+      const bytes = await readFile(file)
+      try {
+        await writeFile(file, Buffer.concat([bytes, Buffer.from('changed')]))
+        const next = await ids(root)
+        for (const unit of ['spatial', 'studio']) {
+          assert.equal(next[unit], base[unit], path)
+          assert.notEqual(next[`${unit}Q`], base[`${unit}Q`], path)
+          const packageDir = await candidate(root, unit)
+          for (const publishCandidate of publishers)
+            await assert.rejects(publishCandidate({
+              root, unit, packageDir, commit: COMMIT, approvedQualificationId: base[`${unit}Q`],
+              env: ENV('PUBLISH'), fetchImpl: () => assert.fail('publication touched storage'),
+            }), refusal('qualification_approval'))
+        }
+      } finally {
+        await writeFile(file, bytes)
+      }
+    }
+  })
+
+  test('refuses a missing local dependency file and an uncovered declaration', async () => {
+    const root = await fixture()
+    const path = 'patches/nitro@3.0.260903-beta.patch'
+    const bytes = await readFile(join(root, path))
+    await rm(join(root, path))
+    await assert.rejects(computeIdentity(root), refusal('input_missing'))
+    await writeFile(join(root, path), bytes)
+    await edit(root, 'vendor/cad/units.json', (text) => {
+      const units = JSON.parse(text)
+      units.qualification = units.qualification.filter((input) => input !== path)
+      return JSON.stringify(units)
+    })
+    await assert.rejects(computeIdentity(root), refusal('qualification_dependencies'))
+  })
+
+  test('pre-lock publication accepts a newly reviewed qualification ID', async () => {
+    const root = await fixture()
+    await pendingSelection(root, ['studio'])
+    await edit(root, 'test/happy-dom.ts', (text) => text + '\n// approved revision\n')
+    const dir = await candidate(root, 'studio')
+    const approvedQualificationId = (await ids(root)).studioQ
+    const store = fakeS3()
+    const { entry } = await publish({
+      root, unit: 'studio', packageDir: dir, commit: COMMIT, approvedQualificationId,
+      env: ENV('PUBLISH'), fetchImpl: store.fetchImpl,
+    })
+    assert.equal(entry.qualificationId, approvedQualificationId)
+  })
+
   test('publishes files, then the manifest, then the input mapping', async () => {
     const root = await fixture()
     const store = fakeS3()
@@ -378,6 +682,7 @@ describe('publication (AC05)', () => {
       env: ENV('PUBLISH'),
       fetchImpl: elsewhere.fetchImpl,
     })
+    await pendingSelection(root, ['spatial'])
     await writeLockEntry(root, 'studio', entry)
     await assert.rejects(
       stage({
@@ -389,6 +694,37 @@ describe('publication (AC05)', () => {
       (error) =>
         ['release_missing', 'release_not_selected'].includes(error.code),
     )
+  })
+
+  test('resumes after manifest creation with the original artifact only', async () => {
+    const root = await fixture()
+    const dir = await candidate(root, 'studio')
+    const manifestFile = join(dir, 'manifest.json')
+    const original = await readFile(manifestFile, 'utf8')
+    const manifest = JSON.parse(original)
+    const store = fakeS3({ failAfterPuts: manifest.files.length + 1 })
+    const request = { root, unit: 'studio', packageDir: dir, commit: COMMIT, env: ENV('PUBLISH') }
+    await assert.rejects(
+      publish({ ...request, fetchImpl: store.fetchImpl }),
+      refusal('release_store_unavailable'),
+    )
+    const manifestKey = releaseKey('studio', manifest.releaseId, 'manifest.json')
+    const mappingKey = inputKey('studio', manifest.inputId)
+    assert.ok(store.objects.has(manifestKey))
+    assert.ok(!store.objects.has(mappingKey))
+    const recovered = fakeS3()
+    for (const [key, value] of store.objects) recovered.objects.set(key, value)
+    await writeFile(manifestFile, JSON.stringify({
+      ...manifest,
+      provenance: { ...manifest.provenance, run: { id: '77', attempt: '2', workflow: 'CAD WebAssembly' } },
+    }))
+    await assert.rejects(publish({ ...request, fetchImpl: recovered.fetchImpl }),
+      refusal('release_conflict'))
+    assert.ok(!recovered.objects.has(mappingKey))
+    await writeFile(manifestFile, original)
+    await publish({ ...request, fetchImpl: recovered.fetchImpl })
+    assert.ok(recovered.objects.has(mappingKey))
+    assert.equal(Buffer.from(recovered.objects.get(manifestKey).body).toString(), original)
   })
 
   test('a retry after the fault completes on the same objects', async () => {
@@ -641,6 +977,40 @@ describe('deploy preflight (AC06)', () => {
       'lock_stale',
     ))
 
+  test('requalifies selected artifact bytes with the other unit pending', async () => {
+    const { root } = await published()
+    const dir = await candidate(root, 'studio')
+    await pendingSelection(root, ['spatial'])
+    await edit(root, 'studio/tests/studio.rs', (text) => text + '\n// changed qualification\n')
+    const receipt = await stage({
+      root, mode: 'selected', from: { studio: dir },
+      fetchImpl: () => assert.fail('selected staging touched storage'),
+    })
+    assert.equal(receipt.mode, 'selected')
+    assert.ok(receipt.units.studio)
+    await edit(dir, 'theorem_studio.js', (text) => text + 'wrong bytes')
+    await assert.rejects(
+      stage({ root, mode: 'selected', from: { studio: dir } }),
+      refusal('size_mismatch'),
+    )
+  })
+
+  test('deploy can reuse the immutable release after a qualification-only edit', async () => {
+    const { root, store } = await published()
+    await edit(root, 'studio/tests/studio.rs', (text) => text + '\n// new test\n')
+    assert.deepEqual(await lockProblems(root), [])
+    await stage({ root, mode: 'deploy', env: ENV('READ'), fetchImpl: store.fetchImpl })
+  })
+
+  test('refuses a selection that misstates the stored qualification', () =>
+    refuses(({ root }) =>
+      edit(root, 'vendor/cad/releases.lock.json', (text) => {
+        const lock = JSON.parse(text)
+        lock.units.studio.qualificationId = '0'.repeat(64)
+        return JSON.stringify(lock)
+      }),
+    'manifest_mismatch'))
+
   test('refuses a stale ABI', () =>
     refuses(
       ({ root }) =>
@@ -726,18 +1096,7 @@ describe('deploy preflight (AC06)', () => {
 
   test('refuses a pending selection', async () => {
     const root = await fixture()
-    // Pending: the lock names each unit's inputs but selects no release, as it
-    // does between a source change and its publication.
-    const lockPath = join(root, 'vendor/cad/releases.lock.json')
-    const lock = JSON.parse(await readFile(lockPath, 'utf8'))
-    for (const [unit, entry] of Object.entries(lock.units))
-      lock.units[unit] = {
-        inputId: entry.inputId,
-        qualificationId: entry.qualificationId,
-        abi: entry.abi,
-        releaseId: null,
-      }
-    await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
+    await pendingSelection(root, ['spatial', 'studio'])
     await assert.rejects(
       stage({
         root,

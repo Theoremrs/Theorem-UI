@@ -33,10 +33,88 @@ or CSS change does not rebuild CAD.
 `node scripts/cad/identity.mjs` prints both input IDs. A unit's ID changes when
 any of its declared input files (tracked or untracked, not ignored), its
 declaration in `units.json`, the builder declaration, or (Studio) the CADrs
-revision changes, and for nothing else. Studio's tests are a separate
-qualification digest: changing them requalifies without changing the input.
-`identity.mjs` refuses when the declarations and the locks disagree (spatial's
-toolchain file, either lock's wasm-bindgen).
+revision changes. The Actions jobs pin a literal GitHub-hosted runner, checked against the declaration.
+Each miss provisions the target Rust, LLVM 18 and bindgen with the reviewed
+setup from measurement commit `53f02084ff59de49c9c2111796eb63f110ae8ac8`.
+Bindgen is installed with host Rust 1.96.1, locked registry resolution, stable
+install flags and a fixed setup path. The temporary measurement workflow
+is not part of this tree. The raw evidence in `vendor/cad/builder/` comes
+from the paired observations in run 50775528971. Both pairs matched.
+
+The unit declaration contains the canonical tool fingerprint. The projection
+excludes the build script digest, profile, gzip invocation and bindgen
+installation arguments. The unit recipe and trusted workflow cover those
+separately. The raw Studio observation predates this release's gzip binding.
+The new job checks the observed gzip executable and compares the current
+recipe arguments and script digest independently.
+
+The miss runner checks tools and closure before compiling, then binds
+Cargo, Rust, the WASM linker, Clang, the archiver, Node, bindgen and Studio
+gzip. It records the observation after a successful compile. Packaging and
+the protected publisher verify the observation as data. Verified selected
+hits acquire no Rust toolchain. Python executes the probe. Bun is used for
+qualification and its setup remains part of the qualification recipe.
+
+The observation uses the Clang WASM dry trace and the reachable libraries
+and tool directories reported by the reviewed probe. Hosted acceptance
+still needs a cold build and trace of the effective Cargo configuration,
+upstream lock assembly, linker subprocesses, C include paths and generated
+outputs, plus measured hit/miss behavior and protected release verification.
+The observation does not measure the Studio native-test compiler closure.
+
+Both qualification digests cover the workflow, qualification programs,
+shared JavaScript dependency inputs and Studio route tests. Spatial also
+covers the patch tests and their local dependencies. Studio also covers
+its native tests. Qualification changes preserve the binary IDs.
+
+On a verified hit, the credential-free CI job downloads the selected run's
+attempt-specific artifact using the repository Actions read token. It verifies
+the manifest and the full bytes against the selection before running Node smoke, Chromium WASM probes,
+and application qualification. Studio's native suite runs in the build job
+on a miss. Selected releases preserve their original publication evidence.
+A current successful Actions run records requalification without rewriting
+the selected manifest or R2 mapping. Mixed runs qualify the selected unit
+and build and qualify the changed unit independently. The final check requires
+every applicable job and recomputes the exact unit, run and attempt matrix
+from the selection lock.
+
+Actions artifacts are retained for 30 days. This path needs permission to
+read the selected run's artifact and the original attempt-specific upload to
+remain available. A historical name, expired artifact, restricted PR token,
+or digest mismatch blocks the check. There is no public URL or R2 credential
+fallback. Before relying on this gate beyond the retention window, provide a
+reviewed repository-private read path for the exact manifest and allowlisted
+bytes. A trusted bridge could accept only a reviewed selection tuple, fetch
+and verify those immutable objects with a narrowly scoped read identity, and
+hand only the verified package to the uncredentialed test job. It would need
+an explicit access-decision and retention policy. The deploy reader and the
+publisher are separate and must stay out of that path. The existing Studio
+serving route does not serve the complete two-unit package set. No approved
+repository asset catalog or durable PR read grant is configured in this tree.
+A repository-private immutable release asset would also need release-owner
+approval for placement, retention and read access before use.
+
+Mandatory CADrs pins must name the same full commit. Git sources in each
+resolved lock must carry full commit IDs. Studio's build additionally compares
+the assembled lock with the pinned upstream lock before running Cargo.
+
+### Input identity transition
+
+The builder declaration change invalidates both published input selections.
+The old and new IDs are:
+
+| Unit | Old input | New input |
+| --- | --- | --- |
+| Spatial | `108bed3fb20fb41e4eac4f6095be9e06a5d4279c710d1617ec81bcac3c859225` | `975f5c57d2e6f43a3435e7cf28773c4b12598ba248e9e82396744175969f1777` |
+| Studio | `c9c8ede4d19e1468f6c9201130128d6b46cf1bd04a5e99b26021ded87fcd1115` | `bdae54c604a5585d20c4ff7c595510b760fe61cfd83b69127ce1b2003c4ba947` |
+
+The committed lock will refuse both units until genuine replacement entries
+are selected. The protected default-branch publisher must use the updated
+identity code to read the revised candidate as data. Coordinate landing that
+trusted code with the release owner because the old publisher cannot validate
+packages with the new identities. Both units need successful Actions build and
+qualification jobs, protected publication approval, and reviewed selection of
+the emitted entries before deployment preflight can pass.
 
 A release ID is the first 32 hex digits of the SHA-256 of the unit, its input
 ID and its file table, so the same input rebuilt to different bytes is a
@@ -55,18 +133,37 @@ credentials or tenant data go under `cad/v1/`.
 
 ## Publishing a change
 
-1. Open the pull request. `CAD WebAssembly` builds each unit whose lock entry
-   does not match its input ID, runs Studio's native tests on the frozen lock,
-   packages, qualifies (spatial: the app's `src/lib/patch` tests against the
-   staged candidate), and uploads `cad-spatial` / `cad-studio` artifacts. Its
-   `CAD releases` check stays red until the lock selects a release.
-2. After review, run `CAD publish` from `main` with that run's ID, once per
-   built unit. A reviewer of the `cad-release` environment approves it. It
-   checks the run (workflow, completed, same repository, the unit's build job
-   succeeded), checks out the run's commit beside the trusted checkout as data,
-   and runs `publish.mjs`:
-   - the package verifies against the candidate's sources (input and
-     qualification IDs), its manifest and the run's commit;
+1. Use a same-repository candidate branch. `CAD WebAssembly` builds and
+   qualifies each affected unit, including Studio native tests on a miss,
+   and uploads it as `cad-<unit>-attempt-<attempt>` only after qualification.
+   The final selection check may be red while a new lock is pending.
+2. After review, dispatch `CAD publish` from `main` with the run ID, exact attempt, immutable artifact ID,
+   approved SHA, unit, and independently reviewed qualification ID. A reviewer of the `cad-release` environment
+   approves it. The publisher requires the expected workflow and repository,
+   the exact attempt's successful build and release-script jobs, and one
+   unexpired artifact for that unit, SHA and attempt. It checks that the
+   executable qualification recipe matches the trusted checkout, reads the
+   candidate as data, and verifies the manifest, file bytes, input and
+   qualification IDs, and run provenance. Compute the qualification ID with
+   the trusted script on the exact reviewed sources before approval. Do not
+   accept an ID supplied only by the producer artifact. The trusted recipe
+   pins `vendor/cad/units.json` as well as the executable recipe. The separate
+   qualification identity covers the shared CAD script suite, Studio route
+   suite, both Bun preloads, lockfile/configuration inputs and each unit's
+   declared tests. Shared qualification includes all five Bun patches and both
+   local archives by their exact declared paths. The trusted identity checks
+   declarations against the frozen Bun lock, refuses missing inputs, and
+   requires explicit coverage for a new local resolution or workspace.
+   The current root lock has no linked workspaces. The Bun preloads import
+   registry or built-in modules covered by the locked dependency recipe.
+   An approved test change requires a new qualification ID.
+   A qualification declaration change requires an updated trusted recipe. A red selection check does not
+   prevent this pre-lock publication. For an interrupted publish, retry with
+   the same run, attempt, artifact ID, SHA and unit while the original artifact
+   remains available. A rerun of the producer does not change that approved
+   tuple. A different attempt can produce identical binary bytes and a
+   different immutable manifest. It cannot overwrite the first manifest.
+   An expired original artifact blocks this recovery route.
    - an input already mapped to a release keeps it (same release: idempotent;
      different: refused as `input_published`);
    - each file is created with `If-None-Match: *` (an existing key is accepted
@@ -79,6 +176,24 @@ credentials or tenant data go under `cad/v1/`.
    pull request. The lock is not an input, so this does not rebuild anything.
 4. Merge. Workers Builds runs `scripts/build-cloudflare.sh`, whose first step
    after the sign-in gate is `bun scripts/cad/stage.mjs --deploy`.
+
+## Default-branch bootstrap
+
+Apply the separate trusted bootstrap to main at
+`4ad95dc63d5708b8bbfa4dd1e028680ce5e2c591`. That revision has the protected
+publisher and its three scripts, with no CAD builder, reader, units or
+selection lock. The bootstrap updates those scripts and workflow in place
+and installs the reviewed SHA-256 recipe allowlist. It adds no build
+workflow and changes no deployment entry point. The updated publisher reads
+the candidate checkout as data. A recipe change requires a reviewed digest
+update on the trusted branch before publication.
+
+Validate digest agreement and identity parity offline. Before merge, run the
+same-repository candidate, approve each exact-SHA publication under the
+protected environment, commit the emitted lock entries, and rerun the
+candidate as two selected hits. The protected approval and hosted transport
+checks remain release-owner steps. Keep staging acceptance separate from
+production deployment.
 
 ## The deploy preflight
 
@@ -174,3 +289,53 @@ Apache-2.0. The owner confirms redistribution before the first publication.
 | Studio cold load in Chrome through the dev server (local, warm disk) | 155-189 ms |          |
 
 The CI runner's timings are not measured yet.
+
+### Integrated job evidence
+
+The credential-free jobs emit one bounded JSON summary per observed phase.
+Setup, WASM compilation, Studio native qualification and selected qualification
+are separate phases. Linux `strace` follows actual execs. The collector
+classifies successful Rust compiler invocations by host/target, separates
+queries and rustup proxies, and reports observed C compiler, linker and
+archive tool launches. Selected qualification fails on observed CAD tool
+execs or an empty trace. The selected job has no Rust setup step. Checkout,
+artifact retrieval and Bun setup are outside that trace.
+
+The runner must provide Python 3.11+ and usable Linux `strace`. If the
+standard tracer is missing, the credential-free job installs the Ubuntu
+package outside tracing. Both miss and selected jobs then exercise the
+actual trace pipe and parser with a bounded shell command that reads
+inherited stdin and starts a child. Failure stops that job. Runner package
+setup and the trace preflight never receive release credentials. LLVM and
+mold package setup also stays outside ptrace. Tracing can add overhead.
+Peak RSS is the largest descendant process RSS reported by Linux child
+accounting, not aggregate concurrent memory.
+
+The collector preserves quoted argv delimiters. A successful exec without
+a usable pathname is unresolved even when argv names a familiar tool,
+because argv is not executable identity. Selected qualification fails on
+unresolved execs, incomplete or unmatched exec records, compiler execs,
+empty traces, or a failed command. Trace framing recognizes actual terminal
+unfinished markers and matches resumed operations by process. Marker text
+inside quoted arguments does not affect framing.
+The smoke proves the collector can observe the simple test process tree and
+inherited stdin on that runner. It does not establish completeness for every
+future exec form or for browser processes that the runner cannot trace.
+
+Compiler and linker option summaries preserve classes and bounded opaque
+fingerprints, not raw arguments, environment variables or filesystem paths.
+Cargo configuration files are hashed and Git locks are parsed to report
+package names, repository fingerprints and full resolved revisions.
+The compile phase compares checked-in and assembled locks, checks Studio's
+upstream revision, and reads actual Cargo git checkout HEADs. Entries that
+were not materialized remain lock evidence only. Notice files, output files
+and selection bytes are hashed. The Git snapshot records revision and dirty
+entry counts. It does not expose file paths or commit generated content.
+
+This evidence records observed process invocations, not full file-access
+provenance or implicit compiler include search. The approved builder capture
+still supplies the Clang default search and tool closure. Real CI must verify
+that `strace` works on the hosted image, child processes are visible, both
+cold units produce the expected traces, and selected qualification has zero
+compiler invocations. No hosted compiler or performance result is inferred
+from the parser tests.

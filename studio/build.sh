@@ -24,7 +24,7 @@ rev="$(sed -n 's/^cadrs_kernel = .*rev = "\([0-9a-f]*\)".*/\1/p' spatial/Cargo.t
 [ -n "$rev" ] || { echo "cannot read the CADrs revision from spatial/Cargo.toml" >&2; exit 1; }
 src="${CADRS_SRC:-$root/.studio/src}"
 out="${STUDIO_OUT:-$root/.studio/build}"
-declared() { node -p "require('$root/vendor/cad/units.json').units.studio.$1"; }
+declared() { "${CAD_NODE:-node}" -p "require('$root/vendor/cad/units.json').units.studio.$1"; }
 
 if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null || true)" != "$rev" ]; then
   mkdir -p "$src"
@@ -85,7 +85,7 @@ export CARGO_INCREMENTAL=0
 mkdir -p "$out"
 
 cd "$src"
-cargo build --locked --profile web --target wasm32-unknown-unknown -p theorem_studio
+"${CAD_CARGO:-cargo}" build --locked --profile web --target wasm32-unknown-unknown -p theorem_studio
 "$wasm_bindgen" --target web --no-typescript --remove-name-section --remove-producers-section \
   --out-dir "$out" "$target/wasm32-unknown-unknown/web/theorem_studio.wasm"
 # wasm-bindgen writes a dependency's inline JS to snippets/ even when nothing imports it. A
@@ -98,6 +98,6 @@ fi
 rm -rf "$out/snippets"
 # Served as raw gzip bytes (no Content-Encoding), decompressed once as it arrives by the
 # worker that loads it (lib/patch/studio.ts). -n keeps the name and time out of the header.
-gzip -9 -n -f "$out/theorem_studio_bg.wasm"
+"${CAD_GZIP:-gzip}" "-$(declared gzipLevel)" -n -f "$out/theorem_studio_bg.wasm"
 du -h "$out"/*.wasm.gz
 echo "Built $out"
