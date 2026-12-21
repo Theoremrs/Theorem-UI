@@ -152,3 +152,32 @@ describe('typed headings take the same rule', () => {
     expect(shownIds(holder)).toContain('p2')
   })
 })
+
+describe('deleting the root of a slice', () => {
+  test('the delete tune on a block card\'s only block is refused, and writes nothing', async () => {
+    const session = seed()
+    const before = outline(session.doc).ordered.map(([id]) => id)
+    const { holder, binding } = await mount(session, { kind: 'block', blockId: 'p1' })
+    binding.editor.blocks.delete(0)
+    await settle()
+    binding.flush()
+    await settle()
+    expect(outline(session.doc).ordered.map(([id]) => id)).toEqual(before)
+    expect(blockView(session.doc, 'p1').trashed).toBe(false)
+    expect(shownIds(holder)).toEqual(['p1'])
+  })
+
+  test('deleting every block of a section card leaves the heading, and nothing outside changes', async () => {
+    const session = seed()
+    const { holder, binding } = await mount(session, { kind: 'section', headingBlockId: 'h1' })
+    for (let i = 2; i >= 0; i -= 1) binding.editor.blocks.delete(i)
+    await settle()
+    binding.flush()
+    await settle()
+    expect(blockView(session.doc, 'h1').trashed).toBe(false)
+    for (const id of ['intro', 'h2', 'p3']) expect(blockView(session.doc, id).trashed).toBe(false)
+    expect(shownIds(holder)[0]).toBe('h1')
+    // The body the person deleted is trashed, and no block was made that the card does not show.
+    expect(outline(session.doc).ordered.map(([id]) => id)).toEqual(['intro', 'h1', 'h2', 'p3'])
+  })
+})

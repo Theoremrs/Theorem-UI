@@ -107,3 +107,22 @@ test('resolvePageSlice reports duplicate headings as ambiguous unless bound to h
   })
   expect(trashed.status).toBe('missing')
 })
+
+test('a heading nested in a toggle is linked to by name like any other, and its section is its own', () => {
+  const s = new PageSession(createPage('seed'))
+  s.createBlock('t', { kind: 'toggle', text: 'More' }, null, { at: 'last' })
+  s.createBlock('hN', { kind: 'heading', text: 'Nested', attrs: { level: 2 } }, 't', { at: 'last' })
+  s.createBlock('pN', { kind: 'paragraph', text: 'inside' }, 't', { at: 'last' })
+  const byName = resolvePageSlice(s.doc, { heading: 'Nested' })
+  expect(byName).toMatchObject({ status: 'resolved', spec: { kind: 'section', headingBlockId: 'hN' } })
+  expect(resolvePageSlice(s.doc, { headingBlockId: 'hN' }).status).toBe('resolved')
+  expect(findAnchor(s.doc, 'Nested')).toBe('hN')
+  // The page's top-level headings (its folds and outline) are still only those.
+  expect(headingsOf(s.doc)).toEqual([])
+})
+
+test('a heading with no level is an H2 to every reader of it', () => {
+  const s = new PageSession(createPage('seed'))
+  s.createBlock('hA', { kind: 'heading', text: 'A' }, null, { at: 'last' })
+  expect(headingsOf(s.doc)).toEqual([{ id: 'hA', level: 2, text: 'A' }])
+})

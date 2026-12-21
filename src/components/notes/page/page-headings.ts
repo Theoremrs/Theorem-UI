@@ -4,7 +4,7 @@
 //
 // What a page's headings say about it: its outline, the section each opens, and where a link's `#heading`
 // or `#^block` points.
-import { blockView, outline } from '@theorem/automerge-editorjs'
+import { blockView, headingLevel, outline } from '@theorem/automerge-editorjs'
 import type {
   PageDocument,
   PageSession,
@@ -32,14 +32,19 @@ const topBlocks = (page: PageDocument): string[] =>
     .ordered.filter(([, depth]) => depth === 0)
     .map(([id]) => id)
 
-/** A page's headings, in order. */
+const headingOf = (page: PageDocument, id: string): Heading[] => {
+  const { kind, text, attrs } = blockView(page, id)
+  return kind === 'heading' ? [{ id, level: headingLevel(attrs), text }] : []
+}
+
+/** A page's top-level headings, in order: the ones its sections, folds and outline are made of. */
 export function headingsOf(page: PageDocument): Heading[] {
-  return topBlocks(page).flatMap((id) => {
-    const { kind, text, attrs } = blockView(page, id)
-    return kind === 'heading'
-      ? [{ id, level: Number(attrs.level) || 1, text }]
-      : []
-  })
+  return topBlocks(page).flatMap((id) => headingOf(page, id))
+}
+
+/** Every heading of a page at any depth (one in a toggle or an indent too), in order: what a link can name. */
+export function allHeadings(page: PageDocument): Heading[] {
+  return outline(page).ordered.flatMap(([id]) => headingOf(page, id))
 }
 
 /** The last heading at or above the block `blockId`: the one the cursor is under. */
@@ -68,7 +73,7 @@ export function matchingHeadings(
   if (wanted === '') return []
   const named = wanted.toLowerCase()
   const slug = slugify(wanted)
-  return headingsOf(page).filter(
+  return allHeadings(page).filter(
     ({ text }) =>
       text.trim().toLowerCase() === named ||
       (slug !== '' && slugify(text) === slug),
@@ -165,7 +170,7 @@ export function recheckSlice(
   return {
     status: 'missing',
     reason: `Heading "${wanted}" was renamed to "${blockView(page, root).text}" in the source note.`,
-    choices: headingsOf(page),
+    choices: allHeadings(page),
   }
 }
 
@@ -195,7 +200,7 @@ export function pageSlides(
       flush()
       continue
     }
-    const isH2 = view.kind === 'heading' && (Number(view.attrs.level) || 1) === 2
+    const isH2 = view.kind === 'heading' && headingLevel(view.attrs) === 2
     if (isH2 && current.length > 0) {
       flush()
     }
@@ -241,10 +246,10 @@ export function resolvePageSlice(
       return {
         status: 'missing',
         reason: `Section "${slice.heading ?? slice.headingBlockId}" is no longer in this note.`,
-        choices: headingsOf(page),
+        choices: allHeadings(page),
       }
     }
-    const boundHeading = headingsOf(page).find(
+    const boundHeading = allHeadings(page).find(
       (h) => h.id === slice.headingBlockId,
     )
     return {
@@ -260,7 +265,7 @@ export function resolvePageSlice(
       return {
         status: 'missing',
         reason: `No heading "${slice.heading}" in this note.`,
-        choices: headingsOf(page),
+        choices: allHeadings(page),
       }
     }
     if (matches.length > 1) {

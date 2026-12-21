@@ -744,6 +744,16 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         session.trashBlock(id)
       }
     }
+    // A slice's root is the slice: deleting it in the editor is refused. What Editor.js puts in its place
+    // is not the page's, and the next draw puts the root back.
+    if (
+      sliceSpec?.kind !== 'blocks' &&
+      protectedAnchorId !== null &&
+      visible.includes(protectedAnchorId) &&
+      !inEditor.has(protectedAnchorId)
+    ) {
+      return
+    }
     // Editor.js keeps an empty default paragraph after deleting the last row.
     // Its delayed block-added event does not make it a page block.
     const only = order.length === 1 ? blocks.getBlockByIndex(0) : undefined
