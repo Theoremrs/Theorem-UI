@@ -24,14 +24,21 @@ import type {
   DeferredPageState,
   PageBinding,
   PageCapabilities,
+  NewBlock,
   PageChange,
   PageSession,
+  PageSliceSpec,
+  Placement,
 } from '@theorem/automerge-editorjs'
 import {
   DeferredPageError,
   PageEditError,
+  blockView,
   encodeHeads,
   scalar,
+  scopeAttrs,
+  scopePlace,
+  sliceRoot,
   toolFor,
 } from '@theorem/automerge-editorjs'
 import type {
@@ -51,21 +58,29 @@ import { lockedBlock } from 'editorjs-cn/controller'
 import { toBase64 } from '@/lib/sync/base64'
 import { newBlockId } from './markdown-blocks'
 
-export type PageOwnerOptions =
-  | {
-      page: DeferredPage
-      /** From `pageCapabilities(registration)`, the registration of `GET /api/documents/v2/blocks`. */
-      capabilities: PageCapabilities
-      /** Set for a document this person may read but not edit (a legacy note, no permission). */
-      readOnly?: string
-    }
-  | {
-      session: PageSession
-      /** From `pageCapabilities(registration)`, the registration of `GET /api/documents/v2/blocks`. */
-      capabilities: PageCapabilities
-      /** Set for a document this person may read but not edit (a legacy note, no permission). */
-      readOnly?: string
-    }
+export type PageOwnerOptions = PageOwnerBase &
+  (
+    | {
+        page: DeferredPage
+        session?: undefined
+      }
+    | {
+        session: PageSession
+        page?: undefined
+      }
+  )
+
+interface PageOwnerBase {
+  /** From `pageCapabilities(registration)`, the registration of `GET /api/documents/v2/blocks`. */
+  capabilities: PageCapabilities
+  /** Set for a document this person may read but not edit (a legacy note, no permission). */
+  readOnly?: string
+  /**
+   * The part of the page this owner's editor shows. Every block written through the owner lands where that
+   * view shows it, however it came in (`scopePlace`), and the slice's own root is never taken away.
+   */
+  slice?: PageSliceSpec
+}
 
 /**
  * What the page's sync loop last learned from the server. A refused push means the server would not admit
@@ -134,8 +149,9 @@ const cursorOfSession = (session: PageSession): string =>
 
 export function pageOwner(options: PageOwnerOptions): PageOwner {
   const { capabilities, readOnly } = options
-  const deferredPage = 'page' in options ? options.page : null
-  const directSession = 'session' in options ? options.session : null
+  const { slice } = options
+  const deferredPage = options.page ?? null
+  const directSession = options.session ?? null
 
   const listeners = new Set<(change?: EditorChange) => void>()
   let state: DeferredPageState =
@@ -253,6 +269,51 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
     },
   }
 
+  // The slice's root is what the editor is about; taking its place would take the editor's subject away.
+  const protectedRoot = slice === undefined || slice.kind === 'blocks' ? null : sliceRoot(slice)
+
+  /**
+   * The session as this owner's editor sees it: a block written through it (a paste or drop made of
+   * several, one a controller adds) is placed by the slice's rule, and a heading never ends the section.
+   */
+  const scoped = (session: PageSession): PageSession =>
+    slice === undefined
+      ? session
+      : new Proxy(session, {
+          get(target, name) {
+            if (name === 'createBlock') {
+              return (id: string, spec: NewBlock, parent: string | null, placement: Placement) => {
+                const place = scopePlace(target.doc, slice, spec.kind, { parent, placement, attrs: spec.attrs })
+                target.createBlock(id, { ...spec, ...(place.attrs !== undefined && { attrs: place.attrs }) }, place.parent, place.placement)
+              }
+            }
+            // The slice's root is what the editor is about: a paste that would take an empty root's place
+            // leaves it, and what was pasted goes inside it.
+            if (name === 'trashBlock') {
+              return (id: string) => {
+                if (id !== protectedRoot) target.trashBlock(id)
+              }
+            }
+            if (name === 'moveBlock') {
+              return (id: string, parent: string | null, placement: Placement) => {
+                const place = scopePlace(target.doc, slice, blockView(target.doc, id).kind, { parent, placement })
+                target.moveBlock(id, place.parent, place.placement)
+              }
+            }
+            const member = Reflect.get(target, name, target) as unknown
+            return typeof member === 'function' ? member.bind(target) : member
+          },
+        })
+
+  /** What the slice's rule makes of a heading's level: the root's own is the person's to set. */
+  const scopedAttrs = (
+    session: PageSession,
+    id: string,
+    kind: string,
+    attrs: Record<string, unknown>,
+  ): Record<string, unknown> =>
+    id === sliceRoot(slice) || !('level' in attrs) ? attrs : (scopeAttrs(session.doc, slice, kind, attrs) ?? attrs)
+
   const write = (run: (session: PageSession) => void): ExecuteResult => {
     const current = status()
     if (current.phase !== 'ready' || attached === null) {
@@ -328,12 +389,15 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
       }
     },
     changeKind(id, kind, attrs = {}) {
-      return write((session) => session.changeKind(id, kind, capabilities, attrs))
+      return write((session) =>
+        session.changeKind(id, kind, capabilities, scopedAttrs(session, id, kind, attrs)),
+      )
     },
     setAttrs(id, attrs, options) {
       return write((session) => {
-        if (options?.fromTool === true && binding !== null) binding.writeAttrs(id, attrs, capabilities)
-        else session.setAttrs(id, attrs, capabilities)
+        const written = scopedAttrs(session, id, blockView(session.doc, id).kind, attrs)
+        if (options?.fromTool === true && binding !== null) binding.writeAttrs(id, written, capabilities)
+        else session.setAttrs(id, written, capabilities)
       })
     },
     insert(kind, attrs, at) {
@@ -342,13 +406,14 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
         session.insertBlock(id, kind, capabilities, {
           attrs,
           after: at.after,
-          ...(at.replace !== null && { replace: at.replace }),
+          ...(at.replace !== null && at.replace !== protectedRoot && { replace: at.replace }),
+          ...(slice !== undefined && { slice }),
         }),
       )
       return result.status === 'refused' ? result : { status: 'accepted', blockId: id }
     },
     edit(label, run) {
-      return write((session) => session.batch(label, run))
+      return write((session) => session.batch(label, (inner) => run(scoped(inner))))
     },
     dispose() {
       stopPage()

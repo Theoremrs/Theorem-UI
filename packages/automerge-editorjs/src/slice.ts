@@ -113,12 +113,13 @@ export function scopePlace(
     inSlice.has(anchor) &&
     !(slice.kind === 'block' ? anchor === root : anchor === root && ask.placement.at === 'before')
   const parented = anchor === undefined && ask.parent !== null && inSlice.has(ask.parent)
+  // A place inside the slice is kept, its parent being its anchor's own.
   const place: NewPlace =
     anchored || parented
-      ? ask
+      ? { ...ask, parent: anchor === undefined ? ask.parent : blockView(doc, anchor).parent }
       : slice.kind === 'block'
-        ? { parent: root, placement: { at: 'first' } }
-        : { parent: blockView(doc, root).parent, placement: { at: 'after', block: root } }
+        ? { parent: root, placement: { at: 'first' }, attrs: ask.attrs }
+        : { parent: blockView(doc, root).parent, placement: { at: 'after', block: root }, attrs: ask.attrs }
   const attrs = scopeAttrs(doc, slice, kind, ask.attrs)
   return attrs === ask.attrs ? place : { ...place, attrs }
 }

@@ -64,6 +64,7 @@ import { KindPortals } from './kind-views'
 import type { KindWrites } from './kind-views'
 import { usePageAgentEdits } from './page-agent-edits'
 import { usePageAsks } from './page-asks'
+import { documentAsEditorSees } from './page-document-view'
 import { registerPageEditor } from './page-editors'
 import { usePageEmbedInserts } from './page-embed-actions'
 import { usePageHeadingFolds } from './page-folding'
@@ -611,7 +612,6 @@ export function NotePageEditor({
     setSliceIssue(undefined)
     const state = { cancelled: false }
     const abandoned = () => state.cancelled
-    let openedDoc: NoteEngineDocument | null = null
     let localOwner: PageOwner | null = null
     let binding: PageBinding | null = null
     let made: EditorJsController | null = null
@@ -626,8 +626,6 @@ export function NotePageEditor({
       try {
         const document = await openEngineDocument(note.documentId, deps)
         if (abandoned()) return
-        openedDoc = document
-        documentRef.current = document
         release = document.retain()
 
         const currentSlice = latestSliceRef.current
@@ -679,9 +677,12 @@ export function NotePageEditor({
         localOwner = pageOwner({
           session: document.session,
           capabilities: document.capabilities,
+          ...(sliceSpec !== undefined && { slice: sliceSpec }),
           ...(readOnly ? { readOnly: 'This note is read-only.' } : {}),
         })
         mountOwnerRef.current = localOwner
+        // The features that write to the page reach it through this editor's view of the document.
+        documentRef.current = documentAsEditorSees(document, localOwner)
         stopOwnerSync = document.subscribeOwnerSync((report) =>
           localOwner?.sync(report),
         )
@@ -811,17 +812,18 @@ export function NotePageEditor({
                 : null
             let after =
               at.replace !== null && replace === null ? at.replace : at.after
-            if (after === null && replace === null && sliceSpec !== undefined) {
-              if (sliceSpec.kind === 'section') {
-                after = sliceSpec.headingBlockId
-              } else if (sliceSpec.kind === 'block') {
-                after = sliceSpec.blockId
-              } else if (currentSlice?.slide !== undefined) {
-                const firstInSlide =
-                  pageSlides(document.session.doc)[currentSlice.slide]
-                    ?.blockIds[0]
-                after = blockBeforeSlice(document.session.doc, firstInSlide)
-              }
+            // A section or block slice places the block by its own rule (the owner's); a slide's blocks are
+            // the page's top level, so the first of them is placed after what precedes it.
+            if (
+              after === null &&
+              replace === null &&
+              sliceSpec?.kind === 'blocks' &&
+              currentSlice?.slide !== undefined
+            ) {
+              const firstInSlide =
+                pageSlides(document.session.doc)[currentSlice.slide]
+                  ?.blockIds[0]
+              after = blockBeforeSlice(document.session.doc, firstInSlide)
             }
             return ownerForMount.insert(kind, prepared.attrs, {
               after,
@@ -944,7 +946,6 @@ export function NotePageEditor({
       }
       bindingRef.current = null
       localOwner?.dispose()
-      void openedDoc
       void release?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
