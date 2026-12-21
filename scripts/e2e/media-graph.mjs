@@ -151,7 +151,13 @@ await served(
   'the server answers 200 without it, and the print shows the whole image',
   async () => {
     await sheet.getByRole('button', { name: 'Done' }).click()
-    const shown = await sheet.locator('[data-slot="cropped-image"]').count()
+    const cropped = sheet.locator('[data-slot="cropped-image"]')
+    // Drawn once the print has its bytes again.
+    await cropped
+      .first()
+      .waitFor({ timeout: 15_000 })
+      .catch(() => {})
+    const shown = await cropped.count()
     return [shown === 1, 'the print draws the crop']
   },
 )
