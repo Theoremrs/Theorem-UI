@@ -63,6 +63,22 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 
 /**
+ * The maker a model's mark and label name. An OpenRouter ref carries it as the
+ * model's first segment. A native ref ("anthropic/claude-opus-4-1") has only the
+ * provider and a bare model name, so the provider is the maker. A ref with no
+ * provider to read, an empty model, or OpenRouter's own models keeps the first
+ * segment of the model.
+ */
+function modelVendor(ref: string, model: string): string {
+  const slash = ref.indexOf('/')
+  if (slash > 0 && model && !model.includes('/')) {
+    const provider = ref.slice(0, slash)
+    if (provider !== 'openrouter') return provider
+  }
+  return model.split('/')[0] ?? ''
+}
+
+/**
  * One catalog entry as Theorem serves it, which passes OpenRouter's model
  * fields through (`id`, `name`, `context_length`, `pricing`). An entry that
  * already carries Theorem's `ref` keeps it; a bare OpenRouter id is an
@@ -91,7 +107,7 @@ export function parseModelEntry(raw: unknown): ModelOption | undefined {
     ref,
     // OpenRouter prefixes names with the maker ("Anthropic: Claude"); the vendor mark says that already.
     name: name.replace(/^[^:]+:\s*/, ''),
-    vendor: model.split('/')[0] ?? '',
+    vendor: modelVendor(ref, model),
     source: entry.source === 'catalog' ? 'catalog' : 'openrouter',
     inputs: strings(architecture?.input_modalities),
     tools: parameters.includes('tools'),
@@ -118,7 +134,7 @@ export function modelStub(ref: string, name?: string): ModelOption {
   return {
     ref,
     name: name ?? (model.split('/').at(-1) || ref),
-    vendor: model.split('/')[0] ?? '',
+    vendor: modelVendor(ref, model),
     source: 'catalog',
     inputs: [],
     tools: false,
