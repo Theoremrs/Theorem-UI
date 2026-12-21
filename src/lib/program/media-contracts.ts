@@ -221,10 +221,14 @@ const list = (value: unknown): Array<unknown> =>
   Array.isArray(value) ? value : []
 
 /** A `program_run` chat part, from a live event's part or a stored part's payload. */
-export function readProgramRunPart(data: unknown): ProgramRunPart | undefined {
+export function readProgramRunPart(
+  data: unknown,
+  /** The thread part's own id: a saved part's payload does not repeat it. */
+  id?: string,
+): ProgramRunPart | undefined {
   const outer = record(data)
   const part = text(outer.nodeId) ? outer : record(outer.payload)
-  const partId = text(part.partId) ?? text(outer.partId)
+  const partId = text(part.partId) ?? text(outer.partId) ?? text(id)
   const nodeId = text(part.nodeId)
   const programId = text(part.programId)
   const state = part.state

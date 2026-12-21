@@ -331,8 +331,9 @@ function ProgramRunCard({ part }: { part: Part }) {
   )
 }
 
-export const ProgramRunPart: DataMessagePartComponent = ({ data }) => {
-  const part = readProgramRunPart(data)
+export const ProgramRunPart: DataMessagePartComponent = (props) => {
+  const { data, id } = props as typeof props & { id?: string }
+  const part = readProgramRunPart(data, id)
   return part ? (
     <ProgramRunCard key={part.partId} part={part} />
   ) : (

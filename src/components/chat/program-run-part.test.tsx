@@ -504,3 +504,28 @@ test('a prompt a wire supplies is named by its node, not quoted', async () => {
   expect(container.textContent).not.toContain('golden hour')
   expect(container.textContent).not.toContain('Sends prompt')
 })
+
+// A part read back from a saved thread reaches the card as its payload alone; the part's
+// id arrives beside it (assistant-ui's DataMessagePart).
+test('a card read back from a saved thread is the same card, under the same start', async () => {
+  fake = installMediaFake({
+    tools: { load: load(), authorization: () => ({ authorization: null }) },
+    routes: {
+      [`POST ${APPROVALS}`]: () => ({ approval_receipt_id: 'receipt-1' }),
+      [`POST ${RUNS}`]: () => problem(400, 'stop_here', 'far enough'),
+    },
+  })
+  const { partId, type: _type, ...payload } = part
+  const Stored = ProgramRunPart as unknown as (props: {
+    data: unknown
+    id: string
+  }) => ReactNode
+  const { container } = await view(<Stored data={payload} id={partId} />)
+  await waitFor(() => !buttonNamed(container, 'Approve and run')!.disabled)
+  expect(container.textContent).not.toContain('could not be read')
+  await click(buttonNamed(container, 'Approve and run')!)
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
+  expect(fake.at('POST', RUNS)[0]!.body.options.invocation_id).toBe(
+    `chat:${partId}`,
+  )
+})
