@@ -356,6 +356,8 @@ export interface AuthorCustomizeDraftInput {
   readonly variantId: string
   readonly revisionId?: string
   readonly draftId?: string
+  readonly existingDraftRevision?: number
+  readonly skipVariantFork?: boolean
   readonly expectedRoot: SyncCursor
   readonly scope?: ScopeKey
   readonly baseline?: ImplementationRef
@@ -403,26 +405,31 @@ export async function authorCustomizeDraft(
     artifactDigest: REVIEW_SHIPPED_ARTIFACT_DIGEST,
   }
 
-  // 2. Fork into private draft lineage (activates nothing).
-  const forkRes = await client.variantFork({
-    requestId: `fork-${input.variantId}-${Date.now()}`,
-    expectedRoot: input.expectedRoot,
-    variantId: input.variantId,
-    name: input.name,
-    role: roleId,
-    base: baseline,
-    baseSourceDigest: bundle.sourceDigest,
-    lineageParent: null,
-    visibility: 'private',
-    source: {
-      kind: 'composition_recipe',
-      recipeId: 'theorem.code.review.recipe.v1',
-    },
-  })
+  // 2. Fork into private draft lineage unless updating an existing variant draft.
+  let currentRoot = input.expectedRoot
+  if (!input.skipVariantFork) {
+    const forkRes = await client.variantFork({
+      requestId: `fork-${input.variantId}-${Date.now()}`,
+      expectedRoot: input.expectedRoot,
+      variantId: input.variantId,
+      name: input.name,
+      role: roleId,
+      base: baseline,
+      baseSourceDigest: bundle.sourceDigest,
+      lineageParent: null,
+      visibility: 'private',
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
+    })
+    currentRoot = forkRes.root
+  }
 
   const revisionId =
     input.revisionId ?? `rev-${bundle.artifactDigest.slice('sha256:'.length, 'sha256:'.length + 12)}`
   const draftId = input.draftId ?? `draft-${input.variantId}`
+  const expectedDraftRevision = input.existingDraftRevision ?? 0
   const scope: ScopeKey = input.scope ?? {
     kind: 'instance',
     owner: input.owner,
@@ -431,7 +438,7 @@ export async function authorCustomizeDraft(
 
   const draft: CustomizationDraft = {
     draftId,
-    draftRevision: 0,
+    draftRevision: expectedDraftRevision,
     owner: input.owner,
     role: roleId,
     targetInstance: input.instance,
@@ -450,9 +457,9 @@ export async function authorCustomizeDraft(
   // 3. Persist draft revision via customize.draft.update.
   const draftRes = await client.draftUpdate({
     requestId: `draft-${draftId}-${Date.now()}`,
-    expectedRoot: forkRes.root,
+    expectedRoot: currentRoot,
     draftId,
-    expectedDraftRevision: 0,
+    expectedDraftRevision,
     draft,
   })
 

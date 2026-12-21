@@ -152,6 +152,7 @@ export async function answerCustomizeRequest(
         },
         target: BROWSER_TARGET_PROFILE,
       })
+      store.setRoot(described.root)
       store.setResolution(instance, described.resolution)
       return {
         outcome: 'applied',
@@ -189,6 +190,11 @@ export async function answerCustomizeRequest(
           ? args.declaredOperations.map(String)
           : [],
       }
+      const targetDraftId =
+        typeof args.draftId === 'string' && args.draftId
+          ? args.draftId
+          : `draft-${variantId}`
+      const existingDraft = store.drafts[targetDraftId]
       const authored = await authorCustomizeDraft(client, {
         owner: store.activeOwner,
         instance,
@@ -200,7 +206,9 @@ export async function answerCustomizeRequest(
             ? args.requestText
             : `Customize ${roleId}`,
         variantId,
-        draftId: typeof args.draftId === 'string' ? args.draftId : undefined,
+        draftId: targetDraftId,
+        existingDraftRevision: existingDraft?.draft.draftRevision,
+        skipVariantFork: Boolean(existingDraft),
         expectedRoot: store.root,
         bundleInput,
       })
@@ -367,6 +375,7 @@ export async function answerCustomizeRequest(
           },
         })
         currentRoot = installed.root
+        store.setRoot(installed.root)
         store.saveDraft({
           ...stored,
           evaluation: evalRes.report,

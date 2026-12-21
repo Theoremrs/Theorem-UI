@@ -154,7 +154,6 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   setResolution: (instanceId, resolution) =>
     set((state) => ({
       resolutions: { ...state.resolutions, [instanceId]: resolution },
-      root: resolution.bindingRoot,
     })),
 
   cacheBundle: (bundle) =>

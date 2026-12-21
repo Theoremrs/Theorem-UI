@@ -101,6 +101,7 @@ export function CustomizeDrawer({
     setFeedback(null)
     try {
       const parsedSchema = JSON.parse(settingsSchemaJson) as BundleSettingSpec[]
+      const existingForVariant = store.drafts[`draft-${moduleId}`]
       const authored = await authorCustomizeDraft(client, {
         owner: store.activeOwner,
         instance: store.activeInstanceId,
@@ -109,6 +110,8 @@ export function CustomizeDrawer({
         name,
         requestText: name,
         variantId: moduleId,
+        existingDraftRevision: existingForVariant?.draft.draftRevision,
+        skipVariantFork: Boolean(existingForVariant),
         expectedRoot: store.root,
         bundleInput: {
           moduleId,
@@ -294,6 +297,7 @@ export function CustomizeDrawer({
           },
         })
         currentRoot = installed.root
+        store.setRoot(installed.root)
         store.saveDraft({
           ...activeDraft,
           evaluation: evalRes.report,

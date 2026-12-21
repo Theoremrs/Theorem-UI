@@ -175,9 +175,12 @@ export function RoleModuleHost({
 
     void (async () => {
       try {
-        await client
+        const ensured = await client
           .ensureInstance({ instance: instanceId, role: roleId, settingsRef })
-          .catch(() => {})
+          .catch(() => null)
+        if (active && ensured?.root) {
+          useCustomizeStore.getState().setRoot(ensured.root)
+        }
         const described = await client.targetDescribe({
           role: roleId,
           instance: instanceId,
@@ -193,6 +196,7 @@ export function RoleModuleHost({
         })
         if (!active) return
         setUnknownRoleError(null)
+        useCustomizeStore.getState().setRoot(described.root)
         setResolution(described.resolution)
         useCustomizeStore.getState().setResolution(instanceId, described.resolution)
 
@@ -313,6 +317,41 @@ export function RoleModuleHost({
         worktreeId,
         scm: runtime?.scm,
         previewMode,
+        onPreviewJournalEntry: (entry) => {
+          if (previewMode) {
+            useCustomizeStore.getState().appendPreviewJournal(entry)
+          }
+        },
+        loadHistoricalBytes: runtime?.scm
+          ? async ({ path, revision }) => {
+              if (revision === 'unattributed') {
+                return { ok: false, reason: 'Run attribution unavailable.' }
+              }
+              const ref = revision?.trim() || 'head'
+              const res = await runtime.scm.show({
+                requestId: `role-host-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                path,
+                reference: ref,
+              })
+              if (res.outcome !== 'accepted') {
+                return {
+                  ok: false,
+                  reason: res.reason || 'Historical revision unavailable.',
+                }
+              }
+              if (!res.value.exists) {
+                return {
+                  ok: false,
+                  reason: `File "${path}" does not exist at revision "${res.value.reference || ref}".`,
+                }
+              }
+              return {
+                ok: true,
+                revisionLabel: res.value.reference || ref,
+                text: res.value.text,
+              }
+            }
+          : undefined,
         onAccessRevoked: (reason) => {
           if (!previewMode) setRevokedReason(reason)
         },
@@ -554,56 +593,76 @@ export function RoleModuleHost({
       .catch(() => {})
   }
 
+  const ensurePreviewVariantInstalled = async () => {
+    if (!activePreview) throw new Error('No active preview session.')
+    const client = getCustomizeClient()
+    const store = useCustomizeStore.getState()
+    let currentRoot = store.root
+    const draft = store.drafts[activePreview.draftId]
+    if (!draft?.installed) {
+      const targetBundle = draft?.bundle ?? activePreview.bundle
+      const targetRevision = draft?.revision ?? activePreview.revision
+      const evalRes = draft?.evaluation
+        ? {
+            report: draft.evaluation,
+            installable: draft.evaluation.failed.length === 0,
+            root: currentRoot,
+            localEvaluation: { ok: true, errors: [] as string[] },
+          }
+        : await evaluateCustomizeDraft(client, {
+            bundle: targetBundle,
+            revision: targetRevision,
+          })
+      if (!evalRes.installable) {
+        throw new Error(
+          evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.',
+        )
+      }
+      const installed = await installCustomizeVariant(client, {
+        expectedRoot: evalRes.root,
+        revision: targetRevision,
+        evaluation: evalRes.report,
+        fromDraft: draft
+          ? {
+              draftId: draft.draft.draftId,
+              draftRevision: draft.draft.draftRevision,
+            }
+          : null,
+      })
+      currentRoot = installed.root
+      useCustomizeStore.getState().setRoot(installed.root)
+      if (draft) {
+        useCustomizeStore.getState().saveDraft({
+          ...draft,
+          evaluation: evalRes.report,
+          installed: true,
+          updatedAt: Date.now(),
+        })
+      }
+    }
+    return { client, currentRoot }
+  }
+
+  const handleSaveForLaterFromPreview = async () => {
+    if (!activePreview) return
+    try {
+      await ensurePreviewVariantInstalled()
+      useCustomizeStore.getState().stopComparePreview()
+      setStatusMessage('Saved for later (installed without activating).')
+    } catch (err: unknown) {
+      setStatusMessage(
+        `Save for later refused: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+
   const handleActivateFromPreview = async (
     scopeChoice: 'use_here' | 'my_project',
   ) => {
     if (!activePreview) return
     if (scopeChoice === 'my_project' && !projectId) return
-    const client = getCustomizeClient()
-    const store = useCustomizeStore.getState()
-    let currentRoot = store.root
-    const draft = store.drafts[activePreview.draftId]
     try {
-      if (!draft?.installed) {
-        const targetBundle = draft?.bundle ?? activePreview.bundle
-        const targetRevision = draft?.revision ?? activePreview.revision
-        const evalRes = draft?.evaluation
-          ? {
-              report: draft.evaluation,
-              installable: draft.evaluation.failed.length === 0,
-              root: currentRoot,
-              localEvaluation: { ok: true, errors: [] as string[] },
-            }
-          : await evaluateCustomizeDraft(client, {
-              bundle: targetBundle,
-              revision: targetRevision,
-            })
-        if (!evalRes.installable) {
-          throw new Error(
-            evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.',
-          )
-        }
-        const installed = await installCustomizeVariant(client, {
-          expectedRoot: evalRes.root,
-          revision: targetRevision,
-          evaluation: evalRes.report,
-          fromDraft: draft
-            ? {
-                draftId: draft.draft.draftId,
-                draftRevision: draft.draft.draftRevision,
-              }
-            : null,
-        })
-        currentRoot = installed.root
-        if (draft) {
-          useCustomizeStore.getState().saveDraft({
-            ...draft,
-            evaluation: evalRes.report,
-            installed: true,
-            updatedAt: Date.now(),
-          })
-        }
-      }
+      const { client, currentRoot } = await ensurePreviewVariantInstalled()
 
       const res = await activateCustomizeBinding(client, {
         expectedRoot: currentRoot,
@@ -690,7 +749,7 @@ export function RoleModuleHost({
               candidateBundle={activePreview.bundle}
               candidateBridge={previewBridgeController.host}
               candidateSettings={settingsValues}
-              journal={previewBridgeController.previewJournal}
+              journal={activePreview.journal}
               projectName={projectTitle}
               projectId={projectId}
               installable={Boolean(
@@ -699,23 +758,7 @@ export function RoleModuleHost({
                   !customizeState.drafts[activePreview.draftId]?.evaluation,
               )}
               onSaveForLater={() => {
-                const draft = customizeState.drafts[activePreview.draftId]
-                if (!draft?.evaluation) return
-                void installCustomizeVariant(getCustomizeClient(), {
-                  expectedRoot: useCustomizeStore.getState().root,
-                  revision: draft.revision,
-                  evaluation: draft.evaluation,
-                  fromDraft: {
-                    draftId: draft.draft.draftId,
-                    draftRevision: draft.draft.draftRevision,
-                  },
-                }).then((res) => {
-                  useCustomizeStore.getState().setRoot(res.root)
-                  useCustomizeStore.getState().stopComparePreview()
-                  setStatusMessage(
-                    'Saved for later (installed without activating).',
-                  )
-                })
+                void handleSaveForLaterFromPreview()
               }}
               onUseHere={() => {
                 void handleActivateFromPreview('use_here')

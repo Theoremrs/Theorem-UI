@@ -257,11 +257,20 @@ function createFakeCustomizeServer() {
           }
           return json(200, { ...(prior.response as Record<string, unknown>), replayed: true })
         }
-        // Check expectedRoot concurrency guard for binding mutations
+        // Check full 32-byte + txnId expectedRoot concurrency guard for all Customize mutations
+        const cursorsMatch = (a: SyncCursor, b: SyncCursor) =>
+          a.txnId === b.txnId &&
+          a.root.length === b.root.length &&
+          a.root.every((byte, idx) => byte === b.root[idx])
         if (
-          (op === 'customize.binding.set' || op === 'customize.restore') &&
+          (op === 'customize.variant.fork' ||
+            op === 'customize.draft.update' ||
+            op === 'customize.variant.install' ||
+            op === 'customize.binding.set' ||
+            op === 'customize.binding.inherit' ||
+            op === 'customize.restore') &&
           args.expectedRoot &&
-          (args.expectedRoot as SyncCursor).txnId !== currentRoot.txnId
+          !cursorsMatch(args.expectedRoot as SyncCursor, currentRoot)
         ) {
           return json(409, {
             error: 'customize_refused',
@@ -313,6 +322,9 @@ function createFakeCustomizeServer() {
             }
           }
         }
+        const echoedBindingRoot =
+          (args.context as { bindingRoot?: SyncCursor } | undefined)
+            ?.bindingRoot ?? currentRoot
         const resolution: ResolutionResult = {
           role: REVIEW_ROLE_ID,
           instance,
@@ -322,7 +334,8 @@ function createFakeCustomizeServer() {
           roleVersion: REVIEW_ROLE_VERSION,
           requestedScope: null,
           effectiveScope: chosen ? (chosen.scope as ResolutionResult['effectiveScope']) : null,
-          bindingRoot: currentRoot,
+          // Matches real Rust `resolve.rs:439`: echoes `request.context.binding_root`!
+          bindingRoot: echoedBindingRoot,
           target: BROWSER_TARGET_PROFILE,
           winningRule,
           fallbacks: [],
@@ -1761,5 +1774,54 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
       'résumé/δ.md',
       'src/two words.rs',
     ])
+
+    // 4. `createScopedReviewBridge` with `scm.show` reads historical revision read-only without explicit `loadHistoricalBytes`,
+    // and `onPreviewJournalEntry` fires live in `previewMode: true`!
+    const liveEntries: string[] = []
+    const scmBackedBridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      scm: {
+        show: async ({
+          path,
+          reference,
+        }: {
+          path: string
+          reference: string
+        }) => ({
+          outcome: 'accepted' as const,
+          value: {
+            path,
+            reference: String(reference),
+            exists: true,
+            text: `historical-scm-show:${path}@${String(reference)}`,
+          },
+        }),
+      } as unknown as Parameters<typeof createScopedReviewBridge>[0]['scm'],
+      previewMode: false,
+    })
+    const scmHistRes = await scmBackedBridge.host.inspectHistorical({
+      path: 'src/core.rs',
+      line: 3,
+      revision: 'HEAD~1',
+    })
+    expect(scmHistRes.ok).toBe(true)
+    if (scmHistRes.ok) {
+      expect(scmHistRes.value.readOnly).toBe(true)
+      expect(scmHistRes.value.revisionLabel).toBe('HEAD~1')
+    }
+
+    const previewJournalBridge = createScopedReviewBridge({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      previewMode: true,
+      onPreviewJournalEntry: (entry) => liveEntries.push(entry.action),
+    })
+    await previewJournalBridge.host.forbidden('stage', { path: 'src/core.rs' })
+    expect(liveEntries).toEqual(['stage'])
   })
 })

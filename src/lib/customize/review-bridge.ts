@@ -287,6 +287,7 @@ export interface ScopedReviewBridgeConfig {
    */
   readonly previewMode?: boolean
   readonly previewJournal?: PreviewJournalEntry[]
+  readonly onPreviewJournalEntry?: (entry: PreviewJournalEntry) => void
   readonly auditLog?: PreviewJournalEntry[]
 }
 
@@ -327,6 +328,10 @@ export function createScopedReviewBridge(
 ): ScopedReviewBridgeController {
   const previewJournal = config.previewJournal ?? []
   const auditLog = config.auditLog ?? []
+  const recordPreviewEntry = (entry: PreviewJournalEntry) => {
+    previewJournal.push(entry)
+    config.onPreviewJournalEntry?.(entry)
+  }
   let revoked = false
   let revokedReason = ''
   let authGeneration = 0
@@ -538,7 +543,7 @@ export function createScopedReviewBridge(
         ...(params.line !== undefined ? { line: Math.max(1, Math.trunc(params.line)) } : {}),
       }
       if (config.previewMode) {
-        previewJournal.push({
+        recordPreviewEntry({
           timestamp: Date.now(),
           action: 'selectFile',
           blocked: false,
@@ -572,7 +577,7 @@ export function createScopedReviewBridge(
         line,
       }
       if (config.previewMode) {
-        previewJournal.push({
+        recordPreviewEntry({
           timestamp: Date.now(),
           action: 'openLine',
           blocked: true,
@@ -603,7 +608,48 @@ export function createScopedReviewBridge(
           message: `Refused invalid repository-relative path "${params.path}".`,
         }
       }
-      if (!config.loadHistoricalBytes) {
+      let loaded:
+        | { ok: true; revisionLabel: string; text: string }
+        | { ok: false; reason: string }
+      if (config.loadHistoricalBytes) {
+        loaded = await config.loadHistoricalBytes({
+          path: params.path,
+          revision: params.revision,
+        })
+      } else if (config.scm) {
+        if (params.revision === 'unattributed') {
+          loaded = { ok: false, reason: 'Run attribution unavailable.' }
+        } else {
+          const ref = params.revision?.trim() || 'head'
+          const showRes = await config.scm.show({
+            requestId: `review-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            path: params.path,
+            reference: ref,
+          })
+          if (showRes.outcome !== 'accepted') {
+            const authCheck = isAuthError(showRes)
+            if (authCheck.revoked) {
+              triggerRevocation(authCheck.reason)
+              return { ok: false, code: 'access_revoked', message: authCheck.reason }
+            }
+            loaded = {
+              ok: false,
+              reason: showRes.reason || 'Historical revision unavailable.',
+            }
+          } else if (!showRes.value.exists) {
+            loaded = {
+              ok: false,
+              reason: `File "${params.path}" does not exist at revision "${showRes.value.reference || ref}".`,
+            }
+          } else {
+            loaded = {
+              ok: true,
+              revisionLabel: showRes.value.reference || ref,
+              text: showRes.value.text,
+            }
+          }
+        }
+      } else {
         return {
           ok: false,
           code: 'unavailable',
@@ -611,15 +657,21 @@ export function createScopedReviewBridge(
             'Historical revision unavailable: no attributed snapshot or base revision provider.',
         }
       }
-      const loaded = await config.loadHistoricalBytes({
-        path: params.path,
-        revision: params.revision,
-      })
+      const postAuth = await verifyAuthorized()
+      if (!postAuth.ok || postAuth.generation !== auth.generation) {
+        return {
+          ok: false,
+          code: 'access_revoked',
+          message: !postAuth.ok
+            ? postAuth.reason
+            : 'Read access revoked while historical read was in flight.',
+        }
+      }
       if (!loaded.ok) {
         return { ok: false, code: 'unavailable', message: loaded.reason }
       }
       if (config.previewMode) {
-        previewJournal.push({
+        recordPreviewEntry({
           timestamp: Date.now(),
           action: 'inspectHistorical',
           blocked: true,
@@ -683,7 +735,7 @@ export function createScopedReviewBridge(
       const payloadDigest = `sha256:${await sha256Hex(canonicalPayload)}`
 
       if (config.previewMode) {
-        previewJournal.push({
+        recordPreviewEntry({
           timestamp: Date.now(),
           action: 'attachReference',
           blocked: true,
@@ -776,7 +828,7 @@ export function createScopedReviewBridge(
         ...(detail ? { detail } : {}),
       }
       if (config.previewMode) {
-        previewJournal.push(entry)
+        recordPreviewEntry(entry)
       }
       auditLog.push(entry)
       return {

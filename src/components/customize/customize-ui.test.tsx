@@ -715,4 +715,233 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     expect(useReviewFeedback.getState().forDraft('draft-ckpt')).toHaveLength(1)
     failCheckpointWrites = false
   })
+
+  test('V1-02, V1-04 & V1-15: RoleModuleHost hydrates authoritative server root on initial describe, preserves new root across restore (never clobbered by echoed context.bindingRoot), and live-updates ComparePreview journal', async () => {
+    let serverRoot: typeof GENESIS_CURSOR = {
+      root: Array.from({ length: 32 }, (_, i) => (i === 0 ? 0xaa : 0x11)),
+      txnId: 0,
+    }
+    const nextServerRoot = () => {
+      serverRoot = {
+        root: Array.from({ length: 32 }, (_, i) =>
+          i === 0 ? 0xbb : (serverRoot.txnId + 1) & 0xff,
+        ),
+        txnId: serverRoot.txnId + 1,
+      }
+      return serverRoot
+    }
+
+    const bundle = await buildArtifactBundle({
+      moduleId: 'review.root-and-journal',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root">Preview</div></body></html>',
+        'index.js': 'export function groupChanges(p) { return p.files }',
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+
+    const fakeClient = {
+      ensureInstance: async () => ({
+        assignment: {
+          instance: 'review',
+          role: REVIEW_ROLE_ID,
+          contractVersion: REVIEW_ROLE_VERSION,
+          original: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        root: serverRoot,
+      }),
+      targetDescribe: async (input: { context: { bindingRoot: typeof GENESIS_CURSOR } }) => ({
+        operation: 'customize.target.describe' as const,
+        root: serverRoot,
+        contract: {
+          roleId: REVIEW_ROLE_ID,
+          version: REVIEW_ROLE_VERSION,
+          label: 'Review',
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          fallback: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        resolution: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          desired: null,
+          effective: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+          effectiveRevision: null,
+          roleVersion: REVIEW_ROLE_VERSION,
+          requestedScope: null,
+          effectiveScope: null,
+          // Echoes caller's context.bindingRoot just like real Rust `resolve.rs:439`!
+          bindingRoot: input.context.bindingRoot,
+          target: BROWSER_TARGET_PROFILE,
+          winningRule: { kind: 'shipped_fallback' as const },
+          fallbacks: [],
+        },
+        unavailableServices: [],
+        assignment: null,
+        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        settings: [],
+        withheldSettings: [],
+        fixtures: [],
+        requiredOperations: [],
+        optionalOperations: [],
+        observability: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          effective: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+          winningRule: { kind: 'shipped_fallback' as const },
+          fallbacks: [],
+        },
+      }),
+      reconcileActivations: async () => ({ reconciled: [], root: serverRoot }),
+      restore: async (input: {
+        expectedRoot: typeof GENESIS_CURSOR
+        context: { bindingRoot: typeof GENESIS_CURSOR }
+      }) => {
+        if (
+          input.expectedRoot.txnId !== serverRoot.txnId ||
+          input.expectedRoot.root[0] !== serverRoot.root[0]
+        ) {
+          throw new Error('409 stale_root')
+        }
+        const newRoot = nextServerRoot()
+        return {
+          operation: 'customize.restore' as const,
+          root: newRoot,
+          resolution: {
+            role: REVIEW_ROLE_ID,
+            instance: 'review',
+            desired: null,
+            effective: {
+              moduleId: REVIEW_ROLE_ID,
+              version: REVIEW_ROLE_VERSION,
+              artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+            },
+            effectiveRevision: null,
+            roleVersion: REVIEW_ROLE_VERSION,
+            requestedScope: null,
+            effectiveScope: null,
+            // Echoes pre-restore context.bindingRoot!
+            bindingRoot: input.context.bindingRoot,
+            target: BROWSER_TARGET_PROFILE,
+            winningRule: { kind: 'shipped_fallback' as const },
+            fallbacks: [],
+          },
+        }
+      },
+    } as unknown as CustomizeClient
+
+    setCustomizeClientOverride(fakeClient)
+
+    const def = builtin({
+      id: REVIEW_ROLE_ID,
+      label: 'Review',
+      Component: () => <div>Stock Review</div>,
+    })
+    const moduleView: ModuleViewProps = {
+      instanceId: 'review',
+      path: 'review',
+      settings: {},
+      inputs: {},
+      output: () => {},
+      emit: () => {},
+      arranging: false,
+    }
+
+    const rendered = await render(
+      <PageRuntimeProvider>
+        <RoleModuleHost
+          definition={def}
+          view={moduleView}
+          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+        />
+      </PageRuntimeProvider>,
+    )
+
+    // 1. Initial load hydrates store.root to non-zero `serverRoot` (NOT GENESIS_CURSOR)!
+    await waitFor(() => useCustomizeStore.getState().root.root[0] === 0xaa)
+
+    // 2. Clicking Use original advances store.root to txnId=1 (0xbb) and NEVER clobbers it back to 0xaa!
+    const recoveryToggle = rendered.container.querySelector<HTMLButtonElement>(
+      '[data-slot="customize-recovery-toggle"]',
+    )
+    await act(async () => {
+      recoveryToggle?.click()
+    })
+    const useOriginal = rendered.container.querySelector<HTMLButtonElement>(
+      '[data-slot="recovery-use-original"]',
+    )
+    await act(async () => {
+      useOriginal?.click()
+    })
+    await waitFor(() => useCustomizeStore.getState().root.txnId === 1)
+    expect(useCustomizeStore.getState().root.root[0]).toBe(0xbb)
+
+    // 3. Live ComparePreview updates Blocked effects badge & journal when appendPreviewJournal fires!
+    await act(async () => {
+      useCustomizeStore.getState().startComparePreview({
+        sessionId: 'sess-live-j',
+        surfaceId: 'compare-review',
+        mode: 'live_read',
+        draftId: 'draft-live-j',
+        bundle,
+        revision: {
+          revisionId: 'rev-live-j',
+          variantId: 'review.root-and-journal',
+          schemaVersion: 'theorem.customize.v1',
+          sourceRef: bundle.moduleId,
+          sourceDigest: bundle.sourceDigest,
+          buildProfile: {},
+          artifacts: [
+            {
+              renderer: 'web',
+              runtime: 'browser',
+              artifactDigest: bundle.artifactDigest,
+            },
+          ],
+          roleVersion: REVIEW_ROLE_VERSION,
+          settingsSchemaVersion: '1.0.0',
+          sourceLicense: null,
+          modes: ['replace_presentation'],
+          operations: [...REVIEW_REQUIRED_OPERATIONS],
+          fixtures: [],
+          createdBy: { kind: 'human' },
+          summary: 'live journal check',
+        },
+        journal: [],
+      })
+    })
+    expect(
+      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
+    ).toContain('Blocked effects: 0')
+    await act(async () => {
+      useCustomizeStore.getState().appendPreviewJournal({
+        timestamp: Date.now(),
+        action: 'stage',
+        blocked: true,
+        simulated: true,
+        reason: 'Preview mode refused "stage" with zero owner effects.',
+      })
+    })
+    expect(
+      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
+    ).toContain('Blocked effects: 1')
+    expect(
+      rendered.container.querySelector('[data-slot="preview-journal"]')?.textContent,
+    ).toContain('[BLOCKED] stage')
+  })
 })
