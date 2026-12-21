@@ -11,6 +11,7 @@ import {
   DEFAULT_APPEARANCE,
   migrateLegacyAppearance,
   resolveAppearance,
+  textRecipeProperties,
 } from './appearance'
 import {
   CALM_COLORS,
@@ -499,4 +500,28 @@ test('an explicitly selected profile supplies defaults without turning them into
   expect(appearance.cdfProfile.origins.density?.sourceLayer).not.toBe(
     'personal-preference',
   )
+})
+
+test('an imported prose family projects into the shared root and scope font recipe', () => {
+  const compat = resolveAppearance(DEFAULT_APPEARANCE).cdfProfile
+  const prose = compat.typeRecipes.prose!
+  const custom = {
+    ...compat,
+    typeRecipes: {
+      ...compat.typeRecipes,
+      prose: { ...prose, familyStack: ['Georgia', 'serif'] },
+    },
+    origins: {
+      ...compat.origins,
+      'typeRecipes.prose': {
+        ...compat.origins['typeRecipes.prose']!,
+        sourceProfileId: 'imported-family',
+      },
+    },
+  }
+  const baseline = textRecipeProperties(undefined, compat)
+  const projected = textRecipeProperties(undefined, custom)
+  expect(projected['--recipe-prose']).toEndWith('Georgia, serif')
+  expect(projected['--recipe-ui-label']).toBe(baseline['--recipe-ui-label'])
+  expect(projected['--recipe-code']).toBe(baseline['--recipe-code'])
 })

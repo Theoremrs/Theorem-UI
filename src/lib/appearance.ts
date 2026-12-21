@@ -860,11 +860,21 @@ export const useSurfaceMaterial = (role: SurfaceRole) =>
  */
 export function textRecipeProperties(
   font: ResolvedAppearance['font'],
-  cdfProfile?: Pick<ResolvedCdfProfile, 'profileId' | 'typeRecipes'>,
+  cdfProfile?: Pick<
+    ResolvedCdfProfile,
+    'profileId' | 'typeRecipes' | 'origins'
+  >,
 ): Record<string, string> {
   const properties: Record<string, string> = {}
   const useProfileOverrides =
     Boolean(cdfProfile) && cdfProfile?.profileId !== 'compat-current'
+  const profileFamily = (role: string) => {
+    if (font || !cdfProfile) return undefined
+    const source = cdfProfile.origins[`typeRecipes.${role}`]?.sourceProfileId
+    // Keep the installed built-in font mappings and a person's explicit font override.
+    if (!source || Object.hasOwn(BUILTIN_CDF_PROFILES, source)) return undefined
+    return cdfProfile.typeRecipes[role]?.familyStack.join(', ')
+  }
   for (const [name, recipe] of Object.entries(TEXT_RECIPES)) {
     const override = useProfileOverrides
       ? cdfProfile?.typeRecipes[name]
@@ -872,9 +882,10 @@ export function textRecipeProperties(
     // A custom font replaces the interface's text and code faces; what the
     // person writes keeps Manrope and its own line.
     const family =
-      recipe.family === 'human'
+      profileFamily(name) ??
+      (recipe.family === 'human'
         ? 'var(--font-human)'
-        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
+        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`)
     const scaleOwner = override ? override.scaleOwner : recipe.scale
     const baseLineHeight = override
       ? override.lineHeightRatio
@@ -893,7 +904,9 @@ export function textRecipeProperties(
       const key = `--recipe-${name.replaceAll('.', '-')}`
       if (key in properties) continue
       const isMono = extra.scaleOwner === 'code'
-      const family = `var(--appearance-font-${isMono ? 'mono' : 'text'}, var(--font-${isMono ? 'mono' : 'sans'}))`
+      const family =
+        profileFamily(name) ??
+        `var(--appearance-font-${isMono ? 'mono' : 'text'}, var(--font-${isMono ? 'mono' : 'sans'}))`
       const ratio =
         font?.[`${extra.scaleOwner}LineHeight`] ?? extra.lineHeightRatio
       properties[key] =
