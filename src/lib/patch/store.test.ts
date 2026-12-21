@@ -819,3 +819,64 @@ test('queued successful edit, Undo and Redo settle in order', async () => {
     ),
   ).toEqual([1, 2, 3])
 })
+
+test('a stale forward edit with queued Undo cannot overwrite another writer or report success', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let first = true
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit' && first) {
+        first = false
+        await gate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Undone draft' }])
+  store.getState().undo()
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Independent {{in}}',
+      },
+    ])
+  const run = store.getState().run('t')
+  const share = store.getState().share(true)
+  const save = store
+    .getState()
+    .waitForSave()
+    .then(
+      () => 'success',
+      (error: unknown) => String(error),
+    )
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Competing title' }],
+  })
+  gate.resolve()
+  await Promise.all([run, share])
+  expect(await save).toContain('history step was not applied')
+  expect(store.getState().error).toContain('history step was not applied')
+  expect(
+    host.requests.some(
+      ({ action }) => action === 'run' || action === 'publish',
+    ),
+  ).toBe(false)
+  const latest = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(latest.result === 'patch' && latest.view.patch.title).toBe(
+    'Competing title',
+  )
+  expect(
+    latest.result === 'patch' &&
+      latest.view.patch.nodes.find(({ id }) => id === 't')?.params?.template,
+  ).toBe('Independent {{in}}')
+})

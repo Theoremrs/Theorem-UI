@@ -229,7 +229,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             'patch',
           )
           safeUndo = []
-          const remaining = get().pending.filter(
+          // A queued history step was computed from this optimistic chain.
+          // Do not save its stale head after dropping the requested history step.
+          const queued = get().pending
+          const remaining = queued.filter(
             (batch) => batch === edits || !historyBatches.has(batch),
           )
           set({ pending: remaining, undoStack: [], redoStack: [] })
@@ -237,6 +240,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           if (opposite)
             throw new Error(
               'The canvas changed. This history step was not applied.',
+            )
+          if (remaining.length !== queued.length)
+            throw new Error(
+              'The canvas changed. The edit was not saved and its history step was not applied.',
             )
           answer = await canvasTransport(
             {
