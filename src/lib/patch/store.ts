@@ -15,6 +15,7 @@ import type {
   Force,
   NodeRun,
   OperatorSpec,
+  Patch,
   PatchEdit,
   PatchView,
   RunView,
@@ -112,6 +113,52 @@ function rememberCloseFailure(authority: PatchAuthority, patchId: string) {
   if (closeNotices.length > 32) closeNotices.shift()
 }
 
+/** Nodes whose computation can differ, including consumers of changed inputs. */
+function affectedNodes(before: Patch, after: Patch): Set<string> {
+  const affected = new Set<string>()
+  if (before === after) return affected
+  for (const edit of diffEdits(before, after)) {
+    switch (edit.edit) {
+      case 'set_param':
+      case 'set_operator':
+      case 'set_disabled':
+      case 'remove_node':
+        affected.add(edit.node_id)
+        break
+      case 'add_node':
+        affected.add(edit.node.id)
+        break
+      case 'connect':
+        affected.add(edit.wire.to.node)
+        break
+      case 'disconnect':
+      case 'set_wire': {
+        const wire = before.wires.find(({ id }) => id === edit.wire_id)
+        if (wire) affected.add(wire.to.node)
+        break
+      }
+      default:
+        break
+    }
+  }
+  const wires = [...before.wires, ...after.wires]
+  for (const nodeId of affected) {
+    for (const wire of wires)
+      if (wire.from.node === nodeId) affected.add(wire.to.node)
+  }
+  return affected
+}
+
+function optimisticView(base: PatchView, patch: Patch): PatchView {
+  const status = { ...base.status }
+  for (const nodeId of affectedNodes(base.patch, patch)) {
+    const previous = status[nodeId]
+    if (previous?.freshness === 'current')
+      status[nodeId] = { ...previous, freshness: 'stale' }
+  }
+  return { ...base, patch, status }
+}
+
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
@@ -133,6 +180,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       : bindPatchTransport(() => current(opened))
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
+  let runOrder = 0
+  const runInputs = new Map<string, { view: PatchView; order: number }>()
+  const latestSettlement = new Map<string, number>()
   const runWaiters = new Map<string, Array<() => void>>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
 
@@ -150,15 +200,19 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           // An edit that no longer applies is dropped when it is sent.
         }
       }
-      return { ...confirmed, patch }
+      return optimisticView(confirmed, patch)
     }
 
     /** Keep run results the host's status does not contradict. */
     function adopt(view: PatchView) {
       const lastRun = { ...get().lastRun }
+      const previous = get().view
+      const affected = previous
+        ? affectedNodes(previous.patch, view.patch)
+        : new Set<string>()
       for (const [nodeId, run] of Object.entries(lastRun)) {
         const status = view.status[nodeId]
-        if (!status) delete lastRun[nodeId]
+        if (!status || affected.has(nodeId)) delete lastRun[nodeId]
         else if (produced(run.state) && status.freshness !== 'current')
           delete lastRun[nodeId]
         else if (!produced(run.state) && status.freshness === 'current')
@@ -286,13 +340,19 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
     function settleRun(runId: string) {
       for (const resolve of runWaiters.get(runId) ?? []) resolve()
       runWaiters.delete(runId)
+      runInputs.delete(runId)
     }
 
     /** Fold a run's new events into node status, as they arrive. */
     function merge(run: RunView) {
       const state = get()
       const track = state.runs[run.run_id]
-      if (!track) return
+      const input = runInputs.get(run.run_id)
+      if (!track || track.done || !input) return
+      const affected = state.view
+        ? affectedNodes(input.view.patch, state.view.patch)
+        : new Set<string>()
+      const revisionMatches = state.confirmed?.revision === input.view.revision
       const running = { ...state.running }
       const lastRun = { ...state.lastRun }
       let view = state.view
@@ -300,12 +360,26 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       for (const event of run.events) {
         if (event.seq <= track.lastSeq) continue
         if (event.phase === 'started' || event.phase === 'progress') {
-          running[event.node_id] = run.run_id
+          const owner = running[event.node_id]
+          if (
+            state.view?.patch.nodes.some(({ id }) => id === event.node_id) &&
+            (!owner || (runInputs.get(owner)?.order ?? 0) <= input.order) &&
+            (latestSettlement.get(event.node_id) ?? 0) <= input.order
+          )
+            running[event.node_id] = run.run_id
         }
         const settled = event.settled
         if (!settled) continue
         if (running[settled.node_id] === run.run_id)
           delete running[settled.node_id]
+        if (
+          !revisionMatches ||
+          affected.has(settled.node_id) ||
+          (latestSettlement.get(settled.node_id) ?? 0) > input.order ||
+          !state.view?.patch.nodes.some(({ id }) => id === settled.node_id)
+        )
+          continue
+        latestSettlement.set(settled.node_id, input.order)
         lastRun[settled.node_id] = settled
         if (produced(settled.state)) {
           const status = {
@@ -349,7 +423,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const { patchId } = get()
       if (!current(opened) || !patchId || inflight || get().pending.length > 0)
         return
-      const revision = get().confirmed?.revision
+      const confirmed = get().confirmed
       try {
         const fresh = answerOf(
           await canvasTransport({ action: 'get', patch_id: patchId }),
@@ -361,7 +435,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
           inflight ||
           get().pending.length > 0 ||
-          get().confirmed?.revision !== revision
+          get().confirmed !== confirmed
         )
           return
         adopt(fresh.view)
@@ -431,8 +505,12 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       // Use a distinct queue entry even when an action reuses its edit array.
       const batch = [...edits]
       if (opposite) historyBatches.set(batch, opposite)
+      const affected = affectedNodes(view.patch, next)
       set((state) => ({
-        view: { ...view, patch: next },
+        view: optimisticView(view, next),
+        lastRun: Object.fromEntries(
+          Object.entries(state.lastRun).filter(([id]) => !affected.has(id)),
+        ),
         pending: [...state.pending, batch],
         ...(record && !saveError
           ? {
@@ -595,7 +673,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         // A run computes what the host holds, so it waits for edits to land first.
         try {
           await get().waitForSave()
-          if (!current(opened)) return undefined
+          const input = get().confirmed
+          if (!current(opened) || !input) return undefined
+          const order = ++runOrder
           const run = answerOf(
             await canvasTransport({
               action: 'run',
@@ -606,6 +686,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             'run',
           ).run
           if (!current(opened)) return undefined
+          runInputs.set(run.run_id, { view: input, order })
           set((state) => ({
             runs: {
               ...state.runs,
@@ -616,7 +697,11 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
                 done: false,
               },
             },
-            running: { ...state.running, [nodeId]: run.run_id },
+            running:
+              (runInputs.get(state.running[nodeId] ?? '')?.order ?? 0) <=
+                order && (latestSettlement.get(nodeId) ?? 0) <= order
+                ? { ...state.running, [nodeId]: run.run_id }
+                : state.running,
           }))
           merge(run)
           if (run.done) {
@@ -650,7 +735,12 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             await canvasTransport({ action: 'cancel', run_id: runId }),
             'run',
           ).run
-          if (current(opened)) merge(run)
+          if (!current(opened)) return
+          merge(run)
+          if (run.done) {
+            await refresh(opened)
+            settleRun(runId)
+          }
         } catch (error) {
           if (current(opened)) set({ error: describe(error) })
         }
@@ -754,6 +844,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         for (const timer of timers) clearTimeout(timer)
         timers.clear()
         for (const runId of runWaiters.keys()) settleRun(runId)
+        runInputs.clear()
+        latestSettlement.clear()
         set({ runs: {}, running: {} })
       },
     }

@@ -880,3 +880,90 @@ test('a stale forward edit with queued Undo cannot overwrite another writer or r
       latest.view.patch.nodes.find(({ id }) => id === 't')?.params?.template,
   ).toBe('Independent {{in}}')
 })
+
+test('a delayed kickoff settlement does not promote output across an optimistic input edit', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const kickoff = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const editGate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await editGate.promise
+      const reply = await host.send(request)
+      if (request.action === 'run' && reply.result === 'run') {
+        let result = reply
+        while (!result.run.done) {
+          await Bun.sleep(1)
+          const poll = await host.send({ action: 'run_status', run_id: result.run.run_id })
+          if (poll.result !== 'run') throw new Error('expected run')
+          result = poll
+        }
+        kickoff.resolve()
+        await release.promise
+        return result
+      }
+      return reply
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  const run = store.getState().run('t')
+  await kickoff.promise
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['new'] }])
+  release.resolve()
+  await run
+  try {
+    expect(store.getState().view?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().confirmed?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().lastRun.t).toBeUndefined()
+  } finally {
+    editGate.resolve()
+    await store.getState().settled()
+  }
+})
+
+for (const delivery of ['run_status', 'cancel'] as const) {
+  test(`a delayed ${delivery} settlement cannot replace an acknowledged edit when refresh fails`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const received = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let failRefresh = false
+    const store = createPatchStore({
+      pollMs: delivery === 'cancel' ? 60_000 : 0,
+      send: async (request) => {
+        if (request.action === 'get' && failRefresh) throw new Error('Refresh failed')
+        if (request.action === delivery) {
+          for (;;) {
+            const response = await host.send({ action: 'run_status', run_id: request.run_id })
+            if (response.result === 'run' && response.run.done) {
+              received.resolve()
+              await release.promise
+              return response
+            }
+            await Bun.sleep(1)
+          }
+        }
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('t')
+    if (!runId) throw new Error('Expected a run')
+    const done = store.getState().runDone(runId)
+    const cancel = delivery === 'cancel' ? store.getState().cancel('t') : undefined
+    await received.promise
+    store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['new'] }])
+    await store.getState().settled()
+    failRefresh = true
+    release.resolve()
+    await Promise.all([done, cancel])
+    expect(store.getState().confirmed?.revision).toBe(2)
+    expect(store.getState().view?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().lastRun.t).toBeUndefined()
+    expect(store.getState().running).toEqual({})
+    expect(store.getState().error).toBe('Refresh failed')
+  })
+}
