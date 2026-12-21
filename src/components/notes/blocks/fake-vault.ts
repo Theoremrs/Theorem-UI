@@ -16,7 +16,7 @@ import { splitBlocks } from '@/lib/theorem/note-blocks'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 
 const CAPABILITIES = pageCapabilities(
   registrationJson,

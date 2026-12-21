@@ -63,15 +63,10 @@ export async function until(fn, { timeout = SETTLE, every = 750, what = 'the con
   }
 }
 
-/** The Loro snapshot a new note starts as (lib/theorem/note-canonical.ts encodeNote). */
+/** The page snapshot a new note starts as (lib/theorem/note-canonical.ts encodeNote). */
 async function canonicalOf(markdown) {
-  const { LoroDoc } = await import('loro-crdt')
-  const doc = new LoroDoc()
-  const block = doc.getTree('blocks').createNode().createNode()
-  doc.getMap(`attrs:${block.id}`).set('kind', 'paragraph')
-  doc.getText(`text:${block.id}`).insert(0, markdown)
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
+  const { encodeNote } = await import('../../../src/lib/theorem/note-canonical.ts')
+  return encodeNote(markdown)
 }
 
 /** The session every check runs in, with the helpers they share. */
@@ -148,7 +143,7 @@ export async function startSession() {
       api('GET', `/api/documents/v2/documents/${encodeURIComponent(id)}`, { query: { schema: DOCS } }),
     list: (query = {}) =>
       api('GET', '/api/documents/v2/documents', { query: { schema: DOCS, limit: 200, ...query } }),
-    /** A note made the way the app makes one: a Documents v2 create with a Loro snapshot. */
+    /** A note made the way the app makes one: a Documents v2 create with a page snapshot. */
     async create(markdown) {
       const bytes = await canonicalOf(markdown)
       const digest = `sha256:${(await import('node:crypto')).createHash('sha256').update(bytes).digest('hex')}`

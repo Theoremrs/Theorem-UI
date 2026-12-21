@@ -1,4 +1,4 @@
-// SOURCING: the composer profile mounted over its own Loro draft
+// SOURCING: the composer profile mounted over its own page draft
 // (./composer-engine, ./composer-draft) inside assistant-ui's external-store
 // runtime, which is the composer's real surroundings: the text it holds IS the
 // composer's state and the message a send produces.

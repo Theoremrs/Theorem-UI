@@ -38,7 +38,7 @@ import {
   withDeclaredMarks,
 } from '@/lib/pages/markdown-import'
 import { cn } from '@/lib/utils'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { markdownFromBlocks, pageBlocks, sourceMap } from './source-blocks'
 import type { SourceMap } from './source-blocks'
 

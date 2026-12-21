@@ -9,7 +9,7 @@
 import { describe, expect, test } from 'bun:test'
 import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
 import { ComposerDraft } from './composer-draft'
-import { capturedRegistration } from './composer-registration'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
 
 const registration = capturedRegistration()
 const through = (text: string) => new ComposerDraft({ registration, text }).text

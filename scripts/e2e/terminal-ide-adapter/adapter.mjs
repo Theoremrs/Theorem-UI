@@ -24,7 +24,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { LoroDoc } from 'loro-crdt'
+import * as Automerge from '@automerge/automerge'
 import { connectMounted } from './mounted.mjs'
 import {
   BlockedError,
@@ -662,7 +662,7 @@ async function handle(method, params) {
     let blockDocumentRef = null
     if (features.block_document) {
       // Created through the product's own note owner client (Documents v2), which encodes the
-      // canonical Loro block tree; the adapter builds no canonical bytes of its own.
+      // canonical page; the adapter builds no canonical bytes of its own.
       const markdown = [
         '# Architecture Design',
         '',
@@ -1649,9 +1649,7 @@ async function handle(method, params) {
     const snapshot = owner.document ?? owner
     let canonical = null
     if (snapshot.canonical?.placement === 'inline' && snapshot.canonical.bytesBase64) {
-      const doc = new LoroDoc()
-      doc.import(Buffer.from(snapshot.canonical.bytesBase64, 'base64'))
-      canonical = doc.toJSON()
+      canonical = Automerge.toJS(Automerge.load(Buffer.from(snapshot.canonical.bytesBase64, 'base64')))
     }
     if (!canonical) {
       throw new BlockedError(`observe.block_document: the owner returned ${snapshot.canonical?.placement ?? 'no'} canonical placement; only inline canonical bytes are read`)

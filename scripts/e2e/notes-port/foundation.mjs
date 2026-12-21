@@ -25,16 +25,14 @@ const findKey = (value, key) => {
   return undefined
 }
 
-/** The block ids of a note's canonical snapshot, in order (attrs:<node>.id, note-blocks.ts). */
+/** The block ids of a note's canonical page snapshot, in document order. */
 async function blockIdsOf(t, documentId) {
   const r = await t.docs.get(documentId)
   const bytes = findKey(r.json, 'bytesBase64')
   if (!bytes) return []
-  const { LoroDoc } = await import('loro-crdt')
-  const doc = LoroDoc.fromSnapshot(Buffer.from(bytes, 'base64'))
-  const tree = doc.getTree('blocks')
-  const rootNode = tree.roots()[0]
-  return (rootNode?.children() ?? []).map((node) => doc.getMap(`attrs:${node.id}`).get('id'))
+  const { loadPage, outline } = await import('../../../packages/automerge-editorjs/src/index.ts')
+  const page = loadPage(Buffer.from(bytes, 'base64'), 'e2e-reader')
+  return outline(page).ordered.map(([id]) => id)
 }
 
 const logLines = () => {

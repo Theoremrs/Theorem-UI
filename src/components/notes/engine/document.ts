@@ -8,8 +8,7 @@
 // One open page per note, kept while a pane is showing it. Opening reads the
 // head and its snapshot once; navigating away and back reuses the same session,
 // so a pane's note does not re-bootstrap ("cached opening"). The last pane to
-// let go disposes it. There is no Loro session and no Loro fallback: a note is
-// an `automerge/1` page or it is not opened here.
+// let go disposes it. A note is an `automerge/1` page or it is not opened here.
 //
 // Saving is the sync core's, not a bare `transact`: every batch the editor
 // commits is first written to this account's store as an outbox segment (durable
@@ -34,7 +33,7 @@ import type {
   PageCapabilities,
   RegistrationLike,
 } from '@theorem/automerge-editorjs'
-import { capturedRegistration } from '../../../../packages/document-engine/src/captured'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
 import { pageOwner } from '@/lib/pages/editorcn-owner'
 import type { PageOwner, SyncReport } from '@/lib/pages/editorcn-owner'
 import { NOTE_KINDS } from '../page/kind-tools'
@@ -244,7 +243,7 @@ export class NoteEngineDocument {
       schema: DOCUMENT_SCHEMA,
       routes: deps.sync.routes,
       csrf: deps.csrfToken,
-      // A page's cursor is its Automerge heads, never a Loro version vector.
+      // A page's cursor is its Automerge heads.
       cursorOf: pageCursorForOpen,
     })
     const { session, revision } = await openPage(

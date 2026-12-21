@@ -36,7 +36,7 @@ describe("an App's state codec", () => {
     })
   })
 
-  test('keeps a value Loro stored as null', () => {
+  test('keeps an undefined value as null', () => {
     let page = A.change(A.init<Record<string, unknown>>(), (draft) => {
       draft.appState = {}
     })

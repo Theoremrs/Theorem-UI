@@ -225,8 +225,8 @@ export function textEdit(from: string, to: string): { index: number; remove: num
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
 
 /*
- * Lists and checklists. The page keeps a list's items as the lines of the block's text (the Loro
- * session's storage, `theorem-doc-session` `blocks.rs`), so a mark sits on the line it was made on, and a
+ * Lists and checklists. The page keeps a list's items as the lines of the block's text (`theorem-doc-session`
+ * `blocks.rs`), so a mark sits on the line it was made on, and a
  * checklist's per-line flags in its `checked` attribute. In the editor each line is one `<li>`.
  */
 

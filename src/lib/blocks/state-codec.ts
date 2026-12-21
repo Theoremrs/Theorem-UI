@@ -65,8 +65,7 @@ function plainValue(value: unknown): unknown {
  * as `ImmutableString` (the page's app-state admission refuses a text object).
  */
 export function stateValue(value: unknown): unknown {
-  // Loro stored a set `undefined` as null; Automerge refuses it. Keep the
-  // behavior a block already saw.
+  // Automerge refuses a set `undefined`; a block has always seen it as null.
   if (value === undefined) return null
   if (typeof value === 'string') return new A.ImmutableString(value)
   if (Array.isArray(value)) return value.map(stateValue)

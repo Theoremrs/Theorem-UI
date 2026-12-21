@@ -32,8 +32,6 @@ const automerge: Plugin = {
   name: 'theorem:automerge',
   enforce: 'pre',
   resolveId(id, importer) {
-    if (id === 'loro-crdt' || id.startsWith('loro-crdt/'))
-      this.error(`Loro is only for legacy fixtures, imported by ${importer}`)
     if (id !== '@automerge/automerge') return
     if (this.environment.name === 'client')
       return fileURLToPath(
@@ -473,26 +471,11 @@ const config = defineConfig({
     tsconfigPaths: true,
     dedupe: ['react', 'react-dom', '@base-ui/react', '@editorjs/editorjs'],
     alias: [
-      // The two Document Engine packages are consumed as SOURCE in the app
-      // bundle, by name, exactly as the root tsconfig maps them for tsc and the
-      // tests. `packages/*` is not a bun workspace, and a `file:` dependency
-      // would be copied into node_modules with its own materialized peers -- a
-      // second `loro-crdt`, whose WASM keeps state per module instance, so
-      // `instanceof LoroDoc` fails and every document operation refuses. One
-      // resolution, one instance: packages/document-engine's packaging test is
-      // the gate, and these two entries are half of it.
-      {
-        find: /^@theorem\/document-engine$/,
-        replacement: fileURLToPath(
-          new URL('./packages/document-engine/src/index.ts', import.meta.url),
-        ),
-      },
-      {
-        find: /^@theorem\/loro-editorjs$/,
-        replacement: fileURLToPath(
-          new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
-        ),
-      },
+      // The packages are consumed as SOURCE in the app bundle, by name, exactly
+      // as the root tsconfig maps them for tsc and the tests. `packages/*` is
+      // not a bun workspace, and a `file:` dependency would be copied into
+      // node_modules with its own materialized peers -- a second
+      // `@automerge/automerge`, whose WASM keeps state per module instance.
       {
         find: /^@theorem\/automerge-editorjs$/,
         replacement: fileURLToPath(

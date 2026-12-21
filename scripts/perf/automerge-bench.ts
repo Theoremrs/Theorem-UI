@@ -2,10 +2,9 @@
 // loadIncremental, getHeads, clone) through @theorem/automerge-editorjs's page
 // writers (createPage, createBlock, editText, setMark, outline, blockView), the
 // operations a theorem.page document hands between the browser, the server and
-// Rust. The workload is `loro-bench.ts`'s, block for block: the same seeded
-// generator, the same kinds and attrs, the same text and the same mark runs, so
-// the two files measure the same *work* in the legacy and the candidate format
-// (TR-NC-015). Loro's measurement names map onto Automerge's as follows:
+// Rust. The workload is seeded, so two runs on the same Automerge version
+// measure the same *work*: the same kinds and attrs, the same text and the same
+// mark runs. The measurement names map onto Automerge's as follows:
 //
 //   snapshot export  -> A.save
 //   snapshot import  -> A.load
@@ -26,7 +25,7 @@ import {
   type PageRoot,
 } from '@theorem/automerge-editorjs'
 
-/** Block kinds, in the order the registry's roster declares authored blocks (as loro-bench). */
+/** Block kinds, in the order the registry's roster declares authored blocks. */
 const KINDS = [
   'paragraph',
   'heading',
@@ -56,7 +55,7 @@ const WORDS = [
   'λ',
 ]
 
-/** mulberry32, identical to loro-bench's, so both formats get identical text. */
+/** mulberry32, so every run gets identical text. */
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0
   return () => {
@@ -94,7 +93,7 @@ function textFor(kind: Kind, rand: () => number): string {
   }
 }
 
-/** loro-bench's mark runs, in the same order and draws. Expansion follows the registry's text style (bold/italic after; code and link none). */
+/** The mark runs, in a fixed order and draws. Expansion follows the registry's text style (bold/italic after; code and link none). */
 function markRuns(
   draft: PageRoot,
   id: string,
@@ -119,7 +118,7 @@ const blockId = (index: number) => `b${index.toString().padStart(6, '0')}`
 
 /**
  * A page of `blocks` blocks: one founding change, then one change per block, as
- * loro-bench commits once per block. The actor is fixed so the bytes repeat.
+ * One commit per block. The actor is fixed so the bytes repeat.
  */
 function buildDocument(blocks: number, seed = 1): PageDocument {
   const rand = mulberry32(seed)
@@ -300,7 +299,7 @@ async function main(): Promise<void> {
     return round(performance.now() - started)
   })()
 
-  // The same warmup procedure as loro-bench: build, then read, three passes.
+  // Warmup: build, then read, three passes.
   const warmupSnapshot = A.save(buildDocument(200))
   for (let pass = 0; pass < 3; pass++) {
     const loaded = A.load<PageDocument>(warmupSnapshot) as PageDocument
@@ -327,7 +326,6 @@ async function main(): Promise<void> {
       seed: 1,
       actor: 'bench-1',
       changePerBlock: true,
-      mirrors: 'scripts/perf/loro-bench.ts',
     },
     sizes: reports,
   }

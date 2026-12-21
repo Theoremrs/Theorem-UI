@@ -1,5 +1,5 @@
-// List and checklist on the page: items are the lines of the block's text (the Loro session's storage,
-// `theorem-doc-session` `blocks.rs`), a checklist's flags sit in its `checked` attribute. Rendered as one
+// List and checklist on the page: items are the lines of the block's text (`theorem-doc-session`
+// `blocks.rs`), a checklist's flags sit in its `checked` attribute. Rendered as one
 // `<li>` per line in the mounted Editor.js, edited, ticked, drawn from remote changes and undone.
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
@@ -15,7 +15,7 @@ import { PageSession } from '../src/session.ts'
 
 const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
 const registration = JSON.parse(
-  readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 const open = (actor = 'person') => new PageSession(loadPage(bytes, actor))

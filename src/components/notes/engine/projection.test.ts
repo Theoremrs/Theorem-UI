@@ -5,7 +5,7 @@
 // about a transport. The mounted cases are in `tools.test.tsx`; the real route's
 // cases are in `rustyred-thg-server/tests/theorem_document_projection.rs`.
 import { describe, expect, test } from 'bun:test'
-import type { BlockDescriptor, BlockField } from '@theorem/document-engine'
+import type { BlockDescriptor, BlockField } from '@/lib/pages/registry/registry'
 import {
   MAX_PROJECTION_DEPTH,
   PROJECTION_WIRE_SCHEMA,

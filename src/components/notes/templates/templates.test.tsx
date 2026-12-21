@@ -26,7 +26,7 @@ import {
   withTemplateFor,
 } from '@/lib/theorem/notes-index/templates'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { NewFromTemplate } from './template-picker'
 
 const page = (

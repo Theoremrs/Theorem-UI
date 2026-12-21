@@ -14,7 +14,7 @@ import {
 } from '@theorem/automerge-editorjs'
 import type { PageDocument, PageRoot } from '@theorem/automerge-editorjs'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { copyNote, createNote, importNote, titledBlocks } from './notes'
 import type { Note } from './notes'
 

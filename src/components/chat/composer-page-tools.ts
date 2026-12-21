@@ -46,8 +46,8 @@ import {
   parentOf,
 } from './composer-draft'
 import type { BlockId, DraftOperation } from './composer-draft'
-import { descriptorFor } from './composer-registration'
-import type { BlockRegistration } from './composer-registration'
+import { descriptorFor } from '@/lib/pages/registry/registry'
+import type { BlockRegistration } from '@/lib/pages/registry/registry'
 
 /** What the composer's tools need from the mounted page. */
 export interface ComposerToolContext {

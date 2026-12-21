@@ -1,7 +1,7 @@
 // SOURCING: ./write-specs, read through a recording writer and through buildPage's real page.
 import { describe, expect, test } from 'bun:test'
 import { blockView, marksOf, outline, pageCapabilities } from '@theorem/automerge-editorjs'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { buildPage } from './markdown-blocks'
 import type { BlockSpec } from './markdown-blocks'
 import { markValue, writeSpecs } from './write-specs'

@@ -10,7 +10,7 @@ import { isPageNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { NOTE_VARIANTS, NotePageEditor, noteVariants } from './note-page-editor'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
@@ -61,7 +61,7 @@ afterEach(async () => {
 describe('the Notes page editor', () => {
   test('a note made of page bytes is a page note; Markdown-era bytes are not', () => {
     expect(isPageNote({ canonical: A.save(seedPage()) })).toBe(true)
-    expect(isPageNote({ canonical: new TextEncoder().encode('loro') })).toBe(
+    expect(isPageNote({ canonical: new TextEncoder().encode('not a page') })).toBe(
       false,
     )
     expect(isPageNote({ canonical: undefined })).toBe(false)

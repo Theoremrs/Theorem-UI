@@ -16,7 +16,7 @@ import { kindForTool, toolFor } from '../src/tools.ts'
 
 const bytes = new Uint8Array(readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)))
 const registration = JSON.parse(
-  readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 const open = (actor = 'person') => new PageSession(loadPage(bytes, actor))

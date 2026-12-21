@@ -1,4 +1,4 @@
-// SOURCING: the composer profile mounted over its own Loro draft
+// SOURCING: the composer profile mounted over its own page draft
 // (./composer-engine) inside assistant-ui's external-store runtime -- the
 // composer's real surroundings -- and the selection controls that mount with it
 // (./composer-selection), driven the way a person drives them: a selected range,

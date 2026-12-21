@@ -3,7 +3,7 @@
 // keep the range a control acts on in the page rather than in a DOM selection
 // that a re-render takes away. The selection helpers are the composer's own
 // (`./composer-dom`, the same read the grammar and menus use). What the toolbar
-// offers is the roster's declared inline tools (`./composer-registration`
+// offers is the roster's declared inline tools (`@/lib/pages/registry`
 // `markDefinitions`) filtered to the marks the composer offers over a
 // selection, because a mark the message cannot state is a mark that would be
 // lost on the way out (./composer-projection writes every one of them, and

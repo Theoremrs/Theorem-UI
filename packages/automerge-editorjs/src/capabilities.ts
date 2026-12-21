@@ -1,6 +1,6 @@
 // SOURCING: the native block registration (`GET /api/documents/v2/blocks` -> `client.documents.blocks`,
 // `theorem-surface-contracts::blocks::DocumentBlocks` over `theorem-block-registry`'s `BlockRegistration`;
-// captured in `packages/document-engine/fixtures/blocks-registration.json`) and the page's admission
+// captured in `src/lib/pages/registry/blocks-registration.json`) and the page's admission
 // (`theorem-doc-session` `page/admission.rs`): a kind write must name a registered kind, an attribute write
 // must name a field the block's accepted or new kind declares `editable`.
 //

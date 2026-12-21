@@ -3,8 +3,8 @@
 // back into a wire Completion, plus the host events as wire HostMessages. It calls no endpoint. The
 // owners are ./environment, ./files, ./terminal and ./layout, and the optional ports below for owners
 // that do not exist yet. Outcome shapes and error wording come from ./environment; the one helper
-// written here is the base64 of terminal bytes, because the existing `toBase64` sits in the Loro-bound
-// src/lib/blocks/state.ts and importing it would load the Loro wasm into the workbench.
+// written here is the base64 of terminal bytes, because the existing `toBase64` sits in
+// src/lib/blocks/state.ts and importing it would load that module's Automerge wasm into the workbench.
 
 import { normalizePath } from './files/files'
 import type { Files } from './files/files'

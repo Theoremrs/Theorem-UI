@@ -1,6 +1,6 @@
 // SOURCING: the page schema and `PageSession` of
 // `@theorem/automerge-editorjs`, the effective block registration
-// (./composer-registration), and the provider projection of
+// (@/lib/pages/registry), and the provider projection of
 // ./composer-projection.
 //
 // The composer's draft is an Automerge `theorem.page` and nothing else: no note
@@ -28,7 +28,7 @@ import {
   projectionOffset,
 } from './composer-projection'
 import type { ProjectedBlock, ProjectionMark } from './composer-projection'
-import type { BlockRegistration } from './composer-registration'
+import type { BlockRegistration } from '@/lib/pages/registry/registry'
 
 export { newBlockId }
 

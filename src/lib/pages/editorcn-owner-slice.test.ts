@@ -9,7 +9,7 @@ import type { PageSliceSpec, RegistrationLike } from '@theorem/automerge-editorj
 import { pageOwner } from './editorcn-owner'
 
 const registration = JSON.parse(
-  readFileSync(new URL('../../../packages/document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
 ) as RegistrationLike
 const capabilities = pageCapabilities(registration)
 

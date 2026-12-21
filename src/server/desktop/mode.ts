@@ -12,7 +12,7 @@ export function isDesktopMode(): boolean {
 
 /**
  * The app's data directory, where derived state lives: the workspace index,
- * the compile cache, last-run values, per-file Loro documents and folder trust.
+ * the compile cache, last-run values, per-file block state and folder trust.
  * Never inside a workspace folder, so sync and git never carry it.
  */
 export function desktopDataDir(): string {

@@ -20,7 +20,7 @@ import {
 } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { ObjectPage } from './object-page'
 
 const page = (

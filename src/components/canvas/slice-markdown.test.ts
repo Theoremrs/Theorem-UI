@@ -13,7 +13,7 @@ import { excerptOf, sectionMarkdown } from './slice-markdown'
 
 const capabilities = pageCapabilities(
   JSON.parse(
-    readFileSync(new URL('../../../packages/document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
   ) as RegistrationLike,
 )
 

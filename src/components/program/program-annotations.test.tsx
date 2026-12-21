@@ -22,7 +22,7 @@ import type { ProgramDefinition } from '@/lib/program/contracts'
 import type { NoteFlowNode } from '@/lib/program/flow'
 import { useProgramDoc } from '@/lib/program/store'
 import { noteKey } from '@/lib/theorem/notes'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { NoteNodeView, usePlaceNote } from './program-annotations'
 

@@ -21,7 +21,7 @@ import {
   WORKTREE_ROOT,
   canonicalJson,
   captureFontAtlasArtifacts,
-  encodeCanonicalAppLoroSnapshot,
+  encodeCanonicalAppSnapshot,
   gitRevParseHead,
   inspectBrowserEnvironment,
   launchProductBrowser,
@@ -1431,7 +1431,7 @@ createRoot(document.getElementById('root')!).render(<div>{repairedNumber}</div>)
       throw new Error(`Expected repaired TSX to pass APP_CHECK, got: ${JSON.stringify(repairedCheck)}`)
     }
     const patchIdempotencyKey = `pap-t07-patch-${input.token}`
-    const repairedCanonical = encodeCanonicalAppLoroSnapshot(repairedHtml)
+    const repairedCanonical = await encodeCanonicalAppSnapshot(repairedHtml)
     const savedCommit = await api.reviseDocumentV2({
       documentId,
       title: `PAP-T07 App ${input.token} Repaired`,

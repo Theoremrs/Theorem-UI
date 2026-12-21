@@ -1,7 +1,7 @@
 // SOURCING: @theoremharness/sdk's own request, answer and error types (so a test exercises the shapes the
 // real routes have), @automerge/automerge (a real server-side page, so a pull really is `saveSince` from
 // the caller's heads, a cursor the page cannot place really is refused, and a batch whose dependencies are
-// missing really is refused whole), and ../loro/test-documents.ts, the Loro twin this mirrors.
+// missing really is refused whole).
 //
 // The rules this server keeps, because the protocol depends on them: one answer per idempotency key
 // however often the key arrives, a transaction only at the exact revision it names, a batch refused whole
@@ -40,6 +40,12 @@ export interface PagesServer extends DocumentRoutes {
   refuse?: { code: string; status: number; title: string; admission?: string }
   /** Every call fails as an unreachable network until cleared. */
   down: boolean
+  /** The next transaction is applied and then answered with a lost connection. Cleared when used. */
+  loseAnswer: boolean
+  /** The payloads every accepted transaction applied, in order. */
+  readonly applied: string[]
+  /** How many idempotency keys the authority has answered. */
+  readonly answered: number
   /** Another writer's edit, made at the authority: a new revision. */
   write: (block: string, text: string) => void
   /** The text of a block as the authority holds it. */
@@ -160,6 +166,11 @@ export function pagesServer(options: {
     csrf: 'csrf',
     refuse: undefined,
     down: false,
+    loseAnswer: false,
+    applied: [],
+    get answered() {
+      return keys.size
+    },
 
     write(block, text) {
       state.doc = A.change(A.clone(state.doc, { actor: '0a0b0c0d' }), (doc) => {
@@ -244,7 +255,8 @@ export function pagesServer(options: {
           'The page is not at the revision named',
         )
       }
-      let next = state.doc
+      // A clone, because loading into a document hands back a newer one and spends the older.
+      let next = A.clone(state.doc)
       for (const payload of request.updatesBase64) {
         const bytes = fromBase64(payload)
         if (bytes.length > 0) next = A.loadIncremental(next, bytes)
@@ -276,6 +288,11 @@ export function pagesServer(options: {
         previousRevision: previous,
       }
       keys.set(request.idempotencyKey, { body, receipt })
+      server.applied.push(...request.updatesBase64)
+      if (server.loseAnswer) {
+        server.loseAnswer = false
+        throw new TypeError('Failed to fetch')
+      }
       return receipt
     },
   }

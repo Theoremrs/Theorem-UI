@@ -37,7 +37,7 @@ const fixture = new Uint8Array(
   readFileSync(new URL('packages/automerge-editorjs/test/fixtures/rust-page.am', root)),
 )
 const registration = JSON.parse(
-  readFileSync(new URL('packages/document-engine/fixtures/blocks-registration.json', root), 'utf8'),
+  readFileSync(new URL('src/lib/pages/registry/blocks-registration.json', root), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 

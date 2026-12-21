@@ -2,8 +2,7 @@
 // changes merge, so updates from any number of views arrive in any order),
 // lodash-es's debounce (one write after a burst of edits) and
 // write-file-atomic through files.ts. Kept in the app data folder, never in
-// the workspace (plan D9). The file is `state.automerge`, distinct from the
-// retired Loro `state.loro`; no migration is attempted.
+// the workspace (plan D9). The file is `state.automerge`.
 import { mkdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { debounce } from 'lodash-es'

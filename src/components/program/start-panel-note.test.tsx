@@ -9,7 +9,7 @@ import { act } from 'react'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { StartPanel } from './start-panel'
 

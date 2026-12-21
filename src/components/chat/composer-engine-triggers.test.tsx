@@ -1,4 +1,4 @@
-// SOURCING: the composer profile mounted over its own Loro draft
+// SOURCING: the composer profile mounted over its own page draft
 // (./composer-engine, ./composer-draft) inside assistant-ui's trigger
 // primitives, which are the menus the app's shell registers around the input:
 // TriggerPopoverRoot with one TriggerPopover per character, a directives

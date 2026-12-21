@@ -12,7 +12,7 @@ import { PageSession } from '../src/session.ts'
 import { scopePlace, sectionBlocks } from '../src/slice.ts'
 
 const registration = JSON.parse(
-  readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
 ) as RegistrationLike
 const caps = pageCapabilities(registration)
 

@@ -65,8 +65,9 @@ import {
 } from './composer-draft'
 import type { DraftOperation, DraftPlace } from './composer-draft'
 import { composerPageTools } from './composer-page-tools'
-import { capturedRegistration, markDefinitions } from './composer-registration'
-import type { BlockRegistration } from './composer-registration'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
+import { markDefinitions } from '@/lib/pages/registry/registry'
+import type { BlockRegistration } from '@/lib/pages/registry/registry'
 import { installComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 

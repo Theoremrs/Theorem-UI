@@ -36,7 +36,7 @@ export type RouteDecision =
   | {
       resourceClass: 'native_block_document'
       editor: 'native_block_editor'
-      owner: 'document_engine_loro'
+      owner: 'document_engine'
       previewAllowed: false
       canWriteSource: false
       reason: string
@@ -62,11 +62,11 @@ export function classifyResource(descriptor: ResourceDescriptor): RouteDecision 
     return {
       resourceClass: 'native_block_document',
       editor: 'native_block_editor',
-      owner: 'document_engine_loro',
+      owner: 'document_engine',
       previewAllowed: false,
       canWriteSource: false,
       reason:
-        'Canonical Loro block documents open in the block editor and cannot be rewritten as raw Markdown files.',
+        'Canonical block documents open in the block editor and cannot be rewritten as raw Markdown files.',
     }
   }
 

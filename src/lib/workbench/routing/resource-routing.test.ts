@@ -26,13 +26,13 @@ describe('IDE-052 / IDE-056: three-class resource routing', () => {
 
   test('native block document with a .md title stays in block editor, never raw source', () => {
     const decision = classifyResource({
-      resourceId: 'doc-loro-42',
+      resourceId: 'doc-42',
       ownerKind: 'block_document',
       name: 'Architecture.md',
     })
     expect(decision.resourceClass).toBe('native_block_document')
     expect(decision.editor).toBe('native_block_editor')
-    expect(decision.owner).toBe('document_engine_loro')
+    expect(decision.owner).toBe('document_engine')
     expect(decision.canWriteSource).toBe(false)
   })
 

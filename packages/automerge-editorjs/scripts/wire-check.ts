@@ -137,7 +137,7 @@ if (bin === undefined) {
   // 3b. Kind conversions, attribute writes, restore, undo and redo, written by the JS session's operations.
   const caps = pageCapabilities(
     JSON.parse(
-      readFileSync(new URL('../../document-engine/fixtures/blocks-registration.json', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../../src/lib/pages/registry/blocks-registration.json', import.meta.url), 'utf8'),
     ) as RegistrationLike,
   )
   const conv = new PageSession(loadPage(rustBytes, 'js-convert'))

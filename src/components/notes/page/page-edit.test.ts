@@ -39,7 +39,7 @@ import {
 } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { editPageNote, readPageNote } from './page-edit'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 
 const REGISTRATION = registrationJson as unknown as RegistrationLike
 const CAPABILITIES = pageCapabilities(REGISTRATION)

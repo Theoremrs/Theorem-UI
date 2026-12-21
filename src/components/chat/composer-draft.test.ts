@@ -1,5 +1,5 @@
 // SOURCING: a real Automerge page draft over the captured effective
-// registration (./composer-registration), edited through `PageSession` -- the
+// registration (@/lib/pages/registry), edited through `PageSession` -- the
 // same path the composer's tools take -- and read back as the provider
 // projection.
 //
@@ -17,7 +17,7 @@ import {
   exitCodeOps,
 } from './composer-draft'
 import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
-import { capturedRegistration } from './composer-registration'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
 import {
   modelOffset,
   projectComposerBlock,

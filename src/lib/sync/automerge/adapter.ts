@@ -1,11 +1,11 @@
-// SOURCING: ../adapter.ts (the `SyncDomainAdapter` seam and `withTransport`), ../loro/adapter.ts (the
-// `crdt` payload contract this mirrors member for member), ../document-transport.ts (the same typed
+// SOURCING: ../adapter.ts (the `SyncDomainAdapter` seam and `withTransport`, the
+// `crdt` payload contract), ../document-transport.ts (the same typed
 // `/api/documents/v2` routes, given a page's cursor through `cursorOf`), `@theorem/automerge-editorjs`'s
 // `PageSession` and head cursor (`encodeHeads`: sorted 32-byte change hashes, the Rust page's
 // `PageDoc::encode_heads`), and `@automerge/automerge` 3.5.0-nteract.1 (`save`, `saveSince`, `load`,
 // `loadIncremental`, `getHeads`, `hasHeads`, `getMissingDeps`).
 //
-// A page (`automerge/1`) as the core's `crdt` payload kind. The rules are the Loro adapter's:
+// A page (`automerge/1`) as the core's `crdt` payload kind. The rules:
 // - What a push carries is exactly the stored batches folded on their base and exported since the
 //   accepted cursor, never the live document's bytes.
 // - Inbound bytes are applied only through `PageSession.importRemote`, so they are never on the person's

@@ -13,7 +13,7 @@ import {
   importMarkdownSpans,
   withDeclaredMarks,
 } from '@/lib/pages/markdown-import'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import {
   markdownFromBlocks,
   pageBlocks,

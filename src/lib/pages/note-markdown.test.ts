@@ -6,7 +6,7 @@ import { blockView, checkNewAttrs, outline, pageCapabilities } from '@theorem/au
 import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import { starterFor } from '@/lib/theorem/note-kinds'
 import { uploadContentPath } from '@/lib/theorem/uploads'
-import registrationJson from '../../../packages/document-engine/fixtures/blocks-registration.json'
+import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import type { BlockSpec } from './markdown-blocks'
 import { importNoteBlocks, pageFromMarkdown } from './note-markdown'
 

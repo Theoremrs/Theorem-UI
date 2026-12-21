@@ -2668,37 +2668,6 @@
   font-size: 16px;
   line-height: 1.6;
 }
-/* A block's children are drawn in a region at its foot, as a view of their own
-   (`[data-block-children]`, the binding's). The region sits inside the parent's
-   own content wrapper, so a level starts at the parent's content edge; the sheet
-   adds the indent step and the hairline that make the level read as belonging to
-   the block above it. The region holds a nested editor, whose page column,
-   margins and kind faces would otherwise apply a second time -- they are reset
-   here to the level's own measure, so a level inside a level indents from its
-   own parent. The region itself is never a focus target: a person's keyboard
-   focus stays visible on the block they are typing in, as it is above. */
-.theorem-note.note-engine .loro-children {
-  margin-inline-start: 18px;
-  border-inline-start: 1px solid var(--line-separator);
-  padding-inline-start: 16px;
-  outline: none;
-}
-.theorem-note.note-engine
-  .loro-children[data-block-children]
-  .codex-editor__redactor {
-  margin-inline: 0;
-  padding-bottom: 0;
-}
-.theorem-note.note-engine
-  .loro-children[data-block-children]
-  .ce-block__content,
-.theorem-note.note-engine
-  .loro-children[data-block-children]
-  .ce-toolbar__content {
-  max-width: none;
-  margin-inline: 0;
-  padding-inline: 0;
-}
 /* Paper's faces (artboards 01 and 02): Inter body, Manrope titles. */
 [data-notes-workspace] .theorem-note.note-page.note-engine {
   color: var(--notes-body);

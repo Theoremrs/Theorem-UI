@@ -1,7 +1,7 @@
 // SOURCING: the canonical block kinds `theorem-block-registry` declares
 // (`paragraph`, `heading` + `level`, `list` + `style`, `checklist` + `checked`,
 // `quote`, `code` + `language`, `divider`), the stored attribute encodings
-// ./composer-registration reads (`checkedFlags`, `textLines`), and the
+// the registry reads (`checkedFlags`, `textLines`), and the
 // directive syntax the composer itself writes (`./composer-directive-text`).
 //
 // This is the composer's PROVIDER projection: the Markdown a completed draft is
@@ -17,7 +17,8 @@
 import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
 import { linkHref } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
-import { CHECKED_ATTR, checkedFlags, textLines } from './composer-registration'
+import { CHECKED_ATTR } from '@/lib/pages/registry/registry'
+import { checkedFlags, textLines } from '@/lib/pages/registry/values'
 import { findDirectives } from './composer-directive-text'
 
 /** A mark over a block's text, as the binding reports it. */

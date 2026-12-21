@@ -22,7 +22,12 @@
 // target's title, carry the target on the mark), which is one undo step like
 // every other rule in this file. The lookup itself is the host's: this module
 // decides when `@` means "look something up", never what is looked up.
-import type { Reference } from '@theorem/loro-editorjs'
+/** A typed inline reference, carried by the page's `reference` mark. */
+export interface Reference {
+  readonly type: string
+  readonly id: string
+  readonly [key: string]: unknown
+}
 
 /** One text replacement inside the block, in the coordinates of the typed text. */
 export interface TextEdit {
