@@ -65,6 +65,7 @@ export interface LiveKernelCommClientOptions extends LiveKernelCommBinding {
     bufferPaths: Array<Array<string | number>>,
   ) => void
   onRemoteCustom: (content: unknown, buffers: Array<ArrayBuffer>) => void
+  onWriteRefused?: () => void
   onStatusChange?: (status: LiveCommStatus) => void
 }
 
@@ -108,9 +109,20 @@ async function resolveWireBuffers(
   return resolved
 }
 
+export class NotebookCommCallbackError extends Error {
+  readonly code = 'notebook_comm_callback_failed'
+  readonly status = 422
+
+  constructor(detail: string) {
+    super(`Kernel comm failed (422 notebook_comm_callback_failed): ${detail}`)
+    this.name = 'NotebookCommCallbackError'
+  }
+}
+
 async function parseErrorDetail(response: Response): Promise<{
   code: string
   detail: string
+  body?: Record<string, unknown>
 }> {
   try {
     const body = (await response.json()) as Record<string, unknown>
@@ -122,7 +134,7 @@ async function parseErrorDetail(response: Response): Promise<{
         : typeof body.message === 'string'
           ? body.message
           : `Request refused with HTTP ${response.status}.`
-    return { code, detail }
+    return { code, detail, body }
   } catch {
     return {
       code: `http_${response.status}`,
@@ -166,6 +178,13 @@ export function createLiveKernelCommClient(
   const writes = new Set<Promise<void>>()
   let cursor: number | undefined
   let terminal = false
+  let verifiedCommClosed = false
+  let pendingWriteRefusal = false
+  const reportWriteRefusal = () => {
+    if (!pendingWriteRefusal) return
+    pendingWriteRefusal = false
+    options.onWriteRefused?.()
+  }
   let pendingTerminalSeq: number | undefined
   const sequence = (value: unknown): value is number =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -268,7 +287,35 @@ export function createLiveKernelCommClient(
         }),
       })
       if (!response.ok) {
-        const { code, detail } = await parseErrorDetail(response)
+        const { code, detail, body: refusal } = await parseErrorDetail(response)
+        if (response.status === 422 && code === 'notebook_comm_callback_failed') {
+          const attachedOrDraining = currentStatus.state === 'connected' ||
+            currentStatus.state === 'connecting'
+          if (!isDisposed() && (attachedOrDraining || verifiedCommClosed)) {
+            pendingWriteRefusal = true
+            // The same lease may reconnect while a dispatched request finishes.
+            // Until its snapshot verifies authority, retain data without delivering it.
+            if (attachedOrDraining && cursor !== undefined && refusal?.closed === true &&
+                sequence(refusal.lastCallbackSeq) && Array.isArray(refusal.customMessages)) {
+              const batch = refusal.customMessages as Array<Callback | null>
+              const last = refusal.lastCallbackSeq
+              if (batch.every((message, index): message is Callback =>
+                message?.callbackSeq === last - batch.length + index + 1 &&
+                message.callbackSeq > 0 && Array.isArray(message.buffers),
+              )) {
+                terminal = true
+                pendingTerminalSeq = last
+                try {
+                  for (const message of batch) retain(message)
+                } catch {
+                  setStatus({ state: 'error', reason: 'Notebook callback delivery queue is full.' })
+                }
+              }
+            }
+            if (currentStatus.state === 'connected' || verifiedCommClosed) reportWriteRefusal()
+          }
+          throw new NotebookCommCallbackError(detail)
+        }
         assertWritable()
         if (response.status === 409) {
           setStatus({
@@ -568,6 +615,10 @@ export function createLiveKernelCommClient(
                   if (!current()) return
                 }
               }
+              if (comm?.commId === options.commId && comm.closed === true) {
+                verifiedCommClosed = true
+                reportWriteRefusal()
+              }
               setStatus({
                 state: 'closed',
                 reason: 'Notebook session or widget comm is closed or missing.',
@@ -594,6 +645,7 @@ export function createLiveKernelCommClient(
               throw new Error('Notebook callback cursor unavailable.')
             options.onRemoteUpdate(comm.state, buffers, comm.bufferPaths)
             setStatus({ state: 'connected' })
+            reportWriteRefusal()
             for (const event of waitingCustom.splice(0)) deliver(event)
             for (const [, message] of [...callbacks.entries()].sort(([left], [right]) => left - right))
               if (message.observed) deliver({ ...message, type: 'comm_custom' })
@@ -642,12 +694,14 @@ export function createLiveKernelCommClient(
               setStatus({ state: 'error', reason: 'Notebook terminal callback gap cannot be recovered.' })
               return
             }
+            verifiedCommClosed = true
             setStatus({ state: 'closed', reason: 'Notebook session or widget comm closed.' })
           })
         } else if (
           event.type === 'session_closed' ||
           (event.type === 'comm_close' && event.commId === options.commId)
         ) {
+          if (event.type === 'comm_close') verifiedCommClosed = true
           setStatus({
             state: 'closed',
             reason: 'Notebook session or widget comm closed.',

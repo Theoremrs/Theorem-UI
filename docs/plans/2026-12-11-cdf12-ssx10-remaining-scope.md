@@ -212,3 +212,11 @@ terminal cursor before committing closed status. The protocol has no
 general replay of ephemeral callbacks. The client reports unrecoverable
 gaps and preserves authority fencing on disposal and lease loss. Older
 servers continue to use SSE-only callback delivery.
+
+A typed notebook callback refusal rejects the write and reports it on the
+owning view, independently of comm lifecycle. An open comm stays available.
+A closing comm drains the ordered callbacks before closure, and the view
+keeps the refusal visible alongside closed status. Terminal refusals that
+carry the sequenced HTTP batch support the same authorized snapshot
+recovery as successful writes. Older refusals carry no recovery payload.
+The UI does not display the kernel's exception detail.

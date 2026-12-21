@@ -897,3 +897,103 @@ test.each(['pre-snapshot', 'open', 'terminal'] as const)(
     }
   },
 )
+
+const refusalCode = 'notebook_comm_callback_failed'
+const detail = 'RuntimeError: deliberate callback refusal'
+const bytes = new Uint8Array([42, 128])
+const digest = await sha256Prefixed(bytes)
+test.each(['custom', 'update'] as const)('%s failure arrival orders', async action => {
+  for (const order of ['http-first', 'sse-first-binary', 'sse-first-closed', 'open', 'legacy-open', 'cut', 'cut-binary', 'superseded', 'disposed'] as const) {
+    let closes = 0
+    let refusals = 0
+    let snapshotClosed = false
+    const cut = order === 'cut' || order === 'cut-binary'
+    const source = Object.assign(new EventTarget(), { close() { closes++ } })
+    const connected = Promise.withResolvers<void>()
+    const posted = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const blob = Promise.withResolvers<Uint8Array>()
+    const response = Promise.withResolvers<Response>()
+    const terminal = Promise.withResolvers<void>()
+    const timeline: unknown[] = []
+    const binding = { notebookId: 'n', sessionId: 's', commId: 'c', leaseEpoch: 1 }
+    const emit = (type: string, more = {}) => source.dispatchEvent(new MessageEvent(type, {
+      data: JSON.stringify({ ...binding, type, ...more }),
+    }))
+    const finish = () => {
+      emit('comm_custom', { callbackSeq: 1, content: 'final', buffers: [{ digest, bytes: bytes.length }] })
+      emit('comm_close', { lastCallbackSeq: 1 })
+    }
+    const client = createLiveKernelCommClient({
+      ...binding,
+      eventSourceFactory: () => source as unknown as EventSource,
+      mutateFn: send => send({ 'X-CSRF-Token': 'witness', 'Idempotency-Key': 'witness' }),
+      fetchFn: async (_, init) => {
+        if (init?.method === 'POST') {
+          expect(JSON.parse(String(init.body)).action).toBe(action)
+          posted.resolve()
+          return response.promise
+        }
+        return Response.json({ ...binding, schema: 'theorem.notebook-runtime-session/1', status: 'running',
+          comms: { c: { commId: 'c', closed: snapshotClosed, lastCallbackSeq: order === 'legacy-open' ? undefined : snapshotClosed ? 1 : 0, state: {}, buffers: [], bufferPaths: [] } } })
+      },
+      readBlobBytes: () => { started.resolve(); return blob.promise },
+      onWriteRefused: () => { refusals++ },
+      onRemoteUpdate() {},
+      onRemoteCustom: (content, buffers) => timeline.push([content, [...new Uint8Array(buffers[0]!)]]),
+      onStatusChange(status) {
+        timeline.push(status.state)
+        if (status.state === 'connected') connected.resolve()
+        if (status.state === 'closed') terminal.resolve()
+      },
+    })
+    try {
+      client.connectEvents()
+      emit('open')
+      await connected.promise
+      if (action === 'update') client.queueStateUpdate({ count: 2 }, [], [])
+      const write = (action === 'custom' ? client.sendCustom({}, []) : client.flushStateUpdates())
+        .then(() => 'fulfilled', (error: Error) => error.message)
+      await posted.promise
+      if (order.startsWith('sse-first') || order === 'cut-binary') {
+        finish()
+        await started.promise
+        if (order === 'sse-first-closed') {
+          blob.resolve(bytes)
+          await terminal.promise
+        }
+      }
+      if (cut) {
+        emit('error')
+        snapshotClosed = true
+        emit('open')
+      }
+      if (order === 'superseded') emit('session_superseded')
+      if (order === 'disposed') client.dispose()
+      response.resolve(Response.json({
+        code: refusalCode,
+        detail,
+        ...(cut || order === 'http-first' || order === 'sse-first-binary' ? { closed: true, lastCallbackSeq: 1,
+          customMessages: [{ callbackSeq: 1, content: 'final', buffers: [{ digest, bytes: bytes.length }] }],
+        } : {}),
+      }, { status: 422 }))
+      const refusal = await write
+      if (order === 'http-first') finish()
+      blob.resolve(bytes)
+      if (order === 'sse-first-binary' || cut) await terminal.promise
+      if (cut) finish()
+      await Bun.sleep(0)
+      expect(refusal).toContain(refusalCode)
+      const fenced = order === 'superseded' || order === 'disposed'
+      const open = order === 'open' || order === 'legacy-open'
+      expect(refusals).toBe(fenced ? 0 : 1)
+      expect(closes).toBe(open ? 0 : 1)
+      expect(timeline).toEqual(open || order === 'disposed' ? ['connected'] :
+        order === 'superseded' ? ['connected', 'superseded'] :
+          cut ? ['connected', 'connecting', 'connecting', ['final', [42, 128]], 'closed'] :
+            ['connected', ['final', [42, 128]], 'closed'])
+    } finally {
+      client.dispose()
+    }
+  }
+})

@@ -310,6 +310,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
   const [commStatus, setCommStatus] = useState<LiveCommStatus>({
     state: 'connecting',
   })
+  const [writeRefused, setWriteRefused] = useState(false)
   const [mountCount, setMountCount] = useState(0)
   const [dataUpdates, setDataUpdates] = useState(0)
   const [remountNonce, setRemountNonce] = useState(0)
@@ -376,6 +377,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
           loaded.mountLiveCommOutput &&
           loaded.liveRuntimeText
         ) {
+          setWriteRefused(false)
           setCommStatus({ state: 'connecting' })
           let liveHandle: ReturnType<typeof MountLiveCommOutputFn> | null = null
           const commClient = createLiveKernelCommClient({
@@ -393,9 +395,15 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
                 liveHandle?.deliverCustomMessage(content, buffers)
               }
             },
+            onWriteRefused: () => {
+              if (!isCancelled() && commClientRef.current === commClient)
+                setWriteRefused(true)
+            },
             onStatusChange: (status) => {
               if (isCancelled()) return
               setCommStatus(status)
+              if (status.state === 'superseded' || status.state === 'error')
+                setWriteRefused(false)
               if (
                 status.state === 'closed' ||
                 status.state === 'superseded' ||
@@ -806,6 +814,12 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
             <p className="text-ink-muted">{commStatus.reason}</p>
           ) : null}
         </div>
+      ) : null}
+
+      {effectiveLiveComm && writeRefused && effectiveUiState.status !== 'loading' ? (
+        <p role="alert" data-slot="output-comm-write-refusal" className="border-b border-separator px-3 py-2 text-sm text-error-ink">
+          The notebook kernel refused a widget change.
+        </p>
       ) : null}
 
       {effectiveUiState.status === 'loading' ? (
