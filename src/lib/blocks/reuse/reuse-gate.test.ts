@@ -1449,6 +1449,12 @@ describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Op
             { status: 409 },
           )
         }
+        if (u.endsWith('/reuse/revisions') && (init?.method ?? 'GET') === 'POST') {
+          return new Response(
+            JSON.stringify({ digest: 'sha256:4242', bytes: '42' }),
+            { status: 200 },
+          )
+        }
         if (u.includes('/reuse/revisions') && (init?.method ?? 'GET') === 'GET') {
           return new Response(
             JSON.stringify({
@@ -1483,6 +1489,8 @@ describe('Typed /api/apps/v1/* Reuse Client & Discoverable blocks.reuse Agent Op
       }) as typeof fetch,
     })
 
+    const staged = await client.stageBlob({ text: 'hello' })
+    expect(staged).toEqual({ digest: 'sha256:4242', bytes: 42 })
     const rebuilt = await client.rebuildProjections()
     expect(rebuilt).toEqual({ projectedAtRoot: 'sha256:abc', projectedAtSeq: 3 })
     const fetchedRev = await client.getRevision({

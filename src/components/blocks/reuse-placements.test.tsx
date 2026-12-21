@@ -312,6 +312,9 @@ describe('BS-014 Mounted Placement Move/Remove & Optional Slot Preservation', ()
       ),
     ).toBe('badge-child-99')
     expect(catalog.placementSubscriptionCount('P_I2')).toBe(0)
+    expect(
+      view.container.querySelector('[data-slot="block-placement-missing"]'),
+    ).not.toBeNull()
     expect(catalog.getInstance('I')?.filledSlots.headerExtra).toEqual({
       childInstanceId: 'badge-child-99',
     })

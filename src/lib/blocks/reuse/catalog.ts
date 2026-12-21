@@ -1215,6 +1215,9 @@ export class BlockReuseCatalog implements RevisionResolver {
       )
     }
     this.placements.delete(placementId)
+    // Notify mounted views BEFORE detaching placement listeners so still-mounted
+    // `<BlockPlacementView>` components transition cleanly to `block-placement-missing`.
+    this.notifyPlacement(placementId)
     this.placementListeners.delete(placementId)
     const remainingPlacements = [...this.placements.values()]
       .filter((p) => p.instanceId === existing.instanceId)
@@ -1442,10 +1445,13 @@ export class BlockReuseCatalog implements RevisionResolver {
       defaults: selectedDelta,
     })
 
-    // Remove only the promoted keys from the source instance's overrides so
-    // unrelated overrides stay intact and independent.
+    // Remove only the promoted keys from the source instance's overrides when
+    // the source instance follows compatible defaults (keep overrides intact if pinned!).
     const latestSource = this.instances.get(input.instanceId)
-    if (latestSource) {
+    if (
+      latestSource &&
+      latestSource.revisionPin.followPolicy === 'compatible'
+    ) {
       const remainingOverrides: Record<string, unknown> = {}
       const promotedSet = new Set(input.settingKeys)
       for (const [k, v] of Object.entries(latestSource.settingsOverrides)) {

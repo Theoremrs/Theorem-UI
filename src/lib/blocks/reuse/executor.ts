@@ -62,14 +62,12 @@ function portsCompatible(
     }
   }
   if (
-    fromPort.unit &&
-    toPort.unit &&
-    fromPort.unit !== toPort.unit &&
+    (fromPort.unit ?? null) !== (toPort.unit ?? null) &&
     !converter
   ) {
     return {
       ok: false,
-      reason: `Port unit mismatch: ${fromPort.id} is in "${fromPort.unit}" but ${toPort.id} expects "${toPort.unit}".`,
+      reason: `Port unit mismatch: ${fromPort.id} is in "${fromPort.unit ?? 'dimensionless'}" but ${toPort.id} expects "${toPort.unit ?? 'dimensionless'}".`,
     }
   }
   if (

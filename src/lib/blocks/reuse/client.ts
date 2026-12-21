@@ -163,15 +163,20 @@ export function createBlockReuseClient(
   const base = (options.baseUrl ?? '/api/apps/v1').replace(/\/$/, '')
 
   return {
-    stageBlob: (input) =>
-      requestJson(
+    stageBlob: async (input) => {
+      const res = await requestJson<Record<string, unknown>>(
         `${base}/reuse/revisions`,
         {
           method: 'POST',
           body: JSON.stringify({ action: 'stage_blob', ...input }),
         },
         options,
-      ),
+      )
+      return {
+        digest: String(res.digest ?? ''),
+        bytes: Number(res.bytes ?? res.byteLength ?? 0),
+      }
+    },
     saveComposition: (composition) =>
       requestJson(
         `${base}/compositions`,
