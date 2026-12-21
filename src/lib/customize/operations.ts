@@ -336,10 +336,48 @@ export async function answerCustomizeRequest(
       if (!stored) {
         return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
       }
+      let currentRoot = store.root
+      if (!stored.installed) {
+        const evalRes = stored.evaluation
+          ? {
+              report: stored.evaluation,
+              installable: stored.evaluation.failed.length === 0,
+              root: currentRoot,
+              localEvaluation: { ok: true, errors: [] as string[] },
+            }
+          : await evaluateCustomizeDraft(client, {
+              bundle: stored.bundle,
+              revision: stored.revision,
+            })
+        if (!evalRes.installable) {
+          return {
+            outcome: 'rejected',
+            reason:
+              evalRes.localEvaluation.errors.join('; ') ||
+              'Draft failed evaluation.',
+          }
+        }
+        const installed = await installCustomizeVariant(client, {
+          expectedRoot: evalRes.root,
+          revision: stored.revision,
+          evaluation: evalRes.report,
+          fromDraft: {
+            draftId: stored.draft.draftId,
+            draftRevision: stored.draft.draftRevision,
+          },
+        })
+        currentRoot = installed.root
+        store.saveDraft({
+          ...stored,
+          evaluation: evalRes.report,
+          installed: true,
+          updatedAt: Date.now(),
+        })
+      }
       const scopeChoice =
         args.scopeChoice === 'my_project' ? 'my_project' : 'use_here'
       const bound = await activateCustomizeBinding(client, {
-        expectedRoot: store.root,
+        expectedRoot: currentRoot,
         owner: store.activeOwner,
         instance,
         roleId,
@@ -351,7 +389,8 @@ export async function answerCustomizeRequest(
         },
       })
       store.setRoot(bound.root)
-      if (bound.delta) store.recordReverseDelta(instance, bound.delta)
+      const revDelta = bound.reverse ?? bound.delta
+      if (revDelta) store.recordReverseDelta(instance, revDelta)
       store.triggerResolutionRefresh()
       return {
         outcome: 'applied',

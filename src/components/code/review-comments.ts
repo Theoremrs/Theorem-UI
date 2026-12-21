@@ -514,9 +514,13 @@ export const useReviewFeedback = create<ReviewFeedbackState>()((set, get) => ({
   add: (item) =>
     set((state) => {
       const accountId = item.accountId ?? state.activeAccountId
-      const existing = state.byDraft[item.draftKey] ?? []
+      const baseByDraft =
+        accountId === state.activeAccountId
+          ? state.byDraft
+          : readStoredDrafts(accountId)
+      const existing = baseByDraft[item.draftKey] ?? []
       const nextByDraft = {
-        ...state.byDraft,
+        ...baseByDraft,
         [item.draftKey]: [...existing, item],
       }
       const storageError = writeStoredDrafts(nextByDraft, accountId)

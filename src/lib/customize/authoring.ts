@@ -2,7 +2,17 @@
 // settings, and restoration pipeline over /api/customize/v1/* (v1-wire-contract.md).
 // Zero hardcoded review presets: any authored HTML+JS bundle passes through the
 // same content-addressed bundle, contract validation, and real fixture execution path.
+import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
+import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
+import type { QuickJSWASMModule } from 'quickjs-emscripten-core'
+import { call, rpcOver } from '@/lib/blocks/sandbox/protocol'
 import type { CustomizeClient } from './client'
+import type { CustomizeEvalWorkerMethods } from './customize-eval.worker'
+import {
+  BUNDLE_EVAL_DEFAULT_DEADLINE_MS,
+  runQuickJsBundleExport,
+} from './quickjs-sandbox'
+import type { PureBundleEvalResult, PureBundleEvalTask } from './quickjs-sandbox'
 import {
   BROWSER_TARGET_PROFILE,
   CUSTOMIZE_SCHEMA_VERSION,
@@ -180,103 +190,81 @@ const DEFAULT_EVALUATION_FIXTURE: ScopedReviewProjection = {
   ],
 }
 
+let quickJsModulePromise: Promise<QuickJSWASMModule> | null = null
+
+function getInProcessQuickJs(): Promise<QuickJSWASMModule> {
+  quickJsModulePromise ??= newQuickJSWASMModuleFromVariant(releaseSync)
+  return quickJsModulePromise
+}
+
+function shouldUseBrowserEvalWorker(): boolean {
+  return (
+    typeof Worker !== 'undefined' &&
+    typeof (globalThis as { Bun?: unknown }).Bun === 'undefined'
+  )
+}
+
+async function runInBrowserWorker(
+  task: PureBundleEvalTask,
+): Promise<PureBundleEvalResult> {
+  const timeoutMs = task.timeoutMs ?? BUNDLE_EVAL_DEFAULT_DEADLINE_MS
+  let worker: Worker
+  try {
+    worker = new Worker(new URL('./customize-eval.worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'theorem-customize-eval',
+    })
+  } catch {
+    return runQuickJsBundleExport(await getInProcessQuickJs(), task)
+  }
+
+  const rpc = rpcOver(worker)
+  let hardTimer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const workerCall = call<CustomizeEvalWorkerMethods, 'customize.evalPure'>(
+      rpc,
+      'customize.evalPure',
+      { task },
+    ) as Promise<PureBundleEvalResult>
+    const timeoutGuard = new Promise<PureBundleEvalResult>((resolve) => {
+      hardTimer = setTimeout(() => {
+        resolve({
+          ok: false,
+          error: `Bundle execution timed out after ${timeoutMs}ms (worker terminated).`,
+        })
+      }, timeoutMs + 500)
+    })
+    return await Promise.race([workerCall, timeoutGuard])
+  } finally {
+    if (hardTimer !== undefined) clearTimeout(hardTimer)
+    worker.terminate()
+  }
+}
+
 /**
- * Extracts and runs the authored bundle's exported pure function in a minimal
- * isolated Function scope (no DOM/fetch/model access) to verify it actually
- * executes on fixture data rather than being a silent no-op manifest (V1-03 control).
+ * Extracts and runs the authored bundle's exported pure function inside a fresh
+ * QuickJS WebAssembly sandbox (32 MiB memory cap, 512 KiB stack cap, hard deadline
+ * interrupt, and zero host realm globals — no `new Function` in the host JS realm).
+ * In the browser, runs off the main UI thread inside a dedicated Web Worker so
+ * host keyboard recovery cannot be stalled.
  */
-export function executeBundleExportPure(
+export async function executeBundleExportPure(
   bundle: CustomizeArtifactBundle,
   projection: ScopedReviewProjection,
   settings: Readonly<Record<string, unknown>> = {},
-): { ok: true; value: unknown } | { ok: false; error: string } {
-  const source = bundle.files[bundle.entryPoint] ?? ''
-  if (!source.trim()) {
-    return { ok: false, error: `Entry point "${bundle.entryPoint}" is empty.` }
+  options: { readonly timeoutMs?: number } = {},
+): Promise<PureBundleEvalResult> {
+  const task: PureBundleEvalTask = {
+    bundle,
+    projection,
+    settings,
+    timeoutMs: options.timeoutMs,
   }
-  const exportName = bundle.exportFunction ?? 'groupChanges'
-
-  // Rewrite simple ESM `export function name` / `export const name` / `export default`
-  // into a CommonJS-like exports object executed with shadowed globals (`fetch`, `XMLHttpRequest`, `WebSocket` undefined).
-  const transformed = source
-    .replace(
-      /\bexport\s+default\s+function\s+([A-Za-z_$][\w$]*)?/g,
-      (_m, name) => `exports.default = function ${name ?? ''}`,
-    )
-    .replace(
-      /\bexport\s+default\s+/g,
-      'exports.default = ',
-    )
-    .replace(
-      /\bexport\s+function\s+([A-Za-z_$][\w$]*)/g,
-      'exports.$1 = function $1',
-    )
-    .replace(
-      /\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g,
-      'exports.$1 =',
-    )
-    .replace(
-      /\bexport\s*\{([^}]+)\}/g,
-      (_m, list: string) =>
-        list
-          .split(',')
-          .map((item) => {
-            const parts = item.trim().split(/\s+as\s+/)
-            const local = parts[0]?.trim()
-            const exported = (parts[1] ?? parts[0])?.trim()
-            return local && exported ? `exports[${JSON.stringify(exported)}] = ${local};` : ''
-          })
-          .join('\n'),
-    )
-
-  try {
-    const exportsObj: Record<string, unknown> = {}
-    const runner = new Function(
-      'exports',
-      'fetch',
-      'XMLHttpRequest',
-      'WebSocket',
-      'window',
-      'document',
-      'globalThis',
-      `"use strict";\n${transformed}\nreturn exports;`,
-    )
-    const resultExports = runner(
-      exportsObj,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ) as Record<string, unknown>
-
-    const fn = resultExports[exportName] ?? resultExports.default
-    if (typeof fn !== 'function') {
-      return {
-        ok: false,
-        error: `Bundle entry "${bundle.entryPoint}" does not export callable function "${exportName}".`,
-      }
-    }
-    const value = (
-      fn as (
-        input: ScopedReviewProjection,
-        opts: Readonly<Record<string, unknown>>,
-      ) => unknown
-    )(projection, settings)
-    if (value === undefined || value === null) {
-      return {
-        ok: false,
-        error: `Exported function "${exportName}" returned empty/null output (silent no-op rejected).`,
-      }
-    }
-    return { ok: true, value }
-  } catch (err: unknown) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    }
+  if (shouldUseBrowserEvalWorker()) {
+    return runInBrowserWorker(task)
   }
+  const quickjs = await getInProcessQuickJs()
+  return runQuickJsBundleExport(quickjs, task)
 }
 
 /**
@@ -333,7 +321,11 @@ export async function evaluateBundleOperations(
   }
   const mergedSettings = { ...defaultSettings, ...(options.settings ?? {}) }
 
-  const execResult = executeBundleExportPure(bundle, fixture, mergedSettings)
+  const execResult = await executeBundleExportPure(
+    bundle,
+    fixture,
+    mergedSettings,
+  )
   if (!execResult.ok) {
     errors.push(execResult.error)
     fixtureResults['review.git.unstaged.v1'] = 'failed'
@@ -589,6 +581,7 @@ export async function activateCustomizeBinding(
   scope: ScopeKey
   selector: BindingSelector
   root: SyncCursor
+  reverse?: BindingDelta
   delta?: BindingDelta
 }> {
   const roleId = input.roleId ?? REVIEW_ROLE_ID
@@ -616,12 +609,16 @@ export async function activateCustomizeBinding(
     targets: [input.instance],
     attemptId,
   })
+  const reverse = (res.reverse ??
+    res.delta ??
+    res.attempt?.reverseDelta) as BindingDelta | undefined
   return {
     attemptId,
     scope,
     selector,
     root: res.root,
-    delta: (res.delta ?? res.attempt?.reverseDelta) as BindingDelta | undefined,
+    reverse,
+    delta: reverse,
   }
 }
 

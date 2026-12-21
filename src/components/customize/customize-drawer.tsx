@@ -314,7 +314,8 @@ export function CustomizeDrawer({
         },
       })
       store.setRoot(bound.root)
-      if (bound.delta) store.recordReverseDelta(store.activeInstanceId, bound.delta)
+      const revDelta = bound.reverse ?? bound.delta
+      if (revDelta) store.recordReverseDelta(store.activeInstanceId, revDelta)
       store.stopComparePreview()
       store.triggerResolutionRefresh()
       setFeedback({

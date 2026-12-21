@@ -377,8 +377,6 @@ export const activationAttemptSchema = z.object({
     'retired',
     'aborted',
     'failed',
-    'verified',
-    'rolled_back',
   ]),
   checkpoints: z.array(z.unknown()).default([]),
   perTarget: z.record(z.string(), targetActivationStatusSchema).default({}),
@@ -454,6 +452,7 @@ export type ReconcileActivationsRequest = z.infer<
 export interface RoleInstanceRef {
   readonly role: string
   readonly instance: string
+  readonly placementRank?: number
 }
 
 export interface TargetSummary {
@@ -541,9 +540,16 @@ export interface TargetDescribeResponse {
 }
 
 export interface BindingExplainResponse {
-  readonly operation: 'customize.binding.explain'
-  readonly root: SyncCursor
+  readonly operation?: 'customize.binding.explain'
+  readonly root?: SyncCursor
   readonly resolution: ResolutionResult
+  readonly decidingScope?: ScopeKey | null
+  readonly narrative?: string
+  readonly winningRule?: WinningRule
+  readonly scopeChain?: readonly unknown[]
+  readonly candidates?: readonly unknown[]
+  readonly fallbacks?: readonly FallbackReason[]
+  readonly unavailableServices?: readonly string[]
   readonly chain?: readonly unknown[]
   readonly explanation?: string
 }

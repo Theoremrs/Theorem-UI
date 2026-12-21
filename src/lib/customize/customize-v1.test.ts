@@ -15,6 +15,7 @@ import {
   snapshotDigest,
   useReviewFeedback,
 } from '@/components/code/review-comments'
+import { parseUnifiedDiff, unquoteGitPath } from '@/components/code/unified-diff-parser'
 import type { DurableStorageAdapter } from '@/components/code/review-comments'
 import {
   activateCustomizeBinding,
@@ -295,8 +296,11 @@ function createFakeCustomizeServer() {
           } else if (ch.kind === 'revision' && ch.revision) {
             const inst = installedRevisions.get(ch.revision.revision)
             if (inst) {
+              // Matches real Rust `theorem_customize::resolve`: effective.moduleId stays
+              // variant.base.moduleId (REVIEW_ROLE_ID), while effectiveRevision and
+              // effective.artifactDigest identify the custom variant revision!
               effective = {
-                moduleId: inst.moduleId,
+                moduleId: REVIEW_ROLE_ID,
                 version: '1.0.0',
                 artifactDigest: inst.artifactDigest,
               }
@@ -456,7 +460,7 @@ function createFakeCustomizeServer() {
           operation: op,
           root: currentRoot,
           receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
-          activated: false,
+          selected: false,
         }
         seenRequests.set(String(args.requestId), {
           payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
@@ -478,7 +482,7 @@ function createFakeCustomizeServer() {
           choice: args.choice,
         })
         currentRoot = nextRoot()
-        const delta = {
+        const reverse = {
           scope: args.scope,
           selector: args.selector,
           previous,
@@ -488,7 +492,8 @@ function createFakeCustomizeServer() {
           operation: op,
           root: currentRoot,
           receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
-          delta,
+          sequence: 1,
+          reverse,
         }
         seenRequests.set(String(args.requestId), {
           payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
@@ -734,7 +739,14 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       },
       target: BROWSER_TARGET_PROFILE,
     })
-    expect(describedReview.resolution.effective.moduleId).toBe('review.grouped-db49b7d4')
+    expect(describedReview.resolution.effective.moduleId).toBe(REVIEW_ROLE_ID)
+    expect(describedReview.resolution.effectiveRevision).toEqual({
+      variant: authored.variantId,
+      revision: authored.revisionId,
+    })
+    expect(describedReview.resolution.effective.artifactDigest).toBe(
+      authored.bundle.artifactDigest,
+    )
 
     const describedReview2 = await server.client.targetDescribe({
       role: REVIEW_ROLE_ID,
@@ -774,9 +786,13 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
     }
 
     // Default otherLabel = "Other"
-    const defaultGrouped = executeBundleExportPure(fetchedBundle, fiveLineUnseen, {
-      otherLabel: 'Other',
-    })
+    const defaultGrouped = await executeBundleExportPure(
+      fetchedBundle,
+      fiveLineUnseen,
+      {
+        otherLabel: 'Other',
+      },
+    )
     expect(defaultGrouped.ok).toBe(true)
     if (defaultGrouped.ok) {
       const groups = defaultGrouped.value as Array<{ group: string; files: Array<{ path: string }> }>
@@ -797,7 +813,7 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       expectedRoot: bound.root,
       values: { otherLabel: 'Root-db49b7d4' },
     })
-    const customGrouped = executeBundleExportPure(
+    const customGrouped = await executeBundleExportPure(
       fetchedBundle,
       fiveLineUnseen,
       updatedSettings.values,
@@ -820,7 +836,7 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
         { path: 'docs/guide.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
       ],
     }
-    const probeRes = executeBundleExportPure(fetchedBundle, probe3Line, {
+    const probeRes = await executeBundleExportPure(fetchedBundle, probe3Line, {
       otherLabel: 'Other-6c18cd02',
     })
     expect(probeRes.ok).toBe(true)
@@ -1354,9 +1370,33 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
       'Private unsent Alice review note',
     )
 
-    // Fresh second profile / another account (bob) sees ZERO private unsent text!
+    // Fresh second profile / another account (bob) sees ZERO private unsent text,
+    // and direct add() under bob without prior hydrateForAccount does NOT copy alice's drafts!
+    useReviewFeedback.getState().hydrateForAccount('alice')
+    const keyBob = scopedReviewDraftKey({
+      accountId: 'bob',
+      projectId: 'proj-a',
+      repoId: 'repo-1',
+      worktreeRoot: '/tmp/web/project',
+      draftId: 'draft-1',
+    })
+    useReviewFeedback.getState().add(
+      buildReviewFeedbackItem({
+        id: 'fb-bob-1',
+        draftKey: keyBob,
+        accountId: 'bob',
+        source: { kind: 'working', workspaceId: 'ws-a' },
+        filePath: 'README.md',
+        startLine: 1,
+        endLine: 1,
+        side: 'additions',
+        text: 'Bob private note',
+        excerpt: '+bob',
+      }),
+    )
     useReviewFeedback.getState().hydrateForAccount('bob')
     expect(useReviewFeedback.getState().forDraft(keyWtA)).toHaveLength(0)
+    expect(useReviewFeedback.getState().forDraft(keyBob)).toHaveLength(1)
 
     // Hydrate back to alice and test line-content staleness without silently moving line!
     useReviewFeedback.getState().hydrateForAccount('alice')
@@ -1438,7 +1478,7 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
       hunks: [],
     }))
     const startMs = performance.now()
-    const grouped = executeBundleExportPure(
+    const grouped = await executeBundleExportPure(
       bundle,
       {
         projectId: 'perf',
@@ -1602,5 +1642,124 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
     channel.port1.close()
     channel.port2.close()
     bridgeCtrl.dispose()
+  })
+
+  test('QuickJS WASM sandbox isolation & Unicode core.quotepath C-octal diff regression checks', async () => {
+    // 1. Host escape attempt (`({}).constructor.constructor('return window')()`) cannot reach host realm!
+    const escapeBundle = await buildArtifactBundle({
+      moduleId: 'review.host-escape-probe',
+      files: {
+        'index.html': AUTHORED_GROUPING_HTML,
+        'index.js': `
+          export function groupChanges() {
+            const probeType = ({}).constructor.constructor('return typeof window')();
+            let directWindow = 'blocked';
+            try {
+              ({}).constructor.constructor('return window.document')();
+              directWindow = 'ESCAPED';
+            } catch (_) {
+              directWindow = 'blocked';
+            }
+            return { probeType, directWindow };
+          }
+        `,
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+    const escapeRes = await executeBundleExportPure(escapeBundle, {
+      projectId: 'p',
+      workspaceId: 'w',
+      repoId: 'r',
+      worktreeId: '/tmp/p',
+      headOid: '0000',
+      sourceKind: 'working',
+      attribution: null,
+      files: [],
+    })
+    expect(escapeRes.ok).toBe(true)
+    if (escapeRes.ok) {
+      expect(escapeRes.value).toEqual({
+        probeType: 'undefined',
+        directWindow: 'blocked',
+      })
+    }
+
+    // 2. Infinite loop (`while (true) {}`) is interrupted cleanly at the QuickJS deadline!
+    const loopBundle = await buildArtifactBundle({
+      moduleId: 'review.infinite-loop-probe',
+      files: {
+        'index.html': AUTHORED_GROUPING_HTML,
+        'index.js': `export function groupChanges() { while (true) {} }`,
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+    const loopRes = await executeBundleExportPure(
+      loopBundle,
+      {
+        projectId: 'p',
+        workspaceId: 'w',
+        repoId: 'r',
+        worktreeId: '/tmp/p',
+        headOid: '0000',
+        sourceKind: 'working',
+        attribution: null,
+        files: [],
+      },
+      {},
+      { timeoutMs: 150 },
+    )
+    expect(loopRes.ok).toBe(false)
+    if (!loopRes.ok) {
+      expect(loopRes.error).toContain('timed out')
+    }
+
+    // 3. Git default `core.quotepath=true` C-octal UTF-8 paths (`ui/café.txt`, `résumé/δ.md`) decode & survive projection!
+    expect(unquoteGitPath('"a/ui/caf\\303\\251.txt"')).toBe('a/ui/café.txt')
+    expect(unquoteGitPath('"b/r\\303\\251sum\\303\\251/\\316\\264.md"')).toBe(
+      'b/résumé/δ.md',
+    )
+    const quotedDiff = [
+      'diff --git a/README.md b/README.md',
+      '--- a/README.md',
+      '+++ b/README.md',
+      '@@ -1 +1,2 @@',
+      ' root',
+      '+added',
+      'diff --git "a/ui/caf\\303\\251.txt" "b/ui/caf\\303\\251.txt"',
+      '--- "a/ui/caf\\303\\251.txt"',
+      '+++ "b/ui/caf\\303\\251.txt"',
+      '@@ -1 +1,2 @@',
+      ' cafe',
+      '+latte',
+      'diff --git "a/r\\303\\251sum\\303\\251/\\316\\264.md" "b/r\\303\\251sum\\303\\251/\\316\\264.md"',
+      '--- "a/r\\303\\251sum\\303\\251/\\316\\264.md"',
+      '+++ "b/r\\303\\251sum\\303\\251/\\316\\264.md"',
+      '@@ -1 +1,2 @@',
+      ' greek',
+      '+delta',
+      'diff --git "a/src/two words.rs" "b/src/two words.rs"',
+      '--- "a/src/two words.rs"',
+      '+++ "b/src/two words.rs"',
+      '@@ -1 +1,2 @@',
+      ' fn a() {}',
+      '+fn b() {}',
+    ].join('\n')
+    const parsed = parseUnifiedDiff(quotedDiff)
+    const projected = projectAuthorizedReview({
+      projectId: 'proj-a',
+      workspaceId: 'ws-a',
+      repoId: 'repo-a',
+      worktreeId: '/tmp/web/project',
+      headOid: 'ca6cd46b',
+      sourceKind: 'working',
+      attribution: null,
+      files: parsed,
+    })
+    expect(projected.files.map((f) => f.path)).toEqual([
+      'README.md',
+      'ui/café.txt',
+      'résumé/δ.md',
+      'src/two words.rs',
+    ])
   })
 })

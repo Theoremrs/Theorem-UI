@@ -6,6 +6,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
+import {
+  buildReviewFeedbackItem,
+  setReviewDraftStorage,
+  useReviewFeedback,
+} from '@/components/code/review-comments'
+import type { DurableStorageAdapter } from '@/components/code/review-comments'
 import { PageRuntimeProvider } from '@/components/pages/page-runtime'
 import { buildArtifactBundle } from '@/lib/customize/authoring'
 import {
@@ -354,8 +360,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           role: REVIEW_ROLE_ID,
           instance: 'review',
           desired: { variant: 'review.author-mounted', revision: 'rev-1' },
+          // Matches real Rust `theorem_customize::resolve` (`effective.moduleId === REVIEW_ROLE_ID`)!
           effective: {
-            moduleId: bundle.moduleId,
+            moduleId: REVIEW_ROLE_ID,
             version: bundle.version,
             artifactDigest: bundle.artifactDigest,
           },
@@ -384,7 +391,7 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           role: REVIEW_ROLE_ID,
           instance: 'review',
           effective: {
-            moduleId: bundle.moduleId,
+            moduleId: REVIEW_ROLE_ID,
             version: bundle.version,
             artifactDigest: bundle.artifactDigest,
           },
@@ -531,5 +538,181 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         .querySelector('[data-slot="customize-unknown-role"]')
         ?.textContent,
     ).toContain('no contract is published for role theorem.code.review')
+  })
+
+  test('V1-12 & BS-008: Mounted RoleModuleHost aborts swap and keeps stock Review live when local draft checkpoint write fails', async () => {
+    let failCheckpointWrites = false
+    const backing = new Map<string, string>()
+    const fakeStorage: DurableStorageAdapter = {
+      getItem: (k) => backing.get(k) ?? null,
+      setItem: (k, v) => {
+        if (failCheckpointWrites) throw new Error('QuotaExceededError: checkpoint disk full')
+        backing.set(k, v)
+      },
+      removeItem: (k) => {
+        backing.delete(k)
+      },
+    }
+    setReviewDraftStorage(fakeStorage)
+    useReviewFeedback.getState().hydrateForAccount('alice')
+    useReviewFeedback.getState().add(
+      buildReviewFeedbackItem({
+        id: 'fb-ckpt-live',
+        draftKey: 'draft-ckpt',
+        accountId: 'alice',
+        source: { kind: 'working', workspaceId: 'ws-a' },
+        filePath: 'src/core.rs',
+        startLine: 2,
+        endLine: 2,
+        side: 'additions',
+        text: 'Unsent draft protected by pre-swap checkpoint',
+        excerpt: '+protected',
+      }),
+    )
+
+    // Force checkpoint failure BEFORE mounting custom variant swap
+    failCheckpointWrites = true
+
+    const bundle: CustomizeArtifactBundle = await buildArtifactBundle({
+      moduleId: 'review.ckpt-abort-test',
+      files: {
+        'index.html': '<!doctype html><html><body><div id="root">Should Abort</div></body></html>',
+        'index.js': 'export function groupChanges(p) { return p.files }',
+      },
+      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+    })
+
+    const fakeClient = {
+      ensureInstance: async () => ({
+        assignment: {
+          instance: 'review',
+          role: REVIEW_ROLE_ID,
+          contractVersion: REVIEW_ROLE_VERSION,
+          original: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        root: GENESIS_CURSOR,
+      }),
+      targetDescribe: async () => ({
+        operation: 'customize.target.describe' as const,
+        root: GENESIS_CURSOR,
+        contract: {
+          roleId: REVIEW_ROLE_ID,
+          version: REVIEW_ROLE_VERSION,
+          label: 'Review',
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          fallback: {
+            moduleId: REVIEW_ROLE_ID,
+            version: REVIEW_ROLE_VERSION,
+            artifactDigest: 'sha256:theorem.code.review.shipped.v1',
+          },
+        },
+        resolution: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          desired: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
+          effective: {
+            moduleId: REVIEW_ROLE_ID,
+            version: bundle.version,
+            artifactDigest: bundle.artifactDigest,
+          },
+          effectiveRevision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
+          roleVersion: REVIEW_ROLE_VERSION,
+          requestedScope: null,
+          effectiveScope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+          bindingRoot: GENESIS_CURSOR,
+          target: BROWSER_TARGET_PROFILE,
+          winningRule: {
+            kind: 'override' as const,
+            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            revision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
+          },
+          fallbacks: [],
+        },
+        unavailableServices: [],
+        assignment: null,
+        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        settings: [],
+        withheldSettings: [],
+        fixtures: [],
+        requiredOperations: [],
+        optionalOperations: [],
+        observability: {
+          role: REVIEW_ROLE_ID,
+          instance: 'review',
+          effective: {
+            moduleId: REVIEW_ROLE_ID,
+            version: bundle.version,
+            artifactDigest: bundle.artifactDigest,
+          },
+          winningRule: {
+            kind: 'override' as const,
+            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            revision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
+          },
+          fallbacks: [],
+        },
+      }),
+      getBundle: async () => bundle,
+      getSettings: async () => ({ settingsRef: 'settings:review', values: {}, root: GENESIS_CURSOR }),
+      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+      observeActivation: async () => ({
+        attempt: {
+          attemptId: 'att-abort',
+          requestId: 'req-abort',
+          candidate: { kind: 'builtin' as const },
+          targets: ['review'],
+          expectedRoot: GENESIS_CURSOR,
+          stage: 'failed' as const,
+          checkpoints: [],
+          perTarget: {},
+        },
+        lastWorkingPromoted: false,
+        root: GENESIS_CURSOR,
+      }),
+    } as unknown as CustomizeClient
+
+    setCustomizeClientOverride(fakeClient)
+
+    const def = builtin({
+      id: REVIEW_ROLE_ID,
+      label: 'Review',
+      Component: () => <div>Stock Review</div>,
+    })
+    const moduleView: ModuleViewProps = {
+      instanceId: 'review',
+      path: 'review',
+      settings: {},
+      inputs: {},
+      output: () => {},
+      emit: () => {},
+      arranging: false,
+    }
+
+    const rendered = await render(
+      <PageRuntimeProvider>
+        <RoleModuleHost
+          definition={def}
+          view={moduleView}
+          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+        />
+      </PageRuntimeProvider>,
+    )
+
+    // Allow async targetDescribe + stageSwap checkpoint attempt to run
+    await new Promise((r) => setTimeout(r, 80))
+
+    // Swap aborted before replacing stock Review; stock remains live & draft survives!
+    expect(rendered.container.querySelector('[data-slot="stock-review-live"]')).not.toBeNull()
+    expect(
+      rendered.container
+        .querySelector('[data-slot="role-module-host"]')
+        ?.getAttribute('data-active-module-id'),
+    ).toBe(REVIEW_ROLE_ID)
+    expect(useReviewFeedback.getState().forDraft('draft-ckpt')).toHaveLength(1)
+    failCheckpointWrites = false
   })
 })

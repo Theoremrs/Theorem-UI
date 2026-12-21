@@ -11,6 +11,7 @@ import {
 import type {
   ActivationAttempt,
   BindingChoice,
+  BindingDelta,
   BindingExplainResponse,
   BindingSelector,
   CaseOutcome,
@@ -183,9 +184,10 @@ export interface CustomizeClient {
     fromDraft?: { draftId: string; draftRevision: number } | null
     grants?: readonly string[]
   }): Promise<{
-    operation: 'customize.variant.install'
+    operation?: 'customize.variant.install'
     root: SyncCursor
     receipt: MutationReceipt
+    selected?: boolean
     activated?: boolean
   }>
 
@@ -198,11 +200,13 @@ export interface CustomizeClient {
     targets: readonly string[]
     attemptId: string
   }): Promise<{
-    operation: 'customize.binding.set'
+    operation?: 'customize.binding.set'
     root: SyncCursor
     receipt: MutationReceipt
+    sequence?: number
     attempt?: ActivationAttempt
-    delta?: unknown
+    reverse?: BindingDelta
+    delta?: BindingDelta
   }>
 
   bindingInherit(input: {
@@ -250,8 +254,9 @@ export interface CustomizeClient {
     scopes?: readonly ScopeKey[]
     attempts?: readonly string[]
   }): Promise<{
-    operation: 'customize.events.subscribe'
+    operation?: 'customize.events.subscribe'
     root: SyncCursor
+    changes?: readonly unknown[]
     events?: readonly unknown[]
     resyncRequired?: boolean
   }>
@@ -358,7 +363,11 @@ export function createCustomizeClient(
       dispatch<TargetsListResponse>('customize.targets.list', {
         context: input.context,
         target: input.target,
-        instances: input.instances,
+        instances: input.instances.map((inst, index) => ({
+          role: inst.role,
+          instance: inst.instance,
+          placementRank: inst.placementRank ?? index,
+        })),
       }),
 
     targetDescribe: async (input) => {

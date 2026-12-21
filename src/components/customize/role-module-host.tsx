@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useComposerReferences } from '@/components/chat/composer-references'
+import { useReviewFeedback } from '@/components/code/review-comments'
 import { workspaceIdOf } from '@/components/ide/follow'
 import { useHasEventRoute, useModuleAction } from '@/components/pages/page-runtime'
 import { useActiveProject } from '@/components/shell/projects'
@@ -13,6 +14,7 @@ import { useShell } from '@/components/shell/shell-state'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import {
   activateCustomizeBinding,
+  evaluateCustomizeDraft,
   executeBundleExportPure,
   installCustomizeVariant,
   restoreCustomizeRole,
@@ -22,6 +24,7 @@ import {
   BROWSER_TARGET_PROFILE,
   CustomizeRefusalError,
   REVIEW_ROLE_ID,
+  REVIEW_SHIPPED_ARTIFACT_DIGEST,
   validateBundleAgainstRole,
 } from '@/lib/customize/contracts'
 import type {
@@ -106,15 +109,27 @@ export function RoleModuleHost({
   const repoId = workspaceId ?? 'default-repo'
   const worktreeId = runtime?.key ?? workspaceId ?? 'default-worktree'
 
-  // Safe-boundary swap controller with epoch fencing and startup reconciliation.
+  // Safe-boundary swap controller with epoch fencing, draft checkpointing, and startup reconciliation.
   const swapController = useMemo(
     () =>
       new SafeBoundarySwapController({
         targetInstance: instanceId,
         client: getCustomizeClient(),
         onStatusChange: setSwapStatus,
+        checkpointPriorState: () => {
+          const ckpt = useReviewFeedback.getState().checkpointToStorage()
+          if (!ckpt.ok) {
+            throw new Error(
+              ckpt.error ?? 'Failed to checkpoint local review drafts',
+            )
+          }
+        },
         onApplyImplementation: (candidate) => {
-          if (candidate.implementation.moduleId === roleId) {
+          const isStockCandidate =
+            candidate.revision == null &&
+            candidate.implementation.artifactDigest ===
+              REVIEW_SHIPPED_ARTIFACT_DIGEST
+          if (isStockCandidate) {
             setActiveBundle(null)
             return
           }
@@ -182,7 +197,13 @@ export function RoleModuleHost({
         useCustomizeStore.getState().setResolution(instanceId, described.resolution)
 
         const eff = described.resolution.effective
-        if (eff.moduleId === roleId) {
+        const fallbackDigest =
+          described.contract?.fallback?.artifactDigest ??
+          REVIEW_SHIPPED_ARTIFACT_DIGEST
+        const isStockResolution =
+          described.resolution.effectiveRevision == null &&
+          eff.artifactDigest === fallbackDigest
+        if (isStockResolution) {
           swapController.cancelPending('Resolved back to stock implementation.')
           setActiveBundle(null)
           return
@@ -235,7 +256,7 @@ export function RoleModuleHost({
           revision: described.resolution.effectiveRevision ?? null,
           verifyReady: async () => {
             if (!bundle.exportFunction) return { ok: true }
-            const dry = executeBundleExportPure(
+            const dry = await executeBundleExportPure(
               bundle,
               {
                 projectId: projectId ?? 'default',
@@ -533,6 +554,84 @@ export function RoleModuleHost({
       .catch(() => {})
   }
 
+  const handleActivateFromPreview = async (
+    scopeChoice: 'use_here' | 'my_project',
+  ) => {
+    if (!activePreview) return
+    if (scopeChoice === 'my_project' && !projectId) return
+    const client = getCustomizeClient()
+    const store = useCustomizeStore.getState()
+    let currentRoot = store.root
+    const draft = store.drafts[activePreview.draftId]
+    try {
+      if (!draft?.installed) {
+        const targetBundle = draft?.bundle ?? activePreview.bundle
+        const targetRevision = draft?.revision ?? activePreview.revision
+        const evalRes = draft?.evaluation
+          ? {
+              report: draft.evaluation,
+              installable: draft.evaluation.failed.length === 0,
+              root: currentRoot,
+              localEvaluation: { ok: true, errors: [] as string[] },
+            }
+          : await evaluateCustomizeDraft(client, {
+              bundle: targetBundle,
+              revision: targetRevision,
+            })
+        if (!evalRes.installable) {
+          throw new Error(
+            evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.',
+          )
+        }
+        const installed = await installCustomizeVariant(client, {
+          expectedRoot: evalRes.root,
+          revision: targetRevision,
+          evaluation: evalRes.report,
+          fromDraft: draft
+            ? {
+                draftId: draft.draft.draftId,
+                draftRevision: draft.draft.draftRevision,
+              }
+            : null,
+        })
+        currentRoot = installed.root
+        if (draft) {
+          useCustomizeStore.getState().saveDraft({
+            ...draft,
+            evaluation: evalRes.report,
+            installed: true,
+            updatedAt: Date.now(),
+          })
+        }
+      }
+
+      const res = await activateCustomizeBinding(client, {
+        expectedRoot: currentRoot,
+        owner,
+        instance: instanceId,
+        roleId,
+        projectId,
+        scopeChoice,
+        revision: {
+          variant: activePreview.revision.variantId,
+          revision: activePreview.revision.revisionId,
+        },
+      })
+      activeAttemptByInstanceRef.current = res.attemptId
+      useCustomizeStore.getState().setRoot(res.root)
+      const revDelta = res.reverse ?? res.delta
+      if (revDelta) {
+        useCustomizeStore.getState().recordReverseDelta(instanceId, revDelta)
+      }
+      useCustomizeStore.getState().stopComparePreview()
+      useCustomizeStore.getState().triggerResolutionRefresh()
+    } catch (err: unknown) {
+      setStatusMessage(
+        `Activation refused: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+
   const isCustomized = !sessionRecoveryActive && activeBundle !== null
   const activeModuleId = isCustomized ? activeBundle.moduleId : roleId
 
@@ -619,53 +718,10 @@ export function RoleModuleHost({
                 })
               }}
               onUseHere={() => {
-                void activateCustomizeBinding(getCustomizeClient(), {
-                  expectedRoot: useCustomizeStore.getState().root,
-                  owner,
-                  instance: instanceId,
-                  roleId,
-                  projectId,
-                  scopeChoice: 'use_here',
-                  revision: {
-                    variant: activePreview.revision.variantId,
-                    revision: activePreview.revision.revisionId,
-                  },
-                }).then((res) => {
-                  activeAttemptByInstanceRef.current = res.attemptId
-                  useCustomizeStore.getState().setRoot(res.root)
-                  if (res.delta) {
-                    useCustomizeStore
-                      .getState()
-                      .recordReverseDelta(instanceId, res.delta)
-                  }
-                  useCustomizeStore.getState().stopComparePreview()
-                  useCustomizeStore.getState().triggerResolutionRefresh()
-                })
+                void handleActivateFromPreview('use_here')
               }}
               onUseInProject={() => {
-                if (!projectId) return
-                void activateCustomizeBinding(getCustomizeClient(), {
-                  expectedRoot: useCustomizeStore.getState().root,
-                  owner,
-                  instance: instanceId,
-                  roleId,
-                  projectId,
-                  scopeChoice: 'my_project',
-                  revision: {
-                    variant: activePreview.revision.variantId,
-                    revision: activePreview.revision.revisionId,
-                  },
-                }).then((res) => {
-                  activeAttemptByInstanceRef.current = res.attemptId
-                  useCustomizeStore.getState().setRoot(res.root)
-                  if (res.delta) {
-                    useCustomizeStore
-                      .getState()
-                      .recordReverseDelta(instanceId, res.delta)
-                  }
-                  useCustomizeStore.getState().stopComparePreview()
-                  useCustomizeStore.getState().triggerResolutionRefresh()
-                })
+                void handleActivateFromPreview('my_project')
               }}
               onCancel={() => {
                 void getCustomizeClient()

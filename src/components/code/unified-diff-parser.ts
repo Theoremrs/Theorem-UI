@@ -68,16 +68,76 @@ export function parseUnifiedDiff(
     .filter((file): file is ParsedDiffFile => file !== null)
 }
 
-function unquoteGitPath(raw: string): string {
+const UTF8_DECODER = new TextDecoder('utf-8')
+const UTF8_ENCODER = new TextEncoder()
+
+export function unquoteGitPath(raw: string): string {
   const trimmed = raw.trim()
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed) as string
-    } catch {
-      return trimmed.slice(1, -1)
+  if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) {
+    return trimmed
+  }
+  const inner = trimmed.slice(1, -1)
+  const bytes: number[] = []
+  let idx = 0
+  while (idx < inner.length) {
+    const ch = inner[idx]!
+    if (ch !== '\\' || idx + 1 >= inner.length) {
+      for (const b of UTF8_ENCODER.encode(ch)) bytes.push(b)
+      idx += 1
+      continue
+    }
+    const next = inner[idx + 1]!
+    if (next >= '0' && next <= '7') {
+      let val = next.charCodeAt(0) - 48
+      let consumed = 2
+      for (let offset = 2; offset <= 3; offset += 1) {
+        const digit = inner[idx + offset]
+        if (digit !== undefined && digit >= '0' && digit <= '7') {
+          val = (val << 3) | (digit.charCodeAt(0) - 48)
+          consumed += 1
+        } else {
+          break
+        }
+      }
+      bytes.push(val & 0xff)
+      idx += consumed
+    } else {
+      switch (next) {
+        case 'a':
+          bytes.push(0x07)
+          break
+        case 'b':
+          bytes.push(0x08)
+          break
+        case 't':
+          bytes.push(0x09)
+          break
+        case 'n':
+          bytes.push(0x0a)
+          break
+        case 'v':
+          bytes.push(0x0b)
+          break
+        case 'f':
+          bytes.push(0x0c)
+          break
+        case 'r':
+          bytes.push(0x0d)
+          break
+        case '\\':
+          bytes.push(0x5c)
+          break
+        case '"':
+          bytes.push(0x22)
+          break
+        default:
+          for (const b of UTF8_ENCODER.encode(next)) bytes.push(b)
+          break
+      }
+      idx += 2
     }
   }
-  return trimmed
+  return UTF8_DECODER.decode(new Uint8Array(bytes))
 }
 
 function stripDiffPrefix(raw: string): string {
@@ -114,7 +174,7 @@ function parseFileBlock(
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
-      const match = /^diff --git (".+"|\S+) (".+"|\S+)$/.exec(line)
+      const match = /^diff --git ("(?:\\.|[^"\\])*"|\S+) ("(?:\\.|[^"\\])*"|\S+)$/.exec(line)
       if (match) {
         oldPath = stripDiffPrefix(match[1]!)
         newPath = stripDiffPrefix(match[2]!)
