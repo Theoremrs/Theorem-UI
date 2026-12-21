@@ -4,7 +4,15 @@
 // (src/lib/output-frame/source-resolver.ts). Loads @nteract/output-frame and
 // frame-runtime.gen.ts strictly on demand in the browser; SSR renders a safe
 // non-executing placeholder.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { FC } from 'react'
 import type {
   AnywidgetOutput,
@@ -53,6 +61,8 @@ import { cn } from '@/lib/utils'
 import type { RendererProps } from './artifact-registry'
 import { useArtifactView } from './artifact-view'
 import { useOutputFrameHostEnvironment } from './output-frame-context'
+import { bootstrap } from '@/lib/theorem/client'
+import { RuntimeSurfaceContext } from './artifact-runtime-host'
 import { useSavedArtifact } from './saved-artifact'
 
 type LoadedOutputFrameRuntime = {
@@ -827,14 +837,48 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
  * Registered ArtifactView renderer (`theorem-output`) for AFM, Pages anywidget
  * v2, and Pages module view artifacts.
  */
-export const OutputFrameArtifact: FC<RendererProps> = ({ artifact, latest }) => {
+export const OutputFrameArtifact: FC<RendererProps> = ({
+  artifact,
+  latest,
+}) => {
   const saved = useSavedArtifact(artifact, latest)
   const shown = saved.artifact
   const hostEnv = useOutputFrameHostEnvironment()
   const storeThreadId = useArtifactView((s) => s.threadId)
   const threadId = hostEnv.threadId ?? storeThreadId
   const messageId = hostEnv.messageId ?? shown.partId
-  const viewId = `artifact:${shown.artifactId}`
+  const surface = useContext(RuntimeSurfaceContext)
+  const mountId = useId()
+  const [participant, setParticipant] = useState<
+    readonly [string, string] | null
+  >()
+  useEffect(() => {
+    let active = true
+    void bootstrap().then(
+      ({ tenantId, principalId }) => {
+        if (active)
+          setParticipant(
+            tenantId && principalId ? [tenantId, principalId] : null,
+          )
+      },
+      () => {
+        if (active) setParticipant(null)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const placement = hostEnv.canvasPlacement
+  const viewId = JSON.stringify([
+    'artifact',
+    participant ?? mountId,
+    placement
+      ? ['canvas', placement.spaceId, placement.placementId]
+      : [surface, threadId, messageId],
+    shown.artifactId,
+  ])
 
   const defaultMediaType = useMemo<OutputViewMediaType | undefined>(() => {
     const lang = shown.language?.toLowerCase()
@@ -860,7 +904,7 @@ export const OutputFrameArtifact: FC<RendererProps> = ({ artifact, latest }) => 
     return undefined
   }, [shown.form, shown.kind, shown.language])
 
-  if (saved.pending) {
+  if (saved.pending || participant === undefined) {
     return (
       <div
         role="status"

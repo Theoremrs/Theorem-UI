@@ -183,7 +183,7 @@ function nodesFrom(space: Theorem.Space): CanvasNode[] {
           {
             ...base,
             type: 'note',
-            data: { documentId: placement.object.id },
+            data: { documentId: placement.object.id, spaceId: space.id },
           },
         ]
       if (placement.target === 'space')

@@ -142,3 +142,17 @@ source inventory and reports A30 blocked pending a full census.
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.
 - Recordings for interaction probes, and owner-reviewed renders of the product 3D view on the local stack. The current spatial renders are of the fixture and are named `reference-studio-fixture-*.png`.
 - Human review of the Settings appearance page and the 3D view.
+
+### Live output selection isolation
+
+Saved notebook output can use the existing artifact embed card on a legacy
+Space. Output selection now uses the signed-in tenant and principal plus the
+Space and placement IDs. Conversation and docked output use their own surface
+and message scope. Reopening the same placement in the same document restores
+its selection from the view store. The saved artifact and native kernel
+references continue to name the shared source and producer.
+
+The mounted React renderer regression selects one canvas view and checks that
+the second canvas and conversation renderer remain unselected, then remounts
+the first. The iframe runtime is stubbed at this test boundary. The signed-in
+three-surface live notebook case and native session readback remain open.

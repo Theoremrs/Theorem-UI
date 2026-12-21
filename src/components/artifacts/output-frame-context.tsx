@@ -11,6 +11,7 @@ export interface OutputFrameHostEnvironment {
   frameUrl?: string
   threadId?: string
   messageId?: string
+  canvasPlacement?: { spaceId: string; placementId: string }
   /** Optional hook for Ask / composer attachment outside a thread message. */
   onAsk?: (reference: TheoremContextReference) => void
 }

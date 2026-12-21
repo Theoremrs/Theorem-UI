@@ -139,3 +139,114 @@ test('renderer without explicit owners re-reads a pinned protected blob after re
     fetchSpy.mockRestore()
   }
 })
+
+test('mounted artifact views keep selection with their own placement on remount', async () => {
+  const { OutputFrameArtifact } = await import('./output-frame-renderer')
+  const { OutputFrameHostProvider } = await import('./output-frame-context')
+  const { useOutputViewStore } = await import('@/lib/output-frame/view-state')
+  const esm = 'export default { render() {} }'
+  const artifact = {
+    partId: 'part',
+    artifactId: 'shared-output',
+    revision: '1',
+    kind: 'anywidget',
+    rendererId: 'theorem-output',
+    contractVersion: 'theorem-artifact-v1',
+    lifecycle: 'ready',
+    patchSequence: 1,
+    title: 'Shared output',
+    content: JSON.stringify({
+      mediaType: PAGES_ANYWIDGET_MEDIA_TYPE,
+      module: {
+        kind: 'inline',
+        text: esm,
+        mediaType: 'text/javascript',
+        digest: await digestBytes(new TextEncoder().encode(esm)),
+      },
+      state: {},
+    }),
+    language: 'anywidget',
+    fallbackText: '',
+    payloadRef: undefined,
+    runId: undefined,
+    sourceTool: undefined,
+  }
+  const session = await import('@/lib/theorem/client')
+  const identity = {
+    schema: 'theorem.chat.bootstrap.v1',
+    projects: { items: [] },
+    uploadLimits: { maxCount: 10, maxTotalBytes: 1024 },
+    tenantId: 'tenant',
+    principalId: 'participant',
+    csrfToken: 'test',
+  }
+  const bootstrap = spyOn(session, 'bootstrap').mockResolvedValue(identity)
+  const view = (spaceId?: string) => (
+    <OutputFrameHostProvider
+      key={spaceId ?? 'flow'}
+      value={{
+        threadId: 'thread',
+        messageId: 'message',
+        canvasPlacement: spaceId
+          ? { spaceId, placementId: 'same-placement-id' }
+          : undefined,
+        frameUrl: 'https://frames.example.test/__output-frame/v2/',
+      }}
+    >
+      <OutputFrameArtifact artifact={artifact} latest={false} />
+    </OutputFrameHostProvider>
+  )
+  try {
+    const mounted = await render(
+      <>
+        {view('canvas-a')}
+        {view('canvas-b')}
+        {view()}
+      </>,
+    )
+    const controls = () =>
+      Array.from(
+        mounted.container.querySelectorAll<HTMLButtonElement>(
+          '[data-action="toggle-selection"]',
+        ),
+      )
+    await waitFor(() => controls().length === 3)
+    const { act } = await import('react')
+    await act(() => controls()[0]!.click())
+    expect(controls().map((button) => button.textContent)).toEqual([
+      'Selected',
+      'Select',
+      'Select',
+    ])
+
+    await mounted.rerender(
+      <>
+        {view('canvas-b')}
+        {view()}
+      </>,
+    )
+    await mounted.rerender(
+      <>
+        {view('canvas-a')}
+        {view('canvas-b')}
+        {view()}
+      </>,
+    )
+    await waitFor(() => controls().length === 3)
+    expect(controls().map((button) => button.textContent)).toEqual([
+      'Selected',
+      'Select',
+      'Select',
+    ])
+    await mounted.rerender(null)
+    bootstrap.mockResolvedValue({ ...identity, principalId: 'other-participant' })
+    await mounted.rerender(view('canvas-a'))
+    await waitFor(() => controls().length === 1)
+    expect(controls()[0]?.textContent).toBe('Select')
+  } finally {
+    bootstrap.mockRestore()
+    await (
+      await import('react')
+    ).act(() => useOutputViewStore.getState().clear())
+  }
+})

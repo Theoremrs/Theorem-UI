@@ -7,6 +7,10 @@ import { useStore } from '@xyflow/react'
 import type { Node, NodeProps } from '@xyflow/react'
 import { useMemo } from 'react'
 import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram'
+import {
+  OutputFrameHostProvider,
+  useOutputFrameHostEnvironment,
+} from '@/components/artifacts/output-frame-context'
 import { Icon } from '@/components/icons'
 import { EmbedBlock, NoteImage } from '@/components/notes/kinds/embed-block'
 import { cardTarget, cardTitle } from '@/components/notes/blocks/card-target'
@@ -33,7 +37,7 @@ import { NODE_BOX, NodeChrome } from './node-chrome'
 import { EDIT_ZOOM } from './zoom'
 
 /** The note a card shows: `documentId`, or `documentId#Heading` and `documentId#^id` for part of it. */
-export type NoteNodeData = { documentId: string }
+export type NoteNodeData = { documentId: string; spaceId: string }
 export type NoteNode = Node<NoteNodeData, 'note'>
 
 /** A card of one heading's section or one block: the note's own text, drawn at rest. */
@@ -53,6 +57,7 @@ function SliceExcerpt({
 }
 
 export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
+  const outputHost = useOutputFrameHostEnvironment()
   const { documentId, slice } = cardTarget(data.documentId)
   const note = useNote(documentId)
   const editing = useCanvasView((s) => s.editing === id)
@@ -129,7 +134,14 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
             selected && 'outline-2 outline-focus',
           )}
         >
-          <EmbedBlock embed={held.embed} fill preview={zoomedOut} />
+          <OutputFrameHostProvider
+            value={{
+              ...outputHost,
+              canvasPlacement: { spaceId: data.spaceId, placementId: id },
+            }}
+          >
+            <EmbedBlock embed={held.embed} fill preview={zoomedOut} />
+          </OutputFrameHostProvider>
         </div>
       )
     if (held.type === 'image')
