@@ -147,7 +147,9 @@ source inventory and reports A30 blocked pending a full census.
 
 Saved notebook output can use the existing artifact embed card on a legacy
 Space. Output selection now uses the signed-in tenant and principal plus the
-Space and placement IDs. Conversation and docked output use their own surface
+Space and placement IDs. The renderer exposes only an opaque, in-memory
+participant scope in view references. Full notes and slices inherit placement
+identity. Conversation and docked output use their own surface
 and message scope. Reopening the same placement in the same document restores
 its selection from the view store. The saved artifact and native kernel
 references continue to name the shared source and producer.

@@ -6,6 +6,11 @@ import { createContext, useContext } from 'react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import type { TheoremSourceOwners } from '@/lib/output-frame/source-resolver'
 
+import type { RuntimeSurface } from './artifact-runtime'
+
+/** The surface a hosted view is drawn on; the answer and the dock set it. */
+export const RuntimeSurfaceContext = createContext<RuntimeSurface>('docked')
+
 export interface OutputFrameHostEnvironment {
   owners?: TheoremSourceOwners
   frameUrl?: string

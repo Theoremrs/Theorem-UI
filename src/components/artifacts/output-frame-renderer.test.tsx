@@ -176,15 +176,17 @@ test('mounted artifact views keep selection with their own placement on remount'
     schema: 'theorem.chat.bootstrap.v1',
     projects: { items: [] },
     uploadLimits: { maxCount: 10, maxTotalBytes: 1024 },
-    tenantId: 'tenant',
-    principalId: 'participant',
+    tenantId: 'private-tenant-marker',
+    principalId: 'private-principal-marker',
     csrfToken: 'test',
   }
   const bootstrap = spyOn(session, 'bootstrap').mockResolvedValue(identity)
+  const onAsk = mock((_reference: unknown) => {})
   const view = (spaceId?: string) => (
     <OutputFrameHostProvider
       key={spaceId ?? 'flow'}
       value={{
+        onAsk,
         threadId: 'thread',
         messageId: 'message',
         canvasPlacement: spaceId
@@ -219,6 +221,13 @@ test('mounted artifact views keep selection with their own placement on remount'
       'Select',
     ])
 
+    const ask = mounted.container.querySelector<HTMLButtonElement>('[data-action="ask-output"]')
+    await act(() => ask?.click())
+    expect(onAsk).toHaveBeenCalledTimes(1)
+    const visible = mounted.container.innerHTML + JSON.stringify(onAsk.mock.calls)
+    expect(visible).not.toContain(identity.tenantId)
+    expect(visible).not.toContain(identity.principalId)
+
     await mounted.rerender(
       <>
         {view('canvas-b')}
@@ -243,6 +252,14 @@ test('mounted artifact views keep selection with their own placement on remount'
     await mounted.rerender(view('canvas-a'))
     await waitFor(() => controls().length === 1)
     expect(controls()[0]?.textContent).toBe('Select')
+    await mounted.rerender(null)
+    bootstrap.mockImplementation(() => {
+      throw new DOMException('sessionStorage unavailable', 'SecurityError')
+    })
+    await mounted.rerender(<>{view('canvas-a')}{view('canvas-b')}</>)
+    await waitFor(() => controls().length === 2)
+    await act(() => controls()[0]!.click())
+    expect(controls().map((button) => button.textContent)).toEqual(['Selected', 'Select'])
   } finally {
     bootstrap.mockRestore()
     await (

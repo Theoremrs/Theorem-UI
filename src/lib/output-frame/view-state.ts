@@ -58,6 +58,22 @@ interface OutputViewStoreState {
   clear: () => void
 }
 
+// Account membership stays private to this document. View IDs are also
+// exposed in the DOM and composer references, so they carry only opaque scopes.
+const participantScopes = new Map<string, string>()
+
+export function outputViewParticipantScope(
+  tenantId: string,
+  principalId: string,
+): string {
+  const account = JSON.stringify([tenantId, principalId])
+  const existing = participantScopes.get(account)
+  if (existing) return existing
+  const scope = `participant-${participantScopes.size + 1}`
+  participantScopes.set(account, scope)
+  return scope
+}
+
 export const useOutputViewStore = create<OutputViewStoreState>()((set) => ({
   views: {},
   upsert: (record) =>

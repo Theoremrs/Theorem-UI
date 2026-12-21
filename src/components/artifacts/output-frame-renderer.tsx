@@ -54,15 +54,15 @@ import type {
 import {
   outputViewComposerReference,
   summarizePinModes,
+  outputViewParticipantScope,
   useOutputViewStore,
 } from '@/lib/output-frame/view-state'
 import type { OutputViewSourceRecord } from '@/lib/output-frame/view-state'
 import { cn } from '@/lib/utils'
 import type { RendererProps } from './artifact-registry'
 import { useArtifactView } from './artifact-view'
-import { useOutputFrameHostEnvironment } from './output-frame-context'
+import { RuntimeSurfaceContext, useOutputFrameHostEnvironment } from './output-frame-context'
 import { bootstrap } from '@/lib/theorem/client'
-import { RuntimeSurfaceContext } from './artifact-runtime-host'
 import { useSavedArtifact } from './saved-artifact'
 
 type LoadedOutputFrameRuntime = {
@@ -849,22 +849,24 @@ export const OutputFrameArtifact: FC<RendererProps> = ({
   const messageId = hostEnv.messageId ?? shown.partId
   const surface = useContext(RuntimeSurfaceContext)
   const mountId = useId()
-  const [participant, setParticipant] = useState<
-    readonly [string, string] | null
-  >()
+  const [participant, setParticipant] = useState<string | null>()
   useEffect(() => {
     let active = true
-    void bootstrap().then(
-      ({ tenantId, principalId }) => {
-        if (active)
-          setParticipant(
-            tenantId && principalId ? [tenantId, principalId] : null,
-          )
-      },
-      () => {
-        if (active) setParticipant(null)
-      },
-    )
+    void Promise.resolve()
+      .then(() => bootstrap())
+      .then(
+        ({ tenantId, principalId }) => {
+          if (active)
+            setParticipant(
+              tenantId && principalId
+                ? outputViewParticipantScope(tenantId, principalId)
+                : null,
+            )
+        },
+        () => {
+          if (active) setParticipant(null)
+        },
+      )
     return () => {
       active = false
     }

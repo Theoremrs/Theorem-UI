@@ -134,14 +134,7 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
             selected && 'outline-2 outline-focus',
           )}
         >
-          <OutputFrameHostProvider
-            value={{
-              ...outputHost,
-              canvasPlacement: { spaceId: data.spaceId, placementId: id },
-            }}
-          >
-            <EmbedBlock embed={held.embed} fill preview={zoomedOut} />
-          </OutputFrameHostProvider>
+          <EmbedBlock embed={held.embed} fill preview={zoomedOut} />
         </div>
       )
     if (held.type === 'image')
@@ -196,7 +189,14 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
         </>
       }
     >
-      {body()}
+      <OutputFrameHostProvider
+        value={{
+          ...outputHost,
+          canvasPlacement: { spaceId: data.spaceId, placementId: id },
+        }}
+      >
+        {body()}
+      </OutputFrameHostProvider>
     </NodeChrome>
   )
 }
