@@ -255,6 +255,34 @@ describe('CDF 1.2 profile ancestry, independence, and import safety (CDF12-R06..
     expect(expressive.motion).toBe('reduced')
   })
 
+  test('profile family stacks accept CSS generic names and safely quoted installed families', () => {
+    const prose =
+      BUILTIN_CDF_PROFILES['theorem-calm-v12'].values.typeRecipes!.prose!
+    const payload = (familyStack: string[]) =>
+      JSON.stringify({
+        schema: CDF_PROFILE_SCHEMA,
+        id: 'font-import',
+        revision: '1',
+        values: { typeRecipes: { prose: { ...prose, familyStack } } },
+      })
+    const legal = ['"Segoe UI"', 'Noto Sans', 'serif']
+    expect(
+      importCdfProfilePayload(payload(legal)).profile?.values.typeRecipes?.prose
+        ?.familyStack,
+    ).toEqual(legal)
+    for (const invalid of [
+      ' ',
+      'inherit',
+      '3Font',
+      'serif; color:red',
+      '"unclosed',
+    ]) {
+      expect(importCdfProfilePayload(payload([invalid])).receipt.accepted).toBe(
+        false,
+      )
+    }
+  })
+
   test('profile import preserves unknown optional extensions, migrates v1 appearance payloads, and refuses executable/grant fields', () => {
     const valid = importCdfProfilePayload(
       JSON.stringify({

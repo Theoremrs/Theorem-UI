@@ -44,6 +44,35 @@
    GitHub Sharp is the default, after joaomoreno's VS Code theme: crisp white
    surfaces, GitHub ink and hairlines, the theme's blue for the accent and
    GitHub green for success. */
+:is(:root, [data-cdf-scope]) {
+  /* shadcn / assistant-ui element contract */
+  --background: var(--surface-neutral);
+  --foreground: var(--ink);
+  --card: var(--surface-raised);
+  --card-foreground: var(--ink);
+  --popover-foreground: var(--ink);
+  --primary: var(--redwood);
+  --primary-foreground: var(--on-redwood);
+  --secondary: var(--teal-container);
+  --secondary-foreground: var(--teal-ink);
+  --muted: var(--surface-hover);
+  --muted-foreground: var(--ink-muted);
+  --accent: var(--surface-selected);
+  --accent-foreground: var(--ink);
+  --destructive: var(--error-ink);
+  --destructive-foreground: var(--error-ink);
+  /* The coss kit's status colours, named onto the palette's hues. */
+  --info: var(--link);
+  --info-foreground: var(--link);
+  --success: var(--teal);
+  --success-foreground: var(--teal-ink);
+  --warning: var(--ochre);
+  --warning-foreground: var(--ochre-ink);
+  --border: var(--line-separator);
+  --input: var(--line-control);
+  --ring: var(--focus);
+}
+
 :root {
   /* The rail is the base the sheet sits on; the active row is cut from it. */
   --surface-pill: var(--surface-rail);
@@ -73,33 +102,6 @@
     var(--ink) var(--code-gutter-ink),
     var(--surface-code)
   );
-
-  /* shadcn / assistant-ui element contract */
-  --background: var(--surface-neutral);
-  --foreground: var(--ink);
-  --card: var(--surface-raised);
-  --card-foreground: var(--ink);
-  --popover-foreground: var(--ink);
-  --primary: var(--redwood);
-  --primary-foreground: var(--on-redwood);
-  --secondary: var(--teal-container);
-  --secondary-foreground: var(--teal-ink);
-  --muted: var(--surface-hover);
-  --muted-foreground: var(--ink-muted);
-  --accent: var(--surface-selected);
-  --accent-foreground: var(--ink);
-  --destructive: var(--error-ink);
-  --destructive-foreground: var(--error-ink);
-  /* The coss kit's status colours, named onto the palette's hues. */
-  --info: var(--link);
-  --info-foreground: var(--link);
-  --success: var(--teal);
-  --success-foreground: var(--teal-ink);
-  --warning: var(--ochre);
-  --warning-foreground: var(--ochre-ink);
-  --border: var(--line-separator);
-  --input: var(--line-control);
-  --ring: var(--focus);
 
   --radius: 0.5rem;
 

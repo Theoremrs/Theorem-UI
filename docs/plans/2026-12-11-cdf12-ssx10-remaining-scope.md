@@ -137,6 +137,23 @@ Reports are in `/tmp/spaces-cdf-follow-final.eYQI8l` and
 `/tmp/spaces-cdf-follow-a06.YfS1vt`. The extended verifier retains the A09
 source inventory and reports A30 blocked pending a full census.
 
+The scoped-consumer follow-through binds the Select and menu popup roles to the
+nearest profile's palette, material, motion, and authored corner treatment.
+Built-in profiles retain their existing corner defaults. The signed-in
+Settings witness observed import and Keep updating the committed root and
+stored selection together. Preview and Cancel preserved that committed
+identity while the other profile reached a portaled Select. In both
+directions the popup kept its own palette and geometry. The glass squircle
+measured a 5 px blur and an 8 px radius, and the flat capsule used a round
+corner shape with capsule radius. Forced colors disabled backdrop filtering,
+and the OS reduced-motion rule overrode the scoped transition.
+
+The private evidence is in
+`/Volumes/SSD Samsung/cdf-a05-owner.ht4PiX/mounted-consumer-fixed`.
+The broader mixed-context diagnostic still has stale committed-root readings
+and does not establish full A05 independence or full ancestry coverage.
+The full surface census, native parity, and release approval remain open.
+
 ### Remaining work from the original inventory
 
 - Move SSX10-A01 off the fixture studio onto `space-spatial-view.tsx`, with a seeded Space on the local signed-in stack (`scripts/e2e`). Add a real pointer click for the pick.

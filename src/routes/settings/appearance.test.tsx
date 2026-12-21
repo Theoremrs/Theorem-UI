@@ -57,12 +57,21 @@ test('Settings, Appearance previews a design change and cancel restores the prio
 
   // Mutate density during preview, then cancel preview and confirm restoration
   await act(async () => {
-    useAppearance.getState().setOverrides({ density: 'compact' })
+    useAppearance.getState().setOverrides({
+      density: 'compact',
+      materials: { popover: 'glass' },
+      motion: 'reduced',
+    })
   })
   expect(useAppearance.getState().appearance.density).toBe('comfortable')
   expect(
     container.querySelector('[data-cdf-scope]')?.getAttribute('data-density'),
   ).toBe('compact')
+  const scope = container.querySelector<HTMLElement>('[data-cdf-scope]')!
+  expect(scope.dataset.materialPopover).toBe('glass')
+  expect(scope.dataset.appearanceMotion).toBe('reduced')
+  expect(document.documentElement.dataset.materialPopover).not.toBe('glass')
+  expect(document.documentElement.dataset.appearanceMotion).not.toBe('reduced')
   expect(
     JSON.parse(localStorage.getItem('theorem-ui:appearance')!).state.overrides
       .density,
@@ -130,7 +139,19 @@ test('appearance imports restore pinned ancestry and keep the prior selection on
     ).toBe(true)
     expect(useAppearance.getState().appearance.density).toBe('compact')
     expect(useAppearance.getState().appearance.scales.ui).toBe(1.5)
+    const rootState = () =>
+      JSON.parse(document.documentElement.dataset.appearanceState!)
+    expect(rootState().cdfProfileId).toBe(child.id)
+    expect(rootState().density).toBe('compact')
+    const committed = useAppearance.getState()
+    committed.beginPreview({
+      preset: committed.preset,
+      overrides: committed.overrides,
+    })
     useAppearance.getState().setOverrides({ density: 'touch' })
+    expect(rootState().density).toBe('compact')
+    useAppearance.getState().commitPreview()
+    expect(rootState().density).toBe('touch')
     useAppearance.getState().resetOverrideKey('density')
     expect(useAppearance.getState().appearance.density).toBe('compact')
     const restored = readSavedAppearance(localStorage)

@@ -60,8 +60,8 @@ export function MenuPopup({
   // A menu opened from a glass surface (a MenuGlass around it) is a pane of
   // that surface's glass.
   const { attach: glassRef, className: glassClass } = useMenuGlass();
-  const popupRef = useComposedRefs(ref, glassRef);
   const { dataAttributes, scopeStyle } = useCdfPortalAttributes();
+  const popupRef = useComposedRefs(ref, scopeStyle ? undefined : glassRef);
   return (
     <MenuPortal {...portalProps}>
       <MenuPrimitive.Positioner
@@ -78,7 +78,7 @@ export function MenuPopup({
             // Theorem: no menu grows past max-w-56 to fit its longest line; a
             // longer line wraps.
             "relative flex not-[class*='w-']:min-w-32 max-w-56 origin-(--transform-origin) rounded-lg border bg-popover not-dark:bg-clip-padding shadow-lg/5 outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] focus:outline-none",
-            glassClass,
+            scopeStyle ? undefined : glassClass,
             className,
           )}
           ref={popupRef}

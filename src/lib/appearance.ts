@@ -916,6 +916,17 @@ export function textRecipeProperties(
   return properties
 }
 
+/** Preserve shipped role outlines until a profile supplies a different corner character. */
+export function cdfCornerCharacter(
+  profile: ResolvedCdfProfile,
+  selected: boolean,
+) {
+  const source = profile.origins.cornerCharacter?.sourceProfileId
+  return selected && source && !Object.hasOwn(BUILTIN_CDF_PROFILES, source)
+    ? profile.cornerCharacter
+    : 'compat'
+}
+
 function applyAppearance(appearance: ResolvedAppearance) {
   const root = document.documentElement
   root.dataset.appearancePreset = appearance.preset
@@ -927,6 +938,10 @@ function applyAppearance(appearance: ResolvedAppearance) {
   root.dataset.density = appearance.density
   root.dataset.readingWidth = appearance.reading
   root.dataset.appearanceMotion = appearance.motion
+  root.dataset.cdfCorner = cdfCornerCharacter(
+    appearance.cdfProfile,
+    appearance.cdfProfileSelected,
+  )
   root.dataset.appearanceState = JSON.stringify(appearance)
   root.style.setProperty('--cdf-unit', `${appearance.cdfProfile.unitCssPx}px`)
   root.style.setProperty(

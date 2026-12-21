@@ -764,7 +764,17 @@ const profileScaleSchema = z.object({
 })
 const profileTypeRecipeSchema = z.object({
   role: z.string(),
-  familyStack: z.array(z.string().regex(/^[\w -]+$/)).nonempty(),
+  // CSS family identifiers or safely quoted installed family names.
+  familyStack: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(
+          /^(?:(?!inherit$|initial$|unset$|revert$|revert-layer$)[-\p{L}_][\p{L}\p{N}_-]*(?: +[-\p{L}_][\p{L}\p{N}_-]*)*|"[\p{L}\p{N}_ -]*[\p{L}\p{N}][\p{L}\p{N}_ -]*"|'[\p{L}\p{N}_ -]*[\p{L}\p{N}][\p{L}\p{N}_ -]*')$/iu,
+        ),
+    )
+    .nonempty(),
   sizeRem: z.number().positive().max(10),
   lineHeightRatio: z.number().positive().max(10),
   weight: z.number().min(1).max(1000),

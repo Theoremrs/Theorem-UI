@@ -524,4 +524,14 @@ test('an imported prose family projects into the shared root and scope font reci
   expect(projected['--recipe-prose']).toEndWith('Georgia, serif')
   expect(projected['--recipe-ui-label']).toBe(baseline['--recipe-ui-label'])
   expect(projected['--recipe-code']).toBe(baseline['--recipe-code'])
+  const personal = textRecipeProperties(
+    {
+      textFamily: 'Arial',
+      comfortableMeasure: 36,
+      wideMeasure: 50,
+    },
+    custom,
+  )
+  expect(personal['--recipe-prose']).toContain('var(--appearance-font-text')
+  expect(personal['--recipe-prose']).not.toContain('Georgia')
 })

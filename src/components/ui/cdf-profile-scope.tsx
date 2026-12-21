@@ -5,7 +5,11 @@
 
 import { createContext, useContext, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { textRecipeProperties, useAppearance } from '@/lib/appearance'
+import {
+  cdfCornerCharacter,
+  textRecipeProperties,
+  useAppearance,
+} from '@/lib/appearance'
 import type { ResolvedAppearance } from '@/lib/appearance'
 import { paletteTokens } from '../../../scripts/palettes'
 import { resolveCdfProfile } from '@/lib/cdf/profiles'
@@ -20,6 +24,9 @@ type CdfScope = {
     'data-cdf-profile': string
     'data-cdf-profile-revision': string
     'data-density': ResolvedCdfProfile['density']
+    'data-material-popover': ResolvedCdfProfile['materials']['popover']
+    'data-appearance-motion': ResolvedCdfProfile['motion']
+    'data-cdf-corner': ResolvedCdfProfile['cornerCharacter'] | 'compat'
   }
 }
 
@@ -137,28 +144,27 @@ export function CdfProfileScope({
 
   const scope = useMemo<CdfScope>(() => {
     const style = cdfScopeVariables(resolved, font)
-    if (appearance) {
-      const palette =
-        appearance.palette === 'custom'
-          ? appearance.customPalette
-          : paletteTokens(appearance.palette, appearance.preset === 'calm')
-      if (palette) {
-        for (const [token, light] of Object.entries(palette.light)) {
-          const dark = palette.dark[token] ?? light
-          Object.assign(style, {
-            [`--${token}`]: `light-dark(${light}, ${dark})`,
-          })
-        }
+    const effectivePalette = appearance?.palette ?? resolved.palette
+    const palette =
+      effectivePalette === 'custom'
+        ? appearance?.customPalette
+        : paletteTokens(effectivePalette, appearance?.preset !== 'expressive')
+    if (palette) {
+      for (const [token, light] of Object.entries(palette.light)) {
+        const dark = palette.dark[token] ?? light
+        Object.assign(style, {
+          [`--${token}`]: `light-dark(${light}, ${dark})`,
+        })
       }
-      Object.assign(style, {
-        '--appearance-font-text': font
-          ? `${JSON.stringify(font.textFamily)}, var(--font-sans)`
-          : 'var(--font-sans)',
-        '--appearance-font-mono': font?.codeFamily
-          ? `${JSON.stringify(font.codeFamily)}, var(--font-mono)`
-          : 'var(--font-mono)',
-      })
     }
+    Object.assign(style, {
+      '--appearance-font-text': font
+        ? `${JSON.stringify(font.textFamily)}, var(--font-sans)`
+        : 'var(--font-sans)',
+      '--appearance-font-mono': font?.codeFamily
+        ? `${JSON.stringify(font.codeFamily)}, var(--font-mono)`
+        : 'var(--font-mono)',
+    })
     return {
       profile: resolved,
       style,
@@ -166,7 +172,14 @@ export function CdfProfileScope({
         'data-cdf-scope': '',
         'data-cdf-profile': resolved.profileId,
         'data-cdf-profile-revision': resolved.profileRevision,
-        'data-density': resolved.density,
+        'data-density': appearance?.density ?? resolved.density,
+        'data-material-popover':
+          appearance?.materials.popover ?? resolved.materials.popover,
+        'data-appearance-motion': appearance?.motion ?? resolved.motion,
+        'data-cdf-corner': cdfCornerCharacter(
+          resolved,
+          appearance?.cdfProfileSelected ?? true,
+        ),
       },
     }
   }, [resolved, font, appearance])

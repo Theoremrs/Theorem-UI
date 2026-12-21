@@ -1487,22 +1487,23 @@
   scroll-margin-block-end: 0;
 }
 
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  )
-  *,
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  ) {
+/* Profile motion stops at the next scope. A portaled surface is itself a scope. */
+[data-cdf-scope][data-appearance-motion='reduced']:is(
+  [data-appearance-part='popover'],
+  [data-appearance-part='drawer']
+) {
   animation-duration: 0s !important;
   transition-duration: 0s !important;
   scroll-behavior: auto !important;
+}
+
+@scope ([data-appearance-motion='reduced']) to ([data-cdf-scope]) {
+  :is(.aui-thread-root, [data-appearance-part='popover'], [data-appearance-part='drawer']),
+  :is(.aui-thread-root, [data-appearance-part='popover'], [data-appearance-part='drawer']) * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media (forced-colors: active) {
@@ -1579,12 +1580,49 @@
   position: relative;
   z-index: 1;
 }
+/* Overlays consume the nearest appearance boundary, including a portaled boundary. */
+:is(:root, [data-cdf-scope]) {
+  --cdf-popover-rim: none;
+  --cdf-popover-backdrop: none;
+  --cdf-field-corner: round;
+  --cdf-field-radius: var(--appearance-radius-field);
+}
+
+[data-material-popover='paper'] {
+  --cdf-popover-rim: inset 0 1px 0 var(--paper-highlight),
+    0 2px 8px color-mix(in oklab, var(--ink) 15%, transparent);
+}
+[data-material-popover='glass'] {
+  --cdf-popover-rim: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-shade),
+    0 4px 16px color-mix(in oklab, var(--ink) 15%, transparent);
+  --cdf-popover-backdrop: blur(var(--glass-blur));
+}
+[data-material-popover='liquid'] {
+  --cdf-popover-rim: inset 0 0 2px 1px var(--glass-rim), var(--liquid-elevation);
+  --cdf-popover-backdrop: blur(var(--liquid-see-blur));
+}
+[data-cdf-corner='continuous-squircle'] {
+  --cdf-field-corner: squircle;
+}
+[data-cdf-corner='capsule'] {
+  --cdf-field-radius: 9999px;
+}
+:is([data-appearance-part='popover']:not(.glass-menu, .glass-menu *), [data-appearance-part='tooltip']) {
+  --appearance-rim: var(--cdf-popover-rim);
+  backdrop-filter: var(--cdf-popover-backdrop);
+}
+:is([data-appearance-part='popover'][data-appearance-radius-role='field'], [data-appearance-part='tooltip']) {
+  border-radius: var(--cdf-field-radius);
+  corner-shape: var(--cdf-field-corner);
+}
+@media (forced-colors: active) {
+  :is([data-appearance-part='popover'], [data-appearance-part='tooltip']) {
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .appearance-surface[data-surface-role='navigation'][data-material='paper'],
-:root[data-material-popover='paper']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='paper'] [data-appearance-part='artifact'],
 :root[data-material-status='paper'] [data-surface-role='status'] {
   --appearance-rim:
@@ -1595,11 +1633,6 @@
     [data-surface-role='navigation'],
     [data-surface-role='user-message']
   )[data-material='glass'],
-:root[data-material-popover='glass']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='glass'] [data-appearance-part='artifact'],
 :root[data-material-status='glass'] [data-surface-role='status'] {
   --appearance-rim:
@@ -1611,11 +1644,6 @@
     [data-surface-role='navigation'],
     [data-surface-role='user-message']
   )[data-material='liquid'],
-:root[data-material-popover='liquid']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='liquid'] [data-appearance-part='artifact'],
 :root[data-material-status='liquid'] [data-surface-role='status'] {
   --appearance-rim: inset 0 0 2px 1px var(--glass-rim), var(--liquid-elevation);
