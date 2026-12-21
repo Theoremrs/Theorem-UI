@@ -1,0 +1,80 @@
+name: CAD builder measurements
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cad-builder-measure.yml
+      - scripts/cad/builder-measure/**
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Measure ${{ matrix.unit }} / ${{ matrix.capture }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        capture: [1, 2]
+        include:
+          - unit: spatial
+            rust: '1.96.1'
+            bindgen: '0.2.127'
+          - unit: studio
+            rust: nightly-2026-10-21
+            bindgen: '0.2.128'
+        unit: [spatial, studio]
+    env:
+      CAD_HOST_RUST: '1.96.1'
+      CAD_TARGET_RUST: ${{ matrix.rust }}
+      CAD_BINDGEN: ${{ matrix.bindgen }}
+      CAD_UNIT: ${{ matrix.unit }}
+      CAD_MEASURE_ROOT: /tmp/theorem-cad-builder-measure
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact checkout and supported recipe
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 -I -B scripts/cad/builder-measure/measure.py --check-recipe
+      - name: Provision LLVM 18, target Rust and bindgen
+        working-directory: /tmp
+        run: |
+          umask 022
+          run_stage() {
+            local stage="$1" status
+            shift
+            if "$@" >/dev/null 2>&1; then
+              return 0
+            else
+              status=$?
+              echo "::error::CAD provisioning failed at $stage (exit $status)"
+              return "$status"
+            fi
+          }
+          provision_llvm() {
+            if ! test -x /usr/bin/clang-18 || ! test -x /usr/bin/llvm-ar-18; then
+              sudo apt-get update -q &&
+              sudo apt-get install -y -q --no-install-recommends clang-18 llvm-18 || return "$?"
+            fi
+            test -x /usr/bin/clang-18 && test -x /usr/bin/llvm-ar-18
+          }
+          run_stage setup-root mkdir "$CAD_MEASURE_ROOT"
+          run_stage apt-llvm provision_llvm
+          run_stage rustup-host rustup toolchain install "$CAD_HOST_RUST" --profile minimal
+          run_stage rustup-target rustup toolchain install "$CAD_TARGET_RUST" \
+            --profile minimal --target wasm32-unknown-unknown
+          run_stage bindgen-install env -i PATH="$HOME/.cargo/bin:/usr/bin:/bin" HOME="$HOME" LC_ALL=C \
+            RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$CAD_MEASURE_ROOT/cargo" \
+            CARGO_TARGET_DIR="$CAD_MEASURE_ROOT/target" SOURCE_DATE_EPOCH=0 \
+            CARGO_INCREMENTAL=0 RUSTFLAGS="--remap-path-prefix=$CAD_MEASURE_ROOT=/cad-builder" \
+            cargo "+$CAD_HOST_RUST" install --locked wasm-bindgen-cli \
+              --version "=$CAD_BINDGEN" --root "$CAD_MEASURE_ROOT/install"
+      - name: Measure builder
+        run: python3 -I -B scripts/cad/builder-measure/measure.py
