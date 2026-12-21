@@ -5,7 +5,7 @@
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError, hasStatus, mutate, theorem } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
-import { approveProposal, loadRunReceipt, runResult } from './api'
+import { approveProposal, loadRunReceipt, resumeRun, runResult } from './api'
 import type { ProgramAuthorization } from './api'
 import type { ProgramDefinition } from './contracts'
 import { isFailedRun, isLiveRun } from './media-contracts'
@@ -24,20 +24,6 @@ const BUSY_WAITS_MS = [500, 1000, 2000, 4000]
 const RECONNECT_MS = 1000
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
-
-/** A start as it was sent: posting it again is how Theorem resumes an interrupted run. */
-export type SentStart = {
-  authorization: ProgramAuthorization
-  options: Record<string, unknown>
-  nodeId?: string
-}
-const SENT_STARTS = 'theorem:program-start:'
-
-/** The start this browser sent for a run; Theorem does not say what it was. */
-export function sentStartOf(runId: string): SentStart | undefined {
-  const kept = window.localStorage.getItem(SENT_STARTS + runId)
-  return kept ? (JSON.parse(kept) as SentStart) : undefined
-}
 
 /** Asks again while Theorem says it is too busy to answer, then lets the refusal through. */
 async function whenFree<T>(ask: () => Promise<T>): Promise<T> {
@@ -165,14 +151,6 @@ export async function startDetachedRun(
       }),
     ),
   )
-  window.localStorage.setItem(
-    SENT_STARTS + started.run_id,
-    JSON.stringify({
-      authorization,
-      options: asked,
-      nodeId,
-    } satisfies SentStart),
-  )
   return started.run_id
 }
 
@@ -224,7 +202,9 @@ async function settle(
       (settlement?.status === 'interrupted'
         ? 'The run was interrupted before it finished.'
         : undefined))
-  const failure = unsettled ? told : undefined
+  // A run a person settled ended by their own decision; the panel says what it was.
+  const failure =
+    unsettled && settlement?.code !== 'effect_resolved' ? told : undefined
   try {
     const receipt = await whenFree(() => loadRunReceipt(runId))
     if (signal.aborted) return
@@ -362,6 +342,15 @@ export async function reattachProgramRun(runId: string) {
     if (hasStatus(error, 404)) useProgramDoc.getState().forgetRun()
     else lost(error)
   }
+}
+
+/**
+ * Theorem starts an interrupted run again from the start it kept, under the same run id,
+ * and this follows it. A refusal is Theorem's, by name, and leaves the run as it was.
+ */
+export async function resumeInterruptedRun(runId: string) {
+  await whenFree(() => resumeRun(runId))
+  await reattachProgramRun(runId)
 }
 
 /** Stops watching the open graph's run and says so; the run is not touched. */

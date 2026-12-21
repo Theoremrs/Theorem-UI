@@ -531,3 +531,40 @@ test('a card read back from a saved thread is the same card, under the same star
   // Nothing of this card may still be working when the next test takes the page.
   await waitFor(() => container.textContent.includes('far enough'))
 })
+
+test('a run that failed on a person’s settlement is not shown as a failure', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(LATEST),
+      run_result: () => ({
+        ...finished,
+        status: 'failed',
+        outputs: [],
+        settlement: {
+          status: 'failed',
+          code: 'effect_resolved',
+          message: 'a person settled it',
+        },
+        effects: [
+          {
+            nodeId: 'generate',
+            effectId: 'effect:1',
+            state: 'reconciled',
+            outcome: 'not_sent',
+            reservedMicroUsd: 0,
+            actualCostMicroUsd: 0,
+            resolution: { resolution: 'not_carried_out' },
+          },
+        ],
+      }),
+    },
+  })
+  const { container } = await view(
+    card({ ...part, runId: 'run-1', state: 'started' }),
+  )
+  await waitFor(() =>
+    container.textContent.includes('ended with your decision'),
+  )
+  expect(container.textContent).not.toContain('a person settled it')
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+})

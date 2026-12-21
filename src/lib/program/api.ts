@@ -534,6 +534,13 @@ export const readProgramStreams = (limit: number) =>
 export const loadRunReceipt = (runId: string) =>
   read<ProgramRunReceipt>({ action: 'run_receipt', run_id: runId })
 
+/** Starts an interrupted run again, as Theorem kept its first start; answers as a start does. */
+export const resumeRun = (runId: string) =>
+  postJson<{ run_id: string; started: boolean }>(
+    `/api/environment/v1/program-runs/${encodeURIComponent(runId)}/resume`,
+    {},
+  )
+
 /** A run's named outputs from durable records: the same answer for any client, any day. */
 export const runResult = (runId: string) =>
   read<RunResult>({ action: 'run_result', run_id: runId })

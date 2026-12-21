@@ -21,8 +21,16 @@ import type {
 import { DOLLAR_DIGITS, dollars } from './effect-quotes'
 import { Labeled, ToolError } from './section'
 
-/** Why Theorem would not settle one, in words. */
+/** Why Theorem would not settle a request or resume a run, in words. */
 const REFUSALS: Record<string, string> = {
+  program_run_not_found:
+    'Theorem kept no start for this run, so it cannot be resumed.',
+  program_run_live: 'The run is under way, so there is nothing to resume.',
+  program_run_parked:
+    'The run is waiting on a person. Answer or settle what it waits on.',
+  program_run_settled: 'The run has already ended, so it cannot be resumed.',
+  program_run_start_withheld:
+    'The start carried a credential Theorem does not keep. Start the graph again; that is a new run.',
   program_effect_missing: 'Theorem has no record of this request.',
   effect_not_sent:
     'Nothing was sent for this one, so there is nothing to settle.',
@@ -36,10 +44,15 @@ const REFUSALS: Record<string, string> = {
     'No invoice can be read from the provider yet. Nothing changed.',
 }
 
+/** The refusal's code is in the problem's `code`, or in the tool error's `data`. */
 function refusal(error: unknown) {
   if (!(error instanceof TheoremError)) return error
-  const { data } = (error.body ?? {}) as { data?: { code?: string } }
-  return (data?.code && REFUSALS[data.code]) || error
+  const body = (error.body ?? {}) as {
+    code?: unknown
+    data?: { code?: string }
+  }
+  const code = typeof body.code === 'string' ? body.code : body.data?.code
+  return (code && REFUSALS[code]) || error
 }
 
 /** Whether the request, or what it cost, is still unknown. */
@@ -150,38 +163,64 @@ function OpenEffect({
  * What a run left unfinished: requests whose outcome or cost is unknown, and an
  * interrupted run to resume. Neither ever sends a request again.
  */
+/** What a person decided about the requests that ended a run, as Theorem recorded it. */
+function resolvedWords(effects: Array<ProgramEffect>) {
+  const decided = effects
+    .filter((effect) => effect.resolution)
+    .map((effect) => {
+      const cost = dollars(effect.actualCostMicroUsd ?? 0)
+      switch (effect.resolution?.resolution) {
+        case 'not_carried_out':
+          return `${effect.nodeId}: you said it was not carried out, so nothing was charged.`
+        case 'charged':
+          return `${effect.nodeId}: you settled it as charged ${cost}; no image came back.`
+        default:
+          return `${effect.nodeId}: you settled it from the provider's invoice, ${cost}.`
+      }
+    })
+  return `This run ended with your decision. ${decided.join(' ')}`
+}
+
+/** Resume is Theorem's to do: it kept the first start, and names why it will not. */
+function ResumeRun({ resume }: { resume: () => Promise<unknown> }) {
+  const resuming = useMutation({ mutationFn: resume })
+  return (
+    <>
+      <p>
+        This run was interrupted. Resuming carries on the same run; a request
+        already sent is not sent again.
+      </p>
+      <Button
+        size="xs"
+        className="self-start"
+        disabled={resuming.isPending}
+        onClick={() => resuming.mutate()}
+      >
+        Resume
+      </Button>
+      <ToolError error={refusal(resuming.error)} />
+    </>
+  )
+}
+
 export function RunSettlement({
   result,
   onResume,
 }: {
   result: RunResult
-  /** Given only where the run's first start is known and its graph unchanged. */
-  onResume?: () => void
+  /** Asks Theorem to resume the run, and follows it. */
+  onResume: () => Promise<unknown>
 }) {
   const running = isLiveRun(result.status)
   const open = result.effects.filter((effect) => isOpen(effect, running))
   const settled = result.effects.filter((effect) => effect.resolution)
   const interrupted = result.status === 'interrupted'
+  const decided = result.settlement?.code === 'effect_resolved'
   if (!interrupted && !open.length && !settled.length) return null
   return (
     <div data-slot="run-settlement" className="flex flex-col gap-2">
-      {interrupted &&
-        (onResume ? (
-          <>
-            <p>
-              This run was interrupted. Resuming carries on the same run; a
-              request already sent is not sent again.
-            </p>
-            <Button size="xs" className="self-start" onClick={onResume}>
-              Resume
-            </Button>
-          </>
-        ) : (
-          <p>
-            This run was interrupted. It can be resumed only where it was
-            started, with the graph as it was then.
-          </p>
-        ))}
+      {interrupted && <ResumeRun resume={onResume} />}
+      {decided && <p role="status">{resolvedWords(result.effects)}</p>}
       {open.length > 0 && (
         <ul aria-label="Requests not settled" className="flex flex-col gap-2">
           {open.map((effect) => (
@@ -193,11 +232,12 @@ export function RunSettlement({
           ))}
         </ul>
       )}
-      {settled.map((effect) => (
-        <p key={effect.effectId}>
-          {effect.nodeId}: {settledWords(effect)}
-        </p>
-      ))}
+      {!decided &&
+        settled.map((effect) => (
+          <p key={effect.effectId}>
+            {effect.nodeId}: {settledWords(effect)}
+          </p>
+        ))}
       {(open.length > 0 || settled.length > 0) && (
         <p className="text-ink-muted">
           Theorem never sends these again. A new image is a new run.

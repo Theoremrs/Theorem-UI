@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { installMediaFake, problem } from '../../../test/media-theorem'
 import {
   buttonNamed,
@@ -14,12 +14,13 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { SidebarProvider } from '@/components/coss/sidebar'
+import { resumeRun } from '@/lib/program/api'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import type { ProgramEffect, RunResult } from '@/lib/program/media-contracts'
 import { startProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { RunRail } from './run-rail'
-import { CancelNotice, RunSettlement } from './run-settlement'
+import { CancelNotice, RunSettlement as Settlement } from './run-settlement'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -30,7 +31,6 @@ let fake: ReturnType<typeof installMediaFake> | undefined
 afterEach(async () => {
   await cleanup()
   useProgramDoc.getState().close()
-  window.localStorage.clear()
   fake?.restore()
   fake = undefined
 })
@@ -45,6 +45,16 @@ const view = (node: ReactNode) =>
       <SidebarProvider>{node}</SidebarProvider>
     </QueryClientProvider>,
   )
+
+/** Resume is of no interest to most of these. */
+function RunSettlement({
+  onResume = async () => {},
+  ...props
+}: Partial<ComponentProps<typeof Settlement>> & {
+  result: ComponentProps<typeof Settlement>['result']
+}) {
+  return <Settlement onResume={onResume} {...props} />
+}
 
 const effect = (more: Partial<ProgramEffect>): ProgramEffect => ({
   nodeId: 'generate',
@@ -69,6 +79,7 @@ const result = (
 })
 
 const RESOLVE = 'POST /api/environment/v1/program-effects/:effect/resolve'
+const RESUMED = '/api/environment/v1/program-runs/run-12/resume'
 const RESOLVED =
   '/api/environment/v1/program-effects/effect%3Asha256%3Aabc/resolve'
 const RUNS = '/api/environment/v1/program-runs'
@@ -184,7 +195,9 @@ const program = {
   edges: [],
 } as unknown as ProgramDefinition
 
-test('an interrupted run says so and resumes as the same start', async () => {
+const RESUME = 'POST /api/environment/v1/program-runs/:run/resume'
+
+test('an interrupted run says so and Theorem resumes it, never a second start', async () => {
   fake = installMediaFake({
     tools: {
       triggers: () => ({ triggers: [] }),
@@ -195,6 +208,7 @@ test('an interrupted run says so and resumes as the same start', async () => {
     },
     routes: {
       [`POST ${RUNS}`]: () => ({ run_id: 'run-12' }),
+      [RESUME]: () => ({ run_id: 'run-12', started: true }),
       // As the engine closes a stream whose run died: a status and no settlement.
       'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
         new Response(
@@ -213,14 +227,67 @@ test('an interrupted run says so and resumes as the same start', async () => {
   expect(useProgramDoc.getState().run?.failure).toContain('interrupted')
   const { container } = await view(<RunRail />)
   await waitFor(() => buttonNamed(container, 'Resume'))
+  // No text about where it can be resumed: Theorem kept the start.
+  expect(container.textContent).not.toContain('only where it was started')
   await click(buttonNamed(container, 'Resume')!)
-  await waitFor(() => fake!.at('POST', RUNS).length === 2)
-  const [first, second] = fake.at('POST', RUNS)
-  expect(second!.body.options.invocation_id).toBe(
-    first!.body.options.invocation_id,
+  await waitFor(() => fake!.at('POST', RESUMED).length === 1)
+  expect(fake.at('POST', RESUMED)[0]!.headers.get('x-csrf-token')).toBe(
+    'csrf-fixture',
   )
-  expect(second!.body.approval_receipt_id).toBe('receipt-1')
+  expect(fake.at('POST', RUNS)).toHaveLength(1)
   await waitFor(() => useProgramDoc.getState().run?.active === false)
+})
+
+test('a resume Theorem refuses is said in words, for each code it names', async () => {
+  const said: Record<string, string> = {
+    program_run_not_found: 'kept no start',
+    program_run_live: 'under way',
+    program_run_parked: 'waiting on a person',
+    program_run_settled: 'already ended',
+    program_run_start_withheld: 'credential',
+  }
+  for (const [code, words] of Object.entries(said)) {
+    fake = installMediaFake({
+      routes: { [RESUME]: () => problem(409, code, 'engine words') },
+    })
+    const { container } = await view(
+      <RunSettlement
+        result={result([], 'interrupted')}
+        onResume={() => resumeRun('run-1')}
+      />,
+    )
+    await click(buttonNamed(container, 'Resume')!)
+    await waitFor(() => container.textContent.includes(words))
+    expect(container.textContent).not.toContain('engine words')
+    await cleanup()
+    fake.restore()
+    fake = undefined
+  }
+})
+
+test('a run that ended on a person’s settlement says what they decided', async () => {
+  const { container } = await view(
+    <RunSettlement
+      result={{
+        ...result(
+          [
+            effect({
+              state: 'reconciled',
+              reservedMicroUsd: 0,
+              actualCostMicroUsd: 0,
+              resolution: { resolution: 'not_carried_out' },
+            }),
+          ],
+          'failed',
+        ),
+        settlement: { status: 'failed', code: 'effect_resolved' },
+      }}
+    />,
+  )
+  expect(container.textContent).toContain(
+    'This run ended with your decision. generate: you said it was not carried out',
+  )
+  expect(container.textContent).not.toContain('failed')
 })
 
 test('a ceiling held by an uncertain request is stated and settled to the micro-dollar', async () => {

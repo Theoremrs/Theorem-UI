@@ -38,7 +38,7 @@ import {
   detachFromRun,
   openRunOptions,
   reattachProgramRun,
-  sentStartOf,
+  resumeInterruptedRun,
   startProgramRun,
 } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
@@ -164,13 +164,7 @@ export function RunRail() {
     receipt && program
       ? outputsOfReceipt(receipt, program)
       : record.data?.outputs
-  // Resuming posts the first start again, so it needs that start and the same graph.
-  const sent =
-    record.data?.status === 'interrupted' &&
-    record.data.program_id === contentId &&
-    !edited
-      ? sentStartOf(record.data.run_id)
-      : undefined
+
   // A result of an earlier revision is shown for what it is; the draft stays as edited.
   const stale = Boolean(
     receipt && (edited || (contentId && receipt.program_id !== contentId)),
@@ -251,10 +245,7 @@ export function RunRail() {
         {record.data && (
           <RunSettlement
             result={record.data}
-            onResume={
-              sent &&
-              (() => void startProgramRun(sent.options, sent.authorization))
-            }
+            onResume={() => resumeInterruptedRun(record.data.run_id)}
           />
         )}
         <ToolError error={cancel.error} />

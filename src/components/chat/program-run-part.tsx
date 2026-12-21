@@ -23,6 +23,7 @@ import {
   loadProgram,
   programAuthorization,
   programKeys,
+  resumeRun,
   runPointer,
   runResult,
 } from '@/lib/program/api'
@@ -35,7 +36,6 @@ import type { ProgramRunPart as Part } from '@/lib/program/media-contracts'
 import {
   authorizationFrom,
   followRunEvents,
-  sentStartOf,
   startDetachedRun,
 } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
@@ -144,24 +144,6 @@ function ProgramRunCard({ part }: { part: Part }) {
     onSettled: (_answer, _error, id) =>
       client.invalidateQueries({ queryKey: programKeys.result(id) }),
   })
-  // Resuming posts the first start again, so it needs that start and the same graph.
-  const sent =
-    status === 'interrupted' &&
-    result.data?.program_id === saved.data?.content_id
-      ? sentStartOf(result.data!.run_id)
-      : undefined
-  const resume = useMutation({
-    mutationFn: () =>
-      startDetachedRun(
-        saved.data!.program,
-        sent!.authorization,
-        sent!.options,
-        sent!.nodeId,
-      ),
-    onSuccess: (id) =>
-      client.invalidateQueries({ queryKey: programKeys.result(id) }),
-  })
-
   const origin = {
     runId,
     programId: result.data?.program_id,
@@ -264,7 +246,8 @@ function ProgramRunCard({ part }: { part: Part }) {
           <RunOutputs outputs={result.data.outputs} origin={origin} />
         </>
       )}
-      {failed && (
+      {/* A run a person settled says so in its settlement panel, not as a failure. */}
+      {failed && result.data?.settlement?.code !== 'effect_resolved' && (
         <Failure>
           {result.data?.settlement?.message ??
             result.data?.settlement?.code ??
@@ -277,10 +260,15 @@ function ProgramRunCard({ part }: { part: Part }) {
       {result.data && (
         <RunSettlement
           result={result.data}
-          onResume={sent && (() => resume.mutate())}
+          onResume={() =>
+            resumeRun(result.data.run_id).then(() =>
+              client.invalidateQueries({
+                queryKey: programKeys.result(result.data.run_id),
+              }),
+            )
+          }
         />
       )}
-      {resume.error && <Failure>{describeError(resume.error)}</Failure>}
       {/* A request whose outcome is unknown parks the run too, with nothing to answer. */}
       {status === 'parked' &&
         !result.data?.effects.some(
