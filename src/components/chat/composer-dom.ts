@@ -9,6 +9,17 @@ import { textEdit } from '@theorem/automerge-editorjs'
  */
 type Unit = Text | HTMLBRElement
 
+/**
+ * A `<br>` that is a line break. One at the very end of the block is the browser's placeholder for an
+ * empty or ended line, as the page binding reads it: no character.
+ */
+function isLineBreak(root: HTMLElement, element: Element): boolean {
+  return (
+    element.tagName === 'BR' &&
+    !(element.parentNode === root && element.nextSibling === null)
+  )
+}
+
 function units(root: HTMLElement): Unit[] {
   const doc = root.ownerDocument
   // SHOW_ELEMENT | SHOW_TEXT
@@ -16,7 +27,7 @@ function units(root: HTMLElement): Unit[] {
   const found: Unit[] = []
   let current = walker.nextNode()
   while (current !== null) {
-    if (current.nodeType === 3 || (current as Element).tagName === 'BR')
+    if (current.nodeType === 3 || isLineBreak(root, current as Element))
       found.push(current as Unit)
     current = walker.nextNode()
   }

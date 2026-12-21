@@ -373,6 +373,14 @@ export class ComposerDraft {
     return this.assembled
   }
 
+  /** Whether a block holds text, as a divider does not. */
+  takesText(block: BlockId): boolean {
+    return (
+      this.capabilities.kinds.get(blockView(this.session.doc, block).kind)
+        ?.textBearing ?? true
+    )
+  }
+
   /** The blocks, in order. */
   blocks(): DraftBlock[] {
     this.settle()

@@ -507,6 +507,32 @@ try {
     { draft: await draft(), attachments: await attachments() },
   )
 
+  // What is sent is what was typed: a pasted line break stays a line break, a blank line starts a paragraph,
+  // and punctuation arrives without backslashes.
+  await load('Empty')
+  await caretIntoInput()
+  await realPaste('cd app\nbun test\n\nsnake_case_fn C:\\temp 2*3 arr[0]\n')
+  await until('draft', "text.endsWith('arr[0]')")
+  await page
+    .waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[role="textbox"] [data-block-id][contenteditable="true"]',
+        ).length === 2,
+      undefined,
+      { timeout: 2000 },
+    )
+    .catch(() => undefined)
+  check(
+    'a short multi-line paste keeps its lines and its punctuation',
+    (await draft()) === 'cd app\nbun test\n\nsnake_case_fn C:\\temp 2*3 arr[0]' &&
+      (await input.locator('[data-block-id][contenteditable="true"]').count()) === 2,
+    {
+      draft: await draft(),
+      blocks: await input.locator('[data-block-id][contenteditable="true"]').count(),
+    },
+  )
+
   await load('Code')
   await code.waitFor({ state: 'visible' })
   await code.click()

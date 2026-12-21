@@ -461,21 +461,20 @@ export function ComposerEngine({
       code.insert(text)
       return caret.element
     }
-    try {
-      return landed(
-        writeParagraphs(
-          draft.session,
-          draft.capabilities,
-          { block: caret.block, index: caret.at },
-          caret.to - caret.at,
-          pastedParagraphs(text),
-        ),
-      )
-    } catch {
-      // The last block takes no text (a divider): the draft starts one.
+    // The last block takes no text (a divider): the draft starts one.
+    if (!draft.takesText(caret.block)) {
       draft.insert(text)
       return caret.element
     }
+    return landed(
+      writeParagraphs(
+        draft.session,
+        draft.capabilities,
+        { block: caret.block, index: caret.at },
+        caret.to - caret.at,
+        pastedParagraphs(text),
+      ),
+    )
   }
 
   /** Put the caret where a write ended, in the block element that holds it. */

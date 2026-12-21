@@ -383,6 +383,11 @@ function composerTool(
       this.element.contentEditable =
         !this.readOnly && descriptor?.textBearing === true ? 'true' : 'false'
       if (descriptor?.textBearing === true) this.element.spellcheck = true
+      // A line break the person typed is a `\n` in the text: shown as a break, and kept by the browser when
+      // they type after it (a collapsible newline at the end of a text node is dropped on the next edit).
+      // A list draws its own lines.
+      this.element.style.whiteSpace =
+        kind === 'list' || kind === 'checklist' ? '' : 'pre-wrap'
       if (kind === 'heading') {
         this.element.dataset.level = String(this.attrs.level ?? 2)
       } else {
@@ -412,6 +417,9 @@ function composerTool(
         return
       }
       this.appendMarked(this.element, this.text, this.marks, 0)
+      // A last line break shows only with a line after it: the placeholder `<br>` is not text.
+      if (this.text.endsWith('\n'))
+        this.element.append(document.createElement('br'))
     }
 
     /** A block's text, with each mark a nested span and each directive a chip. */
