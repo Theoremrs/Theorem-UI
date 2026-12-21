@@ -159,6 +159,35 @@ function optimisticView(base: PatchView, patch: Patch): PatchView {
   return { ...base, patch, status }
 }
 
+/** Full item replacements may only overwrite the field the user actually saw. */
+function itemsPreimage(before: Patch, edits: Array<PatchEdit>) {
+  const owners = new Set<string>()
+  for (const edit of edits)
+    if (edit.edit === 'set_param' && edit.name === 'items')
+      owners.add(edit.node_id)
+  if (owners.size === 0) return undefined
+  const project = (patch: Patch): Patch => ({
+    id: patch.id,
+    nodes: patch.nodes
+      .filter(({ id }) => owners.has(id))
+      .map(({ id, op, params }) => ({
+        id,
+        op,
+        ...(params?.items === undefined
+          ? {}
+          : { params: { items: params.items } }),
+      })),
+    wires: [],
+  })
+  const expected = project(before)
+  return (patch: Patch) => {
+    if (diffEdits(expected, project(patch)).length > 0)
+      throw new Error(
+        'Items changed or the input was removed. Check the saved canvas before replacing them.',
+      )
+  }
+}
+
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
@@ -172,6 +201,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let safeUndo: Array<Action> = []
   // Each history batch carries the opposite operation for its confirmed-state check.
   const historyBatches = new WeakMap<Array<PatchEdit>, Array<PatchEdit>>()
+  const itemChecks = new WeakMap<Array<PatchEdit>, (patch: Patch) => void>()
   let catalogRequest = 0
   let openingConnection: ReturnType<typeof bindPatchTransport> | undefined
   const connect = (opened: number) =>
@@ -251,7 +281,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const canDrain = () => get().patchId === patchId
       inflight = true
       const opposite = historyBatches.get(edits)
+      const checkItems = itemChecks.get(edits)
       try {
+        checkItems?.(confirmed.patch)
         if (opposite) {
           const changed = applyEdits(confirmed.patch, edits)
           if (
@@ -299,6 +331,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             throw new Error(
               'The canvas changed. The edit was not saved and its history step was not applied.',
             )
+          checkItems?.(fresh.view.patch)
           answer = await canvasTransport(
             {
               action: 'edit',
@@ -505,6 +538,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       // Use a distinct queue entry even when an action reuses its edit array.
       const batch = [...edits]
       if (opposite) historyBatches.set(batch, opposite)
+      const checkItems = itemsPreimage(view.patch, batch)
+      if (checkItems) itemChecks.set(batch, checkItems)
       const affected = affectedNodes(view.patch, next)
       set((state) => ({
         view: optimisticView(view, next),

@@ -967,3 +967,165 @@ for (const delivery of ['run_status', 'cancel'] as const) {
     expect(store.getState().error).toBe('Refresh failed')
   })
 }
+
+for (const remote of [
+  'same field',
+  'removed owner',
+  'unrelated title',
+] as const) {
+  test(`an items replacement only rebases over an unchanged owner field: ${remote}`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const gate = Promise.withResolvers<void>()
+    const store = createPatchStore({
+      send: async (request) => {
+        if (request.action === 'edit') await gate.promise
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    store
+      .getState()
+      .edit([
+        {
+          edit: 'set_param',
+          node_id: 'a',
+          name: 'items',
+          value: ['replacement'],
+        },
+      ])
+    const competing: PatchRequest = {
+      action: 'edit',
+      patch_id: 'p1',
+      edits:
+        remote === 'same field'
+          ? [
+              {
+                edit: 'set_param',
+                node_id: 'a',
+                name: 'items',
+                value: ['remote'],
+              },
+            ]
+          : remote === 'removed owner'
+            ? [{ edit: 'remove_node', node_id: 'a' }]
+            : [{ edit: 'set_title', title: 'Remote title' }],
+    }
+    await host.send(competing)
+    const outcome = store
+      .getState()
+      .waitForSave()
+      .then(
+        () => 'saved',
+        (error: unknown) => String(error),
+      )
+    gate.resolve()
+    const result = await outcome
+    const view = store.getState().confirmed
+    const items = view?.patch.nodes.find(({ id }) => id === 'a')?.params?.items
+    if (remote === 'unrelated title') {
+      expect(result).toBe('saved')
+      expect(view?.patch.title).toBe('Remote title')
+      expect(items).toEqual(['replacement'])
+    } else {
+      expect(result).toContain('Items changed')
+      expect(items).toEqual(remote === 'same field' ? ['remote'] : undefined)
+      expect(view?.revision).toBe(2)
+      expect(
+        host.requests.filter(({ action }) => action === 'edit'),
+      ).toHaveLength(2)
+    }
+  })
+}
+
+test('an items replacement depending on a refused queue entry is never dispatched', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let sent = 0
+  const store = createPatchStore({
+    send: async (request): Promise<PatchResponse> => {
+      if (request.action === 'edit' && ++sent === 1) {
+        await gate.promise
+        return {
+          result: 'refused',
+          code: 'not_allowed',
+          message: 'Save refused',
+        }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store
+    .getState()
+    .edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['held'] }])
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['dependent'] },
+    ])
+  store.getState().edit([{ edit: 'set_title', title: 'Independent' }])
+  gate.resolve()
+  await store.getState().settled()
+  expect(sent).toBe(2)
+  expect(store.getState().confirmed?.patch.title).toBe('Independent')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 'a')?.params
+      ?.items,
+  ).toEqual(['a cat'])
+})
+
+test('an items replacement checks its preimage after an earlier unrelated edit rebases', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await gate.promise
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Local title' }])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 'a',
+        name: 'items',
+        value: ['local replacement'],
+      },
+    ])
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [
+      {
+        edit: 'set_param',
+        node_id: 'a',
+        name: 'items',
+        value: ['competing items'],
+      },
+    ],
+  })
+  const outcome = store
+    .getState()
+    .waitForSave()
+    .then(
+      () => 'saved',
+      (error: unknown) => String(error),
+    )
+  gate.resolve()
+  expect(await outcome).toContain('Items changed')
+  expect(store.getState().confirmed?.patch.title).toBe('Local title')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 'a')?.params
+      ?.items,
+  ).toEqual(['competing items'])
+  expect(store.getState().confirmed?.revision).toBe(3)
+})
