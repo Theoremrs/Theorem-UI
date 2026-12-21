@@ -4,6 +4,7 @@
 // the last revision the host confirmed; a stale revision reloads and reapplies. Runs
 // are per node, several may be in flight, and each settling event lands on its node
 // as it arrives.
+import { TheoremError, TheoremTimeoutError } from '@theoremharness/sdk'
 import { createContext, useContext } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
@@ -14,6 +15,7 @@ import { applyEdits, diffEdits, invertEdits } from './edit'
 import type {
   Force,
   NodeRun,
+  NodeStatus,
   OperatorSpec,
   Patch,
   PatchEdit,
@@ -188,6 +190,29 @@ function itemsPreimage(before: Patch, edits: Array<PatchEdit>) {
   }
 }
 
+function matchesOutput(status: NodeStatus, run: NodeRun | NodeStatus) {
+  return (
+    status.key === run.key &&
+    JSON.stringify(status.outputs ?? {}) === JSON.stringify(run.outputs ?? {})
+  )
+}
+
+function transientPollFailure(error: unknown): boolean {
+  if (error instanceof TheoremTimeoutError) return true
+  const cause =
+    error instanceof TheoremError && error.statusCode === undefined
+      ? error.cause
+      : error
+  return (
+    (error instanceof TheoremError &&
+      [408, 429, 502, 503, 504].includes(error.statusCode ?? 0)) ||
+    (cause instanceof TypeError &&
+      /failed to fetch|fetch failed|networkerror|load failed/i.test(
+        cause.message,
+      ))
+  )
+}
+
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
@@ -213,6 +238,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let runOrder = 0
   const runInputs = new Map<string, { view: PatchView; order: number }>()
   const latestSettlement = new Map<string, number>()
+  const streamed = new Map<
+    string,
+    { runId: string; status: NodeStatus; prior?: NodeStatus }
+  >()
   const runWaiters = new Map<string, Array<() => void>>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
 
@@ -234,7 +263,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
     }
 
     /** Keep run results the host's status does not contradict. */
-    function adopt(view: PatchView) {
+    function adopt(view: PatchView, source: 'readback' | 'write') {
       const lastRun = { ...get().lastRun }
       const previous = get().view
       const affected = previous
@@ -243,10 +272,23 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       for (const [nodeId, run] of Object.entries(lastRun)) {
         const status = view.status[nodeId]
         if (!status || affected.has(nodeId)) delete lastRun[nodeId]
-        else if (produced(run.state) && status.freshness !== 'current')
+        else if (
+          produced(run.state) &&
+          (status.freshness !== 'current' || !matchesOutput(status, run))
+        )
           delete lastRun[nodeId]
         else if (!produced(run.state) && status.freshness === 'current')
           delete lastRun[nodeId]
+      }
+      for (const [nodeId, result] of streamed) {
+        const status = view.status[nodeId]
+        if (
+          source === 'write' &&
+          status?.freshness === 'current' &&
+          matchesOutput(status, result.status)
+        )
+          result.status = status
+        else streamed.delete(nodeId)
       }
       set({ confirmed: view, view: redraw(view, get().pending), lastRun })
     }
@@ -322,7 +364,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             (batch) => batch === edits || !historyBatches.has(batch),
           )
           set({ pending: remaining, undoStack: [], redoStack: [] })
-          adopt(fresh.view)
+          adopt(fresh.view, 'readback')
           if (opposite)
             throw new Error(
               'The canvas changed. This history step was not applied.',
@@ -344,7 +386,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         }
         const view = answerOf(answer, 'patch').view
         set({ pending: get().pending.slice(1) })
-        adopt(view)
+        adopt(view, 'write')
         if (saveError) recheckUndoAfterFailure(view)
       } catch (error) {
         // Remaining history steps were computed from the optimistic history chain.
@@ -420,6 +462,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             outputs: settled.outputs ?? {},
             ...(settled.key ? { key: settled.key } : {}),
           }
+          const earlier = streamed.get(settled.node_id)
+          const previous = confirmed?.status[settled.node_id]
+          streamed.set(settled.node_id, {
+            runId: run.run_id,
+            status,
+            prior:
+              earlier && earlier.status === previous ? earlier.prior : previous,
+          })
           if (view)
             view = {
               ...view,
@@ -452,7 +502,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       })
     }
 
-    async function refresh(opened: number) {
+    async function refresh(opened: number, preserveError = false) {
       const { patchId } = get()
       if (!current(opened) || !patchId || inflight || get().pending.length > 0)
         return
@@ -468,19 +518,70 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
           inflight ||
           get().pending.length > 0 ||
-          get().confirmed !== confirmed
+          get().confirmed !== confirmed ||
+          fresh.view.revision < (confirmed?.revision ?? 0)
         )
           return
-        adopt(fresh.view)
+        adopt(fresh.view, 'readback')
       } catch (error) {
-        if (current(opened)) set({ error: describe(error) })
+        if (current(opened) && !preserveError) set({ error: describe(error) })
       }
     }
 
-    async function poll(runId: string, opened: number) {
+    async function loseRun(runId: string, opened: number, error: PatchRefused) {
+      const state = get()
+      const track = state.runs[runId]
+      if (!current(opened) || !track || track.done) return
+      const runs = { ...state.runs }
+      delete runs[runId]
+      const running = Object.fromEntries(
+        Object.entries(state.running).filter(([, owner]) => owner !== runId),
+      )
+      const lastRun = { ...state.lastRun }
+      let confirmed = state.confirmed
+      const input = runInputs.get(runId)
+      if (confirmed) {
+        const status = { ...confirmed.status }
+        for (const [nodeId, result] of streamed) {
+          if (result.runId !== runId) continue
+          streamed.delete(nodeId)
+          if (status[nodeId] !== result.status) continue
+          const prior = result.prior
+          status[nodeId] = prior
+            ? {
+                ...prior,
+                freshness:
+                  prior.freshness === 'current' ? 'stale' : prior.freshness,
+              }
+            : { freshness: 'empty' }
+          if (latestSettlement.get(nodeId) === input?.order)
+            delete lastRun[nodeId]
+        }
+        confirmed = { ...confirmed, status }
+      }
+      set({
+        runs,
+        running,
+        lastRun,
+        confirmed,
+        ...(confirmed ? { view: redraw(confirmed, state.pending) } : {}),
+        error: error.message,
+      })
+      await refresh(opened, true)
+      if (current(opened)) settleRun(runId)
+    }
+
+    async function poll(runId: string, opened: number, retriedCursor?: number) {
       if (!current(opened)) return
       const track = get().runs[runId]
       if (!track || track.done) return settleRun(runId)
+      const schedule = (cursor?: number) => {
+        const timer = setTimeout(() => {
+          timers.delete(timer)
+          void poll(runId, opened, cursor)
+        }, pollMs)
+        timers.add(timer)
+      }
       try {
         const run = answerOf(
           await canvasTransport({
@@ -490,14 +591,18 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           }),
           'run',
         ).run
-        if (!current(opened)) return
+        if (!current(opened) || get().runs[runId]?.done !== false) return
         merge(run)
         if (run.done) {
           await refresh(opened)
           return settleRun(runId)
         }
       } catch (error) {
-        if (!current(opened)) return
+        if (!current(opened) || get().runs[runId]?.done !== false) return
+        if (error instanceof PatchRefused && error.code === REFUSAL.unknownRun)
+          return loseRun(runId, opened, error)
+        if (transientPollFailure(error) && retriedCursor !== track.lastSeq)
+          return schedule(track.lastSeq)
         const runs = { ...get().runs }
         delete runs[runId]
         const running = Object.fromEntries(
@@ -506,11 +611,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         set({ runs, running, error: describe(error) })
         return settleRun(runId)
       }
-      const timer = setTimeout(() => {
-        timers.delete(timer)
-        void poll(runId, opened)
-      }, pollMs)
-      timers.add(timer)
+      schedule(retriedCursor)
     }
 
     function enqueue(
@@ -614,7 +715,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           canvasTransport = connection.send
           authority = connection.authority
           saveError = undefined
-          adopt(view)
+          adopt(view, 'readback')
           const notice = closeNotices.findIndex(
             (item) =>
               item.authority === connection.authority &&
@@ -648,7 +749,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             'patch',
           ).view
           if (!current(opened)) return
-          if (view.revision >= (get().confirmed?.revision ?? 0)) adopt(view)
+          if (view.revision >= (get().confirmed?.revision ?? 0))
+            adopt(view, 'write')
           await get().loadCatalog()
         } catch (error) {
           if (current(opened)) set({ error: describe(error) })
@@ -777,7 +879,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             settleRun(runId)
           }
         } catch (error) {
-          if (current(opened)) set({ error: describe(error) })
+          if (!current(opened) || get().runs[runId]?.done !== false) return
+          if (
+            error instanceof PatchRefused &&
+            error.code === REFUSAL.unknownRun
+          )
+            await loseRun(runId, opened, error)
+          else set({ error: describe(error) })
         }
       },
 
@@ -821,7 +929,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             before && before.revision !== fresh.revision
               ? diffEdits(before.patch, fresh.patch)
               : []
-          adopt(fresh)
+          adopt(fresh, 'readback')
           if (before && forward.length > 0) {
             const backward = invertEdits(before.patch, forward)
             set((state) => ({
@@ -881,6 +989,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         for (const runId of runWaiters.keys()) settleRun(runId)
         runInputs.clear()
         latestSettlement.clear()
+        streamed.clear()
         set({ runs: {}, running: {} })
       },
     }
