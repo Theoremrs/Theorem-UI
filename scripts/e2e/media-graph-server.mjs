@@ -82,14 +82,21 @@ check(
   cancelled.status < 400 && cancelled.body.ok !== false,
 )
 await runButton(page).waitFor({ timeout: 120_000 })
+await page.waitForTimeout(1500)
 const { status } = await readTool(page, 'programmable_graph', {
   action: 'run_result',
   run_id: doomed.body.run_id,
 })
+// This run is short, so it can end first: either way the page says what happened.
+const late = cancelled.body.result?.result?.cancel_requested === false
+const told = await panelText(page)
 check(
-  'and the run settles as cancelled',
-  status === 'cancelled',
-  `it settled as ${status}`,
+  'and the page agrees with how the run settled',
+  late
+    ? told.includes('nothing to cancel')
+    : status === 'cancelled' ||
+        (status === 'finished' && told.includes('finished before the cancel')),
+  `it settled as ${status}${late ? ', already ended when asked' : ''}`,
 )
 await shot(page, '8-cancel')
 
