@@ -9,6 +9,7 @@
 // canvas and its three.js model layer; they live in `ssx10-parts.mjs`.
 // Never reads or mounts `reference-studio-store.ts`, and never computes pass/fail flags.
 
+import { waitForSavedModel } from '../e2e/wait-for-saved-model.mjs'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -653,10 +654,7 @@ async function runScenario(request) {
       const picker = page.locator('[data-model-picker-trigger]').first()
       await picker.click()
       await page.getByRole('option', { name: /^scripted\b/i }).click()
-      await page.waitForFunction(async (ref) => {
-        const response = await fetch('/api/chat/v1/preferences')
-        return response.ok && (await response.json()).defaultModel === ref
-      }, expectedModel)
+      await waitForSavedModel(page, expectedModel)
       if ((await picker.getAttribute('aria-label')) !== 'Model: scripted') {
         throw new Error('Unexpected model for the profile probe')
       }

@@ -18,6 +18,7 @@
 //   E2E_UI_PORT=3115 E2E_API_PORT=8415 E2E_IDENTITY_PORT=8416 \
 //   E2E_SCRIPTED_PORT=8417 E2E_DATA_DIR=/tmp/theorem-composer-live \
 //   E2E_CHROMIUM=<Chrome> node scripts/e2e/composer-live.mjs
+import { waitForSavedModel } from './wait-for-saved-model.mjs'
 import {
   ACCOUNT,
   API,
@@ -250,10 +251,7 @@ try {
   await picker.click()
   await page.getByRole('option', { name: /^scripted\b/i }).click()
   await scriptedPicked('the picker')
-  await page.waitForFunction(async (ref) => {
-    const response = await fetch('/api/chat/v1/preferences')
-    return response.ok && (await response.json()).defaultModel === ref
-  }, expectedModel)
+  await waitForSavedModel(page, expectedModel)
   // Real chat routes drop the opt-in query. The explicit choice must still
   // hold in this tab, including after a reload.
   await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
