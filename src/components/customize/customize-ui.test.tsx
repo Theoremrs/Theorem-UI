@@ -898,7 +898,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     await act(async () => {
       useCustomizeStore.getState().startComparePreview({
         sessionId: 'sess-live-j',
-        surfaceId: 'compare-review',
+        surfaceId: `compare-${rendered.container
+          .querySelector('[data-slot="role-module-host"]')
+          ?.getAttribute('data-instance-id')}`,
         mode: 'live_read',
         draftId: 'draft-live-j',
         bundle,
@@ -950,7 +952,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
 
   test('ComparePreview and live RoleModuleHost keep the exact <BlockFrame> <iframe> across preview journal updates and parent PlacedModule re-renders', async () => {
     const hostedSpy = spyOn(hostedAppMod, 'hostedAppDocument').mockImplementation(
-      async (html) => html,
+      // The real builder always writes the `net: []` policy the wrapper needs.
+      async (html) =>
+        `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">${html}`,
     )
     try {
       const bundle = await buildArtifactBundle({
@@ -1154,7 +1158,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
       await act(async () => {
         useCustomizeStore.getState().startComparePreview({
           sessionId: 'sess-stable-iframe',
-          surfaceId: 'compare-review',
+          surfaceId: `compare-${rendered.container
+          .querySelector('[data-slot="role-module-host"]')
+          ?.getAttribute('data-instance-id')}`,
           mode: 'live_read',
           draftId: 'draft-stable-iframe',
           bundle,

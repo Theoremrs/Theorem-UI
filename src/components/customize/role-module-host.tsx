@@ -5,10 +5,19 @@
 // OUTSIDE the guest ErrorBoundary so keyboard recovery survives guest crashes.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { ReviewHostViewContext } from '@/components/code/code-review-panel-host'
+import type {
+  ReviewGrouping,
+  ReviewHostView,
+} from '@/components/code/code-review-panel-host'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { useReviewFeedback } from '@/components/code/review-comments'
 import { workspaceIdOf } from '@/components/ide/follow'
-import { useHasEventRoute, useModuleAction } from '@/components/pages/page-runtime'
+import {
+  InstanceProvider,
+  useHasEventRoute,
+  useModuleAction,
+} from '@/components/pages/page-runtime'
 import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
@@ -19,6 +28,7 @@ import {
   executeBundleExportPure,
   installCustomizeVariant,
   restoreCustomizeRole,
+  runBundleGrouping,
 } from '@/lib/customize/authoring'
 import { getCustomizeClient } from '@/lib/customize/client'
 import {
@@ -26,6 +36,7 @@ import {
   CustomizeRefusalError,
   REVIEW_ROLE_ID,
   REVIEW_SHIPPED_ARTIFACT_DIGEST,
+  reviewInstanceId,
   validateBundleAgainstRole,
 } from '@/lib/customize/contracts'
 import type {
@@ -35,7 +46,11 @@ import type {
 } from '@/lib/customize/contracts'
 import { SafeBoundarySwapController } from '@/lib/customize/controller'
 import type { SafeBoundaryStatus } from '@/lib/customize/controller'
-import { createScopedReviewBridge } from '@/lib/customize/review-bridge'
+import { isHostDrawn } from '@/lib/customize/grouping'
+import {
+  createScopedReviewBridge,
+  projectAuthorizedReview,
+} from '@/lib/customize/review-bridge'
 import type { ScopedReviewProjection } from '@/lib/customize/review-bridge'
 import { useCustomizeStore } from '@/lib/customize/store'
 import type { ModuleDefinition, ModuleViewProps } from '@/lib/modules/registry'
@@ -56,13 +71,45 @@ export interface RoleModuleHostProps {
   readonly renderStock: () => ReactNode
 }
 
+const NO_SETTINGS: Record<string, unknown> = {}
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err)
+
+/**
+ * Registered only while a framed guest stands in for the stock module, so it
+ * never takes `refresh` from the module that is on screen.
+ */
+function GuestRefreshAction({ onRefresh }: { onRefresh: () => void }) {
+  useModuleAction('refresh', onRefresh)
+  return null
+}
+
+/** The stable instance this Review in this project workspace is (contract §4). */
+function useReviewInstance(
+  projectId: string | undefined,
+  workspaceId: string | undefined,
+): string | null {
+  const [held, setHeld] = useState<{ key: string; id: string } | null>(null)
+  const key = `${projectId ?? ''}\n${workspaceId ?? ''}`
+  useEffect(() => {
+    let active = true
+    void reviewInstanceId(projectId, workspaceId).then((id) => {
+      if (active) setHeld({ key, id })
+    })
+    return () => {
+      active = false
+    }
+  }, [projectId, workspaceId, key])
+  return held?.key === key ? held.id : null
+}
+
 export function RoleModuleHost({
   definition,
   view,
   renderStock,
 }: RoleModuleHostProps) {
   const roleId = definition.id
-  const instanceId = view.instanceId
   const { output: viewOutput, emit: viewEmit } = view
   const { project } = useActiveProject()
   const { runtime } = useWorkspaceRuntime(project?.projectId)
@@ -71,6 +118,8 @@ export function RoleModuleHost({
     runtime?.workspaceId ?? (projectId ? workspaceIdOf(projectId) : undefined)
   const projectTitle = project?.title ?? 'Workspace'
   const threadId = useShell((s) => s.chatThreadId)
+  const derivedInstance = useReviewInstance(projectId, workspaceId)
+  const instanceId = derivedInstance ?? ''
   const defaultDraftKey = threadId
     ? `thread:${threadId}`
     : `project:${projectId ?? 'default'}`
@@ -103,84 +152,101 @@ export function RoleModuleHost({
   const pendingBundlesRef = useRef<Map<string, CustomizeArtifactBundle>>(
     new Map(),
   )
-  const activeAttemptByInstanceRef = useRef<string | null>(null)
+  const reconciledRef = useRef<SafeBoundarySwapController | null>(null)
+  const controllerRef = useRef<SafeBoundarySwapController | null>(null)
+  const draftKeyRef = useRef(defaultDraftKey)
+  useEffect(() => {
+    draftKeyRef.current = defaultDraftKey
+  }, [defaultDraftKey])
+
+  // Another account starts from its own drafts, comments and settings.
+  const account = runtime?.account
+  useEffect(() => {
+    if (account) useCustomizeStore.getState().adoptAccount(account)
+  }, [account])
 
   const settingsRef = `settings:${instanceId}`
-  const settingsValues = customizeState.settingsByRef[settingsRef] ?? {}
+  const settingsValues =
+    customizeState.settingsByRef[settingsRef] ?? NO_SETTINGS
 
-  const owner = runtime?.account ?? customizeState.activeOwner ?? 'local'
+  const owner = account ?? customizeState.activeOwner
   const repoId = workspaceId ?? 'default-repo'
   const worktreeId = runtime?.key ?? workspaceId ?? 'default-worktree'
 
-  // Safe-boundary swap controller with epoch fencing, draft checkpointing, and startup reconciliation.
-  const swapController = useMemo(
-    () =>
-      new SafeBoundarySwapController({
-        targetInstance: instanceId,
-        client: getCustomizeClient(),
-        onStatusChange: setSwapStatus,
-        checkpointPriorState: () => {
-          const ckpt = useReviewFeedback.getState().checkpointToStorage()
-          if (!ckpt.ok) {
-            throw new Error(
-              ckpt.error ?? 'Failed to checkpoint local review drafts',
-            )
-          }
-        },
-        onApplyImplementation: (candidate) => {
-          const isStockCandidate =
-            candidate.revision == null &&
-            candidate.implementation.artifactDigest ===
-              REVIEW_SHIPPED_ARTIFACT_DIGEST
-          if (isStockCandidate) {
-            setActiveBundle(null)
-            return
-          }
-          const nextBundle =
-            pendingBundlesRef.current.get(
-              candidate.implementation.artifactDigest,
-            ) ??
-            useCustomizeStore.getState().bundlesByDigest[
-              candidate.implementation.artifactDigest
-            ] ??
-            null
-          setActiveBundle(nextBundle)
-          setStatusMessage(null)
-        },
-        onFallback: (_candidate, _reason, message) => {
-          setStatusMessage(
-            `Custom view unavailable (${message}); fell back to original.`,
-          )
-          setActiveBundle(null)
-        },
-      }),
-    [instanceId, roleId],
-  )
-
+  const [held, setController] = useState<{
+    instanceId: string
+    controller: SafeBoundarySwapController
+  } | null>(null)
+  const swapController = held?.instanceId === instanceId ? held.controller : null
   useEffect(() => {
+    if (!instanceId) return
+    const controller = new SafeBoundarySwapController({
+      targetInstance: instanceId,
+      client: getCustomizeClient(),
+      onStatusChange: setSwapStatus,
+      onObservationError: (message) =>
+        setStatusMessage(`Activation was not recorded: ${message}`),
+      checkpointPriorState: () => {
+        const ckpt = useReviewFeedback.getState().checkpointToStorage()
+        if (!ckpt.ok) {
+          throw new Error(
+            ckpt.error ?? 'Failed to checkpoint local review drafts',
+          )
+        }
+      },
+      onApplyImplementation: (candidate) => {
+        const isStockCandidate =
+          candidate.revision == null &&
+          candidate.implementation.artifactDigest ===
+            REVIEW_SHIPPED_ARTIFACT_DIGEST
+        if (isStockCandidate) {
+          setActiveBundle(null)
+          return
+        }
+        const nextBundle =
+          pendingBundlesRef.current.get(
+            candidate.implementation.artifactDigest,
+          ) ??
+          useCustomizeStore.getState().bundlesByDigest[
+            candidate.implementation.artifactDigest
+          ] ??
+          null
+        setActiveBundle(nextBundle)
+        setStatusMessage(null)
+      },
+      onFallback: (_candidate, _reason, message) => {
+        setStatusMessage(
+          `Custom view unavailable (${message}); fell back to original.`,
+        )
+        setActiveBundle(null)
+      },
+    })
+    controllerRef.current = controller
+    setController({ instanceId, controller })
     const rootEl = hostRootRef.current
-    const detach = rootEl
-      ? swapController.attachDomListeners(rootEl)
-      : undefined
-    void swapController.reconcileOnStartup([instanceId]).catch(() => {})
+    const detach = rootEl ? controller.attachDomListeners(rootEl) : undefined
     return () => {
       detach?.()
-      swapController.dispose()
+      controller.dispose()
+      controllerRef.current = null
     }
-  }, [swapController, instanceId])
+  }, [instanceId, roleId])
 
   // Resolve this role instance through `theorem-customize` (same path for stock AND authored variants!).
   useEffect(() => {
     if (view.arranging || sessionRecoveryActive) return
+    if (!swapController) return
     let active = true
     const client = getCustomizeClient()
     const wsId = workspaceId ?? 'workspace'
 
     void (async () => {
       try {
-        const ensured = await client
-          .ensureInstance({ instance: instanceId, role: roleId, settingsRef })
-          .catch(() => null)
+        const ensured = await client.ensureInstance({
+          instance: instanceId,
+          role: roleId,
+          settingsRef,
+        })
         if (active && ensured?.root) {
           useCustomizeStore.getState().setRoot(ensured.root)
         }
@@ -199,6 +265,20 @@ export function RoleModuleHost({
         })
         if (!active) return
         setUnknownRoleError(null)
+        setStatusMessage(null)
+        swapController.adoptFence(described.hostFence?.epoch ?? 0)
+        if (reconciledRef.current !== swapController) {
+          reconciledRef.current = swapController
+          void swapController
+            .reconcileOnStartup([instanceId])
+            .catch((err: unknown) => {
+              if (active) {
+                setStatusMessage(
+                  `Earlier activations were not reconciled: ${errorText(err)}`,
+                )
+              }
+            })
+        }
         useCustomizeStore.getState().setRoot(described.root)
         setResolution(described.resolution)
         useCustomizeStore.getState().setResolution(instanceId, described.resolution)
@@ -251,35 +331,47 @@ export function RoleModuleHost({
               .getState()
               .setSettingsValues(settingsRef, settingsRes.values)
           }
-        } catch {
-          // Use manifest defaults if no custom settings saved yet.
+        } catch (err: unknown) {
+          if (active) {
+            setStatusMessage(
+              `Saved settings could not be read (${errorText(err)}); using the defaults.`,
+            )
+          }
         }
 
         if (!active) return
         pendingBundlesRef.current.set(eff.artifactDigest, bundle)
-        const attemptId =
-          activeAttemptByInstanceRef.current ??
-          `resolve-${instanceId}-${eff.artifactDigest.slice(-12)}`
+        const attemptId = described.currentAttemptId ?? null
         await swapController.stageSwap({
           attemptId,
-          requestId: `swap-${attemptId}`,
+          requestId: `swap-${attemptId ?? eff.artifactDigest.slice(-12)}-${instanceId}`,
           targetInstance: instanceId,
           implementation: eff,
           revision: described.resolution.effectiveRevision ?? null,
           verifyReady: async () => {
-            if (!bundle.exportFunction) return { ok: true }
+            if (!bundle.exportFunction && !isHostDrawn(bundle)) {
+              return { ok: true }
+            }
+            const empty: ScopedReviewProjection = {
+              projectId: projectId ?? 'default',
+              workspaceId: wsId,
+              repoId,
+              worktreeId,
+              headOid: '0000000000000000000000000000000000000000',
+              sourceKind: 'working',
+              attribution: null,
+              files: [],
+            }
+            if (isHostDrawn(bundle)) {
+              // A function that names files cannot answer for none of them;
+              // the Review reports that when it groups the real ones.
+              return bundle.compiled?.[bundle.entryPoint]
+                ? { ok: true }
+                : { ok: false, reason: 'The bundle has no compiled output.' }
+            }
             const dry = await executeBundleExportPure(
               bundle,
-              {
-                projectId: projectId ?? 'default',
-                workspaceId: wsId,
-                repoId,
-                worktreeId,
-                headOid: '0000000000000000000000000000000000000000',
-                sourceKind: 'working',
-                attribution: null,
-                files: [],
-              },
+              empty,
               loadedSettings,
             )
             return dry.ok ? { ok: true } : { ok: false, reason: dry.error }
@@ -297,7 +389,9 @@ export function RoleModuleHost({
           setActiveBundle(null)
           return
         }
-        // Offline or customize service not configured: fall back cleanly to stock original.
+        setStatusMessage(
+          `Could not resolve this view (${errorText(err)}); showing the original.`,
+        )
         setActiveBundle(null)
       }
     })()
@@ -311,6 +405,7 @@ export function RoleModuleHost({
     resolutionVersion,
     roleId,
     instanceId,
+    swapController,
     workspaceId,
     projectId,
     settingsRef,
@@ -368,6 +463,8 @@ export function RoleModuleHost({
             viewEmit('inspectHistorical', input)
           }
         },
+        // The guest is never told a draft id, so the host names it.
+        attachDraft: () => draftKeyRef.current,
         onAttachToDraft: (targetDraftId, reference) => {
           if (hasAddedRoute()) {
             viewEmit('added', reference)
@@ -375,11 +472,12 @@ export function RoleModuleHost({
           }
           useComposerReferences
             .getState()
-            .addForDraft(targetDraftId || defaultDraftKey, reference)
+            .addForDraft(targetDraftId, reference)
         },
         onVerifiedRefresh: () => {
-          void swapController.markVerifiedOperation(
-            swapController.currentEpoch,
+          const controller = controllerRef.current
+          void controller?.markVerifiedOperation(
+            controller.currentEpoch,
             'refresh',
           )
         },
@@ -395,8 +493,6 @@ export function RoleModuleHost({
       hasEditFileRoute,
       hasInspectHistoricalRoute,
       hasAddedRoute,
-      defaultDraftKey,
-      swapController,
     ],
   )
 
@@ -418,6 +514,7 @@ export function RoleModuleHost({
 
   // Register live mounted review handle so `customize.operate` (`refresh_review`) works.
   useEffect(() => {
+    if (!instanceId) return
     const activeModuleId =
       !sessionRecoveryActive && activeBundle ? activeBundle.moduleId : roleId
     return useCustomizeStore.getState().registerMountedReview({
@@ -431,7 +528,9 @@ export function RoleModuleHost({
         const res = await liveBridgeController.host.refresh({
           sourceKind: 'working',
         })
-        return res.ok ? res.value : null
+        if (res.ok) return res.value
+        setStatusMessage(`Refresh failed: ${res.message}`)
+        return null
       },
     })
   }, [
@@ -444,10 +543,37 @@ export function RoleModuleHost({
     liveBridgeController,
   ])
 
-  // Forward PageRuntime `refresh` / `showDiff` actions to guest when customized.
-  useModuleAction('refresh', () => {
-    setRefreshNonce((n) => n + 1)
-  })
+  const groupingFor = useCallback(
+    (
+      bundle: CustomizeArtifactBundle,
+      settings: Record<string, unknown>,
+      onGrouped?: () => void,
+    ): ReviewGrouping => ({
+      group: async ({ files, sourceKind, headOid, runId }) => {
+        const outcome = await runBundleGrouping(
+          bundle,
+          projectAuthorizedReview({
+            projectId: projectId ?? 'default',
+            workspaceId: workspaceId ?? 'workspace',
+            repoId,
+            worktreeId,
+            headOid,
+            sourceKind,
+            attribution:
+              sourceKind === 'run'
+                ? { attributed: Boolean(runId), ...(runId ? { runId } : {}) }
+                : null,
+            files,
+          }),
+          settings,
+        )
+        if (!outcome.ok) throw new Error(outcome.error)
+        onGrouped?.()
+        return outcome.groups
+      },
+    }),
+    [projectId, workspaceId, repoId, worktreeId],
+  )
 
   const buildResolutionContext = useCallback(
     () => ({
@@ -570,7 +696,9 @@ export function RoleModuleHost({
         useCustomizeStore.getState().setRoot(saved.root)
         useCustomizeStore.getState().setSettingsValues(settingsRef, saved.values)
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        setStatusMessage(`Setting not saved: ${errorText(err)}`)
+      })
   }
 
   const ensurePreviewVariantInstalled = async () => {
@@ -656,7 +784,9 @@ export function RoleModuleHost({
           revision: activePreview.revision.revisionId,
         },
       })
-      activeAttemptByInstanceRef.current = res.attemptId
+      useCustomizeStore
+        .getState()
+        .noteProjectChoice(instanceId, scopeChoice === 'my_project')
       useCustomizeStore.getState().setRoot(res.root)
       const revDelta = res.reverse ?? res.delta
       if (revDelta) {
@@ -692,17 +822,59 @@ export function RoleModuleHost({
 
   const isCustomized = !sessionRecoveryActive && activeBundle !== null
   const activeModuleId = isCustomized ? activeBundle.moduleId : roleId
+  const framed =
+    isCustomized && !isHostDrawn(activeBundle) ? activeBundle : null
+  const drawn = isCustomized && isHostDrawn(activeBundle) ? activeBundle : null
+
+  const liveGrouping = useMemo(
+    () =>
+      drawn
+        ? groupingFor(drawn, settingsValues, () => {
+            const controller = controllerRef.current
+            void controller?.markVerifiedOperation(
+              controller.currentEpoch,
+              'refresh',
+            )
+          })
+        : null,
+    [drawn, settingsValues, groupingFor],
+  )
+  const previewDrawn =
+    activePreview && isHostDrawn(activePreview.bundle)
+      ? activePreview.bundle
+      : null
+  const previewGrouping = useMemo(
+    () => (previewDrawn ? groupingFor(previewDrawn, settingsValues) : null),
+    [previewDrawn, settingsValues, groupingFor],
+  )
+  const previewing = Boolean(activePreview && previewBridgeController)
+  const liveView = useMemo<ReviewHostView>(
+    () => ({
+      grouping: liveGrouping,
+      readOnly: previewing,
+      refreshNonce,
+    }),
+    [liveGrouping, previewing, refreshNonce],
+  )
+  const candidateView = useMemo<ReviewHostView>(
+    () => ({ grouping: previewGrouping, readOnly: true, refreshNonce }),
+    [previewGrouping, refreshNonce],
+  )
+  const projectStillMasked =
+    customizeState.projectChoiceByInstance[instanceId] &&
+    resolution?.effectiveScope?.kind === 'instance'
 
   return (
     <div
       ref={hostRootRef}
       data-slot="role-module-host"
       data-role-id={roleId}
+      data-instance-id={instanceId}
       data-active-module-id={activeModuleId}
       className="flex h-full min-h-0 flex-col overflow-hidden"
     >
       {/* Trusted Host Customize & Recovery Bar OUTSIDE any guest iframe */}
-      {!view.arranging && (
+      {!view.arranging && instanceId && (
         <CustomizeHostBar
           roleId={roleId}
           instanceId={instanceId}
@@ -741,85 +913,138 @@ export function RoleModuleHost({
         />
       )}
 
+      {projectStillMasked && (
+        <div
+          role="status"
+          data-slot="customize-binding-still-wins"
+          className="flex items-center justify-between gap-2 border-b border-separator bg-ochre-container px-3 py-1 text-xs text-ochre-ink"
+        >
+          <span>
+            “Use here” still wins for this Review, so the project choice is not
+            shown here.
+          </span>
+          <button
+            type="button"
+            data-slot="customize-remove-use-here"
+            className="shrink-0 underline underline-offset-2"
+            onClick={() => void handleInherit()}
+          >
+            Remove it
+          </button>
+        </div>
+      )}
+      {framed && !previewing && (
+        <GuestRefreshAction onRefresh={() => setRefreshNonce((n) => n + 1)} />
+      )}
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {activePreview && previewBridgeController ? (
-            <ComparePreview
-              stockView={renderStock()}
-              candidateBundle={activePreview.bundle}
-              candidateBridge={previewBridgeController.host}
-              candidateSettings={settingsValues}
-              journal={activePreview.journal}
-              projectName={projectTitle}
-              projectId={projectId}
-              installable={Boolean(
-                customizeState.drafts[activePreview.draftId]?.evaluation
+          {/* One live Review in one place: preview wraps it without
+              remounting it, so what is typed in it stays. */}
+          <ComparePreview
+            active={previewing}
+            stockView={
+              <>
+                {unknownRoleError && !sessionRecoveryActive && !previewing ? (
+                  <div
+                    data-slot="customize-unknown-role"
+                    role="alert"
+                    className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+                  >
+                    <p className="font-medium">
+                      Unknown role: <code>{roleId}</code>
+                    </p>
+                    <p className="text-muted-foreground">{unknownRoleError}</p>
+                  </div>
+                ) : null}
+                {framed && (
+                  <div
+                    hidden={previewing}
+                    className="flex min-h-0 flex-1 flex-col overflow-hidden"
+                  >
+                    <BundleSandboxedView
+                      bundle={framed}
+                      reviewBridge={liveBridgeController.host}
+                      settings={settingsValues}
+                      inputs={view.inputs}
+                      revokedReason={revokedReason}
+                      refreshNonce={refreshNonce}
+                      onOutput={view.output}
+                      onEmit={view.emit}
+                      onInteractionState={(state) =>
+                        swapController?.setIframeInteraction(state)
+                      }
+                      onGuestError={(err) =>
+                        setStatusMessage(
+                          `Custom view failed: ${err.message}. Use Recovery controls above.`,
+                        )
+                      }
+                      onReauthorize={() => {
+                        setRevokedReason(null)
+                        setReauthEpoch((n) => n + 1)
+                      }}
+                    />
+                  </div>
+                )}
+                {(!framed || previewing) &&
+                  !(unknownRoleError && !sessionRecoveryActive) && (
+                    <ReviewHostViewContext value={liveView}>
+                      {renderStock()}
+                    </ReviewHostViewContext>
+                  )}
+              </>
+            }
+            candidateBundle={activePreview?.bundle}
+            candidateBridge={previewBridgeController?.host}
+            candidateView={
+              previewDrawn ? (
+                // Its own instance path, so it takes none of the live
+                // module's actions.
+                <InstanceProvider path={`${view.path}#preview`}>
+                  <ReviewHostViewContext value={candidateView}>
+                    {renderStock()}
+                  </ReviewHostViewContext>
+                </InstanceProvider>
+              ) : undefined
+            }
+            candidateSettings={settingsValues}
+            journal={activePreview?.journal ?? []}
+            projectName={projectTitle}
+            projectId={projectId}
+            installable={Boolean(
+              activePreview &&
+                (customizeState.drafts[activePreview.draftId]?.evaluation
                   ?.failed.length === 0 ||
-                  !customizeState.drafts[activePreview.draftId]?.evaluation,
-              )}
-              onSaveForLater={() => {
-                void handleSaveForLaterFromPreview()
-              }}
-              onUseHere={() => {
-                void handleActivateFromPreview('use_here')
-              }}
-              onUseInProject={() => {
-                void handleActivateFromPreview('my_project')
-              }}
-              onCancel={() => {
-                void getCustomizeClient()
-                  .previewStop({
-                    sessionId: activePreview.sessionId,
-                    released: [activePreview.surfaceId],
-                  })
-                  .catch(() => {})
-                useCustomizeStore.getState().stopComparePreview()
-              }}
-            />
-          ) : unknownRoleError && !sessionRecoveryActive ? (
-            <div
-              data-slot="customize-unknown-role"
-              role="alert"
-              className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm"
-            >
-              <p className="font-medium">
-                Unknown role: <code>{roleId}</code>
-              </p>
-              <p className="text-muted-foreground">{unknownRoleError}</p>
-            </div>
-          ) : isCustomized && activeBundle ? (
-            <BundleSandboxedView
-              bundle={activeBundle}
-              reviewBridge={liveBridgeController.host}
-              settings={settingsValues}
-              inputs={view.inputs}
-              revokedReason={revokedReason}
-              refreshNonce={refreshNonce}
-              onOutput={view.output}
-              onEmit={view.emit}
-              onInteractionState={(state) =>
-                swapController.setIframeInteraction(state)
-              }
-              onGuestError={(err) =>
-                setStatusMessage(
-                  `Custom view failed: ${err.message}. Use Recovery controls above.`,
-                )
-              }
-              onReauthorize={() => {
-                setRevokedReason(null)
-                setReauthEpoch((n) => n + 1)
-              }}
-            />
-          ) : (
-            renderStock()
-          )}
+                  !customizeState.drafts[activePreview.draftId]?.evaluation),
+            )}
+            onSaveForLater={() => {
+              void handleSaveForLaterFromPreview()
+            }}
+            onUseHere={() => {
+              void handleActivateFromPreview('use_here')
+            }}
+            onUseInProject={() => {
+              void handleActivateFromPreview('my_project')
+            }}
+            onCancel={() => {
+              if (!activePreview) return
+              void getCustomizeClient()
+                .previewStop({
+                  sessionId: activePreview.sessionId,
+                  released: [activePreview.surfaceId],
+                })
+                .catch((err: unknown) => {
+                  setStatusMessage(`Preview not closed: ${errorText(err)}`)
+                })
+              useCustomizeStore.getState().stopComparePreview()
+            }}
+          />
         </div>
 
         {drawerOpenForMe && (
           <CustomizeDrawer
             open={drawerOpenForMe}
             onClose={() => useCustomizeStore.getState().closeDrawer()}
-            onRecoverLayout={handleRecoverSession}
           />
         )}
       </div>

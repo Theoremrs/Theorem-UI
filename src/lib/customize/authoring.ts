@@ -5,8 +5,11 @@
 import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core'
+import { transform } from 'sucrase'
 import { call, rpcOver } from '@/lib/blocks/sandbox/protocol'
 import type { CustomizeClient } from './client'
+import { isHostDrawn, validateGroups } from './grouping'
+import type { GroupingOutcome } from './grouping'
 import type { CustomizeEvalWorkerMethods } from './customize-eval.worker'
 import {
   BUNDLE_EVAL_DEFAULT_DEADLINE_MS,
@@ -74,10 +77,9 @@ export async function buildArtifactBundle(
   const files: Record<string, string> = { ...input.files }
   const sourceText = files[entryPoint] ?? files['index.html'] ?? ''
   const sourceDigest: `sha256:${string}` = `sha256:${await sha256Hex(sourceText)}`
-  const artifactDigest = await computeBundleArtifactDigest(files)
+  const compiled = compileEntry(entryPoint, files[entryPoint])
 
-  return {
-    artifactDigest,
+  const record: Omit<CustomizeArtifactBundle, 'artifactDigest'> = {
     sourceDigest,
     moduleId: input.moduleId,
     version: input.version ?? '1.0.0',
@@ -86,9 +88,34 @@ export async function buildArtifactBundle(
     entryPoint,
     ...(input.exportFunction ? { exportFunction: input.exportFunction } : {}),
     files,
+    ...(compiled !== undefined ? { compiled: { [entryPoint]: compiled } } : {}),
     settingsSchema: [...(input.settingsSchema ?? [])],
     requestedCapabilities: [...(input.requestedCapabilities ?? ['scm.read'])],
     declaredOperations: [...(input.declaredOperations ?? [])],
+  }
+  return {
+    artifactDigest: await computeBundleArtifactDigest(record),
+    ...record,
+  }
+}
+
+/** JavaScript or TypeScript source to the CommonJS every host runs. */
+function compileEntry(
+  entryPoint: string,
+  source: string | undefined,
+): string | undefined {
+  if (!source?.trim()) return undefined
+  try {
+    return transform(source, {
+      transforms: ['typescript', 'imports'],
+      disableESTransforms: true,
+    }).code
+  } catch (err: unknown) {
+    throw new Error(
+      `Syntax/transform error in "${entryPoint}": ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    )
   }
 }
 
@@ -107,7 +134,14 @@ export function composeBundleDocumentHtml(
   const html =
     bundle.files['index.html'] ??
     '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div></body></html>'
-  const entryCode = bundle.files[bundle.entryPoint] ?? ''
+  // The compiled output, with the CommonJS names it writes its exports to.
+  const compiled = bundle.compiled?.[bundle.entryPoint]
+  const entryCode =
+    compiled === undefined
+      ? (bundle.files[bundle.entryPoint] ?? '')
+      : /\bexports\b/.test(compiled)
+        ? `const exports = {};\nconst module = { exports };\n${compiled}`
+        : compiled
   const bootstrapJson = JSON.stringify({
     moduleId: bundle.moduleId,
     version: bundle.version,
@@ -268,6 +302,30 @@ export async function executeBundleExportPure(
 }
 
 /**
+ * The one path that groups a review, for rendering, readiness and evaluation
+ * alike: run the bundle's export, then check what it returned.
+ */
+export async function runBundleGrouping(
+  bundle: CustomizeArtifactBundle,
+  projection: ScopedReviewProjection,
+  settings: Readonly<Record<string, unknown>> = {},
+): Promise<GroupingOutcome> {
+  const defaults: Record<string, unknown> = {}
+  for (const spec of bundle.settingsSchema) {
+    if (spec.default !== undefined) defaults[spec.name] = spec.default
+  }
+  const run = await executeBundleExportPure(bundle, projection, {
+    ...defaults,
+    ...settings,
+  })
+  if (!run.ok) return { ok: false, error: run.error }
+  return validateGroups(
+    run.value,
+    new Set(projection.files.map((file) => file.path)),
+  )
+}
+
+/**
  * Evaluates a bundle's contract compliance AND real runtime behavior on fixture
  * data before install/selection. Rejects silent no-op manifests, missing required
  * operations, incompatible role versions, and built-in ID collisions.
@@ -321,11 +379,14 @@ export async function evaluateBundleOperations(
   }
   const mergedSettings = { ...defaultSettings, ...(options.settings ?? {}) }
 
-  const execResult = await executeBundleExportPure(
-    bundle,
-    fixture,
-    mergedSettings,
-  )
+  // A host-drawn bundle is judged by the grouping the Review would draw.
+  const execResult = isHostDrawn(bundle)
+    ? await runBundleGrouping(bundle, fixture, mergedSettings).then((grouping) =>
+        grouping.ok
+          ? { ok: true as const, value: { groups: grouping.groups } }
+          : grouping,
+      )
+    : await executeBundleExportPure(bundle, fixture, mergedSettings)
   if (!execResult.ok) {
     errors.push(execResult.error)
     fixtureResults['review.git.unstaged.v1'] = 'failed'
@@ -335,7 +396,6 @@ export async function evaluateBundleOperations(
 
   fixtureResults['review.git.unstaged.v1'] = 'passed'
   requestChecks['runtime.refresh_fixture'] = 'passed'
-  requestChecks['runtime.model_disabled'] = 'passed'
   return {
     ok: true,
     fixtureResults,
@@ -415,7 +475,8 @@ export async function authorCustomizeDraft(
       name: input.name,
       role: roleId,
       base: baseline,
-      baseSourceDigest: bundle.sourceDigest,
+      // The fork starts from the shipped baseline, not from the candidate.
+      baseSourceDigest: baseline.artifactDigest,
       lineageParent: null,
       visibility: 'private',
       source: {

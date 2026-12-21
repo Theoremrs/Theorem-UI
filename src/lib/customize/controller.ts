@@ -26,7 +26,7 @@ export type UnsafeBoundaryReason =
   | 'iframe_composition'
 
 export interface SwapCandidate {
-  readonly attemptId: string
+  readonly attemptId: string | null
   readonly requestId: string
   readonly targetInstance: string
   readonly implementation: ImplementationRef
@@ -68,13 +68,19 @@ export interface SafeBoundaryControllerOptions {
     message: string,
   ) => void
   readonly onStatusChange?: (status: SafeBoundaryStatus) => void
+  /** An activation report the service did not accept; never swallowed. */
+  readonly onObservationError?: (message: string) => void
   /** Injectable rAF scheduler for deterministic frame-budget verification (<= 2 rAF). */
   readonly scheduleFrame?: (cb: FrameRequestCallback) => number
   readonly cancelFrame?: (id: number) => void
 }
 
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err)
+
 export class SafeBoundarySwapController {
-  private epoch = 1
+  // Advanced from the service's fence (`adoptFence`); a host never assumes one.
+  private epoch = 0
   private activeImplementation: ImplementationRef | null
   private activeArtifactDigest: string | null = null
   private activeRevision: VariantRevisionRef | null = null
@@ -104,6 +110,13 @@ export class SafeBoundarySwapController {
   constructor(private readonly options: SafeBoundaryControllerOptions) {
     this.activeImplementation = options.initialImplementation ?? null
     this.activeArtifactDigest = options.initialImplementation?.artifactDigest ?? null
+  }
+
+  /** Starts from where the service says this host's epochs stand. */
+  adoptFence(epoch: number): void {
+    if (epoch <= this.epoch) return
+    this.epoch = epoch
+    this.emitStatus()
   }
 
   get currentEpoch(): number {
@@ -386,7 +399,8 @@ export class SafeBoundarySwapController {
         hostBuild: WEB_HOST_BUILD,
       })
       return { promoted: response.lastWorkingPromoted }
-    } catch {
+    } catch (err: unknown) {
+      this.options.onObservationError?.(errorText(err))
       return { promoted: false }
     }
   }
@@ -529,7 +543,8 @@ export class SafeBoundarySwapController {
       verifiedOperation: boolean
     },
   ): Promise<void> {
-    if (!this.options.client) return
+    // With no attempt from the service there is nothing to report on.
+    if (!this.options.client || !candidate.attemptId) return
     try {
       await this.options.client.observeActivation({
         requestId: `${candidate.requestId}:obs:${epoch}:${status}`,
@@ -545,8 +560,9 @@ export class SafeBoundarySwapController {
         resolvedArtifactDigest: candidate.implementation.artifactDigest,
         hostBuild: WEB_HOST_BUILD,
       })
-    } catch {
-      // Stale epoch or offline error: host retains local state and reconciles on reconnect.
+    } catch (err: unknown) {
+      // The local state stands; the person is told the report did not land.
+      this.options.onObservationError?.(errorText(err))
     }
   }
 

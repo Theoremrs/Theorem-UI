@@ -22,7 +22,15 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useComposer } from '@/components/canvas/composer-state'
 import type { Delegations } from '@/lib/workbench/delegations/delegations'
@@ -37,6 +45,10 @@ import { DropdownSelect } from '@/components/ui/dropdown-select'
 import type { DropdownSelectOption } from '@/components/ui/dropdown-select'
 import { theorem } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
+import { UNGROUPED_LABEL } from '@/lib/customize/grouping'
+import type { ReviewGroup } from '@/lib/customize/grouping'
+import { ReviewHostViewContext } from './code-review-panel-host'
+import type { ReviewGrouping } from './code-review-panel-host'
 import { DiffStatLabel } from './diff-stat-label'
 import {
   buildReviewFeedbackItem,
@@ -271,6 +283,42 @@ export function CodeReviewPanel({
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
 
+  const hostView = useContext(ReviewHostViewContext)
+  const grouping = hostView.grouping ?? null
+  const readOnly = hostView.readOnly ?? false
+  const hostRefresh = hostView.refreshNonce ?? 0
+  const headOid = status?.headOid ?? status?.head ?? ''
+  const [grouped, setGrouped] = useState<{
+    grouping: ReviewGrouping
+    groups: readonly ReviewGroup[] | null
+    error: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (!grouping || files.length === 0) return
+    let active = true
+    grouping
+      .group({
+        files,
+        sourceKind: source,
+        headOid,
+        ...(targetRunId ? { runId: targetRunId } : {}),
+      })
+      .then(
+        (groups) => active && setGrouped({ grouping, groups, error: null }),
+        (caught: unknown) =>
+          active &&
+          setGrouped({
+            grouping,
+            groups: null,
+            error: caught instanceof Error ? caught.message : String(caught),
+          }),
+      )
+    return () => {
+      active = false
+    }
+  }, [grouping, files, source, headOid, targetRunId])
+  const answer = grouping && grouped?.grouping === grouping ? grouped : null
+
   const feedbackItems = useReviewFeedback(
     (state) => state.byDraft[draftKey] ?? EMPTY_FEEDBACK,
   )
@@ -476,6 +524,7 @@ export function CodeReviewPanel({
       })
 
       // Reconcile staleness on any collected feedback items for this draft/source (AC-09).
+      if (readOnly) return
       const liveMap = new Map<
         string,
         { snapshotHash: string; renamedFrom?: string }
@@ -505,6 +554,7 @@ export function CodeReviewPanel({
     draftKey,
     workspaceId,
     onStatusSummary,
+    readOnly,
   ])
 
   useEffect(() => {
@@ -515,7 +565,7 @@ export function CodeReviewPanel({
     return () => {
       cancelled = true
     }
-  }, [loadReview, refreshSignal])
+  }, [loadReview, refreshSignal, hostRefresh])
 
   const currentSourceIdentity = useMemo((): ReviewSourceIdentity => {
     if (source === 'run' && runTarget?.runId && runTarget.delegationId) {
@@ -554,7 +604,7 @@ export function CodeReviewPanel({
   )
 
   const handleStage = async (path: string) => {
-    if (!scm) return
+    if (!scm || readOnly) return
     setScmNotice(null)
     const res = await scm.stage({
       requestId: `code-stage-${Date.now()}`,
@@ -569,7 +619,7 @@ export function CodeReviewPanel({
   }
 
   const handleUnstage = async (path: string) => {
-    if (!scm) return
+    if (!scm || readOnly) return
     setScmNotice(null)
     const res = await scm.unstage({
       requestId: `code-unstage-${Date.now()}`,
@@ -584,7 +634,7 @@ export function CodeReviewPanel({
   }
 
   const handleDiscard = async (path: string) => {
-    if (!scm) return
+    if (!scm || readOnly) return
     setScmNotice(null)
     // Read fresh path-specific patch digest if not already cached so the host enforces atomicity.
     let expectedPatchSha256 = patchHashes.get(path)
@@ -615,7 +665,7 @@ export function CodeReviewPanel({
   }
 
   const handleCommit = async () => {
-    if (!scm || !commitMessage.trim() || committing) return
+    if (!scm || readOnly || !commitMessage.trim() || committing) return
     setCommitting(true)
     setScmNotice(null)
     try {
@@ -773,6 +823,7 @@ export function CodeReviewPanel({
   }
 
   const attachAllFeedback = () => {
+    if (readOnly) return
     const items = useReviewFeedback.getState().forDraft(draftKey)
     for (const item of items) {
       onAttachToDraft(draftKey, toComposerReference(item))
@@ -811,6 +862,33 @@ export function CodeReviewPanel({
   }
 
   const multipleFiles = files.length > 1
+
+  // The file rows, under the host's group headers when it draws groups. A file
+  // the groups leave out goes under its own header, so nothing is hidden.
+  let sections: {
+    key: string
+    label: string | null
+    files: readonly ParsedDiffFile[]
+  }[] = [{ key: 'all', label: null, files }]
+  if (answer?.groups && files.length > 0) {
+    const placed = new Set<string>()
+    sections = answer.groups.map((group, index) => ({
+      key: `${index}:${group.id}`,
+      label: group.label,
+      files: group.paths.flatMap((path) => {
+        const file = filesByPath.get(path)
+        if (!file) return []
+        placed.add(path)
+        return [file]
+      }),
+    }))
+    const rest = files.filter((file) => !placed.has(file.path))
+    if (rest.length > 0) {
+      sections.push({ key: 'ungrouped', label: UNGROUPED_LABEL, files: rest })
+    }
+  }
+  // Source switching and refresh ride in the first row shown.
+  const primarySection = sections.find((section) => section.files.length > 0)
 
   const sourceControl = (
     <>
@@ -868,7 +946,7 @@ export function CodeReviewPanel({
   )
 
   const floatingToolbar =
-    textSelection && typeof document !== 'undefined'
+    textSelection && !readOnly && typeof document !== 'undefined'
       ? createPortal(
           (() => {
             const vw =
@@ -958,7 +1036,7 @@ export function CodeReviewPanel({
             type="button"
             variant="outline"
             size="xs"
-            disabled={!commitMessage.trim() || committing}
+            disabled={readOnly || !commitMessage.trim() || committing}
             onClick={() => void handleCommit()}
           >
             <GitCommitHorizontal aria-hidden="true" className="size-3.5" />
@@ -1020,6 +1098,7 @@ export function CodeReviewPanel({
               variant="outline"
               size="xs"
               onClick={attachAllFeedback}
+              disabled={readOnly}
             >
               <Send aria-hidden="true" className="size-3" />
               Attach all to draft
@@ -1050,6 +1129,7 @@ export function CodeReviewPanel({
                 )}
                 <button
                   type="button"
+                  disabled={readOnly}
                   aria-label={`Remove feedback for ${item.filePath}`}
                   onClick={() =>
                     useReviewFeedback.getState().remove(draftKey, item.id)
@@ -1171,9 +1251,32 @@ export function CodeReviewPanel({
             </div>
           )}
 
+          {answer?.error && files.length > 0 && (
+            <p
+              role="alert"
+              data-slot="review-grouping-error"
+              className="border-b border-separator bg-error-container px-2 py-1 text-xs tracking-normal text-error-ink"
+            >
+              Grouping unavailable, showing the original list: {answer.error}
+            </p>
+          )}
+
           <div className="flex flex-col">
-            {files.map((file, fileIndex) => {
-              const isPrimary = fileIndex === 0
+            {sections.map((section) => (
+              <Fragment key={section.key}>
+                {section.label !== null && (
+                  <h3
+                    data-review-group={section.label}
+                    className="border-b border-separator bg-raised px-2 py-1 text-xs font-medium tracking-normal text-ink"
+                  >
+                    {section.label}{' '}
+                    <span className="text-ink-muted tabular-nums">
+                      {section.files.length}
+                    </span>
+                  </h3>
+                )}
+                {section.files.map((file, fileIndex) => {
+              const isPrimary = section === primarySection && fileIndex === 0
               const isCollapsed = collapsed.has(file.key)
               const hasUnsaved = unsavedPaths?.has(file.path) ?? false
               const firstChangedLine =
@@ -1350,6 +1453,7 @@ export function CodeReviewPanel({
                                 type="button"
                                 title={`Stage ${file.path}`}
                                 onClick={() => void handleStage(file.path)}
+                                disabled={readOnly}
                                 className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs tracking-normal text-ink-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
                               >
                                 <Plus aria-hidden="true" className="size-3.5" />
@@ -1362,6 +1466,7 @@ export function CodeReviewPanel({
                                 aria-label={`Discard changes in ${file.path}`}
                                 title={`Discard changes in ${file.path}`}
                                 onClick={() => void handleDiscard(file.path)}
+                                disabled={readOnly}
                                 className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs tracking-normal text-ink-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
                               >
                                 <Undo2 aria-hidden="true" className="size-3.5" />
@@ -1376,6 +1481,7 @@ export function CodeReviewPanel({
                               type="button"
                               title={`Unstage ${file.path}`}
                               onClick={() => void handleUnstage(file.path)}
+                                disabled={readOnly}
                               className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs tracking-normal text-ink-muted outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
                             >
                               <Minus aria-hidden="true" className="size-3.5" />
@@ -1481,7 +1587,9 @@ export function CodeReviewPanel({
                   )}
                 </article>
               )
-            })}
+                })}
+              </Fragment>
+            ))}
           </div>
         </div>
       </div>

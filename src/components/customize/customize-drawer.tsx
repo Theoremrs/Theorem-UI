@@ -8,15 +8,13 @@ import {
   Check,
   Eye,
   FileCode2,
-  LayoutPanelLeft,
   Play,
   Save,
   X,
 } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
-import type { ArrangementRemovalOutcome } from '@/lib/customize/arrangement-layout'
 import {
   activateCustomizeBinding,
   authorCustomizeDraft,
@@ -32,7 +30,7 @@ import {
 } from '@/lib/customize/contracts'
 import type { BundleSettingSpec } from '@/lib/customize/contracts'
 import { useCustomizeStore } from '@/lib/customize/store'
-import { ArrangementSurface } from './arrangement-surface'
+import type { StoredCustomizeDraft } from '@/lib/customize/store'
 
 export interface CustomizeDrawerProps {
   readonly open: boolean
@@ -41,14 +39,45 @@ export interface CustomizeDrawerProps {
     settingsRef: string,
     values: Record<string, unknown>,
   ) => void
-  readonly onRecoverLayout?: () => void
 }
+
+type EditorFields = Record<
+  | 'moduleId'
+  | 'name'
+  | 'indexJs'
+  | 'indexHtml'
+  | 'exportFn'
+  | 'settingsSchemaJson',
+  string
+>
+
+const DEFAULT_SETTINGS_SCHEMA = [
+  { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+]
+
+function editorFields(draft: StoredCustomizeDraft | undefined): EditorFields {
+  const bundle = draft?.bundle
+  return {
+    moduleId: bundle?.moduleId ?? 'review.custom-variant',
+    name: draft?.draft.request ?? 'Custom review view',
+    indexJs: bundle?.files['index.js'] ?? '',
+    indexHtml: bundle?.files['index.html'] ?? '',
+    exportFn: bundle?.exportFunction ?? 'groupChanges',
+    settingsSchemaJson: JSON.stringify(
+      bundle?.settingsSchema ?? DEFAULT_SETTINGS_SCHEMA,
+      null,
+      2,
+    ),
+  }
+}
+
+const sameFields = (a: EditorFields, b: EditorFields) =>
+  (Object.keys(a) as (keyof EditorFields)[]).every((key) => a[key] === b[key])
 
 export function CustomizeDrawer({
   open,
   onClose,
   onSettingsApplied,
-  onRecoverLayout,
 }: CustomizeDrawerProps) {
   const store = useCustomizeStore()
   const activeDraft = store.activeDraftId
@@ -57,57 +86,40 @@ export function CustomizeDrawer({
   const resolution = store.resolutions[store.activeInstanceId]
   const idPrefix = useId()
 
-  const [moduleId, setModuleId] = useState(
-    activeDraft?.bundle.moduleId ?? 'review.custom-variant',
-  )
-  const [name, setName] = useState(activeDraft?.draft.request ?? 'Custom review view')
-  const [indexJs, setIndexJs] = useState(
-    activeDraft?.bundle.files['index.js'] ?? '',
-  )
-  const [indexHtml, setIndexHtml] = useState(
-    activeDraft?.bundle.files['index.html'] ??
-      '<!doctype html><html><body><div id="root"></div></body></html>',
-  )
-  const [exportFn, setExportFn] = useState(
-    activeDraft?.bundle.exportFunction ?? 'groupChanges',
-  )
-  const [settingsSchemaJson, setSettingsSchemaJson] = useState(
-    JSON.stringify(
-      activeDraft?.bundle.settingsSchema ?? [
-        {
-          name: 'otherLabel',
-          label: 'Ungrouped label',
-          kind: 'text',
-          default: 'Other',
-        },
-      ],
-      null,
-      2,
-    ),
-  )
+  const [fields, setFields] = useState(() => editorFields(activeDraft))
+  const setField = (name: keyof EditorFields) => (value: string) =>
+    setFields((held) => ({ ...held, [name]: value }))
+  const { moduleId, name, indexJs, indexHtml, exportFn, settingsSchemaJson } =
+    fields
   const [busy, setBusy] = useState(false)
-  const [activeTab, setActiveTab] = useState<'variant' | 'arrangement'>(
-    'variant',
-  )
-  const [arrangementViewportWidth, setArrangementViewportWidth] = useState<
-    360 | 1440
-  >(360)
   const [feedback, setFeedback] = useState<{
     tone: 'info' | 'error'
     text: string
   } | null>(null)
 
+  // Another draft, or a change made elsewhere to a draft not edited here,
+  // fills the editor; unsaved typing is never written over.
+  const loaded = useRef({ id: activeDraft?.draft.draftId, fields })
   useEffect(() => {
     if (!activeDraft) return
-    setModuleId(activeDraft.bundle.moduleId)
-    setName(activeDraft.draft.request)
-    setIndexJs(activeDraft.bundle.files['index.js'] ?? '')
-    setIndexHtml(activeDraft.bundle.files['index.html'] ?? '')
-    setExportFn(activeDraft.bundle.exportFunction ?? 'groupChanges')
-    setSettingsSchemaJson(
-      JSON.stringify(activeDraft.bundle.settingsSchema, null, 2),
+    const next = editorFields(activeDraft)
+    const previous = loaded.current
+    loaded.current = { id: activeDraft.draft.draftId, fields: next }
+    setFields((held) =>
+      previous.id !== activeDraft.draft.draftId ||
+      sameFields(held, previous.fields)
+        ? next
+        : held,
     )
   }, [activeDraft])
+
+  const drawerRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const opener = document.activeElement as HTMLElement | null
+    drawerRef.current?.focus()
+    return () => opener?.focus?.()
+  }, [open])
 
   if (!open) return null
 
@@ -116,10 +128,7 @@ export function CustomizeDrawer({
     (a, b) => b.updatedAt - a.updatedAt,
   )
 
-  const handleSaveDraft = async () => {
-    setBusy(true)
-    setFeedback(null)
-    try {
+  const saveScreen = async () => {
       const parsedSchema = JSON.parse(settingsSchemaJson) as BundleSettingSpec[]
       const existingForVariant = store.drafts[`draft-${moduleId}`]
       const authored = await authorCustomizeDraft(client, {
@@ -149,7 +158,7 @@ export function CustomizeDrawer({
               operations: [...REVIEW_REQUIRED_OPERATIONS],
               settings: parsedSchema,
             }),
-            'index.html': indexHtml,
+            ...(indexHtml.trim() ? { 'index.html': indexHtml } : {}),
             'index.js': indexJs,
           },
           settingsSchema: parsedSchema,
@@ -158,15 +167,34 @@ export function CustomizeDrawer({
         },
       })
       store.setRoot(authored.root)
-      store.saveDraft({
+      const record: StoredCustomizeDraft = {
         draft: authored.draft,
         bundle: authored.bundle,
         revision: authored.revision,
         updatedAt: Date.now(),
-      })
+      }
+      loaded.current = { id: record.draft.draftId, fields }
+      store.saveDraft(record)
+      return { record, root: authored.root }
+  }
+
+  /** The draft as the editor shows it, saved first when the two differ. */
+  const onScreen = async (): Promise<{
+    record: StoredCustomizeDraft
+    root: typeof store.root
+  }> =>
+    activeDraft && sameFields(fields, editorFields(activeDraft))
+      ? { record: activeDraft, root: store.root }
+      : saveScreen()
+
+  const handleSaveDraft = async () => {
+    setBusy(true)
+    setFeedback(null)
+    try {
+      const { record } = await saveScreen()
       setFeedback({
         tone: 'info',
-        text: `Draft saved (${authored.bundle.artifactDigest.slice(0, 19)}…). Reopenable independently of chat.`,
+        text: `Draft saved (${record.bundle.artifactDigest.slice(0, 19)}…). Reopenable independently of chat.`,
       })
     } catch (err: unknown) {
       setFeedback({
@@ -183,13 +211,14 @@ export function CustomizeDrawer({
     setBusy(true)
     setFeedback(null)
     try {
+      const { record } = await onScreen()
       const res = await evaluateCustomizeDraft(client, {
-        bundle: activeDraft.bundle,
-        revision: activeDraft.revision,
+        bundle: record.bundle,
+        revision: record.revision,
       })
       store.setRoot(res.root)
       store.saveDraft({
-        ...activeDraft,
+        ...record,
         evaluation: res.report,
         updatedAt: Date.now(),
       })
@@ -214,13 +243,15 @@ export function CustomizeDrawer({
     setBusy(true)
     setFeedback(null)
     try {
-      const sessionId = `preview-${activeDraft.draft.draftId}-${Date.now()}`
+      const { record: draft, root } = await onScreen()
+      store.setRoot(root)
+      const sessionId = `preview-${draft.draft.draftId}-${Date.now()}`
       const surfaceId = `compare-${store.activeInstanceId}`
       const res = await client.previewStart({
-        draftId: activeDraft.draft.draftId,
-        draftRevision: activeDraft.draft.draftRevision,
+        draftId: draft.draft.draftId,
+        draftRevision: draft.draft.draftRevision,
         mode: 'live_read',
-        inputRefs: activeDraft.draft.inputRefs,
+        inputRefs: draft.draft.inputRefs,
         sessionId,
         surfaceId,
       })
@@ -229,9 +260,9 @@ export function CustomizeDrawer({
         sessionId: res.session.sessionId,
         surfaceId: res.session.surfaceId,
         mode: res.session.mode,
-        draftId: activeDraft.draft.draftId,
-        bundle: activeDraft.bundle,
-        revision: activeDraft.revision,
+        draftId: draft.draft.draftId,
+        bundle: draft.bundle,
+        revision: draft.revision,
         journal: [],
       })
       setFeedback({
@@ -249,7 +280,10 @@ export function CustomizeDrawer({
   }
 
   const handleInstallOnly = async () => {
-    if (!activeDraft?.evaluation) {
+    if (
+      !activeDraft?.evaluation ||
+      !sameFields(fields, editorFields(activeDraft))
+    ) {
       setFeedback({
         tone: 'error',
         text: 'Evaluate the draft before saving for later.',
@@ -289,18 +323,19 @@ export function CustomizeDrawer({
     setBusy(true)
     setFeedback(null)
     try {
-      let currentRoot = store.root
-      if (!activeDraft.installed) {
-        const evalRes = activeDraft.evaluation
+      const { record: draft, root } = await onScreen()
+      let currentRoot = root
+      if (!draft.installed) {
+        const evalRes = draft.evaluation
           ? {
-              report: activeDraft.evaluation,
-              installable: activeDraft.evaluation.failed.length === 0,
+              report: draft.evaluation,
+              installable: draft.evaluation.failed.length === 0,
               root: currentRoot,
               localEvaluation: { ok: true, errors: [] as string[] },
             }
           : await evaluateCustomizeDraft(client, {
-              bundle: activeDraft.bundle,
-              revision: activeDraft.revision,
+              bundle: draft.bundle,
+              revision: draft.revision,
             })
         if (!evalRes.installable) {
           throw new Error(
@@ -309,17 +344,17 @@ export function CustomizeDrawer({
         }
         const installed = await installCustomizeVariant(client, {
           expectedRoot: evalRes.root,
-          revision: activeDraft.revision,
+          revision: draft.revision,
           evaluation: evalRes.report,
           fromDraft: {
-            draftId: activeDraft.draft.draftId,
-            draftRevision: activeDraft.draft.draftRevision,
+            draftId: draft.draft.draftId,
+            draftRevision: draft.draft.draftRevision,
           },
         })
         currentRoot = installed.root
         store.setRoot(installed.root)
         store.saveDraft({
-          ...activeDraft,
+          ...draft,
           evaluation: evalRes.report,
           installed: true,
           updatedAt: Date.now(),
@@ -333,13 +368,17 @@ export function CustomizeDrawer({
         projectId: store.activeProjectId,
         scopeChoice,
         revision: {
-          variant: activeDraft.revision.variantId,
-          revision: activeDraft.revision.revisionId,
+          variant: draft.revision.variantId,
+          revision: draft.revision.revisionId,
         },
       })
       store.setRoot(bound.root)
       const revDelta = bound.reverse ?? bound.delta
       if (revDelta) store.recordReverseDelta(store.activeInstanceId, revDelta)
+      store.noteProjectChoice(
+        store.activeInstanceId,
+        scopeChoice === 'my_project',
+      )
       store.stopComparePreview()
       store.triggerResolutionRefresh()
       setFeedback({
@@ -374,8 +413,11 @@ export function CustomizeDrawer({
       })
       store.setRoot(saved.root)
       store.setSettingsValues(settingsRef, saved.values)
-    } catch {
-      // Keep responsive local value; surfaced on next sync.
+    } catch (err: unknown) {
+      setFeedback({
+        tone: 'error',
+        text: `Setting not saved: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
   }
 
@@ -404,17 +446,15 @@ export function CustomizeDrawer({
     }
   }
 
-  const handleArrangementRemovalOutcome = (
-    outcome: ArrangementRemovalOutcome,
-  ) => {
-    setFeedback({
-      tone: outcome.status === 'committed' ? 'info' : 'error',
-      text: outcome.message,
-    })
-  }
-
   return (
     <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        onClose()
+      }}
       role="dialog"
       aria-label="Customize this view"
       data-slot="customize-drawer"
@@ -439,113 +479,6 @@ export function CustomizeDrawer({
         </button>
       </header>
 
-      <div
-        role="tablist"
-        aria-label="Customize sections"
-        className="flex shrink-0 items-center gap-1 border-b border-separator bg-raised/70 px-3 py-1.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'variant'}
-          data-slot="drawer-tab-variant"
-          onClick={() => setActiveTab('variant')}
-          className={
-            activeTab === 'variant'
-              ? 'flex items-center gap-1 rounded border border-separator bg-sheet px-2 py-1 text-[11px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus'
-              : 'flex items-center gap-1 rounded px-2 py-1 text-[11px] text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
-          }
-        >
-          <FileCode2 aria-hidden="true" className="size-3" />
-          Variant &amp; Settings
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'arrangement'}
-          data-slot="drawer-tab-arrangement"
-          onClick={() => setActiveTab('arrangement')}
-          className={
-            activeTab === 'arrangement'
-              ? 'flex items-center gap-1 rounded border border-separator bg-sheet px-2 py-1 text-[11px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus'
-              : 'flex items-center gap-1 rounded px-2 py-1 text-[11px] text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
-          }
-        >
-          <LayoutPanelLeft aria-hidden="true" className="size-3" />
-          Arrangement &amp; Panels
-        </button>
-      </div>
-
-      {activeTab === 'arrangement' ? (
-        <div
-          role="tabpanel"
-          aria-label="Arrangement & Panels"
-          data-slot="drawer-arrangement-panel"
-          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-raised/50 p-2">
-            <div>
-              <h3 className="font-medium text-ink">Arrangement &amp; Panels</h3>
-              <p className="text-[11px] text-ink-muted">
-                Inspect active panels &amp; owned commands, remove optional panels with reflow, or stage required-role replacements safely.
-              </p>
-            </div>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant={arrangementViewportWidth === 360 ? 'default' : 'outline'}
-                size="xs"
-                data-slot="drawer-arrangement-narrow"
-                onClick={() => setArrangementViewportWidth(360)}
-              >
-                360px
-              </Button>
-              <Button
-                type="button"
-                variant={arrangementViewportWidth === 1440 ? 'default' : 'outline'}
-                size="xs"
-                data-slot="drawer-arrangement-wide"
-                onClick={() => setArrangementViewportWidth(1440)}
-              >
-                1440px
-              </Button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto rounded border border-separator">
-            <ArrangementSurface
-              key={store.arrangementVersion}
-              controller={store.arrangementController}
-              viewportWidth={arrangementViewportWidth}
-              viewportHeight={460}
-              onRemovalOutcome={handleArrangementRemovalOutcome}
-              onRecover={() => {
-                store.resetArrangement()
-                onRecoverLayout?.()
-                setFeedback({
-                  tone: 'info',
-                  text: 'Restored default workspace arrangement.',
-                })
-              }}
-            />
-          </div>
-
-          {feedback && (
-            <div
-              role={feedback.tone === 'error' ? 'alert' : 'status'}
-              data-slot="customize-drawer-feedback"
-              className={
-                feedback.tone === 'error'
-                  ? 'rounded border border-separator bg-error-container p-2 text-error-ink'
-                  : 'rounded border border-separator bg-raised p-2 text-ink-muted'
-              }
-            >
-              {feedback.text}
-            </div>
-          )}
-        </div>
-      ) : (
-      <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
         {/* Role contract & Why this version */}
         <section className="rounded-md border border-separator bg-raised/50 p-2.5">
@@ -605,7 +538,7 @@ export function CustomizeDrawer({
               id={`${idPrefix}-module-id`}
               type="text"
               value={moduleId}
-              onChange={(e) => setModuleId(e.target.value)}
+              onChange={(e) => setField('moduleId')(e.target.value)}
               className="h-7 rounded border border-separator bg-sheet px-2 font-mono text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
@@ -616,7 +549,7 @@ export function CustomizeDrawer({
               id={`${idPrefix}-name`}
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setField('name')(e.target.value)}
               className="h-7 rounded border border-separator bg-sheet px-2 text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
@@ -627,7 +560,7 @@ export function CustomizeDrawer({
               id={`${idPrefix}-export`}
               type="text"
               value={exportFn}
-              onChange={(e) => setExportFn(e.target.value)}
+              onChange={(e) => setField('exportFn')(e.target.value)}
               className="h-7 rounded border border-separator bg-sheet px-2 font-mono text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
@@ -638,18 +571,20 @@ export function CustomizeDrawer({
               id={`${idPrefix}-js`}
               rows={6}
               value={indexJs}
-              onChange={(e) => setIndexJs(e.target.value)}
+              onChange={(e) => setField('indexJs')(e.target.value)}
               className="rounded border border-separator bg-sheet p-2 font-mono text-[11px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
 
           <label htmlFor={`${idPrefix}-html`} className="flex flex-col gap-1">
-            <span className="text-ink-muted">index.html</span>
+            <span className="text-ink-muted">
+              index.html (optional; leave empty to draw groups in Review)
+            </span>
             <textarea
               id={`${idPrefix}-html`}
               rows={3}
               value={indexHtml}
-              onChange={(e) => setIndexHtml(e.target.value)}
+              onChange={(e) => setField('indexHtml')(e.target.value)}
               className="rounded border border-separator bg-sheet p-2 font-mono text-[11px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
@@ -660,7 +595,7 @@ export function CustomizeDrawer({
               id={`${idPrefix}-settings`}
               rows={3}
               value={settingsSchemaJson}
-              onChange={(e) => setSettingsSchemaJson(e.target.value)}
+              onChange={(e) => setField('settingsSchemaJson')(e.target.value)}
               className="rounded border border-separator bg-sheet p-2 font-mono text-[11px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
             />
           </label>
@@ -793,8 +728,6 @@ export function CustomizeDrawer({
           </Button>
         )}
       </footer>
-      </>
-      )}
     </aside>
   )
 }

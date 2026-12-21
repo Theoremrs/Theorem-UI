@@ -279,6 +279,12 @@ export interface ScopedReviewBridgeConfig {
     targetDraftId: string,
     reference: ComposerReference,
   ) => void
+  /**
+   * Set by a host that runs authored code. The attach then lands in this
+   * draft whatever the guest named, and must quote lines of a diff this bridge
+   * served.
+   */
+  readonly attachDraft?: () => string
   /** Called after a real non-preview `refresh` succeeds, for `last_working` promotion. */
   readonly onVerifiedRefresh?: (projection: ScopedReviewProjection) => void
   /**
@@ -346,6 +352,31 @@ function isAuthError(error: unknown): { revoked: boolean; reason: string } {
   }
 }
 
+/** Whether the quoted snippet is exactly these lines of this file's diff. */
+function quotesDiff(
+  files: readonly ScopedReviewFile[],
+  quote: AttachReferenceRequest,
+): boolean {
+  const file = files.find((f) => f.path === quote.path)
+  if (!file) return false
+  const byNumber = new Map<number, string>()
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      const number = quote.side === 'deletions' ? line.oldLine : line.newLine
+      if (number !== undefined) byNumber.set(number, line.text)
+    }
+  }
+  const first = Math.min(quote.startLine, quote.endLine)
+  const last = Math.max(quote.startLine, quote.endLine)
+  const quoted = quote.snippet.replace(/\n$/, '').split('\n')
+  if (quoted.length !== last - first + 1) return false
+  return quoted.every((text, index) => {
+    const shown = byNumber.get(first + index)
+    if (shown === undefined) return false
+    return text === shown || (/^[+ -]/.test(text) && text.slice(1) === shown)
+  })
+}
+
 export function createScopedReviewBridge(
   config: ScopedReviewBridgeConfig,
 ): ScopedReviewBridgeController {
@@ -359,6 +390,7 @@ export function createScopedReviewBridge(
   let revokedReason = ''
   let authGeneration = 0
   let lastKnownFiles = new Set<string>()
+  const served = new Map<ReviewSourceKindWire, readonly ScopedReviewFile[]>()
   const attachLedger = new Map<
     string,
     { payloadDigest: string; receipt: AttachReferenceReceipt }
@@ -369,6 +401,7 @@ export function createScopedReviewBridge(
     revokedReason = reason
     authGeneration += 1
     lastKnownFiles.clear()
+    served.clear()
     config.onAccessRevoked?.(reason)
   }
 
@@ -527,6 +560,7 @@ export function createScopedReviewBridge(
     }
 
     lastKnownFiles = new Set(raw.files.map((f) => f.path))
+    served.set(params.sourceKind, raw.files)
     if (!config.previewMode) {
       config.onVerifiedRefresh?.(raw)
     }
@@ -763,6 +797,17 @@ export function createScopedReviewBridge(
         }
       }
 
+      if (config.attachDraft) {
+        if (served.size === 0) await readProjection({ sourceKind: 'working' })
+        if (![...served.values()].some((files) => quotesDiff(files, params))) {
+          return {
+            ok: false,
+            code: 'invalid_path',
+            message: `Refused: "${params.path}" lines ${params.startLine} to ${params.endLine} are not what this diff shows.`,
+          }
+        }
+      }
+
       const canonicalPayload = canonicalJson({
         targetDraftId: params.targetDraftId,
         path: params.path,
@@ -815,6 +860,7 @@ export function createScopedReviewBridge(
         }
       }
 
+      const targetDraftId = config.attachDraft?.() ?? params.targetDraftId
       const startLine = Math.max(1, Math.min(params.startLine, params.endLine))
       const endLine = Math.max(startLine, Math.max(params.startLine, params.endLine))
       const prefix =
@@ -843,12 +889,12 @@ export function createScopedReviewBridge(
         excerpt: params.snippet,
       }
 
-      config.onAttachToDraft?.(params.targetDraftId, reference)
+      config.onAttachToDraft?.(targetDraftId, reference)
 
       const receipt: AttachReferenceReceipt = {
         requestId: params.requestId,
         payloadDigest,
-        targetDraftId: params.targetDraftId,
+        targetDraftId,
         deduplicated: false,
         attached: true,
       }

@@ -149,7 +149,7 @@ function createFakeCustomizeServer() {
       )
       if (method === 'PUT') {
         const bundle = body as unknown as CustomizeArtifactBundle
-        const expected = await computeBundleArtifactDigest(bundle.files)
+        const expected = await computeBundleArtifactDigest(bundle)
         if (bundle.artifactDigest !== expected || bundle.moduleId.startsWith('theorem.')) {
           return json(422, {
             error: 'customize_refused',
@@ -1192,9 +1192,9 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
     // last_working NOT promoted yet before real post-mount refresh!
     expect(server.getLastWorking()).toBeNull()
 
-    // Epoch fence: callback stamped with retired epoch 1 is dropped!
+    // Epoch fence: callback stamped with the retired epoch is dropped!
     let staleCalled = false
-    const fencedOld = controller.guardCallback(1, () => {
+    const fencedOld = controller.guardCallback(controller.currentEpoch - 1, () => {
       staleCalled = true
     })
     fencedOld()

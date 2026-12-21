@@ -34,7 +34,7 @@ import {
 } from '@/lib/theorem/organization'
 import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
-import { useCustomizeStore } from '@/lib/customize/store'
+import { pickReviewHandle, useCustomizeStore } from '@/lib/customize/store'
 import { REVIEW_ROLE_ID } from '@/lib/customize/contracts'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
@@ -331,7 +331,12 @@ function useGroups(
               useCommandPalette.setState({
                 afterClose: () => {
                   const store = useCustomizeStore.getState()
-                  const mounted = Object.values(store.mountedReviewHandles)[0]
+                  // By now the dialog has handed focus back to where it was.
+                  const mounted = pickReviewHandle(
+                    store.mountedReviewHandles,
+                    useCommandPalette.getState().origin ?? document.activeElement,
+                    store.activeInstanceId,
+                  )
                   store.openDrawer({
                     roleId: mounted?.roleId ?? REVIEW_ROLE_ID,
                     instanceId: mounted?.instanceId ?? store.activeInstanceId ?? 'review',

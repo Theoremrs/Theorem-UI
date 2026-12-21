@@ -27,16 +27,27 @@ import type {
   ScopeKey,
   SyncCursor,
 } from './contracts'
-import { useCustomizeStore } from './store'
+import { pickReviewHandle, useCustomizeStore } from './store'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 
 export const CUSTOMIZE_OPERATE = 'customize.operate'
 
+/**
+ * What an author of a Review grouping needs; the host does the drawing. The
+ * engine refuses a description over 1024 bytes (client_operations.rs).
+ */
+const DESCRIPTION = [
+  'Customizes a surface (actions as in `action`).',
+  'To regroup Review: author_draft one JS/TS entry file, no index.html, with `export function groupChanges(projection, settings): { groups: [{ id?, label, files }] }`, then evaluate, preview_start, install, bind.',
+  'projection: {projectId,workspaceId,repoId,worktreeId,headOid,sourceKind,attribution,files:[{path,status:added|modified|deleted|renamed,additions,deletions,hunks:[{oldStart,oldLines,newStart,newLines,lines:[{kind:context|add|del,oldLine?,newLine?,text}]}]}]}.',
+  'A group\'s files are projection paths. Synchronous, pure; label 1-200 chars; max 500 groups. Ungrouped files show under "Not grouped"; an unknown path or throw keeps the original view.',
+  'Example: export function groupChanges(p){return {groups:[{label:"New",files:p.files.filter(f=>f.status==="added").map(f=>f.path)}]}}',
+].join(' ')
+
 export const CUSTOMIZE_OPERATIONS = [
   {
     name: CUSTOMIZE_OPERATE,
-    description:
-      'Authors, previews, evaluates, installs, selects, configures, refreshes, or restores a surface customization variant through the public theorem-customize lifecycle (actions: describe, author_draft, preview_start, preview_stop, evaluate, install, bind, set_settings, restore, refresh_review).',
+    description: DESCRIPTION,
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -133,7 +144,11 @@ export async function answerCustomizeRequest(
   const instance =
     typeof args.instance === 'string' && args.instance
       ? args.instance
-      : store.activeInstanceId
+      : (pickReviewHandle(
+          store.mountedReviewHandles,
+          document.activeElement,
+          store.activeInstanceId,
+        )?.instanceId ?? store.activeInstanceId)
   const roleId =
     typeof args.roleId === 'string' && args.roleId
       ? args.roleId

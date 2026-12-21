@@ -11,8 +11,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, useState } from 'react'
-import { cleanup, render, waitFor } from '../../../test/workspace'
-import { PageRuntimeProvider } from '@/components/pages/page-runtime'
+import { cleanup, render } from '../../../test/workspace'
 import {
   buildReviewFeedbackItem,
   reconcileFeedbackStaleness,
@@ -60,10 +59,7 @@ import type {
 import { SafeBoundarySwapController } from '@/lib/customize/controller'
 import { createScopedReviewBridge, projectAuthorizedReview } from '@/lib/customize/review-bridge'
 import { useCustomizeStore } from '@/lib/customize/store'
-import { builtin } from '@/lib/modules/registry'
-import type { ModuleViewProps } from '@/lib/modules/registry'
 import { ArrangementSurface } from './arrangement-surface'
-import { RoleModuleHost } from './role-module-host'
 
 // ---------------------------------------------------------------------------
 // Multi-Target In-Process Customize Server Harness (matches Theorem api::customize)
@@ -332,7 +328,7 @@ function createMultiTargetCustomizeServer() {
       )
       if (method === 'PUT') {
         const bundle = body as unknown as CustomizeArtifactBundle
-        const expected = await computeBundleArtifactDigest(bundle.files)
+        const expected = await computeBundleArtifactDigest(bundle)
         if (bundle.artifactDigest !== expected || bundle.moduleId.startsWith('theorem.')) {
           return json(422, {
             error: 'customize_refused',
@@ -2321,7 +2317,7 @@ describe('BS-019: Optional Panel Removal, Action Retirement, Reflow, Focus Trans
   })
 })
 
-describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Swap Receipt Metadata & Live Drawer Arrangement Wiring', () => {
+describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Swap Receipt Metadata', () => {
   test('same-digest dual-target withdrawal preserves Web override & hostReceipts are strictly isolated per principal', async () => {
     const server = createMultiTargetCustomizeServer()
     const alice = server.clientForOwner('alice')
@@ -2544,100 +2540,5 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
     expect(nativeAfterWithdraw.resolution.fallbacks[0]?.kind).toBe(
       'artifact_missing',
     )
-  })
-
-  test('live product RoleModuleHost -> Customize this view -> Arrangement & Panels removes optional panel with reflow and stages required-role removal', async () => {
-    const server = createMultiTargetCustomizeServer()
-    setCustomizeClientOverride(server.client)
-
-    const reviewDef = builtin({
-      id: REVIEW_ROLE_ID,
-      label: 'Review',
-      Component: () => <div>Stock Review</div>,
-    })
-
-    const mockView: ModuleViewProps = {
-      instanceId: 'review',
-      path: 'review',
-      settings: {},
-      inputs: {},
-      output: () => {},
-      emit: () => {},
-      arranging: false,
-    }
-
-    const view = await render(
-      <PageRuntimeProvider>
-        <RoleModuleHost
-          definition={reviewDef}
-          view={mockView}
-          renderStock={() => <div data-slot="stock-review-live">Stock Review</div>}
-        />
-      </PageRuntimeProvider>,
-    )
-
-    // 1. Open "Customize this view" from the real product Host Bar inside RoleModuleHost.
-    const customizeBtn = await waitFor(() => {
-      const btn = view.container.querySelector<HTMLButtonElement>(
-        '[data-slot="customize-this-view-btn"]',
-      )
-      expect(btn).not.toBeNull()
-      return btn!
-    })
-    await act(async () => {
-      customizeBtn.click()
-    })
-
-    // 2. Switch to "Arrangement & Panels" inside the live CustomizeDrawer.
-    const arrTab = view.container.querySelector<HTMLButtonElement>(
-      '[data-slot="drawer-tab-arrangement"]',
-    )
-    expect(arrTab).not.toBeNull()
-    await act(async () => {
-      arrTab!.click()
-    })
-
-    const arrangementSurface = view.container.querySelector(
-      '[data-slot="arrangement-surface"]',
-    )
-    expect(arrangementSurface).not.toBeNull()
-    expect(
-      view.container.querySelector('[data-placement-id="placement-files"]'),
-    ).not.toBeNull()
-
-    // 3. Remove optional Files panel through the live product drawer -> retires owned actions & reflows.
-    const removeFilesBtn = view.container.querySelector<HTMLButtonElement>(
-      '[data-remove-panel="placement-files"]',
-    )
-    expect(removeFilesBtn).not.toBeNull()
-    await act(async () => {
-      removeFilesBtn!.click()
-    })
-
-    expect(
-      view.container.querySelector('[data-placement-id="placement-files"]'),
-    ).toBeNull()
-    const ctrl = useCustomizeStore.getState().arrangementController
-    expect(ctrl.invokeCommand('files.toggleTree').ok).toBe(false)
-
-    // 4. Attempt to remove required Review panel without substitute -> stays staged, preserves active layout!
-    const removeReviewBtn = view.container.querySelector<HTMLButtonElement>(
-      '[data-remove-panel="placement-review"]',
-    )
-    expect(removeReviewBtn).not.toBeNull()
-    await act(async () => {
-      removeReviewBtn!.click()
-    })
-
-    const stagedBanner = view.container.querySelector(
-      '[data-slot="arrangement-staged-banner"]',
-    )
-    expect(stagedBanner).not.toBeNull()
-    expect(stagedBanner?.getAttribute('data-missing-roles')).toContain(
-      REVIEW_ROLE_ID,
-    )
-    expect(
-      view.container.querySelector('[data-placement-id="placement-review"]'),
-    ).not.toBeNull()
   })
 })

@@ -5,7 +5,6 @@
 // bounded WASM linear memory (32 MiB), bounded call stack (512 KiB), and hard deadline interrupt.
 import { shouldInterruptAfterDeadline } from 'quickjs-emscripten-core'
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core'
-import { transform } from 'sucrase'
 import type { CustomizeArtifactBundle } from './contracts'
 import type { ScopedReviewProjection } from './review-bridge'
 
@@ -30,24 +29,12 @@ export function runQuickJsBundleExport(
 ): PureBundleEvalResult {
   const { bundle, projection, settings } = task
   const timeoutMs = task.timeoutMs ?? BUNDLE_EVAL_DEFAULT_DEADLINE_MS
-  const source = bundle.files[bundle.entryPoint] ?? ''
-  if (!source.trim()) {
-    return { ok: false, error: `Entry point "${bundle.entryPoint}" is empty.` }
-  }
   const exportName = bundle.exportFunction ?? 'groupChanges'
-
-  let compiled: string
-  try {
-    compiled = transform(source, {
-      transforms: ['typescript', 'imports'],
-      disableESTransforms: true,
-    }).code
-  } catch (err: unknown) {
+  const compiled = bundle.compiled?.[bundle.entryPoint]
+  if (!compiled?.trim()) {
     return {
       ok: false,
-      error: `Syntax/transform error in "${bundle.entryPoint}": ${
-        err instanceof Error ? err.message : String(err)
-      }`,
+      error: `Bundle has no compiled output for entry "${bundle.entryPoint}".`,
     }
   }
 
@@ -76,6 +63,12 @@ export function runQuickJsBundleExport(
         });
       }
       var value = fn(payload.projection, payload.settings);
+      if (value && typeof value.then === "function") {
+        return JSON.stringify({
+          ok: false,
+          error: 'Exported function "' + payload.exportName + '" returned a Promise; it must return synchronously.'
+        });
+      }
       if (value === undefined || value === null) {
         return JSON.stringify({
           ok: false,

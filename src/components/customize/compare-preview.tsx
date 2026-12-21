@@ -14,9 +14,14 @@ import type {
 import { BundleSandboxedView } from './bundle-sandbox'
 
 export interface ComparePreviewProps {
+  /** The live view. It keeps its place, mounted, whether or not comparing. */
   readonly stockView: ReactNode
-  readonly candidateBundle: CustomizeArtifactBundle
-  readonly candidateBridge: ReviewBridgeHost
+  /** False passes the live view through with no comparison around it. */
+  readonly active?: boolean
+  readonly candidateBundle?: CustomizeArtifactBundle
+  readonly candidateBridge?: ReviewBridgeHost
+  /** A host-drawn candidate, in place of the framed one. */
+  readonly candidateView?: ReactNode
   readonly candidateSettings: Readonly<Record<string, unknown>>
   readonly journal: readonly PreviewJournalEntry[]
   readonly projectName?: string
@@ -30,6 +35,8 @@ export interface ComparePreviewProps {
 
 export function ComparePreview({
   stockView,
+  active = true,
+  candidateView,
   candidateBundle,
   candidateBridge,
   candidateSettings,
@@ -49,10 +56,11 @@ export function ComparePreview({
 
   return (
     <section
-      data-slot="customize-compare-preview"
-      aria-label="Compare preview"
-      className="flex h-full min-h-0 flex-col bg-sheet text-ink"
+      data-slot={active ? 'customize-compare-preview' : undefined}
+      aria-label={active ? 'Compare preview' : undefined}
+      className="flex h-full min-h-0 flex-1 flex-col bg-sheet text-ink"
     >
+      {active && (
       <header className="flex flex-wrap items-center gap-2 border-b border-separator bg-raised px-3 py-2 text-xs">
         <span className="inline-flex items-center gap-1.5 font-medium text-ink">
           <Eye aria-hidden="true" className="size-3.5" />
@@ -111,8 +119,10 @@ export function ComparePreview({
           </Button>
         </div>
       </header>
+      )}
 
       {/* Requested reads & contract disclosure */}
+      {active && candidateBundle && (
       <div className="flex flex-wrap items-center gap-3 border-b border-separator bg-sheet px-3 py-1 text-[11px] text-ink-muted">
         <span>
           Candidate: <strong className="font-mono text-ink">{candidateBundle.moduleId}</strong>
@@ -130,39 +140,54 @@ export function ComparePreview({
           </span>
         </span>
       </div>
+      )}
 
       {/* Side-by-side split: Stock vs Candidate on same authorized read-only projection */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-separator md:grid-cols-2 md:divide-x md:divide-y-0">
+      <div
+        className={
+          active
+            ? 'grid min-h-0 flex-1 grid-cols-1 divide-y divide-separator md:grid-cols-2 md:divide-x md:divide-y-0'
+            : 'flex min-h-0 flex-1 flex-col'
+        }
+      >
         <div
-          data-slot="compare-stock-pane"
-          className="flex min-h-0 flex-col overflow-hidden"
+          data-slot={active ? 'compare-stock-pane' : undefined}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden"
         >
-          <div className="border-b border-separator bg-raised/50 px-2.5 py-1 text-[11px] font-medium text-ink-muted">
-            Current (Original Review)
+          {active && (
+            <div className="border-b border-separator bg-raised/50 px-2.5 py-1 text-[11px] font-medium text-ink-muted">
+              Current (Original Review)
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+            {stockView}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">{stockView}</div>
         </div>
 
-        <div
-          data-slot="compare-candidate-pane"
-          className="flex min-h-0 flex-col overflow-hidden"
-        >
-          <div className="border-b border-separator bg-raised/50 px-2.5 py-1 text-[11px] font-medium text-ink-muted">
-            Candidate ({candidateBundle.moduleId}) — Isolated Preview
+        {active && candidateBundle && candidateBridge && (
+          <div
+            data-slot="compare-candidate-pane"
+            className="flex min-h-0 flex-col overflow-hidden"
+          >
+            <div className="border-b border-separator bg-raised/50 px-2.5 py-1 text-[11px] font-medium text-ink-muted">
+              Candidate ({candidateBundle.moduleId}) — Isolated Preview
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {candidateView ?? (
+                <BundleSandboxedView
+                  bundle={candidateBundle}
+                  reviewBridge={candidateBridge}
+                  settings={candidateSettings}
+                  previewMode
+                />
+              )}
+            </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
-            <BundleSandboxedView
-              bundle={candidateBundle}
-              reviewBridge={candidateBridge}
-              settings={candidateSettings}
-              previewMode
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Inspectable Preview Isolation Journal */}
-      {journal.length > 0 && (
+      {active && journal.length > 0 && (
         <aside
           data-slot="preview-journal"
           aria-label="Preview isolation journal"

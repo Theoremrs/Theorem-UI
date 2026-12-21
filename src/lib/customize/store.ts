@@ -2,6 +2,7 @@
 // of originating chat), active role resolutions, settings cache, compare preview state,
 // and out-of-guest session recovery (`RecoverSession`).
 import { create } from 'zustand'
+import { useReviewFeedback } from '@/components/code/review-comments'
 import {
   ArrangementController,
   createDefaultCodeArrangement,
@@ -50,26 +51,52 @@ export interface MountedReviewHandle {
   readonly getActiveModuleId: () => string
 }
 
-function readPersistedDrafts(): Record<string, StoredCustomizeDraft> {
+/**
+ * The Review an outside command (palette, agent) acts on: the one holding
+ * focus, else the one the drawer last opened, else the only kind left to pick.
+ */
+export function pickReviewHandle(
+  handles: Readonly<Record<string, MountedReviewHandle>>,
+  focused: Element | null | undefined,
+  activeInstanceId: string,
+): MountedReviewHandle | undefined {
+  const held = focused?.closest<HTMLElement>('[data-instance-id]')?.dataset
+    .instanceId
+  return (
+    (held ? handles[held] : undefined) ??
+    handles[activeInstanceId] ??
+    Object.values(handles)[0]
+  )
+}
+
+/** Drafts and undo steps are kept per account; one never reads another's. */
+const DEFAULT_ACCOUNT = 'local'
+const UNDO_STORAGE_KEY = 'theorem:customize:undo:v1'
+
+function readPersisted<T>(key: string, account: string): Record<string, T> {
   if (typeof window === 'undefined' || !window.localStorage) return {}
   try {
-    const raw = window.localStorage.getItem(DRAFTS_STORAGE_KEY)
+    const raw = window.localStorage.getItem(`${key}:${account}`)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object') return {}
-    return parsed as Record<string, StoredCustomizeDraft>
+    return parsed as Record<string, T>
   } catch {
     return {}
   }
 }
 
-function persistDrafts(drafts: Record<string, StoredCustomizeDraft>): string | null {
+function persist(
+  key: string,
+  account: string,
+  value: Record<string, unknown>,
+): string | null {
   if (typeof window === 'undefined' || !window.localStorage) return null
   try {
-    window.localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts))
+    window.localStorage.setItem(`${key}:${account}`, JSON.stringify(value))
     return null
   } catch (err: unknown) {
-    return err instanceof Error ? err.message : 'Unable to persist customize draft.'
+    return err instanceof Error ? err.message : 'Unable to persist customize state.'
   }
 }
 
@@ -81,6 +108,10 @@ interface CustomizeStoreState {
   activeProjectName?: string
   activeWorkspaceId?: string
   activeOwner: string
+  /** The account whose drafts and undo steps are loaded. */
+  account: string
+  /** Instances where "My project" was chosen while "Use here" may still win. */
+  projectChoiceByInstance: Record<string, boolean>
   root: SyncCursor
   /** When true (`RecoverSession`), all customized views immediately render shipped original without needing server/storage writes. */
   sessionRecoveryActive: boolean
@@ -108,6 +139,9 @@ interface CustomizeStoreState {
     draftId?: string
   }) => void
   closeDrawer: () => void
+  /** Drops everything held for another account and loads this one's. */
+  adoptAccount: (account: string) => void
+  noteProjectChoice: (instanceId: string, chosen: boolean) => void
   setRoot: (root: SyncCursor) => void
   setResolution: (instanceId: string, resolution: ResolutionResult) => void
   setHostReceipts: (
@@ -134,7 +168,9 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   drawerOpen: false,
   activeRoleId: REVIEW_ROLE_ID,
   activeInstanceId: 'review',
-  activeOwner: 'local',
+  activeOwner: DEFAULT_ACCOUNT,
+  account: DEFAULT_ACCOUNT,
+  projectChoiceByInstance: {},
   root: GENESIS_CURSOR,
   sessionRecoveryActive: false,
   storageWarning: null,
@@ -142,8 +178,14 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   hostReceiptsByInstance: {},
   bundlesByDigest: {},
   settingsByRef: {},
-  lastReverseDeltaByInstance: {},
-  drafts: readPersistedDrafts(),
+  lastReverseDeltaByInstance: readPersisted<BindingDelta>(
+    UNDO_STORAGE_KEY,
+    DEFAULT_ACCOUNT,
+  ),
+  drafts: readPersisted<StoredCustomizeDraft>(
+    DRAFTS_STORAGE_KEY,
+    DEFAULT_ACCOUNT,
+  ),
   activeDraftId: null,
   preview: null,
   mountedReviewHandles: {},
@@ -166,6 +208,37 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
     })),
 
   closeDrawer: () => set({ drawerOpen: false }),
+
+  adoptAccount: (account) => {
+    if (get().account === account) return
+    useReviewFeedback.getState().hydrateForAccount(account)
+    set({
+      account,
+      activeOwner: account,
+      drawerOpen: false,
+      activeDraftId: null,
+      preview: null,
+      root: GENESIS_CURSOR,
+      resolutions: {},
+      hostReceiptsByInstance: {},
+      bundlesByDigest: {},
+      settingsByRef: {},
+      projectChoiceByInstance: {},
+      drafts: readPersisted<StoredCustomizeDraft>(DRAFTS_STORAGE_KEY, account),
+      lastReverseDeltaByInstance: readPersisted<BindingDelta>(
+        UNDO_STORAGE_KEY,
+        account,
+      ),
+    })
+  },
+
+  noteProjectChoice: (instanceId, chosen) =>
+    set((state) => ({
+      projectChoiceByInstance: {
+        ...state.projectChoiceByInstance,
+        [instanceId]: chosen,
+      },
+    })),
 
   setRoot: (root) => set({ root }),
 
@@ -196,12 +269,14 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
     })),
 
   recordReverseDelta: (instanceId, delta) =>
-    set((state) => ({
-      lastReverseDeltaByInstance: {
+    set((state) => {
+      const next = {
         ...state.lastReverseDeltaByInstance,
         [instanceId]: delta,
-      },
-    })),
+      }
+      const warning = persist(UNDO_STORAGE_KEY, state.account, next)
+      return { lastReverseDeltaByInstance: next, storageWarning: warning }
+    }),
 
   saveDraft: (record) =>
     set((state) => {
@@ -209,7 +284,7 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
         ...state.drafts,
         [record.draft.draftId]: record,
       }
-      const warning = persistDrafts(next)
+      const warning = persist(DRAFTS_STORAGE_KEY, state.account, next)
       return {
         drafts: next,
         activeDraftId: record.draft.draftId,
@@ -225,7 +300,10 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
 
   reloadDraftsFromStorage: () =>
     set({
-      drafts: readPersistedDrafts(),
+      drafts: readPersisted<StoredCustomizeDraft>(
+        DRAFTS_STORAGE_KEY,
+        get().account,
+      ),
     }),
 
   startComparePreview: (preview) => set({ preview }),
@@ -287,7 +365,9 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
       activeProjectId: undefined,
       activeProjectName: undefined,
       activeWorkspaceId: undefined,
-      activeOwner: 'local',
+      activeOwner: DEFAULT_ACCOUNT,
+      account: DEFAULT_ACCOUNT,
+      projectChoiceByInstance: {},
       root: GENESIS_CURSOR,
       sessionRecoveryActive: false,
       storageWarning: null,

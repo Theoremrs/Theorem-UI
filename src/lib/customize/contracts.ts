@@ -429,6 +429,8 @@ export const customizeArtifactBundleSchema = z.object({
   entryPoint: z.string().min(1),
   exportFunction: z.string().min(1).optional(),
   files: z.record(z.string(), z.string()),
+  /** Entry path -> CommonJS the author's host compiled. Every host runs this. */
+  compiled: z.record(z.string(), z.string()).optional(),
   settingsSchema: z.array(bundleSettingSchema).default([]),
   requestedCapabilities: z.array(z.string()).default([]),
   declaredOperations: z.array(z.string()).default([]),
@@ -576,6 +578,14 @@ export interface TargetDescribeResponse {
   readonly optionalOperations: readonly OperationDescriptor[]
   readonly observability: WhyThisVersion
   readonly hostReceipts?: readonly HostActivationReceipt[]
+  /** Where this host's epochs stand, for the calling owner, instance and runtime (§5). */
+  readonly hostFence?: {
+    readonly runtime: TargetRuntime
+    readonly epoch: number
+    readonly latestAttemptId: string | null
+  }
+  /** The attempt that made the binding now resolved; null when there is none. */
+  readonly currentAttemptId?: string | null
 }
 
 export interface BindingExplainResponse {
@@ -634,6 +644,15 @@ export function semverMajor(version: string): number | null {
   return match ? Number(match[1]) : null
 }
 
+/** The instance "Use here" binds: one Review in one project workspace (contract §4). */
+export async function reviewInstanceId(
+  projectId: string | undefined,
+  workspaceId: string | undefined,
+): Promise<string> {
+  const hex = await sha256Hex(`${projectId ?? ''}\n${workspaceId ?? ''}`)
+  return `review.${hex.slice(0, 16)}`
+}
+
 /** SHA-256 hex digest over UTF-8 string using Web Crypto (works in browser and Bun). */
 export async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text)
@@ -643,19 +662,17 @@ export async function sha256Hex(text: string): Promise<string> {
     .join('')
 }
 
-/** Canonical JSON representation of bundle files for content-addressed digesting. */
-export function canonicalBundleFilesJson(
-  files: Readonly<Record<string, string>>,
-): string {
-  return canonicalJson(files)
-}
-
-/** Computes `"sha256:<hex>"` matching engine `PUT /api/customize/v1/bundles/:digest`. */
+/**
+ * `"sha256:<hex>"` of the canonical JSON of the whole bundle record except
+ * `artifactDigest` (customize-contract.md §3). Every receiver recomputes it.
+ */
 export async function computeBundleArtifactDigest(
-  files: Readonly<Record<string, string>>,
+  bundle: Omit<CustomizeArtifactBundle, 'artifactDigest'> & {
+    readonly artifactDigest?: string
+  },
 ): Promise<`sha256:${string}`> {
-  const hex = await sha256Hex(canonicalBundleFilesJson(files))
-  return `sha256:${hex}`
+  const { artifactDigest: _, ...record } = bundle
+  return `sha256:${await sha256Hex(canonicalJson(record))}`
 }
 
 /**
@@ -723,7 +740,7 @@ export async function validateBundleAgainstRole(
       }
     }
   }
-  const expectedDigest = await computeBundleArtifactDigest(bundle.files)
+  const expectedDigest = await computeBundleArtifactDigest(bundle)
   if (bundle.artifactDigest !== expectedDigest) {
     return {
       ok: false,

@@ -1,4 +1,5 @@
-// SOURCING: isolated sandboxed iframe host (`sandbox="allow-scripts"`, CSP `connect-src 'none'`)
+// SOURCING: isolated sandboxed iframe host (`sandbox="allow-scripts"`, CSP `connect-src 'none'`,
+// framed by guest-wrapper so it cannot navigate away either)
 // for any authored `CustomizeArtifactBundle` (v1-wire-contract.md §3.1–3.3).
 // Never hardcodes a review-specific grouping component: runs whatever HTML/JS bundle
 // was authored through the public customize lifecycle with zero network or model calls.
@@ -16,6 +17,7 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { composeBundleDocumentHtml } from '@/lib/customize/authoring'
 import type { CustomizeArtifactBundle } from '@/lib/customize/contracts'
+import { wrapGuestDocument } from '@/lib/customize/guest-wrapper'
 import type { ReviewBridgeHost } from '@/lib/customize/review-bridge'
 import { sendAction, sendValues, serveModule } from '@/lib/modules/sandbox'
 import type { PortSpec } from '@/lib/modules/contract'
@@ -119,7 +121,9 @@ export function BundleSandboxedView({
     void hostedAppDocument(rawHtml, undefined, { net: [] })
       .then((page) => {
         if (!active) return
-        objectUrl = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
+        // The wrapper stops the guest navigating its own frame to send data out.
+        const framed = wrapGuestDocument(page)
+        objectUrl = URL.createObjectURL(new Blob([framed], { type: 'text/html' }))
         setGuestCrash(null)
         setFrameDoc({ src: objectUrl })
       })
