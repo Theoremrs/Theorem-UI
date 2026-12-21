@@ -7,6 +7,7 @@
 // Markdown writes in more than one way (a closed fence, a bullet), and each
 // such change is named here with the exact text it gives.
 import { describe, expect, test } from 'bun:test'
+import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
 import { ComposerDraft } from './composer-draft'
 import { capturedRegistration } from './composer-registration'
 
@@ -76,4 +77,44 @@ describe('text the composer sent, read back and sent again', () => {
       // And it stays that: a second reading changes nothing.
       expect(through(expected)).toBe(expected)
     })
+})
+
+describe('what is typed is what Markdown reads back', () => {
+  // A small deterministic generator: the same strings on every run.
+  let seed = 20261221
+  const next = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 2 ** 32
+  }
+  const ALPHABET = ['a', 'b', '_', '*', '~', '`', '[', ']', '(', ')', '\\', ' ', '!', '<', '&', ':', '.', '1']
+  const typed = Array.from({ length: 400 }, () =>
+    Array.from({ length: 1 + Math.floor(next() * 16) }, () =>
+      ALPHABET[Math.floor(next() * ALPHABET.length)],
+    ).join(''),
+  )
+
+  test('a sent prose paragraph reads back as the text and no marks', () => {
+    const bad: string[] = []
+    let tried = 0
+    for (const text of typed) {
+      // Text that opens a block of another kind (a list, a rule, a fence, a heading) is sent as typed.
+      if (/^\s{0,3}([-*+>`~]|\d+[.)]\s|#|<)/u.test(text) || text.trim() === '')
+        continue
+      tried += 1
+      const sent = new ComposerDraft({ registration })
+      const block = sent.blocks()[0]!.id
+      sent.session.insertText(block, 0, text)
+      const [read, ...rest] = importMarkdownBlocks(sent.text)
+      if (
+        rest.length > 0 ||
+        read?.kind !== 'paragraph' ||
+        // A paragraph's own edges are not text to Markdown.
+        read.text !== text.trim() ||
+        (read.marks ?? []).length > 0
+      )
+        bad.push(JSON.stringify({ text, sent: sent.text, read }))
+    }
+    expect(bad).toEqual([])
+    expect(tried).toBeGreaterThan(300)
+  })
 })
