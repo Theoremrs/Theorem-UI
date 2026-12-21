@@ -4,7 +4,7 @@ import { lodForZoom, useScopedCanvasViews } from './scoped-views'
 describe('scoped multi-canvas views (C-06, C-10, C-11, AC-23, AC-26)', () => {
   beforeEach(() => {
     useScopedCanvasViews.getState().reset()
-    window.localStorage?.clear()
+    window.localStorage.clear()
   })
 
   test('keeps distinct views usable when the localStorage getter throws', () => {
