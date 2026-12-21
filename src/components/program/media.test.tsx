@@ -8,6 +8,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import {
   ASSET,
   installMediaFake,
+  problem,
   png,
   settledStream,
 } from '../../../test/media-theorem'
@@ -352,6 +353,51 @@ test('the canvas shows what a run has made while it is still running', async () 
   expect(buttonNamed(container, 'Cancel run')).toBeDefined()
   release()
   await act(() => following)
+})
+
+test('a run whose receipt cannot be read shows its final record, not the mid-run one', async () => {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let over = false
+  fake = installMediaFake({
+    tools: {
+      ...catalog({ state: 'executable' }),
+      run_receipt: () => problem(500, 'store_failed', 'receipt unreadable'),
+      run_result: () => ({
+        run_id: 'run-5',
+        program_id: 'content-1',
+        status: over ? 'finished' : 'running',
+        effects: [],
+        outputs: over
+          ? [
+              {
+                name: 'image',
+                nodeId: 'generate',
+                port: 'asset',
+                kind: 'media',
+                value: { assetId: ASSET },
+              },
+            ]
+          : [],
+      }),
+    },
+    routes: {
+      'GET /api/media/v1/assets/:asset': png,
+      'GET /api/environment/v1/runs/:runId/program-events/stream': async () => {
+        await held
+        return settledStream([])
+      },
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const following = reattachProgramRun('run-5')
+  const { container } = await view(<RunRail />)
+  await waitFor(() => fake!.actions().includes('run_result'))
+  expect(container.querySelector('img')).toBeNull()
+  over = true
+  release()
+  await act(() => following)
+  await waitFor(() => container.querySelector('img'))
 })
 
 test('a canvas closed while approval is answered still starts that graph, and only it', async () => {

@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over lib/program's media behaviour, with test/media-theorem's
 // fixtures answering the SDK's own requests.
+import { TheoremError } from '@theoremharness/sdk'
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
   ASSET,
@@ -9,6 +10,7 @@ import {
 } from '../../../test/media-theorem'
 import { Route as mediaProxy } from '@/routes/api/media/v1/$'
 import { proxyHandlers } from '@/server/theorem-proxy'
+import { describeError } from '@/lib/theorem/client'
 import {
   approveProposal,
   forkProgram,
@@ -265,6 +267,106 @@ describe('following the original run', () => {
     expect(doc.run?.detached).toBe(true)
     expect(doc.run?.failure).toContain('Lost contact with the run')
     expect(fake.at('POST', '/api/environment/v1/program-runs')).toEqual([])
+  })
+
+  // The proxy ends a stream this way when Theorem drops it (server/theorem-proxy.ts).
+  const cutStream = (events: Array<Record<string, unknown>>) =>
+    new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+
+  test('a stream cut before its closing frame is not the end of the run', async () => {
+    let reads = 0
+    fake = installMediaFake({
+      tools: {
+        run_result: () => ({
+          run_id: 'run-9',
+          program_id: 'content-1',
+          status: 'running',
+          outputs: [],
+          effects: [],
+        }),
+        // As the engine does: a run that is going has no receipt yet.
+        run_receipt: () =>
+          reads > 1
+            ? {
+                run_id: 'run-9',
+                program_id: 'content-1',
+                inspections: {},
+                events: [],
+                final_liveness: {},
+              }
+            : problem(404, 'program_run_not_found', 'no receipt'),
+      },
+      routes: {
+        [`GET ${EVENTS}`]: () =>
+          ++reads > 1 ? settledStream([]) : cutStream([]),
+      },
+    })
+    open({ last_run_id: 'run-9' })
+    await reattachProgramRun('run-9')
+    expect(reads).toBe(2)
+    expect(useProgramDoc.getState().receipt?.run_id).toBe('run-9')
+    expect(useProgramDoc.getState().run?.active).toBe(false)
+  })
+
+  test('a start refused for capacity is retried as the same run', async () => {
+    let starts = 0
+    fake = installMediaFake({
+      tools: {
+        run_receipt: () => ({
+          run_id: 'run-10',
+          program_id: 'content-1',
+          inspections: {},
+          events: [],
+          final_liveness: {},
+        }),
+      },
+      routes: {
+        'POST /api/environment/v1/program-runs': () =>
+          ++starts > 1
+            ? { run_id: 'run-10' }
+            : problem(503, 'program_run_busy', 'at capacity'),
+        [`GET ${EVENTS}`]: () => settledStream([]),
+      },
+    })
+    open({})
+    await startProgramRun({})
+    const sent = fake.at('POST', '/api/environment/v1/program-runs')
+    expect(sent).toHaveLength(2)
+    expect(sent[1]!.headers.get('idempotency-key')).toBe(
+      sent[0]!.headers.get('idempotency-key'),
+    )
+    expect(sent[1]!.body.options.invocation_id).toBe(
+      sent[0]!.body.options.invocation_id,
+    )
+    expect(useProgramDoc.getState().receipt?.run_id).toBe('run-10')
+  })
+
+  test('a run that started and then cannot be watched is not called settled', async () => {
+    fake = installMediaFake({
+      routes: {
+        'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-11' }),
+        [`GET ${EVENTS}`]: () => problem(503, 'unavailable', 'store is down'),
+      },
+    })
+    open({})
+    await startProgramRun({})
+    const { run } = useProgramDoc.getState()
+    expect(run?.detached).toBe(true)
+    expect(run?.failure).toContain('Lost contact with the run')
+  })
+
+  test('capacity is said in words a person can act on', () => {
+    const busy = new TheoremError({
+      statusCode: 503,
+      body: {
+        code: 'program_run_busy',
+        title: 'retry later with the same Idempotency-Key',
+      },
+    })
+    expect(describeError(busy)).toContain('Run it again in a moment')
   })
 
   test('only a run Theorem does not have drops the pointer', async () => {

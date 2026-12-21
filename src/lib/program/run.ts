@@ -5,10 +5,10 @@
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError, hasStatus, mutate, theorem } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
-import { approveProposal, loadRunReceipt } from './api'
+import { approveProposal, loadRunReceipt, runResult } from './api'
 import type { ProgramAuthorization } from './api'
 import type { ProgramDefinition } from './contracts'
-import { isFailedRun } from './media-contracts'
+import { isFailedRun, isLiveRun } from './media-contracts'
 import { sameDocument, useProgramDoc } from './store'
 import type { LiveRunEvent } from './store'
 
@@ -19,6 +19,24 @@ export type Settlement = {
 }
 
 const STREAM_TIMEOUT_SECONDS = 24 * 60 * 60
+/** How long to leave a server at its limit before asking it the same thing again. */
+const BUSY_WAITS_MS = [500, 1000, 2000, 4000]
+const RECONNECT_MS = 1000
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+/** Asks again while Theorem says it is too busy to answer, then lets the refusal through. */
+async function whenFree<T>(ask: () => Promise<T>): Promise<T> {
+  for (const wait of BUSY_WAITS_MS) {
+    try {
+      return await ask()
+    } catch (error) {
+      if (!hasStatus(error, 429, 503)) throw error
+      await pause(wait)
+    }
+  }
+  return ask()
+}
 
 let following: AbortController | undefined
 /** Counts runs started here, so a late answer to an older start leaves the newer one. */
@@ -38,25 +56,37 @@ export async function followRunEvents(
 ): Promise<Settlement | undefined> {
   let cursor: number | undefined
   for (;;) {
+    const asked = cursor
     const stream = await theorem().programs.followRun(
       { runId, cursor },
       { abortSignal: signal, timeoutInSeconds: STREAM_TIMEOUT_SECONDS },
     )
-    let lost: { next_cursor: number; message: string } | undefined
+    let gap: { next_cursor: number; message: string } | undefined
     for await (const frame of stream) {
-      if ('sequence' in frame) onEvent(frame)
-      else if ('settlement' in frame) return frame.settlement ?? undefined
+      if ('sequence' in frame) {
+        cursor = frame.sequence
+        onEvent(frame)
+      } else if ('settlement' in frame) return frame.settlement ?? undefined
       else {
-        lost = frame
+        gap = frame
         break
       }
     }
-    // The stream closed without a closing frame: there is nothing more to read.
-    if (!lost) return undefined
-    // The run goes on unseen. Read on from where the server stopped, unless the last
-    // read brought nothing new: then the server's own words are the answer.
-    if (lost.next_cursor === cursor) throw new Error(lost.message)
-    cursor = lost.next_cursor
+    if (signal.aborted) return undefined
+    if (gap) {
+      // The run goes on unseen. Read on from where the server stopped, unless the last
+      // read brought nothing new: then the server's own words are the answer.
+      if (gap.next_cursor === asked) throw new Error(gap.message)
+      cursor = gap.next_cursor
+      continue
+    }
+    // Cut before its closing frame, as the proxy ends a stream Theorem dropped. That
+    // says nothing about the run, so its record does.
+    const record = await whenFree(() => runResult(runId))
+    if (!isLiveRun(record.status))
+      return record.settlement ?? { status: record.status }
+    await pause(RECONNECT_MS)
+    signal.throwIfAborted()
   }
 }
 
@@ -103,14 +133,18 @@ export async function startDetachedRun(
   options: Record<string, unknown>,
   nodeId: string | undefined,
 ): Promise<string> {
+  const asked = { invocation_id: crypto.randomUUID(), ...options }
+  // Every retry is the same start: one idempotency key and one invocation id.
   const started = await mutate((headers) =>
-    theorem().programs.startRun({
-      ...headers,
-      program,
-      ...authorization,
-      ...(nodeId && { node_id: nodeId }),
-      options: { invocation_id: crypto.randomUUID(), ...options },
-    }),
+    whenFree(() =>
+      theorem().programs.startRun({
+        ...headers,
+        program,
+        ...authorization,
+        ...(nodeId && { node_id: nodeId }),
+        options: asked,
+      }),
+    ),
   )
   return started.run_id
 }
@@ -142,7 +176,7 @@ async function settle(
     : (settlement?.message ?? settlement?.code ?? undefined)
   const failure = unsettled ? told : undefined
   try {
-    const receipt = await loadRunReceipt(runId)
+    const receipt = await whenFree(() => loadRunReceipt(runId))
     if (signal.aborted) return
     useProgramDoc.getState().report(receipt)
     useProgramDoc.getState().runSettled(failure, stopped?.node_id)
@@ -188,13 +222,9 @@ export async function startProgramRun(
   following = controller
   const start = ++latestStart
   useProgramDoc.getState().beginRun()
+  let runId: string | undefined
   try {
-    const runId = await startDetachedRun(
-      program,
-      authorization,
-      options,
-      nodeId,
-    )
+    runId = await startDetachedRun(program, authorization, options, nodeId)
     // Closed, or a newer start owns the document: this run is left to Theorem.
     if (!still() || start !== latestStart) return
     useProgramDoc.getState().runStarted(runId)
@@ -205,13 +235,20 @@ export async function startProgramRun(
       controller.signal,
     )
   } catch (error) {
-    if (!controller.signal.aborted && still()) {
-      const named = refusedNode(error)
-      useProgramDoc.getState().runSettled(describeError(error), named)
-      // Theorem named what to fix, so the panel opens on it.
-      if (named) useProgramDoc.getState().select(named)
-    }
+    if (controller.signal.aborted || !still()) return
+    // A run that started goes on whether or not it can be watched.
+    if (runId) return lost(error)
+    const named = refusedNode(error)
+    useProgramDoc.getState().runSettled(describeError(error), named)
+    // Theorem named what to fix, so the panel opens on it.
+    if (named) useProgramDoc.getState().select(named)
   }
+}
+
+function lost(error: unknown) {
+  useProgramDoc
+    .getState()
+    .runLost(`Lost contact with the run. ${describeError(error)}`)
 }
 
 /**
@@ -224,6 +261,7 @@ export async function answerParkedRun(
 ) {
   stopFollowing()
   const controller = new AbortController()
+  const { signal } = controller
   following = controller
   const { program } = useProgramDoc.getState()
   if (!program) return
@@ -247,12 +285,8 @@ export async function answerParkedRun(
       controller.signal,
     )
   } catch (error) {
-    // settle leaves the document alone once this follow was stopped.
-    await settle(
-      started.run_id,
-      { status: 'failed', message: describeError(error) },
-      controller.signal,
-    )
+    // A follow that was stopped leaves the document alone.
+    if (!signal.aborted) lost(error)
   }
 }
 
@@ -275,10 +309,7 @@ export async function reattachProgramRun(runId: string) {
   } catch (error) {
     if (controller.signal.aborted) return
     if (hasStatus(error, 404)) useProgramDoc.getState().forgetRun()
-    else
-      useProgramDoc
-        .getState()
-        .runLost(`Lost contact with the run. ${describeError(error)}`)
+    else lost(error)
   }
 }
 

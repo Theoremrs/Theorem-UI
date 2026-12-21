@@ -283,6 +283,10 @@ export function describeError(
       message = reason
         ? `Your message was not sent. ${reason}`
         : 'Your message was not sent.'
+    } else if (body?.code === 'program_run_busy') {
+      // The server's own words name a request header, which means nothing to a person.
+      message =
+        'Theorem is running as many programs as it can, so this one was not started. Run it again in a moment.'
     } else if (body?.code === 'chat_run_start_pending') {
       message = modelCannotStart(body)
         ? 'Your message was saved, but its model could not start. Fix the model or pick another, then send it again.'

@@ -148,11 +148,14 @@ export function RunRail() {
   const runId = receipt?.run_id ?? run?.runId
   // A receipt exists once the run settles; until then run_result carries what is made.
   const followed = receipt ? undefined : (run?.runId ?? undefined)
+  // With no receipt the record is read once more when following ends, so what was
+  // true mid-run is never left standing as the result. Stopping watching stops reading.
   const partial = useQuery({
-    queryKey: programKeys.result(followed),
+    queryKey: [...programKeys.result(followed), run?.active],
     queryFn: () => runResult(followed!),
-    enabled: Boolean(followed) && Boolean(run?.active),
-    retry: false,
+    enabled: Boolean(followed) && !run?.detached,
+    placeholderData: (before) =>
+      before?.run_id === followed ? before : undefined,
     refetchInterval: (query) =>
       isLiveRun(query.state.data?.status) ? RESULT_POLL_MS : false,
   })
