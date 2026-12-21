@@ -1,7 +1,7 @@
 // The binding mounted on a real Editor.js 2.31.7 in happy-dom: the page renders, a person's DOM edit lands
 // in the page as text and marks, a remote edit patches the view in place, and Ctrl+Z is the page's undo by
 // origin. The browser two-peer proof against a real server is scripts/e2e/automerge-editorjs.mjs.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
 import { readFileSync } from 'node:fs'
 import { mountPage } from '../src/binding.ts'
@@ -166,5 +166,29 @@ describe('mounted binding', () => {
     expect(session.canUndo).toBe(true)
     session.undo()
     expect(blockView(session.doc, 'c').text).toBe('» child')
+  })
+
+  test('typing seen only by a hasPendingEdits() read is still saved when Editor.js never reports it', async () => {
+    // Editor.js installs its own typing watcher on an untimed idle callback; on a busy page that callback
+    // can be late, so the binding's observer is the only thing that sees the typing. Reading
+    // hasPendingEdits() empties that observer, so the read must leave the save armed.
+    let id = 1
+    const idle = spyOn(window, 'requestIdleCallback').mockImplementation(
+      (callback: IdleRequestCallback, options?: IdleRequestOptions) => {
+        if (options?.timeout !== undefined) setTimeout(() => callback({ didTimeout: true, timeRemaining: () => 0 }), 5)
+        return id++
+      },
+    )
+    try {
+      const session = new PageSession(loadPage(bytes, 'person'))
+      const { holder, binding } = await mount(session)
+      contentOf(holder, 'c')!.textContent = 'child typed'
+      expect(binding.hasPendingEdits()).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      expect(blockView(session.doc, 'c').text).toBe('child typed')
+      expect(binding.hasPendingEdits()).toBe(false)
+    } finally {
+      idle.mockRestore()
+    }
   })
 })

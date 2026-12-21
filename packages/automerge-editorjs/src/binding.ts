@@ -330,7 +330,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   /** Whether the DOM changed since the last flush, from the observer's marks alone. */
   const pendingEdits = (): boolean => {
-    absorb(observer.takeRecords())
+    // Taking the records empties the observer, so its own callback never sees them: arm the save here.
+    const records = observer.takeRecords()
+    absorb(records)
+    if (records.length > 0) scheduleObservedFlush()
     return pending.length > 0 || dirty.size > 0 || structureDirty || unplaced
   }
 
