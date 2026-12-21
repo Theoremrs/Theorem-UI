@@ -196,7 +196,86 @@ describe('a document of the Theorem vault is its page', () => {
     }
   })
 
-  test('a vault file with no document is shown as text, read-only', async () => {
+  test('a writable vault file is edited as blocks and saved as the same file, untouched blocks as they were', async () => {
+    const TEXT =
+      '---\ntitle: A\n---\n\nFirst para.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n<div>raw</div>\n\n- one\n  - nested\n'
+    const ws = fakeWorkspace({ 'Notes/A.md': TEXT })
+    const { container } = await render(
+      <MarkdownPanel
+        client={{ ...ws.client, theorem: {} as never }}
+        path="Notes/A.md"
+        entry={vaultEntry({ backing: 'agentfs' })}
+      />,
+    )
+    const first = await waitFor(() =>
+      [
+        ...container.querySelectorAll<HTMLElement>(
+          '[data-markdown-surface="vault-file"] [contenteditable="true"]',
+        ),
+      ].find((block) => block.textContent === 'First para.'),
+    )
+    // Opening writes nothing.
+    await act(async () => {
+      await Bun.sleep(300)
+    })
+    expect(ws.writes).toHaveLength(0)
+    await act(async () => {
+      first.textContent = 'First para, edited.'
+      first.dispatchEvent(
+        new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: 'x' }),
+      )
+      first.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText' }),
+      )
+      await Bun.sleep(50)
+    })
+    await waitFor(() => ws.writes.length > 0, { timeout: 5000 })
+    expect(ws.text('Notes/A.md')).toBe(
+      TEXT.replace('First para.', 'First para, edited.'),
+    )
+  })
+
+  test('a change on disk while the file has unsaved edits says so, with the choice', async () => {
+    const TEXT = 'First para.\n\nSecond.\n'
+    const ws = fakeWorkspace({ 'Notes/A.md': TEXT })
+    const { container } = await render(
+      <MarkdownPanel
+        client={{ ...ws.client, theorem: {} as never }}
+        path="Notes/A.md"
+        entry={vaultEntry({ backing: 'agentfs' })}
+      />,
+    )
+    const first = await waitFor(() =>
+      [
+        ...container.querySelectorAll<HTMLElement>(
+          '[data-markdown-surface="vault-file"] [contenteditable="true"]',
+        ),
+      ].find((block) => block.textContent === 'First para.'),
+    )
+    await act(async () => {
+      first.textContent = 'Mine.'
+      first.dispatchEvent(
+        new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: 'x' }),
+      )
+      first.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText' }),
+      )
+      // The editor hands an edit to the file about 250 ms after it, and the file saves 400 ms after that: the
+      // change on disk lands between the two.
+      await Bun.sleep(400)
+    })
+    await ws.external('Notes/A.md', 'Theirs.\n')
+    const alert = await waitFor(() =>
+      container.querySelector<HTMLElement>('[role="alert"]'),
+    )
+    expect(alert.textContent).toContain(
+      'This file changed on disk while you were editing it.',
+    )
+    expect(buttons(container)).toContain('Use the file on disk')
+    expect(buttons(container)).toContain('Keep my edits')
+  })
+
+  test('a vault file Theorem keeps read-only (a plan) is shown as text and offers no editing', async () => {
     const ws = fakeWorkspace({ 'Notes/A.md': PLAN })
     const rig = fakeRuntime()
     const { container } = await render(
@@ -210,6 +289,7 @@ describe('a document of the Theorem vault is its page', () => {
     )
     await waitFor(() => container.textContent.includes('Body text in Markdown.'))
     expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    expect(container.querySelector('[data-structured-blocks]')).toBeNull()
     expect(container.textContent).toContain(
       'Theorem keeps this plan; agents change it as they work.',
     )

@@ -32,6 +32,7 @@ import type {
 } from '@/lib/workbench/workspace-runtime'
 import {
   FileMessage,
+  FileStatusBar,
   TheoremEntryBar,
   TheoremEntryNotice,
   textFileMessage,
@@ -39,6 +40,7 @@ import {
 import { INSTALL_LINES, anchorFor, endingMessage } from './edamame'
 import { sessionKey, useEdamameSession } from './edamame-session'
 import { readProperties, splitFrontmatter } from './frontmatter'
+import { StructuredBlocksEditor } from './structured-blocks'
 
 const titleOf = (path: string) => basename(path, extname(path))
 
@@ -115,12 +117,11 @@ function MarkdownPanelInner(file: FileViewProps) {
 }
 
 /**
- * A Markdown entry of the Theorem vault. A document is the note's own page; what the vault keeps as a
- * file or a plan has no page, so it is shown read-only as the text it is.
+ * A Markdown entry of the Theorem vault. A document is the note's own page; a file the vault keeps has none (see VaultFile).
  */
 function VaultMarkdown({ file }: { file: FileViewProps }) {
   const documentId = file.entry.theorem?.documentId
-  if (documentId === undefined) return <VaultPreview file={file} />
+  if (documentId === undefined) return <VaultFile file={file} />
   return (
     <div
       data-markdown-surface="vault-page"
@@ -136,15 +137,33 @@ function VaultMarkdown({ file }: { file: FileViewProps }) {
   )
 }
 
-function VaultPreview({ file }: { file: FileViewProps }) {
+/**
+ * A vault entry that is a file and not a document. Where Theorem lets it be written it is edited as blocks
+ * and saved as the same file, each block the person did not touch as it was written; where it does not (a
+ * plan, an agent's file) it is shown as text.
+ */
+function VaultFile({ file }: { file: FileViewProps }) {
   const text = useTextFile(file)
+  const issue = textFileMessage(text)
   return (
     <div
-      data-markdown-surface="vault-preview"
+      data-markdown-surface={text.readOnly ? 'vault-preview' : 'vault-file'}
       className="flex h-full min-h-0 flex-col"
     >
+      <FileStatusBar file={text} />
       <TheoremEntryBar file={file} />
-      <ReadOnlyPreview text={text} />
+      {text.readOnly || issue !== null || text.text === undefined ? (
+        <ReadOnlyPreview text={text} />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <StructuredBlocksEditor
+            key={`${file.client.workspace.id}:${file.path}`}
+            body={text.text}
+            onBody={text.setText}
+            className="p-4"
+          />
+        </div>
+      )}
     </div>
   )
 }
