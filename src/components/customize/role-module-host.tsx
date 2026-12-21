@@ -202,6 +202,11 @@ export function RoleModuleHost({
         useCustomizeStore.getState().setRoot(described.root)
         setResolution(described.resolution)
         useCustomizeStore.getState().setResolution(instanceId, described.resolution)
+        if (described.hostReceipts) {
+          useCustomizeStore
+            .getState()
+            .setHostReceipts(instanceId, described.hostReceipts)
+        }
 
         const eff = described.resolution.effective
         const fallbackDigest =

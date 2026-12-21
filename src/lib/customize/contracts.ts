@@ -45,6 +45,13 @@ export const BROWSER_TARGET_PROFILE: TargetProfile = {
   capabilities: ['customize.variant.private'],
 }
 
+export const NATIVE_TARGET_PROFILE: TargetProfile = {
+  runtime: 'native',
+  renderer: 'gpui',
+  services: ['scm', 'editor', 'composer'],
+  capabilities: ['scm.read', 'editor.open', 'composer.attach'],
+}
+
 export const syncCursorSchema = z.object({
   root: z.array(z.number().int().min(0).max(255)).length(32),
   txnId: z.number().int().nonnegative(),
@@ -426,6 +433,22 @@ export const customizeArtifactBundleSchema = z.object({
 })
 export type CustomizeArtifactBundle = z.infer<typeof customizeArtifactBundleSchema>
 
+export const hostActivationReceiptSchema = z.object({
+  attemptId: z.string(),
+  targetInstance: z.string(),
+  qualifiedTarget: z.string(),
+  runtime: targetRuntimeSchema,
+  renderer: rendererTargetSchema,
+  epoch: z.number().int().nonnegative(),
+  status: z.enum(['applied', 'fellback', 'failed']),
+  fallbackReason: fallbackReasonSchema.nullable().optional(),
+  resolvedArtifactDigest: z.string().nullable().optional(),
+  hostBuild: z.string().nullable().optional(),
+  verifiedOperation: z.boolean(),
+  lastWorkingPromoted: z.boolean(),
+})
+export type HostActivationReceipt = z.infer<typeof hostActivationReceiptSchema>
+
 export const observeActivationRequestSchema = z.object({
   requestId: z.string().min(1),
   attemptId: z.string().min(1),
@@ -437,8 +460,20 @@ export const observeActivationRequestSchema = z.object({
   fallbackReason: fallbackReasonSchema.nullable().optional(),
   message: z.string().nullable().optional(),
   verifiedOperation: z.boolean(),
+  resolvedArtifactDigest: z.string().nullable().optional(),
+  hostBuild: z.string().nullable().optional(),
 })
 export type ObserveActivationRequest = z.infer<typeof observeActivationRequestSchema>
+
+export const withdrawTargetArtifactRequestSchema = z.object({
+  requestId: z.string().min(1),
+  expectedRoot: syncCursorSchema.nullable().optional(),
+  revisionId: z.string().min(1),
+  runtime: targetRuntimeSchema,
+})
+export type WithdrawTargetArtifactRequest = z.infer<
+  typeof withdrawTargetArtifactRequestSchema
+>
 
 export const reconcileActivationsRequestSchema = z.object({
   targetInstances: z.array(z.string()),
@@ -537,6 +572,7 @@ export interface TargetDescribeResponse {
   readonly requiredOperations: readonly OperationDescriptor[]
   readonly optionalOperations: readonly OperationDescriptor[]
   readonly observability: WhyThisVersion
+  readonly hostReceipts?: readonly HostActivationReceipt[]
 }
 
 export interface BindingExplainResponse {

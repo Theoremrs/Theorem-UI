@@ -7,6 +7,7 @@ import type {
   CustomizeArtifactBundle,
   CustomizationDraft,
   EvaluationReport,
+  HostActivationReceipt,
   PreviewMode,
   ResolutionResult,
   SyncCursor,
@@ -81,6 +82,7 @@ interface CustomizeStoreState {
   sessionRecoveryActive: boolean
   storageWarning: string | null
   resolutions: Record<string, ResolutionResult>
+  hostReceiptsByInstance: Record<string, readonly HostActivationReceipt[]>
   bundlesByDigest: Record<string, CustomizeArtifactBundle>
   settingsByRef: Record<string, Record<string, unknown>>
   lastReverseDeltaByInstance: Record<string, BindingDelta>
@@ -102,6 +104,10 @@ interface CustomizeStoreState {
   closeDrawer: () => void
   setRoot: (root: SyncCursor) => void
   setResolution: (instanceId: string, resolution: ResolutionResult) => void
+  setHostReceipts: (
+    instanceId: string,
+    receipts: readonly HostActivationReceipt[],
+  ) => void
   cacheBundle: (bundle: CustomizeArtifactBundle) => void
   setSettingsValues: (settingsRef: string, values: Record<string, unknown>) => void
   recordReverseDelta: (instanceId: string, delta: BindingDelta) => void
@@ -126,6 +132,7 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   sessionRecoveryActive: false,
   storageWarning: null,
   resolutions: {},
+  hostReceiptsByInstance: {},
   bundlesByDigest: {},
   settingsByRef: {},
   lastReverseDeltaByInstance: {},
@@ -154,6 +161,14 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   setResolution: (instanceId, resolution) =>
     set((state) => ({
       resolutions: { ...state.resolutions, [instanceId]: resolution },
+    })),
+
+  setHostReceipts: (instanceId, receipts) =>
+    set((state) => ({
+      hostReceiptsByInstance: {
+        ...state.hostReceiptsByInstance,
+        [instanceId]: [...receipts],
+      },
     })),
 
   cacheBundle: (bundle) =>
@@ -258,6 +273,7 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
       sessionRecoveryActive: false,
       storageWarning: null,
       resolutions: {},
+      hostReceiptsByInstance: {},
       bundlesByDigest: {},
       settingsByRef: {},
       lastReverseDeltaByInstance: {},

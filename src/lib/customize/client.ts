@@ -19,6 +19,7 @@ import type {
   CustomizeRefusalPayload,
   CustomizationDraft,
   EvaluationReport,
+  HostActivationReceipt,
   ImplementationRef,
   MutationReceipt,
   ObserveActivationRequest,
@@ -34,9 +35,11 @@ import type {
   SyncCursor,
   TargetDescribeResponse,
   TargetProfile,
+  TargetRuntime,
   TargetsListResponse,
   VariantRevision,
   VariantRevisionRef,
+  WithdrawTargetArtifactRequest,
 } from './contracts'
 
 export interface CustomizeClientOptions {
@@ -58,7 +61,20 @@ export interface EnsureInstanceResponse {
 
 export interface ObserveActivationResponse {
   readonly attempt: ActivationAttempt
+  readonly hostReceipt?: HostActivationReceipt | null
+  readonly hostReceipts?: readonly HostActivationReceipt[]
   readonly lastWorkingPromoted: boolean
+  readonly replayed?: boolean
+  readonly renderer?: string
+  readonly root: SyncCursor
+}
+
+export interface WithdrawTargetArtifactResponse {
+  readonly withdrawn: boolean
+  readonly revisionId: string
+  readonly runtime: TargetRuntime
+  readonly artifactDigest?: string
+  readonly replayed?: boolean
   readonly root: SyncCursor
 }
 
@@ -270,6 +286,9 @@ export interface CustomizeClient {
   reconcileActivations(
     input: ReconcileActivationsRequest,
   ): Promise<ReconcileActivationsResponse>
+  withdrawTargetArtifact(
+    input: WithdrawTargetArtifactRequest,
+  ): Promise<WithdrawTargetArtifactResponse>
   getSettings(settingsRef: string): Promise<SettingsResponse>
   putSettings(
     settingsRef: string,
@@ -542,6 +561,13 @@ export function createCustomizeClient(
     reconcileActivations: (input) =>
       request<ReconcileActivationsResponse>(
         '/api/customize/v1/activations/reconcile',
+        'POST',
+        input,
+      ),
+
+    withdrawTargetArtifact: (input) =>
+      request<WithdrawTargetArtifactResponse>(
+        '/api/customize/v1/targets/withdraw',
         'POST',
         input,
       ),
