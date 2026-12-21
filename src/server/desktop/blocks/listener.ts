@@ -7,8 +7,11 @@ import { BLOCK_DOCUMENT_STYLE } from '#/lib/blocks/document'
 import type { WorkspaceId } from '#/lib/workspace/types'
 import { importMapScript, runtimeModules, vendorModule } from './assets'
 import { framePolicy, outputFramePolicy } from './csp'
+import { OUTPUT_FRAME_PERMISSIONS, SECURITY_HEADERS } from './output-frame-contract'
 import type { BlockStore } from './store'
 import { readAppToken } from './tokens'
+
+export { OUTPUT_FRAME_BOOTSTRAP_PATH } from './output-frame-contract'
 
 /** What the listener needs to know about a workspace. */
 export interface BlockWorkspace {
@@ -26,13 +29,6 @@ export interface BlockListenerConfig {
   workspace: (id: WorkspaceId) => Promise<BlockWorkspace | null>
 }
 
-const SECURITY_HEADERS = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'no-referrer',
-  'cross-origin-resource-policy': 'cross-origin',
-  'cache-control': 'no-store',
-}
-
 /** Module scripts load with CORS; a sandboxed document's origin is `null`. */
 const SCRIPT_HEADERS = {
   ...SECURITY_HEADERS,
@@ -41,12 +37,6 @@ const SCRIPT_HEADERS = {
 }
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
-
-/** Credential-free bootstrap path served on the separate loopback block origin. */
-export const OUTPUT_FRAME_BOOTSTRAP_PATH = '/__output-frame/v2/'
-
-const OUTPUT_FRAME_PERMISSIONS =
-  'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
 
 const text = (status: number, body: string) =>
   new Response(body, {

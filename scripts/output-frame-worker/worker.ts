@@ -1,10 +1,10 @@
 import { BOOTSTRAP_HTML } from '@nteract/output-frame/bootstrap'
-import { outputFramePolicy } from './source/csp'
+import { outputFramePolicy } from '#/server/desktop/blocks/csp'
 import {
   OUTPUT_FRAME_BOOTSTRAP_PATH,
   OUTPUT_FRAME_PERMISSIONS,
   SECURITY_HEADERS,
-} from './listener-contract'
+} from '#/server/desktop/blocks/output-frame-contract'
 
 function appOrigin(value: unknown): string | undefined {
   if (typeof value !== 'string') return

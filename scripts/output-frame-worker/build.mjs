@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'esbuild'
@@ -11,17 +11,6 @@ export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex'
 
 export async function buildWorker() {
   const repo = join(import.meta.dirname, '../..')
-  const listener = await readFile(join(repo, 'src/server/desktop/blocks/listener.ts'), 'utf8')
-  const declarations = {
-    SECURITY_HEADERS: /^const SECURITY_HEADERS = \{[^{}]*\}/m,
-    OUTPUT_FRAME_BOOTSTRAP_PATH: /^export const OUTPUT_FRAME_BOOTSTRAP_PATH = '[^'\n]+'$/m,
-    OUTPUT_FRAME_PERMISSIONS: /^const OUTPUT_FRAME_PERMISSIONS =\s+'[^'\n]+'$/m,
-  }
-  const contract = Object.values(declarations).map((pattern) => {
-    const lines = listener.match(pattern)?.[0]
-    assert.ok(lines, 'Desktop listener header contract changed')
-    return lines.startsWith('export ') ? lines : 'export ' + lines
-  })
   // Preserve the virtual source names of the reviewed deployment bundle.
   const staging = await mkdtemp(join(tmpdir(), 'theorem-output-frame-'))
   try {
@@ -30,13 +19,13 @@ export async function buildWorker() {
       'worker.ts': 'scripts/output-frame-worker/worker.ts',
       'source/bootstrap.ts': 'packages/output-frame/src/bootstrap.ts',
       'source/lifecycle.ts': 'packages/output-frame/src/lifecycle.ts',
+      'listener-contract.ts': 'src/server/desktop/blocks/output-frame-contract.ts',
       'source/csp.ts': 'src/server/desktop/blocks/csp.ts',
       'source/document.ts': 'src/lib/blocks/document.ts',
     }
     await Promise.all(Object.entries(sources).map(([target, source]) =>
       copyFile(join(repo, source), join(staging, target)),
     ))
-    await writeFile(join(staging, 'listener-contract.ts'), contract.join('\n') + '\n')
     const { metafile, outputFiles } = await build({
       absWorkingDir: staging,
       entryPoints: ['worker.ts'],
@@ -48,11 +37,13 @@ export async function buildWorker() {
       format: 'esm',
       alias: {
         '@nteract/output-frame/bootstrap': './source/bootstrap.ts',
+        '#/server/desktop/blocks/csp': './source/csp.ts',
+        '#/server/desktop/blocks/output-frame-contract': './listener-contract.ts',
         '#/lib/blocks/document': './source/document.ts',
       },
     })
     assert.deepEqual(Object.keys(metafile.inputs).sort(),
-      [...Object.keys(sources), 'listener-contract.ts'].sort())
+      Object.keys(sources).sort())
     assert.deepEqual(metafile.outputs['worker.mjs'].imports, [])
     const bytes = outputFiles[0].contents
     assert.equal(digest(bytes), moduleDigest, 'Worker differs from the reviewed deployment module')
