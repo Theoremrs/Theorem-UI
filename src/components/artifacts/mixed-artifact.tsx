@@ -1,24 +1,29 @@
 // SOURCING: lib/program/media-api (react-query over Theorem's mixed artifact and media
 // routes), components/program/media-image for the authenticated bytes, lib/program/reuse,
 // the artifact panel's own store to open the larger view, coss Input and ui Button. An edit
-// binds a stored asset to a slot: a new revision of the artifact, never a new generation.
+// binds a stored asset or its crop (./crop-editor) to a slot: a new revision of the
+// artifact, never a new generation.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { useOpenMode } from '@/components/shell/modes'
 import type { RendererProps } from './artifact-registry'
+import { CropEditor } from './crop-editor'
 import { ArtifactPlacement, useArtifactView } from './artifact-view'
 import { ImageFileButton, MediaImage } from '@/components/program/media-image'
 import { Button } from '@/components/ui/button'
 import {
   bindSlot,
+  isRevisionConflict,
   mixedKey,
   uploadImage,
   useMixedArtifact,
 } from '@/lib/program/media-api'
-import type { MixedArtifact, MixedSlot } from '@/lib/program/media-api'
+import type { MixedSlot, SlotEdit } from '@/lib/program/media-api'
 import { useReuseImage } from '@/lib/program/reuse'
 import { describeError } from '@/lib/theorem/client'
+
+type SlotChange = Omit<SlotEdit, 'expectedRevision'>
 
 function Failure({ error }: { error: unknown }) {
   return error ? (
@@ -28,37 +33,90 @@ function Failure({ error }: { error: unknown }) {
   ) : null
 }
 
-function Slot({ artifactId, slot }: { artifactId: string; slot: MixedSlot }) {
+function Slot({
+  artifactId,
+  revision,
+  slot,
+}: {
+  artifactId: string
+  revision: number
+  slot: MixedSlot
+}) {
   const client = useQueryClient()
   const [another, setAnother] = useState('')
-  const adopt = (artifact: MixedArtifact) =>
-    client.setQueryData(mixedKey(artifactId), artifact)
-  const replace = useMutation({
-    mutationFn: async (file: File) =>
-      bindSlot(artifactId, slot.slotId, (await uploadImage(file)).assetId),
-    onSuccess: adopt,
-  })
-  const place = useMutation({
-    mutationFn: (target: string) => bindSlot(artifactId, target, slot.assetId),
+  const [cropping, setCropping] = useState<string>()
+  // An upload the slot did not take yet, kept so a refused edit loses nothing.
+  const [uploaded, setUploaded] = useState<string>()
+  const edit = useMutation({
+    mutationFn: ({ target, change }: { target: string; change: SlotChange }) =>
+      bindSlot(artifactId, target, {
+        ...change,
+        expectedRevision: revision,
+      }),
     onSuccess: (artifact) => {
-      adopt(artifact)
-      setAnother('')
+      client.setQueryData(mixedKey(artifactId), artifact)
+      setUploaded(undefined)
+    },
+    // Someone else changed the print: show what it is now and let the person decide.
+    onError: (error) => {
+      if (isRevisionConflict(error))
+        void client.invalidateQueries({ queryKey: mixedKey(artifactId) })
+    },
+  })
+  const upload = useMutation({
+    mutationFn: uploadImage,
+    onSuccess: (asset) => {
+      setUploaded(asset.assetId)
+      edit.mutate({ target: slot.slotId, change: { assetId: asset.assetId } })
     },
   })
   const reuse = useReuseImage()
+  const busy = upload.isPending || edit.isPending
+  const conflict = isRevisionConflict(edit.error)
+  const alt = slot.prompt || `Image in slot ${slot.slotId}`
   return (
     <li className="flex flex-col gap-2">
       <p className="text-xs font-medium text-ink">{slot.slotId}</p>
-      <MediaImage
-        assetId={slot.assetId}
-        alt={slot.prompt || `Image in slot ${slot.slotId}`}
-      />
+      {/* The draft belongs to the image it was drawn on: a replaced image ends it. */}
+      {cropping === slot.assetId ? (
+        <CropEditor
+          assetId={slot.assetId}
+          alt={alt}
+          crop={slot.crop}
+          saving={edit.isPending}
+          onSave={(crop) =>
+            edit.mutate({
+              target: slot.slotId,
+              change: { assetId: slot.assetId, crop },
+            })
+          }
+          onCancel={() => setCropping(undefined)}
+        />
+      ) : (
+        <MediaImage assetId={slot.assetId} crop={slot.crop} alt={alt} />
+      )}
+      {cropping && cropping !== slot.assetId && (
+        <p role="status" className="text-xs">
+          The image in this slot was replaced, so the crop you were drawing no
+          longer applies.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1">
+        <Button
+          size="xs"
+          variant="outline"
+          aria-pressed={cropping === slot.assetId}
+          onClick={() =>
+            setCropping(cropping === slot.assetId ? undefined : slot.assetId)
+          }
+        >
+          Crop
+        </Button>
         <ImageFileButton
           label={`Replace the image in ${slot.slotId}`}
           text="Replace image"
-          disabled={replace.isPending}
-          onPick={(file) => replace.mutate(file)}
+          disabled={busy}
+          onPick={(file) => upload.mutate(file)}
         />
         <Button
           size="xs"
@@ -73,7 +131,19 @@ function Slot({ artifactId, slot }: { artifactId: string; slot: MixedSlot }) {
         className="flex items-center gap-1"
         onSubmit={(event) => {
           event.preventDefault()
-          if (another.trim()) place.mutate(another.trim())
+          const target = another.trim()
+          if (target)
+            edit.mutate(
+              {
+                target,
+                change: {
+                  assetId: slot.assetId,
+                  // What is placed is what is shown.
+                  ...(slot.crop && { crop: slot.crop }),
+                },
+              },
+              { onSuccess: () => setAnother('') },
+            )
         }}
       >
         <Input
@@ -87,14 +157,62 @@ function Slot({ artifactId, slot }: { artifactId: string; slot: MixedSlot }) {
           type="submit"
           size="xs"
           variant="outline"
-          disabled={!another.trim() || place.isPending}
+          disabled={!another.trim() || busy}
         >
           Place there too
         </Button>
       </form>
-      <Failure error={replace.error ?? place.error ?? reuse.error} />
+      {conflict ? (
+        <p role="alert" className="text-xs text-destructive">
+          This print changed elsewhere, so your change was not saved. Revision{' '}
+          {revision} is shown; check it and apply your change again.
+        </p>
+      ) : (
+        <Failure error={edit.error} />
+      )}
+      {uploaded && !busy && edit.error && (
+        <Button
+          size="xs"
+          variant="outline"
+          className="self-start"
+          onClick={() =>
+            edit.mutate({
+              target: slot.slotId,
+              change: { assetId: uploaded },
+            })
+          }
+        >
+          Place the image you chose
+        </Button>
+      )}
+      <Failure error={upload.error ?? reuse.error} />
     </li>
   )
+}
+
+/** The print's images as they are now, each slot drawn as cropped. */
+export function PrintImages({ artifactId }: { artifactId: string }) {
+  const found = useMixedArtifact(artifactId)
+  if (found.error)
+    return (
+      <p role="alert" className="text-xs text-destructive">
+        Could not open this artifact. {describeError(found.error)}
+      </p>
+    )
+  if (!found.data)
+    return (
+      <p role="status" className="text-xs text-ink-faint">
+        Opening the artifact
+      </p>
+    )
+  return Object.values(found.data.mediaSlots).map((slot) => (
+    <MediaImage
+      key={slot.slotId}
+      assetId={slot.assetId}
+      crop={slot.crop}
+      alt={slot.prompt || `Image in slot ${slot.slotId}`}
+    />
+  ))
 }
 
 /** The editable print: its current revision, read from Theorem, with its slots. */
@@ -134,7 +252,12 @@ export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
       )}
       <ul className="flex flex-col gap-3">
         {slots.map((slot) => (
-          <Slot key={slot.slotId} artifactId={artifactId} slot={slot} />
+          <Slot
+            key={slot.slotId}
+            artifactId={artifactId}
+            revision={found.revision}
+            slot={slot}
+          />
         ))}
       </ul>
     </div>
@@ -143,7 +266,6 @@ export function MixedArtifactEditor({ artifactId }: { artifactId: string }) {
 
 /** The reply's own card: the artifact's images as they are now, and Edit. */
 export function MixedArtifactReply({ artifact, latest }: RendererProps) {
-  const found = useMixedArtifact(artifact.artifactId)
   const inline = useContext(ArtifactPlacement) === 'inline'
   const openMode = useOpenMode()
   const edit = () => {
@@ -164,23 +286,7 @@ export function MixedArtifactReply({ artifact, latest }: RendererProps) {
           Edit
         </Button>
       </div>
-      {found.error ? (
-        <p role="alert" className="text-xs text-destructive">
-          Could not open this artifact. {describeError(found.error)}
-        </p>
-      ) : !found.data ? (
-        <p role="status" className="text-xs text-ink-faint">
-          Opening the artifact
-        </p>
-      ) : (
-        Object.values(found.data.mediaSlots).map((slot) => (
-          <MediaImage
-            key={slot.slotId}
-            assetId={slot.assetId}
-            alt={slot.prompt || `Image in slot ${slot.slotId}`}
-          />
-        ))
-      )}
+      <PrintImages artifactId={artifact.artifactId} />
     </div>
   )
 }

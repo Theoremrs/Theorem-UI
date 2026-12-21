@@ -6,21 +6,30 @@ import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useFileSrc } from '@/hooks/use-attachment-src'
 import { useImageAsset } from '@/lib/program/media-api'
+import type { CropRect } from '@/lib/program/media-contracts'
 import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 
+/**
+ * An image asset, or the part of it a crop names. Cropping is drawing only: the stored
+ * bytes are the whole original.
+ */
 export function MediaImage({
   assetId,
   alt,
   className,
+  crop,
 }: {
   assetId: string
   alt: string
   className?: string
+  crop?: CropRect | null
 }) {
   const asset = useImageAsset(assetId)
   const src = useFileSrc(asset.data)
   const [undecodable, setUndecodable] = useState<string>()
+  // A cropped frame takes the shape of the part it shows, known once the image is read.
+  const [shape, setShape] = useState<number>()
   const failure = asset.error
     ? describeError(asset.error)
     : src && undecodable === src
@@ -48,6 +57,36 @@ export function MediaImage({
       <p role="status" className="text-xs text-ink-faint">
         Reading the image
       </p>
+    )
+  if (crop)
+    return (
+      <div
+        data-slot="cropped-image"
+        className={cn(
+          'w-full overflow-hidden rounded-md border border-separator bg-raised',
+          className,
+          // The frame's own shape sets its height; a height limit would distort it.
+          'max-h-none',
+        )}
+        style={{ aspectRatio: shape && (shape * crop.width) / crop.height }}
+      >
+        <img
+          src={src}
+          alt={alt}
+          onError={() => setUndecodable(src)}
+          onLoad={(event) =>
+            setShape(
+              event.currentTarget.naturalWidth /
+                event.currentTarget.naturalHeight,
+            )
+          }
+          className="max-w-none"
+          style={{
+            width: `${100 / crop.width}%`,
+            transform: `translate(${-crop.x * 100}%, ${-crop.y * 100}%)`,
+          }}
+        />
+      </div>
     )
   return (
     <img

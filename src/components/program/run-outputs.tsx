@@ -2,7 +2,10 @@
 // Dialog) around components/artifacts/mixed-artifact for Edit, the platform's details element
 // for provenance, lib/program/reuse, and ui Button.
 import { useState } from 'react'
-import { MixedArtifactEditor } from '@/components/artifacts/mixed-artifact'
+import {
+  MixedArtifactEditor,
+  PrintImages,
+} from '@/components/artifacts/mixed-artifact'
 import {
   Sheet,
   SheetHeader,
@@ -135,6 +138,7 @@ function ArtifactOutput({
           Edit
         </Button>
       </div>
+      <PrintImages artifactId={artifactId} />
       <Provenance
         rows={[...originRows(output, origin), ['Artifact', artifactId]]}
       />

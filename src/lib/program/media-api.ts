@@ -1,7 +1,9 @@
 // SOURCING: the platform's fetch against Theorem's media routes through this origin's proxy
 // (cookie in, bearer added server-side), ../theorem/route for CSRF and idempotency, and
 // @tanstack/react-query for the reads. An asset's bytes never change under its id.
+import { TheoremError } from '@theoremharness/sdk'
 import { useQuery } from '@tanstack/react-query'
+import type { CropRect } from './media-contracts'
 import {
   getRoute,
   ownOrigin,
@@ -54,6 +56,7 @@ export type MixedSlot = {
   assetId: string
   generationId: string
   prompt: string
+  crop?: CropRect | null
 }
 
 export type MixedArtifact = {
@@ -79,9 +82,26 @@ export function useMixedArtifact(artifactId: string) {
   })
 }
 
-/** Puts a stored asset in a slot: a new revision of the artifact, and no new generation. */
-export const bindSlot = (artifactId: string, slotId: string, assetId: string) =>
+/** What a slot edit asks for, against the revision the person was looking at. */
+export type SlotEdit = {
+  assetId: string
+  expectedRevision: number
+  /** Omitted keeps the crop of an unchanged asset; `null` removes it. */
+  crop?: CropRect | null
+}
+
+/**
+ * Puts a stored asset, or its crop, in a slot: a new revision of the artifact and no new
+ * generation. A revision that moved is refused, never written over.
+ */
+export const bindSlot = (artifactId: string, slotId: string, edit: SlotEdit) =>
   postJson<{ artifact: MixedArtifact }>(
     `${MIXED}/${encodeURIComponent(artifactId)}/slots/${encodeURIComponent(slotId)}`,
-    { assetId },
+    edit,
   ).then((answer) => answer.artifact)
+
+export const isRevisionConflict = (error: unknown) =>
+  error instanceof TheoremError &&
+  error.statusCode === 409 &&
+  (error.body as { code?: unknown } | undefined)?.code ===
+    'artifact_revision_conflict'

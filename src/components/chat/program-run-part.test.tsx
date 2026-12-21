@@ -390,7 +390,7 @@ test('the print shows its image, and placing it twice generates nothing', async 
   await click(buttonNamed(container, 'Place there too')!)
   await waitFor(() => container.textContent.includes('Revision 2'))
   const [bound] = fake.at('POST', SLOT)
-  expect(bound!.body).toEqual({ assetId: ASSET })
+  expect(bound!.body).toEqual({ assetId: ASSET, expectedRevision: 1 })
   expect(fake.at('POST', RUNS)).toEqual([])
   expect(fake.at('POST', '/api/media/v1/generate')).toEqual([])
 })

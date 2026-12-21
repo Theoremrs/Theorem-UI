@@ -117,6 +117,14 @@ export const isLiveRun = (status: string | undefined) => status === 'running'
 export const isFailedRun = (status: string | undefined) =>
   status !== undefined && FAILED_RUN.has(status)
 
+/** The part of an upright image a slot shows, in fractions of its width and height. */
+export type CropRect = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export type MediaValue = {
   assetId: string
   mediaType?: string
@@ -127,7 +135,11 @@ export type MediaValue = {
   originAssetId?: string
 }
 
-export type MixedValue = { artifactId: string; revision?: number; title?: string }
+export type MixedValue = {
+  artifactId: string
+  revision?: number
+  title?: string
+}
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
