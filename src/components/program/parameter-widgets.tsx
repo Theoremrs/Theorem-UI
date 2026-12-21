@@ -26,6 +26,7 @@ import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { uploadImage } from '@/lib/program/media-api'
 import { describeError } from '@/lib/theorem/client'
+import { cn } from '@/lib/utils'
 import type { ProgramNode } from '@/lib/program/contracts'
 import {
   declaredParameters,
@@ -209,15 +210,27 @@ function WidgetRow({
         (parameter.defaultValue === '' ? undefined : parameter.defaultValue),
     )
   const { title } = parameter
+  const long = parameter.control === 'textarea'
   const portLabel = onPort
     ? `Stop feeding ${title} from a port`
     : `Feed ${title} from a port`
   return (
-    <li className="flex min-h-8 items-center gap-2 px-3 text-xs">
+    <li
+      className={cn(
+        'flex min-h-8 items-center gap-2 px-3 text-xs',
+        long && 'flex-wrap justify-between py-1',
+      )}
+    >
       <span className="w-16 shrink-0 truncate text-ink-muted" title={title}>
         {title}
       </span>
-      <span className="flex min-w-0 flex-1 items-center">
+      {/* Writing gets the node's whole width, under its name. */}
+      <span
+        className={cn(
+          'flex min-w-0 flex-1 items-center',
+          long && 'order-last basis-full',
+        )}
+      >
         {parameter.control === 'combo' && (
           <ComboControl
             label={title}
