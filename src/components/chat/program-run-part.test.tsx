@@ -123,13 +123,17 @@ const finished = {
 }
 
 const load =
-  (layout: Record<string, unknown> = {}) =>
+  (latest: unknown = null, layout: Record<string, unknown> = {}) =>
   () => ({
     node_id: 'graph-1',
     content_id: 'content-1',
     program,
     layout,
+    latest_run: latest,
   })
+
+// What the server records on the saved program as it creates a run (contracts.md C8.3).
+const LATEST = { run_id: 'run-1', program_id: 'content-1', started_at_ms: 1 }
 
 // The part reads only its data; the rest of assistant-ui's part props are not its concern.
 const Part = ProgramRunPart as unknown as (props: {
@@ -137,16 +141,11 @@ const Part = ProgramRunPart as unknown as (props: {
 }) => ReactNode
 const card = (data: unknown) => <Part data={data} />
 
-test('approving sends the quoted graph once, keeps the run on it, and shows the image', async () => {
-  let layout: Record<string, unknown> = {}
+test('approving sends the quoted graph once, names its record, and shows the image', async () => {
   fake = installMediaFake({
     tools: {
-      load: () => load(layout)(),
+      load: load(),
       authorization: () => ({ authorization: null }),
-      save: (args) => {
-        layout = args.layout
-        return { node_id: 'graph-1', content_id: 'content-1' }
-      },
       run_result: () => finished,
     },
     routes: {
@@ -173,8 +172,9 @@ test('approving sends the quoted graph once, keeps the run on it, and shows the 
   expect(fake.at('POST', RUNS)).toHaveLength(1)
   expect(started!.body.approval_receipt_id).toBe('receipt-1')
   expect(started!.body.agency_proposal_id).toBe('proposal-1')
+  expect(started!.body.node_id).toBe('graph-1')
   expect(started!.body.options.invocation_id).toBe('chat:part-1')
-  expect(layout.last_run_id).toBe('run-1')
+  expect(fake.actions()).not.toContain('save')
   expect(buttonNamed(container, 'Open graph')).toBeDefined()
   expect(buttonNamed(container, 'Use as input')).toBeDefined()
   expect(container.textContent).toContain('Provenance')
@@ -182,9 +182,9 @@ test('approving sends the quoted graph once, keeps the run on it, and shows the 
   expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
-test('reopening the chat follows the run kept on the graph and starts no other', async () => {
+test('reopening the chat follows the run Theorem recorded and starts no other', async () => {
   fake = installMediaFake({
-    tools: { load: load({ last_run_id: 'run-1' }), run_result: () => finished },
+    tools: { load: load(LATEST), run_result: () => finished },
     routes: { [ASSET_ROUTE]: png },
   })
   const { container } = await view(card(part))
@@ -192,6 +192,59 @@ test('reopening the chat follows the run kept on the graph and starts no other',
   expect(buttonNamed(container, 'Approve and run')).toBeUndefined()
   expect(fake.at('POST', RUNS)).toEqual([])
   expect(fake.at('POST', APPROVALS)).toEqual([])
+  await cleanup()
+
+  // A graph saved before latest_run kept the pointer in its layout.
+  fake.restore()
+  fake = installMediaFake({
+    tools: {
+      load: load(null, { last_run_id: 'run-1' }),
+      run_result: () => finished,
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  const older = await view(card(part))
+  await waitFor(() => older.container.querySelector('img'))
+})
+
+test('a chat closed before the start answers finds the original run', async () => {
+  let release = () => {}
+  const answered = new Promise<void>((resolve) => (release = resolve))
+  let latest: unknown = null
+  let reached = false
+  fake = installMediaFake({
+    tools: {
+      load: () => load(latest)(),
+      authorization: () => ({ authorization: { approval_receipt_id: 'r' } }),
+      run_result: () => finished,
+    },
+    routes: {
+      [`POST ${RUNS}`]: async () => {
+        // The server records the run on the program before it answers 202.
+        latest = LATEST
+        reached = true
+        await answered
+        return { run_id: 'run-1' }
+      },
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const first = await view(card(part))
+  await click(
+    await waitFor(() => {
+      const button = buttonNamed(first.container, 'Approve and run')
+      return button && !button.disabled ? button : undefined
+    }),
+  )
+  await waitFor(() => reached)
+  // The page is gone before the 202 arrives.
+  await cleanup()
+
+  const again = await view(card(part))
+  await waitFor(() => again.container.querySelector('img'))
+  expect(buttonNamed(again.container, 'Approve and run')).toBeUndefined()
+  expect(fake.at('POST', RUNS)).toHaveLength(1)
+  release()
 })
 
 test('an image a running run has already made is shown while it runs', async () => {

@@ -35,10 +35,11 @@ import {
 } from '@/lib/program/api'
 import {
   authorizationFrom,
+  openGraph,
   openRunOptions,
   startProgramRun,
 } from '@/lib/program/run'
-import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { useProgramDoc } from '@/lib/program/store'
 import { EffectQuotes } from './effect-quotes'
 import { Choice, Labeled, Section, ToolError } from './section'
 
@@ -267,16 +268,16 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
   const manual = proposal.trigger_refs.length === 0
   const approve = useMutation({
     mutationFn: async () => {
-      // Another graph opened while Theorem answers must not be the one that runs.
-      const still = sameDocument()
+      // The graph as approved: it is the one that runs, even if closed meanwhile.
+      const graph = openGraph()
+      const options = openRunOptions()
       const authorization = await authorizationFrom(
         proposal.id,
         proposal.expires_at_ms,
       )
-      if (!still()) return
-      useProgramDoc.getState().setRunFailure(undefined)
+      if (graph?.still()) useProgramDoc.getState().setRunFailure(undefined)
       // The run is followed by the graph from here on, not by this card.
-      if (manual) void startProgramRun(openRunOptions(), authorization)
+      if (manual) void startProgramRun(options, authorization, graph)
     },
     onSettled: refresh,
   })

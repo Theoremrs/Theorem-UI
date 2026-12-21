@@ -5,7 +5,7 @@
 //
 // Theorem's `program_run` part: a graph chat saved for a media request. The run belongs to
 // Theorem, not to this message, so closing the chat loses nothing: the card finds the run
-// by the part, or by the pointer on the saved graph.
+// by the part, or by the latest run Theorem recorded on the saved graph.
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -19,6 +19,7 @@ import {
   loadProgram,
   programAuthorization,
   programKeys,
+  runPointer,
   runResult,
 } from '@/lib/program/api'
 import {
@@ -30,7 +31,6 @@ import type { ProgramRunPart as Part } from '@/lib/program/media-contracts'
 import {
   authorizationFrom,
   followRunEvents,
-  rememberRun,
   startDetachedRun,
 } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
@@ -87,9 +87,8 @@ function ProgramRunCard({ part }: { part: Part }) {
     queryFn: () => loadProgram(part.nodeId),
     retry: false,
   })
-  // The part names a run once Theorem started it; one approved here is kept on the graph.
-  const runId =
-    started ?? part.runId ?? saved.data?.layout?.last_run_id ?? undefined
+  // The part names a run once Theorem started it; one approved here is on the graph.
+  const runId = started ?? part.runId ?? runPointer(saved.data)
   const result = useQuery({
     queryKey: programKeys.result(runId),
     queryFn: () => runResult(runId!),
@@ -111,14 +110,19 @@ function ProgramRunCard({ part }: { part: Part }) {
       const authorization =
         (await programAuthorization(program)) ??
         (await authorizationFrom(part.proposalId!))
-      const id = await startDetachedRun(program, authorization, {
-        // One card starts one run, however often it is pressed or reloaded.
-        invocation_id: `chat:${part.partId}`,
-        pinned_nodes: saved.data!.layout?.pins ?? {},
-        tweaks: {},
-      })
+      // Carries on when the card is gone: Theorem records the run on the graph itself.
+      const id = await startDetachedRun(
+        program,
+        authorization,
+        {
+          // One card starts one run, however often it is pressed or reloaded.
+          invocation_id: `chat:${part.partId}`,
+          pinned_nodes: saved.data!.layout?.pins ?? {},
+          tweaks: {},
+        },
+        part.nodeId,
+      )
       setStarted(id)
-      await rememberRun(part.nodeId, id)
       return id
     },
     onSettled: () =>
@@ -230,7 +234,9 @@ function ProgramRunCard({ part }: { part: Part }) {
         </Failure>
       )}
       {status === 'parked' && (
-        <p role="status">The run is waiting on you. Open the graph to answer.</p>
+        <p role="status">
+          The run is waiting on you. Open the graph to answer.
+        </p>
       )}
       {status === 'finished' && result.data?.outputs.length === 0 && (
         <Failure>The run finished without a result to show.</Failure>

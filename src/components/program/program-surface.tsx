@@ -14,6 +14,7 @@ import type { ProgramNodeData } from '@/lib/program/flow'
 import {
   loadProgram,
   programKeys,
+  runPointer,
   saveProgram,
   validateEdge,
   validateProgram,
@@ -182,11 +183,6 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   const diagnostics = useProgramDoc((doc) => doc.diagnostics)
   const proposal = useProgramDoc((doc) => doc.proposal)
   const { error: saveError, flush } = useAutosave()
-  // The pointer to a run is saved as it arrives, not after the autosave pause: a page
-  // closed right after Run has to find that run again. Declared after useAutosave, so its
-  // save is already waiting when this runs.
-  const lastRun = useProgramDoc((doc) => doc.layout.last_run_id)
-  useEffect(() => flush(), [lastRun, flush])
   const verdict = useProgramDoc((doc) => doc.verdict)
   useProgramLint(nodeId)
   useProgramValidation()
@@ -217,8 +213,9 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
       applied.current = answer
       if (pending()) return
       useProgramDoc.getState().open(answer, positions)
-      if (answer.layout?.last_run_id) {
-        void reattachProgramRun(answer.layout.last_run_id)
+      const pointer = runPointer(answer)
+      if (pointer) {
+        void reattachProgramRun(pointer)
       }
       const byId = new Map(answer.program.nodes.map((node) => [node.id, node]))
       void Promise.all(

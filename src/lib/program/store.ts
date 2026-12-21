@@ -666,11 +666,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       outcomes: {},
     }),
   runStarted: (runId) =>
-    set((doc) => ({
-      run: doc.run && { ...doc.run, runId },
-      layout: { ...doc.layout, last_run_id: runId },
-      revision: doc.revision + 1,
-    })),
+    set((doc) => ({ run: doc.run && { ...doc.run, runId } })),
   runEvent: (event) =>
     set((doc) => {
       if (!doc.run) return {}

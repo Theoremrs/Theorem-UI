@@ -135,7 +135,6 @@ export function RunRail() {
   const edited = useProgramDoc(
     (doc) => doc.definitionRevision !== doc.savedDefinition,
   )
-  const lastRunId = useProgramDoc((doc) => doc.layout.last_run_id)
   const operations = useOperations()
   const blocked = program ? blockedNodes(program, operations) : []
   const unapproved = program ? needsApproval(program, operations) : false
@@ -166,7 +165,7 @@ export function RunRail() {
     receipt && (edited || (contentId && receipt.program_id !== contentId)),
   )
   const following = run?.active && runId
-  const unwatched = run?.detached && lastRunId
+  const unwatched = run?.detached ? run.runId : undefined
   return (
     <>
       <Section title="Run">
@@ -216,7 +215,7 @@ export function RunRail() {
               <Button
                 size="xs"
                 variant="outline"
-                onClick={() => void reattachProgramRun(lastRunId!)}
+                onClick={() => void reattachProgramRun(unwatched!)}
               >
                 Follow again
               </Button>
@@ -225,7 +224,7 @@ export function RunRail() {
               size="xs"
               variant="destructive"
               disabled={cancel.isPending}
-              onClick={() => cancel.mutate((runId ?? lastRunId)!)}
+              onClick={() => cancel.mutate((runId ?? unwatched)!)}
             >
               Cancel run
             </Button>

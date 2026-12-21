@@ -9,7 +9,7 @@ import {
 } from '../../../test/media-theorem'
 import { Route as mediaProxy } from '@/routes/api/media/v1/$'
 import { proxyHandlers } from '@/server/theorem-proxy'
-import { approveProposal, issueGrant } from './api'
+import { approveProposal, issueGrant, loadProgram, runPointer } from './api'
 import type { CatalogEntry, ProgramDefinition } from './contracts'
 import { blockedBy, mediaValue, mixedValue } from './media-contracts'
 import type { OperationDescriptor } from './media-contracts'
@@ -273,25 +273,30 @@ describe('following the original run', () => {
     expect(useProgramDoc.getState().layout.last_run_id).toBeUndefined()
   })
 
-  test('a graph closed before the start answered still learns its run', async () => {
+  test('a graph closed before the start answers is found again from Theorem', async () => {
     let release = () => {}
     const answered = new Promise<void>((resolve) => (release = resolve))
-    let savedLayout: any
+    // As the server does (contracts.md C8.3): the record has the run before the 202.
+    let latest: unknown = null
     fake = installMediaFake({
       tools: {
         load: () => ({
           node_id: 'graph-1',
           content_id: 'content-1',
           program: starter('authorization_commit'),
-          layout: { nodes: { generate: { x: 1, y: 2 } } },
+          layout: null,
+          latest_run: latest,
         }),
-        save: (args) => {
-          savedLayout = args.layout
-          return { node_id: 'graph-1', content_id: 'content-1' }
-        },
       },
       routes: {
-        'POST /api/environment/v1/program-runs': async () => {
+        'POST /api/environment/v1/program-runs': async (_, request) => {
+          const body = await request.clone().json()
+          if (body.node_id === 'graph-1')
+            latest = {
+              run_id: 'run-7',
+              program_id: 'content-1',
+              started_at_ms: 1,
+            }
           await answered
           return { run_id: 'run-7' }
         },
@@ -302,13 +307,19 @@ describe('following the original run', () => {
     useProgramDoc.getState().close()
     release()
     await starting
-    expect(savedLayout).toEqual({
-      nodes: { generate: { x: 1, y: 2 } },
-      last_run_id: 'run-7',
-    })
+    expect(runPointer(await loadProgram('graph-1'))).toBe('run-7')
+    // The graph was never written just to keep the pointer.
+    expect(fake.actions()).not.toContain('save')
   })
 
-  test('an open graph records the run it started', async () => {
+  test('only a graph saved before latest_run is read from its layout', () => {
+    const loaded = (extra: object) =>
+      ({ layout: { last_run_id: 'old' }, ...extra }) as never
+    expect(runPointer(loaded({}))).toBe('old')
+    expect(runPointer(loaded({ latest_run: { run_id: 'new' } }))).toBe('new')
+  })
+
+  test('an open graph follows the run it started and writes nothing for it', async () => {
     fake = installMediaFake({
       tools: {
         run_receipt: () => ({
@@ -326,8 +337,11 @@ describe('following the original run', () => {
     })
     open({})
     await startProgramRun({})
-    expect(useProgramDoc.getState().layout.last_run_id).toBe('run-8')
+    const [started] = fake.at('POST', '/api/environment/v1/program-runs')
+    expect(started!.body.node_id).toBe('graph-1')
     expect(useProgramDoc.getState().receipt?.run_id).toBe('run-8')
+    expect(useProgramDoc.getState().revision).toBe(0)
+    expect(fake.actions()).not.toContain('save')
   })
 })
 

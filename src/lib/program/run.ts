@@ -5,12 +5,7 @@
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError, hasStatus, mutate, theorem } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
-import {
-  approveProposal,
-  loadProgram,
-  loadRunReceipt,
-  saveProgram,
-} from './api'
+import { approveProposal, loadRunReceipt } from './api'
 import type { ProgramAuthorization } from './api'
 import type { ProgramDefinition } from './contracts'
 import { isFailedRun } from './media-contracts'
@@ -91,37 +86,33 @@ export async function authorizationFrom(
   }
 }
 
+/** The open graph as it is now, so a start that waits still runs this one and no other. */
+export function openGraph() {
+  const { program, nodeId } = useProgramDoc.getState()
+  return program && { program, nodeId, still: sameDocument() }
+}
+
 /**
  * Starts a run and answers its id. The request carries no abort signal: Theorem admits and
- * owns the run whether or not this page is still there to hear the answer.
+ * owns the run whether or not this page is still there to hear the answer, and with the
+ * saved program's `node_id` it records the run there before it answers.
  */
 export async function startDetachedRun(
   program: ProgramDefinition,
   authorization: ProgramAuthorization,
   options: Record<string, unknown>,
+  nodeId: string | undefined,
 ): Promise<string> {
   const started = await mutate((headers) =>
     theorem().programs.startRun({
       ...headers,
       program,
       ...authorization,
+      ...(nodeId && { node_id: nodeId }),
       options: { invocation_id: crypto.randomUUID(), ...options },
     }),
   )
   return started.run_id
-}
-
-/**
- * Keeps the run on its saved graph, for a run started while that graph is not the open one.
- * The saved program is read first, so nothing edited since is written over.
- */
-export async function rememberRun(nodeId: string, runId: string) {
-  const saved = await loadProgram(nodeId)
-  await saveProgram(
-    saved.program,
-    { ...saved.layout, last_run_id: runId },
-    nodeId,
-  )
 }
 
 /** The node that stopped a run says why better than the run's summary of it can. */
@@ -177,28 +168,35 @@ function refusedNode(error: unknown) {
   return data?.node_ids?.[0]
 }
 
-/** Start a run in Theorem and follow its events until it settles. */
+/**
+ * Start a run in Theorem and follow its events until it settles. `graph` is what was open
+ * when the person asked; if another has opened since, the run starts and is left to Theorem.
+ */
 export async function startProgramRun(
   options: Record<string, unknown>,
   authorization: ProgramAuthorization = {},
+  graph = openGraph(),
 ) {
+  if (!graph) return
+  const { program, nodeId, still } = graph
+  if (!still()) {
+    await startDetachedRun(program, authorization, options, nodeId)
+    return
+  }
   stopFollowing()
   const controller = new AbortController()
   following = controller
-  const { program, nodeId } = useProgramDoc.getState()
-  if (!program) return
-  const still = sameDocument()
   const start = ++latestStart
   useProgramDoc.getState().beginRun()
   try {
-    const runId = await startDetachedRun(program, authorization, options)
-    if (!still()) {
-      // Closed before the answer: the graph still has to find this run again.
-      if (nodeId) await rememberRun(nodeId, runId)
-      return
-    }
-    // A newer start owns the document; this run is left to Theorem.
-    if (start !== latestStart) return
+    const runId = await startDetachedRun(
+      program,
+      authorization,
+      options,
+      nodeId,
+    )
+    // Closed, or a newer start owns the document: this run is left to Theorem.
+    if (!still() || start !== latestStart) return
     useProgramDoc.getState().runStarted(runId)
     if (controller.signal.aborted) return
     await settle(

@@ -36,8 +36,15 @@ export type ProgramLayout = {
   groups?: Array<CanvasGroup>
   /** Waypoints an edge is routed through, in canvas coordinates. */
   reroutes?: Record<string, Array<Waypoint>>
-  /** The latest run, so reopening the program picks it back up. */
+  /** Where graphs saved before `latest_run` kept their run. Read only. */
   last_run_id?: string
+}
+
+/** The run Theorem recorded on the saved program when it was started with its `node_id`. */
+export type LatestRun = {
+  run_id: string
+  program_id: string
+  started_at_ms: number
 }
 
 export type Waypoint = { x: number; y: number }
@@ -97,7 +104,12 @@ export type LoadedProgram = {
   content_id: string
   layout: ProgramLayout | null
   status?: string
+  latest_run?: LatestRun | null
 }
+
+/** The run to pick back up: Theorem's record of it, else what an older graph kept. */
+export const runPointer = (loaded: LoadedProgram | undefined) =>
+  loaded?.latest_run?.run_id ?? loaded?.layout?.last_run_id
 
 export type EdgeVerdict = {
   status: 'compatible' | 'undetermined' | 'mismatch'

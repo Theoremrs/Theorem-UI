@@ -348,3 +348,41 @@ test('the canvas shows what a run has made while it is still running', async () 
   release()
   await act(() => following)
 })
+
+test('a canvas closed while approval is answered still starts that graph, and only it', async () => {
+  let release = () => {}
+  const approving = new Promise<void>((resolve) => (release = resolve))
+  let asked = false
+  fake = installMediaFake({
+    tools: { agency_proposals: () => ({ proposals: [proposal] }) },
+    routes: {
+      [`POST ${APPROVALS}`]: async () => {
+        asked = true
+        await approving
+        return { approval_receipt_id: 'receipt-3' }
+      },
+      [`POST ${RUNS}`]: () => ({ run_id: 'run-5' }),
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const { container } = await view(<ApprovalSection />)
+  await click(await waitFor(() => buttonNamed(container, 'Approve and run')))
+  await waitFor(() => asked)
+  await cleanup()
+  // Another graph is opened before the approval comes back.
+  useProgramDoc.getState().open(
+    {
+      node_id: 'graph-2',
+      content_id: 'content-2',
+      program: { ...program('advisory', 'advisory'), name: 'Other' },
+      layout: null,
+    },
+    {},
+  )
+  release()
+  await waitFor(() => fake!.at('POST', RUNS).length === 1)
+  const [started] = fake.at('POST', RUNS)
+  expect(started!.body.node_id).toBe('graph-1')
+  expect(started!.body.program.name).toBe('Courtyard')
+  expect(useProgramDoc.getState().run).toBeUndefined()
+})
