@@ -3,6 +3,7 @@
 import { createContext, useContext, useMemo } from 'react'
 import { isPageNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
+import { hasOwnNotice, ReadOnlyNotice } from './note-actions'
 import { NoteExcerpt } from './note-excerpt'
 import { noteItem } from './note-sections'
 import { NotePageEditor } from './page/note-page-editor'
@@ -27,6 +28,7 @@ export function NoteEditor({
   autoFocus,
   className,
   toolsKey,
+  notice = true,
 }: {
   note: Note
   slice?: PageSlice
@@ -35,8 +37,11 @@ export function NoteEditor({
   className?: string
   /** The workspace pane this editor is in, for its caret/scroll place. */
   toolsKey?: string
-  onAsk?: () => void
-  margin?: { shown: boolean }
+  /**
+   * Say, above the page, when it cannot be edited, and offer to make it editable when that can be done. A
+   * host that already says so (the Notes panel's banner) turns it off.
+   */
+  notice?: boolean
 }) {
   // A query block in the note runs for the object it sits in: the object
   // whose page holds the note, else the note itself.
@@ -57,6 +62,21 @@ export function NoteEditor({
     )
   return (
     <EmbeddedNoteAncestorsContext value={nextAncestors}>
+      {notice && !note.editable && (
+        <div
+          role="status"
+          data-read-only-notice=""
+          className="flex items-center gap-2 px-3 py-1.5 text-xs text-ink-muted"
+        >
+          {hasOwnNotice(note) ? (
+            <ReadOnlyNotice note={note} />
+          ) : (
+            <span>
+              Read only. Theorem marks this document read-only, or an agent wrote it.
+            </span>
+          )}
+        </div>
+      )}
       <HostObjectContext value={host}>
         <NotePageEditor
           note={note}

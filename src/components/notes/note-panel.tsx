@@ -309,6 +309,7 @@ export function NotePanel({
             {page && <NoteProperties documentId={documentId} />}
             <NoteEditor
               note={note.data}
+              notice={false}
               className={
                 page ? 'note-page pt-6' : 'mx-auto max-w-3xl px-2 py-4'
               }
