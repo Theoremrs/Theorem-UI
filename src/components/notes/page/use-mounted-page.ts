@@ -21,6 +21,7 @@ import type {
   EditorJsLike,
 } from 'editorjs-cn/controller'
 import { pageOwner } from '@/lib/pages/editorcn-owner'
+import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { PageOwner } from '@/lib/pages/editorcn-owner'
 import { describeError } from '@/lib/theorem/client'
 import { noteKey, noteLibraryKey, onLeavePage, useNoteStatus } from '@/lib/theorem/notes'
@@ -303,6 +304,13 @@ function attachController(
   setters.setWrites({
     read: (id) => blockView(document.session.doc, id).attrs,
     write: (id, attrs) => owner.setAttrs(id, attrs, { fromTool: true }),
+    replace: (id, kind, attrs) =>
+      owner.edit('choose a section', (session) => {
+        const old = blockView(session.doc, id)
+        const made = newBlockId()
+        session.createBlock(made, { kind, attrs }, old.parent, { at: 'after', block: id })
+        session.trashBlock(id)
+      }),
   })
 }
 

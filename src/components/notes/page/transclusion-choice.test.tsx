@@ -1,23 +1,16 @@
-// SOURCING: bun:test over happy-dom, the workspace render harness, the test pages server (a host note's page
-// and sync) and the Files and Documents v2 fake (the transcluded note), all behind the real clients.
+// SOURCING: bun:test over happy-dom, the workspace render harness and the Files and Documents v2 fake
+// (notes/blocks/fake-vault) behind the real clients: the host note and the transcluded note are both in it.
 //
 // A transclusion of a section the note names twice, or no longer names, can be mended in place: the person
-// picks the section it shows, without leaving the page that holds it.
+// picks the section it shows, without leaving the page that holds it, and the choice lasts.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import * as A from '@automerge/automerge'
-import { createBlock, createPage } from '@theorem/automerge-editorjs'
+import { blockView, outline } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { fakeVault } from '@/components/notes/blocks/fake-vault'
-import { pagesServer } from '@/lib/sync/automerge/test-pages'
-import type { PagesServer } from '@/lib/sync/automerge/test-pages'
-import type { Note } from '@/lib/theorem/notes'
-import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
-import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
-import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
-import { closeEngineDocuments } from '../engine/document'
-import type { EngineDocumentDeps } from '../engine/document'
-import { NotePageEditor } from './note-page-editor'
+import { useNote } from '@/lib/theorem/notes'
+import { closeEngineDocuments, openEngineDocument } from '../engine/document'
+import { NoteEditor } from '../note-editor'
 
 const { happyDOM } = window as unknown as { happyDOM: { setURL: (url: string) => void } }
 beforeAll(() => happyDOM.setURL('http://localhost:3000/'))
@@ -27,61 +20,40 @@ afterEach(async () => {
   await closeEngineDocuments()
 })
 
-const HOST = 'host-note'
-
-function depsFor(server: PagesServer): EngineDocumentDeps {
-  const database = memoryDatabase(new Map())
-  return {
-    sync: {
-      routes: server,
-      store: (account) => createLocalStore({ directory: account, account, open: async () => database }),
-      scope: async () => ({ account: 't1:p1', tenant: 't1' }),
-    },
-    registration: async () => registrationJson,
-    csrfToken: async () => server.csrf,
-  }
+function Open({ id }: { id: string }) {
+  const note = useNote(id)
+  return note.data ? <NoteEditor note={note.data} /> : <p>loading</p>
 }
 
-const hostNote = (server: PagesServer): Note => ({
-  documentId: HOST,
-  title: 'Host',
-  markdown: 'Host',
-  savedMarkdown: 'Host',
-  revision: { position: 1n, contentDigest: 'sha256:x' },
-  canonical: A.save(server.doc),
-  documentKind: 'authored',
-  editable: true,
-  origin: { kind: 'user_authored' } as Note['origin'],
-  retired: false,
-})
-
+/** A note holding one transclusion of `heading` in note `g`, as the Markdown fence a note is made from. */
 const host = (heading: string) =>
-  pagesServer({
-    documentId: HOST,
-    page: A.change(createPage('seed'), (doc) => {
-      createBlock(
-        doc,
-        'tx',
-        { kind: 'transclusion', attrs: { source: JSON.stringify({ type: 'document', id: 'g', heading }), body: '' } },
-        null,
-        { at: 'last' },
-      )
-    }),
-  })
+  `\`\`\`theorem-transclusion\n${JSON.stringify({
+    source: JSON.stringify({ type: 'document', id: 'g', heading }),
+    body: '',
+  })}\n\`\`\`\n`
 
 const GUIDE = '# Guide\n\n## Setup\n\nFirst setup section.\n\n## Setup\n\nSecond setup section.\n\n## Use\n\nRun it.\n'
 
+const sources = async () => {
+  const doc = await openEngineDocument('host')
+  return outline(doc.session.doc)
+    .ordered.map(([id]) => blockView(doc.session.doc, id))
+    .filter((view) => view.kind === 'transclusion')
+    .map((view) => JSON.parse(String(view.attrs.source)) as { type: string; id: string; heading: string; headingBlockId?: string })
+}
+
+const button = (container: HTMLElement, text: string) =>
+  [...container.querySelectorAll<HTMLElement>('[data-bind-heading-id]')].find((candidate) =>
+    candidate.textContent.includes(text),
+  )!
+
 test('a transclusion of a heading named twice offers the sections in place, and shows the one picked', async () => {
-  const restore = fakeVault({ g: GUIDE }, { pages: true }).install()
+  const restore = fakeVault({ host: host('Setup'), g: GUIDE }, { pages: true }).install()
   try {
-    const server = host('Setup')
-    const { container } = await render(<NotePageEditor note={hostNote(server)} deps={depsFor(server)} />)
+    const { container } = await render(<Open id="host" />)
     await waitFor(() => container.querySelector('[data-slice-ambiguous]'))
-    const second = [...container.querySelectorAll<HTMLElement>('[data-bind-heading-id]')].find((button) =>
-      button.textContent.startsWith('Section 2'),
-    )!
     await act(async () => {
-      second.click()
+      button(container, 'Section 2').click()
     })
     await waitFor(() => container.textContent.includes('Second setup section.'))
     expect(container.textContent).not.toContain('First setup section.')
@@ -92,16 +64,12 @@ test('a transclusion of a heading named twice offers the sections in place, and 
 }, 30000)
 
 test('a transclusion of a heading that is not in the note offers its headings in place', async () => {
-  const restore = fakeVault({ g: GUIDE }, { pages: true }).install()
+  const restore = fakeVault({ host: host('Gone'), g: GUIDE }, { pages: true }).install()
   try {
-    const server = host('Gone')
-    const { container } = await render(<NotePageEditor note={hostNote(server)} deps={depsFor(server)} />)
+    const { container } = await render(<Open id="host" />)
     await waitFor(() => container.querySelector('[data-slice-missing]'))
-    const use = [...container.querySelectorAll<HTMLElement>('[data-bind-heading-id]')].find((button) =>
-      button.textContent.includes('Use'),
-    )!
     await act(async () => {
-      use.click()
+      button(container, 'Use').click()
     })
     await waitFor(() => container.textContent.includes('Run it.'))
     expect(container.querySelector('[data-slice-missing]')).toBeNull()
@@ -109,3 +77,40 @@ test('a transclusion of a heading that is not in the note offers its headings in
     restore()
   }
 }, 30000)
+
+test('one undo brings the old reference back, and a section chosen for a transclusion lasts when the note is closed and opened again', async () => {
+  const restore = fakeVault({ host: host('Setup'), g: GUIDE }, { pages: true }).install()
+  try {
+    const first = await render(<Open id="host" />)
+    await waitFor(() => first.container.querySelector('[data-slice-ambiguous]'))
+    await act(async () => {
+      button(first.container, 'Section 2').click()
+    })
+    await waitFor(() => first.container.textContent.includes('Second setup section.'))
+    // The reference now names the section: a new block, the old one gone.
+    expect(await sources()).toEqual([expect.objectContaining({ heading: 'Setup', headingBlockId: expect.any(String) })])
+
+    // One undo is the old reference again.
+    const doc = await openEngineDocument('host')
+    await act(async () => {
+      doc.owner.history.undo()
+    })
+    await waitFor(() => first.container.querySelector('[data-slice-ambiguous]'), { timeout: 8000 })
+    expect(await sources()).toEqual([{ type: 'document', id: 'g', heading: 'Setup' }])
+
+    // Chosen again, then closed once the note is durable and opened again from what the server holds.
+    await act(async () => {
+      button(first.container, 'Section 2').click()
+    })
+    await waitFor(() => first.container.textContent.includes('Second setup section.'))
+    await doc.flush()
+    cleanup()
+    await closeEngineDocuments()
+    const again = await render(<Open id="host" />)
+    await waitFor(() => again.container.textContent.includes('Second setup section.'), { timeout: 8000 })
+    expect(again.container.textContent).not.toContain('First setup section.')
+    expect(again.container.querySelector('[data-slice-ambiguous]')).toBeNull()
+  } finally {
+    restore()
+  }
+}, 40000)

@@ -41,6 +41,11 @@ export interface KindWrites {
    * The binding keeps the view rather than redrawing it.
    */
   write: (blockId: string, attrs: Record<string, unknown>) => ExecuteResult
+  /**
+   * A block made again with other attributes, the old one gone, as one undo step: for a field the page
+   * writes once and keeps (a transclusion's `source`).
+   */
+  replace: (blockId: string, kind: string, attrs: Record<string, unknown>) => ExecuteResult
 }
 
 /** Every Notes-kind block the editor shows, drawn in its own block's element. */
@@ -104,7 +109,7 @@ export function KindView({
           />
         )
       default:
-        return <ProjectionView slot={slot} />
+        return <ProjectionView slot={slot} writes={writes} />
     }
   })()
   return (
@@ -525,16 +530,22 @@ export function referenceOf(source: unknown): ProjectionReference | undefined {
 function TransclusionLiveView({
   reference,
   fallback,
+  keep,
 }: {
   reference: ProjectionReference
   fallback: ReactNode
+  /** Makes a chosen section last, in the note that holds the transclusion. */
+  keep: (chosen: PageSlice) => void
 }) {
   const ancestors = useContext(EmbeddedNoteAncestorsContext)
   const cyclic = ancestors.has(reference.id)
   const note = useNote(cyclic ? '' : reference.id)
-  // The reference's `source` is written once and kept, so a section chosen here is this view's, kept while
-  // the note is open, not written back.
+  // A section chosen here shows at once, and lasts once the host note has written it into the reference.
   const [chosen, setChosen] = useState<PageSlice>()
+  const choose = (next: PageSlice) => {
+    setChosen(next)
+    keep(next)
+  }
   const record = reference as unknown as Record<string, unknown>
   const heading =
     typeof record.heading === 'string' && record.heading
@@ -546,13 +557,15 @@ function TransclusionLiveView({
       : typeof record.blockId === 'string' && record.blockId
         ? record.blockId
         : undefined
+  const headingBlockId =
+    typeof record.headingBlockId === 'string' && record.headingBlockId ? record.headingBlockId : undefined
   if (cyclic || !note.data) return <>{fallback}</>
   const slice: PageSlice | undefined = block
     ? { block }
     : chosen !== undefined
       ? chosen
       : heading
-        ? { heading, lockSectionRootHeading: true }
+        ? { heading, ...(headingBlockId !== undefined && { headingBlockId }), lockSectionRootHeading: true }
         : undefined
   return (
     <div
@@ -562,7 +575,7 @@ function TransclusionLiveView({
       <NoteEditor
         note={note.data}
         slice={slice}
-        onBindSlice={block || !heading ? undefined : setChosen}
+        onBindSlice={block || !heading ? undefined : choose}
       />
     </div>
   )
@@ -573,7 +586,7 @@ function TransclusionLiveView({
  * editor over that note (or its slice); a pinned transclusion stays strictly read-only at its pinned
  * snapshot; a saved artifact uses its installed renderer; the rest show what the page holds.
  */
-function ProjectionView({ slot }: { slot: KindSlot }) {
+function ProjectionView({ slot, writes }: { slot: KindSlot; writes: KindWrites }) {
   const reference = referenceOf(slot.attrs.source)
   if (
     ArtifactRenderer !== undefined &&
@@ -622,7 +635,17 @@ function ProjectionView({ slot }: { slot: KindSlot }) {
     pinnedRevision === undefined &&
     !slot.readOnly
   ) {
-    return <TransclusionLiveView reference={reference} fallback={fallback} />
+    return (
+      <TransclusionLiveView
+        reference={reference}
+        fallback={fallback}
+        keep={(chosen) => {
+          // The reference's `source` is written once, so the choice is a new block that names the section.
+          const source = JSON.stringify({ ...reference, heading: chosen.heading, headingBlockId: chosen.headingBlockId })
+          writes.replace(slot.blockId, slot.kind, { ...slot.attrs, source })
+        }}
+      />
+    )
   }
   return fallback
 }
