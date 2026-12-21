@@ -482,9 +482,9 @@ test('blank composer stays disabled, and Shift+Enter starts a new line without s
     )
   })
   expect(sent).toHaveLength(0)
-  // Shift+Enter splits a new line block in the editor; the message carries the draft text.
-  expect(input.querySelectorAll('[data-block-id]')).toHaveLength(2)
-  expect(composerText().trim()).toBe('Draft')
+  // Shift+Enter is a line break inside the block; a break at the end is not sent.
+  expect(input.querySelectorAll('[data-block-id]')).toHaveLength(1)
+  expect(composerText()).toBe('Draft')
 })
 
 test('the arrow keys move through the tools, and Escape closes the list and keeps the text', async () => {

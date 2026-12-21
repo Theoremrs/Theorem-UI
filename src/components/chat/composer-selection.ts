@@ -25,7 +25,7 @@ import type { CursorAnchor, PageSession } from '@theorem/automerge-editorjs'
 import { safeHref } from '@/components/assistant-ui/utils/href'
 import { caretOffsets } from './composer-dom'
 import type { BlockId } from './composer-draft'
-import { linkHref } from './composer-projection'
+import { linkHref } from '@/lib/pages/markdown-blocks'
 
 /** One mark the toolbar offers: the roster's tool, named as it is declared. */
 export interface SelectionMark {

@@ -255,7 +255,7 @@ async function fence(block: HTMLElement) {
   for (const character of '```') await typeKey(block, character)
 }
 
-/** Shift+Enter: the line after this one, which is where the caret lands. */
+/** Shift+Enter: a line break in the block. */
 async function breakLine(block: HTMLElement) {
   await act(async () => {
     block.dispatchEvent(
@@ -268,6 +268,12 @@ async function breakLine(block: HTMLElement) {
     )
     await Bun.sleep(10)
   })
+}
+
+/** Shift+Enter twice: a blank line, which is the next paragraph. */
+async function nextParagraph(block: HTMLElement) {
+  await breakLine(block)
+  await breakLine(block)
 }
 
 test('three backticks make a code block at once, and its word is its language', async () => {
@@ -304,7 +310,7 @@ test('three backticks make a code block at once, and its word is its language', 
 test('a fence word is written when a send arrives before it is ended', async () => {
   const { container, sent, block } = await mounted('Draft')
   await placeCaret(block)
-  await breakLine(block)
+  await nextParagraph(block)
   const next = await waitFor(
     () => container.querySelectorAll<HTMLElement>('[data-block-id]')[1],
   )
@@ -325,7 +331,7 @@ test('a fence word is written when a send arrives before it is ended', async () 
 test('a fence word is written when the caret leaves the block', async () => {
   const { container, sent, block } = await mounted('Draft')
   await placeCaret(block)
-  await breakLine(block)
+  await nextParagraph(block)
   const next = await waitFor(
     () => container.querySelectorAll<HTMLElement>('[data-block-id]')[1],
   )

@@ -34,6 +34,17 @@ test('sent user documents render headings, lists, marks, code and hard breaks', 
   )
 })
 
+test('a line break the person typed shows as a line break', async () => {
+  const { container } = await render(
+    <UserMarkdown text={'cd app\nbun test\n\n- one\n- two'} />,
+  )
+  const paragraph = container.querySelector('p')!
+  expect(paragraph.innerHTML).toBe('cd app<br>\nbun test')
+  expect(
+    [...container.querySelectorAll('li')].map((li) => li.textContent),
+  ).toEqual(['one', 'two'])
+})
+
 test('safe Markdown escapes display as literal text, not as raw backslashes or formatting', async () => {
   const { container } = await render(
     <UserMarkdown

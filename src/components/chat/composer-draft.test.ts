@@ -15,8 +15,8 @@ import {
   blockAttrs,
   blockText,
   exitCodeOps,
-  importComposerBlocks,
 } from './composer-draft'
+import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
 import { capturedRegistration } from './composer-registration'
 import {
   modelOffset,
@@ -111,15 +111,56 @@ describe('the provider projection', () => {
     expect(code.text).toBe('```ts\nconst a = 1\nconst b = 2\n```')
   })
 
-  test('typed punctuation cannot become Markdown of its own', () => {
+  const project = (text: string, marks: never[] = []) =>
+    projectComposerBlock({ kind: 'paragraph', text, marks, attrs: {} }).text
+
+  test('typed punctuation goes out as typed when Markdown reads it as the same text', () => {
+    expect(project('2 * 3 is 6, a_b stays a_b')).toBe(
+      '2 * 3 is 6, a_b stays a_b',
+    )
     expect(
-      projectComposerBlock({
-        kind: 'paragraph',
-        text: '2 * 3 is 6, a_b stays a_b',
-        marks: [],
-        attrs: {},
-      }).text,
-    ).toBe('2 \\* 3 is 6, a\\_b stays a\\_b')
+      project('run snake_case_fn on C:\\temp with 2*3 and arr[0] and ~/x and a_b'),
+    ).toBe('run snake_case_fn on C:\\temp with 2*3 and arr[0] and ~/x and a_b')
+    expect(project('see https://example.com/a_b_c?x=1')).toBe(
+      'see https://example.com/a_b_c?x=1',
+    )
+  })
+
+  test('typed punctuation Markdown would read as formatting is escaped, and only that', () => {
+    expect(project('keep *this* and snake_case_fn')).toBe(
+      'keep \\*this\\* and snake_case_fn',
+    )
+    expect(project('say _hi_ to a_b')).toBe('say \\_hi\\_ to a_b')
+    expect(project('a [link](https://x.y) typed')).toBe(
+      'a \\[link](https://x.y) typed',
+    )
+    expect(project('call `fn` and ~~gone~~')).toBe(
+      'call \\`fn\\` and \\~\\~gone\\~\\~',
+    )
+    // A backslash before punctuation would be an escape; before a letter it is a backslash.
+    expect(project('C:\\temp and \\* star')).toBe('C:\\temp and \\\\* star')
+  })
+
+  test('a line break the person typed is a line break', () => {
+    expect(project('cd app\nbun test')).toBe('cd app\nbun test')
+    expect(project('- one\n- two')).toBe('- one\n- two')
+  })
+
+  test('code is written as it is, whatever it holds', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'run a_b*c now',
+      marks: [{ start: 4, end: 9, mark: 'code', value: true }],
+      attrs: {},
+    })
+    expect(projected.text).toBe('run `a_b*c` now')
+    const ticks = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'a`b',
+      marks: [{ start: 0, end: 3, mark: 'code', value: true }],
+      attrs: {},
+    })
+    expect(ticks.text).toBe('``a`b``')
   })
 
   test('a directive is written as it is, brackets and all', () => {
@@ -208,7 +249,7 @@ describe('the provider projection', () => {
 
   test('a written link reads back as the same link', () => {
     const text = 'the [docs **page**](https://example.com/docs "The docs") end'
-    const [spec] = importComposerBlocks(text)
+    const [spec] = importMarkdownBlocks(text)
     expect(spec!.text).toBe('the docs page end')
     expect(spec!.marks).toEqual([
       { start: 9, end: 13, mark: 'bold', value: true },
@@ -216,12 +257,10 @@ describe('the provider projection', () => {
         start: 4,
         end: 13,
         mark: 'link',
-        // The page stores a link's href string; a Markdown title is not part
-        // of the page format.
-        value: 'https://example.com/docs',
+        value: { href: 'https://example.com/docs', title: 'The docs' },
       },
     ])
-    // The words and the address survive the round trip; the title does not.
+    // The words, the address and the title survive the round trip.
     expect(
       projectComposerBlock({
         kind: 'paragraph',
@@ -229,7 +268,7 @@ describe('the provider projection', () => {
         marks: spec!.marks!,
         attrs: {},
       }).text,
-    ).toBe('the [docs **page**](https://example.com/docs) end')
+    ).toBe('the [docs **page**](https://example.com/docs "The docs") end')
   })
 
   test('a caret is read through the map, not guessed from serialized text', () => {
@@ -279,6 +318,44 @@ describe('the draft', () => {
     expect(draft.projections - before).toBe(1)
   })
 
+  describe('what a caret move and a keystroke cost', () => {
+    const long = Array.from({ length: 120 }, (_, n) => `para_${n} with *star*`)
+
+    test('a caret move renders nothing', () => {
+      draft.reset(long.join('\n\n'))
+      const blocks = draft.blocks()
+      expect(draft.text.length).toBeGreaterThan(0)
+      const before = draft.projections
+      for (const block of blocks) {
+        draft.offsetOf(block.id, 0)
+        draft.offsetOf(block.id, 4)
+      }
+      draft.positionOf(draft.text.length >> 1)
+      expect(draft.projections - before).toBe(0)
+    })
+
+    test('a keystroke renders the one block it was typed in, in a long draft', () => {
+      draft.reset(long.join('\n\n'))
+      const block = draft.blocks()[60]!.id
+      expect(draft.text.length).toBeGreaterThan(0)
+      const before = draft.projections
+      draft.session.insertText(block, 5, 'x')
+      expect(draft.text).toContain('\n\npara_x60 with *star*\n\n')
+      // Markup characters make the block read its own Markdown back to check
+      // what it may send as typed; that is still the one block, once.
+      expect(draft.projections - before).toBe(1)
+    })
+
+    test('text with nothing to escape is not read back at all', () => {
+      draft.reset('plain words')
+      const block = only().id
+      const before = draft.projections
+      draft.session.insertText(block, 5, 'x')
+      expect(draft.text).toBe('plainx words')
+      expect(draft.projections - before).toBe(1)
+    })
+  })
+
   test('the caret offset is a typed position', () => {
     draft.reset('**bold** tail')
     const block = draft.blocks()[0]!.id
@@ -322,7 +399,7 @@ describe('the draft', () => {
   })
 
   test('the draft imports the shapes a message has', () => {
-    const specs = importComposerBlocks(
+    const specs = importMarkdownBlocks(
       '## Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```ts\nconst a = 1\n```\n\n---',
     )
     expect(specs.map((spec) => spec.kind)).toEqual([

@@ -10,25 +10,25 @@
 // at submission, of the draft as it stood.
 import {
   blockView,
-  createPage,
   marksOf,
   outline,
   pageCapabilities,
   PageSession,
 } from '@theorem/automerge-editorjs'
 import type { MarkExpand, PageCapabilities } from '@theorem/automerge-editorjs'
-import { fromMarkdown } from 'mdast-util-from-markdown'
-import type { List, PhrasingContent, Root, RootContent } from 'mdast'
-import { CHECKED_ATTR } from './composer-registration'
+import { buildPage, newBlockId } from '@/lib/pages/markdown-blocks'
+import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
 import {
   BLOCK_SEPARATOR,
-  linkHref,
   modelOffset,
   projectComposerBlock,
   projectionOffset,
 } from './composer-projection'
 import type { ProjectedBlock, ProjectionMark } from './composer-projection'
 import type { BlockRegistration } from './composer-registration'
+
+export { newBlockId }
 
 /** The kind a fresh draft starts with. */
 export const DEFAULT_KIND = 'paragraph'
@@ -79,14 +79,6 @@ export interface ComposerDraftOptions {
   readonly peer?: string
 }
 
-/** A block to create, in the page schema's own terms. */
-export interface DraftBlockSpec {
-  readonly kind: string
-  readonly text: string
-  readonly attrs?: Readonly<Record<string, unknown>>
-  readonly marks?: readonly ProjectionMark[]
-}
-
 /**
  * One semantic edit against the page. The composer's grammar and controls
  * produce these; `applyDraftOperations` writes them as one undo step.
@@ -129,11 +121,6 @@ export type DraftOperation =
       readonly text: string
       readonly attrs?: Readonly<Record<string, unknown>>
     }
-
-/** A page block id unique to this client. */
-export function newBlockId(): BlockId {
-  return `b-${crypto.randomUUID()}`
-}
 
 /** How a mark grows when text is typed at its edge. */
 const expandForMark = (mark: string): MarkExpand =>
@@ -209,6 +196,74 @@ export function applyDraftOperations(
     },
     options,
   )
+}
+
+/** The paragraphs of a pasted text: a blank line ends one, a line break stays in it. */
+export function pastedParagraphs(text: string): string[] {
+  const body = text.replace(/\r\n?/gu, '\n').replace(/\n+$/u, '')
+  return body === '' ? [] : body.split(/\n[ \t]*(?:\n[ \t]*)+/u)
+}
+
+/** A place in the draft: a block and an offset in its text. */
+export interface DraftPlace {
+  readonly block: BlockId
+  readonly index: number
+}
+
+/**
+ * Write pasted paragraphs at a place, replacing `remove` characters there, as
+ * one undo step. The first goes in at the place; each later one starts a
+ * block of its own, and what followed the place ends up after the last.
+ * Returns where the caret belongs: after the last character written.
+ */
+export function writeParagraphs(
+  session: PageSession,
+  capabilities: PageCapabilities,
+  at: DraftPlace,
+  remove: number,
+  paragraphs: readonly string[],
+): DraftPlace {
+  return session.batch(`composer:write:${at.block}`, () => {
+    if (remove > 0) session.deleteText(at.block, at.index, remove)
+    let place = at
+    paragraphs.forEach((text, n) => {
+      if (n > 0) {
+        const block = newBlockId()
+        session.splitBlock(place.block, place.index, block, capabilities)
+        place = { block, index: 0 }
+      }
+      if (text !== '') session.insertText(place.block, place.index, text)
+      place = { block: place.block, index: place.index + text.length }
+    })
+    return place
+  })
+}
+
+/**
+ * Shift+Enter: a line break inside the block, plain `\n` in what is sent. On a
+ * line that is already empty it ends the block instead (a blank line is a new
+ * paragraph, and the way out of a list or a quote); a heading is one line, so
+ * it always does.
+ */
+export function breakLine(
+  session: PageSession,
+  capabilities: PageCapabilities,
+  at: DraftPlace,
+): DraftPlace {
+  const view = blockView(session.doc, at.block)
+  const onEmptyLine =
+    at.index > 0 &&
+    view.text[at.index - 1] === '\n' &&
+    (at.index === view.text.length || view.text[at.index] === '\n')
+  if (view.kind !== 'heading' && !onEmptyLine)
+    return writeParagraphs(session, capabilities, at, 0, ['\n'])
+  const block = newBlockId()
+  session.batch(`composer:break:${at.block}`, () => {
+    const index = onEmptyLine ? at.index - 1 : at.index
+    if (onEmptyLine) session.deleteText(at.block, index, 1)
+    session.splitBlock(at.block, index, block, capabilities)
+  })
+  return { block, index: 0 }
 }
 
 /** A block's visible children in sibling order. */
@@ -504,13 +559,18 @@ export class ComposerDraft {
     this.order = order
     const starts: number[] = []
     let text = ''
-    for (const id of order) {
+    // Blank blocks at the end are where the person is about to write, not
+    // something they wrote: the message does not carry them.
+    const sent = order.length - trailingBlanks(order, this.session)
+    for (const id of order.slice(0, sent)) {
       if (starts.length > 0) text += BLOCK_SEPARATOR
       starts.push(text.length)
       text += kept.get(id)?.text ?? ''
     }
+    while (starts.length < order.length) starts.push(text.length)
     this.starts = starts
-    this.assembled = text
+    // A line break the person left at the very end is not part of the message.
+    this.assembled = text.replace(/\n+$/u, '')
     this.dirty = false
   }
 
@@ -527,52 +587,41 @@ export class ComposerDraft {
 
   /** Build a fresh page for the import boundary. */
   private build(text?: string): PageSession['doc'] {
-    const parsed = text === undefined ? [] : importComposerBlocks(text)
-    const specs: readonly DraftBlockSpec[] =
-      parsed.length === 0 ? [{ kind: DEFAULT_KIND, text: '' }] : parsed
-    const session = new PageSession(createPage(this.actor))
-    const ids = specs.map(() => newBlockId())
-    session.batch('draft:import', (tx) => {
-      specs.forEach((spec, index) => {
-        tx.createBlock(
-          ids[index]!,
-          {
-            kind: spec.kind,
-            text: spec.text,
-            ...(spec.attrs === undefined ? {} : { attrs: spec.attrs }),
-          },
-          null,
-          { at: 'last' },
-        )
-      })
-      specs.forEach((spec, index) => {
-        const id = ids[index]!
-        const allowed = new Set(
-          this.capabilities.kinds
-            .get(spec.kind)
-            ?.marks.map((mark) => mark.key) ?? [],
-        )
-        for (const mark of spec.marks ?? []) {
-          if (!allowed.has(mark.mark)) continue
-          const value =
-            typeof mark.value === 'string' || mark.value === true
-              ? mark.value
-              : mark.mark === 'link'
-                ? (linkHref(mark.value) ?? true)
-                : true
-          tx.setMark(
-            id,
-            mark.start,
-            mark.end,
-            mark.mark,
-            value,
-            expandForMark(mark.mark),
-          )
-        }
-      })
-    })
-    return session.doc
+    const specs = text === undefined ? [] : importMarkdownBlocks(text)
+    return buildPage(
+      this.actor,
+      specs.map((spec) => offered(spec, this.capabilities)),
+      this.capabilities,
+      'draft:import',
+    )
   }
+}
+
+/** A block with only the marks its kind declares: a mark it does not is dropped, not written as another. */
+function offered(spec: BlockSpec, capabilities: PageCapabilities): BlockSpec {
+  const allowed = new Set(
+    capabilities.kinds.get(spec.kind)?.marks.map((mark) => mark.key) ?? [],
+  )
+  return {
+    ...spec,
+    marks: (spec.marks ?? []).filter((mark) => allowed.has(mark.mark)),
+  }
+}
+
+/** Whether a block holds nothing a person would send (a divider and a code block, even empty, are something). */
+function blank(session: PageSession, id: BlockId): boolean {
+  const block = blockView(session.doc, id)
+  return (
+    block.kind !== 'divider' && block.kind !== 'code' && block.text.trim() === ''
+  )
+}
+
+/** How many of the blocks, counted from the last, are blank. */
+function trailingBlanks(order: readonly BlockId[], session: PageSession): number {
+  let count = 0
+  while (count < order.length && blank(session, order[order.length - 1 - count]!))
+    count += 1
+  return count
 }
 
 /**
@@ -591,192 +640,3 @@ export function exitCodeOps(block: BlockId): DraftOperation[] {
     },
   ]
 }
-
-/**
- * The blocks a Markdown text describes.
- *
- * This is the composer's import boundary -- a reopened draft, an edited
- * message, a committed transcript -- so it is allowed to parse the whole text:
- * what it must not be is the path a keystroke takes. Inline marks become the
- * canonical marks the roster declares; a mark the roster does not declare is
- * dropped rather than written as something else.
- */
-export function importComposerBlocks(text: string): DraftBlockSpec[] {
-  if (text.trim() === '') return []
-  const root: Root = fromMarkdown(text)
-  const specs: DraftBlockSpec[] = []
-  for (const node of root.children) {
-    const spec = blockOf(node)
-    if (spec !== undefined) specs.push(spec)
-  }
-  return specs
-}
-
-function blockOf(node: RootContent): DraftBlockSpec | undefined {
-  switch (node.type) {
-    case 'paragraph': {
-      const inline = inlineOf(node.children)
-      return inline.text === '' ? undefined : { kind: DEFAULT_KIND, ...inline }
-    }
-    case 'heading':
-      return {
-        kind: 'heading',
-        attrs: { level: node.depth },
-        ...inlineOf(node.children),
-      }
-    case 'code': {
-      const code = node
-      return {
-        kind: 'code',
-        text: code.value,
-        ...(code.lang ? { attrs: { language: code.lang } } : {}),
-      }
-    }
-    case 'blockquote': {
-      const parts: string[] = []
-      const marks: ProjectionMark[] = []
-      let at = 0
-      for (const child of node.children) {
-        if (child.type !== 'paragraph') continue
-        if (parts.length > 0) {
-          parts.push('\n')
-          at += 1
-        }
-        const inline = inlineOf(child.children)
-        parts.push(inline.text)
-        marks.push(
-          ...inline.marks.map((mark) => ({
-            ...mark,
-            start: mark.start + at,
-            end: mark.end + at,
-          })),
-        )
-        at += inline.text.length
-      }
-      return { kind: 'quote', text: parts.join(''), marks }
-    }
-    case 'list':
-      return listOf(node)
-    case 'thematicBreak':
-      return { kind: 'divider', text: '' }
-    default:
-      return undefined
-  }
-}
-
-function listOf(list: List): DraftBlockSpec | undefined {
-  const ordered = list.ordered === true
-  const isChecklist =
-    !ordered && list.children.some((item) => typeof item.checked === 'boolean')
-  const lines: string[] = []
-  const marks: ProjectionMark[] = []
-  const flags: boolean[] = []
-  let at = 0
-  for (const item of list.children) {
-    const text: string[] = []
-    const itemMarks: ProjectionMark[] = []
-    for (const child of item.children) {
-      if (child.type !== 'paragraph') continue
-      const inline = inlineOf(child.children)
-      text.push(inline.text)
-      itemMarks.push(...inline.marks)
-    }
-    if (text.length === 0 && !isChecklist) continue
-    const body = text.join('\n')
-    if (lines.length > 0) at += 1
-    lines.push(body)
-    flags.push(item.checked === true)
-    for (const mark of itemMarks)
-      marks.push({
-        ...mark,
-        start: mark.start + at,
-        end: mark.end + at,
-      })
-    at += body.length
-  }
-  if (lines.length === 0) return undefined
-  if (isChecklist) {
-    return {
-      kind: 'checklist',
-      text: lines.join('\n'),
-      attrs: { [CHECKED_ATTR]: flags },
-      marks,
-    }
-  }
-  return {
-    kind: 'list',
-    text: lines.join('\n'),
-    ...(ordered ? { attrs: { style: 'ordered' } } : {}),
-    marks,
-  }
-}
-
-/** The text of inline nodes, and the marks over it, by offset into that text. */
-function inlineOf(nodes: readonly PhrasingContent[]): {
-  text: string
-  marks: ProjectionMark[]
-} {
-  let text = ''
-  const marks: ProjectionMark[] = []
-  for (const node of nodes) {
-    const start = text.length
-    switch (node.type) {
-      case 'text':
-        text += node.value
-        break
-      case 'inlineCode':
-        text += node.value
-        marks.push({ start, end: text.length, mark: 'code', value: true })
-        break
-      case 'strong':
-      case 'emphasis':
-      case 'delete': {
-        const inner = inlineOf(node.children)
-        text += inner.text
-        marks.push(...shift(inner.marks, start))
-        marks.push({
-          start,
-          end: text.length,
-          mark:
-            node.type === 'strong'
-              ? 'bold'
-              : node.type === 'emphasis'
-                ? 'italic'
-                : 'strike',
-          value: true,
-        })
-        break
-      }
-      case 'link': {
-        const inner = inlineOf(node.children)
-        text += inner.text
-        marks.push(...shift(inner.marks, start))
-        // A page link's value is its href string. The page format does not
-        // carry a Markdown link title.
-        marks.push({
-          start,
-          end: text.length,
-          mark: 'link',
-          value: node.url,
-        })
-        break
-      }
-      case 'break':
-        text += '\n'
-        break
-      default:
-        break
-    }
-  }
-  return { text, marks }
-}
-
-const shift = (
-  marks: readonly ProjectionMark[],
-  by: number,
-): ProjectionMark[] =>
-  marks.map((mark) => ({
-    ...mark,
-    start: mark.start + by,
-    end: mark.end + by,
-  }))

@@ -1,18 +1,15 @@
-// SOURCING: mdast-util-from-markdown (the Markdown import), @theorem/automerge-editorjs (`createPage`,
+// SOURCING: @theorem/automerge-editorjs (`createPage`,
 // `createBlock`, `setMark`) and ./write-specs (the writing of blocks into a page),
 // with packages/document-engine's `DEFAULT_KIND`.
 //
-// A page made from blocks, and a composer draft's blocks from its Markdown: the boundary where text from
-// elsewhere becomes blocks. It parses the whole text once; no keystroke takes this path. A note's Markdown,
-// which holds more kinds than a draft, is read by ./note-markdown.
+// A page made from blocks. The blocks a person's Markdown describes are read by ./markdown-import (a
+// composer draft), and a note's Markdown, which holds more kinds, by ./note-markdown.
 import * as A from '@automerge/automerge'
 import { createBlock, createPage, setMark } from '@theorem/automerge-editorjs'
 import type {
   PageCapabilities,
   PageDocument,
 } from '@theorem/automerge-editorjs'
-import { fromMarkdown } from 'mdast-util-from-markdown'
-import type { List, PhrasingContent, Root, RootContent } from 'mdast'
 import { writeSpecs, writerOver } from './write-specs'
 
 const DEFAULT_KIND = 'paragraph'
@@ -65,175 +62,3 @@ export function buildPage(
     )
   })
 }
-
-/**
- * The blocks a Markdown text describes.
- *
- * The import boundary for a composer's reopened draft, an edited
- * message, a committed transcript -- so it is allowed to parse the whole text:
- * what it must not be is the path a keystroke takes. Inline marks become the
- * canonical marks the roster declares; a mark the roster does not declare is
- * dropped rather than written as something else.
- */
-export function importMarkdownBlocks(text: string): BlockSpec[] {
-  if (text.trim() === '') return []
-  const root: Root = fromMarkdown(text)
-  const specs: BlockSpec[] = []
-  for (const node of root.children) {
-    const spec = blockOf(node)
-    if (spec !== undefined) specs.push(spec)
-  }
-  return specs
-}
-
-function blockOf(node: RootContent): BlockSpec | undefined {
-  switch (node.type) {
-    case 'paragraph': {
-      const inline = inlineOf(node.children)
-      return inline.text === '' ? undefined : { kind: DEFAULT_KIND, ...inline }
-    }
-    case 'heading':
-      return {
-        kind: 'heading',
-        attrs: { level: node.depth },
-        ...inlineOf(node.children),
-      }
-    case 'code': {
-      const code = node
-      return {
-        kind: 'code',
-        text: code.value,
-        ...(code.lang ? { attrs: { language: code.lang } } : {}),
-      }
-    }
-    case 'blockquote': {
-      const parts: string[] = []
-      const marks: MarkSpan[] = []
-      let at = 0
-      for (const child of node.children) {
-        if (child.type !== 'paragraph') continue
-        if (parts.length > 0) {
-          parts.push('\n')
-          at += 1
-        }
-        const inline = inlineOf(child.children)
-        parts.push(inline.text)
-        marks.push(
-          ...inline.marks.map((mark) => ({
-            ...mark,
-            start: mark.start + at,
-            end: mark.end + at,
-          })),
-        )
-        at += inline.text.length
-      }
-      return { kind: 'quote', text: parts.join(''), marks }
-    }
-    case 'list':
-      return listOf(node)
-    case 'thematicBreak':
-      return { kind: 'divider', text: '' }
-    default:
-      return undefined
-  }
-}
-
-function listOf(list: List): BlockSpec | undefined {
-  const ordered = list.ordered === true
-  const lines: string[] = []
-  const marks: MarkSpan[] = []
-  let at = 0
-  for (const item of list.children) {
-    const text: string[] = []
-    const itemMarks: MarkSpan[] = []
-    for (const child of item.children) {
-      if (child.type !== 'paragraph') continue
-      const inline = inlineOf(child.children)
-      text.push(inline.text)
-      itemMarks.push(...inline.marks)
-    }
-    if (text.length === 0) continue
-    const body = text.join('\n')
-    if (lines.length > 0) at += 1
-    lines.push(body)
-    for (const mark of itemMarks)
-      marks.push({
-        ...mark,
-        start: mark.start + at,
-        end: mark.end + at,
-      })
-    at += body.length
-  }
-  if (lines.length === 0) return undefined
-  return {
-    kind: 'list',
-    text: lines.join('\n'),
-    ...(ordered ? { attrs: { style: 'ordered' } } : {}),
-    marks,
-  }
-}
-
-/** The text of inline nodes, and the marks over it, by offset into that text. */
-function inlineOf(nodes: readonly PhrasingContent[]): {
-  text: string
-  marks: MarkSpan[]
-} {
-  let text = ''
-  const marks: MarkSpan[] = []
-  for (const node of nodes) {
-    const start = text.length
-    switch (node.type) {
-      case 'text':
-        text += node.value
-        break
-      case 'inlineCode':
-        text += node.value
-        marks.push({ start, end: text.length, mark: 'code', value: true })
-        break
-      case 'strong':
-      case 'emphasis': {
-        const inner = inlineOf(node.children)
-        text += inner.text
-        marks.push(...shift(inner.marks, start))
-        marks.push({
-          start,
-          end: text.length,
-          mark: node.type === 'strong' ? 'bold' : 'italic',
-          // A boolean mark is written as `true`: a null value is no mark.
-          value: true,
-        })
-        break
-      }
-      case 'link': {
-        const inner = inlineOf(node.children)
-        text += inner.text
-        marks.push(...shift(inner.marks, start))
-        // The page keeps a link's address; its title is not kept, as the
-        // server's own Markdown import does not keep it.
-        marks.push({
-          start,
-          end: text.length,
-          mark: 'link',
-          value: {
-            href: node.url,
-            ...(node.title ? { title: node.title } : {}),
-          },
-        })
-        break
-      }
-      case 'break':
-        text += '\n'
-        break
-      default:
-        break
-    }
-  }
-  return { text, marks }
-}
-
-const shift = (marks: readonly MarkSpan[], by: number): MarkSpan[] =>
-  marks.map((mark) => ({
-    ...mark,
-    start: mark.start + by,
-    end: mark.end + by,
-  }))

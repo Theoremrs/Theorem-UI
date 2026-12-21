@@ -56,11 +56,14 @@ import {
   DEFAULT_KIND,
   applyDraftOperations,
   blockText,
+  breakLine,
   childIds,
   newBlockId,
   parentOf,
+  pastedParagraphs,
+  writeParagraphs,
 } from './composer-draft'
-import type { DraftOperation } from './composer-draft'
+import type { DraftOperation, DraftPlace } from './composer-draft'
 import { composerPageTools } from './composer-page-tools'
 import { capturedRegistration, markDefinitions } from './composer-registration'
 import type { BlockRegistration } from './composer-registration'
@@ -412,38 +415,79 @@ export function ComposerEngine({
     }
   }, [controls, active])
 
-  /** Write text at the caret of the block the caret is in, or at the end. */
+  /**
+   * Where a gesture lands when no caret is read: the end of the draft.
+   *
+   * The browser states the caret through the selection; a gesture that arrives
+   * without one (a refocused block, a test) still belongs to the last line the
+   * person was writing.
+   */
+  const here = (
+    draft: ComposerDraft,
+  ): { block: string; at: number; to: number; element: HTMLElement } | null => {
+    const focused = activeBlock(holder.current)
+    if (focused !== null) {
+      const block = focused.dataset.blockId
+      const offsets = block === undefined ? null : caretOffsets(focused)
+      if (block !== undefined && offsets !== null)
+        return { block, at: offsets.start, to: offsets.end, element: focused }
+    }
+    const last = draft.blocks().at(-1)
+    if (last === undefined) return null
+    const element = holder.current?.querySelector<HTMLElement>(
+      `[data-block-id="${last.id}"]`,
+    )
+    if (element === null || element === undefined) return null
+    const size = blockText(draft.session, last.id).length
+    return { block: last.id, at: size, to: size, element }
+  }
+
+  /**
+   * Write text at the caret of the block the caret is in, or at the end.
+   *
+   * A line break in the text stays in its block; a blank line starts a new
+   * paragraph (a block of its own).
+   */
   const write = (text: string): HTMLElement | null => {
     const draft = draftRef.current
     if (draft === null || text === '') return null
     bridgeRef.current?.flush()
-    const element = activeBlock(holder.current)
-    const block = element?.dataset.blockId
-    if (element === null || block === undefined) {
-      draft.insert(text)
-      const last = draft.blocks().at(-1)
-      return last === undefined
-        ? null
-        : (holder.current?.querySelector<HTMLElement>(
-            `[data-block-id="${last.id}"]`,
-          ) ?? null)
-    }
+    const caret = here(draft)
+    if (caret === null) return null
     // In a code block the text goes in where that editor's caret is; the view
     // writes it to the draft itself, as one edit.
-    const code = codeSurfaceOf(element)
+    const code = codeSurfaceOf(caret.element)
     if (code !== null) {
       code.insert(text)
-      return element
+      return caret.element
     }
-    const offsets = caretOffsets(element)
-    const at = offsets?.start ?? blockText(draft.session, block).length
-    applyDraftOperations(
-      draft.session,
-      draft.capabilities,
-      [{ type: 'text', block, index: at, remove: 0, insert: text }],
-      `composer:write:${block}`,
-    )
-    setCaretOffset(element, at + text.length)
+    try {
+      return landed(
+        writeParagraphs(
+          draft.session,
+          draft.capabilities,
+          { block: caret.block, index: caret.at },
+          caret.to - caret.at,
+          pastedParagraphs(text),
+        ),
+      )
+    } catch {
+      // The last block takes no text (a divider): the draft starts one.
+      draft.insert(text)
+      return caret.element
+    }
+  }
+
+  /** Put the caret where a write ended, in the block element that holds it. */
+  const landed = (place: DraftPlace): HTMLElement | null => {
+    const element =
+      holder.current?.querySelector<HTMLElement>(
+        `[data-block-id="${place.block}"]`,
+      ) ?? null
+    if (element !== null) {
+      element.focus()
+      setCaretOffset(element, place.index)
+    }
     return element
   }
 
@@ -616,36 +660,6 @@ export function ComposerEngine({
   }, [])
 
   /**
-   * Where a gesture lands when no caret is read: the end of the draft.
-   *
-   * The browser states the caret through the selection; a gesture that arrives
-   * without one (a refocused block, a test) still belongs to the last line the
-   * person was writing.
-   */
-  const here = (
-    draft: ComposerDraft,
-  ): { block: string; at: number; element: HTMLElement } | null => {
-    const focused = activeBlock(holder.current)
-    if (focused !== null) {
-      const block = focused.dataset.blockId
-      const offsets = block === undefined ? null : caretOffsets(focused)
-      if (block !== undefined && offsets !== null)
-        return { block, at: offsets.start, element: focused }
-    }
-    const last = draft.blocks().at(-1)
-    if (last === undefined) return null
-    const element = holder.current?.querySelector<HTMLElement>(
-      `[data-block-id="${last.id}"]`,
-    )
-    if (element === null || element === undefined) return null
-    return {
-      block: last.id,
-      at: blockText(draft.session, last.id).length,
-      element,
-    }
-  }
-
-  /**
    * Open the code block a fence line states, in place of the line.
    *
    * A fence a person types is opened on its third backtick, by the interaction
@@ -687,33 +701,23 @@ export function ComposerEngine({
     )
   }
 
-  /** Break the block at the caret, carrying the rest into the one after it. */
-  const split = () => {
+  /** Shift+Enter: a line break in the block, or the end of it on an empty line. */
+  const lineBreak = () => {
     const draft = draftRef.current
     if (draft === null) return
     bridgeRef.current?.flush()
     const caret = here(draft)
     if (caret === null) return
-    const block = caret.block
-    const parent = parentOf(draft.session, block)
-    const index = childIds(draft.session, parent).indexOf(block)
+    let place: DraftPlace
     try {
-      draft.session.splitBlock(
-        block,
-        caret.at,
-        newBlockId(),
-        draft.capabilities,
-      )
+      place = breakLine(draft.session, draft.capabilities, {
+        block: caret.block,
+        index: caret.at,
+      })
     } catch {
       return
     }
-    const next = childIds(draft.session, parent)[index + 1]
-    if (next === undefined) return
-    focusBlock(
-      holder.current?.querySelector<HTMLElement>(`[data-block-id="${next}"]`) ??
-        null,
-      'start',
-    )
+    landed(place)
   }
 
   // Ahead of the block's own keys: Enter sends, Shift+Enter breaks the line,
@@ -832,7 +836,7 @@ export function ComposerEngine({
       if (event.shiftKey) {
         event.preventDefault()
         event.stopPropagation()
-        split()
+        lineBreak()
         return
       }
       if (event.altKey) return

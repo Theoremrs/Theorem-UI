@@ -81,26 +81,25 @@ test('editing and sending preserves literal Markdown punctuation', async () => {
     'Use \\*literal\\* and \\[brackets\\](https://example.com).',
     '!',
   )
+  // Escaped where Markdown would read formatting or a link, and only there.
+  expect(payload).toBe(
+    'Use \\*literal\\* and \\[brackets](https://example.com).!',
+  )
   const paragraph = fromMarkdown(payload).children[0]
-  expect(paragraph?.type).toBe('paragraph')
-  if (paragraph?.type !== 'paragraph') return
-  expect(paragraph.children).toHaveLength(1)
-  expect(paragraph.children[0]).toMatchObject({
-    type: 'text',
-    value: 'Use *literal* and [brackets](https://example.com).!',
+  expect(paragraph).toMatchObject({
+    type: 'paragraph',
+    children: [
+      {
+        type: 'text',
+        value: 'Use *literal* and [brackets](https://example.com).!',
+      },
+    ],
   })
 })
 
-test('editing and sending preserves a hard line break', async () => {
+test('editing and sending keeps a line break as the line break it is', async () => {
   const payload = await appendAndSend('First line\\\nSecond line', '!')
-  const paragraph = fromMarkdown(payload).children[0]
-  expect(paragraph?.type).toBe('paragraph')
-  if (paragraph?.type !== 'paragraph') return
-  expect(paragraph.children).toMatchObject([
-    { type: 'text', value: 'First line' },
-    { type: 'break' },
-    { type: 'text', value: 'Second line!' },
-  ])
+  expect(payload).toBe('First line\nSecond line!')
 })
 
 test('tool directives keep their protocol syntax when neighboring text is edited', async () => {
@@ -128,6 +127,7 @@ test('literal link syntax next to a tool directive stays literal', async () => {
     'Use :tool\\[recall]\\(https://example.com) literally',
     '.',
   )
+  expect(payload).toBe('Use :tool\\[recall](https://example.com) literally.')
   const paragraph = fromMarkdown(payload).children[0]
   expect(paragraph?.type).toBe('paragraph')
   if (paragraph?.type !== 'paragraph') return

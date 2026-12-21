@@ -1,0 +1,207 @@
+// SOURCING: remark-parse + remark-gfm (the grammar the composer and the sent message are read in),
+// mdast (the node types), @theorem/automerge-editorjs (`CHECKED_ATTR`, the checklist's stored flags) and
+// ./markdown-blocks (`BlockSpec`, `MarkSpan`: the blocks a page is built from).
+//
+// The blocks a person's Markdown describes: a reopened composer draft, an edited message, a transcript.
+// A note's Markdown, which holds more kinds, is read by ./note-markdown.
+//
+// Nothing the person wrote is dropped. A node the draft has no block for (a table, HTML, a reference
+// definition, a list holding more than lines of text) is kept as a paragraph of its own source, and an
+// inline one stays the source it was written as. It parses the whole text once; no keystroke takes this path.
+import { CHECKED_ATTR } from '@theorem/automerge-editorjs'
+import type {
+  List,
+  ListItem,
+  PhrasingContent,
+  Root,
+  RootContent,
+} from 'mdast'
+import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import type { BlockSpec, MarkSpan } from './markdown-blocks'
+
+const parser = unified().use(remarkParse).use(remarkGfm)
+
+const PARAGRAPH = 'paragraph'
+
+/** A backslash before ASCII punctuation is an escape; any other backslash is the character. */
+const ESCAPE = /\\([!-/:-@[-`{-~])/gu
+
+/** The blocks a Markdown text describes, in order; none for a text that is blank. */
+export function importMarkdownBlocks(text: string): BlockSpec[] {
+  if (text.trim() === '') return []
+  const root: Root = parser.parse(text)
+  return root.children.map((node) => blockOf(text, node))
+}
+
+/** A node exactly as it was written. */
+function written(
+  source: string,
+  node: { position?: RootContent['position'] },
+): string {
+  const { start, end } = node.position ?? {}
+  return start?.offset === undefined || end?.offset === undefined
+    ? ''
+    : source.slice(start.offset, end.offset)
+}
+
+/** What a node the draft has no block for becomes: its own source, as prose. */
+const asSource = (source: string, node: RootContent): BlockSpec => ({
+  kind: PARAGRAPH,
+  text: written(source, node),
+})
+
+function blockOf(source: string, node: RootContent): BlockSpec {
+  switch (node.type) {
+    case 'paragraph':
+      return { kind: PARAGRAPH, ...inlineOf(source, node.children) }
+    case 'heading':
+      return {
+        kind: 'heading',
+        attrs: { level: node.depth },
+        ...inlineOf(source, node.children),
+      }
+    case 'code':
+      // A fence's info after the language word has nowhere to go: keep the whole block as it was.
+      return node.meta
+        ? asSource(source, node)
+        : {
+            kind: 'code',
+            text: node.value,
+            ...(node.lang ? { attrs: { language: node.lang } } : {}),
+          }
+    case 'blockquote':
+      return quoteOf(source, node)
+    case 'list':
+      return listOf(source, node)
+    case 'thematicBreak':
+      return { kind: 'divider', text: '' }
+    default:
+      return asSource(source, node)
+  }
+}
+
+/** The text of one paragraph per line of a quote, or the quote's own source when it holds more. */
+function quoteOf(
+  source: string,
+  node: Extract<RootContent, { type: 'blockquote' }>,
+): BlockSpec {
+  if (node.children.some((child) => child.type !== 'paragraph'))
+    return asSource(source, node)
+  const lines = node.children.flatMap((child) =>
+    child.type === 'paragraph' ? [inlineOf(source, child.children)] : [],
+  )
+  return { kind: 'quote', ...joined(lines) }
+}
+
+/** Texts one under another, one per line, with the marks over each carried to its place. */
+function joined(
+  parts: readonly { text: string; marks: MarkSpan[] }[],
+): { text: string; marks: MarkSpan[] } {
+  let at = 0
+  const marks: MarkSpan[] = []
+  for (const part of parts) {
+    marks.push(...shift(part.marks, at))
+    at += part.text.length + 1
+  }
+  return { text: parts.map((part) => part.text).join('\n'), marks }
+}
+
+/** A line of a list: an item of one paragraph, or an empty one. */
+function lineOf(source: string, item: ListItem) {
+  const [only, ...rest] = item.children
+  if (rest.length > 0 || (only !== undefined && only.type !== 'paragraph'))
+    return undefined
+  return only === undefined
+    ? { text: '', marks: [] }
+    : inlineOf(source, only.children)
+}
+
+/**
+ * A list of items that are each one line of text is one block, a checklist when any item has a box.
+ * Anything more (a nested list, a second paragraph in an item, a list that does not begin at one)
+ * cannot be lines of one block: it is kept as it was written.
+ */
+function listOf(source: string, list: List): BlockSpec {
+  const ordered = list.ordered === true
+  const lines = list.children.map((item) => lineOf(source, item))
+  const simple = lines.every((line) => line !== undefined)
+  if (!simple || (ordered && (list.start ?? 1) !== 1))
+    return asSource(source, list)
+  const checklist =
+    !ordered && list.children.some((item) => typeof item.checked === 'boolean')
+  const body = joined(lines)
+  if (checklist)
+    return {
+      kind: 'checklist',
+      ...body,
+      attrs: { [CHECKED_ATTR]: list.children.map((i) => i.checked === true) },
+    }
+  return { kind: 'list', ...body, ...(ordered ? { attrs: { style: 'ordered' } } : {}) }
+}
+
+/** The text of inline nodes, and the marks over it, by offset into that text. */
+function inlineOf(
+  source: string,
+  nodes: readonly PhrasingContent[],
+): { text: string; marks: MarkSpan[] } {
+  let text = ''
+  const marks: MarkSpan[] = []
+  const wrap = (
+    children: readonly PhrasingContent[],
+    mark: string,
+    value: unknown,
+  ) => {
+    const start = text.length
+    const inner = inlineOf(source, children)
+    text += inner.text
+    marks.push(...shift(inner.marks, start))
+    if (text.length > start) marks.push({ start, end: text.length, mark, value })
+  }
+  for (const node of nodes) {
+    switch (node.type) {
+      case 'text': {
+        // A character reference stays as it was written: decoding it would change what was sent.
+        const raw = written(source, node)
+        text += raw.includes('&') ? raw.replace(ESCAPE, '$1') : node.value
+        break
+      }
+      case 'break':
+        text += '\n'
+        break
+      case 'inlineCode': {
+        const start = text.length
+        text += node.value
+        marks.push({ start, end: text.length, mark: 'code', value: true })
+        break
+      }
+      case 'strong':
+        wrap(node.children, 'bold', true)
+        break
+      case 'emphasis':
+        wrap(node.children, 'italic', true)
+        break
+      case 'delete':
+        wrap(node.children, 'strike', true)
+        break
+      case 'link':
+        // An address written bare, or between angle brackets, is text: it is its own label.
+        if (written(source, node).startsWith('['))
+          wrap(node.children, 'link', {
+            href: node.url,
+            ...(node.title ? { title: node.title } : {}),
+          })
+        else text += inlineOf(source, node.children).text
+        break
+      default:
+        // An image, a reference, a footnote mark, inline HTML: what was written.
+        text += written(source, node)
+        break
+    }
+  }
+  return { text, marks }
+}
+
+const shift = (marks: readonly MarkSpan[], by: number): MarkSpan[] =>
+  marks.map((mark) => ({ ...mark, start: mark.start + by, end: mark.end + by }))

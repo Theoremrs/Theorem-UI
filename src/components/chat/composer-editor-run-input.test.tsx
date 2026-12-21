@@ -187,6 +187,6 @@ test('Shift+Enter during a running response edits the document without sending',
   await key(editor, { shiftKey: true })
   expect(send).toHaveBeenCalledTimes(0)
   expect(runs).toBe(1)
-  expect(editor.querySelectorAll('[data-block-id]')).toHaveLength(2)
-  expect(runtime.thread.composer.getState().text).toContain('Keep writing')
+  expect(editor.querySelectorAll('[data-block-id]')).toHaveLength(1)
+  expect(runtime.thread.composer.getState().text).toBe('Keep writing')
 })

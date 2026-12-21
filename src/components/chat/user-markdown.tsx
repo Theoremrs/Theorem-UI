@@ -1,6 +1,6 @@
 import { defaultDirectiveFormatter } from '@assistant-ui/react'
 import { Link, useRouter } from '@tanstack/react-router'
-import type { Root, Text } from 'mdast'
+import type { PhrasingContent, Root, Text } from 'mdast'
 import { decodeString } from 'micromark-util-decode-string'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
@@ -182,6 +182,26 @@ const remarkUserTools: Plugin<[], Root> = () => (tree, file) => {
   })
 }
 
+/**
+ * A line break in what a person typed is a line break where it is shown: the
+ * composer sends it as a plain newline, which Markdown would fold into a space.
+ */
+const remarkUserBreaks: Plugin<[], Root> = () => (tree) => {
+  visit(tree, 'text', (node, index, parent) => {
+    if (index === undefined || !parent || !node.value.includes('\n')) return
+    const lines = node.value.split('\n')
+    parent.children.splice(
+      index,
+      1,
+      ...lines.flatMap((value, line): PhrasingContent[] => [
+        ...(line > 0 ? [{ type: 'break' as const }] : []),
+        ...(value === '' ? [] : [{ ...node, value, position: undefined }]),
+      ]),
+    )
+    return index + lines.length * 2 - 1
+  })
+}
+
 /** Set inside a fenced block, so its code is the block's and not inline. */
 const InCodeBlock = createContext(false)
 
@@ -226,7 +246,7 @@ const components: Components = {
   ),
 }
 
-const HUMAN_REMARK = [...MARKDOWN_REMARK, remarkUserTools]
+const HUMAN_REMARK = [...MARKDOWN_REMARK, remarkUserTools, remarkUserBreaks]
 const HUMAN_REHYPE = markdownRehype('human')
 
 /**

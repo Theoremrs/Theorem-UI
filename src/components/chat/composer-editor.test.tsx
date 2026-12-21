@@ -198,6 +198,9 @@ test('an edit to a formatted draft keeps literal text literal in its Markdown pa
   await typed(editor, () =>
     blockOf(editor).append(', snake_case * 2 < 3 [x] #1'),
   )
+  expect(composer.getState().text).toBe(
+    'Ship the **composer** in *one* go, snake_case * 2 < 3 [x] #1',
+  )
   const paragraph = fromMarkdown(composer.getState().text).children[0]
   expect(paragraph?.type).toBe('paragraph')
   if (paragraph?.type !== 'paragraph') return
@@ -435,8 +438,8 @@ test.each([true, false])(
     })
     expect(submits).toBe(0)
     expect(sent).toHaveLength(0)
-    expect(editor.querySelectorAll('[data-block-id]')).toHaveLength(2)
-    expect(composer.getState().text).toContain('Keep writing')
+    expect(editor.querySelectorAll('[data-block-id]')).toHaveLength(1)
+    expect(composer.getState().text).toBe('Keep writing')
   },
 )
 

@@ -14,16 +14,14 @@
 // (UTF-16 in the page's text) and its offsets in the projection. That map is
 // what replaces serializing the draft with a caret stand-in: a caret is a typed
 // position, and its offset in the composer's text is read from here.
+import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
+import { linkHref } from '@/lib/pages/markdown-blocks'
+import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
 import { CHECKED_ATTR, checkedFlags, textLines } from './composer-registration'
 import { findDirectives } from './composer-directive-text'
 
 /** A mark over a block's text, as the binding reports it. */
-export interface ProjectionMark {
-  readonly start: number
-  readonly end: number
-  readonly mark: string
-  readonly value: unknown
-}
+export type ProjectionMark = MarkSpan
 
 /** One block, as its projection reads it. */
 export interface ProjectionBlock {
@@ -57,13 +55,13 @@ export interface ProjectedBlock {
  *
  * A link is not one of them: its delimiter pair depends on the address the mark
  * carries and it is written once around a whole reach of text rather than per
- * run (see `line`).
+ * run (see `line`). Neither is code: its delimiter depends on the backticks the
+ * text holds (see `codeDelimiters`).
  */
 const WRITERS: Readonly<Record<string, { open: string; close: string }>> = {
   bold: { open: '**', close: '**' },
   italic: { open: '*', close: '*' },
   strike: { open: '~~', close: '~~' },
-  code: { open: '`', close: '`' },
   highlight: { open: '==', close: '==' },
 }
 
@@ -71,8 +69,33 @@ const WRITERS: Readonly<Record<string, { open: string; close: string }>> = {
  * serializer wrote them, so an applied pair reads back as itself. */
 const ORDER = ['bold', 'italic', 'strike', 'code', 'highlight'] as const
 
-/** Characters a typed run must not be able to turn into Markdown of its own. */
+/** Characters a typed run might turn into Markdown of its own. */
 const ESCAPED = new Set(['\\', '`', '*', '_', '~', '[', ']'])
+
+/** ASCII punctuation: what a backslash can escape. */
+const PUNCTUATION = /[!-/:-@[-`{-~]/u
+
+/**
+ * How much of the typed text is escaped.
+ *
+ * What is sent is what the person typed, so text goes out as it is when
+ * Markdown reads it back as the same text and marks. Only when it does not, the
+ * characters that could pair up are escaped; and only when that is not enough,
+ * every character of ESCAPED is.
+ */
+type Escaping = 'none' | 'needed' | 'all'
+
+/** The backticks that open and close a code span over `text`. */
+function codeDelimiters(text: string): { open: string; close: string } {
+  const longest = Math.max(
+    0,
+    ...(text.match(/`+/gu) ?? []).map((run) => run.length),
+  )
+  const fence = '`'.repeat(longest + 1)
+  // A span's own edge backtick would join the delimiter: a space keeps them apart.
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : ''
+  return { open: fence + pad, close: pad + fence }
+}
 
 /** A piece of the projection: literal punctuation, or the block's own text. */
 interface Piece {
@@ -83,49 +106,80 @@ interface Piece {
   readonly positions?: readonly number[]
 }
 
-/** The block's text with the punctuation above escaped, and where each
- * character landed. A directive run is written as it is: its brackets are its
- * syntax, and the model and the message carry the same bytes. */
-function literal(text: string, at: number): Piece {
+/**
+ * The places in `text` a character of ESCAPED stands, outside a directive.
+ *
+ * A directive run is written as it is: its brackets are its syntax, and the
+ * model and the message carry the same bytes. A directive is a whole word of
+ * the draft: the app writes one, and text that merely looks like syntax after
+ * a bracket or before `(` stays text (that is what a person typing
+ * `:tool\[x\](url)` meant).
+ */
+function escapable(text: string): Set<number> {
   const directives = findDirectives(text).filter(
-    // A directive is a whole word of the draft: the app writes one, and text
-    // that merely looks like syntax after a bracket or before `(` stays text
-    // (that is what a person typing `:tool\[x\](url)` meant).
     (found) =>
       (found.from === 0 || /\s/u.test(text[found.from - 1] ?? '')) &&
       text[found.to] !== '(',
   )
-  const inDirective = (index: number) =>
-    directives.some((found) => index >= found.from && index < found.to)
+  const found = new Set<number>()
+  for (let index = 0; index < text.length; index += 1) {
+    if (!ESCAPED.has(text[index]!)) continue
+    if (directives.some((one) => index >= one.from && index < one.to)) continue
+    found.add(index)
+  }
+  return found
+}
+
+/** Whether `char` at `index` can pair with another to make Markdown. */
+function pairs(text: string, index: number): boolean {
+  const char = text[index]!
+  const other = (at: number) => text.indexOf(char, at) >= 0
+  const elsewhere = text.indexOf(char) !== index || other(index + 1)
+  const word = (at: number) => /[\p{L}\p{N}]/u.test(text[at] ?? '')
+  switch (char) {
+    case '\\':
+      return (
+        index === text.length - 1 ||
+        text[index + 1] === '\n' ||
+        PUNCTUATION.test(text[index + 1]!)
+      )
+    case '_':
+      // Between two letters it is part of a word, and Markdown reads it so.
+      return elsewhere && !(word(index - 1) && word(index + 1))
+    case '[':
+      return text.indexOf('](', index) >= 0
+    case ']':
+      return false
+    default:
+      return elsewhere
+  }
+}
+
+/** The characters of `candidates` that `escaping` says are written escaped. */
+function escapedAt(
+  text: string,
+  candidates: ReadonlySet<number>,
+  escaping: Escaping,
+): ReadonlySet<number> {
+  if (escaping === 'all') return candidates
+  if (escaping === 'none') return new Set()
+  return new Set([...candidates].filter((index) => pairs(text, index)))
+}
+
+/** The block's text with the characters in `escaped` escaped, and where each
+ * character landed. A line break is a line break: it is what was typed. */
+function literal(
+  text: string,
+  at: number,
+  escaped: ReadonlySet<number>,
+): Piece {
   let out = ''
   const positions: number[] = []
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index]!
     positions.push(out.length)
-    if (char === '\n') out += '\\\n'
-    else if (ESCAPED.has(char) && !inDirective(index)) out += `\\${char}`
-    else out += char
+    out += escaped.has(at + index) ? `\\${text[index]}` : text[index]
   }
   return { text: out, at, positions }
-}
-
-/**
- * The address a link mark carries.
- *
- * The value is what this composer states (`{ href }`) or the bare address
- * another client may have written; anything else carries no target. One reader,
- * because the projection that writes a link and the control that edits one must
- * agree on what the mark says.
- */
-export function linkHref(value: unknown): string | undefined {
-  const href =
-    typeof value === 'string'
-      ? value
-      : value !== null && typeof value === 'object'
-        ? (value as { href?: unknown }).href
-        : undefined
-  const address = typeof href === 'string' ? href.trim() : ''
-  return address === '' ? undefined : address
 }
 
 /** The title a link mark carries, when it states one. */
@@ -172,7 +226,7 @@ function writable(
     (mark) =>
       (mark.mark === 'link'
         ? linkDestination(mark.value) !== undefined
-        : WRITERS[mark.mark] !== undefined) &&
+        : mark.mark === 'code' || WRITERS[mark.mark] !== undefined) &&
       mark.start < to &&
       mark.end > from,
   )
@@ -190,6 +244,7 @@ function line(
   text: string,
   at: number,
   marks: readonly ProjectionMark[],
+  escaped: ReadonlySet<number>,
 ): Piece[] {
   if (text.length === 0) return []
   const over = writable(marks, at, at + text.length)
@@ -221,10 +276,15 @@ function line(
     const active = ORDER.filter((key) =>
       covering.some((mark) => mark.mark === key),
     )
-    for (const key of active) pieces.push({ text: WRITERS[key]!.open })
-    pieces.push(literal(text.slice(from, to), at + from))
+    const run = text.slice(from, to)
+    // A code span is read as it is written: a backslash in it is a backslash.
+    const coded = active.includes('code')
+    const delimiters = (key: (typeof ORDER)[number]) =>
+      key === 'code' ? codeDelimiters(run) : WRITERS[key]!
+    for (const key of active) pieces.push({ text: delimiters(key).open })
+    pieces.push(literal(run, at + from, coded ? new Set() : escaped))
     for (const key of [...active].reverse())
-      pieces.push({ text: WRITERS[key]!.close })
+      pieces.push({ text: delimiters(key).close })
   }
   if (open !== undefined) pieces.push({ text: `](${open})` })
   return pieces
@@ -235,6 +295,7 @@ function lines(
   text: string,
   at: number,
   marks: readonly ProjectionMark[],
+  escaped: ReadonlySet<number>,
   prefix: (line: number, text: string) => string,
 ): Piece[] {
   const pieces: Piece[] = []
@@ -247,7 +308,7 @@ function lines(
       cursor += 1
     }
     pieces.push({ text: prefix(index, content[index]!) })
-    pieces.push(...line(content[index]!, cursor, marks))
+    pieces.push(...line(content[index]!, cursor, marks, escaped))
     cursor += content[index]!.length
   }
   return pieces
@@ -302,44 +363,138 @@ function itemPrefixes(
   ]
 }
 
+/** One block written with `escaped` characters escaped. */
+function render(
+  block: ProjectionBlock,
+  escaped: ReadonlySet<number>,
+): ProjectedBlock {
+  switch (block.kind) {
+    case 'divider':
+      return assemble([{ text: '---' }])
+    case 'code': {
+      const fence = fenceWord(block.attrs)
+      // The fence is longer than any run of backticks the code holds.
+      const ticks = '`'.repeat(
+        Math.max(
+          3,
+          1 + Math.max(0, ...(block.text.match(/`+/gu) ?? []).map((r) => r.length)),
+        ),
+      )
+      return assemble([
+        { text: ticks + fence + '\n' },
+        {
+          text: block.text,
+          at: 0,
+          positions: Array.from({ length: block.text.length }, (_, i) => i),
+        },
+        { text: '\n' + ticks },
+      ])
+    }
+    case 'heading':
+      return assemble([
+        { text: `${'#'.repeat(headingLevel(block.attrs))} ` },
+        ...line(block.text, 0, block.marks, escaped),
+      ])
+    case 'quote':
+      return assemble(lines(block.text, 0, block.marks, escaped, () => '> '))
+    case 'list':
+    case 'checklist': {
+      const [prefix] = itemPrefixes(block)
+      return assemble(lines(block.text, 0, block.marks, escaped, prefix!))
+    }
+    default:
+      return assemble(line(block.text, 0, block.marks, escaped))
+  }
+}
+
+/** A mark as text, for comparing what a block says with what Markdown reads from it. */
+const markKey = (mark: ProjectionMark): string =>
+  `${mark.mark}:${mark.start}:${mark.end}:${
+    mark.mark === 'link' ? linkDestination(mark.value) : ''
+  }`
+
+/**
+ * The marks a block states that the projection writes, with a mark and the
+ * one that continues it as one, in an order that does not depend on how the
+ * page stored them.
+ */
+function writtenMarks(marks: readonly ProjectionMark[], size: number): string[] {
+  const whole = writable(marks, 0, size)
+    .map((mark) => ({
+      ...mark,
+      start: Math.max(0, mark.start),
+      end: Math.min(size, mark.end),
+    }))
+    .filter((mark) => mark.end > mark.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+  const merged: ProjectionMark[] = []
+  for (const mark of whole) {
+    const key = mark.mark === 'link' ? linkDestination(mark.value) : ''
+    const last = merged.findLast(
+      (one) =>
+        one.mark === mark.mark &&
+        (one.mark === 'link' ? linkDestination(one.value) : '') === key &&
+        one.end >= mark.start,
+    )
+    if (last === undefined) merged.push(mark)
+    else
+      merged[merged.indexOf(last)] = { ...last, end: Math.max(last.end, mark.end) }
+  }
+  return merged.map(markKey).sort()
+}
+
+/** How Markdown reads a written block, against what the block says. */
+type Reading = 'same' | 'other-kind' | 'differs'
+
+function reading(block: ProjectionBlock, written: string): Reading {
+  const [read, ...rest] = importMarkdownBlocks(written)
+  // A line that opens a heading, a list or a quote stands as it was typed:
+  // no escape of the characters above changes what kind of block it is.
+  if (read === undefined || rest.length > 0 || !sameKind(block, read))
+    return 'other-kind'
+  return read.text === block.text &&
+    writtenMarks(read.marks ?? [], read.text.length).join() ===
+      writtenMarks(block.marks, block.text.length).join()
+    ? 'same'
+    : 'differs'
+}
+
+const PROSE_KINDS = new Set(['paragraph', 'heading', 'quote', 'list', 'checklist'])
+
+function sameKind(block: ProjectionBlock, read: BlockSpec): boolean {
+  // A kind the profile does not offer is written as its own text, as a paragraph.
+  return PROSE_KINDS.has(block.kind)
+    ? block.kind === read.kind
+    : read.kind === 'paragraph'
+}
+
 /**
  * One block as the provider's Markdown.
+ *
+ * What is sent is what the person typed: the text goes out as it is when
+ * Markdown reads it back as the same text and marks. When it would not (a
+ * `*` pair that would turn emphasis, a `[` that would open a link), the
+ * characters that can pair are escaped, and every one of them only when that
+ * is not enough.
  *
  * A kind the compact profile does not offer (an imported block of another
  * kind) is written as its own text, so nothing a person wrote disappears from
  * the message.
  */
 export function projectComposerBlock(block: ProjectionBlock): ProjectedBlock {
-  switch (block.kind) {
-    case 'divider':
-      return assemble([{ text: '---' }])
-    case 'code': {
-      const fence = fenceWord(block.attrs)
-      return assemble([
-        { text: '```' + fence + '\n' },
-        {
-          text: block.text,
-          at: 0,
-          positions: [...block.text].map((_, i) => i),
-        },
-        { text: '\n```' },
-      ])
-    }
-    case 'heading':
-      return assemble([
-        { text: `${'#'.repeat(headingLevel(block.attrs))} ` },
-        ...line(block.text, 0, block.marks),
-      ])
-    case 'quote':
-      return assemble(lines(block.text, 0, block.marks, () => '> '))
-    case 'list':
-    case 'checklist': {
-      const [prefix] = itemPrefixes(block)
-      return assemble(lines(block.text, 0, block.marks, prefix!))
-    }
-    default:
-      return assemble(line(block.text, 0, block.marks))
+  if (block.kind === 'divider' || block.kind === 'code')
+    return render(block, new Set())
+  const candidates = escapable(block.text)
+  const none = render(block, new Set())
+  if (candidates.size === 0) return none
+  for (const escaping of ['none', 'needed', 'all'] as const) {
+    const escaped = escapedAt(block.text, candidates, escaping)
+    const written = escaping === 'none' ? none : render(block, escaped)
+    const read = reading(block, written.text)
+    if (read === 'same') return written
+    if (read === 'other-kind') return none
   }
+  return render(block, candidates)
 }
 
 /** How two blocks stand apart in the provider text. */
