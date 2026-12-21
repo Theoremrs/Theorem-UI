@@ -386,6 +386,42 @@ export type ResolveCdfProfileOptions = {
   contentWidthCssPx?: number
 }
 
+function coarseDensityOrigin(
+  profileId: string,
+  profileRevision: string,
+  origin: CdfOriginExplanation | undefined,
+): CdfOriginExplanation {
+  return {
+    field: 'density',
+    requestedValue: origin?.requestedValue ?? 'comfortable',
+    effectiveValue: 'touch',
+    sourceLayer: 'environment-adaptation',
+    sourceProfileId: origin?.sourceProfileId ?? profileId,
+    sourceRevision: origin?.sourceRevision ?? profileRevision,
+    adaptationReason:
+      'Coarse pointer detected; comfortable density uses touch spacing and control sizes while preserving text size.',
+  }
+}
+
+/** Explain CSS's coarse-pointer projection without changing the authored density selector. */
+export function withCoarseDensityReceipt(
+  profile: ResolvedCdfProfile,
+  coarsePointer: boolean,
+): ResolvedCdfProfile {
+  if (!coarsePointer || profile.density !== 'comfortable') return profile
+  return {
+    ...profile,
+    origins: {
+      ...profile.origins,
+      density: coarseDensityOrigin(
+        profile.profileId,
+        profile.profileRevision,
+        profile.origins.density,
+      ),
+    },
+  }
+}
+
 /**
  * Resolves single-parent profile ancestry + 7 precedence layers + environmental
  * accessibility/capability adaptations with full field-by-field origin provenance
@@ -632,18 +668,8 @@ export function resolveCdfProfile(
     }
   }
   if (env.coarsePointer && merged.density === 'comfortable') {
-    const prev = origins.density
     merged.density = 'touch'
-    origins.density = {
-      field: 'density',
-      requestedValue: prev?.requestedValue ?? 'comfortable',
-      effectiveValue: 'touch',
-      sourceLayer: 'environment-adaptation',
-      sourceProfileId: prev?.sourceProfileId ?? target.id,
-      sourceRevision: prev?.sourceRevision ?? target.revision,
-      adaptationReason:
-        'Coarse pointer detected; adapted comfortable control geometry to touch target minimums while preserving user text scale.',
-    }
+    origins.density = coarseDensityOrigin(target.id, target.revision, origins.density)
   }
 
   // Evaluate profile's constructive relationships.

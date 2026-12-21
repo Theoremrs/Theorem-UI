@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { wcagContrast } from 'culori'
 import { appearanceTokens, modes } from '../../scripts/palettes'
 import {
@@ -535,3 +536,74 @@ test('an imported prose family projects into the shared root and scope font reci
   expect(personal['--recipe-prose']).toContain('var(--appearance-font-text')
   expect(personal['--recipe-prose']).not.toContain('Georgia')
 })
+
+test('reports coarse-pointer touch geometry without changing the selected density or text scale', () => {
+  const selection = appearanceSelectionSchema.parse({
+    preset: 'calm',
+    overrides: { cdfProfileId: 'cdf12-fixture-v1', scales: { content: 1.5 } },
+  })
+  const stable = resolveAppearance(selection)
+  const coarse = resolveAppearance(selection, undefined, true)
+  expect(coarse.cdfProfile.origins.density).toMatchObject({
+    requestedValue: 'comfortable',
+    effectiveValue: 'touch',
+    sourceLayer: 'environment-adaptation',
+    sourceProfileId: 'cdf12-fixture-v1',
+    sourceRevision: '1',
+  })
+  expect(coarse.density).toBe('comfortable')
+  expect(coarse.scales).toEqual(stable.scales)
+  expect(stable.cdfProfile.origins.density?.effectiveValue).toBe('comfortable')
+  for (const density of ['compact', 'touch'] as const) {
+    const overridden = resolveAppearance({ ...selection, overrides: { ...selection.overrides, density } }, undefined, true)
+    expect(overridden.density).toBe(density)
+    expect(overridden.cdfProfile.origins.density?.effectiveValue).toBe(density)
+    expect(overridden.cdfProfile.origins.density?.adaptationReason).toBeUndefined()
+  }
+  expect(resolveAppearance(DEFAULT_APPEARANCE, undefined, true).density).toBe(DEFAULT_APPEARANCE.overrides.density ?? 'comfortable')
+})
+
+
+test.each(['missing', 'legacy', 'initial-only'] as const)(
+  'initializes appearance with %s pointer media support without writing preferences',
+  (variant) => {
+    execFileSync(process.execPath, ['-e', `
+      import assert from 'node:assert/strict'
+      import './test/happy-dom'
+      const variant = process.argv.at(-1)
+      let listener
+      const query = {
+        matches: true,
+        ...(variant === 'legacy' ? {
+          addListener(callback) { assert.equal(this, query); listener = callback },
+          removeListener(callback) { assert.equal(this, query); assert.equal(callback, listener); listener = undefined },
+        } : {}),
+      }
+      Object.defineProperty(window, 'matchMedia', {
+        value: variant === 'missing' ? undefined : (text) => {
+          assert.equal(text, '(pointer: coarse)')
+          return query
+        },
+      })
+      const { useAppearance, observeAppearancePointer, APPEARANCE_STORAGE_KEY } = await import('./src/lib/appearance')
+      const root = () => JSON.parse(document.documentElement.dataset.appearanceState).cdfProfile.origins.density.effectiveValue
+      assert.equal(root(), variant === 'missing' ? 'comfortable' : 'touch')
+      assert.equal(document.documentElement.dataset.density, 'comfortable')
+      assert.equal(localStorage.getItem(APPEARANCE_STORAGE_KEY), null)
+      if (variant === 'legacy') {
+        assert.equal(typeof listener, 'function')
+        query.matches = false
+        listener()
+        assert.equal(root(), 'comfortable')
+        const stop = observeAppearancePointer(query)
+        query.matches = true
+        listener()
+        assert.equal(root(), 'touch')
+        stop()
+        assert.equal(listener, undefined)
+        assert.equal(useAppearance.getState().overrides.density, undefined)
+        assert.equal(localStorage.getItem(APPEARANCE_STORAGE_KEY), null)
+      }
+    `, variant], { timeout: 10000 })
+  },
+)

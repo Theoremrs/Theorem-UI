@@ -12,7 +12,7 @@ import {
 } from '@/lib/appearance'
 import type { ResolvedAppearance } from '@/lib/appearance'
 import { paletteTokens } from '../../../scripts/palettes'
-import { resolveCdfProfile } from '@/lib/cdf/profiles'
+import { resolveCdfProfile, withCoarseDensityReceipt } from '@/lib/cdf/profiles'
 import type { CdfProfileValues, ResolvedCdfProfile } from '@/lib/cdf/profiles'
 
 type CdfScope = {
@@ -121,23 +121,28 @@ export function CdfProfileScope({
 }) {
   const customProfiles = useAppearance((s) => s.customProfiles)
   const rootProfile = useAppearance((s) => s.appearance.cdfProfile)
+  const coarsePointer = useAppearance((s) => s.coarsePointer)
   const rootFont = useAppearance((s) => s.appearance.font)
   const font = appearance ? appearance.font : rootFont
 
   const resolved = useMemo(() => {
-    if (appearance) return appearance.cdfProfile
-    if (explicitResolved) return explicitResolved
+    if (appearance) return withCoarseDensityReceipt(appearance.cdfProfile, coarsePointer)
+    if (explicitResolved) return withCoarseDensityReceipt(explicitResolved, coarsePointer)
     if (!profileId && !instanceOverrides) return rootProfile
-    return resolveCdfProfile({
-      profileId: profileId ?? rootProfile.profileId,
-      registry: customProfiles,
-      instanceOverrides,
-    })
+    return withCoarseDensityReceipt(
+      resolveCdfProfile({
+        profileId: profileId ?? rootProfile.profileId,
+        registry: customProfiles,
+        instanceOverrides,
+      }),
+      coarsePointer,
+    )
   }, [
     appearance,
     explicitResolved,
     profileId,
     instanceOverrides,
+    coarsePointer,
     customProfiles,
     rootProfile,
   ])

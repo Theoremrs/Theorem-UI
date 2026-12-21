@@ -276,3 +276,66 @@ test('appearance imports restore pinned ancestry and keep the prior selection on
     else localStorage.setItem(APPEARANCE_STORAGE_KEY, before)
   }
 })
+
+test('pointer changes explain root and scoped density without writing or committing Settings preview', async () => {
+  const { observeAppearancePointer, useAppearance } = await import('@/lib/appearance')
+  const { CdfProfileScope, useScopedCdfProfile } = await import('@/components/ui/cdf-profile-scope')
+  const original = useAppearance.getState()
+  const key = 'theorem-ui:appearance'
+  const savedBefore = localStorage.getItem(key)
+  const media = Object.assign(new EventTarget(), { matches: false })
+  const stop = observeAppearancePointer(media)
+  const selection = {
+    preset: 'calm',
+    overrides: { cdfProfileId: 'cdf12-fixture-v1', density: 'comfortable', scales: { content: 1.5 } },
+  } as const
+  const root = () => JSON.parse(document.documentElement.dataset.appearanceState!)
+  function ScopeReceipt() {
+    const profile = useScopedCdfProfile()
+    return <output>{String(profile.origins.density?.effectiveValue)}</output>
+  }
+  try {
+    expect(useAppearance.getState().loadSelection(selection)).toEqual({ ok: true })
+    const saved = localStorage.getItem(key)
+    const { container } = await render(
+      <>
+        <AppearanceSettings />
+        <CdfProfileScope profileId="cdf12-fixture-v1"><ScopeReceipt /></CdfProfileScope>
+      </>,
+    )
+    await act(async () => {
+      media.matches = true
+      media.dispatchEvent(new Event('change'))
+    })
+    expect(root().cdfProfile.origins.density.effectiveValue).toBe('touch')
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+    expect(container.querySelector('output')?.textContent).toBe('touch')
+    expect(container.textContent).toContain('Coarse pointer detected')
+    await act(async () => {
+      useAppearance.getState().beginPreview({
+        ...selection, overrides: { ...selection.overrides, density: 'compact' },
+      })
+    })
+    expect(container.querySelector('[data-cdf-scope][data-density="compact"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Coarse pointer detected')
+    expect(root().cdfProfile.origins.density.effectiveValue).toBe('touch')
+    expect(localStorage.getItem(key)).toBe(saved)
+    await click([...container.querySelectorAll('button')].find(button => button.textContent === 'Cancel preview')!)
+    expect(container.textContent).toContain('Coarse pointer detected')
+    expect(useAppearance.getState().overrides).toEqual(selection.overrides)
+    await act(async () => {
+      media.matches = false
+      media.dispatchEvent(new Event('change'))
+    })
+    expect(root().cdfProfile.origins.density.effectiveValue).toBe('comfortable')
+    expect(container.querySelector('output')?.textContent).toBe('comfortable')
+    expect(container.textContent).not.toContain('Coarse pointer detected')
+    expect(localStorage.getItem(key)).toBe(saved)
+  } finally {
+    stop()
+    await cleanup()
+    useAppearance.setState(original, true)
+    if (savedBefore === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, savedBefore)
+  }
+})

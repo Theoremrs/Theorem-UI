@@ -22,6 +22,7 @@ import {
   importCdfProfilePayload,
   resetProfileOverride,
   resolveCdfProfile,
+  withCoarseDensityReceipt,
 } from './cdf/profiles'
 import type {
   CdfProfileRecord,
@@ -415,6 +416,7 @@ export const DEFAULT_APPEARANCE: AppearanceSelection = {
 export function resolveAppearance(
   { preset, overrides }: AppearanceSelection,
   customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+  coarsePointer = false,
 ) {
   const defaults = presetDefaults[preset]
   // An older saved custom palette predates the action/insight/series tokens.
@@ -443,17 +445,20 @@ export function resolveAppearance(
   const resolvedDensity = overrides.density ?? 'comfortable'
   const resolvedMotion = overrides.motion ?? 'system'
   const resolvedPalette = overrides.palette ?? 'github-sharp'
-  const cdfProfile: ResolvedCdfProfile = resolveCdfProfile({
-    profileId: activeProfileId,
-    registry,
-    personalPreferences: {
-      palette: selected ? overrides.palette : resolvedPalette,
-      density: selected ? overrides.density : resolvedDensity,
-      scales: overrides.scales,
-      materials: overrides.materials,
-      motion: overrides.motion,
-    },
-  })
+  const cdfProfile = withCoarseDensityReceipt(
+    resolveCdfProfile({
+      profileId: activeProfileId,
+      registry,
+      personalPreferences: {
+        palette: selected ? overrides.palette : resolvedPalette,
+        density: selected ? overrides.density : resolvedDensity,
+        scales: overrides.scales,
+        materials: overrides.materials,
+        motion: overrides.motion,
+      },
+    }),
+    coarsePointer,
+  )
 
   return {
     preset,
@@ -602,6 +607,7 @@ export function migrateLegacyAppearance(
 }
 
 interface AppearanceState extends AppearanceSelection {
+  coarsePointer: boolean
   appearance: ResolvedAppearance
   customProfiles: Record<string, CdfProfileRecord>
   previewSelection: AppearanceSelection | null
@@ -670,9 +676,10 @@ export function readSavedAppearance(storage?: Pick<Storage, 'getItem'>) {
 const withResolved = (
   selection: AppearanceSelection,
   customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+  coarsePointer = false,
 ) => ({
   ...selection,
-  appearance: resolveAppearance(selection, customProfiles),
+  appearance: resolveAppearance(selection, customProfiles, coarsePointer),
 })
 
 export const useAppearance = create<AppearanceState>()((set, get) => {
@@ -688,7 +695,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     customProfiles = get().customProfiles,
     profileImports = get().profileImports,
   ) => {
-    const next = withResolved(selection, customProfiles)
+    const next = withResolved(selection, customProfiles, get().coarsePointer)
     if (
       next.appearance.palette === 'custom' &&
       !next.appearance.customPalette
@@ -735,6 +742,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
   }
   return {
     ...withResolved(initial.selection, initial.customProfiles),
+    coarsePointer: false,
     customProfiles: initial.customProfiles,
     profileImports: initial.profileImports,
     previewSelection: null,
@@ -846,7 +854,7 @@ export function useAppearanceSettings() {
   if (!state.previewSelection) return state
   return {
     ...state,
-    ...withResolved(state.previewSelection, state.customProfiles),
+    ...withResolved(state.previewSelection, state.customProfiles, state.coarsePointer),
   }
 }
 
@@ -1054,7 +1062,38 @@ function applyCustomCss(css: string) {
     document.addEventListener('DOMContentLoaded', place, { once: true })
 }
 
+/** Observe the same primary-pointer query used by appearance.css. */
+export function observeAppearancePointer(
+  media: Pick<MediaQueryList, 'matches'> &
+    Partial<Pick<MediaQueryList, 'addEventListener' | 'removeEventListener' | 'addListener' | 'removeListener'>>,
+) {
+  const update = () => {
+    const { preset, overrides, customProfiles, coarsePointer } =
+      useAppearance.getState()
+    if (media.matches === coarsePointer) return
+    useAppearance.setState({
+      coarsePointer: media.matches,
+      appearance: resolveAppearance({ preset, overrides }, customProfiles, media.matches),
+    })
+  }
+  update()
+  const { addEventListener, removeEventListener, addListener, removeListener } = media
+  if (typeof addEventListener === 'function' && typeof removeEventListener === 'function') {
+    addEventListener.call(media, 'change', update)
+    return () => removeEventListener.call(media, 'change', update)
+  }
+  if (typeof addListener === 'function' && typeof removeListener === 'function') {
+    addListener.call(media, update)
+    return () => removeListener.call(media, update)
+  }
+  return () => {}
+}
+
 if (typeof window !== 'undefined') {
+  const host: Partial<Pick<Window, 'matchMedia'>> = window
+  if (typeof host.matchMedia === 'function') {
+    observeAppearancePointer(host.matchMedia('(pointer: coarse)'))
+  }
   applyAppearance(useAppearance.getState().appearance)
   useAppearance.subscribe(({ appearance }, { appearance: before }) => {
     if (appearance === before) return

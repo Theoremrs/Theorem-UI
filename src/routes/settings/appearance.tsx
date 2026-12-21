@@ -272,7 +272,10 @@ export function AppearanceSettings() {
               onChange={(content) => setOverrides({ scales: { content } })}
             />
           </SettingsRow>
-          <SettingsRow title="Density" description="Spacing and control sizes.">
+          <SettingsRow
+            title="Density"
+            description={appearance.cdfProfile.origins.density?.adaptationReason ?? 'Spacing and control sizes.'}
+          >
             <Select
               items={DENSITY_OPTIONS}
               value={appearance.density}
