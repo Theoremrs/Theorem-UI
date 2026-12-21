@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import type { EditorJsController } from 'editorjs-cn/controller'
 import { foldsOfPane, keepFolds } from '../commands/pane-view-state'
 import { useBlockDecorations } from './page-decorations'
+import { useFootnoteJumps } from './page-footnotes'
 import { headingAbove, headingsOf, sectionOf } from './page-headings'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
@@ -165,6 +166,8 @@ export function usePageHeadingFolds({
     },
     [bindingRef, key, page],
   )
+
+  useFootnoteJumps({ holderRef, controller, page, reveal: revealBlock })
 
   const toggleFoldAtCursor = useCallback((): boolean => {
     const doc = page()
