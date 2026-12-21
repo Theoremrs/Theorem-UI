@@ -1,0 +1,187 @@
+// SOURCING: none — Theorem's own wire shapes for media programs (the engine's
+// docs/plans/theorem-media-graph/contracts.md, C1, C2, C3 and C5), ahead of the generated
+// contracts, and the readers that keep a malformed value from being drawn as a result.
+import type { CatalogEntry, JsonValue } from './contracts'
+
+/** `external`: the operation can send bytes to, or spend money at, a service outside. */
+export type OperationEffect = 'none' | 'local' | 'external'
+
+export type OperationAvailability = {
+  state:
+    | 'executable'
+    | 'dependency_unavailable'
+    | 'not_authorized'
+    | 'authorable_only'
+  dependency?: string
+  reason?: string
+}
+
+/** A catalog entry with the server's effect and availability, once it reports them. */
+export type OperationDescriptor = CatalogEntry & {
+  effect?: OperationEffect
+  availability?: OperationAvailability
+}
+
+const UNAVAILABLE: Record<
+  Exclude<OperationAvailability['state'], 'executable'>,
+  { label: string; reason: string }
+> = {
+  dependency_unavailable: {
+    label: 'Unavailable',
+    reason: 'Something this operation needs is not set up.',
+  },
+  not_authorized: {
+    label: 'Not allowed',
+    reason: 'You are not allowed to run this operation.',
+  },
+  authorable_only: {
+    label: 'Not runnable',
+    reason: 'This operation can be placed in a graph, but not run.',
+  },
+}
+
+/** Why a node of this operation cannot run, in the server's words when it gave any. */
+export function blockedBy(
+  descriptor: OperationDescriptor | undefined,
+): { label: string; reason: string } | undefined {
+  const availability = descriptor?.availability
+  if (!availability || availability.state === 'executable') return undefined
+  const known = UNAVAILABLE[availability.state]
+  return { label: known.label, reason: availability.reason ?? known.reason }
+}
+
+export type EffectQuote = {
+  nodeId: string
+  operation: string
+  modelId: string
+  endpointHost: string
+  outputCount: number
+  inputs: Array<{ role: string; assetId?: string; fromNode?: string }>
+  maxCostMicroUsd: number | null
+  billable: boolean
+}
+
+export type ProgramOutput = {
+  name: string
+  nodeId: string
+  port: string
+  kind: string
+  value?: JsonValue
+}
+
+export type ProgramRunPart = {
+  partId: string
+  nodeId: string
+  programId: string
+  name: string
+  state: 'awaiting_approval' | 'started'
+  proposalId: string | null
+  runId: string | null
+  outputs: Array<ProgramOutput>
+  effects: Array<EffectQuote>
+}
+
+export type RunResult = {
+  run_id: string
+  program_id: string
+  status: string
+  outputs: Array<ProgramOutput>
+  effects: Array<Record<string, JsonValue>>
+  settlement?: {
+    status?: string
+    code?: string | null
+    message?: string | null
+  } | null
+}
+
+const LIVE_RUN = new Set(['queued', 'running'])
+
+export const isLiveRun = (status: string | undefined) =>
+  status !== undefined && LIVE_RUN.has(status)
+
+export type MediaValue = {
+  assetId: string
+  mediaType?: string
+  width?: number
+  height?: number
+  modelId?: string
+  prompt?: string
+  originAssetId?: string
+}
+
+export type MixedValue = { artifactId: string; revision?: number; title?: string }
+
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+
+const text = (value: unknown) =>
+  typeof value === 'string' && value ? value : undefined
+
+const number = (value: unknown) =>
+  typeof value === 'number' ? value : undefined
+
+/** A node's output as a stored image, or nothing: an asset with a non-image type is not one. */
+export function mediaValue(value: unknown): MediaValue | undefined {
+  const found = record(value)
+  const assetId = text(found.assetId)
+  const mediaType = text(found.mediaType)
+  if (!assetId || (mediaType && !mediaType.startsWith('image/')))
+    return undefined
+  return {
+    assetId,
+    mediaType,
+    width: number(found.width),
+    height: number(found.height),
+    modelId: text(found.modelId),
+    prompt: text(found.prompt),
+    originAssetId: text(found.originAssetId),
+  }
+}
+
+export function mixedValue(value: unknown): MixedValue | undefined {
+  const found = record(value)
+  const artifactId = text(found.artifactId)
+  if (!artifactId) return undefined
+  return {
+    artifactId,
+    revision: number(found.revision),
+    title: text(found.title),
+  }
+}
+
+/** The content digest an asset id carries (`asset:sha256:<hex>`). */
+export const assetDigest = (assetId: string) =>
+  assetId.startsWith('asset:') ? assetId.slice('asset:'.length) : assetId
+
+const list = (value: unknown): Array<unknown> =>
+  Array.isArray(value) ? value : []
+
+/** A `program_run` chat part, from a live event's part or a stored part's payload. */
+export function readProgramRunPart(data: unknown): ProgramRunPart | undefined {
+  const outer = record(data)
+  const part = text(outer.nodeId) ? outer : record(outer.payload)
+  const partId = text(part.partId) ?? text(outer.partId)
+  const nodeId = text(part.nodeId)
+  const programId = text(part.programId)
+  const state = part.state
+  if (
+    !partId ||
+    !nodeId ||
+    !programId ||
+    (state !== 'awaiting_approval' && state !== 'started')
+  )
+    return undefined
+  return {
+    partId,
+    nodeId,
+    programId,
+    name: text(part.name) ?? 'Media program',
+    state,
+    proposalId: text(part.proposalId) ?? null,
+    runId: text(part.runId) ?? null,
+    outputs: list(part.outputs) as Array<ProgramOutput>,
+    effects: list(part.effects) as Array<EffectQuote>,
+  }
+}

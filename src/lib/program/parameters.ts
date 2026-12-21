@@ -6,7 +6,15 @@ import type { ProgramNode } from './contracts'
 export type Parameter = {
   name: string
   title: string
-  control: 'code' | 'combo' | 'json' | 'number' | 'text' | 'toggle'
+  control:
+    | 'code'
+    | 'combo'
+    | 'image_upload'
+    | 'json'
+    | 'number'
+    | 'text'
+    | 'textarea'
+    | 'toggle'
   /** The language a code parameter is written in. */
   language?: string
   options: Array<string>
@@ -21,14 +29,22 @@ type Declaration = {
   enum?: Array<unknown>
   default?: unknown
   'x-port-shape'?: string
-  'x-control'?: 'code' | 'json'
+  'x-control'?: string
   'x-language'?: string
 }
 
 const controlOf = (
   declaration: Declaration,
 ): Parameter['control'] | undefined => {
-  if (declaration['x-control']) return declaration['x-control']
+  const asked = declaration['x-control']
+  if (
+    asked === 'code' ||
+    asked === 'json' ||
+    asked === 'textarea' ||
+    asked === 'image_upload'
+  )
+    return asked
+  // A control this build does not know falls back to what the type says, never to nothing.
   if (declaration.enum) return 'combo'
   if (declaration.type === 'number' || declaration.type === 'integer')
     return 'number'
