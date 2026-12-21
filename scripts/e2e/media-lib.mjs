@@ -70,6 +70,16 @@ export async function open(options = DESKTOP) {
   })
   const page = await context.newPage()
   page.setDefaultTimeout(60_000)
+  // Vite's dev server covers every open page when a reload cuts off a request (as
+  // scripts/e2e/lib.mjs handles it). A page that is really broken still fails its checks.
+  await page.addLocatorHandler(
+    page.locator('vite-error-overlay'),
+    async (overlay) => {
+      const message = await overlay.locator('.message-body').innerText()
+      consoleErrors.add(`Vite overlay: ${message.slice(0, 140)}`)
+      await overlay.evaluate((element) => element.remove())
+    },
+  )
   page.on('pageerror', (error) => pageErrors.push(String(error).slice(0, 300)))
   page.on('console', (message) => {
     if (message.type() === 'error')
