@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { bootstrap, subscribeSessionOwner } from '@/lib/theorem/client'
 import { NativeToolError } from '@/lib/theorem/native'
-import { bindPatchTransport, refusedAnswer, setPatchTransport } from './api'
+import {
+  bindPatchTransport,
+  createPatch,
+  refusedAnswer,
+  runPatchWrite,
+  setPatchTransport,
+} from './api'
 import { createLocalHost } from './local-host'
 import { createPatchStore } from './store'
 
@@ -51,7 +58,9 @@ describe('bound native patch transport', () => {
     let csrf = 'first'
     let afterBootstrap = () => {}
     let bootstrapFails = false
-    let reply: (call: NativeCall) => Response = () => Response.json({})
+    let bootstrapGate: Promise<void> | undefined
+    let reply: (call: NativeCall) => Response | Promise<Response> = () =>
+      Response.json({})
     const calls: Array<NativeCall> = []
     const bootstraps: Array<string> = []
     window.dispatchEvent(new Event('pagehide'))
@@ -73,7 +82,10 @@ describe('bound native patch transport', () => {
             projects: { items: [] },
             uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
           })
+          const gate = bootstrapGate
+          bootstrapGate = undefined
           afterBootstrap()
+          await gate
           return session
         }
         const call = {
@@ -89,6 +101,9 @@ describe('bound native patch transport', () => {
     return {
       calls,
       bootstraps,
+      holdBootstrap: (gate: Promise<void>) => {
+        bootstrapGate = gate
+      },
       failBootstrap: () => {
         bootstrapFails = true
       },
@@ -116,6 +131,127 @@ describe('bound native patch transport', () => {
     body: { offset?: number; action?: string }
   }
   const catalog = { result: 'catalog' as const, operators: [], total: 0 }
+
+  const created = () =>
+    Response.json({
+      ok: true,
+      result: { result: 'patch', view: { patch: { id: 'fixture-patch' } } },
+    })
+
+  test('standalone create rejects a superseded cold bootstrap before dispatch', async () => {
+    const fixture = setup()
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    try {
+      fixture.holdBootstrap(release.promise)
+      fixture.onBootstrap(entered.resolve)
+      const writing = createPatch({ title: 'Fixture' })
+      void writing.catch(() => {})
+      await entered.promise
+      fixture.account('bob', 'replacement')
+      await bootstrap(true)
+      release.resolve()
+      await expect(writing).rejects.toThrow('Could not verify')
+      expect(fixture.calls).toHaveLength(0)
+    } finally {
+      release.resolve()
+      fixture.restore()
+    }
+  })
+
+  test.each(['owner change', 'pagehide', 'unmount'] as const)(
+    'standalone create suppresses success effects after %s',
+    async (departure) => {
+      const fixture = setup()
+      const controller = new AbortController()
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<Response>()
+      let effects = 0
+      try {
+        fixture.respond(() => {
+          entered.resolve()
+          return release.promise
+        })
+        const writing = runPatchWrite(
+          (send) => createPatch({ title: 'Fixture' }, send),
+          controller.signal,
+          () => {
+            effects++
+          },
+        )
+        void writing.catch(() => {})
+        await entered.promise
+        if (departure === 'owner change') {
+          fixture.account('bob', 'replacement')
+          await bootstrap(true)
+        } else if (departure === 'pagehide') {
+          window.dispatchEvent(new Event('pagehide'))
+        } else {
+          controller.abort()
+        }
+        release.resolve(created())
+        await expect(writing).rejects.toThrow('no longer current')
+        expect(effects).toBe(0)
+        expect(fixture.calls).toHaveLength(1)
+      } finally {
+        release.resolve(created())
+        fixture.restore()
+      }
+    },
+  )
+
+  test('standalone create refuses to replay after an owner-changing refresh', async () => {
+    const fixture = setup()
+    try {
+      fixture.respond(() => {
+        fixture.account('bob', 'replacement')
+        return Response.json({ title: 'stale CSRF' }, { status: 403 })
+      })
+      await expect(createPatch({ title: 'Fixture' })).rejects.toThrow(
+        'no longer current',
+      )
+      expect(fixture.bootstraps).toEqual(['alice', 'bob'])
+      expect(fixture.calls).toHaveLength(1)
+    } finally {
+      fixture.restore()
+    }
+  })
+
+  test.each(['first dispatch', '403 replay'] as const)(
+    'rejects a superseded bootstrap before guarded %s',
+    async (stage) => {
+      const fixture = setup()
+      const release = Promise.withResolvers<void>()
+      let replacement: ReturnType<typeof bootstrap> | undefined
+      const unsubscribe = subscribeSessionOwner(() => {
+        if (fixture.bootstraps.length !== 2) return
+        fixture.account('bob', 'replacement')
+        fixture.holdBootstrap(release.promise)
+        replacement = bootstrap(true)
+      })
+      try {
+        const { send } = await bindPatchTransport(() => true)
+        fixture.respond(() =>
+          Response.json({ title: 'stale CSRF' }, { status: 403 }),
+        )
+        if (stage === 'first dispatch') {
+          void bootstrap(true)
+        }
+        await expect(send({ action: 'catalog' })).rejects.toThrow(
+          'no longer current',
+        )
+        expect(replacement).toBeDefined()
+        expect(
+          fixture.calls.map(({ headers }) => headers.get('x-csrf-token')),
+        ).toEqual(stage === 'first dispatch' ? [] : ['first'])
+      } finally {
+        unsubscribe()
+        release.resolve()
+        await replacement
+        fixture.restore()
+      }
+    },
+  )
 
   test('retries a stale CSRF token only for the original owner and keeps its key', async () => {
     const fixture = setup()

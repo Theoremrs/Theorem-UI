@@ -209,7 +209,7 @@ export async function mutate<T>(
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
-    if (verifiedSession && !isCurrentBootstrap(session))
+    if ((guard || verifiedSession) && !isCurrentBootstrap(session))
       throw new Error('The canvas request is no longer current.')
   }
   const dispatch = async (session: Theorem.Bootstrap) => {

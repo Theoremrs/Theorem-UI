@@ -4,7 +4,7 @@
 // projects group chats.
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { useDraggable } from '@dnd-kit/core'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { FolderInput, Unlink } from 'lucide-react'
 import { useState } from 'react'
@@ -31,6 +31,7 @@ import {
   movePatch,
   patchKeys,
   renamePatch,
+  usePatchWrite,
 } from '@/lib/patch/api'
 import type { PatchSummary } from '@/lib/patch/types'
 import type { Theorem } from '@/lib/theorem/client'
@@ -71,28 +72,25 @@ export function usePatchActions() {
   const navigate = useNavigate()
   const refresh = () =>
     void client.invalidateQueries({ queryKey: patchKeys.list() })
-  const move = useMutation({
-    mutationFn: ({
-      patchId,
-      projectId,
-    }: {
-      patchId: string
-      projectId: string | undefined
-    }) => movePatch(patchId, projectId ? spaceIdFor(projectId) : null),
-    onSuccess: refresh,
-  })
-  const rename = useMutation({
-    mutationFn: ({ patchId, title }: { patchId: string; title: string }) =>
-      renamePatch(patchId, title),
-    onSuccess: refresh,
-  })
-  const remove = useMutation({
-    mutationFn: (patchId: string) => deletePatch(patchId),
-    onSuccess: (_, patchId) => {
-      refresh()
-      const open = new URLSearchParams(window.location.search).get('patch')
-      if (open === patchId) void navigate({ to: '/spaces', search: {} })
-    },
+  const move = usePatchWrite(
+    (
+      {
+        patchId,
+        projectId,
+      }: { patchId: string; projectId: string | undefined },
+      send,
+    ) => movePatch(patchId, projectId ? spaceIdFor(projectId) : null, send),
+    refresh,
+  )
+  const rename = usePatchWrite(
+    ({ patchId, title }: { patchId: string; title: string }, send) =>
+      renamePatch(patchId, title, send),
+    refresh,
+  )
+  const remove = usePatchWrite(deletePatch, (_, patchId) => {
+    refresh()
+    const open = new URLSearchParams(window.location.search).get('patch')
+    if (open === patchId) void navigate({ to: '/spaces', search: {} })
   })
   return {
     move,

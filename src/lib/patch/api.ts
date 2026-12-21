@@ -2,7 +2,10 @@
 // the earlier canvas reaches `programmable_graph` (../program/api.ts). The server's
 // `patch` tool takes a PatchRequest and answers a PatchResponse. Everything in the
 // interface goes through `sendPatch`, so tests and stories swap in a reference host.
-import { bootstrap } from '@/lib/theorem/client'
+import { useMutation } from '@tanstack/react-query'
+import type { MutateOptions } from '@tanstack/react-query'
+import { useLayoutEffect, useRef } from 'react'
+import { bootstrap, subscribeSessionOwner } from '@/lib/theorem/client'
 import type { MutationGuard } from '@/lib/theorem/client'
 import { NativeToolError, callTool } from '@/lib/theorem/native'
 import type {
@@ -107,6 +110,167 @@ export async function bindPatchTransport(
   }
 }
 
+/** Capture ownership before a caller can queue or pause the write. */
+function beginPatchWrite(signal?: AbortSignal) {
+  let invalidated = false
+  let owner: MutationGuard['owner'] | undefined
+  const isCurrent = () => !invalidated && !signal?.aborted
+  const requireCurrent = () => {
+    if (!isCurrent())
+      throw new Error('The canvas request is no longer current.')
+  }
+  const dispose = () => {
+    unsubscribe()
+    signal?.removeEventListener('abort', invalidate)
+    if (typeof window !== 'undefined')
+      window.removeEventListener('pagehide', invalidate)
+  }
+  const invalidate = () => {
+    invalidated = true
+    dispose()
+  }
+  const unsubscribe = subscribeSessionOwner((next) => {
+    if (
+      owner &&
+      (next?.tenantId !== owner.tenantId ||
+        next.principalId !== owner.principalId)
+    )
+      invalidate()
+  })
+  if (typeof window !== 'undefined')
+    window.addEventListener('pagehide', invalidate)
+  signal?.addEventListener('abort', invalidate, { once: true })
+
+  const selectedTransport = transport
+  const verified = (async (): Promise<PatchTransport> => {
+    requireCurrent()
+    if (selectedTransport !== nativePatchTransport) return selectedTransport
+    const pending = bootstrap()
+    const session = await pending
+    requireCurrent()
+    if (bootstrap() !== pending || !session.tenantId || !session.principalId)
+      throw new Error('Could not verify the canvas account.')
+    owner = { tenantId: session.tenantId, principalId: session.principalId }
+    const guard = { owner, isCurrent }
+    return (request) => nativePatchTransport(request, guard)
+  })()
+  // A paused mutation may consume this rejection much later.
+  void verified.catch(dispose)
+
+  return {
+    dispose,
+    async run<T>(
+      write: (send: PatchTransport) => Promise<T>,
+      onSuccess?: (result: T) => void,
+    ): Promise<T> {
+      const send = await verified
+      requireCurrent()
+      const result = await write(send)
+      requireCurrent()
+      if (owner) {
+        const pending = bootstrap()
+        const session = await pending
+        requireCurrent()
+        if (
+          bootstrap() !== pending ||
+          session.tenantId !== owner.tenantId ||
+          session.principalId !== owner.principalId
+        )
+          throw new Error(
+            'The canvas account changed before the request could finish.',
+          )
+      }
+      onSuccess?.(result)
+      return result
+    },
+  }
+}
+
+export async function runPatchWrite<T>(
+  write: (send: PatchTransport) => Promise<T>,
+  signal?: AbortSignal,
+  onSuccess?: (result: T) => void,
+): Promise<T> {
+  const operation = beginPatchWrite(signal)
+  try {
+    return await operation.run(write, onSuccess)
+  } finally {
+    operation.dispose()
+  }
+}
+
+type PatchSubmission<T> = { input: T }
+// React Query caches inputs, while account guards remain private to this module.
+const pendingPatchWrites = new WeakMap<
+  object,
+  ReturnType<typeof beginPatchWrite>
+>()
+
+export function usePatchWrite<TInput, TResult>(
+  write: (input: TInput, send: PatchTransport) => Promise<TResult>,
+  onSuccess: (result: TResult, input: TInput) => void,
+) {
+  const lifetime = useRef<AbortController>(null)
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => controller.abort()
+  }, [])
+  const mutation = useMutation({
+    mutationFn: (submission: PatchSubmission<TInput>) => {
+      const operation = pendingPatchWrites.get(submission)
+      if (!operation)
+        throw new Error('The canvas request is no longer current.')
+      return operation.run(
+        (send) => write(submission.input, send),
+        (result) => onSuccess(result, submission.input),
+      )
+    },
+  })
+
+  const mutateAsync = (
+    input: TInput,
+    options?: MutateOptions<TResult, Error, TInput>,
+  ) => {
+    const operation = beginPatchWrite(
+      lifetime.current?.signal ?? AbortSignal.abort(),
+    )
+    const submission = { input }
+    pendingPatchWrites.set(submission, operation)
+    return mutation
+      .mutateAsync(submission, {
+        onSuccess: (data, submitted, context, mutationContext) =>
+          options?.onSuccess?.(data, submitted.input, context, mutationContext),
+        onError: (error, submitted, context, mutationContext) =>
+          options?.onError?.(error, submitted.input, context, mutationContext),
+        onSettled: (data, error, submitted, context, mutationContext) =>
+          options?.onSettled?.(
+            data,
+            error,
+            submitted.input,
+            context,
+            mutationContext,
+          ),
+      })
+      .finally(() => {
+        operation.dispose()
+        pendingPatchWrites.delete(submission)
+      })
+  }
+
+  return {
+    ...mutation,
+    variables: mutation.variables?.input,
+    mutateAsync,
+    mutate: (
+      input: TInput,
+      options?: MutateOptions<TResult, Error, TInput>,
+    ) => {
+      void mutateAsync(input, options).catch(() => {})
+    },
+  }
+}
+
 /** A request the host refused, with its stable code. */
 export class PatchRefused extends Error {
   readonly code: string
@@ -151,16 +315,18 @@ export async function listPatches(
 
 export async function createPatch(
   args: { title?: string; space_id?: string },
-  send: PatchTransport = sendPatch,
+  send?: PatchTransport,
 ): Promise<PatchView> {
+  if (!send) return runPatchWrite((bound) => createPatch(args, bound))
   return answerOf(await send({ action: 'create', ...args }), 'patch').view
 }
 
 export async function movePatch(
   patchId: string,
   spaceId: string | null,
-  send: PatchTransport = sendPatch,
+  send?: PatchTransport,
 ): Promise<PatchView> {
+  if (!send) return runPatchWrite((bound) => movePatch(patchId, spaceId, bound))
   return answerOf(
     await send({ action: 'move', patch_id: patchId, space_id: spaceId }),
     'patch',
@@ -170,8 +336,9 @@ export async function movePatch(
 export async function renamePatch(
   patchId: string,
   title: string,
-  send: PatchTransport = sendPatch,
+  send?: PatchTransport,
 ): Promise<PatchView> {
+  if (!send) return runPatchWrite((bound) => renamePatch(patchId, title, bound))
   return answerOf(
     await send({
       action: 'edit',
@@ -184,8 +351,9 @@ export async function renamePatch(
 
 export async function deletePatch(
   patchId: string,
-  send: PatchTransport = sendPatch,
+  send?: PatchTransport,
 ): Promise<void> {
+  if (!send) return runPatchWrite((bound) => deletePatch(patchId, bound))
   answerOf(await send({ action: 'delete', patch_id: patchId }), 'deleted')
 }
 
