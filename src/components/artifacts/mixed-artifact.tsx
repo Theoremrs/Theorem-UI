@@ -186,6 +186,8 @@ export function MixedArtifactReply({ artifact, latest }: RendererProps) {
 }
 
 /** The panel's view of the same artifact, editable. */
-export const MixedArtifactPanel = ({ artifact }: RendererProps) => (
-  <MixedArtifactEditor artifactId={artifact.artifactId} />
-)
+// A declaration, not a const: the renderer table reads it, and this module and that one
+// import each other through the shell.
+export function MixedArtifactPanel({ artifact }: RendererProps) {
+  return <MixedArtifactEditor artifactId={artifact.artifactId} />
+}

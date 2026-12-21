@@ -4,6 +4,10 @@
 import { TheoremError } from '@theoremharness/sdk'
 import { mutate } from './client'
 
+/** A path on this origin, spelled whole as the SDK spells its own requests. */
+export const ownOrigin = (path: string) =>
+  new URL(path, window.location.origin).href
+
 /** The answer of a same-origin Theorem route, or the error it refused with. */
 export async function routeAnswer(response: Response): Promise<Response> {
   if (response.ok) return response
@@ -20,7 +24,7 @@ export async function getRoute<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const response = await routeAnswer(
-    await fetch(path, {
+    await window.fetch(ownOrigin(path), {
       headers: { accept: 'application/json' },
       ...(signal && { signal }),
     }),
@@ -36,7 +40,7 @@ export function postRoute<T>(
 ): Promise<T> {
   return mutate<T>(async (headers) => {
     const response = await routeAnswer(
-      await fetch(path, {
+      await window.fetch(ownOrigin(path), {
         method: 'POST',
         headers: { ...headers, 'content-type': contentType },
         body,

@@ -2,7 +2,13 @@
 // (cookie in, bearer added server-side), ../theorem/route for CSRF and idempotency, and
 // @tanstack/react-query for the reads. An asset's bytes never change under its id.
 import { useQuery } from '@tanstack/react-query'
-import { getRoute, postJson, postRoute, routeAnswer } from '@/lib/theorem/route'
+import {
+  getRoute,
+  ownOrigin,
+  postJson,
+  postRoute,
+  routeAnswer,
+} from '@/lib/theorem/route'
 
 const ASSETS = '/api/media/v1/assets'
 const MIXED = '/api/artifacts/v1/mixed'
@@ -13,9 +19,10 @@ export const assetUrl = (assetId: string) =>
 /** The bytes of an image asset, at display size. Anything that is not an image is an error. */
 export async function readImage(assetId: string, signal?: AbortSignal) {
   const response = await routeAnswer(
-    await fetch(`${assetUrl(assetId)}?variant=preview&maxEdge=1024`, {
-      ...(signal && { signal }),
-    }),
+    await window.fetch(
+      ownOrigin(`${assetUrl(assetId)}?variant=preview&maxEdge=1024`),
+      { ...(signal && { signal }) },
+    ),
   )
   const blob = await response.blob()
   if (!blob.type.startsWith('image/'))
