@@ -38,7 +38,7 @@ import type { PageDocument, Placement } from './page.ts'
 import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
 import type { ParsedText } from './html.ts'
 import { editorBlock, toolOf } from './projection.ts'
-import { scopePlace, sectionBlocks, sliceRoot, subtreeBlocks } from './slice.ts'
+import { scopePlace, sectionBlocks, sliceRoot, sliceWriter, stepRefusal, subtreeBlocks } from './slice.ts'
 import type { PageSliceSpec } from './slice.ts'
 import { surfaceIn } from './surface.ts'
 import type { PageTextSurface } from './surface.ts'
@@ -143,6 +143,11 @@ export interface MountPageOptions {
   /** Indent per nesting level, in pixels. */
   indent?: number
   onError?: (error: unknown) => void
+  /**
+   * Told why an undo or redo was not done: a view of part of the page undoes only what it wrote itself
+   * (`stepRefusal`), so the person can be told where to undo the rest.
+   */
+  onRefuse?: (reason: string) => void
   /**
    * Replace a page kind's tool (named as in `PAGE_KIND_TOOLS`; the setting is merged over the binding's),
    * or add an inline tool or block tune. A replacement gets the same data the built-in tool gets and must
@@ -357,6 +362,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   const isToggle = (id: string) => scalar(session.doc.blocks[id]?.kind) === 'toggle'
   const sliceSpec = normalizeSlice(options.slice)
   const protectedAnchorId = sliceRoot(sliceSpec)
+  // What this view writes is its own undo history: a view of part of the page undoes only that.
+  const writer = sliceWriter(sliceSpec)
 
   /** All page block IDs belonging to the slice (before closed-toggle folding), derived purely from `session.doc`. */
   const sliceAllowed = (): { allowed: Set<string>; beforeFirst: string | null } | null => {
@@ -659,6 +666,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * event. An explicit flush reads all text only for an unplaced mutation.
    */
   function flush(all: boolean): void {
+    session.as(writer, () => drain(all))
+  }
+
+  function drain(all: boolean): void {
     if (!all && composing) return
     clearTimeout(observedFlush)
     if (readOnly || toggling) {
@@ -1019,13 +1030,15 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
             const start = range?.start ?? size
             const end = range?.end ?? start
             localStep()
-            session.batch(
-              'insert line break',
-              (s) => {
-                if (end > start) s.deleteText(targetBlock, start, end - start)
-                s.insertText(targetBlock, start, '\n')
-              },
-              { joinPrevious: true, keepOpen: true },
+            session.as(writer, () =>
+              session.batch(
+                'insert line break',
+                (s) => {
+                  if (end > start) s.deleteText(targetBlock, start, end - start)
+                  s.insertText(targetBlock, start, '\n')
+                },
+                { joinPrevious: true, keepOpen: true },
+              ),
             )
             placeCaret(site.element, start + 1, tool)
             return
@@ -1040,7 +1053,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     event.preventDefault()
     event.stopPropagation()
     flush(true)
-    if (redo) session.redo()
+    const refusal = stepRefusal(sliceSpec, redo ? session.redoWriters() : session.undoWriters())
+    if (refusal !== null) options.onRefuse?.(refusal)
+    else if (redo) session.redo()
     else session.undo()
   }
   holder.addEventListener('keydown', onKey, true)
@@ -1071,7 +1086,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (id === null || readOnly || options.capabilities === undefined) return
     try {
       flush(true)
-      session.setAttrs(id, { tone: (event as CustomEvent<string>).detail }, options.capabilities)
+      const capabilities = options.capabilities
+      session.as(writer, () => session.setAttrs(id, { tone: (event as CustomEvent<string>).detail }, capabilities))
     } catch (error) {
       report(error)
     }
@@ -1136,14 +1152,14 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     hasPendingEdits: pendingEdits,
     batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean; keepOpen?: boolean }): T {
       flush(true)
-      return session.batch(label, fn, options)
+      return session.as(writer, () => session.batch(label, fn, options))
     },
     writeAttrs(id, attrs, capabilities) {
       // `writing` covers a change drawn during the write; a change delivered later (inside a `batch`, which
       // emits at its end) finds the snapshot taken here from the page the write left.
       writing = id
       try {
-        session.setAttrs(id, attrs, capabilities)
+        session.as(writer, () => session.setAttrs(id, attrs, capabilities))
       } finally {
         writing = null
       }

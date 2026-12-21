@@ -256,7 +256,10 @@ export function decodeHeads(bytes: Uint8Array): A.Heads {
 export class PageSession {
   private current: PageDocument
   private readonly undoStack: Inverse[][] = []
-  private redoStack: Redo[][] = []
+  private redoStack: Array<{ steps: Redo[]; writers: ReadonlySet<string | null> }> = []
+  /** Which editor wrote each undo step (`as`): an editor that shows part of the page undoes only its own. */
+  private readonly writers = new WeakMap<Inverse, string | null>()
+  private writer: string | null = null
   private openGroup: Inverse[] | null = null
   private origin: 'local' | 'redo' = 'local'
   private readonly listeners = new Set<(change: PageChange) => void>()
@@ -760,7 +763,35 @@ export class PageSession {
 
   private record(inverse: Inverse): void {
     this.openGroup ??= []
+    this.writers.set(inverse, this.writer)
     this.openGroup.push(inverse)
+  }
+
+  /**
+   * Run `fn` as editor `tag`: the undo steps it records are that editor's. A view of part of the page
+   * (a card, a slide) tags what it writes with its slice and undoes only steps that carry the tag; one that
+   * shows the whole page writes untagged and may undo any.
+   */
+  as<T>(tag: string | null, fn: () => T): T {
+    const was = this.writer
+    this.writer = tag
+    try {
+      return fn()
+    } finally {
+      this.writer = was
+    }
+  }
+
+  /** The editors that wrote the next undo step (null: untagged); null when there is nothing to undo. */
+  undoWriters(): ReadonlySet<string | null> | null {
+    const group = (this.openGroup?.length ?? 0) > 0 ? this.openGroup : this.undoStack.at(-1)
+    if (group === null || group === undefined) return null
+    return new Set(group.map((step) => this.writers.get(step) ?? null))
+  }
+
+  /** The editors that wrote the steps the next redo would perform; null when there is nothing to redo. */
+  redoWriters(): ReadonlySet<string | null> | null {
+    return this.redoStack.at(-1)?.writers ?? null
   }
 
   /** Revert this session's last undo step, and nothing another origin wrote. */
@@ -769,6 +800,7 @@ export class PageSession {
     this.closeGroup()
     const group = this.undoStack.pop()
     if (group === undefined) return false
+    const writers = new Set(group.map((step) => this.writers.get(step) ?? null))
     const blocks = new Set<string>()
     let structure = false
     const redos: Redo[] = []
@@ -784,7 +816,7 @@ export class PageSession {
       structure ||= resolved.structure
     }
     // Redone oldest first, the order they were first done in.
-    if (redos.length > 0) this.redoStack.push(redos.reverse())
+    if (redos.length > 0) this.redoStack.push({ steps: redos.reverse(), writers })
     this.emit({ origin: 'undo', blocks, structure })
     return true
   }
@@ -799,7 +831,7 @@ export class PageSession {
     try {
       // As one group: a step that closes its own (a kind change) must not split the redo in two.
       this.grouped(null, false, () => {
-        for (const step of group) step(this)
+        for (const step of group.steps) step(this)
       })
     } finally {
       this.origin = 'local'
@@ -833,7 +865,9 @@ export class PageSession {
   private grouped<T>(label: string | null, join: boolean, fn: () => T, keepOpen = false): T {
     const outer = this.depth === 0
     if (outer) {
-      if (!join) this.closeGroup()
+      // What another editor wrote is its own step, however soon after.
+      const last = this.openGroup?.at(-1)
+      if (!join || (last !== undefined && (this.writers.get(last) ?? null) !== this.writer)) this.closeGroup()
       this.label = label
       this.pending = { origin: this.origin, blocks: new Set(), structure: false }
     }

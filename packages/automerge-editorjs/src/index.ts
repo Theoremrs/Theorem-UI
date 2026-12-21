@@ -119,6 +119,8 @@ export {
   scopePlace,
   sectionBlocks,
   sliceRoot,
+  sliceWriter,
+  stepRefusal,
   subtreeBlocks,
   type NewPlace,
   type PageSliceSpec,

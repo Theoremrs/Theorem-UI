@@ -140,3 +140,20 @@ export function scopeAttrs(
   const below = headingLevel(blockView(doc, root).attrs) + 1
   return { ...attrs, level: Math.min(6, Math.max(headingLevel(attrs ?? {}), below)) }
 }
+
+/**
+ * The name a view of `slice` writes its undo steps under (`PageSession.as`); null for the whole page, which
+ * undoes any step. Two views of the same slice share it, so a card closed and opened again still undoes
+ * what it wrote.
+ */
+export function sliceWriter(slice: PageSliceSpec | undefined): string | null {
+  if (slice === undefined) return null
+  return `${slice.kind}:${sliceRoot(slice) ?? ''}`
+}
+
+/** Why a view may not undo or redo a step the `writers` wrote, or null when it may. */
+export function stepRefusal(slice: PageSliceSpec | undefined, writers: ReadonlySet<string | null> | null): string | null {
+  const own = sliceWriter(slice)
+  if (own === null || writers === null || [...writers].every((writer) => writer === own)) return null
+  return 'That change was made outside this view, so it is not undone here. Undo it where it was made.'
+}

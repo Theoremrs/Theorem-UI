@@ -39,6 +39,8 @@ import {
   scopeAttrs,
   scopePlace,
   sliceRoot,
+  sliceWriter,
+  stepRefusal,
   toolFor,
 } from '@theorem/automerge-editorjs'
 import type {
@@ -150,6 +152,8 @@ const cursorOfSession = (session: PageSession): string =>
 export function pageOwner(options: PageOwnerOptions): PageOwner {
   const { capabilities, readOnly } = options
   const { slice } = options
+  // What this owner's editor writes is that view's undo history (`PageSession.as`).
+  const writer = sliceWriter(slice)
   const deferredPage = options.page ?? null
   const directSession = options.session ?? null
 
@@ -249,19 +253,23 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
       // Typing Editor.js has not reported yet is not in the session, but undo flushes it first. The
       // binding answers from its observer's marks, without reading the DOM.
       const pending = session.canUndo ? false : (binding?.hasPendingEdits() ?? false)
-      return { canUndo: session.canUndo || pending, canRedo: session.canRedo }
+      // A view of part of the page undoes only what it wrote (`stepRefusal`).
+      return {
+        canUndo: (session.canUndo && stepRefusal(slice, session.undoWriters()) === null) || pending,
+        canRedo: session.canRedo && stepRefusal(slice, session.redoWriters()) === null,
+      }
     },
     undo() {
       const session = editable()
       if (session === null) return false
       binding?.flush()
-      return session.undo()
+      return stepRefusal(slice, session.undoWriters()) === null && session.undo()
     },
     redo() {
       const session = editable()
       if (session === null) return false
       binding?.flush()
-      return session.redo()
+      return stepRefusal(slice, session.redoWriters()) === null && session.redo()
     },
     subscribe(listener) {
       listeners.add(listener)
@@ -328,7 +336,7 @@ export function pageOwner(options: PageOwnerOptions): PageOwner {
     }
     binding?.flush()
     try {
-      run(attached)
+      attached.as(writer, () => run(attached!))
     } catch (error) {
       if (error instanceof PageEditError) {
         const reason = error.code.startsWith('field_') ? 'invalid-argument' : 'not-applicable'

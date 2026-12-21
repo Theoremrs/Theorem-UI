@@ -469,6 +469,13 @@ export function NotePageEditor({
   const failure = typeof opening === 'object' ? opening.failure : undefined
   const [attempt, setAttempt] = useState(0)
   const [sliceIssue, setSliceIssue] = useState<SliceIssue>()
+  // Why an undo was not done here, shown briefly (a card undoes only what it wrote).
+  const [refusal, setRefusal] = useState<string>()
+  useEffect(() => {
+    if (refusal === undefined) return
+    const timer = setTimeout(() => setRefusal(undefined), 6000)
+    return () => clearTimeout(timer)
+  }, [refusal])
   const [pickingCandidates, setPickingCandidates] = useState<{
     candidates: LinkCandidate[]
     anchor: DOMRect
@@ -695,6 +702,7 @@ export function NotePageEditor({
           EditorJS: EditorJS as unknown as EditorFactory,
           readOnly,
           indent: 24,
+          onRefuse: setRefusal,
           kindTools: noteKindTools(slots),
           capabilities: document.capabilities,
           ...(sliceSpec !== undefined && { slice: sliceSpec }),
@@ -1132,6 +1140,11 @@ export function NotePageEditor({
           className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-ink-muted"
         >
           {sliceIssue.reason}
+        </p>
+      )}
+      {refusal !== undefined && (
+        <p role="status" data-undo-refused="" className="px-3 py-1 text-xs text-ink-muted">
+          {refusal}
         </p>
       )}
       {writes !== undefined && <KindPortals slots={slots} writes={writes} />}

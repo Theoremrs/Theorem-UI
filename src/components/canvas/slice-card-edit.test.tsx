@@ -162,3 +162,25 @@ test('clearing the heading of a section card never turns it into a block card, a
     restore()
   }
 }, 30000)
+
+test('undo in a card does not revert what was written outside it, and says so', async () => {
+  const restore = fakeVault({ b: B }, { pages: true }).install()
+  try {
+    const view = await editingCard('b#Setup', 2)
+    const doc = await openEngineDocument('b')
+    const title = outline(doc.session.doc)
+      .ordered.map(([id]) => id)
+      .find((id) => blockView(doc.session.doc, id).text === 'B')!
+    await act(async () => {
+      doc.session.insertText(title, 1, ' (pane)')
+    })
+    const body = view.container.querySelectorAll<HTMLElement>('[contenteditable="true"]')[1]!
+    await act(async () => {
+      body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(blockView(doc.session.doc, title).text).toBe('B (pane)')
+    expect(view.container.querySelector('[data-undo-refused]')?.textContent).toContain('outside this view')
+  } finally {
+    restore()
+  }
+}, 30000)

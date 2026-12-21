@@ -88,3 +88,23 @@ describe('in a section slice', () => {
     expect(blockView(session.doc, 'h1').attrs.level).toBe(1)
   })
 })
+
+describe('undo from the owner of a slice', () => {
+  test('is offered for what this editor wrote, and not for what the page was last written by another', () => {
+    const { session, owner } = owned(section)
+    expect(owner.history.state().canUndo).toBe(false)
+    owner.edit('mine', (scoped) => scoped.insertText('p2', 0, 'x'))
+    expect(owner.history.state().canUndo).toBe(true)
+    // Another editor (the pane, untagged) writes after it.
+    session.insertText('intro', 0, 'y')
+    expect(owner.history.state().canUndo).toBe(false)
+    expect(owner.history.undo()).toBe(false)
+    expect(blockView(session.doc, 'intro').text).toBe('yBefore')
+    // The pane's own undo is the whole page's.
+    const pane = pageOwner({ session, capabilities })
+    expect(pane.history.undo()).toBe(true)
+    expect(blockView(session.doc, 'intro').text).toBe('Before')
+    expect(owner.history.undo()).toBe(true)
+    expect(blockView(session.doc, 'p2').text).toBe('two')
+  })
+})
