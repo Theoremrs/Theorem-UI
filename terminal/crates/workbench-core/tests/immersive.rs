@@ -71,7 +71,11 @@ fn immersive_sets_the_chrome_and_back() {
     let cfg = *m.dock().config();
     assert_eq!(
         (cfg.gutter_cols, cfg.gutter_rows, cfg.pane_controls),
-        (theorem_workbench_core::notice::IMMERSIVE_GUTTER_COLS, 0, true)
+        (
+            theorem_workbench_core::notice::IMMERSIVE_GUTTER_COLS,
+            1,
+            true
+        )
     );
     assert!(
         m.frame()
@@ -107,7 +111,7 @@ fn split_controls_add_a_focused_pane_the_picker_fills() {
     assert_eq!(tabs.len(), 1);
     assert_eq!(tabs[0].kind.name.as_str(), "picker");
 
-    // Split down from there: stacked panes meet with no row between them.
+    // Split down from there: stacked panes are split by one row of rule.
     let (x, y) = control(&m, PaneControl::SplitDown);
     press(&mut m, PointerKind::Down(Button::Left), x, y);
     press(&mut m, PointerKind::Up(Button::Left), x, y);
@@ -117,7 +121,7 @@ fn split_controls_add_a_focused_pane_the_picker_fills() {
         .iter()
         .find(|s| s.direction == ratatui::layout::Direction::Vertical)
         .expect("a stacked split");
-    assert_eq!(stacked.rect.height, 0);
+    assert_eq!(stacked.rect.height, 1);
 }
 
 #[test]
@@ -262,10 +266,7 @@ fn geometry_names_the_panes_and_seams_the_view_drew() {
     }
     assert_eq!(parse_path("01x"), None);
     // The geometry names the caret exactly as the model reports it.
-    assert_eq!(
-        g.caret.map(|c| (c.x, c.y)),
-        m.caret().map(|c| (c.x, c.y))
-    );
+    assert_eq!(g.caret.map(|c| (c.x, c.y)), m.caret().map(|c| (c.x, c.y)));
 }
 
 #[test]
@@ -273,11 +274,23 @@ fn the_immersive_workspace_keeps_a_margin_column_at_either_side() {
     let mut m = immersive();
     let g = layout_geometry(&m).expect("measured");
     let full = m.viewport().unwrap().area;
-    assert_eq!(g.area.x, full.x + theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS);
-    assert_eq!(g.area.width, full.width - 2 * theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS);
+    assert_eq!(
+        g.area.x,
+        full.x + theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS
+    );
+    assert_eq!(
+        g.area.width,
+        full.width - 2 * theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS
+    );
     assert_eq!(g.area.height, full.height);
-    assert_eq!(g.margin_cols, theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS);
-    assert_eq!(g.gutter_cols, theorem_workbench_core::notice::IMMERSIVE_GUTTER_COLS);
+    assert_eq!(
+        g.margin_cols,
+        theorem_workbench_core::notice::IMMERSIVE_MARGIN_COLS
+    );
+    assert_eq!(
+        g.gutter_cols,
+        theorem_workbench_core::notice::IMMERSIVE_GUTTER_COLS
+    );
     update(&mut m, Msg::Immersive(false));
     let g = layout_geometry(&m).expect("measured");
     assert_eq!((g.area.x, g.area.width), (full.x, full.width));
@@ -285,26 +298,36 @@ fn the_immersive_workspace_keeps_a_margin_column_at_either_side() {
 }
 
 #[test]
-fn the_room_inside_each_frame_takes_the_ground_of_the_pane_beside_it() {
+fn panes_are_split_by_joined_rules_drawn_in_the_terminal() {
     use ratatui::buffer::Buffer;
     use ratatui::style::{Color, Style};
     use theorem_workbench_core::theme::Theme;
     use theorem_workbench_core::view::view;
     let mut m = immersive();
-    let focused = m.dock().focused();
-    update(
-        &mut m,
-        Msg::Dock(DockMsg::Split {
-            group: focused,
-            side: theorem_workbench_dock::NavDirection::Right,
-        }),
-    );
-    let paint = |r, g, b| Style::default().bg(Color::Rgb(r, g, b)).fg(Color::Rgb(200, 200, 200));
+    for side in [
+        theorem_workbench_dock::NavDirection::Right,
+        theorem_workbench_dock::NavDirection::Down,
+    ] {
+        let focused = m.dock().focused();
+        update(
+            &mut m,
+            Msg::Dock(DockMsg::Split {
+                group: focused,
+                side,
+            }),
+        );
+    }
+    let paint = |r, g, b| {
+        Style::default()
+            .bg(Color::Rgb(r, g, b))
+            .fg(Color::Rgb(200, 200, 200))
+    };
+    let line = Style::default().fg(Color::Rgb(40, 40, 40));
     let theme = Theme::chrome(
         paint(10, 10, 10),
         paint(20, 20, 20),
         paint(30, 30, 30),
-        paint(40, 40, 40),
+        line,
         paint(50, 50, 50),
         paint(60, 60, 60),
     );
@@ -312,61 +335,57 @@ fn the_room_inside_each_frame_takes_the_ground_of_the_pane_beside_it() {
     let mut buf = Buffer::empty(full);
     view(&m, full, &mut buf, &theme);
     let frame = m.frame().unwrap().clone();
-    let bg = |x: u16, y: u16| buf.cell((x, y)).unwrap().bg;
-    // The pane's ground as a person sees it: the colour most of its strip, or
-    // of its body, is drawn on.
-    let commonest = |r: Rect| {
-        let mut counts: Vec<(Color, usize)> = Vec::new();
-        for y in r.top()..r.bottom() {
-            for x in r.left()..r.right() {
-                match counts.iter_mut().find(|(c, _)| *c == bg(x, y)) {
-                    Some((_, n)) => *n += 1,
-                    None => counts.push((bg(x, y), 1)),
-                }
-            }
-        }
-        counts.into_iter().max_by_key(|(_, n)| *n).unwrap().0
-    };
-    let ground_at = |x: u16, y: u16| {
-        let g = frame
-            .groups
-            .iter()
-            .find(|g| g.rect.contains(ratatui::layout::Position { x, y }))
-            .expect("a pane beside the seam");
-        if y < g.tab_strip.bottom() {
-            commonest(g.tab_strip)
-        } else {
-            commonest(g.body)
-        }
-    };
-    let mut differed = false;
+    let symbol = |x: u16, y: u16| buf.cell((x, y)).unwrap().symbol().to_owned();
     let columns: Vec<_> = frame
         .splitters
         .iter()
         .filter(|s| s.direction == ratatui::layout::Direction::Horizontal)
         .collect();
-    assert!(!columns.is_empty(), "a side-by-side split");
-    for s in columns {
-        let r = s.rect;
-        let middle = r.left() + r.width / 2;
-        for y in r.top()..r.bottom() {
-            for x in r.left()..middle {
-                assert_eq!(bg(x, y), ground_at(r.left() - 1, y), "left of the seam at ({x},{y})");
-            }
-            for x in middle..r.right() {
-                assert_eq!(bg(x, y), ground_at(r.right(), y), "right of the seam at ({x},{y})");
-            }
-            differed |= bg(r.left() - 1, y) != bg(r.left(), y)
-                || bg(r.right(), y) != bg(r.right() - 1, y);
+    let rows: Vec<_> = frame
+        .splitters
+        .iter()
+        .filter(|s| s.direction == ratatui::layout::Direction::Vertical)
+        .collect();
+    assert!(
+        !columns.is_empty() && !rows.is_empty(),
+        "side by side and stacked: {:?}",
+        frame.splitters
+    );
+    // Each seam is one cell of rule in the line colour, on the workspace's own ground.
+    for s in &columns {
+        assert_eq!(s.rect.width, 1);
+        for y in s.rect.top()..s.rect.bottom() {
+            let cell = buf.cell((s.rect.x, y)).unwrap();
+            assert!(["\u{2502}", "\u{251c}", "\u{2524}", "\u{253c}"].contains(&cell.symbol()));
+            assert_eq!(cell.fg, Color::Rgb(40, 40, 40));
+            assert_eq!(cell.bg, Color::Rgb(10, 10, 10));
         }
     }
-    // The margins at either side take the ground of the pane at the edge.
+    for s in &rows {
+        assert_eq!(s.rect.height, 1);
+        let y = s.rect.y;
+        for x in s.rect.left()..s.rect.right() {
+            assert!(
+                ["\u{2500}", "\u{252c}", "\u{2534}", "\u{253c}"].contains(&symbol(x, y).as_str())
+            );
+        }
+        // A row rule meeting a column rule beside it joins it.
+        let touches = columns.iter().find(|c| {
+            (c.rect.right() == s.rect.left() || c.rect.left() == s.rect.right())
+                && y >= c.rect.top()
+                && y < c.rect.bottom()
+        });
+        let c = touches.expect("the stacked pane sits beside a column rule");
+        let joint = symbol(c.rect.x, y);
+        assert!(
+            ["\u{251c}", "\u{2524}"].contains(&joint.as_str()),
+            "{joint}"
+        );
+    }
+    // The margins at either side are blank: no frame is drawn round the panes.
     let area = frame.area;
     for y in area.top()..area.bottom() {
-        assert_eq!(bg(area.left() - 1, y), ground_at(area.left(), y));
-        assert_eq!(bg(area.right(), y), ground_at(area.right() - 1, y));
+        assert_eq!(symbol(area.left() - 1, y), " ");
+        assert_eq!(symbol(area.right(), y), " ");
     }
-    // A highlight at a pane's edge (the picker's selected row) stays inside
-    // the pane: the room beside it keeps the pane's ground.
-    assert!(differed, "some edge cell is drawn on another colour than its ground");
 }

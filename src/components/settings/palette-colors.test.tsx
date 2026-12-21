@@ -328,3 +328,22 @@ test('a palette set colour by colour says how to make one, and its controls are 
   )
   expect(thumb(container, 'accent').disabled).toBe(true)
 })
+
+test('repeated palette edits preserve staged density and commit together', async () => {
+  const { setOverrides, beginPreview } = useAppearance.getState()
+  setOverrides({ density: 'touch' })
+  beginPreview({ preset: 'calm', overrides: { density: 'compact' } })
+  const { container } = await render(<PaletteColors />)
+  await enter(field(container, 'Primary ink'), '#000000')
+  await click(buttonNamed(container, 'Apply colors')!)
+  await enter(field(container, 'Primary ink'), '#080808')
+  await click(buttonNamed(container, 'Apply colors')!)
+  const state = useAppearance.getState()
+  expect(state.overrides).toEqual({ density: 'touch' })
+  expect(state.previewSelection?.overrides.density).toBe('compact')
+  expect(state.previewSelection?.overrides.customPalette?.light.ink).toBe(
+    '#080808',
+  )
+  await act(async () => state.commitPreview())
+  expect(useAppearance.getState().appearance.density).toBe('compact')
+})

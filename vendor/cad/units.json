@@ -1,0 +1,107 @@
+{
+  "schema": "theorem-ui.cad-units/1",
+  "qualification": [
+    ".github/workflows/cad-wasm.yml",
+    "scripts/cad/*.mjs",
+    "scripts/cad/build-evidence.py",
+    "scripts/cad/build-evidence-test.py",
+    "scripts/cad/ensure-trace.sh",
+    "scripts/cad/builder-measure/*.py",
+    "scripts/cad/builder-measure/*.sh",
+    "scripts/cad/builder-measure/*.mjs",
+    "package.json",
+    "bun.lock",
+    "bunfig.toml",
+    "test/happy-dom.ts",
+    "test/vite-imports.ts",
+    "tsconfig.json",
+    "src/server/cad-studio*.ts",
+    "patches/@milkdown%2Fcomponents@7.22.3.patch",
+    "patches/@paper-design%2Fshaders@0.0.82.patch",
+    "patches/@pierre%2Fdiffs@1.6.1.patch",
+    "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch",
+    "patches/nitro@3.0.260903-beta.patch",
+    "vendor/rustyreddb-browser-0.2.0.tgz",
+    "vendor/theoremharness-sdk-0.6.0-alpha.21.tgz"
+  ],
+  "builder": {
+    "runner": "ubuntu-24.04",
+    "llvm": "18"
+  },
+  "units": {
+    "spatial": {
+      "toolFingerprint": "463faff7b0656cebec1adb409e3430c0a829366e91e9deab8ba79095197433d6",
+      "abi": 1,
+      "inputs": [
+        "scripts/cad/builder-measure/build.mjs",
+        "spatial/Cargo.toml",
+        "spatial/Cargo.lock",
+        "spatial/rust-toolchain.toml",
+        "spatial/build.sh",
+        "spatial/src/**",
+        "spatial/vendor/**"
+      ],
+      "qualification": [
+        "src/lib/patch/**",
+        "src/lib/spatial-xanadu/**",
+        "src/lib/theorem/**",
+        "src/lib/tracker/**",
+        "src/routes/_chat/spaces.tsx",
+        "src/stories/patch-canvas-story*",
+        "src/lib/canvas/scoped-views.ts",
+        "src/components/patch/patch-canvas.tsx",
+        "src/components/canvas-host/shared-canvas-host.tsx",
+        "src/components/ui/cdf-profile-scope.tsx"
+      ],
+      "toolchain": "1.96.1",
+      "wasmBindgen": "0.2.127",
+      "target": "wasm32-unknown-unknown",
+      "profile": "release",
+      "stage": "src/spatial-wasm",
+      "outputs": [
+        {
+          "name": "theorem_spatial_cadrs.js",
+          "type": "text/javascript; charset=utf-8"
+        },
+        {
+          "name": "theorem_spatial_cadrs.d.ts",
+          "type": "text/plain; charset=utf-8"
+        },
+        { "name": "theorem_spatial_cadrs_bg.wasm", "type": "application/wasm" },
+        {
+          "name": "theorem_spatial_cadrs_bg.wasm.d.ts",
+          "type": "text/plain; charset=utf-8"
+        }
+      ]
+    },
+    "studio": {
+      "toolFingerprint": "679b62978a25975578d855186bb6fe8f2a2dcb77475260e804f835c8c07d9594",
+      "abi": 1,
+      "inputs": [
+        "scripts/cad/builder-measure/build.mjs",
+        "studio/Cargo.toml",
+        "studio/Cargo.lock",
+        "studio/build.sh",
+        "studio/src/**"
+      ],
+      "qualification": ["studio/tests/**"],
+      "gzipLevel": 9,
+      "upstream": {
+        "repository": "https://github.com/netrondev/cadrs",
+        "revFrom": "spatial/Cargo.toml"
+      },
+      "toolchain": "nightly-2026-10-21",
+      "wasmBindgen": "0.2.128",
+      "target": "wasm32-unknown-unknown",
+      "profile": "web",
+      "stage": ".studio/v1",
+      "outputs": [
+        {
+          "name": "theorem_studio.js",
+          "type": "text/javascript; charset=utf-8"
+        },
+        { "name": "theorem_studio_bg.wasm.gz", "type": "application/gzip" }
+      ]
+    }
+  }
+}

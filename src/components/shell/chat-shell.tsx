@@ -12,9 +12,19 @@ import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
 import { ComposerFloatHost } from './composer-float'
+import {
+  SidebarFloatHost,
+  followSidebarBox,
+  placeSidebar,
+  useSidebarFloat,
+} from './sidebar-float'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import { createPortal } from 'react-dom'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
+import { useOnNetworkGround } from './network-ground'
+import { setGroundHost } from '@/lib/patch/ground'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
 import { WorkspaceSurface } from './workspace-surface'
@@ -30,6 +40,12 @@ import {
 import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
+import {
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
+  useScopedCdfProfile,
+} from '@/components/ui/cdf-profile-scope'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
 import { useWorkspaceRole } from '@/lib/workspace-role'
@@ -74,12 +90,27 @@ const VaultWorkspace = lazy(() =>
 
 const iconButton = 'size-9 p-2'
 
-function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
+function ChatHeader({
+  onOpenSidebar,
+  floating = false,
+}: {
+  onOpenSidebar: () => void
+  /**
+   * Over the node canvas: its controls stand on the ground at the sheet's top
+   * corners, with no bar and no title, and the canvas takes the row between.
+   */
+  floating?: boolean
+}) {
   const threadTitle = useThreadDisplayTitle()
   const title = useProjectHomeTitle() ?? threadTitle
   const mode = useShellMode()
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 px-2">
+    <header
+      className={cn(
+        'flex h-14 shrink-0 items-center gap-1 px-2',
+        floating && 'pointer-events-none *:pointer-events-auto',
+      )}
+    >
       <TooltipIconButton
         tooltip="Open sidebar"
         aria-label="Open sidebar"
@@ -93,7 +124,12 @@ function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       >
         <Icon.NewChat className="size-[18px]" />
       </ThreadListPrimitive.New>
-      <h1 className="min-w-0 truncate px-2 text-sm text-ink-muted">
+      <h1
+        className={cn(
+          'min-w-0 truncate px-2 text-sm text-ink-muted',
+          floating && 'sr-only',
+        )}
+      >
         {mode === 'chat' ? title || 'New chat' : modeLabel(mode)}
       </h1>
       <div className="appearance-compact-theme ms-auto">
@@ -118,6 +154,7 @@ function NavigationDrawer({
   onOpenChange: (open: boolean) => void
 }) {
   const panelWidth = useShell((s) => s.panelWidth)
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} swipeDirection="left">
       <Drawer.Portal>
@@ -125,15 +162,21 @@ function NavigationDrawer({
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-stretch justify-start">
           <Drawer.Popup
             data-appearance-part="drawer"
-            style={{ '--drawer-panel': `${panelWidth}px` } as CSSProperties}
-            className={`appearance-navigation-drawer flex h-full max-w-full outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
+            data-surface-role="navigation"
+            data-runtime-exclusion={open ? '' : undefined}
+            {...dataAttributes}
+            style={mergeCdfPortalStyle(
+              scopeStyle,
+              { '--drawer-panel': `${panelWidth}px` } as CSSProperties,
+            )}
+            className={`appearance-navigation-drawer flex h-full max-w-full overscroll-contain outline-none ${FLOATING_CARD_VARS} [--sheet-inset:3px]`}
           >
             <Drawer.Title className="sr-only">Navigation</Drawer.Title>
             <div className="appearance-drawer-rail h-full bg-rail">
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <GlassPanel />
+              <DrawerGlassPanel />
             </div>
           </Drawer.Popup>
         </Drawer.Viewport>
@@ -175,7 +218,6 @@ function DockView() {
     // composer above it while the sidebar retains its full height.
     <div
       data-workbench-anchor=""
-      data-workspace-area=""
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
@@ -202,29 +244,74 @@ function DockView() {
           {code && <CodeSearchEverywhere />}
         </div>
       )}
-      {/* Last, so the scene a focused artifact opens stands over the
-          conversation it took the workspace from (workspace-surface.tsx). */}
-      <WorkspaceSurface />
     </div>
   )
 }
 const PANEL = 'panel'
+const SidebarVisible = createContext(true)
 
-/**
- * The side panel as a card lifted off the sheet: inset from the sheet's edges,
- * rounded on every corner and casting a shadow, with the rail's tab for its
- * mode bridging the gap to it. As frosted glass the Life field runs under the
- * whole sheet, so it shows through the card, blurred; under liquid glass the
- * card is a liquid pane curved on all four edges.
- */
-function GlassPanel() {
-  // Writing in Notes sets the navigation on the ground beside the page.
+function DrawerGlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
   const grounded = useShellMode() === 'notes' && writing
   return (
     <FloatingCard grounded={grounded}>
       <ContextPanel />
     </FloatingCard>
+  )
+}
+
+/**
+ * The side panel as a card lifted off the sheet: inset from the sheet's edges,
+ * rounded on every corner and casting a shadow, with the rail's tab for its
+ * mode bridging the gap to it. While a focused artifact owns the full-bleed
+ * workspace stage (N-01, N-07), the card DOM node moves into SidebarFloatHost
+ * (z-[31], matching ComposerFloatHost) without remounting ContextPanel so the
+ * full-bleed artifact extends underneath the floating glass sidebar.
+ */
+function GlassPanel() {
+  // Writing in Notes sets the navigation on the ground beside the page.
+  const writing = useWorkspaceRole((s) => s.role) === 'writing'
+  const mode = useShellMode()
+  const grounded = mode === 'notes' && writing
+  const hasFocusedArtifact = useArtifactRuntimes(
+    (s) => s.expanded !== undefined,
+  )
+  // A zero-width split can still expose its overflow to keyboard navigation.
+  // Hide the mounted slot and bring a floated card back into it on collapse.
+  const visible = useContext(SidebarVisible)
+  const floating = visible && hasFocusedArtifact && mode === 'chat'
+  const float = useSidebarFloat()
+  const slot = useRef<HTMLDivElement>(null)
+  const [layer] = useState(() => {
+    const element = document.createElement('div')
+    element.style.height = '100%'
+    element.style.width = '100%'
+    return element
+  })
+
+  useLayoutEffect(() => {
+    const element = slot.current
+    if (!element) return
+    const placement = { floating, layer, slot: element, float }
+    placeSidebar(placement)
+    return followSidebarBox(placement)
+  }, [floating, float, layer])
+
+  return (
+    <>
+      <div
+        ref={slot}
+        hidden={!visible}
+        data-sidebar-slot=""
+        className="h-full w-full"
+      />
+      {createPortal(
+        <FloatingCard grounded={grounded}>
+          <ContextPanel />
+        </FloatingCard>,
+        layer,
+      )}
+    </>
   )
 }
 
@@ -256,6 +343,7 @@ function SheetSplit({
   )
   const preferredWidth = useShell((s) => s.panelWidth)
   const [overlay, setOverlay] = useState(false)
+  const onNetworkGround = useOnNetworkGround()
   useEffect(() => {
     const remember = (event: FocusEvent) => {
       if (
@@ -318,8 +406,9 @@ function SheetSplit({
     setSplit(api)
   }
 
+  const sidebarVisible = panelOpen && !overlay
   useEffect(() => {
-    split?.getPanel(PANEL)?.api.setVisible(panelOpen && !overlay)
+    split?.getPanel(PANEL)?.api.setVisible(sidebarVisible)
     const element = host.current?.querySelector<HTMLElement>('.sheet-split')
     const frame = requestAnimationFrame(() => {
       if (element) split?.layout(element.clientWidth, element.clientHeight)
@@ -357,9 +446,11 @@ function SheetSplit({
       ;(counterpart ?? trigger ?? controls[0])?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [split, panelOpen, overlay])
+  }, [split, sidebarVisible, overlay])
 
-  // The width a drag leaves the panel at is the width it reopens with.
+  // The width a drag leaves the panel at is the width it reopens with, and an
+  // external width update (such as the floated sash over a full-bleed stage)
+  // resizes the split panel in lockstep.
   useEffect(() => {
     const panel = split?.getPanel(PANEL)
     if (!panel) return
@@ -370,7 +461,15 @@ function SheetSplit({
     return () => listener.dispose()
   }, [split])
 
-  const compactHeaderNeeded = overlay || !panelOpen
+  useEffect(() => {
+    const panel = split?.getPanel(PANEL)
+    if (!panel || !panel.api.isVisible) return
+    if (Math.abs(panel.width - preferredWidth) > 1) {
+      panel.api.setSize({ size: preferredWidth })
+    }
+  }, [split, preferredWidth])
+
+  const compactHeaderNeeded = !sidebarVisible
   const handleCompactOpenSidebar = useCallback(() => {
     if (overlay) onOpenSidebar()
     else useShell.getState().setPanelOpen(panelMode, true)
@@ -399,24 +498,41 @@ function SheetSplit({
     <DockRouteContext.Provider value={dockRoute}>
       <div
         ref={host}
-        className="flex h-full min-w-0 flex-col"
+        className={cn(
+          'relative flex h-full min-w-0 flex-col',
+          // The header's controls stand over the canvas, which keeps clear of them.
+          onNetworkGround &&
+            (overlay || !panelOpen) &&
+            '[--canvas-inset-end:2.75rem] [--canvas-inset-start:5.25rem]',
+        )}
         data-appearance-part="shell-allocation"
       >
         {compactHeaderNeeded && !(code && codeHeaderClaimed) && (
-          <div className="appearance-compact-header">
+          <div
+            className={cn(
+              'appearance-compact-header',
+              onNetworkGround &&
+                'pointer-events-none absolute inset-x-0 top-0 z-20',
+            )}
+          >
             {/* With room to dock it, the panel comes back docked; only a
                 sheet too narrow for it takes the drawer. */}
-            <ChatHeader onOpenSidebar={handleCompactOpenSidebar} />
+            <ChatHeader
+              floating={onNetworkGround}
+              onOpenSidebar={handleCompactOpenSidebar}
+            />
           </div>
         )}
         <div className="min-h-0 flex-1">
-          <SplitviewReact
-            className="sheet-split dockview-theme-theorem h-full w-full"
-            orientation={Orientation.HORIZONTAL}
-            proportionalLayout={false}
-            components={splitComponents}
-            onReady={onReady}
-          />
+          <SidebarVisible.Provider value={sidebarVisible}>
+            <SplitviewReact
+              className="sheet-split dockview-theme-theorem h-full w-full"
+              orientation={Orientation.HORIZONTAL}
+              proportionalLayout={false}
+              components={splitComponents}
+              onReady={onReady}
+            />
+          </SidebarVisible.Provider>
         </div>
       </div>
     </DockRouteContext.Provider>
@@ -514,16 +630,41 @@ function DesktopShell(route: DockRoute) {
   const covered = useCabinetExpanded()
   const [vaultLoaded, setVaultLoaded] = useState(vault)
   if (vault && !vaultLoaded) setVaultLoaded(true)
+  // The node canvas's ground is the sheet's, under the navigation and the dock.
+  const onNetworkGround = useOnNetworkGround()
+  const cdfProfile = useScopedCdfProfile()
+  const filesShown = useShell((s) => s.filesShown)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'shell',
+    commandId: 'shell.toggle-files',
+    shortcut: 'Alt+Shift+F',
+    bindShortcut: true,
+    toggleValue: filesShown,
+    getToggleValue: () => useShell.getState().filesShown,
+    onSetToggle: (next) => useShell.getState().setFilesShown(next),
+  })
   return (
     <div
       data-appearance-part="shell"
+      data-surface-role="canvas"
+      data-cdf-surface="shell-frame"
+      data-cdf-role-surface="shell"
+      data-cdf-role="surface"
+      data-cdf-profile={cdfProfile.profileId}
+      data-cdf-profile-revision={cdfProfile.profileRevision}
       data-appearance-width-role="usable"
       data-workspace-role={
         mode === 'notes' && !full ? workspaceRole : undefined
       }
-      className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
+      className={cn(
+        `appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`,
+        onNetworkGround && 'on-network-ground',
+      )}
     >
-      <div className="appearance-docked-rail" data-appearance-width-role="rail">
+      <div
+        className="appearance-docked-rail relative z-[31]"
+        data-appearance-width-role="rail"
+      >
         <Rail collapsible workspaceFull={full} />
       </div>
       {/* A docked cabinet reserves its width here (side-terminal sets
@@ -549,18 +690,37 @@ function DesktopShell(route: DockRoute) {
           <div aria-hidden="true" className="lift-glow" />
           <div
             data-active-surface={full ? undefined : ''}
-            className="sheet relative h-full overflow-hidden rounded-xl bg-sheet shadow-sheet"
+            className="sheet relative h-full overflow-hidden rounded-(--panel-radius) bg-sheet shadow-sheet"
           >
+            {/* Where a node canvas rules its ground, under everything the sheet
+                holds (lib/patch/ground). Offered only while Spaces shows one. */}
+            <div
+              ref={onNetworkGround ? setGroundHost : undefined}
+              aria-hidden="true"
+              data-slot="ground-host"
+              className="pointer-events-none absolute inset-0"
+            />
             {/* Dockview layers its panels with z-index; isolate keeps them under the Vault. */}
-            <div inert={vault} className="isolate h-full">
-              {/* The field runs under the panel as well as the conversation,
-                while the conversation is the sheet's view. */}
-              <LifeSheet active={mode === 'chat' && !full}>
-                <SheetSplit
-                  {...route}
-                  onOpenSidebar={() => setDrawerOpen(true)}
-                />
-              </LifeSheet>
+            <div inert={vault} className="isolate flex h-full flex-col">
+              <div
+                data-workspace-area=""
+                className="relative min-h-0 flex-1"
+              >
+                {/* The field runs under the panel as well as the conversation,
+                  while the conversation is the sheet's view. */}
+                <LifeSheet active={mode === 'chat' && !full}>
+                  <SheetSplit
+                    {...route}
+                    onOpenSidebar={() => setDrawerOpen(true)}
+                  />
+                </LifeSheet>
+                {/* Full-bleed workspace stage across the entire sheet so focused
+                    artifacts extend underneath the floating glass sidebar and
+                    composer (N-01, N-07). */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 bottom-(--workbench-reserve,0px) z-1">
+                  <WorkspaceSurface />
+                </div>
+              </div>
             </div>
             {vaultLoaded && (
               <div
@@ -644,6 +804,7 @@ export function ChatShell({
           focused artifact owns the workspace: above the runtime stage, below
           menus and drawers, at the workspace's foot. Outside the conversation's
           isolated column, which is what traps the composer under the scene. */}
+      <SidebarFloatHost />
       <ComposerFloatHost />
       <AgentComposer projectId={projectId} />
       <ContextActionsMenu />

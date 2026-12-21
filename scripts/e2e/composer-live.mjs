@@ -18,6 +18,7 @@
 //   E2E_UI_PORT=3115 E2E_API_PORT=8415 E2E_IDENTITY_PORT=8416 \
 //   E2E_SCRIPTED_PORT=8417 E2E_DATA_DIR=/tmp/theorem-composer-live \
 //   E2E_CHROMIUM=<Chrome> node scripts/e2e/composer-live.mjs
+import { waitForSavedModel } from './wait-for-saved-model.mjs'
 import {
   ACCOUNT,
   API,
@@ -123,11 +124,9 @@ const picker = page.locator('[data-model-picker-trigger]').first()
 const scriptedPicked = async (label) => {
   // The built app can paint its default label before preferences and the
   // model catalog finish loading. Wait for the exact choice, not just paint.
-  await page
-    .getByRole('button', { name: SCRIPTED_LABEL, exact: true })
-    .first()
+  await picker
+    .and(page.getByRole('combobox', { name: SCRIPTED_LABEL, exact: true }))
     .waitFor({ state: 'visible', timeout: 30_000 })
-    .catch(() => undefined)
   const says =
     (await picker.getAttribute('aria-label', { timeout: 5000 })) ?? ''
   const picked = says === SCRIPTED_LABEL
@@ -252,10 +251,7 @@ try {
   await picker.click()
   await page.getByRole('option', { name: /^scripted\b/i }).click()
   await scriptedPicked('the picker')
-  await page.waitForFunction(async (ref) => {
-    const response = await fetch('/api/chat/v1/preferences')
-    return response.ok && (await response.json()).defaultModel === ref
-  }, expectedModel)
+  await waitForSavedModel(page, expectedModel)
   // Real chat routes drop the opt-in query. The explicit choice must still
   // hold in this tab, including after a reload.
   await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 })

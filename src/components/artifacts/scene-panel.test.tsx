@@ -2,7 +2,7 @@
 // assistant-ui external-store runtime with a thread-list adapter, so the panel
 // has the conversation the dock gives it. happy-dom loads no frame pages, so
 // the scene frame is given a stand-in window, as scene-part.test.tsx does.
-import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import {
   AssistantRuntimeProvider,
@@ -16,9 +16,6 @@ import { messageIdOf, readSceneArtifact } from './artifact-model'
 import { useArtifactView } from './artifact-view'
 import type { TheoremArtifact } from './artifact-model'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { ArtifactPanel } = await import('./artifact-panel')
 
 const part = {

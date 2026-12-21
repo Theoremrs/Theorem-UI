@@ -4,7 +4,15 @@
 // (src/lib/output-frame/source-resolver.ts). Loads @nteract/output-frame and
 // frame-runtime.gen.ts strictly on demand in the browser; SSR renders a safe
 // non-executing placeholder.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { FC } from 'react'
 import type {
   AnywidgetOutput,
@@ -46,13 +54,15 @@ import type {
 import {
   outputViewComposerReference,
   summarizePinModes,
+  outputViewParticipantScope,
   useOutputViewStore,
 } from '@/lib/output-frame/view-state'
 import type { OutputViewSourceRecord } from '@/lib/output-frame/view-state'
 import { cn } from '@/lib/utils'
 import type { RendererProps } from './artifact-registry'
 import { useArtifactView } from './artifact-view'
-import { useOutputFrameHostEnvironment } from './output-frame-context'
+import { RuntimeSurfaceContext, useOutputFrameHostEnvironment } from './output-frame-context'
+import { bootstrap } from '@/lib/theorem/client'
 import { useSavedArtifact } from './saved-artifact'
 
 type LoadedOutputFrameRuntime = {
@@ -300,6 +310,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
   const [commStatus, setCommStatus] = useState<LiveCommStatus>({
     state: 'connecting',
   })
+  const [writeRefused, setWriteRefused] = useState(false)
   const [mountCount, setMountCount] = useState(0)
   const [dataUpdates, setDataUpdates] = useState(0)
   const [remountNonce, setRemountNonce] = useState(0)
@@ -366,7 +377,8 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
           loaded.mountLiveCommOutput &&
           loaded.liveRuntimeText
         ) {
-          setCommStatus({ state: 'connected' })
+          setWriteRefused(false)
+          setCommStatus({ state: 'connecting' })
           let liveHandle: ReturnType<typeof MountLiveCommOutputFn> | null = null
           const commClient = createLiveKernelCommClient({
             ...effectiveLiveComm,
@@ -383,19 +395,25 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
                 liveHandle?.deliverCustomMessage(content, buffers)
               }
             },
+            onWriteRefused: () => {
+              if (!isCancelled() && commClientRef.current === commClient)
+                setWriteRefused(true)
+            },
             onStatusChange: (status) => {
               if (isCancelled()) return
               setCommStatus(status)
+              if (status.state === 'superseded' || status.state === 'error')
+                setWriteRefused(false)
               if (
                 status.state === 'closed' ||
-                status.state === 'superseded'
+                status.state === 'superseded' ||
+                status.state === 'error'
               ) {
                 liveHandle?.markCommClosed(status.reason)
               }
             },
           })
           commClientRef.current = commClient
-          commClient.connectEvents()
 
           liveHandle = loaded.mountLiveCommOutput(container, output, {
             frameUrl,
@@ -435,6 +453,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
               }
             },
           })
+          commClient.connectEvents()
           handle = liveHandle
         } else {
           handle = loaded.mountModuleOutput(container, output, {
@@ -624,13 +643,22 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
     destroyHandle,
   ])
 
-  const effectiveUiState: FrameUiState = compiledResult.ok
-    ? uiState
-    : {
-        status: 'unavailable',
-        code: 'invalid_spec',
-        reason: compiledResult.error,
-      }
+  let effectiveUiState: FrameUiState = uiState
+  if (!compiledResult.ok) {
+    effectiveUiState = {
+      status: 'unavailable',
+      code: 'invalid_spec',
+      reason: compiledResult.error,
+    }
+  } else if (effectiveLiveComm && commStatus.state === 'connecting' && uiState.status === 'ready') {
+    effectiveUiState = { status: 'loading', detail: 'Connecting to the notebook session…' }
+  } else if (effectiveLiveComm && commStatus.state !== 'connected' && commStatus.state !== 'connecting') {
+    effectiveUiState = {
+      status: 'unavailable',
+      code: 'frame_failed',
+      reason: commStatus.reason ?? 'Notebook session unavailable.',
+    }
+  }
 
   const displayTitle =
     titleOverride ||
@@ -788,6 +816,12 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
         </div>
       ) : null}
 
+      {effectiveLiveComm && writeRefused && effectiveUiState.status !== 'loading' ? (
+        <p role="alert" data-slot="output-comm-write-refusal" className="border-b border-separator px-3 py-2 text-sm text-error-ink">
+          The notebook kernel refused a widget change.
+        </p>
+      ) : null}
+
       {effectiveUiState.status === 'loading' ? (
         <div
           role="status"
@@ -817,6 +851,7 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
         className={cn(
           'w-full bg-background',
           effectiveUiState.status === 'unavailable' && 'hidden',
+          effectiveLiveComm && commStatus.state === 'connecting' && 'invisible',
         )}
       />
     </figure>
@@ -827,14 +862,50 @@ export const OutputFrameView: FC<OutputFrameViewProps> = ({
  * Registered ArtifactView renderer (`theorem-output`) for AFM, Pages anywidget
  * v2, and Pages module view artifacts.
  */
-export const OutputFrameArtifact: FC<RendererProps> = ({ artifact, latest }) => {
+export const OutputFrameArtifact: FC<RendererProps> = ({
+  artifact,
+  latest,
+}) => {
   const saved = useSavedArtifact(artifact, latest)
   const shown = saved.artifact
   const hostEnv = useOutputFrameHostEnvironment()
   const storeThreadId = useArtifactView((s) => s.threadId)
   const threadId = hostEnv.threadId ?? storeThreadId
   const messageId = hostEnv.messageId ?? shown.partId
-  const viewId = `artifact:${shown.artifactId}`
+  const surface = useContext(RuntimeSurfaceContext)
+  const mountId = useId()
+  const [participant, setParticipant] = useState<string | null>()
+  useEffect(() => {
+    let active = true
+    void Promise.resolve()
+      .then(() => bootstrap())
+      .then(
+        ({ tenantId, principalId }) => {
+          if (active)
+            setParticipant(
+              tenantId && principalId
+                ? outputViewParticipantScope(tenantId, principalId)
+                : null,
+            )
+        },
+        () => {
+          if (active) setParticipant(null)
+        },
+      )
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const placement = hostEnv.canvasPlacement
+  const viewId = JSON.stringify([
+    'artifact',
+    participant ?? mountId,
+    placement
+      ? ['canvas', placement.spaceId, placement.placementId]
+      : [surface, threadId, messageId],
+    shown.artifactId,
+  ])
 
   const defaultMediaType = useMemo<OutputViewMediaType | undefined>(() => {
     const lang = shown.language?.toLowerCase()
@@ -860,7 +931,7 @@ export const OutputFrameArtifact: FC<RendererProps> = ({ artifact, latest }) => 
     return undefined
   }, [shown.form, shown.kind, shown.language])
 
-  if (saved.pending) {
+  if (saved.pending || participant === undefined) {
     return (
       <div
         role="status"

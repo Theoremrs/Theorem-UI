@@ -18,8 +18,10 @@ describe('theorem-appearance-v1 oracle registry', () => {
     expect(POLICY).toEqual({ id: 'theorem-appearance-v1', version: '1.0.0' })
   })
 
-  test('records all eleven required fixture contracts and separately classified child predicates', () => {
-    expect(FIXTURES.map((fixture) => fixture.id)).toEqual(Array.from({ length: 11 }, (_, index) => `F${String(index + 1).padStart(2, '0')}`))
+  test('records all twelve required fixture contracts (F01-F12) and separately classified child predicates', () => {
+    expect(FIXTURES.map((fixture) => fixture.id)).toEqual(Array.from({ length: 12 }, (_, index) => `F${String(index + 1).padStart(2, '0')}`))
+    const typ02 = ORACLES.find((oracle) => oracle.id === 'TYP-02')
+    expect(typ02?.purpose).toBe('Consistency within declared semantic text roles')
     expect(CHILD_ORACLES.some((child) => child.id === 'COL-01.minimum' && child.class.includes('Standard'))).toBe(true)
     expect(CHILD_ORACLES.some((child) => child.id === 'COL-01.prose-target' && child.class === 'Target')).toBe(true)
     expect(CHILD_ORACLES.some((child) => child.id === 'COL-02.decorative-separators' && child.class === 'Standard')).toBe(true)

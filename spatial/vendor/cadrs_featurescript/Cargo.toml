@@ -1,0 +1,14 @@
+# Vendored from netrondev/cadrs at ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec (crates/cadrs_featurescript),
+# patched in by spatial/Cargo.toml. See README.md for what changed.
+[package]
+name = "cadrs_featurescript"
+version = "0.2.12-beta"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/netrondev/cadrs"
+description = "FeatureScript run on cadrs's kernel: the language, and the standard library's geometry (vendored with persistent face names)"
+publish = false
+
+[dependencies]
+cadrs_kernel = { git = "https://github.com/netrondev/cadrs.git", rev = "ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec", default-features = false }
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }

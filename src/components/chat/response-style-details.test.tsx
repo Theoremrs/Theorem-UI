@@ -327,3 +327,50 @@ test('a reply without the part offers no details item', async () => {
   ).toBeTruthy()
   expect(menuItem('Response details')).toBeUndefined()
 })
+
+test('C-06 / AC-13: ResponseStyleDetails surfaces style and framework revision provenance without leaking into the resting transcript', async () => {
+  const { container } = await render(
+    <Harness
+      messages={answer([
+        {
+          partId: 'style',
+          type: 'response_style',
+          payload: {
+            style: {
+              id: 'theorem.style.default',
+              name: 'Default',
+              revision: 3,
+              revisionId:
+                'sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+              source: 'conversation',
+            },
+            frameworks: [
+              {
+                id: 'theorem.framework.explanation',
+                name: 'Understanding through explanation',
+                revision: 0,
+                revisionId:
+                  'sha256:9876543210fedcba9876543210fedcba9876543210fedcba9876543210fedcba',
+                references: ['references/source-notes.md'],
+              },
+            ],
+          },
+        },
+      ])}
+    />,
+  )
+  await waitFor(() =>
+    container.textContent.includes('Denver gets 300 days of sun.'),
+  )
+  expect(container.textContent).not.toContain('sha256:abcdef01')
+
+  await openMore(container)
+  const item = await waitFor(() => menuItem('Response details'))
+  await click(item)
+  const dialog = await waitFor(() => document.querySelector('[role="dialog"]'))
+  expect(dialog.textContent).toContain('Chosen for this conversation')
+  expect(dialog.textContent).toContain('Revision 3')
+  expect(dialog.textContent).toContain('sha256:abcdef01')
+  expect(dialog.textContent).toContain('Shipped rev 0')
+  expect(dialog.textContent).toContain('sha256:98765432')
+})

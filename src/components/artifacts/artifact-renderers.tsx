@@ -35,6 +35,7 @@ import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
 import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
+import { LiveMixedArtifact } from './live-mixed-artifact'
 import {
   SceneFromElsewhere,
   SceneInConversation,
@@ -310,6 +311,15 @@ const SceneArtifact: FC<RendererProps> = ({ artifact }) => {
   )
 }
 
+const LiveMixedArtifactRenderer: FC<RendererProps> = ({ artifact }) => (
+  <LiveMixedArtifact
+    artifactId={artifact.artifactId}
+    initialWire={artifact.mixedArtifact}
+    title={artifact.title}
+    inPanel
+  />
+)
+
 const LazyOutputFrameArtifact = lazy(() =>
   import('./output-frame-renderer').then((m) => ({
     default: m.OutputFrameArtifact,
@@ -347,6 +357,7 @@ mountRenderers(
     'theorem-openui': OpenUIArtifact,
     'theorem-scene.reply': SceneReplyArtifact,
     'theorem-scene': SceneArtifact,
+    'theorem-mixed-artifact': LiveMixedArtifactRenderer,
     'theorem-output': OutputArtifact,
   },
   {
@@ -358,6 +369,7 @@ mountRenderers(
       'theorem-graph',
       'theorem-observable',
       'theorem-marimo',
+      'theorem-mixed-artifact',
     ],
     cards: ['theorem-document.reply'],
     fills: ['theorem-scene'],
