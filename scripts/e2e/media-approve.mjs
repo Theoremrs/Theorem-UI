@@ -288,7 +288,12 @@ check(
   await settlement.getByRole('alert').innerText(),
 )
 await settlement.getByRole('button', { name: 'It was not carried out' }).click()
-await settlement.getByText('recorded as not carried out').waitFor()
+await settlement.getByText('This run ended with your decision').waitFor()
+check(
+  'a run that ended on that decision says so, not that it failed',
+  (await settlement.innerText()).includes('you said it was not carried out') &&
+    !(await panel(page).getByRole('alert').count()),
+)
 console.log(`settled: ${await held(dropped.body.run_id)}`)
 check('settling sends nothing', provider.requests === before + 1)
 
@@ -300,32 +305,63 @@ for (const response of provider.held.splice(0)) response.socket.destroy()
 await new Promise((again) => setTimeout(again, 1000))
 await stack.startServer()
 provider.mode = 'image'
-await page.reload({ waitUntil: 'commit' })
-await node(page, 'generate').waitFor({ timeout: 120_000 })
-await runTab()
-await settlement
+// A second browser, which never started this run and keeps nothing of it.
+const other = await open()
+await other.goto(graphUrl, { waitUntil: 'commit' })
+await node(other, 'generate').waitFor({ timeout: 120_000 })
+await other.getByRole('tab', { name: 'Run' }).click()
+const there = other.locator('[data-slot="run-settlement"]')
+await there
   .getByRole('button', { name: 'Resume' })
   .waitFor({ timeout: 120_000 })
 console.log(`after the restart: ${await held(dying.body.run_id)}`)
 check(
-  'an interrupted run offers Resume, and nothing was sent again',
-  provider.requests === before + 1,
-  (await settlement.innerText()).replace(/\s+/g, ' ').slice(0, 240),
+  'an interrupted run offers Resume to a browser that never started it',
+  provider.requests === before + 1 &&
+    !(await there.innerText()).includes('only where it was started'),
+  (await there.innerText()).replace(/\s+/g, ' ').slice(0, 240),
 )
-await shot(page, 'a8-interrupted')
-const resumed = await runStarted(() =>
-  settlement.getByRole('button', { name: 'Resume' }).click(),
+await shot(other, 'a8-interrupted')
+const resumed = await answerTo(
+  other,
+  (response) => response.url().endsWith('/resume'),
+  () => there.getByRole('button', { name: 'Resume' }).click(),
 )
-await page.waitForTimeout(5000)
-await ran()
+await other.waitForTimeout(5000)
 console.log(`resumed: ${await held(dying.body.run_id)}`)
 check(
-  'Resume posts the same run and sends no second request',
-  resumed.body.run_id === dying.body.run_id && provider.requests === before + 1,
+  'Resume goes through Theorem’s route, as the same run, sending no second request',
+  resumed.status === 202 &&
+    resumed.body.run_id === dying.body.run_id &&
+    provider.requests === before + 1,
   `${resumed.status}, ${provider.requests - before} provider requests`,
 )
-console.log(`the page after Resume: ${(await panelText(page)).slice(0, 300)}`)
-await shot(page, 'a9-resumed')
+// A run that is no longer interrupted is refused by name, in words.
+await other.reload({ waitUntil: 'commit' })
+await node(other, 'generate').waitFor({ timeout: 120_000 })
+console.log(`the page after Resume: ${(await panelText(other)).slice(0, 300)}`)
+await shot(other, 'a9-resumed')
+// Resumed again, the run is parked on its unknown request: refused by name.
+const again = await other.evaluate(async (runId) => {
+  const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+  const answer = await fetch(
+    `/api/environment/v1/program-runs/${encodeURIComponent(runId)}/resume`,
+    {
+      method: 'POST',
+      headers: {
+        'x-csrf-token': boot.csrfToken,
+        'idempotency-key': crypto.randomUUID(),
+      },
+    },
+  )
+  return { status: answer.status, body: await answer.json() }
+}, dying.body.run_id)
+check(
+  'a second resume is refused by name, in the problem’s code',
+  again.status === 409 && again.body.code === 'program_run_parked',
+  `${again.status} ${again.body.code}`,
+)
+check('and sent no request', provider.requests === before + 1)
 
 console.log(`${provider.requests} provider requests in all`)
 
