@@ -4,10 +4,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
 import { readFileSync } from 'node:fs'
-import { mountPage, sectionBlocks, subtreeBlocks } from '../src/binding.ts'
+import { mountPage } from '../src/binding.ts'
 import type { EditorFactory, PageBinding } from '../src/binding.ts'
 import { blockView, createPage, loadPage, outline } from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
+import { sectionBlocks, subtreeBlocks } from '../src/slice.ts'
 
 const bytes = new Uint8Array(
   readFileSync(new URL('./fixtures/rust-page.am', import.meta.url)),

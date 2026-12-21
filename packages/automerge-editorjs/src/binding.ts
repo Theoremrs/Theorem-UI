@@ -33,11 +33,13 @@
 
 import type { PageCapabilities } from './capabilities.ts'
 import type { PageChange, PageSession } from './session.ts'
-import { blockView, checkedFlags, marksOf, outline, scalar } from './page.ts'
-import type { PageDocument, PageRoot, Placement } from './page.ts'
+import { DEFAULT_HEADING_LEVEL, blockView, checkedFlags, marksOf, outline, scalar } from './page.ts'
+import type { PageDocument, Placement } from './page.ts'
 import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
 import type { ParsedText } from './html.ts'
 import { editorBlock, toolOf } from './projection.ts'
+import { scopePlace, sectionBlocks, sliceRoot, subtreeBlocks } from './slice.ts'
+import type { PageSliceSpec } from './slice.ts'
 import { surfaceIn } from './surface.ts'
 import type { PageTextSurface } from './surface.ts'
 import {
@@ -131,73 +133,6 @@ const FIRST_KINDS = new Set(['paragraph', 'heading', 'quote', 'code', 'divider',
 
 /** Editor.js settings the binding owns: `editorConfig` may not name them. */
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
-
-/**
- * A durable, CRDT-derived slice of a page:
- * - `section`: rooted at `headingBlockId` and spanning every following block until a heading at equal or
- *   higher level (survives renaming `headingBlockId` across remounts/reloads even with duplicate headings,
- *   and naturally includes split/inserted blocks inside the section from `PageDocument`).
- * - `block`: rooted at `blockId` (and its nested descendants in `PageDocument`, such as a toggle's body).
- *   For a single non-toggle block, pressing `Enter` writes a newline inside `blockId` so text never splits
- *   into an unreferenced sibling block that would vanish on reload or on another replica.
- * - `blocks`: a dynamic block list derived purely from `PageDocument` (such as a presentation slide).
- */
-export type PageSliceSpec =
-  | {
-      readonly kind: 'section'
-      readonly headingBlockId: string
-    }
-  | {
-      readonly kind: 'block'
-      readonly blockId: string
-    }
-  | {
-      readonly kind: 'blocks'
-      readonly resolve: (doc: PageDocument) => readonly string[]
-      readonly anchorBlockId?: string
-    }
-
-/** `blockId` and every untrashed descendant nested under it in reading order, or `[]` when missing/trashed. */
-export function subtreeBlocks(doc: PageRoot, blockId: string): string[] {
-  if (doc.blocks[blockId] === undefined || blockView(doc, blockId).trashed) return []
-  const ordered = outline(doc).ordered
-  const start = ordered.findIndex(([id]) => id === blockId)
-  if (start < 0) return []
-  const rootDepth = ordered[start]![1]
-  const out = [blockId]
-  for (let i = start + 1; i < ordered.length; i += 1) {
-    const [id, depth] = ordered[i]!
-    if (depth <= rootDepth) break
-    out.push(id)
-  }
-  return out
-}
-
-/**
- * `headingBlockId` and every untrashed block in its section (until a sibling/outer heading with
- * `level <= rootLevel`), derived purely from `doc`. Returns `[]` when `headingBlockId` is missing or trashed.
- */
-export function sectionBlocks(doc: PageRoot, headingBlockId: string): string[] {
-  if (doc.blocks[headingBlockId] === undefined || blockView(doc, headingBlockId).trashed) return []
-  const ordered = outline(doc).ordered
-  const start = ordered.findIndex(([id]) => id === headingBlockId)
-  if (start < 0) return []
-  const rootDepth = ordered[start]![1]
-  const rootView = blockView(doc, headingBlockId)
-  if (rootView.kind !== 'heading') return subtreeBlocks(doc, headingBlockId)
-  const rootLevel = Number(rootView.attrs.level) || 1
-  const out = [headingBlockId]
-  for (let i = start + 1; i < ordered.length; i += 1) {
-    const [id, depth] = ordered[i]!
-    if (depth < rootDepth) break
-    if (depth === rootDepth) {
-      const view = blockView(doc, id)
-      if (view.kind === 'heading' && (Number(view.attrs.level) || 1) <= rootLevel) break
-    }
-    out.push(id)
-  }
-  return out
-}
 
 export interface MountPageOptions {
   session: PageSession
@@ -421,14 +356,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   const isToggle = (id: string) => scalar(session.doc.blocks[id]?.kind) === 'toggle'
   const sliceSpec = normalizeSlice(options.slice)
-  const protectedAnchorId: string | null =
-    sliceSpec === undefined
-      ? null
-      : sliceSpec.kind === 'section'
-        ? sliceSpec.headingBlockId
-        : sliceSpec.kind === 'block'
-          ? sliceSpec.blockId
-          : (sliceSpec.anchorBlockId ?? null)
+  const protectedAnchorId = sliceRoot(sliceSpec)
 
   /** All page block IDs belonging to the slice (before closed-toggle folding), derived purely from `session.doc`. */
   const sliceAllowed = (): { allowed: Set<string>; beforeFirst: string | null } | null => {
@@ -622,33 +550,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     previous: string | undefined,
     next: string | undefined,
   ): { parent: string | null; placement: Placement } => {
-    if (sliceSpec?.kind === 'section') {
-      const rootId = sliceSpec.headingBlockId
-      if (
-        previous === undefined &&
-        session.doc.blocks[rootId] !== undefined &&
-        !blockView(session.doc, rootId).trashed
-      ) {
-        // Never place a block *before* the section's root heading (that would belong to the preceding section).
-        const rootView = blockView(session.doc, rootId)
-        return { parent: rootView.parent, placement: { at: 'after', block: rootId } }
-      }
-    }
-    if (sliceSpec?.kind === 'block') {
-      const rootId = sliceSpec.blockId
-      if (session.doc.blocks[rootId] !== undefined && !blockView(session.doc, rootId).trashed) {
-        if (previous === undefined || previous === rootId) {
-          return { parent: rootId, placement: { at: 'first' } }
-        }
-        const prev = blockView(session.doc, previous)
-        return {
-          parent: prev.parent ?? rootId,
-          placement: { at: 'after', block: previous },
-        }
-      }
-    }
     if (previous === undefined) {
-      if (sliceSpec !== undefined) {
+      if (sliceSpec?.kind === 'blocks') {
         if (next !== undefined && session.doc.blocks[next] !== undefined) {
           const after = blockView(session.doc, next)
           return { parent: after.parent, placement: { at: 'before', block: next } }
@@ -861,28 +764,22 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
           index -= 1
           continue
         }
-        let kind = kindForTool(block?.name ?? 'paragraph')
-        let attrs: Record<string, unknown> | undefined = kind === 'heading' ? { level: 2 } : undefined
-        if (sliceSpec?.kind === 'section' && kind === 'heading') {
-          const rootView = blockView(session.doc, sliceSpec.headingBlockId)
-          const rootLevel = rootView.kind === 'heading' ? (Number(rootView.attrs.level) || 1) : 1
-          const minLevel = Math.min(6, rootLevel + 1)
-          attrs = { level: Math.max(minLevel, 2) }
-        }
-        const { parent, placement } = placementAfter(previous, next)
+        const kind = kindForTool(block?.name ?? 'paragraph')
+        const attrs: Record<string, unknown> | undefined = kind === 'heading' ? { level: DEFAULT_HEADING_LEVEL } : undefined
+        const asked = placementAfter(previous, next)
+        const { parent, placement, attrs: scoped } = scopePlace(session.doc, sliceSpec, kind, { ...asked, attrs })
         localStep()
-        session.createBlock(id, { kind, ...(attrs !== undefined ? { attrs } : {}) }, parent, placement)
+        session.createBlock(id, { kind, ...(scoped !== undefined ? { attrs: scoped } : {}) }, parent, placement)
         // A toggle the person makes opens: its body is what they write next.
         if (kind === 'toggle') open.add(id)
         changed.add(id)
         pageOrder = null
       } else if (placed.has(id)) {
-        if (sliceSpec?.kind === 'section' && id === sliceSpec.headingBlockId) continue
-        if (sliceSpec?.kind === 'block' && id === sliceSpec.blockId) continue
+        if (sliceSpec?.kind !== 'blocks' && id === protectedAnchorId) continue
         pageOrder ??= viewOrder()
         const pageBefore = pageOrder[pageOrder.indexOf(id) - 1]
         if (pageBefore !== previous) {
-          const { parent, placement } = placementAfter(previous, next)
+          const { parent, placement } = scopePlace(session.doc, sliceSpec, blockView(session.doc, id).kind, placementAfter(previous, next))
           localStep()
           session.moveBlock(id, parent, placement)
           pageOrder = null

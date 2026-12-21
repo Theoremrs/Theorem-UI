@@ -43,6 +43,8 @@ import {
   trashBlock,
   writeFlags,
 } from './page.ts'
+import { scopePlace } from './slice.ts'
+import type { PageSliceSpec } from './slice.ts'
 import type { PageCapabilities } from './capabilities.ts'
 import { PageEditError, checkAttrs, checkNewAttrs, conversionFor } from './capabilities.ts'
 
@@ -995,12 +997,18 @@ export class PageSession {
     newId: string,
     kind: string,
     capabilities: PageCapabilities,
-    options: { attrs?: Record<string, unknown>; after: string | null; replace?: string },
+    options: { attrs?: Record<string, unknown>; after: string | null; replace?: string; slice?: PageSliceSpec },
   ): void {
     const capability = capabilities.kinds.get(kind)
     if (capability === undefined) throw new PageEditError('kind_unregistered', `${kind} is not registered`)
     if (!capability.editable) throw new PageEditError('kind_not_editable', `${kind} blocks are read-only here`)
-    const attrs = options.attrs ?? {}
+    // Where it goes in the slice its view shows, so the view shows it (`scopePlace`).
+    const place = scopePlace(this.current, options.slice, kind, {
+      parent: options.after === null ? null : blockView(this.current, options.after).parent,
+      placement: options.after === null ? { at: 'first' } : { at: 'after', block: options.after },
+      attrs: options.attrs,
+    })
+    const attrs = place.attrs ?? {}
     // Created here, so an immutable field (a transclusion's `source`) is set now or never.
     checkNewAttrs(capabilities, kind, attrs)
     for (const field of capability.fields) {
@@ -1021,8 +1029,7 @@ export class PageSession {
       }
     }
     if (this.current.blocks[newId] !== undefined) throw new Error(`block ${newId} exists`)
-    const parent = options.after === null ? null : blockView(this.current, options.after).parent
-    const placement: Placement = options.after === null ? { at: 'first' } : { at: 'after', block: options.after }
+    const { parent, placement } = place
     const replaced = options.replace
     const children = replaced === undefined ? [] : visibleChildren(this.current, replaced)
     this.grouped('insert block', false, () => {

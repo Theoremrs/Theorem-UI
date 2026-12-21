@@ -24,7 +24,7 @@
 
 import * as A from '@automerge/automerge'
 import type { BlockView, MarkSpan, PageDocument } from './page.ts'
-import { blockView, checkedFlags, loadPage, marksOf, outline } from './page.ts'
+import { blockView, checkedFlags, headingLevel, loadPage, marksOf, outline } from './page.ts'
 import { PageSession, decodeHeads, encodeHeads } from './session.ts'
 import { itemsHtml, toHtml } from './html.ts'
 import { calloutTone, itemsTool, kindTool, literalTool, toolFor } from './tools.ts'
@@ -114,8 +114,7 @@ export function editorBlock(view: BlockView, marks: MarkSpan[], hosted?: Readonl
   if (type === 'pageCallout') return { id: view.id, type, data: { text: html, tone: calloutTone(view.attrs.tone) } }
   if (type === 'paragraph' || type === 'pageQuote' || type === 'pageToggle') return { id: view.id, type, data: { text: html } }
   if (type === 'header') {
-    const level = typeof view.attrs.level === 'number' ? view.attrs.level : Number(view.attrs.level ?? 2)
-    return { id: view.id, type, data: { text: html, level } }
+    return { id: view.id, type, data: { text: html, level: headingLevel(view.attrs) } }
   }
   return { id: view.id, type, data: { kind: view.kind, text: view.text, payload: view.unknownPayload } }
 }

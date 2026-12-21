@@ -25,6 +25,8 @@ export {
   summary,
   trashBlock,
   type BlockView,
+  DEFAULT_HEADING_LEVEL,
+  headingLevel,
   type MarkExpand,
   type MarkSpan,
   type NewBlock,
@@ -106,15 +108,21 @@ export type { CalloutToolConfig, CodePreview, CodeToolConfig, EditorTool, Toggle
 export {
   PAGE_KIND_TOOLS,
   mountPage,
-  sectionBlocks,
-  subtreeBlocks,
   type ToolSettings,
   type EditorFactory,
   type EditorLike,
   type MountPageOptions,
   type PageBinding,
-  type PageSliceSpec,
 } from './binding.ts'
+export {
+  scopeAttrs,
+  scopePlace,
+  sectionBlocks,
+  sliceRoot,
+  subtreeBlocks,
+  type NewPlace,
+  type PageSliceSpec,
+} from './slice.ts'
 export {
   DeferredPage,
   DeferredPageError,

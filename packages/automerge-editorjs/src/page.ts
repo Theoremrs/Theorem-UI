@@ -41,6 +41,15 @@ export interface PageRoot {
 
 export type PageDocument = A.Doc<PageRoot>
 
+/** The level a heading without one is drawn at, and sectioned at: every part of the page reads it here. */
+export const DEFAULT_HEADING_LEVEL = 2
+
+/** A heading's level from its attributes: 1 to 6, the default when it holds none. */
+export function headingLevel(attrs: Record<string, unknown>): number {
+  const level = Math.trunc(Number(attrs.level))
+  return level >= 1 ? Math.min(6, level) : DEFAULT_HEADING_LEVEL
+}
+
 export type Placement =
   | { at: 'first' }
   | { at: 'last' }
