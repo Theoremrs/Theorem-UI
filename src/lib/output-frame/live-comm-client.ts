@@ -164,6 +164,7 @@ export function createLiveKernelCommClient(
   const writes = new Set<Promise<void>>()
   let cursor: number | undefined
   let terminal = false
+  let pendingTerminalSeq: number | undefined
   const sequence = (value: unknown): value is number =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   const retain = (message: Callback) => {
@@ -514,6 +515,8 @@ export function createLiveKernelCommClient(
               return
             }
             const comm = snapshot.comms?.[options.commId]
+            // An in-flight read can still report an open comm after a close marker.
+            if (pendingTerminalSeq !== undefined && comm?.closed === false) continue
             if (comm?.commId === options.commId && sequence(comm.lastCallbackSeq)) {
               const high = comm.lastCallbackSeq
               if (cursor === undefined) {
@@ -541,6 +544,24 @@ export function createLiveKernelCommClient(
               comm?.commId !== options.commId ||
               comm.closed !== false
             ) {
+              if (cursor !== undefined && comm?.commId === options.commId &&
+                  sequence(comm.lastCallbackSeq)) {
+                const high = comm.lastCallbackSeq
+                if (pendingTerminalSeq !== undefined && pendingTerminalSeq !== high)
+                  throw new Error('Notebook terminal callback cursor did not match the snapshot.')
+                const delivered = cursor
+                const buffered = waitingCustom.filter((event) =>
+                  sequence(event.callbackSeq) && event.callbackSeq > delivered,
+                )
+                if (waitingCustom.some((event) => !sequence(event.callbackSeq) || event.callbackSeq === 0) ||
+                    delivered + buffered.length !== high ||
+                    buffered.some((event, index) => event.callbackSeq !== delivered + index + 1))
+                  throw new Error('Notebook terminal callback gap cannot be recovered.')
+                for (const event of buffered) {
+                  await deliverCallback(event, current)
+                  if (!current()) return
+                }
+              }
               setStatus({
                 state: 'closed',
                 reason: 'Notebook session or widget comm is closed or missing.',
@@ -561,7 +582,7 @@ export function createLiveKernelCommClient(
             }
             const buffers = await resolveWireBuffers(comm.buffers, readBlob)
             if (!current()) return
-            if (before !== updates) continue
+            if (before !== updates || pendingTerminalSeq !== undefined) continue
             options.onRemoteUpdate(comm.state, buffers, comm.bufferPaths)
             setStatus({ state: 'connected' })
             for (const event of waitingCustom.splice(0)) deliver(event)
@@ -595,9 +616,11 @@ export function createLiveKernelCommClient(
             state: 'superseded',
             reason: 'Notebook kernel lease changed.',
           })
-        } else if (event.type === 'comm_close' && event.commId === options.commId && cursor !== undefined) {
+        } else if (event.type === 'comm_close' && event.commId === options.commId &&
+                   (cursor !== undefined || sequence(event.lastCallbackSeq))) {
           terminal = true
           if (currentStatus.state === 'connecting') {
+            if (sequence(event.lastCallbackSeq)) pendingTerminalSeq = event.lastCallbackSeq
             updates++
             return
           }

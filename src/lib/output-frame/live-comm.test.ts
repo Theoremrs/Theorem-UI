@@ -697,3 +697,54 @@ test.each(['http-first', 'cut-first', 'close-first', 'stream-first', 'closed-sna
     }
   },
 )
+
+test.each(['matching', 'historical', 'wrong-session', 'wrong-lease', 'gap'] as const)(
+  'handles an initial terminal snapshot with %s callbacks',
+  async (kind) => {
+    const source = Object.assign(new EventTarget(), { close() {} })
+    const initial = Promise.withResolvers<Response>()
+    const received: Array<unknown> = []
+    const binding = { notebookId: 'n', sessionId: 's', commId: 'c', leaseEpoch: 1 }
+    const emit = (type: string, data: object) => source.dispatchEvent(
+      new MessageEvent(type, { data: JSON.stringify({ ...binding, type, ...data }) }),
+    )
+    const client = createLiveKernelCommClient({
+      ...binding,
+      fetchFn: () => initial.promise,
+      eventSourceFactory: () => source as unknown as EventSource,
+      onRemoteUpdate() {},
+      onRemoteCustom: (content) => received.push(content),
+    })
+    try {
+      client.connectEvents()
+      emit('open', {})
+      if (kind !== 'historical') {
+        emit('comm_custom', { callbackSeq: 4, buffers: [], content: 'present' })
+      }
+      const lastCallbackSeq = kind === 'gap' ? 5 : 4
+      emit('comm_close', { lastCallbackSeq })
+      expect(received).toEqual([])
+      expect(client.status().state).toBe('connecting')
+      initial.resolve(Response.json({
+        ...binding,
+        schema: 'theorem.notebook-runtime-session/1',
+        status: 'running',
+        sessionId: kind === 'wrong-session' ? 'other' : binding.sessionId,
+        leaseEpoch: kind === 'wrong-lease' ? 2 : binding.leaseEpoch,
+        comms: { c: { ...binding, lastCallbackSeq, closed: true } },
+      }))
+      await Bun.sleep(0)
+      expect(received).toEqual(kind === 'matching' ? ['present'] : [])
+      expect(client.status().state).toBe(
+        kind === 'wrong-lease' ? 'superseded' :
+          kind === 'wrong-session' || kind === 'gap' ? 'error' : 'closed',
+      )
+      emit('open', {})
+      emit('comm_custom', { callbackSeq: 6, buffers: [], content: 'late' })
+      await Bun.sleep(0)
+      expect(received).toEqual(kind === 'matching' ? ['present'] : [])
+    } finally {
+      client.dispose()
+    }
+  },
+)
