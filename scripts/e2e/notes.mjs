@@ -201,11 +201,14 @@ const firstNoteTransaction = new URL(
 )
 const firstNoteAttempts = new Map()
 const transactionCodes = new Set([
+  'authentication_required',
   'document_not_found',
+  'document_retired',
   'idempotency_conflict',
-  'pending_dependency',
   'projection_mismatch',
   'revision_conflict',
+  'tenant_scope',
+  'unsupported_contract',
 ])
 const recordAttempt = (request) => {
   if (
@@ -289,13 +292,24 @@ const reportFirstNoteFailure = async () => {
             const native = {
               status,
               summaryTitleMatches: body?.summary?.title === OTHER_TITLE,
-              canonicalBlocksPresent: null,
+              blockCount: null,
+              titleMatches: null,
+              bodyMatches: null,
             }
             evidence.native = native
             const bytes = body?.canonical?.bytesBase64
             if (typeof bytes === 'string' && bytes.length <= 256_000) {
-              native.canonicalBlocksPresent =
-                Object.keys(canonicalPage(body).blocks ?? {}).length > 0
+              const blocks = canonicalPage(body).blocks
+              if (blocks) {
+                const values = Object.values(blocks)
+                native.blockCount = values.length
+                native.titleMatches = values.some(
+                  (block) => block.richText === `# ${OTHER_TITLE}`,
+                )
+                native.bodyMatches = values.some(
+                  (block) => block.richText === 'Still water.',
+                )
+              }
             }
           },
         ),
