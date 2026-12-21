@@ -821,3 +821,79 @@ test.each(['open', 'terminal', 'revoked', 'gap'] as const)(
     }
   },
 )
+
+test.each(['pre-snapshot', 'open', 'terminal'] as const)(
+  'retains an observed binary callback through repeated invalidation (%s)',
+  async (mode) => {
+    const source = Object.assign(new EventTarget(), { close() {} })
+    const initial = Promise.withResolvers<Response>()
+    const attempts = Array.from({ length: 3 }, () => Promise.withResolvers<Uint8Array>())
+    const started = Array.from({ length: 3 }, () => Promise.withResolvers<void>())
+    const delivered = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    let reads = 0
+    let blobs = 0
+    const observed: Array<unknown> = []
+    const bytes = new Uint8Array([42])
+    const digest = await sha256Prefixed(bytes)
+    const binding = { notebookId: 'n', sessionId: 's', commId: 'c', leaseEpoch: 1 }
+    const emit = (type: string, detail: object = {}) => source.dispatchEvent(
+      new MessageEvent(type, { data: JSON.stringify({ ...binding, type, ...detail }) }),
+    )
+    const snapshot = () => Response.json({
+      ...binding, schema: 'theorem.notebook-runtime-session/1', status: 'running',
+      comms: { c: { commId: 'c', lastCallbackSeq: 4, closed: mode === 'terminal',
+        state: {}, buffers: [], bufferPaths: [] } },
+    })
+    const client = createLiveKernelCommClient({
+      ...binding,
+      eventSourceFactory: () => source as unknown as EventSource,
+      fetchFn: async () => ++reads === 1 ? initial.promise : snapshot(),
+      readBlobBytes: () => {
+        const index = blobs++
+        started[index]!.resolve()
+        return attempts[index]!.promise
+      },
+      onRemoteUpdate() {},
+      onRemoteCustom: (value, buffers) => {
+        observed.push([value, [...new Uint8Array(buffers[0]!)]])
+        delivered.resolve()
+      },
+      onStatusChange: (status) => {
+        if (status.state === 'closed') closed.resolve()
+      },
+    })
+    const callback = { callbackSeq: 4, content: 'observed', buffers: [{ digest, bytes: 1 }] }
+    try {
+      client.connectEvents()
+      emit('open')
+      emit('comm_custom', callback)
+      if (mode === 'terminal') emit('comm_close', { lastCallbackSeq: 4 })
+      if (mode === 'pre-snapshot') {
+        emit('error')
+        emit('open')
+      }
+      initial.resolve(snapshot())
+      await started[0]!.promise
+      emit('error')
+      emit('open')
+      await started[1]!.promise
+      emit('comm_custom', callback)
+      emit('resync')
+      await started[2]!.promise
+      attempts[0]!.resolve(bytes)
+      attempts[1]!.resolve(bytes)
+      await Bun.sleep(0)
+      expect(observed).toEqual([])
+      attempts[2]!.resolve(bytes)
+      await delivered.promise
+      if (mode === 'terminal') await closed.promise
+      emit('comm_custom', callback)
+      await Bun.sleep(0)
+      expect(observed).toEqual([['observed', [42]]])
+      expect(blobs).toBe(3)
+    } finally {
+      client.dispose()
+    }
+  },
+)
