@@ -49,14 +49,23 @@ describe('bound native patch transport', () => {
     happyDOM.setURL('https://patch.test/')
     let principal = 'alice'
     let csrf = 'first'
+    let afterBootstrap = () => {}
+    let bootstrapFails = false
     let reply: (call: NativeCall) => Response = () => Response.json({})
     const calls: Array<NativeCall> = []
+    const bootstraps: Array<string> = []
     window.dispatchEvent(new Event('pagehide'))
     window.fetch = Object.assign(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init)
         if (new URL(request.url).pathname === '/api/chat/v1/bootstrap') {
-          return Response.json({
+          bootstraps.push(principal)
+          if (bootstrapFails)
+            return Response.json(
+              { title: 'Bootstrap refused' },
+              { status: 503 },
+            )
+          const session = Response.json({
             schema: 'theorem.chat.bootstrap.v1',
             tenantId: 'fixture',
             principalId: principal,
@@ -64,6 +73,8 @@ describe('bound native patch transport', () => {
             projects: { items: [] },
             uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
           })
+          afterBootstrap()
+          return session
         }
         const call = {
           path: new URL(request.url).pathname,
@@ -77,6 +88,13 @@ describe('bound native patch transport', () => {
     )
     return {
       calls,
+      bootstraps,
+      failBootstrap: () => {
+        bootstrapFails = true
+      },
+      onBootstrap: (callback: () => void) => {
+        afterBootstrap = callback
+      },
       respond: (next: typeof reply) => {
         reply = next
       },
@@ -95,7 +113,7 @@ describe('bound native patch transport', () => {
   type NativeCall = {
     path: string
     headers: Headers
-    body: { offset?: number }
+    body: { offset?: number; action?: string }
   }
   const catalog = { result: 'catalog' as const, operators: [], total: 0 }
 
@@ -244,6 +262,89 @@ describe('bound native patch transport', () => {
       )
       expect(fixture.calls).toHaveLength(before + 3)
     } finally {
+      fixture.restore()
+    }
+  })
+
+  test('concurrent canvas and catalog requests share the same opening account', async () => {
+    const fixture = setup()
+    const store = createPatchStore()
+    try {
+      fixture.respond(({ body }) =>
+        Response.json({
+          ok: true,
+          result:
+            body.action === 'get'
+              ? {
+                  result: 'patch',
+                  view: {
+                    patch: {
+                      id: 'fixture',
+                      title: 'Alice canvas',
+                      nodes: [],
+                      wires: [],
+                    },
+                    revision: 1,
+                    status: {},
+                  },
+                }
+              : catalog,
+        }),
+      )
+      fixture.onBootstrap(() => fixture.account('bob', 'different'))
+      const opening = store.getState().load('fixture')
+      const loadingCatalog = store.getState().loadCatalog()
+      await Promise.all([opening, loadingCatalog])
+      expect(fixture.bootstraps).toEqual(['alice'])
+      expect(
+        fixture.calls.map(({ headers }) => headers.get('x-csrf-token')),
+      ).toEqual(['first', 'first'])
+      expect(store.getState().view?.patch.id).toBe('fixture')
+    } finally {
+      store.getState().dispose()
+      fixture.restore()
+    }
+  })
+
+  test('a failed rebind leaves neither the old view nor old catalog on the new canvas', async () => {
+    const fixture = setup()
+    const store = createPatchStore()
+    try {
+      fixture.respond(({ body }) =>
+        Response.json({
+          ok: true,
+          result:
+            body.action === 'get'
+              ? {
+                  result: 'patch',
+                  view: {
+                    patch: {
+                      id: 'old',
+                      title: 'Old canvas',
+                      nodes: [],
+                      wires: [],
+                    },
+                    revision: 1,
+                    status: {},
+                  },
+                }
+              : { ...catalog, operators: [{ id: 'old-operator' }] },
+        }),
+      )
+      await store.getState().load('old')
+      await store.getState().loadCatalog()
+      expect(store.getState().catalog).toHaveLength(1)
+      fixture.failBootstrap()
+      await store.getState().load('new')
+      expect(store.getState().patchId).toBe('new')
+      expect(store.getState().view).toBeUndefined()
+      expect(store.getState().confirmed).toBeUndefined()
+      expect(store.getState().catalog).toEqual([])
+      expect(store.getState().error).toBeDefined()
+      store.getState().dispose()
+      expect(fixture.calls).toHaveLength(2)
+    } finally {
+      store.getState().dispose()
       fixture.restore()
     }
   })

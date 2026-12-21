@@ -605,3 +605,98 @@ test('a remount waiting on a failed save displays the refusal and reads the actu
   expect(reopened.getState().view?.revision).toBe(1)
   expect(reopened.getState().error).toBe('Save refused')
 })
+
+test('late reopen reports a refused save once and isolates other canvases and transports', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const send = async (request: PatchRequest): Promise<PatchResponse> =>
+    request.action === 'edit'
+      ? { result: 'refused', code: 'not_allowed', message: 'private diagnostic' }
+      : host.send(request)
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  const other = createPatchStore({ send })
+  const unrelated = createPatchStore({ send: host.send })
+  stores.push(outgoing, reopened, other, unrelated)
+  await outgoing.getState().load('p1')
+  outgoing.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: [] }])
+  outgoing.getState().dispose()
+  await outgoing.getState().settled()
+  await Promise.all([other.getState().load('p2'), unrelated.getState().load('p1')])
+  expect(other.getState().error).toBeUndefined()
+  expect(unrelated.getState().error).toBeUndefined()
+  await reopened.getState().load('p1')
+  expect(reopened.getState().error).toBe('Some canvas edits were not saved. The saved canvas is shown.')
+  expect(reopened.getState().view?.revision).toBe(1)
+  reopened.getState().clearError()
+  await reopened.getState().load('p1')
+  expect(reopened.getState().error).toBeUndefined()
+})
+
+test('a refused batch blocks queued run and share even when a later edit saves', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let count = 0
+  const store = createPatchStore({
+    send: async (request): Promise<PatchResponse> => {
+      if (request.action === 'edit' && ++count === 2) {
+        await gate.promise
+        return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['saved'] }])
+  await store.getState().settled()
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['refused'] }])
+  store.getState().edit([{ edit: 'set_param', node_id: 't', name: 'template', value: 'Saved {{in}}' }])
+  const run = store.getState().run('t')
+  const share = store.getState().share(true)
+  gate.resolve()
+  await Promise.all([run, share])
+  expect(host.requests.some(({ action }) => action === 'run' || action === 'publish')).toBe(false)
+  expect(store.getState().view?.revision).toBe(3)
+  expect(store.getState().undoStack).toHaveLength(1)
+  expect(store.getState().redoStack).toEqual([])
+  store.getState().clearError()
+  await store.getState().share(true)
+  expect(host.requests.some(({ action }) => action === 'publish')).toBe(true)
+})
+
+test('catalog resets on canvas switch and ignores the prior opening reply', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let hold = false
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'catalog' && hold) {
+        started.resolve()
+        await gate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  await store.getState().loadCatalog()
+  expect(store.getState().catalog.length).toBeGreaterThan(0)
+  hold = true
+  const oldCatalog = store.getState().loadCatalog()
+  await started.promise
+  await store.getState().load('p2')
+  expect(store.getState().catalog).toEqual([])
+  gate.resolve()
+  await oldCatalog
+  expect(store.getState().view?.patch.id).toBe('p2')
+  expect(store.getState().catalog).toEqual([])
+  hold = false
+  await store.getState().loadCatalog()
+  expect(store.getState().catalog.length).toBeGreaterThan(0)
+})

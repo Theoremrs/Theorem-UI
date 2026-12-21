@@ -60,6 +60,8 @@ export type PatchState = {
   cancel: (nodeId: string) => Promise<void>
   /** Resolves when every edit has been answered. */
   settled: () => Promise<void>
+  /** Wait for admitted edits and reject if any were refused. */
+  waitForSave: () => Promise<void>
   /**
    * Take what the host holds now, after something else changed the canvas (the
    * assistant, from the conversation). What changed becomes one undo step.
@@ -94,6 +96,22 @@ const closingSaves = new Set<{
   done: Promise<string | undefined>
 }>()
 
+const SAVE_NOTICE =
+  'Some canvas edits were not saved. The saved canvas is shown.'
+// Keep only a bounded, in-memory notice keyed by account and canvas. Never retain
+// a store, a rejected payload, or diagnostic text after the writes settle.
+const closeNotices: Array<{ authority: PatchAuthority; patchId: string }> = []
+function rememberCloseFailure(authority: PatchAuthority, patchId: string) {
+  if (
+    closeNotices.some(
+      (notice) => notice.authority === authority && notice.patchId === patchId,
+    )
+  )
+    return
+  closeNotices.push({ authority, patchId })
+  if (closeNotices.length > 32) closeNotices.shift()
+}
+
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
@@ -103,6 +121,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let canvasTransport: OpenPatchTransport = (request) => send(request)
   let authority: PatchAuthority | undefined
   let saveError: string | undefined
+  let saveFailures = 0
+  let safeUndo: Array<Action> = []
+  let catalogRequest = 0
+  let openingConnection: ReturnType<typeof bindPatchTransport> | undefined
+  const connect = (opened: number) =>
+    options.send
+      ? Promise.resolve({ send: options.send, authority: options.send })
+      : bindPatchTransport(() => current(opened))
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
   const runWaiters = new Map<string, Array<() => void>>()
@@ -142,6 +168,23 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
     function wakeIdle() {
       if (inflight || get().pending.length > 0) return
       for (const resolve of idleWaiters.splice(0)) resolve()
+    }
+
+    function recheckUndoAfterFailure(view: PatchView) {
+      // A later queued edit may have changed a field an earlier undo would restore.
+      let patch = view.patch
+      try {
+        for (const action of [...safeUndo].reverse()) {
+          const before = applyEdits(patch, action.backward)
+          const replayed = applyEdits(before, action.forward)
+          if (diffEdits(patch, replayed).length > 0)
+            throw new Error('History diverged')
+          patch = before
+        }
+      } catch {
+        safeUndo = []
+        set({ undoStack: [] })
+      }
     }
 
     async function pump(): Promise<void> {
@@ -187,9 +230,11 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const view = answerOf(answer, 'patch').view
         set({ pending: get().pending.slice(1) })
         adopt(view)
+        if (saveError) recheckUndoAfterFailure(view)
       } catch (error) {
         const rest = get().pending.slice(1)
         const base = get().confirmed
+        saveFailures += 1
         saveError =
           error instanceof PatchRefused && error.code === REFUSAL.invalidEdit
             ? 'That change could not be made. The canvas was refreshed.'
@@ -197,6 +242,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         set({
           pending: rest,
           error: saveError,
+          undoStack: safeUndo,
+          redoStack: [],
           ...(base ? { view: redraw(base, rest) } : {}),
         })
       } finally {
@@ -346,21 +393,26 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         )
         disposed = false
         const opened = generation
-        set({ loading: true, error: undefined })
-        await get().settled()
-        if (!current(opened)) return
-        set({
-          patchId,
-          view: undefined,
-          confirmed: undefined,
-          undoStack: [],
-          redoStack: [],
-          lastRun: {},
-        })
+        openingConnection = get()
+          .settled()
+          .then(() => {
+            if (!current(opened))
+              throw new Error('The canvas opening was replaced.')
+            authority = undefined
+            canvasTransport = (request) => send(request)
+            set({
+              patchId,
+              view: undefined,
+              confirmed: undefined,
+              undoStack: [],
+              redoStack: [],
+              lastRun: {},
+            })
+            return connect(opened)
+          })
+        set({ loading: true, error: undefined, catalog: [] })
         try {
-          const connection = options.send
-            ? { send: options.send, authority: options.send }
-            : await bindPatchTransport(() => current(opened))
+          const connection = await openingConnection
           if (!current(opened)) return
           const saves = pendingSaves.filter(
             (save) => save.authority === connection.authority,
@@ -381,9 +433,17 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           authority = connection.authority
           saveError = undefined
           adopt(view)
+          const notice = closeNotices.findIndex(
+            (item) =>
+              item.authority === connection.authority &&
+              item.patchId === patchId,
+          )
+          if (notice >= 0) closeNotices.splice(notice, 1)
           set({
             loading: false,
-            error: failures.find((failure) => failure !== undefined),
+            error:
+              failures.find((failure) => failure !== undefined) ??
+              (notice >= 0 ? SAVE_NOTICE : undefined),
           })
         } catch (error) {
           if (current(opened)) set({ loading: false, error: describe(error) })
@@ -396,7 +456,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         if (!patchId || disposed || get().loading || !get().confirmed) return
         try {
           // Saved edits first, so sharing never races a change still on its way.
-          await get().settled()
+          await get().waitForSave()
           if (!current(opened)) return
           const view = answerOf(
             await canvasTransport({
@@ -416,20 +476,19 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       async loadCatalog() {
         if (disposed) return
         const opened = generation
+        const request = ++catalogRequest
+        const isLatest = () => current(opened) && request === catalogRequest
         try {
-          const catalogTransport =
-            !get().loading && get().confirmed
-              ? canvasTransport
-              : (options.send ??
-                (await bindPatchTransport(() => current(opened))).send)
-          if (!current(opened)) return
+          openingConnection ??= connect(opened)
+          const connection = await openingConnection
+          if (!isLatest()) return
           const catalog = answerOf(
-            await catalogTransport({ action: 'catalog' }),
+            await connection.send({ action: 'catalog' }, isLatest),
             'catalog',
           ).operators
-          if (current(opened)) set({ catalog })
+          if (isLatest()) set({ catalog })
         } catch (error) {
-          if (current(opened)) set({ error: describe(error) })
+          if (isLatest()) set({ error: describe(error) })
         }
       },
 
@@ -445,11 +504,16 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           set({ error: describe(error) })
           return
         }
-        if (get().pending.length === 0) saveError = undefined
+        if (get().pending.length === 0) {
+          saveError = undefined
+          safeUndo = record ? get().undoStack : []
+        } else if (!record) {
+          safeUndo = []
+        }
         set((state) => ({
           view: { ...view, patch: next },
           pending: [...state.pending, edits],
-          ...(record
+          ...(record && !saveError
             ? {
                 undoStack: [...state.undoStack, { forward: edits, backward }],
                 redoStack: [],
@@ -487,9 +551,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         if (!patchId || disposed || get().loading || !get().confirmed)
           return undefined
         // A run computes what the host holds, so it waits for edits to land first.
-        await get().settled()
-        if (!current(opened)) return undefined
         try {
+          await get().waitForSave()
+          if (!current(opened)) return undefined
           const run = answerOf(
             await canvasTransport({
               action: 'run',
@@ -555,6 +619,15 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         return new Promise<void>((resolve) => idleWaiters.push(resolve))
       },
 
+      async waitForSave() {
+        const failures = saveFailures
+        const priorError = saveError
+        await get().settled()
+        const error = priorError ?? saveError
+        if (error || failures !== saveFailures)
+          throw new Error(error ?? SAVE_NOTICE)
+      },
+
       async adoptRemote() {
         const opened = generation
         const { patchId } = get()
@@ -609,12 +682,16 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       },
 
       clearError() {
+        saveError = undefined
         set({ error: undefined })
       },
 
       dispose() {
         const { patchId, pending } = get()
+        if (!disposed && authority && patchId && saveError)
+          rememberCloseFailure(authority, patchId)
         if (!disposed && authority && patchId && pending.length > 0) {
+          const failures = saveFailures
           const save = {
             authority,
             patchId,
@@ -623,8 +700,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               .then(() => saveError),
           }
           closingSaves.add(save)
-          void save.done.then(() => closingSaves.delete(save))
+          void save.done.then(() => {
+            closingSaves.delete(save)
+            if (saveFailures !== failures || saveError)
+              rememberCloseFailure(save.authority, save.patchId)
+          })
         }
+        openingConnection = undefined
         disposed = true
         generation += 1
         for (const timer of timers) clearTimeout(timer)
