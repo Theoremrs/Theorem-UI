@@ -11,9 +11,13 @@ import {
 } from '@/components/coss/number-field'
 import { Button } from '@/components/ui/button'
 import { programKeys, resolveProgramEffect } from '@/lib/program/api'
-import type { EffectResolution } from '@/lib/program/api'
+import type { CancelAnswer, EffectResolution } from '@/lib/program/api'
 import { isLiveRun } from '@/lib/program/media-contracts'
-import type { ProgramEffect, RunResult } from '@/lib/program/media-contracts'
+import type {
+  ProgramEffect,
+  RunResult,
+  RunStatus,
+} from '@/lib/program/media-contracts'
 import { DOLLAR_DIGITS, dollars } from './effect-quotes'
 import { Labeled, ToolError } from './section'
 
@@ -201,4 +205,36 @@ export function RunSettlement({
       )}
     </div>
   )
+}
+
+const ENDED: Partial<Record<RunStatus, string>> = {
+  finished: 'it finished',
+  failed: 'it failed',
+  refused: 'it was refused',
+  cancelled: 'it was already cancelled',
+  interrupted: 'it was interrupted',
+  parked: 'it is waiting on you',
+}
+
+/**
+ * What became of a cancel. Theorem says when a run had already ended; one that accepted
+ * the request can still finish first, which only the run's record shows.
+ */
+export function CancelNotice({
+  answer,
+  status,
+}: {
+  answer: CancelAnswer | undefined
+  /** The run's own status, where its record has been read. */
+  status: RunStatus | undefined
+}) {
+  if (!answer) return null
+  const words = !answer.cancel_requested
+    ? `There was nothing to cancel: ${(answer.status && ENDED[answer.status]) || 'the run had ended'}.`
+    : status === 'finished'
+      ? 'The run finished before the cancel took effect.'
+      : status === undefined || isLiveRun(status)
+        ? 'Cancel requested. The run stops once the request under way is answered.'
+        : undefined
+  return words ? <p role="status">{words}</p> : null
 }

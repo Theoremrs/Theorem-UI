@@ -44,7 +44,7 @@ import {
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
 import { RunOutputs } from './run-outputs'
-import { RunSettlement } from './run-settlement'
+import { CancelNotice, RunSettlement } from './run-settlement'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
 import {
   ApprovalSection,
@@ -244,11 +244,9 @@ export function RunRail() {
         {run?.detached && !run.failure && (
           <p role="status">Stopped following. The run continues in Theorem.</p>
         )}
-        {cancel.isSuccess && run?.active && (
-          <p role="status">
-            Cancel requested. The run stops once the request under way is
-            answered.
-          </p>
+        {/* Only of the run shown: a later one was not asked to cancel. */}
+        {cancel.variables === runId && (
+          <CancelNotice answer={cancel.data} status={record.data?.status} />
         )}
         {record.data && (
           <RunSettlement

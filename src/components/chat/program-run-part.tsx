@@ -13,7 +13,10 @@ import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { EffectQuotes } from '@/components/program/effect-quotes'
 import { RunOutputs } from '@/components/program/run-outputs'
-import { RunSettlement } from '@/components/program/run-settlement'
+import {
+  CancelNotice,
+  RunSettlement,
+} from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
 import {
   cancelRun,
@@ -136,7 +139,11 @@ function ProgramRunCard({ part }: { part: Part }) {
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.load(part.nodeId) }),
   })
-  const cancel = useMutation({ mutationFn: cancelRun })
+  const cancel = useMutation({
+    mutationFn: cancelRun,
+    onSettled: (_answer, _error, id) =>
+      client.invalidateQueries({ queryKey: programKeys.result(id) }),
+  })
   // Resuming posts the first start again, so it needs that start and the same graph.
   const sent =
     status === 'interrupted' &&
@@ -246,12 +253,6 @@ function ProgramRunCard({ part }: { part: Part }) {
               Cancel run
             </Button>
           </div>
-          {cancel.isSuccess && (
-            <p role="status">
-              Cancel requested. The run stops once the request under way is
-              answered.
-            </p>
-          )}
         </>
       )}
 
@@ -269,6 +270,9 @@ function ProgramRunCard({ part }: { part: Part }) {
             result.data?.settlement?.code ??
             `The run ended ${status}.`}
         </Failure>
+      )}
+      {cancel.variables === runId && (
+        <CancelNotice answer={cancel.data} status={status} />
       )}
       {result.data && (
         <RunSettlement

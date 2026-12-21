@@ -19,7 +19,7 @@ import type { ProgramEffect, RunResult } from '@/lib/program/media-contracts'
 import { startProgramRun } from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
 import { RunRail } from './run-rail'
-import { RunSettlement } from './run-settlement'
+import { CancelNotice, RunSettlement } from './run-settlement'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -248,4 +248,29 @@ test('a ceiling held by an uncertain request is stated and settled to the micro-
     resolution: 'charged',
     amount_micro_usd: 69_424,
   })
+})
+
+test('a cancel says what became of the run, for either answer Theorem gives', async () => {
+  const said = async (cancel_requested: boolean, status: RunResult['status']) =>
+    (
+      await view(
+        <CancelNotice
+          answer={{
+            run_id: 'run-1',
+            cancel_requested,
+            ...(!cancel_requested && { status }),
+          }}
+          status={status}
+        />,
+      )
+    ).container.textContent
+  // The run had ended: the engine says so and how (contracts.md C15).
+  expect(await said(false, 'finished')).toContain(
+    'nothing to cancel: it finished',
+  )
+  expect(await said(false, 'failed')).toContain('nothing to cancel: it failed')
+  // Accepted: waiting, then either it took or the run got there first.
+  expect(await said(true, 'running')).toContain('Cancel requested')
+  expect(await said(true, 'finished')).toContain('finished before the cancel')
+  expect(await said(true, 'cancelled')).not.toContain('Cancel')
 })

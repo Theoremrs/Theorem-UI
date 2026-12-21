@@ -9,6 +9,7 @@ import type {
   EffectQuote,
   OperationDescriptor,
   RunResult,
+  RunStatus,
 } from './media-contracts'
 import type {
   CatalogEntry,
@@ -552,9 +553,16 @@ export const resolveProgramEffect = (
     resolution,
   )
 
+/** A run that had ended takes no cancel: the answer says so, and how it ended (C15). */
+export type CancelAnswer = {
+  run_id: string
+  cancel_requested: boolean
+  status?: RunStatus
+}
+
 /** Asks Theorem to stop the run itself; following it is separate. */
 export const cancelRun = (runId: string) =>
-  apply<unknown>({ action: 'cancel_run', run_id: runId }).catch(
+  apply<CancelAnswer>({ action: 'cancel_run', run_id: runId }).catch(
     (error: unknown) => {
       // Theorem's words alone do not say what became of the run.
       throw new Error(
