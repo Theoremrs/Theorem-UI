@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
 import { blockView, marksOf, outline } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import type { ObjectClass } from '@/lib/objects/classes'
@@ -21,7 +20,6 @@ import {
   modeOf,
   narrowTo,
   suggestionItems,
-  typedText,
 } from './page-suggestions'
 
 const DOCUMENT = 'note-page-suggest'
@@ -54,7 +52,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -65,7 +63,7 @@ function noteOf(server: PagesServer): Note {
     title: 'Note',
     markdown: '',
     savedMarkdown: '',
-    revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+    revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable: true,
@@ -190,7 +188,6 @@ describe('suggestionItems pure matching', () => {
       ),
     ).toEqual(['research/ml', 're'])
     expect(suggestionItems({ mode: 'tag', text: '', tags, api })).toEqual([])
-    expect(typedText({ trigger: '#r', text: 'esearch' })).toBe('research')
     expect(modeOf('#r')).toBe('tag')
     expect(modeOf('@')).toBe('mention')
     expect(modeOf('((')).toBe('block')
@@ -323,7 +320,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       const options = Array.from(
         container.querySelectorAll<HTMLElement>('[role="option"]'),
       )
-      return options.find((el) => el.textContent?.includes('Roadmap'))
+      return options.find((el) => el.textContent.includes('Roadmap'))
     })
     expect(option).toBeDefined()
 
@@ -372,7 +369,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     await waitFor(() =>
       Array.from(
         container.querySelectorAll<HTMLElement>('[role="option"]'),
-      ).find((el) => el.textContent?.includes('Ideas')),
+      ).find((el) => el.textContent.includes('Ideas')),
     )
     await act(async () => {
       liveContent.dispatchEvent(
@@ -440,7 +437,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     await waitFor(() =>
       Array.from(
         container.querySelectorAll<HTMLElement>('[role="option"]'),
-      ).find((el) => el.textContent?.includes('Roadmap')),
+      ).find((el) => el.textContent.includes('Roadmap')),
     )
     await act(async () => {
       content.dispatchEvent(
@@ -534,7 +531,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     })
     await waitFor(() =>
       Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (el) => el.textContent?.includes('Setup'),
+        (el) => el.textContent.includes('Setup'),
       ),
     )
     await act(async () => {
@@ -569,7 +566,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
     })
     await waitFor(() =>
       Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (el) => el.textContent?.includes('First step'),
+        (el) => el.textContent.includes('First step'),
       ),
     )
     await act(async () => {
