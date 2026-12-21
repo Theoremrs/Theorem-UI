@@ -47,7 +47,6 @@ const pageErrors = []
 const consoleErrors = new Set()
 const runPosts = []
 const streams = []
-const slotWrites = []
 async function open(options) {
   const context = await browser.newContext(options)
   context.on('request', (request) => {
@@ -59,16 +58,6 @@ async function open(options) {
     if (url.pathname.endsWith('/program-events/stream'))
       streams.push(decodeURIComponent(url.pathname).split('/runs/')[1])
   })
-  context.on('response', async (response) => {
-    const path = new URL(response.url()).pathname
-    if (path.includes('/slots/'))
-      slotWrites.push({
-        slot: path.split('/slots/')[1],
-        sent: response.request().postDataJSON(),
-        status: response.status(),
-        artifact: (await response.json().catch(() => ({}))).artifact,
-      })
-  })
   const page = await context.newPage()
   page.setDefaultTimeout(60_000)
   page.on('pageerror', (error) => pageErrors.push(String(error).slice(0, 300)))
@@ -79,6 +68,20 @@ async function open(options) {
       )
   })
   return page
+}
+
+/** Presses what writes a slot, and waits for the server's answer to it. */
+async function slotWrite(page, press) {
+  const answered = page.waitForResponse((response) =>
+    response.url().includes('/slots/'),
+  )
+  await press()
+  const response = await answered
+  return {
+    sent: response.request().postDataJSON(),
+    status: response.status(),
+    slots: (await response.json()).artifact?.mediaSlots,
+  }
 }
 
 const shot = (page, name) =>
@@ -266,25 +269,24 @@ await page.mouse.move(
 )
 await page.mouse.up()
 await shot(page, '4-cropping')
-await sheet.getByRole('button', { name: 'Save crop' }).click()
-await page.waitForTimeout(2500)
-const cropped = slotWrites.at(-1)
-const crop = cropped?.sent.crop
+const cropped = await slotWrite(page, () =>
+  sheet.getByRole('button', { name: 'Save crop' }).click(),
+)
+const crop = cropped.sent.crop
 check(
   'mouse and keyboard make the crop that is sent',
   crop && Math.abs(crop.x - 0.2) < 0.02 && crop.width < 0.7,
   JSON.stringify(crop),
 )
-const dropped = !cropped?.artifact?.mediaSlots?.hero?.crop
+const dropped = !cropped.slots?.hero?.crop
 gap('the crop is kept on the slot', dropped, 'the server saved without it')
-if (dropped)
-  check(
-    'a crop that was not kept is said so',
-    (await sheet.getByText('did not keep the crop').count()) === 1,
-  )
+if (dropped) {
+  await sheet.getByText('did not keep the crop').waitFor()
+  check('a crop that was not kept is said so', true)
+}
 await shot(page, '5-crop-saved')
 // A new graph should start with a print of its own, holding only what it composed.
-const held = Object.keys(cropped?.artifact?.mediaSlots ?? {})
+const held = Object.keys(cropped.slots ?? {})
 gap(
   'a new graph has its own print',
   held.length > 1,
@@ -294,11 +296,11 @@ const slot = `side-${Date.now().toString(36)}`
 await sheet
   .getByRole('textbox', { name: 'Name of another slot for the image in hero' })
   .fill(slot)
-await page.keyboard.press('Enter')
+const placed = await slotWrite(page, () => page.keyboard.press('Enter'))
 await sheet.getByText(slot, { exact: true }).waitFor()
 check(
   'the image is in a second slot',
-  Object.keys(slotWrites.at(-1)?.artifact?.mediaSlots ?? {}).includes(slot),
+  Object.keys(placed.slots ?? {}).includes(slot),
 )
 await shot(page, '6-second-slot')
 await page.keyboard.press('Escape')
