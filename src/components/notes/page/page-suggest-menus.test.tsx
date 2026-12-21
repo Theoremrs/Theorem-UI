@@ -335,3 +335,68 @@ describe('a picked #, @ or (( leaves no typed trigger behind', () => {
     expect(blockView(ed.page(), 'p1').text).not.toContain('((')
   })
 })
+
+describe('links typed out in full', () => {
+  const typeFully = async (typed: string, api = makeApi()) => {
+    const { server, content, container } = await mount(api)
+    await type(content, typed)
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 500))
+    })
+    return { server, container, ed: pageEditorIn(PANE)! }
+  }
+
+  test('[[Note]] typed through its closing brackets becomes a link to that note', async () => {
+    const { ed } = await typeFully('See [[Roadmap]]')
+    expect(blockView(ed.page(), 'p1').text).toBe('See Roadmap')
+    const marks = marksOf(ed.page(), 'p1')
+    expect(marks.find((m) => m.name === 'link')).toMatchObject({
+      value: '/notes/doc-roadmap',
+      start: 4,
+      end: 11,
+    })
+    expect(marks.some((m) => m.name === 'reference')).toBe(true)
+  })
+
+  test('[[Target|label]] shows the label, and a note that is not there yet is an unresolved link', async () => {
+    const { ed } = await typeFully('See [[Ideas|my idea]]')
+    expect(blockView(ed.page(), 'p1').text).toBe('See my idea')
+    expect(
+      marksOf(ed.page(), 'p1').find((m) => m.name === 'link'),
+    ).toMatchObject({
+      value: '/notes?target=Ideas',
+      start: 4,
+      end: 11,
+    })
+  })
+
+  test('![[Note]] typed on its own line becomes an embed block', async () => {
+    const { ed } = await typeFully('![[Roadmap]]')
+    const kinds = outline(ed.page()).ordered.map(
+      ([id]) => blockView(ed.page(), id).kind,
+    )
+    // The line that held only the typed text is replaced by the embed.
+    expect(kinds).toEqual(['code'])
+  })
+
+  test('#tag followed by a space becomes a tag link and keeps the space', async () => {
+    const { ed } = await typeFully('a #todo ')
+    expect(blockView(ed.page(), 'p1').text).toBe('a #todo ')
+    expect(
+      marksOf(ed.page(), 'p1').find((m) => m.name === 'link'),
+    ).toMatchObject({
+      value: expect.stringContaining('tag=todo'),
+      start: 2,
+      end: 7,
+    })
+  })
+
+  test('a heading marker and a number are not tags', async () => {
+    const { ed } = await typeFully('# ')
+    expect(marksOf(ed.page(), 'p1').some((m) => m.name === 'link')).toBe(false)
+    const second = await typeFully('issue #12 ')
+    expect(marksOf(second.ed.page(), 'p1').some((m) => m.name === 'link')).toBe(
+      false,
+    )
+  })
+})

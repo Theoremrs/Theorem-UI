@@ -3605,7 +3605,8 @@
   text-underline-offset: 2px;
 }
 
-.theorem-note .milkdown .theorem-wikilink[data-unresolved] {
+.note-page-holder a[href^="/notes?target="] {
+  /* A link to a note that is not there yet: dimmed and dashed until it is followed and made. */
   opacity: 0.65;
   text-decoration-style: dashed;
 }

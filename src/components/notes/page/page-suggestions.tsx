@@ -33,6 +33,16 @@ export type {
 } from './page-suggest-items'
 export { openNativeReferenceMark, openSpecialNoteHref } from './page-link-open'
 
+/** `text` less the closing sequence it ends with, when it does: a query typed through `]]`. */
+const withoutClose = (text: string, closeSequence: string | undefined) =>
+  closeSequence !== undefined && text.endsWith(closeSequence)
+    ? text.slice(0, -closeSequence.length)
+    : text
+
+/** A tag as Obsidian reads it: letters, digits, `_`, `-` and `/` for nesting, with at least one non-digit. */
+const TAG_TEXT =
+  /^(?=[\p{L}\p{N}_/-]*[\p{L}_/-])[\p{L}\p{N}_][\p{L}\p{N}_/-]*$/u
+
 export function PageSuggestions({
   source,
   edit,
@@ -173,7 +183,10 @@ export function PageSuggestions({
       closeSequence: string | undefined,
       live: () => { caret: CaretTarget; range: InsertTriggerRange } | null,
     ) => {
-      const typedQuery = range.before.slice(range.triggerStart + trigger.length)
+      const typedQuery = withoutClose(
+        range.before.slice(range.triggerStart + trigger.length),
+        closeSequence,
+      )
       const isEmbed =
         trigger === '[[' &&
         range.triggerStart > 0 &&
@@ -200,6 +213,65 @@ export function PageSuggestions({
       })
     },
     [api, capabilities, edit, queryClient, registry.workspace, source],
+  )
+
+  /** `[[Note]]` typed through its closing brackets becomes a link (an embed after `!`), resolved or not. */
+  const completeLink = useCallback(
+    async (typed: {
+      query: string
+      caret: CaretTarget
+      range: InsertTriggerRange
+    }) => {
+      const { target } = parseLinkAlias(typed.query)
+      if (!target.trim()) return
+      const item: PageSuggestion = {
+        kind: 'note',
+        key: `typed:${target}`,
+        label: target,
+        value: target.trim(),
+      }
+      await commitSelection(
+        item,
+        typed.caret,
+        typed.range,
+        '[[',
+        ']]',
+        () => null,
+      )
+    },
+    [commitSelection],
+  )
+
+  /** `#tag` followed by a space becomes a tag link; the space stays. */
+  const completeTag = useCallback(
+    async (typed: {
+      query: string
+      caret: CaretTarget
+      range: InsertTriggerRange
+    }) => {
+      if (!TAG_TEXT.test(typed.query)) return
+      const { range } = typed
+      const item: PageSuggestion = {
+        kind: 'tag',
+        key: `typed:${typed.query}`,
+        label: `#${typed.query}`,
+        value: typed.query,
+      }
+      const withoutSpace = {
+        ...range,
+        before: range.before.slice(0, -1),
+        end: range.end - 1,
+      }
+      await commitSelection(
+        item,
+        typed.caret,
+        withoutSpace,
+        '#',
+        undefined,
+        () => null,
+      )
+    },
+    [commitSelection],
   )
 
   const toMenuItems = useCallback(
@@ -334,6 +406,7 @@ export function PageSuggestions({
       <InsertMenu
         trigger="[["
         requiresMark="link"
+        onComplete={completeLink}
         allowSpaces
         closeSequence="]]"
         maxQuery={80}
@@ -366,6 +439,7 @@ export function PageSuggestions({
       <InsertMenu
         trigger="#"
         requiresMark="link"
+        onComplete={completeTag}
         hideWhenEmpty
         maxQuery={48}
         label="Tags"
