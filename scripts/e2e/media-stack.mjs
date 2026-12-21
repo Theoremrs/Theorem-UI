@@ -7,7 +7,7 @@
 // environment holding nothing of yours: no saved keys, and a proxy that refuses anything
 // bound for another host.
 //
-//   THEOREM_SERVER=<binary>   defaults to ../demo/rustyred-thg-server-c6a0e9b0
+//   THEOREM_SERVER=<binary>   defaults to ../demo/rustyred-thg-server-8fd304e0
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
@@ -197,7 +197,7 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
   const SERVER_PORT = serverPort
   const UI_PORT = uiPort
   const binary = resolve(
-    process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-c6a0e9b0',
+    process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-8fd304e0',
   )
   process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
   const listening = (server) =>
