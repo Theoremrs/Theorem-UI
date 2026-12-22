@@ -3,17 +3,20 @@
 import { executeQuickJsFunction } from './quickjs-runner'
 import type { LeafTask } from './sandbox'
 
-addEventListener('message', (event: MessageEvent<{ id: number; task: LeafTask }>) => {
-  const { id, task } = event.data
-  void executeQuickJsFunction(task).then(
-    (result) => postMessage({ id, result }),
-    (error: unknown) =>
-      postMessage({
-        id,
-        result: {
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      }),
-  )
-})
+addEventListener(
+  'message',
+  (event: MessageEvent<{ id: number; task: LeafTask }>) => {
+    const { id, task } = event.data
+    void executeQuickJsFunction(task).then(
+      (result) => postMessage({ id, result }),
+      (error: unknown) =>
+        postMessage({
+          id,
+          result: {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        }),
+    )
+  },
+)

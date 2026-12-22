@@ -156,7 +156,11 @@ export function ReusableBlockModule(view: ModuleViewProps) {
       />
       {write && (
         <div className="px-3 pb-3">
-          <Button size="sm" variant="ghost" onClick={() => write({ blockInstance: '' })}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => write({ blockInstance: '' })}
+          >
             Choose a different block
           </Button>
         </div>
@@ -177,7 +181,8 @@ export const REUSABLE_BLOCK = builtin({
       label: 'Block copy',
       kind: 'text',
       default: '',
-      description: 'Pick it on the page; the module remembers which copy it shows.',
+      description:
+        'Pick it on the page; the module remembers which copy it shows.',
     },
   ],
   inputs: [{ name: 'input', label: 'Input', type: 'json' }],

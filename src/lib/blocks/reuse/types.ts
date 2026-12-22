@@ -5,10 +5,7 @@ import type { BundleSettingSpec } from '@/lib/customize/contracts'
 import type { Digest } from '@/lib/blocks/artifact-runtime/types'
 
 export type BlockProgramKind =
-  | 'value'
-  | 'headless_function'
-  | 'visual_component'
-  | 'source_project'
+  'value' | 'headless_function' | 'visual_component' | 'source_project'
 
 export type FollowPolicy = 'pinned' | 'compatible'
 
@@ -234,14 +231,6 @@ export interface LoadedBlock {
   readonly entryPoint?: string
   readonly exportFunction?: string
   readonly compositionGraph?: CompositionGraphSpec
-}
-
-export interface ExecutionLimits {
-  readonly maxSteps?: number
-  readonly maxRecursionDepth?: number
-  readonly maxFanout?: number
-  readonly memoryLimitBytes?: number
-  readonly maxStackSizeBytes?: number
 }
 
 export interface OperationIdentityTrace {

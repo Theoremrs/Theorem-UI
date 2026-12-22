@@ -1,11 +1,8 @@
 // SOURCING: the artifact runtime's canonical digests (CANONICAL_JSON, the form
 // the engine digests too), executor.ts for a block and its pinned members, and
-// sandbox.ts for the functions. The server is the only writer: this loads,
-// runs, and asks it to record.
-import {
-  digestBytes,
-  digestOf,
-} from '@/lib/blocks/artifact-runtime/digest'
+// sandbox.ts for the functions. The server is the only writer. What it can run
+// itself it runs; a function written in JS runs here and is recorded there.
+import { digestBytes, digestOf } from '@/lib/blocks/artifact-runtime/digest'
 import type { BlockReuseClient } from './client'
 import { executeRevisionHeadless } from './executor'
 import { createSandboxRun } from './sandbox'
@@ -15,7 +12,9 @@ import type {
   BlockProgram,
   BlockRevision,
   CompositionGraphSpec,
+  InvocationReceipt,
   LoadedBlock,
+  OperationSpec,
 } from './types'
 
 const programDigest = (revision: BlockRevision) =>
@@ -23,12 +22,23 @@ const programDigest = (revision: BlockRevision) =>
   revision.implementation?.source_digest ??
   revision.artifactDigests[0]
 
+/**
+ * Whether the engine runs this block itself. A composition made here carries
+ * its program, because its members are functions only this page can run.
+ */
+export function runsInEngine(revision: BlockRevision): boolean {
+  const kind = revision.implementation?.kind
+  if (kind === 'nested_composition')
+    return revision.artifactDigests.length === 0
+  return kind === 'value' || kind === 'pipeline' || kind === 'wasm'
+}
+
 /** The revision's stored program, only if the bytes received are the ones named. */
 export async function loadProgram(
   client: BlockReuseClient,
   revision: BlockRevision,
 ): Promise<BlockProgram | undefined> {
-  const digest = programDigest(revision)
+  const digest = runsInEngine(revision) ? undefined : programDigest(revision)
   if (!digest) return undefined
   const blob = await client.getBlob(digest)
   const text = blob.text
@@ -116,25 +126,79 @@ export interface RunBlockRequest {
   readonly invocationKey?: string
 }
 
+export interface RunBlockResult {
+  readonly receipt: InvocationReceipt
+  readonly instance: BlockInstance
+}
+
+/** Named inputs as given; anything else goes to the operation's only input. */
+function namedInputs(
+  { inputs = [] }: OperationSpec,
+  input: unknown,
+): Record<string, unknown> {
+  const named =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined
+  const only = inputs.length === 1 ? inputs[0]?.name : undefined
+  if (only !== undefined && !(named && only in named)) return { [only]: input }
+  return named ?? { input }
+}
+
+async function runInEngine(
+  client: BlockReuseClient,
+  request: RunBlockRequest,
+  declared: OperationSpec,
+): Promise<RunBlockResult> {
+  const { instance, placementId } = request
+  const receipt = await client.execute({
+    target: placementId
+      ? { targetKind: 'placement', placementId }
+      : { targetKind: 'instance', instanceId: instance.instanceId },
+    operation: declared.name,
+    invocationKey: request.invocationKey ?? crypto.randomUUID(),
+    expectedRevisionId: instance.effectiveRevisionId,
+    expectedEpoch: instance.activationEpoch,
+    inputs: namedInputs(declared, request.input),
+  })
+  return { receipt, instance: await client.getInstance(instance.instanceId) }
+}
+
 /** Runs one operation of an instance and records it. Refusals throw. */
 export async function runBlock(
   client: BlockReuseClient,
   request: RunBlockRequest,
-) {
-  const { instance, operation, input, signal } = request
-  const revisionId = instance.effectiveRevisionId
-  const blocks = await loadBlocks(client, instance.definitionId, revisionId)
-  const block = blocks.get(`${instance.definitionId}@${revisionId}`)!
-  if (!block.executable)
+): Promise<RunBlockResult> {
+  const { instance, operation } = request
+  const revision = await client.getRevision(
+    instance.definitionId,
+    instance.effectiveRevisionId,
+  )
+  if (!revision.executable)
     throw new ReuseRefusalError(
       'not_executable',
-      block.unusableReason?.message ?? 'This block cannot run here.',
+      revision.unusableReason?.message ?? 'This block cannot run here.',
     )
-  if (!block.operations.some((candidate) => candidate.name === operation))
+  const declared = revision.operations.find(({ name }) => name === operation)
+  if (!declared)
     throw new ReuseRefusalError(
       'unknown_operation',
       `This block has no action called "${operation}".`,
     )
+  return runsInEngine(revision)
+    ? runInEngine(client, request, declared)
+    : runHere(client, request)
+}
+
+/** Runs the block's code in this page's sandbox, then asks the server to record it. */
+async function runHere(
+  client: BlockReuseClient,
+  request: RunBlockRequest,
+): Promise<RunBlockResult> {
+  const { instance, operation, input, signal } = request
+  const revisionId = instance.effectiveRevisionId
+  const blocks = await loadBlocks(client, instance.definitionId, revisionId)
+  const block = blocks.get(`${instance.definitionId}@${revisionId}`)!
   const settings = { ...block.defaults, ...instance.settingsOverrides }
   const previous = instance.stateSnapshot.block ?? null
   const sandbox = createSandboxRun({ signal, timeoutMs: request.timeoutMs })

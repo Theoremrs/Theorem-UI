@@ -93,7 +93,8 @@ function Offer({ revision }: { revision: BlockRevision }) {
       className="fixed bottom-4 end-4 z-50 flex max-w-xs flex-col items-start gap-2 rounded-xl border border-separator bg-artifact p-3 text-sm text-ink shadow-lg"
     >
       <p>
-        Saved the block <span className="capitalize">{blockName(revision.definitionId)}</span>.
+        Saved the block{' '}
+        <span className="capitalize">{blockName(revision.definitionId)}</span>.
         {!revision.executable &&
           ` It cannot run here: ${revision.unusableReason?.message ?? 'unsupported'}`}
       </p>
@@ -101,7 +102,9 @@ function Offer({ revision }: { revision: BlockRevision }) {
         <PlaceButton client={client} revision={revision} />
       ) : (
         <p className="text-ink-muted">
-          {isPending ? 'Opening the vault…' : `Pages need the vault. ${missing}`}
+          {isPending
+            ? 'Opening the vault…'
+            : `Pages need the vault. ${missing}`}
         </p>
       )}
       <Button size="sm" variant="ghost" onClick={dismiss}>

@@ -2,18 +2,16 @@
 // operation against fake-server.ts, which keeps the wire contract's refusals.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { fakeReuseServer } from './fake-server'
+import { setBlockReuseClientOverride } from './client'
+import { composeBlock, extractBlock } from './extract'
 import {
   BLOCKS_REUSE_OPERATE,
   BLOCKS_REUSE_OPERATIONS,
   answerBlockReuseRequest,
   blockReuseTurnOptions,
-  composeBlock,
-  extractBlock,
-  loadBlocks,
-  runBlock,
-  setBlockReuseClientOverride,
-} from './index'
-import { bundleOf } from './reuse-test-bundle'
+} from './operations'
+import { loadBlocks, runBlock } from './run'
+import { bundleOf, engineCounter } from './reuse-test-bundle'
 import { removedBlockModules } from './placements'
 import type { CompositionGraphSpec } from './types'
 
@@ -51,8 +49,14 @@ describe('extraction and publishing', () => {
 
   test.each([
     ['a missing export', 'export const nothing = 1'],
-    ['a rejected promise', 'export async function groupChanges() { throw new Error("boom") }'],
-    ['a promise that never settles', 'export function groupChanges() { return new Promise(function () {}) }'],
+    [
+      'a rejected promise',
+      'export async function groupChanges() { throw new Error("boom") }',
+    ],
+    [
+      'a promise that never settles',
+      'export function groupChanges() { return new Promise(function () {}) }',
+    ],
   ])('a block with %s is saved, not marked runnable', async (_name, source) => {
     const block = await extractBlock(server.client, {
       bundle: await bundleOf('user.broken', source),
@@ -129,6 +133,25 @@ describe('running', () => {
     expect(server.receipts.size).toBe(1)
   })
 
+  test('a function the engine runs is run there, once per key, and nothing is reported for it', async () => {
+    await server.client.commit(engineCounter)
+    const request = {
+      instance: await instanceOf('fn.count'),
+      operation: 'count',
+      input: 'hello',
+      invocationKey: 'click-1',
+    }
+    const first = await runBlock(server.client, request)
+    expect(first.receipt).toMatchObject({
+      executedBy: 'engine',
+      outputs: { note: 'hello', runs: 1 },
+    })
+    const again = await runBlock(server.client, request)
+    expect(again.receipt.replayed).toBe(true)
+    expect(again.instance.stateSnapshot.runs).toBe(1)
+    expect(server.requests.some((r) => r.includes('/invocations'))).toBe(false)
+  })
+
   test('a result that arrives after the instance restarted is refused', async () => {
     await extractBlock(server.client, { bundle: await bundleOf('user.g') })
     const instance = await instanceOf('block.user.g')
@@ -145,7 +168,10 @@ describe('running', () => {
     })
     const instance = await instanceOf('block.user.g')
     const digest = block.implementation!.sourceDigest!
-    server.blobs.set(digest, server.blobs.get(digest)!.replace('groups', 'other'))
+    server.blobs.set(
+      digest,
+      server.blobs.get(digest)!.replace('groups', 'other'),
+    )
     await expect(
       runBlock(server.client, { instance, operation: 'refresh', input: {} }),
     ).rejects.toMatchObject({ code: 'artifact_digest_mismatch' })
@@ -180,7 +206,10 @@ describe('running', () => {
 })
 
 describe('compositions', () => {
-  const graph = (revisionId: string, delaySteps: number): CompositionGraphSpec => {
+  const graph = (
+    revisionId: string,
+    delaySteps: number,
+  ): CompositionGraphSpec => {
     const ports = [
       { id: 'in', direction: 'in' as const, valueType: 'json' },
       { id: 'out', direction: 'out' as const, valueType: 'json' },
@@ -197,7 +226,13 @@ describe('compositions', () => {
       exportedOperation: 'run',
       nodes: [node('a'), node('b')],
       edges: [
-        { id: 'e1', fromNodeId: 'a', fromPort: 'out', toNodeId: 'b', toPort: 'in' },
+        {
+          id: 'e1',
+          fromNodeId: 'a',
+          fromPort: 'out',
+          toNodeId: 'b',
+          toPort: 'in',
+        },
         {
           id: 'back',
           fromNodeId: 'b',
@@ -217,8 +252,14 @@ describe('compositions', () => {
     )
 
   test('runs members at their pinned revision, after the function changed', async () => {
-    const first = await extractBlock(server.client, { bundle: await increment(1) })
-    await composeBlock(server.client, 'block.user.twice', graph(first.revisionId, 1))
+    const first = await extractBlock(server.client, {
+      bundle: await increment(1),
+    })
+    await composeBlock(
+      server.client,
+      'block.user.twice',
+      graph(first.revisionId, 1),
+    )
     await extractBlock(server.client, { bundle: await increment(100) })
     const instance = await instanceOf('block.user.twice')
     const done = await runBlock(server.client, {
@@ -230,13 +271,21 @@ describe('compositions', () => {
   })
 
   test('an instantaneous cycle is refused before anything is stored', async () => {
-    const first = await extractBlock(server.client, { bundle: await increment(1) })
+    const first = await extractBlock(server.client, {
+      bundle: await increment(1),
+    })
     const stored = server.blobs.size
     await expect(
-      composeBlock(server.client, 'block.user.loop', graph(first.revisionId, 0)),
+      composeBlock(
+        server.client,
+        'block.user.loop',
+        graph(first.revisionId, 0),
+      ),
     ).rejects.toMatchObject({ code: 'instantaneous_cycle' })
     expect(server.blobs.size).toBe(stored)
-    expect(await loadBlocks(server.client, 'block.user.inc', first.revisionId)).toHaveProperty('size', 1)
+    expect(
+      await loadBlocks(server.client, 'block.user.inc', first.revisionId),
+    ).toHaveProperty('size', 1)
   })
 })
 
@@ -244,7 +293,13 @@ describe('the agent operation', () => {
   test('uses the same routes, sends no authority and never reaches a model', async () => {
     await extractBlock(server.client, { bundle: await bundleOf('user.g') })
     expect(
-      (await ask({ action: 'create_instance', instanceId: 'i1', definitionId: 'block.user.g' })).outcome,
+      (
+        await ask({
+          action: 'create_instance',
+          instanceId: 'i1',
+          definitionId: 'block.user.g',
+        })
+      ).outcome,
     ).toBe('applied')
     const answer = await ask({
       action: 'invoke',
@@ -255,9 +310,13 @@ describe('the agent operation', () => {
     expect(answer.result).toMatchObject({
       receipt: { outputs: { result: { src: ['src/a'], Other: ['b'] } } },
     })
-    expect(Object.keys(BLOCKS_REUSE_OPERATIONS[0].inputSchema.properties)).not.toContain('authority')
+    expect(
+      Object.keys(BLOCKS_REUSE_OPERATIONS[0].inputSchema.properties),
+    ).not.toContain('authority')
     expect(server.requests.length).toBeGreaterThan(0)
-    expect(server.requests.every((r) => r.includes(' /api/apps/v1/reuse/'))).toBe(true)
+    expect(
+      server.requests.every((r) => r.includes(' /api/apps/v1/reuse/')),
+    ).toBe(true)
   })
 
   test("another person's instance is refused by the server", async () => {
@@ -266,7 +325,7 @@ describe('the agent operation', () => {
     server.state.principal = 'bob'
     expect(await ask({ action: 'invoke', instanceId: 'i1' })).toMatchObject({
       outcome: 'rejected',
-      code: 'permission_denied',
+      code: 'reuse_instance_not_found',
     })
   })
 

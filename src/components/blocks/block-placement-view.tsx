@@ -10,11 +10,12 @@ import { blockName } from '@/lib/blocks/reuse/placements'
 import {
   useBlockInstance,
   useBlockKeys,
+  useBlockOutputs,
   useBlockRevision,
 } from '@/lib/blocks/reuse/queries'
 import { runBlock } from '@/lib/blocks/reuse/run'
 import { ReuseRefusalError } from '@/lib/blocks/reuse/types'
-import type { InvocationReceipt } from '@/lib/blocks/reuse/types'
+import type { BlockInstance, InvocationReceipt } from '@/lib/blocks/reuse/types'
 import type { BundleSettingSpec } from '@/lib/customize/contracts'
 
 export interface BlockPlacementViewProps {
@@ -35,6 +36,8 @@ export interface BlockPlacementViewProps {
 
 const field =
   'min-w-0 flex-1 rounded border border-separator bg-sheet px-2 py-1 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus'
+
+const MAX_SLOT_DEPTH = 4
 
 const reasonOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -96,6 +99,97 @@ function SettingControl({
   )
 }
 
+interface LastRun {
+  readonly input?: unknown
+  readonly result: unknown
+}
+
+/**
+ * A run made in this page keeps its answer in the block's state. The engine
+ * keeps only its own state, so its answer is known while this tab has it.
+ */
+function lastRun(
+  record: BlockInstance | undefined,
+  answered: Record<string, unknown> | undefined,
+): LastRun | undefined {
+  const kept = record?.stateSnapshot.last as
+    { input?: unknown; outputs?: Record<string, unknown> } | undefined
+  const last = kept ?? (answered && { outputs: answered })
+  if (!last) return undefined
+  const outputs = last.outputs ?? {}
+  return {
+    input: kept?.input,
+    result:
+      (last.outputs && !('result' in outputs) ? outputs : outputs.result) ??
+      null,
+  }
+}
+
+function RunControls({
+  operations,
+  executable,
+  running,
+  onRun,
+  onStop,
+}: {
+  operations: ReadonlyArray<{ readonly name: string }>
+  executable: boolean
+  running: boolean
+  onRun: (operation: string) => void
+  onStop: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {operations.map(({ name }) => (
+        <Button
+          key={name}
+          size="sm"
+          variant="outline"
+          data-operation-name={name}
+          disabled={running || !executable}
+          onClick={() => onRun(name)}
+        >
+          {name === 'refresh' ? 'Refresh' : name}
+        </Button>
+      ))}
+      {running && (
+        <>
+          <span role="status" className="text-xs text-ink-muted">
+            Running…
+          </span>
+          <Button size="sm" variant="ghost" onClick={onStop}>
+            Stop
+          </Button>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The blocks filling this one's slots, a few levels deep. */
+function FilledSlots({
+  slots,
+  depth,
+  render = (_slotId, childInstanceId) => (
+    <BlockPlacementView instanceId={childInstanceId} depth={depth + 1} />
+  ),
+}: {
+  slots: BlockInstance['filledSlots']
+  depth: number
+  render?: BlockPlacementViewProps['renderSlotChild']
+}) {
+  if (depth >= MAX_SLOT_DEPTH) return null
+  return Object.entries(slots).map(([slotId, slot]) => (
+    <div
+      key={slotId}
+      data-filled-slot-id={slotId}
+      className="rounded border border-separator"
+    >
+      {render(slotId, slot.childInstanceId)}
+    </div>
+  ))
+}
+
 export function BlockPlacementView({
   instanceId,
   placementId,
@@ -106,7 +200,8 @@ export function BlockPlacementView({
   depth = 0,
 }: BlockPlacementViewProps) {
   const queryClient = useQueryClient()
-  const key = useBlockKeys().instance(instanceId)
+  const keys = useBlockKeys()
+  const key = keys.instance(instanceId)
   const instance = useBlockInstance(instanceId)
   const record = instance.data
   const revision = useBlockRevision(
@@ -124,15 +219,12 @@ export function BlockPlacementView({
     [instanceId, record?.activationEpoch, record?.effectiveRevisionId],
   )
 
-  const last = record?.stateSnapshot.last as
-    | { input?: unknown; outputs?: Record<string, unknown> }
-    | undefined
-  const result = last?.outputs?.result
+  const last = lastRun(record, useBlockOutputs(instanceId))
   const report = useRef(onResult)
   useEffect(() => {
     report.current = onResult
   }, [onResult])
-  const resultKey = last ? JSON.stringify(result ?? null) : undefined
+  const resultKey = last && JSON.stringify(last.result)
   useEffect(() => {
     if (resultKey !== undefined) report.current?.(JSON.parse(resultKey))
   }, [resultKey])
@@ -143,7 +235,11 @@ export function BlockPlacementView({
         <p role="alert" className="text-error-ink">
           {reasonOf(instance.error)}
         </p>
-        <Button size="sm" variant="outline" onClick={() => void instance.refetch()}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void instance.refetch()}
+        >
           Try again
         </Button>
       </div>
@@ -165,8 +261,7 @@ export function BlockPlacementView({
     typed ??
     (last?.input === undefined ? '' : JSON.stringify(last.input, null, 2))
 
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: key })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
 
   const change = async (name: string, value: unknown) => {
     setProblem(undefined)
@@ -197,6 +292,7 @@ export function BlockPlacementView({
         signal: controller.signal,
       })
       queryClient.setQueryData(key, done.instance)
+      queryClient.setQueryData(keys.outputs(instanceId), done.receipt.outputs)
       onInvocation?.(done.receipt)
     } catch (error) {
       // A run this view ended itself has nothing to tell the person.
@@ -248,39 +344,22 @@ export function BlockPlacementView({
           />
         </label>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {block.operations.map((operation) => (
-          <Button
-            key={operation.name}
-            size="sm"
-            variant="outline"
-            data-operation-name={operation.name}
-            disabled={running || !block.executable}
-            onClick={() => void run(operation.name)}
-          >
-            {operation.name === 'refresh' ? 'Refresh' : operation.name}
-          </Button>
-        ))}
-        {running && (
-          <>
-            <span role="status" className="text-xs text-ink-muted">
-              Running…
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                current.current?.abort()
-                setRunning(false)
-              }}
-            >
-              Stop
-            </Button>
-          </>
-        )}
-      </div>
+      <RunControls
+        operations={block.operations}
+        executable={block.executable}
+        running={running}
+        onRun={(operation) => void run(operation)}
+        onStop={() => {
+          current.current?.abort()
+          setRunning(false)
+        }}
+      />
       {problem && (
-        <p role="alert" data-slot="placement-problem" className="text-sm text-error-ink">
+        <p
+          role="alert"
+          data-slot="placement-problem"
+          className="text-sm text-error-ink"
+        >
           {problem}
         </p>
       )}
@@ -288,25 +367,13 @@ export function BlockPlacementView({
         data-slot="placement-output"
         className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-separator bg-raised p-2 text-xs"
       >
-        {last ? JSON.stringify(result ?? null) : 'No result yet'}
+        {resultKey ?? 'No result yet'}
       </pre>
-      {depth < 4 &&
-        Object.entries(record.filledSlots).map(([slotId, slot]) => (
-          <div
-            key={slotId}
-            data-filled-slot-id={slotId}
-            className="rounded border border-separator"
-          >
-            {renderSlotChild ? (
-              renderSlotChild(slotId, slot.childInstanceId)
-            ) : (
-              <BlockPlacementView
-                instanceId={slot.childInstanceId}
-                depth={depth + 1}
-              />
-            )}
-          </div>
-        ))}
+      <FilledSlots
+        slots={record.filledSlots}
+        depth={depth}
+        render={renderSlotChild}
+      />
     </div>
   )
 }

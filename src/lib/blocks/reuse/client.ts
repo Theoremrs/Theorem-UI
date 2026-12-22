@@ -14,11 +14,19 @@ import type {
 } from './types'
 
 export interface BlockReuseClientOptions {
-  readonly fetchImpl?: (
-    input: string,
-    init?: RequestInit,
-  ) => Promise<Response>
+  readonly fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
   readonly csrfToken?: (force: boolean) => Promise<string | undefined>
+}
+
+export interface ExecuteRequest {
+  readonly target:
+    | { readonly targetKind: 'instance'; readonly instanceId: string }
+    | { readonly targetKind: 'placement'; readonly placementId: string }
+  readonly operation: string
+  readonly invocationKey: string
+  readonly expectedRevisionId: string
+  readonly expectedEpoch: number
+  readonly inputs: Readonly<Record<string, unknown>>
 }
 
 export interface InvocationRecord {
@@ -313,9 +321,9 @@ export function createBlockReuseClient(options: BlockReuseClientOptions = {}) {
     admit: (program: Record<string, unknown>) =>
       write<Record<string, unknown>>('/admit', program),
 
-    /** Server-run implementations only; a source bundle is refused there. */
-    execute: (request: Record<string, unknown>) =>
-      send<Record<string, unknown>>('/execute', request),
+    /** Runs what the engine can run itself; a function written in JS is refused. */
+    execute: (request: ExecuteRequest) =>
+      write<InvocationReceipt>('/execute', request),
 
     rebuildProjections: () =>
       write<Record<string, unknown>>('/projections/rebuild', {}),

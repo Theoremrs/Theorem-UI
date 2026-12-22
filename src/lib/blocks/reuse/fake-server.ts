@@ -20,7 +20,10 @@ export class Refusal extends Error {
 
 export function fakeReuseServer(principal = 'alice') {
   const blobs = new Map<string, string>()
-  const definitions = new Map<string, { owner: string; revisions: BlockRevision[] }>()
+  const definitions = new Map<
+    string,
+    { owner: string; revisions: BlockRevision[] }
+  >()
   const instances = new Map<string, BlockInstance>()
   const placements = new Map<string, BlockPlacement>()
   const receipts = new Map<string, { inputsDigest: string; receipt: Body }>()
@@ -42,9 +45,8 @@ export function fakeReuseServer(principal = 'alice') {
   })
   const own = (instanceId: string) => {
     const instance = instances.get(instanceId)
-    if (!instance) throw new Refusal('reuse_instance_not_found', 404)
-    if (instance.owner !== state.principal)
-      throw new Refusal('permission_denied', 403)
+    if (instance?.owner !== state.principal)
+      throw new Refusal('reuse_instance_not_found', 404)
     return instance
   }
 
@@ -56,7 +58,10 @@ export function fakeReuseServer(principal = 'alice') {
     const existing = definitions.get(revision.definitionId)
     if (existing && existing.owner !== state.principal)
       throw new Refusal('permission_denied', 403)
-    if (existing && head(revision.definitionId)!.revisionId !== expectedBaseRevision)
+    if (
+      existing &&
+      head(revision.definitionId)!.revisionId !== expectedBaseRevision
+    )
       throw new Refusal(
         'stale_basis_conflict',
         409,
@@ -256,6 +261,45 @@ export function fakeReuseServer(principal = 'alice') {
     return { receipt, ...withEffective(next) }
   }
 
+  /** The engine's own run: passthrough and counter steps, as its pipelines do them. */
+  function execute(body: Body) {
+    const held = own(
+      body.target.instanceId ??
+        placements.get(body.target.placementId)?.instanceId,
+    )
+    const seen = receipts.get(body.invocationKey)
+    if (seen) return { ...seen.receipt, replayed: true }
+    const { effectiveRevisionId } = withEffective(held)
+    if (body.expectedRevisionId !== effectiveRevisionId)
+      throw new Refusal('stale_basis_conflict', 409, 'The block changed.')
+    if (body.expectedEpoch !== held.activationEpoch)
+      throw new Refusal('cancelled_or_stale_epoch', 409)
+    const { implementation } = definitions
+      .get(held.definitionId)!
+      .revisions.find((r) => r.revisionId === effectiveRevisionId)! as Body
+    if (implementation.kind !== 'pipeline')
+      throw new Refusal('reuse_runtime_unavailable', 503)
+    const outputs: Body = {}
+    const stateSnapshot: Body = { ...held.stateSnapshot }
+    for (const op of implementation.ops) {
+      if (op.op === 'passthrough')
+        outputs[op.output_port] = body.inputs[op.input_port] ?? null
+      if (op.op === 'increment_state_counter')
+        outputs[op.output_port] = stateSnapshot[op.state_key] =
+          (stateSnapshot[op.state_key] ?? 0) + op.delta
+    }
+    instances.set(held.instanceId, { ...held, stateSnapshot })
+    const receipt = {
+      invocationKey: body.invocationKey,
+      operation: body.operation,
+      outputs,
+      executedBy: 'engine',
+      replayed: false,
+    }
+    receipts.set(body.invocationKey, { inputsDigest: '', receipt })
+    return receipt
+  }
+
   async function fetchImpl(url: string, init: RequestInit = {}) {
     requests.push(`${init.method ?? 'GET'} ${url}`)
     const { pathname, searchParams } = new URL(url, 'http://app.test')
@@ -277,6 +321,7 @@ export function fakeReuseServer(principal = 'alice') {
       else if (route === '/placements')
         answer = placementRoute(searchParams, body)
       else if (route === '/invocations') answer = await invoke(body!)
+      else if (route === '/execute') answer = execute(body!)
       else throw new Refusal('not_found', 404)
       return Response.json(answer)
     } catch (error) {

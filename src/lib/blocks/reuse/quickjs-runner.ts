@@ -78,10 +78,15 @@ function classifyQuickJsError(
 function compileModuleFiles(
   files: Readonly<Record<string, string>>,
   entryPoint: string,
-): { ok: true; compiledFiles: Record<string, string> } | { ok: false; error: string } {
+):
+  | { ok: true; compiledFiles: Record<string, string> }
+  | { ok: false; error: string } {
   const entrySource = files[entryPoint]
   if (typeof entrySource !== 'string' || !entrySource.trim()) {
-    return { ok: false, error: `Entry point "${entryPoint}" is missing or empty.` }
+    return {
+      ok: false,
+      error: `Entry point "${entryPoint}" is missing or empty.`,
+    }
   }
   const compiledFiles: Record<string, string> = {}
   for (const [path, source] of Object.entries(files)) {
@@ -110,7 +115,9 @@ function compileModuleFiles(
  * relative `require('./helper')` between submitted project files while exposing
  * ZERO host globals or Node built-ins.
  */
-function buildQuickJsLoaderScript(compiledFiles: Record<string, string>): string {
+function buildQuickJsLoaderScript(
+  compiledFiles: Record<string, string>,
+): string {
   const moduleFactories = Object.entries(compiledFiles)
     .map(
       ([filePath, code]) =>

@@ -1,10 +1,14 @@
 // SOURCING: the agent operation `blocks.reuse`, over the same client, run and
 // extract functions the page uses. Never /mcp, no model call to run a block,
 // and no authority argument: the server reads the signed-in principal.
-import type { ThreadMessage } from '@assistant-ui/react'
 import { useEffect } from 'react'
 import { useCustomizeStore } from '@/lib/customize/store'
-import { mutate, theorem } from '@/lib/theorem/client'
+import { useClientOperation } from '@/lib/theorem/client-operations'
+import type {
+  ClientOperationAnswer,
+  ClientOperationRequest,
+  ThreadSource,
+} from '@/lib/theorem/client-operations'
 import { getBlockReuseClient } from './client'
 import type { BlockReuseClient } from './client'
 import { executeRevisionHeadless } from './executor'
@@ -22,7 +26,7 @@ export const BLOCKS_REUSE_OPERATIONS = [
   {
     name: BLOCKS_REUSE_OPERATE,
     description:
-      'Extracts, admits, instantiates, places, invokes, promotes, forks, executes headlessly, rebuilds projections, or structurally merges reusable blocks in the signed-in person\'s Theorem catalog. The server decides what they may change.',
+      "Extracts, admits, instantiates, places, invokes, promotes, forks, executes headlessly, rebuilds projections, or structurally merges reusable blocks in the signed-in person's Theorem catalog. The server decides what they may change.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -85,21 +89,6 @@ export function blockReuseTurnOptions(): {
   return blockOwner() && surfaces > 0
     ? { clientOperations: BLOCKS_REUSE_OPERATIONS }
     : {}
-}
-
-export interface BlockReuseOperationRequest {
-  readonly runId: string
-  readonly requestRef: string
-  readonly operation: string
-  readonly args: Record<string, unknown>
-  readonly expectedRevision: number
-}
-
-export interface BlockReuseOperationAnswer {
-  readonly outcome: 'applied' | 'rejected' | 'failed'
-  readonly code?: string
-  readonly reason?: string
-  readonly result?: Record<string, unknown>
 }
 
 type Args = Record<string, unknown>
@@ -289,9 +278,9 @@ const ACTIONS: Record<
 }
 
 export async function answerBlockReuseRequest(
-  request: BlockReuseOperationRequest,
+  request: ClientOperationRequest,
   client: BlockReuseClient = getBlockReuseClient(),
-): Promise<BlockReuseOperationAnswer> {
+): Promise<ClientOperationAnswer> {
   const action = text(request.args, 'action')
   const perform =
     request.operation === BLOCKS_REUSE_OPERATE && Object.hasOwn(ACTIONS, action)
@@ -319,84 +308,13 @@ export async function answerBlockReuseRequest(
   }
 }
 
-const servedBlockReuseRefs = new Set<string>()
-
-function pendingBlockReuseRequests(
-  runId: string,
-  content: ThreadMessage['content'],
-): BlockReuseOperationRequest[] {
-  return content.flatMap((part) => {
-    if (part.type !== 'data' || part.name !== 'theorem-client_operation') {
-      return []
-    }
-    const data =
-      part.data && typeof part.data === 'object'
-        ? (part.data as Record<string, unknown>)
-        : {}
-    if (
-      (data.state ?? 'pending') !== 'pending' ||
-      typeof data.requestRef !== 'string' ||
-      data.operation !== BLOCKS_REUSE_OPERATE
-    ) {
-      return []
-    }
-    return [
-      {
-        runId,
-        requestRef: data.requestRef,
-        operation: data.operation,
-        args:
-          data.args && typeof data.args === 'object'
-            ? (data.args as Record<string, unknown>)
-            : {},
-        expectedRevision:
-          typeof data.expectedRevision === 'number' ? data.expectedRevision : 0,
-      },
-    ]
-  })
-}
-
-interface ThreadSource {
-  readonly thread: {
-    getState: () => {
-      readonly messages: readonly ThreadMessage[]
-      readonly isRunning: boolean
-    }
-    subscribe: (callback: () => void) => () => void
-  }
-}
-
 /** Serves `blocks.reuse` client operations during live chat turns. */
 export function useBlockReuseRequests(runtime: ThreadSource) {
   useEffect(() => {
     surfaces += 1
-    const check = () => {
-      const { messages, isRunning } = runtime.thread.getState()
-      const last = messages.at(-1)
-      if (!isRunning || last?.role !== 'assistant') return
-      const runId = last.metadata.custom.theoremRunId
-      if (typeof runId !== 'string') return
-      for (const req of pendingBlockReuseRequests(runId, last.content)) {
-        if (servedBlockReuseRefs.has(req.requestRef)) continue
-        servedBlockReuseRefs.add(req.requestRef)
-        void answerBlockReuseRequest(req).then((answer) =>
-          mutate((headers) =>
-            theorem().chat.runs.command({
-              runId: req.runId,
-              command: 'client-operation-receipt',
-              requestRef: req.requestRef,
-              receipt: { ...answer, revision: req.expectedRevision },
-              ...headers,
-            }),
-          ).catch(() => {}),
-        )
-      }
-    }
-    check()
-    const unsubscribe = runtime.thread.subscribe(check)
     return () => {
       surfaces -= 1
-      unsubscribe()
     }
-  }, [runtime])
+  }, [])
+  useClientOperation(runtime, BLOCKS_REUSE_OPERATE, answerBlockReuseRequest)
 }

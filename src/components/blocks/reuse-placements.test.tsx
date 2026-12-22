@@ -11,7 +11,12 @@ import {
   useParams,
 } from '@tanstack/react-router'
 import { act, useState } from 'react'
-import { cleanup, fakeWorkspace, render, waitFor } from '../../../test/workspace'
+import {
+  cleanup,
+  fakeWorkspace,
+  render,
+  waitFor,
+} from '../../../test/workspace'
 import { CustomizeDrawer } from '@/components/customize/customize-drawer'
 import { CustomizeHostBar } from '@/components/customize/customize-host-bar'
 import { BlockExtractedOffer } from '@/components/blocks/reuse-placements-offer'
@@ -21,7 +26,11 @@ import { useReleaseRemovedBlocks } from '@/components/pages/reusable-block-relea
 import { setBlockReuseClientOverride } from '@/lib/blocks/reuse/client'
 import { fakeReuseServer } from '@/lib/blocks/reuse/fake-server'
 import { ensurePlacement } from '@/lib/blocks/reuse/placements'
-import { GROUPER, bundleOf } from '@/lib/blocks/reuse/reuse-test-bundle'
+import {
+  GROUPER,
+  bundleOf,
+  engineCounter,
+} from '@/lib/blocks/reuse/reuse-test-bundle'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 import { buildArtifactBundle } from '@/lib/customize/authoring'
 import {
@@ -109,7 +118,10 @@ const settle = (check: () => void) =>
 async function type(element: HTMLElement, value: string) {
   await act(async () => {
     const prototype = Object.getPrototypeOf(element) as object
-    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(
+      element,
+      value,
+    )
     element.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
@@ -135,21 +147,31 @@ describe('a block placed on a page', () => {
     await settle(() => {
       expect(views(first.container)).toHaveLength(3)
       expect(server.placements.size).toBe(3)
-      expect(views(first.container).every((v) => v.dataset.placementId)).toBe(true)
+      expect(views(first.container).every((v) => v.dataset.placementId)).toBe(
+        true,
+      )
     })
     const [a, b, c] = views(first.container)
 
-    const label = a!.querySelector<HTMLInputElement>('[data-setting-name="otherLabel"]')!
+    const label = a!.querySelector<HTMLInputElement>(
+      '[data-setting-name="otherLabel"]',
+    )!
     await type(label, 'Top')
     await act(async () => {
-      label.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      label.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
     })
     await settle(() =>
       expect(
-        b!.querySelector<HTMLInputElement>('[data-setting-name="otherLabel"]')!.value,
+        b!.querySelector<HTMLInputElement>('[data-setting-name="otherLabel"]')!
+          .value,
       ).toBe('Top'),
     )
-    await type(a!.querySelector('textarea')!, '{"files":["README.md","src/x.rs"]}')
+    await type(
+      a!.querySelector('textarea')!,
+      '{"files":["README.md","src/x.rs"]}',
+    )
     await refresh(a!)
     await settle(() => expect(output(b!)).toContain('"Top":["README.md"]'))
     expect(output(a!)).toBe(output(b!))
@@ -167,6 +189,28 @@ describe('a block placed on a page', () => {
     expect(server.placements.size).toBe(3)
   }, 30_000)
 
+  test('a function the engine runs answers in every place of its copy', async () => {
+    await server.client.commit(engineCounter)
+    await server.client.createInstance({
+      instanceId: 'c1',
+      definitionId: 'fn.count',
+    })
+    const page = await (
+      await deskPage([block('one', 'c1'), block('two', 'c1')])
+    )()
+    await settle(() =>
+      expect(
+        page.container.querySelectorAll('[data-operation-name="count"]'),
+      ).toHaveLength(2),
+    )
+    const [a, b] = views(page.container)
+    await type(a!.querySelector('textarea')!, 'hello')
+    await press(a!.querySelector('[data-operation-name="count"]')!)
+    await settle(() => expect(output(b!)).toBe('{"note":"hello","runs":1}'))
+    expect(output(a!)).toBe(output(b!))
+    expect(server.requests.some((r) => r.includes('/invocations'))).toBe(false)
+  }, 30_000)
+
   test('an async failure is shown and nothing is recorded', async () => {
     await seeded(
       'export async function groupChanges(input) { if (input && input.fail) throw new Error("no such file"); return 1 }',
@@ -178,7 +222,9 @@ describe('a block placed on a page', () => {
     await type(view!.querySelector('textarea')!, '{"fail":true}')
     await refresh(view!)
     await settle(() =>
-      expect(view!.querySelector('[role="alert"]')?.textContent).toContain('no such file'),
+      expect(view!.querySelector('[role="alert"]')?.textContent).toContain(
+        'no such file',
+      ),
     )
     expect(server.receipts.size).toBe(0)
   }, 30_000)
@@ -192,13 +238,19 @@ describe('a block placed on a page', () => {
     server.state.beforeRecord = () => {
       server.state.beforeRecord = undefined
       const held = server.instances.get('i1')!
-      server.instances.set('i1', { ...held, activationEpoch: held.activationEpoch + 1 })
+      server.instances.set('i1', {
+        ...held,
+        activationEpoch: held.activationEpoch + 1,
+      })
     }
-    const reads = () => server.requests.filter((r) => r.includes('instanceId=i1')).length
+    const reads = () =>
+      server.requests.filter((r) => r.includes('instanceId=i1')).length
     const before = reads()
     await refresh(view!)
     await settle(() =>
-      expect(view!.querySelector('[role="alert"]')?.textContent).toContain('restarted'),
+      expect(view!.querySelector('[role="alert"]')?.textContent).toContain(
+        'restarted',
+      ),
     )
     expect(reads()).toBeGreaterThan(before)
     expect(output(view!)).toBe('No result yet')
@@ -229,7 +281,9 @@ describe('a block placed on a page', () => {
     const open = await deskPage([block('one', '')])
     const page = await open()
     await settle(() =>
-      expect(page.container.querySelector('[data-new-from="block.user.g"]')).not.toBeNull(),
+      expect(
+        page.container.querySelector('[data-new-from="block.user.g"]'),
+      ).not.toBeNull(),
     )
     await press(page.container.querySelector('[data-new-from="block.user.g"]')!)
     await settle(() => expect(views(page.container)).toHaveLength(1))
@@ -242,12 +296,14 @@ describe('a block placed on a page', () => {
     const open = await deskPage([block('one', 'i1')])
     const page = await open()
     await settle(() => expect(server.placements.size).toBe(1))
-    const choose = [...page.container.querySelectorAll('button')].find((button) =>
-      button.textContent.includes('Choose a different block'),
+    const choose = [...page.container.querySelectorAll('button')].find(
+      (button) => button.textContent.includes('Choose a different block'),
     )!
     await press(choose)
     await settle(() =>
-      expect(page.container.querySelector('[data-use-instance="j1"]')).not.toBeNull(),
+      expect(
+        page.container.querySelector('[data-use-instance="j1"]'),
+      ).not.toBeNull(),
     )
     // Not saved yet: discarding the change must find the place as it was.
     expect(server.placements.size).toBe(1)
@@ -259,13 +315,17 @@ describe('a block placed on a page', () => {
     await settle(() => expect(server.placements.size).toBe(0))
     await press(page.container.querySelector('[data-use-instance="j1"]')!)
     await settle(() =>
-      expect([...server.placements.values()].map((p) => p.instanceId)).toEqual(['j1']),
+      expect([...server.placements.values()].map((p) => p.instanceId)).toEqual([
+        'j1',
+      ]),
     )
   }, 30_000)
 
   test("the next person signed in on this page never sees the last one's block", async () => {
     await seeded()
-    const { happyDOM } = window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    const { happyDOM } = window as unknown as {
+      happyDOM: { setURL: (url: string) => void }
+    }
     happyDOM.setURL('https://blocks.test/')
     const original = window.fetch
     const signIn = async (principalId: string) => {
@@ -290,7 +350,9 @@ describe('a block placed on a page', () => {
     const open = await deskPage([block('one', 'i1')])
     const page = await open()
     await settle(() => expect(views(page.container)).toHaveLength(1))
-    useBlockReuseStore.setState({ lastExtracted: { definitionId: 'block.user.g' } as never })
+    useBlockReuseStore.setState({
+      lastExtracted: { definitionId: 'block.user.g' } as never,
+    })
     server.instances.delete('i1') // the server has no such block for person b
     await signIn('b')
     expect(views(page.container)).toHaveLength(0)
@@ -341,12 +403,21 @@ test('after Extract, "Place on a page" leads to the block on a new page', async 
       </>
     ),
   })
-  const home = createRoute({ getParentRoute: () => root, path: '/', component: () => null })
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => null,
+  })
   const pageRoute = createRoute({
     getParentRoute: () => root,
     path: '/pages/$pageId',
     component: function Opened() {
-      return <VaultPage client={client} entryId={String(useParams({ strict: false }).pageId)} />
+      return (
+        <VaultPage
+          client={client}
+          entryId={String(useParams({ strict: false }).pageId)}
+        />
+      )
     },
   })
   const router = createRouter({
@@ -356,7 +427,9 @@ test('after Extract, "Place on a page" leads to the block on a new page', async 
   const app = await render(<RouterProvider router={router as never} />)
 
   await settle(() =>
-    expect(app.container.querySelector('[data-slot="place-on-page"]')).not.toBeNull(),
+    expect(
+      app.container.querySelector('[data-slot="place-on-page"]'),
+    ).not.toBeNull(),
   )
   await press(app.container.querySelector('[data-slot="place-on-page"]')!)
   await settle(() => expect(views(app.container)).toHaveLength(1))
@@ -408,10 +481,16 @@ describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
       exportFunction: 'groupChanges',
       files: {
         'index.js': GROUPER,
-        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root"></div></body></html>',
       },
       settingsSchema: [
-        { name: 'otherLabel', label: 'Root label', kind: 'text', default: 'Other' },
+        {
+          name: 'otherLabel',
+          label: 'Root label',
+          kind: 'text',
+          default: 'Other',
+        },
       ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
@@ -449,7 +528,11 @@ describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
         schemaVersion: 'theorem.customize.v1',
         sourceRef: bundle.moduleId,
         sourceDigest: bundle.sourceDigest,
-        buildProfile: { runtime: 'browser', renderer: 'web', entryPoint: 'index.js' },
+        buildProfile: {
+          runtime: 'browser',
+          renderer: 'web',
+          entryPoint: 'index.js',
+        },
         artifacts: [
           {
             renderer: 'web',
@@ -470,12 +553,11 @@ describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
     })
     useCustomizeStore.getState().setRoot(GENESIS_CURSOR)
 
-    const drawerView = await render(
-      <CustomizeDrawer open onClose={() => {}} />,
-    )
-    const extractDrawerBtn = drawerView.container.querySelector<HTMLButtonElement>(
-      '[data-slot="drawer-extract-block"]',
-    )
+    const drawerView = await render(<CustomizeDrawer open onClose={() => {}} />)
+    const extractDrawerBtn =
+      drawerView.container.querySelector<HTMLButtonElement>(
+        '[data-slot="drawer-extract-block"]',
+      )
     expect(extractDrawerBtn).not.toBeNull()
     await act(async () => {
       extractDrawerBtn?.click()

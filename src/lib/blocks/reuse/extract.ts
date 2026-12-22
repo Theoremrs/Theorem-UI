@@ -4,7 +4,7 @@
 import { canonicalJson } from '@/lib/blocks/artifact-runtime/digest'
 import type { CustomizeArtifactBundle } from '@/lib/customize/contracts'
 import type { BlockReuseClient } from './client'
-import { validateCompositionGraph } from './executor'
+import { checkCompositionGraph } from './executor'
 import { loadBlocks } from './run'
 import { createSandboxRun } from './sandbox'
 import { ReuseRefusalError } from './types'
@@ -152,10 +152,9 @@ export async function composeBlock(
   const blocks = new Map<string, LoadedBlock>()
   for (const node of graph.nodes)
     await loadBlocks(client, node.definitionId, node.revisionId, blocks)
-  const checked = validateCompositionGraph(graph, {
+  checkCompositionGraph(graph, {
     getRevision: (d, r) => blocks.get(`${d}@${r}`),
   })
-  if (checked.error) throw checked.error
   const program: BlockProgram = {
     schema: 'theorem.block-program/1',
     settingsSchema: [],

@@ -37,7 +37,33 @@ export const bundleOf = (
       'index.html': '<!doctype html><div id="root"></div>',
     },
     settingsSchema: [
-      { name: 'otherLabel', label: 'Root label', kind: 'text', default: 'Other' },
+      {
+        name: 'otherLabel',
+        label: 'Root label',
+        kind: 'text',
+        default: 'Other',
+      },
     ],
     declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
   })
+
+/** A function the engine runs itself: it returns its note and counts its runs. */
+export const engineCounter = {
+  definitionId: 'fn.count',
+  revisionId: '',
+  kind: 'headless_function' as const,
+  operations: [{ name: 'count', inputs: [{ name: 'note', portType: 'json' }] }],
+  implementation: {
+    kind: 'pipeline',
+    ops: [
+      { op: 'passthrough', input_port: 'note', output_port: 'note' },
+      {
+        op: 'increment_state_counter',
+        state_key: 'runs',
+        output_port: 'runs',
+        delta: 1,
+      },
+    ],
+  },
+  executable: true,
+}

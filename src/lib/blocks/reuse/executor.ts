@@ -1,13 +1,7 @@
-// SOURCING: Bounded headless nested composition validator & executor
-// (`BS-013`, `BS-016`, carbon-reuse-contract.md §2.3).
-// - Validates port type/unit/shape compatibility (`port_type_mismatch`).
-// - Rejects zero-delay combinational cycles (`instantaneous_cycle` with full `cyclePath`).
-// - Accepts declared delayed feedback edges (`delaySteps >= 1`, `initialValue`) and
-//   executes multi-step runs deterministically via QuickJS WASM.
-// - Supports arbitrary composition nesting (C3 -> C2 -> extracted/admitted function)
-//   preserving operation identity, cancellation (`AbortSignal` + `activationEpoch`),
-//   child failure containment (`child_step_failed`), resource limits, and exact
-//   subscription cleanup back to baseline 0.
+// SOURCING: none — a small deterministic walk over a composition's own graph.
+// Runs a pinned block and its pinned members in the host's sandbox. Wires are
+// checked first; a delayed wire (`delaySteps >= 1`) feeds a later step; a member
+// that fails ends the run. The server keeps the only durable record.
 import type { LeafRunner } from './sandbox'
 import { ReuseRefusalError } from './types'
 import type {
@@ -15,7 +9,7 @@ import type {
   BlockPortSpec,
   BlockWireEdge,
   CompositionGraphSpec,
-  ExecutionLimits,
+  CompositionNodeSpec,
   HeadlessExecutionResult,
   OperationIdentityTrace,
   StepExecutionTrace,
@@ -28,66 +22,57 @@ export interface RevisionResolver {
   ) => LoadedBlock | undefined
 }
 
-export interface GraphValidationResult {
-  readonly ok: boolean
-  readonly topologicalOrder: ReadonlyArray<string>
-  readonly delayedEdges: ReadonlyArray<BlockWireEdge>
-  readonly error?: ReuseRefusalError
+export interface RevisionPinRef {
+  readonly definitionId: string
+  readonly revisionId: string
 }
 
-/**
- * Checks whether two ports have compatible types, units, and shapes.
- */
-function portsCompatible(
-  fromPort: BlockPortSpec,
-  toPort: BlockPortSpec,
+export interface CheckedGraph {
+  /** Members in an order where every undelayed input is ready. */
+  readonly order: ReadonlyArray<string>
+  readonly delayed: ReadonlyArray<BlockWireEdge>
+}
+
+const MAX_STEPS = 256
+const MAX_RECURSION_DEPTH = 16
+const MAX_FANOUT = 64
+
+const isDelayed = (edge: BlockWireEdge) => (edge.delaySteps ?? 0) >= 1
+
+const refusal = (
+  code: string,
+  message: string,
+  details?: Readonly<Record<string, unknown>>,
+) => new ReuseRefusalError(code, message, details)
+
+/** Why two ports cannot be joined, or undefined when they can. */
+function portMismatch(
+  from: BlockPortSpec,
+  to: BlockPortSpec,
   converter?: string,
-): { ok: true } | { ok: false; reason: string } {
-  if (fromPort.direction !== 'out' || toPort.direction !== 'in') {
-    return {
-      ok: false,
-      reason: `Direction mismatch: ${fromPort.id} is "${fromPort.direction}", ${toPort.id} is "${toPort.direction}".`,
-    }
-  }
+): string | undefined {
+  if (from.direction !== 'out' || to.direction !== 'in')
+    return `Direction mismatch: ${from.id} is "${from.direction}", ${to.id} is "${to.direction}".`
+  if (converter) return undefined
+  const differs = (a: string | undefined, b: string | undefined) => a !== b
   if (
-    fromPort.valueType !== 'any' &&
-    toPort.valueType !== 'any' &&
-    fromPort.valueType !== toPort.valueType &&
-    !converter
-  ) {
-    return {
-      ok: false,
-      reason: `Port valueType mismatch: ${fromPort.id} produces "${fromPort.valueType}" but ${toPort.id} expects "${toPort.valueType}".`,
-    }
-  }
-  if (
-    (fromPort.unit ?? null) !== (toPort.unit ?? null) &&
-    !converter
-  ) {
-    return {
-      ok: false,
-      reason: `Port unit mismatch: ${fromPort.id} is in "${fromPort.unit ?? 'dimensionless'}" but ${toPort.id} expects "${toPort.unit ?? 'dimensionless'}".`,
-    }
-  }
-  if (
-    fromPort.shapeId &&
-    toPort.shapeId &&
-    fromPort.shapeId !== toPort.shapeId &&
-    !converter
-  ) {
-    return {
-      ok: false,
-      reason: `Port shape mismatch: ${fromPort.id} has shape "${fromPort.shapeId}" but ${toPort.id} expects "${toPort.shapeId}".`,
-    }
-  }
-  return { ok: true }
+    from.valueType !== 'any' &&
+    to.valueType !== 'any' &&
+    differs(from.valueType, to.valueType)
+  )
+    return `Port valueType mismatch: ${from.id} produces "${from.valueType}" but ${to.id} expects "${to.valueType}".`
+  if (differs(from.unit, to.unit))
+    return `Port unit mismatch: ${from.id} is in "${from.unit ?? 'dimensionless'}" but ${to.id} expects "${to.unit ?? 'dimensionless'}".`
+  if (from.shapeId && to.shapeId && differs(from.shapeId, to.shapeId))
+    return `Port shape mismatch: ${from.id} has shape "${from.shapeId}" but ${to.id} expects "${to.shapeId}".`
+  return undefined
 }
 
 /**
  * Finds a cycle in the zero-delay subgraph and returns the full ordered `cyclePath`
  * (e.g. `['A', 'B', 'A']`), or `null` if the zero-delay subgraph is acyclic.
  */
-export function findInstantaneousCycle(
+function findInstantaneousCycle(
   nodeIds: ReadonlyArray<string>,
   edges: ReadonlyArray<BlockWireEdge>,
 ): Array<string> | null {
@@ -127,174 +112,111 @@ export function findInstantaneousCycle(
   return null
 }
 
-/**
- * Validates a composition graph before activation or execution (`BS-016`):
- * - Every referenced node revision exists and is executable.
- * - Every wire connects compatible ports (`port_type_mismatch`).
- * - No instantaneous zero-delay cycles exist (`instantaneous_cycle` with full `cyclePath`).
- * - Delayed feedback edges (`delaySteps >= 1`) are accepted and separated for latching.
- */
-export function validateCompositionGraph(
+/** Kahn's algorithm; the caller has already refused cycles. */
+function topologicalOrder(
+  nodeIds: ReadonlyArray<string>,
+  edges: ReadonlyArray<BlockWireEdge>,
+): string[] {
+  const waitingFor = new Map(
+    nodeIds.map((id) => [id, edges.filter((e) => e.toNodeId === id).length]),
+  )
+  const ready = nodeIds.filter((id) => waitingFor.get(id) === 0)
+  for (const current of ready)
+    for (const edge of edges.filter((e) => e.fromNodeId === current)) {
+      const left = waitingFor.get(edge.toNodeId)! - 1
+      waitingFor.set(edge.toNodeId, left)
+      if (left === 0) ready.push(edge.toNodeId)
+    }
+  return ready
+}
+
+/** The exact revision asked for, only if it can run. */
+function runnable(
+  resolver: RevisionResolver,
+  { definitionId, revisionId }: RevisionPinRef,
+  nodeId?: string,
+): LoadedBlock {
+  const block = resolver.getRevision(definitionId, revisionId)
+  const at = nodeId === undefined ? '' : ` (member "${nodeId}")`
+  const details = { nodeId, definitionId, revisionId }
+  if (!block)
+    throw refusal(
+      'unknown_revision',
+      `Pinned revision ${definitionId}@${revisionId}${at} does not exist.`,
+      details,
+    )
+  if (!block.executable)
+    throw refusal(
+      'not_executable',
+      `Revision ${definitionId}@${revisionId}${at} is not executable: ${block.unusableReason?.message ?? 'unsupported'}.`,
+      { ...details, unusableReason: block.unusableReason },
+    )
+  return block
+}
+
+/** The named port. A member that declares no ports accepts any name. */
+function wiredPort(
+  ports: Map<string, ReadonlyArray<BlockPortSpec>>,
+  edge: BlockWireEdge,
+  nodeId: string,
+  portId: string,
+): BlockPortSpec | undefined {
+  const declared = ports.get(nodeId)
+  if (!declared)
+    throw refusal(
+      'invalid_composition',
+      `Wire "${edge.id}" references unknown node (${edge.fromNodeId} -> ${edge.toNodeId}).`,
+      { edgeId: edge.id, nodeId },
+    )
+  const port = declared.find((candidate) => candidate.id === portId)
+  if (declared.length > 0 && !port)
+    throw refusal(
+      'port_type_mismatch',
+      `Wire "${edge.id}": node "${nodeId}" has no port "${portId}".`,
+      { edgeId: edge.id, nodeId, port: portId },
+    )
+  return port
+}
+
+/** Checks members, wires and cycles before anything is stored or run. */
+export function checkCompositionGraph(
   graph: CompositionGraphSpec,
   resolver: RevisionResolver,
-): GraphValidationResult {
-  const nodeMap = new Map(graph.nodes.map((n) => [n.nodeId, n]))
-  const nodePorts = new Map<string, ReadonlyArray<BlockPortSpec>>()
-
-  for (const node of graph.nodes) {
-    const rev = resolver.getRevision(node.definitionId, node.revisionId)
-    if (!rev) {
-      return {
-        ok: false,
-        topologicalOrder: [],
-        delayedEdges: [],
-        error: new ReuseRefusalError(
-          'unknown_revision',
-          `Composition node "${node.nodeId}" references missing revision ${node.definitionId}@${node.revisionId}.`,
-          {
-            nodeId: node.nodeId,
-            definitionId: node.definitionId,
-            revisionId: node.revisionId,
-          },
-        ),
-      }
-    }
-    if (!rev.executable) {
-      return {
-        ok: false,
-        topologicalOrder: [],
-        delayedEdges: [],
-        error: new ReuseRefusalError(
-          'not_executable',
-          `Composition node "${node.nodeId}" references non-executable revision ${node.definitionId}@${node.revisionId}.`,
-          {
-            nodeId: node.nodeId,
-            definitionId: node.definitionId,
-            revisionId: node.revisionId,
-            unusableReason: rev.unusableReason,
-          },
-        ),
-      }
-    }
-    nodePorts.set(node.nodeId, node.ports ?? rev.ports)
-  }
-
-  const delayedEdges: Array<BlockWireEdge> = []
-  const zeroDelayEdges: Array<BlockWireEdge> = []
-
+): CheckedGraph {
+  const ports = new Map(
+    graph.nodes.map((node) => {
+      const block = runnable(resolver, node, node.nodeId)
+      return [node.nodeId, node.ports ?? block.ports]
+    }),
+  )
   for (const edge of graph.edges) {
-    const fromNode = nodeMap.get(edge.fromNodeId)
-    const toNode = nodeMap.get(edge.toNodeId)
-    if (!fromNode || !toNode) {
-      return {
-        ok: false,
-        topologicalOrder: [],
-        delayedEdges: [],
-        error: new ReuseRefusalError(
-          'invalid_composition',
-          `Wire "${edge.id}" references unknown node (${edge.fromNodeId} -> ${edge.toNodeId}).`,
-          { edgeId: edge.id, fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId },
-        ),
-      }
-    }
-
-    const fromPorts = nodePorts.get(edge.fromNodeId) ?? []
-    const toPorts = nodePorts.get(edge.toNodeId) ?? []
-    const fromPort = fromPorts.find((p) => p.id === edge.fromPort)
-    const toPort = toPorts.find((p) => p.id === edge.toPort)
-
-    if (fromPorts.length > 0 && !fromPort) {
-      return {
-        ok: false,
-        topologicalOrder: [],
-        delayedEdges: [],
-        error: new ReuseRefusalError(
-          'port_type_mismatch',
-          `Wire "${edge.id}": node "${edge.fromNodeId}" has no port "${edge.fromPort}".`,
-          { edgeId: edge.id, nodeId: edge.fromNodeId, port: edge.fromPort },
-        ),
-      }
-    }
-    if (toPorts.length > 0 && !toPort) {
-      return {
-        ok: false,
-        topologicalOrder: [],
-        delayedEdges: [],
-        error: new ReuseRefusalError(
-          'port_type_mismatch',
-          `Wire "${edge.id}": node "${edge.toNodeId}" has no port "${edge.toPort}".`,
-          { edgeId: edge.id, nodeId: edge.toNodeId, port: edge.toPort },
-        ),
-      }
-    }
-    if (fromPort && toPort) {
-      const compat = portsCompatible(fromPort, toPort, edge.converter)
-      if (!compat.ok) {
-        return {
-          ok: false,
-          topologicalOrder: [],
-          delayedEdges: [],
-          error: new ReuseRefusalError(
-            'port_type_mismatch',
-            `Wire "${edge.id}": ${compat.reason}`,
-            {
-              edgeId: edge.id,
-              fromNodeId: edge.fromNodeId,
-              fromPort,
-              toNodeId: edge.toNodeId,
-              toPort,
-            },
-          ),
-        }
-      }
-    }
-
-    if ((edge.delaySteps ?? 0) >= 1) {
-      delayedEdges.push(edge)
-    } else {
-      zeroDelayEdges.push(edge)
-    }
+    const from = wiredPort(ports, edge, edge.fromNodeId, edge.fromPort)
+    const to = wiredPort(ports, edge, edge.toNodeId, edge.toPort)
+    const mismatch = from && to && portMismatch(from, to, edge.converter)
+    if (mismatch)
+      throw refusal('port_type_mismatch', `Wire "${edge.id}": ${mismatch}`, {
+        edgeId: edge.id,
+        fromNodeId: edge.fromNodeId,
+        fromPort: from,
+        toNodeId: edge.toNodeId,
+        toPort: to,
+      })
   }
-
-  const nodeIds = graph.nodes.map((n) => n.nodeId)
-  const cyclePath = findInstantaneousCycle(nodeIds, zeroDelayEdges)
-  if (cyclePath) {
-    return {
-      ok: false,
-      topologicalOrder: [],
-      delayedEdges: [],
-      error: new ReuseRefusalError(
-        'instantaneous_cycle',
-        `Instantaneous zero-delay cycle detected: ${cyclePath.join(' -> ')}. Declare delaySteps >= 1 with initialValue for feedback edges.`,
-        { cyclePath },
-      ),
-    }
+  const nodeIds = graph.nodes.map((node) => node.nodeId)
+  const cyclePath = findInstantaneousCycle(nodeIds, graph.edges)
+  if (cyclePath)
+    throw refusal(
+      'instantaneous_cycle',
+      `Instantaneous zero-delay cycle detected: ${cyclePath.join(' -> ')}. Declare delaySteps >= 1 with initialValue for feedback edges.`,
+      { cyclePath },
+    )
+  return {
+    order: topologicalOrder(
+      nodeIds,
+      graph.edges.filter((edge) => !isDelayed(edge)),
+    ),
+    delayed: graph.edges.filter(isDelayed),
   }
-
-  // Kahn's algorithm on zero-delay edges for deterministic topological order
-  const inDegree = new Map<string, number>()
-  const outgoing = new Map<string, Array<string>>()
-  for (const id of nodeIds) {
-    inDegree.set(id, 0)
-    outgoing.set(id, [])
-  }
-  for (const edge of zeroDelayEdges) {
-    outgoing.get(edge.fromNodeId)!.push(edge.toNodeId)
-    inDegree.set(edge.toNodeId, (inDegree.get(edge.toNodeId) ?? 0) + 1)
-  }
-  const queue: Array<string> = nodeIds.filter((id) => (inDegree.get(id) ?? 0) === 0)
-  const order: Array<string> = []
-  while (queue.length > 0) {
-    const current = queue.shift()!
-    order.push(current)
-    for (const next of outgoing.get(current) ?? []) {
-      const deg = (inDegree.get(next) ?? 1) - 1
-      inDegree.set(next, deg)
-      if (deg === 0) queue.push(next)
-    }
-  }
-
-  return { ok: true, topologicalOrder: order, delayedEdges }
 }
 
 export interface HeadlessExecuteOptions {
@@ -303,559 +225,361 @@ export interface HeadlessExecuteOptions {
   /** The block's own state, handed to a leaf operation. */
   readonly state?: unknown
   readonly operationName?: string
-  readonly operationId?: string
   readonly settings?: Readonly<Record<string, unknown>>
-  /** Number of discrete steps to execute (defaults to 1; >1 exercises delayed feedback z^-k). */
+  /** Discrete steps to execute; more than one exercises delayed wires. */
   readonly steps?: number
-  /** Per-step inputs array when steps > 1 (falls back to `input` for each step). */
-  readonly stepInputs?: ReadonlyArray<unknown>
-  readonly limits?: ExecutionLimits
   readonly signal?: AbortSignal
-  readonly activationEpoch?: number
-  readonly getCurrentEpoch?: () => number
-  /** Optional subscription tracker hook to verify subscriptions release back to baseline 0. */
-  readonly subscriptionTracker?: {
-    subscribe: (id: string, cb: () => void) => () => void
-  }
-  /** Optional async delay hook per node step (for testing cancellation/epoch fencing). */
-  readonly onBeforeNodeStep?: (info: {
-    nodeId: string
-    stepIndex: number
-    depth: number
-  }) => Promise<void> | void
 }
 
-const DEFAULT_MAX_STEPS = 256
-const DEFAULT_MAX_RECURSION_DEPTH = 16
-const DEFAULT_MAX_FANOUT = 64
+/** What one whole run shares, nested members included. */
+interface Run {
+  readonly resolver: RevisionResolver
+  readonly runLeaf: LeafRunner
+  readonly signal?: AbortSignal
+  spent: number
+}
 
-function checkFence(options: HeadlessExecuteOptions, context: string): void {
-  if (options.signal?.aborted) {
-    throw new ReuseRefusalError(
+/** One block's place in the run. */
+interface Call {
+  readonly pin: RevisionPinRef
+  readonly input: unknown
+  readonly path: ReadonlyArray<string>
+  readonly operationName?: string
+  readonly parentOperationId?: string
+  readonly settings?: Readonly<Record<string, unknown>>
+  readonly state?: unknown
+}
+
+/** A call once its block, operation and settings are known. */
+interface Opened extends Call {
+  readonly block: LoadedBlock
+  readonly identity: OperationIdentityTrace
+  readonly settings: Readonly<Record<string, unknown>>
+}
+
+function refuseCancelled(run: Run, context: string): void {
+  if (run.signal?.aborted)
+    throw refusal(
       'cancelled_or_stale_epoch',
-      `Execution cancelled via AbortSignal (${context}).`,
+      `Execution cancelled (${context}).`,
       { reason: 'aborted', context },
     )
+}
+
+const overLimit = (
+  limitKind: string,
+  used: number,
+  limit: number,
+  path: ReadonlyArray<string>,
+) =>
+  refusal(
+    'resource_limit_exceeded',
+    `The run needs ${used} ${limitKind} at ${path.join(' -> ')}; the limit is ${limit}.`,
+    { limitKind, used, limit, memberPath: path },
+  )
+
+function spendStep(run: Run, path: ReadonlyArray<string>): void {
+  run.spent += 1
+  if (run.spent > MAX_STEPS)
+    throw overLimit('steps', run.spent, MAX_STEPS, path)
+}
+
+function open(run: Run, call: Call): Opened {
+  const { pin, path } = call
+  refuseCancelled(run, `enter:${pin.definitionId}@${pin.revisionId}`)
+  const depth = path.length - 1
+  if (depth > MAX_RECURSION_DEPTH)
+    throw overLimit('recursion', depth, MAX_RECURSION_DEPTH, path)
+  const block = runnable(run.resolver, pin)
+  const operationName =
+    call.operationName ??
+    block.compositionGraph?.exportedOperation ??
+    block.operations.at(0)?.name ??
+    block.exportFunction ??
+    'default'
+  return {
+    ...call,
+    block,
+    settings: { ...block.defaults, ...call.settings },
+    identity: {
+      operationId: call.parentOperationId
+        ? `${call.parentOperationId}/${path.at(-1)}`
+        : `op:${pin.definitionId}@${pin.revisionId}:${operationName}`,
+      operationName,
+      definitionId: block.definitionId,
+      revisionId: block.revisionId,
+      memberPath: path,
+      depth,
+    },
   }
-  if (
-    options.activationEpoch !== undefined &&
-    options.getCurrentEpoch &&
-    options.getCurrentEpoch() !== options.activationEpoch
-  ) {
-    throw new ReuseRefusalError(
-      'cancelled_or_stale_epoch',
-      `Execution fenced: activationEpoch ${options.activationEpoch} is stale (current ${options.getCurrentEpoch()}) during ${context}.`,
+}
+
+function resultOf(
+  { identity }: Opened,
+  output: unknown,
+  stepOutputs: ReadonlyArray<StepExecutionTrace>,
+  trace: ReadonlyArray<OperationIdentityTrace>,
+): HeadlessExecutionResult {
+  return {
+    ok: true,
+    operationId: identity.operationId,
+    definitionId: identity.definitionId,
+    revisionId: identity.revisionId,
+    output,
+    stepOutputs,
+    trace,
+    stepsExecuted: stepOutputs.length,
+  }
+}
+
+/** The result of a block that has no members. */
+const singleResult = (opened: Opened, output: unknown) =>
+  resultOf(
+    opened,
+    output,
+    [
       {
-        reason: 'stale_epoch',
-        expectedEpoch: options.activationEpoch,
-        currentEpoch: options.getCurrentEpoch(),
-        context,
+        stepIndex: 0,
+        nodeOutputs: { [opened.block.definitionId]: output },
+        trace: [opened.identity],
       },
+    ],
+    [opened.identity],
+  )
+
+/** An operation may name its export; otherwise the block's own function answers. */
+function exportNameOf({ block, operationName, identity }: Opened): string {
+  const declared = block.operations.find(
+    (operation) =>
+      operation.name === identity.operationName ||
+      operation.exportName === identity.operationName,
+  )
+  if (declared?.exportName) return declared.exportName
+  if (operationName && operationName !== 'refresh') return operationName
+  return block.exportFunction ?? declared?.name ?? 'default'
+}
+
+async function runFunction(run: Run, opened: Opened): Promise<unknown> {
+  const { block, path } = opened
+  const { definitionId, revisionId } = block
+  if (!block.files || !block.entryPoint)
+    throw refusal(
+      'not_executable',
+      `Revision ${definitionId}@${revisionId} has no code this page can run.`,
+      { definitionId, revisionId },
     )
-  }
+  const exportName = exportNameOf(opened)
+  const result = await run.runLeaf({
+    files: block.files,
+    entryPoint: block.entryPoint,
+    exportName,
+    arg: opened.input,
+    settings: opened.settings,
+    state: opened.state,
+  })
+  refuseCancelled(run, `after:${definitionId}@${revisionId}`)
+  if (result.ok) return result.value
+  const details = { definitionId, revisionId, exportName, memberPath: path }
+  if (result.limitKind)
+    throw refusal('resource_limit_exceeded', result.error, {
+      ...details,
+      limitKind: result.limitKind,
+    })
+  throw refusal(
+    'child_step_failed',
+    `${definitionId}@${revisionId}.${exportName} failed: ${result.error}`,
+    details,
+  )
+}
+
+/** The part of the step's input a binding names, or all of it. */
+function boundValue(stepInput: unknown, inputKey: string | undefined): unknown {
+  if (!inputKey || !stepInput || typeof stepInput !== 'object') return stepInput
+  return inputKey in stepInput
+    ? (stepInput as Record<string, unknown>)[inputKey]
+    : stepInput
 }
 
 /**
- * Executes a pinned `LoadedBlock` headlessly — whether it is a
- * `"value"`, `"headless_function"`, `"visual_component"` with pure export,
- * `"source_project"` with verified export, or an arbitrarily nested
- * `compositionGraph` (`C3 -> C2 -> extracted function`).
- *
- * Guarantees:
- * - Zero Review dependencies, zero DOM, zero model access.
- * - Enforces port compatibility, cycle rejection, delayed feedback, resource caps,
- *   cancellation/epoch fencing, child failure containment, and complete subscription cleanup.
+ * What a member receives: the step's input when nothing is wired to it, the
+ * value itself from a single undelayed source, else one entry per port.
  */
-export async function executeRevisionHeadless(
+function memberInput(
+  graph: CompositionGraphSpec,
+  nodeId: string,
+  stepInput: unknown,
+  outputs: Readonly<Record<string, unknown>>,
+  latches: ReadonlyMap<string, unknown[]>,
+): unknown {
+  const incoming = graph.edges.filter((edge) => edge.toNodeId === nodeId)
+  const delayed = incoming.filter(isDelayed)
+  const sources: Array<[port: string, value: unknown]> = [
+    ...(graph.inputBindings ?? [])
+      .filter((binding) => binding.toNodeId === nodeId)
+      .map((binding): [string, unknown] => [
+        binding.toPort,
+        boundValue(stepInput, binding.inputKey),
+      ]),
+    ...incoming
+      .filter((edge) => !isDelayed(edge))
+      .map((edge): [string, unknown] => [
+        edge.toPort,
+        outputs[edge.fromNodeId],
+      ]),
+    ...delayed.map((edge): [string, unknown] => [
+      edge.toPort,
+      latches.get(edge.id)!.shift(),
+    ]),
+  ]
+  const [first] = sources
+  if (!first) return stepInput
+  if (sources.length === 1 && delayed.length === 0) return first[1]
+  return Object.fromEntries(sources)
+}
+
+const ENDS_THE_RUN = new Set([
+  'resource_limit_exceeded',
+  'cancelled_or_stale_epoch',
+  'child_step_failed',
+])
+
+async function runMember(
+  run: Run,
+  opened: Opened,
+  node: CompositionNodeSpec,
+  input: unknown,
+  stepIndex: number,
+): Promise<HeadlessExecutionResult> {
+  const path = [...opened.path, node.nodeId]
+  spendStep(run, path)
+  try {
+    return await runBlockTree(run, {
+      pin: node,
+      input,
+      path,
+      operationName: node.operation ?? node.exportName,
+      parentOperationId: opened.identity.operationId,
+      settings: { ...opened.settings, ...node.settings },
+    })
+  } catch (error) {
+    if (error instanceof ReuseRefusalError && ENDS_THE_RUN.has(error.code))
+      throw error
+    const message = error instanceof Error ? error.message : String(error)
+    throw refusal(
+      'child_step_failed',
+      `Child step "${node.nodeId}" (${node.definitionId}@${node.revisionId}) failed: ${message}`,
+      {
+        nodeId: node.nodeId,
+        definitionId: node.definitionId,
+        revisionId: node.revisionId,
+        stepIndex,
+        memberPath: path,
+        ...(error instanceof ReuseRefusalError
+          ? { causeCode: error.code, causeMessage: message }
+          : {}),
+      },
+    )
+  }
+}
+
+function refuseWideFanout(
+  graph: CompositionGraphSpec,
+  path: ReadonlyArray<string>,
+): void {
+  for (const { nodeId } of graph.nodes) {
+    const fanout = graph.edges.filter((e) => e.fromNodeId === nodeId).length
+    if (fanout > MAX_FANOUT)
+      throw overLimit('fanout', fanout, MAX_FANOUT, [...path, nodeId])
+  }
+}
+
+async function runComposition(
+  run: Run,
+  opened: Opened,
+  graph: CompositionGraphSpec,
+  steps: number,
+): Promise<HeadlessExecutionResult> {
+  const { order, delayed } = checkCompositionGraph(graph, run.resolver)
+  refuseWideFanout(graph, opened.path)
+  if (steps > MAX_STEPS) throw overLimit('steps', steps, MAX_STEPS, opened.path)
+  const members = new Map(graph.nodes.map((node) => [node.nodeId, node]))
+  const latches = new Map(
+    delayed.map((edge) => [
+      edge.id,
+      Array.from({ length: edge.delaySteps! }, () =>
+        structuredClone(edge.initialValue),
+      ),
+    ]),
+  )
+  const outputNode = graph.outputNodeId ?? order.at(-1)!
+  const stepOutputs: StepExecutionTrace[] = []
+  for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
+    const nodeOutputs: Record<string, unknown> = {}
+    const trace: OperationIdentityTrace[] = []
+    for (const nodeId of order) {
+      const input = memberInput(
+        graph,
+        nodeId,
+        opened.input,
+        nodeOutputs,
+        latches,
+      )
+      const done = await runMember(
+        run,
+        opened,
+        members.get(nodeId)!,
+        input,
+        stepIndex,
+      )
+      nodeOutputs[nodeId] = done.output
+      trace.push(...done.trace)
+    }
+    for (const edge of delayed)
+      latches.get(edge.id)!.push(structuredClone(nodeOutputs[edge.fromNodeId]))
+    stepOutputs.push({ stepIndex, nodeOutputs, trace })
+  }
+  return resultOf(
+    opened,
+    stepOutputs.at(-1)?.nodeOutputs[outputNode] ?? null,
+    stepOutputs,
+    [opened.identity, ...stepOutputs.flatMap((step) => step.trace)],
+  )
+}
+
+async function runBlockTree(
+  run: Run,
+  call: Call,
+  steps = 1,
+): Promise<HeadlessExecutionResult> {
+  const opened = open(run, call)
+  const { block } = opened
+  if (block.compositionGraph)
+    return runComposition(run, opened, block.compositionGraph, steps)
+  return singleResult(
+    opened,
+    block.kind === 'value'
+      ? structuredClone(block.value)
+      : await runFunction(run, opened),
+  )
+}
+
+/** Runs a pinned block, and any members it pins, with no page and no model. */
+export function executeRevisionHeadless(
   resolver: RevisionResolver,
-  pin: { readonly definitionId: string; readonly revisionId: string },
+  pin: RevisionPinRef,
   input: unknown,
   options: HeadlessExecuteOptions,
-  internalState: {
-    readonly depth?: number
-    readonly memberPath?: ReadonlyArray<string>
-    readonly totalStepsRef?: { count: number }
-    readonly activeCleanups?: Array<() => void>
-  } = {},
 ): Promise<HeadlessExecutionResult> {
-  const depth = internalState.depth ?? 0
-  const memberPath = internalState.memberPath ?? [pin.definitionId]
-  const totalStepsRef = internalState.totalStepsRef ?? { count: 0 }
-  const ownsCleanups = !internalState.activeCleanups
-  const cleanups = internalState.activeCleanups ?? []
-
-  const maxDepth = options.limits?.maxRecursionDepth ?? DEFAULT_MAX_RECURSION_DEPTH
-  const maxSteps = options.limits?.maxSteps ?? DEFAULT_MAX_STEPS
-  const maxFanout = options.limits?.maxFanout ?? DEFAULT_MAX_FANOUT
-
-  const releaseAll = () => {
-    while (cleanups.length > 0) {
-      const unsub = cleanups.pop()
-      try {
-        unsub?.()
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-  }
-
-  try {
-    checkFence(options, `enter:${pin.definitionId}@${pin.revisionId}`)
-
-    if (depth > maxDepth) {
-      throw new ReuseRefusalError(
-        'resource_limit_exceeded',
-        `Recursion depth ${depth} exceeded maxRecursionDepth (${maxDepth}) at ${memberPath.join(' -> ')}.`,
-        {
-          limitKind: 'recursion',
-          depth,
-          maxRecursionDepth: maxDepth,
-          memberPath,
-        },
-      )
-    }
-
-    const rev = resolver.getRevision(pin.definitionId, pin.revisionId)
-    if (!rev) {
-      throw new ReuseRefusalError(
-        'unknown_revision',
-        `Pinned revision ${pin.definitionId}@${pin.revisionId} does not exist.`,
-        { definitionId: pin.definitionId, revisionId: pin.revisionId },
-      )
-    }
-    if (!rev.executable) {
-      throw new ReuseRefusalError(
-        'not_executable',
-        `Revision ${pin.definitionId}@${pin.revisionId} is not executable: ${rev.unusableReason?.message ?? 'unsupported'}.`,
-        {
-          definitionId: pin.definitionId,
-          revisionId: pin.revisionId,
-          unusableReason: rev.unusableReason,
-        },
-      )
-    }
-
-    const opName =
-      options.operationName ??
-      rev.compositionGraph?.exportedOperation ??
-      rev.operations[0]?.name ??
-      rev.exportFunction ??
-      'default'
-    const operationId =
-      options.operationId ??
-      `op:${pin.definitionId}@${pin.revisionId}:${opName}`
-
-    // Register a tracked execution subscription if tracker is supplied (to prove
-    // cleanup returns active subscriptions to exact baseline 0 on success, error, or cancel).
-    if (options.subscriptionTracker) {
-      const unsub = options.subscriptionTracker.subscribe(
-        `${operationId}:depth${depth}`,
-        () => {},
-      )
-      cleanups.push(unsub)
-    }
-
-    const mergedSettings = {
-      ...rev.defaults,
-      ...(options.settings ?? {}),
-    }
-
-    // 1. Value block
-    if (rev.kind === 'value' && !rev.compositionGraph) {
-      totalStepsRef.count += 1
-      if (totalStepsRef.count > maxSteps) {
-        throw new ReuseRefusalError(
-          'resource_limit_exceeded',
-          `Execution exceeded maxSteps (${maxSteps}).`,
-          { limitKind: 'steps', maxSteps, executed: totalStepsRef.count },
-        )
-      }
-      const traceEntry: OperationIdentityTrace = {
-        operationId,
-        operationName: opName,
-        definitionId: rev.definitionId,
-        revisionId: rev.revisionId,
-        memberPath,
-        depth,
-      }
-      const output = structuredClone(rev.value)
-      return {
-        ok: true,
-        operationId,
-        definitionId: rev.definitionId,
-        revisionId: rev.revisionId,
-        output,
-        stepOutputs: [
-          {
-            stepIndex: 0,
-            nodeOutputs: { [rev.definitionId]: output },
-            trace: [traceEntry],
-          },
-        ],
-        trace: [traceEntry],
-        stepsExecuted: 1,
-      }
-    }
-
-    // 2. Composed graph block (supports arbitrary nesting + delayed feedback z^-k)
-    if (rev.compositionGraph) {
-      const graph = rev.compositionGraph
-      const validation = validateCompositionGraph(graph, resolver)
-      if (!validation.ok) {
-        throw validation.error!
-      }
-
-      // Fan-out check per node
-      const outDegree = new Map<string, number>()
-      for (const edge of graph.edges) {
-        const count = (outDegree.get(edge.fromNodeId) ?? 0) + 1
-        outDegree.set(edge.fromNodeId, count)
-        if (count > maxFanout) {
-          throw new ReuseRefusalError(
-            'resource_limit_exceeded',
-            `Node "${edge.fromNodeId}" fan-out (${count}) exceeded maxFanout (${maxFanout}).`,
-            {
-              limitKind: 'fanout',
-              nodeId: edge.fromNodeId,
-              fanout: count,
-              maxFanout,
-            },
-          )
-        }
-      }
-
-      const steps = options.steps ?? 1
-      if (steps > maxSteps) {
-        throw new ReuseRefusalError(
-          'resource_limit_exceeded',
-          `Requested steps (${steps}) exceeded maxSteps (${maxSteps}).`,
-          { limitKind: 'steps', maxSteps, requestedSteps: steps },
-        )
-      }
-
-      const nodeMap = new Map(graph.nodes.map((n) => [n.nodeId, n]))
-      const incomingZeroDelay = new Map<string, Array<BlockWireEdge>>()
-      const incomingDelayed = new Map<string, Array<BlockWireEdge>>()
-      for (const node of graph.nodes) {
-        incomingZeroDelay.set(node.nodeId, [])
-        incomingDelayed.set(node.nodeId, [])
-      }
-      for (const edge of graph.edges) {
-        if ((edge.delaySteps ?? 0) >= 1) {
-          incomingDelayed.get(edge.toNodeId)!.push(edge)
-        } else {
-          incomingZeroDelay.get(edge.toNodeId)!.push(edge)
-        }
-      }
-
-      // Delayed edge FIFO queues: initialized with `delaySteps` copies of `initialValue`.
-      const delayQueues = new Map<string, Array<unknown>>()
-      for (const edge of validation.delayedEdges) {
-        const k = edge.delaySteps ?? 1
-        delayQueues.set(
-          edge.id,
-          Array.from({ length: k }, () => structuredClone(edge.initialValue)),
-        )
-      }
-
-      const stepTraces: Array<StepExecutionTrace> = []
-      const allTraces: Array<OperationIdentityTrace> = [
-        {
-          operationId,
-          operationName: opName,
-          definitionId: rev.definitionId,
-          revisionId: rev.revisionId,
-          memberPath,
-          depth,
-        },
-      ]
-      let lastOutput: unknown = null
-
-      for (let t = 0; t < steps; t++) {
-        checkFence(options, `step:${t}:${pin.definitionId}`)
-        const stepInput =
-          options.stepInputs && t < options.stepInputs.length
-            ? options.stepInputs[t]
-            : input
-        const nodeOutputs: Record<string, unknown> = {}
-        const thisStepTrace: Array<OperationIdentityTrace> = []
-
-        for (const nodeId of validation.topologicalOrder) {
-          checkFence(options, `node:${nodeId}:step:${t}`)
-          totalStepsRef.count += 1
-          if (totalStepsRef.count > maxSteps) {
-            throw new ReuseRefusalError(
-              'resource_limit_exceeded',
-              `Execution exceeded maxSteps (${maxSteps}) at node "${nodeId}", step ${t}.`,
-              {
-                limitKind: 'steps',
-                maxSteps,
-                executed: totalStepsRef.count,
-                nodeId,
-                stepIndex: t,
-              },
-            )
-          }
-
-          if (options.onBeforeNodeStep) {
-            await options.onBeforeNodeStep({ nodeId, stepIndex: t, depth })
-            checkFence(options, `after-hook:${nodeId}:step:${t}`)
-          }
-
-          const node = nodeMap.get(nodeId)!
-          const zeroEdges = incomingZeroDelay.get(nodeId) ?? []
-          const delayedEdges = incomingDelayed.get(nodeId) ?? []
-          const boundInputs = (graph.inputBindings ?? []).filter(
-            (b) => b.toNodeId === nodeId,
-          )
-
-          // Assemble node input cleanly:
-          // - If node has multiple named inputs (e.g. external + feedback), pass an object keyed by `toPort`.
-          // - If node has a single incoming wire and no delayed feedback, pass the direct upstream value (preserving simple pipelines).
-          // - If node is the entry node with no incoming edges, pass `stepInput` directly.
-          let nodeArg: unknown
-          const totalSources =
-            zeroEdges.length + delayedEdges.length + boundInputs.length
-          if (totalSources === 0) {
-            nodeArg = stepInput
-          } else if (
-            totalSources === 1 &&
-            delayedEdges.length === 0 &&
-            boundInputs.length === 0
-          ) {
-            const single = zeroEdges[0]!
-            nodeArg = nodeOutputs[single.fromNodeId]
-          } else if (
-            totalSources === 1 &&
-            zeroEdges.length === 0 &&
-            delayedEdges.length === 0
-          ) {
-            const binding = boundInputs[0]!
-            nodeArg =
-              binding.inputKey &&
-              stepInput &&
-              typeof stepInput === 'object' &&
-              binding.inputKey in (stepInput as Record<string, unknown>)
-                ? (stepInput as Record<string, unknown>)[binding.inputKey]
-                : stepInput
-          } else {
-            const portBag: Record<string, unknown> = {}
-            for (const binding of boundInputs) {
-              portBag[binding.toPort] =
-                binding.inputKey &&
-                stepInput &&
-                typeof stepInput === 'object' &&
-                binding.inputKey in (stepInput as Record<string, unknown>)
-                  ? (stepInput as Record<string, unknown>)[binding.inputKey]
-                  : stepInput
-            }
-            for (const edge of zeroEdges) {
-              portBag[edge.toPort] = nodeOutputs[edge.fromNodeId]
-            }
-            for (const edge of delayedEdges) {
-              const queue = delayQueues.get(edge.id)!
-              portBag[edge.toPort] = queue.shift()
-            }
-            nodeArg = portBag
-          }
-
-          const nodeSettings = {
-            ...mergedSettings,
-            ...(node.settings ?? {}),
-          }
-
-          let childResult: HeadlessExecutionResult
-          try {
-            childResult = await executeRevisionHeadless(
-              resolver,
-              {
-                definitionId: node.definitionId,
-                revisionId: node.revisionId,
-              },
-              nodeArg,
-              {
-                ...options,
-                operationName: node.operation ?? node.exportName,
-                operationId: `${operationId}/${node.nodeId}`,
-                settings: nodeSettings,
-                state: undefined,
-                steps: 1,
-                stepInputs: undefined,
-              },
-              {
-                depth: depth + 1,
-                memberPath: [...memberPath, node.nodeId],
-                totalStepsRef,
-                activeCleanups: cleanups,
-              },
-            )
-          } catch (err: unknown) {
-            if (err instanceof ReuseRefusalError) {
-              if (
-                err.code === 'resource_limit_exceeded' ||
-                err.code === 'cancelled_or_stale_epoch' ||
-                err.code === 'child_step_failed'
-              ) {
-                throw err
-              }
-              throw new ReuseRefusalError(
-                'child_step_failed',
-                `Child step "${node.nodeId}" (${node.definitionId}@${node.revisionId}) failed: ${err.message}`,
-                {
-                  nodeId: node.nodeId,
-                  definitionId: node.definitionId,
-                  revisionId: node.revisionId,
-                  stepIndex: t,
-                  causeCode: err.code,
-                  causeMessage: err.message,
-                  memberPath: [...memberPath, node.nodeId],
-                },
-              )
-            }
-            throw new ReuseRefusalError(
-              'child_step_failed',
-              `Child step "${node.nodeId}" (${node.definitionId}@${node.revisionId}) failed: ${
-                err instanceof Error ? err.message : String(err)
-              }`,
-              {
-                nodeId: node.nodeId,
-                definitionId: node.definitionId,
-                revisionId: node.revisionId,
-                stepIndex: t,
-                memberPath: [...memberPath, node.nodeId],
-              },
-            )
-          }
-
-          checkFence(options, `post-node:${nodeId}:step:${t}`)
-          nodeOutputs[nodeId] = childResult.output
-          thisStepTrace.push(...childResult.trace)
-          allTraces.push(...childResult.trace)
-        }
-
-        // Latch outputs onto delayed feedback queues for future steps t + delaySteps
-        for (const edge of validation.delayedEdges) {
-          const queue = delayQueues.get(edge.id)!
-          queue.push(structuredClone(nodeOutputs[edge.fromNodeId]))
-        }
-
-        const outNodeId =
-          graph.outputNodeId ?? validation.topologicalOrder.at(-1)!
-        lastOutput = nodeOutputs[outNodeId]
-        stepTraces.push({
-          stepIndex: t,
-          nodeOutputs: structuredClone(nodeOutputs),
-          trace: thisStepTrace,
-        })
-      }
-
-      checkFence(options, `exit:${pin.definitionId}@${pin.revisionId}`)
-      return {
-        ok: true,
-        operationId,
-        definitionId: rev.definitionId,
-        revisionId: rev.revisionId,
-        output: lastOutput,
-        stepOutputs: stepTraces,
-        trace: allTraces,
-        stepsExecuted: steps,
-      }
-    }
-
-    // 3. Leaf executable QuickJS block (headless_function / visual_component / source_project)
-    if (!rev.files || !rev.entryPoint) {
-      throw new ReuseRefusalError(
-        'not_executable',
-        `Revision ${rev.definitionId}@${rev.revisionId} has no executable entryPoint/files.`,
-        { definitionId: rev.definitionId, revisionId: rev.revisionId },
-      )
-    }
-
-    totalStepsRef.count += 1
-    if (totalStepsRef.count > maxSteps) {
-      throw new ReuseRefusalError(
-        'resource_limit_exceeded',
-        `Execution exceeded maxSteps (${maxSteps}).`,
-        { limitKind: 'steps', maxSteps, executed: totalStepsRef.count },
-      )
-    }
-
-    const opDecl = rev.operations.find(
-      (o) => o.name === opName || o.exportName === opName,
-    )
-    const exportName =
-      opDecl?.exportName ??
-      (options.operationName && options.operationName !== 'refresh'
-        ? options.operationName
-        : rev.exportFunction ?? opDecl?.name ?? 'default')
-
-    const runRes = await options.runLeaf({
-      files: rev.files,
-      entryPoint: rev.entryPoint,
-      exportName,
-      arg: input,
-      settings: mergedSettings,
+  return runBlockTree(
+    { resolver, runLeaf: options.runLeaf, signal: options.signal, spent: 0 },
+    {
+      pin,
+      input,
+      path: [pin.definitionId],
+      operationName: options.operationName,
+      settings: options.settings,
       state: options.state,
-      options: {
-        memoryLimitBytes: options.limits?.memoryLimitBytes,
-        maxStackSizeBytes: options.limits?.maxStackSizeBytes,
-      },
-    })
-
-    checkFence(options, `post-quickjs:${rev.definitionId}@${rev.revisionId}`)
-
-    if (!runRes.ok) {
-      if (runRes.limitKind) {
-        throw new ReuseRefusalError(
-          'resource_limit_exceeded',
-          runRes.error,
-          {
-            limitKind: runRes.limitKind,
-            definitionId: rev.definitionId,
-            revisionId: rev.revisionId,
-            memberPath,
-          },
-        )
-      }
-      throw new ReuseRefusalError(
-        'child_step_failed',
-        `QuickJS execution of ${rev.definitionId}@${rev.revisionId}.${exportName} failed: ${runRes.error}`,
-        {
-          definitionId: rev.definitionId,
-          revisionId: rev.revisionId,
-          exportName,
-          memberPath,
-        },
-      )
-    }
-
-    const traceEntry: OperationIdentityTrace = {
-      operationId,
-      operationName: opName,
-      definitionId: rev.definitionId,
-      revisionId: rev.revisionId,
-      memberPath,
-      depth,
-    }
-    return {
-      ok: true,
-      operationId,
-      definitionId: rev.definitionId,
-      revisionId: rev.revisionId,
-      output: runRes.value,
-      stepOutputs: [
-        {
-          stepIndex: 0,
-          nodeOutputs: { [rev.definitionId]: runRes.value },
-          trace: [traceEntry],
-        },
-      ],
-      trace: [traceEntry],
-      stepsExecuted: 1,
-    }
-  } finally {
-    if (ownsCleanups) {
-      releaseAll()
-    }
-  }
+    },
+    options.steps,
+  )
 }
