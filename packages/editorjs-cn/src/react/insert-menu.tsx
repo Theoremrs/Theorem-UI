@@ -152,7 +152,7 @@ function matchTrigger(
   }
   const query = before.slice(index + trigger.length)
   if (query.length > options.maxQuery) return null
-  if (query.includes('\n') || query.includes('\r')) return null
+  if (/[\r\n]/.test(query)) return null
   if (!options.allowSpaces && /\s/.test(query)) return null
   if (options.allowSpaces && /\s{2,}/.test(query)) return null
   if (
