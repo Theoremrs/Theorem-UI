@@ -17,6 +17,7 @@ import registrationJson from '../../../../src/lib/pages/registry/blocks-registra
 import {
   markdownFromBlocks,
   pageBlocks,
+  signatureOf,
   sourceMap,
 } from './source-blocks'
 
@@ -59,7 +60,8 @@ const corpus: Record<string, string> = {
   leadingBlank: '\n\nfirst\n',
   trailingBlank: 'last\n\n\n',
   entities: 'a &amp; b &lt; c\n',
-  links: 'see [docs](https://x.y "t") and <https://a.b> and https://c.d/e_f_g\n',
+  links:
+    'see [docs](https://x.y "t") and <https://a.b> and https://c.d/e_f_g\n',
 }
 
 /** The page the card makes from `text`, with the map of where each block stood. */
@@ -119,7 +121,9 @@ describe('an edit in one block moves no byte of another', () => {
   })
 
   test('a table is edited as the text it is and written as typed', () => {
-    const opened = open('Before.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter.\n')
+    const opened = open(
+      'Before.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter.\n',
+    )
     const block = pageBlocks(opened.session.doc)[1]!
     expect(block.text).toBe('| a | b |\n| - | - |\n| 1 | 2 |')
     opened.session.insertText(block.id, block.text.length, '\n| 3 | 4 |')
@@ -151,5 +155,96 @@ describe('blocks that go and come', () => {
   test('a text with no blocks takes the first one typed', () => {
     const opened = open('')
     expect(opened.spans).toHaveLength(0)
+  })
+})
+
+describe('what makes a block the same block', () => {
+  const base = {
+    id: 'a',
+    kind: 'paragraph',
+    text: 'one two three',
+    marks: [{ start: 0, end: 3, mark: 'bold', value: null }],
+    attrs: {},
+  } as const
+  const sign = (change: object) =>
+    signatureOf({ ...base, ...change })
+
+  test('the same words, marks and attributes are the same block, whatever its id or the order they are listed in', () => {
+    const marks = [
+      { start: 4, end: 7, mark: 'italic', value: true },
+      { start: 0, end: 3, mark: 'bold', value: null },
+      { start: 0, end: 7, mark: 'bold', value: true },
+      { start: 0, end: 7, mark: 'italic', value: null },
+    ]
+    expect(sign({ id: 'b', marks })).toBe(sign({ marks: [...marks].reverse() }))
+    expect(sign({ attrs: { b: 1, a: 2 } })).toBe(
+      sign({ attrs: { a: 2, b: 1, gone: undefined } }),
+    )
+  })
+
+  test('a link is told apart by its address, and any other mark only by its place and name', () => {
+    const link = (value: unknown) => [{ start: 0, end: 3, mark: 'link', value }]
+    expect(sign({ marks: link({ href: 'https://a.test' }) })).toBe(
+      sign({ marks: link('https://a.test') }),
+    )
+    expect(sign({ marks: link({ href: 'https://a.test' }) })).not.toBe(
+      sign({ marks: link({ href: 'https://b.test' }) }),
+    )
+    expect(sign({ marks: link({ href: 'https://a.test' }) })).not.toBe(
+      sign({ marks: link(null) }),
+    )
+    expect(
+      sign({ marks: [{ start: 0, end: 3, mark: 'bold', value: 'x' }] }),
+    ).toBe(sign({}))
+  })
+
+  test('a change of words, kind, mark place, mark name or attribute is another block', () => {
+    const signed = sign({})
+    for (const change of [
+      { text: 'one two three!' },
+      { kind: 'heading' },
+      { marks: [{ start: 1, end: 3, mark: 'bold', value: null }] },
+      { marks: [{ start: 0, end: 4, mark: 'bold', value: null }] },
+      { marks: [{ start: 0, end: 3, mark: 'italic', value: null }] },
+      { marks: [] },
+      { attrs: { level: 2 } },
+    ])
+      expect(sign(change)).not.toBe(signed)
+    expect(sign({ attrs: { level: 2 } })).not.toBe(
+      sign({ attrs: { level: 3 } }),
+    )
+  })
+})
+
+describe('what is written for a block that is not as it was read', () => {
+  test('a mark added over a run, or a link whose address changed, rewrites that block alone', () => {
+    const opened = open('See docs here.\n\nSee [x](https://a.test) too.\n')
+    const [first, second] = pageBlocks(opened.session.doc)
+    const out = markdownFromBlocks(opened.map, [
+      { ...first!, marks: [{ start: 4, end: 8, mark: 'bold', value: null }] },
+      {
+        ...second!,
+        marks: second!.marks.map((mark) =>
+          mark.mark === 'link'
+            ? { ...mark, value: { href: 'https://b.test' } }
+            : mark,
+        ),
+      },
+    ])
+    expect(out).toBe('See **docs** here.\n\nSee [x](https://b.test) too.\n')
+  })
+
+  test('a block put between two others follows a blank line in the line ending the text uses', () => {
+    for (const eol of ['\n', '\r\n']) {
+      const opened = open(`One.${eol}${eol}Two.${eol}`)
+      const first = pageBlocks(opened.session.doc)[0]!
+      opened.session.insertBlock('new', 'paragraph', CAPABILITIES, {
+        after: first.id,
+      })
+      opened.session.insertText('new', 0, 'added')
+      expect(written(opened)).toBe(
+        `One.${eol}${eol}added${eol}${eol}Two.${eol}`,
+      )
+    }
   })
 })

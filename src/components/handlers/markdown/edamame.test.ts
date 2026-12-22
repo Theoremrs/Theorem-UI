@@ -154,10 +154,13 @@ describe('the launch, run by the machine shell', () => {
 
   test('a file that holds other text than the app read is not here', async () => {
     const target = file('Plan.md', 'on disk')
-    const run = await launch(launchArgv({ ...target, sha256: sha('as read') }), {
-      path: `${fakeEdamame()}:${SYSTEM}`,
-      shell: '/bin/sh',
-    })
+    const run = await launch(
+      launchArgv({ ...target, sha256: sha('as read') }),
+      {
+        path: `${fakeEdamame()}:${SYSTEM}`,
+        shell: '/bin/sh',
+      },
+    )
     expect(run).toEqual({ code: EXIT_NOT_HERE, args: [] })
   })
 
@@ -186,7 +189,10 @@ describe('the launch, run by the machine shell', () => {
     const strange = fakeShell(
       `case "$2" in 'printenv PATH') echo "${bin}:${SYSTEM}";; *) echo 'syntax error: unexpected {' >&2; exit 2;; esac`,
     )
-    const run = await launch(launchArgv(target), { path: SYSTEM, shell: strange })
+    const run = await launch(launchArgv(target), {
+      path: SYSTEM,
+      shell: strange,
+    })
     expect(run).toEqual({ code: 0, args: [target.path] })
   })
 
@@ -202,7 +208,11 @@ describe('the launch, run by the machine shell', () => {
 
   test('a login shell that fails or prints nothing still works from the rest of the PATH', async () => {
     const target = file('Plan.md')
-    for (const broken of [fakeShell('exit 1'), fakeShell('echo noise >&2; exit 0'), '/no/such/shell']) {
+    for (const broken of [
+      fakeShell('exit 1'),
+      fakeShell('echo noise >&2; exit 0'),
+      '/no/such/shell',
+    ]) {
       const run = await launch(launchArgv(target), {
         path: `${fakeEdamame()}:${SYSTEM}`,
         shell: broken,
@@ -216,7 +226,10 @@ describe('the launch, run by the machine shell', () => {
     const home = mkdtempSync(join(root, 'home-'))
     mkdirSync(join(home, '.cargo', 'bin'), { recursive: true })
     const program = join(home, '.cargo', 'bin', 'edamame')
-    writeFileSync(program, `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a"; done\n`)
+    writeFileSync(
+      program,
+      `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a"; done\n`,
+    )
     chmodSync(program, 0o755)
     const run = await launch(launchArgv(target), {
       path: SYSTEM,
@@ -234,7 +247,8 @@ describe('the launch, run by the machine shell', () => {
 })
 
 describe('anchors', () => {
-  const NOTE = '# Plan\n\n## Details & Notes (v2)\n\ntext\n\n## Next\n\n## Next\n\n> ## Quoted\n\n```\n# not a heading\n```\n'
+  const NOTE =
+    '# Plan\n\n## Details & Notes (v2)\n\ntext\n\n## Next\n\n## Next\n\n> ## Quoted\n\n```\n# not a heading\n```\n'
 
   test('a heading is slugged as GitHub does, a repeat counted', () => {
     expect(headingSlugs(NOTE)).toEqual([
@@ -259,6 +273,11 @@ describe('anchors', () => {
 
   test('no anchor for a block, for a heading the file lacks, or for a name with a #', () => {
     expect(anchorFor(NOTE, 'Plan.md', '#^blk_1')).toBeUndefined()
+    // A request that names nothing, or a block, is no heading even when the file has a heading that reads the same.
+    const odd = '# ^blk_1\n\n#\n\ntext\n'
+    expect(anchorFor(odd, 'Plan.md', '#^blk_1')).toBeUndefined()
+    expect(anchorFor(odd, 'Plan.md', '#')).toBeUndefined()
+    expect(anchorFor(odd, 'Plan.md', '#   ')).toBeUndefined()
     expect(anchorFor(NOTE, 'Plan.md', '#Missing')).toBeUndefined()
     expect(anchorFor(NOTE, 'Plan.md', undefined)).toBeUndefined()
     expect(anchorFor(NOTE, 'C# Tips.md', '#Plan')).toBeUndefined()
