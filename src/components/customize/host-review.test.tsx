@@ -36,6 +36,8 @@ import { useCustomizeStore } from '@/lib/customize/store'
 import { builtin } from '@/lib/modules/registry'
 import type { ModuleViewProps } from '@/lib/modules/registry'
 import type { Scm } from '@/lib/workbench/scm/scm'
+import { WorkspaceRuntimeContext } from '@/lib/workbench/workspace-runtime'
+import type { WorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import { CustomizeDrawer } from './customize-drawer'
 import { RoleModuleHost } from './role-module-host'
 
@@ -193,21 +195,27 @@ function Stock({ scm }: { scm: Scm }) {
   )
 }
 
-async function mount(service: CustomizeClient, scm: Scm) {
+async function mount(
+  service: CustomizeClient,
+  scm: Scm,
+  runtime?: WorkspaceRuntime,
+) {
   probe.refreshed = 0
   probe.attached = []
   probe.excerpts = []
   setCustomizeClientOverride(service)
   return render(
-    <PageRuntimeProvider>
-      <InstanceProvider path="review">
-        <RoleModuleHost
-          definition={definition}
-          view={moduleView}
-          renderStock={() => <Stock scm={scm} />}
-        />
-      </InstanceProvider>
-    </PageRuntimeProvider>,
+    <WorkspaceRuntimeContext.Provider value={runtime}>
+      <PageRuntimeProvider>
+        <InstanceProvider path="review">
+          <RoleModuleHost
+            definition={definition}
+            view={moduleView}
+            renderStock={() => <Stock scm={scm} />}
+          />
+        </InstanceProvider>
+      </PageRuntimeProvider>
+    </WorkspaceRuntimeContext.Provider>,
   )
 }
 
@@ -283,6 +291,27 @@ describe('host-drawn grouping', () => {
     expect(probe.attached[0]).toContain('b.md')
     expect(probe.excerpts[0]).toContain('new docs/b.md')
     expect(probe.excerpts[0]).not.toContain('keep')
+  })
+
+  test('tells the function which workspace it reads, never which account', async () => {
+    const { scm } = fakeScm(['a.ts'])
+    const bundle = await drawnBundle(
+      `export function groupChanges(p) { return { groups: [{ label: JSON.stringify({ ...p, files: [] }), files: ['a.ts'] }] } }`,
+    )
+    const view = await mount(fakeService(bundle), scm, {
+      key: 'tenant:ada\0project-a',
+      account: 'tenant:ada',
+      projectId: 'project-a',
+      workspaceId: 'workspace-a',
+      scm,
+    } as unknown as WorkspaceRuntime)
+    await waitFor(() => groups(view.container).length === 1)
+    const seen = groups(view.container)[0] ?? ''
+    expect(JSON.parse(seen)).toMatchObject({
+      projectId: 'project-a',
+      worktreeId: 'workspace-a',
+    })
+    expect(seen).not.toContain('ada')
   })
 
   test('shows files the groups leave out under "Not grouped"', async () => {

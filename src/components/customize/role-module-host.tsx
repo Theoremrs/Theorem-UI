@@ -162,7 +162,9 @@ export function RoleModuleHost({
 
   const owner = account ?? customizeState.activeOwner
   const repoId = workspaceId ?? 'default-repo'
-  const worktreeId = runtime?.key ?? workspaceId ?? 'default-worktree'
+  // A hosted project has one checkout. Authored code reads this id, so it names
+  // the workspace and not the account.
+  const worktreeId = workspaceId ?? 'default-worktree'
 
   const [held, setController] = useState<{
     instanceId: string

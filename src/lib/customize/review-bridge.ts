@@ -117,10 +117,7 @@ export interface ReviewBridgeHost {
     baseRef?: string
     runId?: string
   }) => Promise<ReviewBridgeOutcome<ScopedReviewProjection>>
-  selectFile: (params: {
-    path: string
-    line?: number
-  }) => Promise<
+  selectFile: (params: { path: string; line?: number }) => Promise<
     ReviewBridgeOutcome<{
       workspaceId: string
       worktreeId: string
@@ -128,10 +125,7 @@ export interface ReviewBridgeHost {
       line?: number
     }>
   >
-  openLine: (params: {
-    path: string
-    line: number
-  }) => Promise<
+  openLine: (params: { path: string; line: number }) => Promise<
     ReviewBridgeOutcome<{
       workspaceId: string
       worktreeId: string
@@ -935,7 +929,7 @@ export function createScopedReviewBridge(
           },
           ...(params.headOid ? { revision: params.headOid } : {}),
         },
-        label: `${shortName}:${rangeLabel} (${config.worktreeId})`,
+        label: `${shortName}:${rangeLabel}`,
         excerpt: params.snippet,
       }
 

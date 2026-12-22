@@ -38,7 +38,7 @@ const projection: ScopedReviewProjection = {
   ],
 }
 
-function bridge(landed: string[]) {
+function bridge(landed: string[], labels: (string | undefined)[] = []) {
   return createScopedReviewBridge({
     projectId: 'p',
     workspaceId: 'w',
@@ -46,8 +46,9 @@ function bridge(landed: string[]) {
     worktreeId: '/wt',
     loadProjection: async () => projection,
     attachDraft: () => 'thread:mine',
-    onAttachToDraft: (draft: string, _reference: ComposerReference) => {
+    onAttachToDraft: (draft: string, reference: ComposerReference) => {
       landed.push(draft)
+      labels.push(reference.label)
     },
   })
 }
@@ -63,12 +64,15 @@ const request = {
 
 test('an attach lands in the draft the host chose, not the one the guest named', async () => {
   const landed: string[] = []
-  const result = await bridge(landed).host.attachReference({
+  const labels: (string | undefined)[] = []
+  const result = await bridge(landed, labels).host.attachReference({
     requestId: 'ok',
     ...request,
   })
   expect(result.ok && result.value.targetDraftId).toBe('thread:mine')
   expect(landed).toEqual(['thread:mine'])
+  // What a person reads names the lines, not an internal id.
+  expect(labels).toEqual(['a.ts:+1–+2'])
 })
 
 test.each([
