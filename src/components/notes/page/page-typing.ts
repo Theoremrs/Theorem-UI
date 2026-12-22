@@ -148,7 +148,8 @@ export function usePageTyping({
       if ('error' in applied) return
       event.preventDefault()
       event.stopPropagation()
-      // The block is drawn again for its new kind; the caret goes into it once it is.
+      // The block is drawn again for its new kind, as the edit lands; the caret goes into it at once, so the
+      // next key typed is not sent to the block that was just replaced. A block not drawn yet gets it a moment later.
       const place = () =>
         controller.focus({
           kind: 'caret',
@@ -157,7 +158,7 @@ export function usePageTyping({
           unit: 'utf16',
           at: { blockId: applied.caretBlock, offset: applied.offset },
         })
-      setTimeout(place, 0)
+      if (!place()) setTimeout(place, 0)
     }
     holder.addEventListener('keydown', onKeyDown, true)
     return () => holder.removeEventListener('keydown', onKeyDown, true)
