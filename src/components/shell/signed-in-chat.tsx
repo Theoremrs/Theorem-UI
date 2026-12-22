@@ -1,8 +1,9 @@
-import { Outlet } from '@tanstack/react-router'
+import { Outlet, useParams } from '@tanstack/react-router'
 import { Suspense, lazy } from 'react'
 import { AgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { OrganizationAgentsDialog } from '@/components/agent/organization-agents-dialog'
 import { ArtifactLibraryPublication } from '@/components/artifacts/openui/publication'
+import { ArtifactDraftStage } from '@/components/artifacts/artifact-draft-stage'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
 import { ConversationRecipientProvider } from '@/lib/theorem/conversation-recipient'
 import { CapabilityRecordsPublication } from '@/lib/artifacts/capabilities/publication'
@@ -35,6 +36,8 @@ export default function SignedInChat({
   onThreadIdChange: (id: string | undefined) => void
 }) {
   const mode = useShellMode()
+  // A project's home stands in for the conversation (modes.tsx).
+  const { projectId: projectHome } = useParams({ strict: false })
   const { placement } = useWorkbenchPlacement()
   return (
     <TheoremRuntimeProvider
@@ -51,6 +54,10 @@ export default function SignedInChat({
         {/* Owns every live artifact runtime above the answer, the dock and the
             expanded view, so moving between them never starts one again. */}
         <ArtifactRuntimeHost />
+        {/* What an App being written looks like before there is one to run. */}
+        <ArtifactDraftStage
+          conversationShown={mode === 'chat' && projectHome === undefined}
+        />
         <CommandPalette />
         {/* Mounted wherever the palette is, which opens it. */}
         <AgentProfileDialog />

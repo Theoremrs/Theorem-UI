@@ -43,12 +43,17 @@ import { useArtifactView } from './artifact-view'
 import {
   expandedViewId,
   isInteractive,
+  isWorkspaceStageOpen,
   runtimesOfArtifact,
   surfaceOf,
   useArtifactRuntimes,
 } from './artifact-runtime'
 import { RuntimeSurfaceContext } from './output-frame-context'
-import type { RuntimeRecord, RuntimeSurface } from './artifact-runtime'
+import type {
+  RuntimeRecord,
+  RuntimeSurface,
+  UpdateNotice,
+} from './artifact-runtime'
 import {
   isDraftLifecycle,
   persistenceReceipts,
@@ -56,6 +61,7 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
+import { stageClearance } from './stage-clearance'
 
 /**
  * What the composer is made of while a construction owns the workspace: glass,
@@ -592,7 +598,10 @@ export function ArtifactRuntimeHost() {
   }, [])
   const runtimes = useArtifactRuntimes((s) => s.runtimes)
   const expanded = useArtifactRuntimes((s) => s.expanded)
-  useWorkspaceComposerMaterial(expanded !== undefined)
+  // One borrower for the workspace, a runtime's or a draft's, so handing it
+  // over never returns the composer's material in between.
+  useWorkspaceComposerMaterial(useArtifactRuntimes(isWorkspaceStageOpen))
+  const update = useArtifactRuntimes((s) => s.update)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const chrome = useRef<HTMLDivElement>(null)
@@ -696,23 +705,7 @@ export function ArtifactRuntimeHost() {
       const rect = workspace.getBoundingClientRect()
       // Offset "Show conversation" clear of any full-height floating navigation
       // sidebar or drawer overlaying the full-bleed stage's start edge (N-07).
-      let leftClear = 0
-      for (const overlay of document.querySelectorAll<HTMLElement>(
-        '[data-runtime-exclusion]',
-      )) {
-        if (node.contains(overlay) || overlay.closest('[inert], [hidden]'))
-          continue
-        const box = overlay.getBoundingClientRect()
-        if (box.width <= 0 || box.height <= 0) continue
-        if (
-          box.left <= rect.left + 28 &&
-          box.right > rect.left &&
-          box.right - rect.left < rect.width * 0.6 &&
-          box.height >= rect.height * 0.45
-        ) {
-          leftClear = Math.max(leftClear, Math.round(box.right - rect.left + 8))
-        }
-      }
+      const leftClear = stageClearance(rect, node).start
       const nextTransform = `translate(${rect.left + leftClear}px, ${rect.top}px)`
       if (node.style.transform !== nextTransform) {
         node.style.transform = nextTransform
@@ -805,7 +798,7 @@ export function ArtifactRuntimeHost() {
         <div
           ref={chrome}
           data-slot="artifact-runtime-chrome"
-          className="pointer-events-none absolute top-0 left-0 flex p-2"
+          className="pointer-events-none absolute top-0 left-0 flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-2 p-2"
         >
           <div data-runtime-exclusion="" className="pointer-events-auto">
             <Button
@@ -822,6 +815,9 @@ export function ArtifactRuntimeHost() {
               Show conversation
             </Button>
           </div>
+          {update && update.documentId === shownExpanded.documentId && (
+            <UpdatePill update={update} />
+          )}
         </div>
       )}
       {shownExpanded &&
@@ -840,6 +836,37 @@ export function ArtifactRuntimeHost() {
       })}
     </dialog>,
     document.body,
+  )
+}
+
+const UPDATES: Record<UpdateNotice['state'], string> = {
+  writing: 'Updating · you can keep using this',
+  checking: 'Checking the update · you can keep using this',
+  refused: 'Update not applied · still the previous version',
+  interrupted: 'Update stopped · still the previous version',
+}
+
+/**
+ * What is happening to the App while it runs, beside the workspace's own
+ * control: it covers nothing of the scene's controls, which keep clear of it,
+ * and takes no input. The draft stage announces the same to a screen reader.
+ */
+function UpdatePill({ update }: { update: UpdateNotice }) {
+  const failed = update.state === 'refused' || update.state === 'interrupted'
+  return (
+    <div
+      data-slot="artifact-update-notice"
+      data-state={update.state}
+      data-runtime-exclusion=""
+      className={cn(
+        'max-w-full truncate rounded-artifact border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink-muted',
+        failed && 'text-error-ink',
+      )}
+    >
+      {update.named || failed
+        ? UPDATES[update.state]
+        : 'An app update is being written'}
+    </div>
   )
 }
 

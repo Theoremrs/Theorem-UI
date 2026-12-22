@@ -300,13 +300,20 @@ function useWorkspaceOnArrival(
 ) {
   const following = useFollow((s) => s.following)
   const arriving = useAuiState((s) => s.message.status?.type === 'running')
+  const run = useAuiState((s) => {
+    const id = (s.message.metadata?.custom as { theoremRunId?: unknown })
+      ?.theoremRunId
+    return typeof id === 'string' ? id : s.message.id
+  })
+  // Someone who closed this run's draft chose the conversation over the scene.
+  const declined = useArtifactRuntimes((s) => s.declinedRuns.includes(run))
   const opened = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!hosted || !arriving || !following) return
+    if (!hosted || !arriving || !following || declined) return
     if (opened.current === artifactId) return
     opened.current = artifactId
     takeWorkspaceOnArrival(viewId, following, artifactId)
-  }, [hosted, arriving, following, viewId, artifactId])
+  }, [hosted, arriving, following, declined, viewId, artifactId])
 }
 
 /** `follows`: an artifact the working turn writes opens in its panel as it does. */

@@ -18,7 +18,10 @@ import {
   placeSidebar,
   useSidebarFloat,
 } from './sidebar-float'
-import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
+import {
+  isWorkspaceStageOpen,
+  useArtifactRuntimes,
+} from '@/components/artifacts/artifact-runtime'
 import { createPortal } from 'react-dom'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
@@ -341,9 +344,7 @@ function GlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
   const mode = useShellMode()
   const grounded = mode === 'notes' && writing
-  const hasFocusedArtifact = useArtifactRuntimes(
-    (s) => s.expanded !== undefined,
-  )
+  const hasFocusedArtifact = useArtifactRuntimes(isWorkspaceStageOpen)
   // A zero-width split can still expose its overflow to keyboard navigation.
   // Hide the mounted slot and bring a floated card back into it on collapse.
   const visible = useContext(SidebarVisible)

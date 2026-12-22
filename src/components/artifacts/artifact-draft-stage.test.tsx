@@ -1,0 +1,535 @@
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import { act, useState } from 'react'
+import type { Theorem } from '@/lib/theorem/client'
+import { useFollow } from '@/components/ide/follow'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import { Thread } from '../assistant-ui/elements/thread.aui'
+import { TheoremPartRenderers } from '../chat/theorem-parts'
+import { ArtifactDraftStage, HANDOVER_MS } from './artifact-draft-stage'
+import type { TheoremArtifact } from './artifact-model'
+import {
+  DISMISSALS_KEPT,
+  isWorkspaceStageOpen,
+  useArtifactRuntimes,
+} from './artifact-runtime'
+import type { RuntimeRecord } from './artifact-runtime'
+import {
+  ArtifactRuntimeHost,
+  HostedArtifact,
+  mountRuntimes,
+  RuntimeSurfaceContext,
+} from './artifact-runtime-host'
+
+type StoredPart = Theorem.Message['parts'][number]
+
+const progress = (
+  extra: Record<string, unknown> = {},
+  partId = 'progress-1',
+): StoredPart => ({
+  partId,
+  type: 'tool_progress',
+  payload: {
+    type: 'tool_progress',
+    partId,
+    toolName: 'write_app',
+    status: 'running',
+    streaming: true,
+    step: 1,
+    callIndex: 0,
+    callId: 'c1',
+    title: 'Dune field',
+    stack: 'procedural-3d',
+    bytesStreamed: 2048,
+    linesStreamed: 40,
+    ...extra,
+  },
+})
+
+const call: StoredPart = {
+  partId: 'call-1',
+  type: 'tool_call',
+  payload: { toolCallId: 'c1', toolName: 'write_app', safeArguments: {} },
+}
+const result = (status: 'complete' | 'failed'): StoredPart => ({
+  partId: 'result-1',
+  type: 'tool_result',
+  payload: { toolCallId: 'c1', status, safeOutput: {} },
+})
+
+type Reply = { id?: string; parts: StoredPart[]; running?: boolean }
+
+function messagesOf({ id = 'answer', parts, running = true }: Reply) {
+  const projected = toAssistantMessages([
+    {
+      schema: 'theorem.chat.message.v1',
+      messageId: id,
+      tenantId: 'tenant',
+      threadId: 'thread',
+      originBranchId: 'branch',
+      role: 'assistant',
+      createdAtMs: 1,
+      parts: [
+        ...parts,
+        { partId: 'text', type: 'text', payload: { text: 'Working on it.' } },
+      ],
+    },
+  ])
+  return projected.map(
+    (message): ThreadMessageLike => ({
+      ...message,
+      status: running
+        ? { type: 'running' }
+        : { type: 'complete', reason: 'stop' },
+    }),
+  )
+}
+
+const artifact: TheoremArtifact = {
+  partId: 'part-1',
+  artifactId: 'counter',
+  revision: '1',
+  kind: 'app',
+  rendererId: 'theorem-app',
+  contractVersion: '1',
+  lifecycle: 'ready',
+  patchSequence: 1,
+  title: 'Counter',
+  content: '',
+  language: undefined,
+  fallbackText: 'Counter',
+  payloadRef: undefined,
+  runId: undefined,
+  sourceTool: undefined,
+  documentId: 'counter-doc',
+  documentPosition: 1,
+}
+
+function CounterRuntime({ runtime }: { runtime: RuntimeRecord }) {
+  const [count, setCount] = useState(0)
+  return (
+    <button data-for={runtime.id} onClick={() => setCount((n) => n + 1)}>
+      Count {count}
+    </button>
+  )
+}
+mountRuntimes({ 'draft-test-counter': { Runtime: CounterRuntime } })
+
+const queryClient = new QueryClient()
+
+function App({
+  reply,
+  conversationShown = true,
+  stage = true,
+  runtime = false,
+  thread = false,
+}: {
+  reply: Reply
+  conversationShown?: boolean
+  stage?: boolean
+  runtime?: boolean
+  thread?: boolean
+}) {
+  const store = useExternalStoreRuntime({
+    messages: messagesOf(reply),
+    isRunning: reply.running ?? true,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AssistantRuntimeProvider runtime={store}>
+        <TheoremPartRenderers />
+        <ArtifactRuntimeHost />
+        {stage && (
+          <ArtifactDraftStage conversationShown={conversationShown} />
+        )}
+        <div data-workspace-area="">
+          <WorkspaceSurface />
+          <button>Open in thread</button>
+          <div data-runtime-exclusion="">
+            <textarea aria-label="Message" />
+          </div>
+          {runtime && (
+            <RuntimeSurfaceContext value="inline">
+              <HostedArtifact
+                artifact={artifact}
+                documentId="counter-doc"
+                renderer="draft-test-counter"
+              />
+            </RuntimeSurfaceContext>
+          )}
+          {thread && <Thread autoFocus={false} />}
+        </div>
+      </AssistantRuntimeProvider>
+    </QueryClientProvider>
+  )
+}
+
+const stageNode = () =>
+  document.querySelector<HTMLElement>('[data-slot="artifact-draft-stage"]')
+const announced = () =>
+  document.querySelector('[data-slot="artifact-draft-announcer"]')?.textContent
+const notice = () =>
+  document.querySelector<HTMLElement>('[data-slot="artifact-update-notice"]')
+const state = () => useArtifactRuntimes.getState()
+const writing: Reply = { parts: [progress()] }
+
+// The thread's thinking indicator and the composer wait on fonts; happy-dom has none.
+beforeAll(() => {
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: {
+      status: 'loaded',
+      ready: Promise.resolve(),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  })
+})
+afterAll(() => Reflect.deleteProperty(document, 'fonts'))
+afterEach(async () => {
+  await cleanup()
+  state().reset()
+  useFollow.getState().resume()
+})
+
+test('an engine that reports no progress leaves the page as it was', async () => {
+  await render(<App reply={{ parts: [call] }} runtime />)
+  await waitFor(() => document.querySelector('[data-for]'))
+  expect(stageNode()).toBeNull()
+  expect(announced()).toBeUndefined()
+  expect(notice()).toBeNull()
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+test('a write being streamed shows a draft that says it does not run', async () => {
+  await render(
+    <App
+      reply={{
+        parts: [
+          progress({
+            modules: [
+              { path: 'main.js', status: 'streaming', bytes: 900, lines: 20 },
+            ],
+            milestones: ['camera'],
+            sourcePreview: '<script>window.ran = true</script>',
+          }),
+        ],
+      }}
+    />,
+  )
+  const draft = await waitFor(stageNode)
+  expect(draft.getAttribute('aria-label')).toBe('Draft of Dune field')
+  expect(draft.dataset.state).toBe('writing')
+  expect(draft.textContent).toContain('Draft')
+  expect(draft.textContent).toContain('3D scene')
+  expect(draft.textContent).toContain(
+    'Still being written. Nothing here runs yet.',
+  )
+  expect(draft.textContent).toContain('2.0 KB · 40 lines of source so far')
+  expect(draft.textContent).toContain('main.js')
+  expect(draft.textContent).toContain('writing · 20 lines')
+  expect(draft.textContent).toContain('Camera')
+  // The source is text in a closed disclosure: nothing is made of it.
+  const details = draft.querySelector('details')!
+  expect(details.open).toBeFalse()
+  expect(details.querySelector('code')?.textContent).toBe(
+    '<script>window.ran = true</script>',
+  )
+  expect(draft.querySelector('script, iframe, object, embed')).toBeNull()
+  expect(draft.querySelector('progress')?.hasAttribute('value')).toBeFalse()
+  expect(isWorkspaceStageOpen(state())).toBeTrue()
+  expect(announced()).toBe(
+    'Dune field: draft being written, not runnable yet. Camera.',
+  )
+})
+
+test('a delta updates the same draft, and keeps the colour and tone it was given', async () => {
+  const one = { path: 'main.js', status: 'streaming', bytes: 900, lines: 20 }
+  const { rerender } = await render(
+    <App
+      reply={{
+        parts: [
+          progress({
+            stageTone: 'dark',
+            backgroundColor: '#0a0d1a',
+            modules: [one],
+          }),
+        ],
+      }}
+    />,
+  )
+  const draft = await waitFor(stageNode)
+  expect(draft.dataset.stageTone).toBe('dark')
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          progress({
+            title: undefined,
+            stack: undefined,
+            modules: [{ ...one, status: 'ready' }],
+          }),
+        ],
+      }}
+    />,
+  )
+  await waitFor(() => draft.textContent.includes('written · 20 lines'))
+  expect(stageNode()).toBe(draft)
+  expect(draft.dataset.stageTone).toBe('dark')
+  expect(draft.style.backgroundColor).toBe('#0a0d1a')
+  expect(draft.getAttribute('aria-label')).toBe('Draft of Dune field')
+})
+
+test('finished arguments are not an accepted app, and a refusal takes the draft away', async () => {
+  const done = progress({ status: 'complete', streaming: false })
+  const { rerender } = await render(<App reply={writing} />)
+  const draft = await waitFor(stageNode)
+  await rerender(<App reply={{ parts: [done, call] }} />)
+  await waitFor(() => draft.dataset.state === 'checking')
+  expect(draft.textContent).toContain(
+    'It is not running until Theorem accepts it.',
+  )
+  await rerender(<App reply={{ parts: [done, call, result('failed')] }} />)
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+  expect(announced()).toBe('Dune field: not accepted.')
+})
+
+test('a run that stops mid-write leaves no draft', async () => {
+  const { rerender } = await render(<App reply={writing} />)
+  await waitFor(stageNode)
+  await rerender(<App reply={{ parts: [progress()], running: false }} />)
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+  expect(announced()).toBe('Dune field: stopped before it finished.')
+})
+
+test('nothing is drafted for history, a patch, another view, or someone not following', async () => {
+  const patch = progress({ toolName: 'patch_app' })
+  const { rerender } = await render(
+    <App reply={{ parts: [progress()], running: false }} />,
+  )
+  expect(stageNode()).toBeNull()
+  await rerender(<App reply={{ id: 'patch', parts: [patch] }} />)
+  expect(stageNode()).toBeNull()
+  await rerender(<App reply={writing} conversationShown={false} />)
+  expect(stageNode()).toBeNull()
+  await act(() => useFollow.getState().pause())
+  await rerender(<App reply={writing} />)
+  expect(stageNode()).toBeNull()
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+test('a closed draft stays closed for its run, and a later run drafts again', async () => {
+  const { rerender } = await render(<App reply={writing} />)
+  const draft = await waitFor(stageNode)
+  await click(buttonNamed(draft, 'Show conversation')!)
+  await waitFor(() => !stageNode())
+  await rerender(<App reply={{ parts: [progress({ bytesStreamed: 9000 })] }} />)
+  expect(stageNode()).toBeNull()
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+  expect(state().declinedRuns).toEqual(['answer'])
+  await rerender(<App reply={{ id: 'next', parts: [progress()] }} />)
+  await waitFor(stageNode)
+})
+
+test('Escape closes the draft', async () => {
+  await render(<App reply={writing} />)
+  await waitFor(stageNode)
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  })
+  await waitFor(() => !stageNode())
+})
+
+test('only a few closed drafts are remembered', () => {
+  for (let n = 0; n < DISMISSALS_KEPT * 3; n++)
+    state().dismissDraft(`run-${n}:p`, `run-${n}`)
+  expect(state().dismissedDrafts).toHaveLength(DISMISSALS_KEPT)
+  expect(state().declinedRuns).toHaveLength(DISMISSALS_KEPT)
+  expect(state().dismissedDrafts.at(-1)).toBe(`run-${DISMISSALS_KEPT * 3 - 1}:p`)
+})
+
+test('two writes in one step show one draft', async () => {
+  await render(
+    <App
+      reply={{
+        parts: [
+          progress({ callId: 'a', title: 'First' }, 'a'),
+          progress({ callId: 'b', title: 'Second', callIndex: 1 }, 'b'),
+        ],
+      }}
+    />,
+  )
+  await waitFor(stageNode)
+  const drafts = document.querySelectorAll('[data-slot="artifact-draft-stage"]')
+  expect(drafts).toHaveLength(1)
+  expect(drafts[0].getAttribute('aria-label')).toBe('Draft of Second')
+})
+
+test('switching conversations or unmounting leaves no stage behind', async () => {
+  const { rerender } = await render(<App reply={writing} />)
+  await waitFor(stageNode)
+  await rerender(<App reply={{ id: 'elsewhere', parts: [], running: false }} />)
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+
+  await rerender(<App reply={writing} />)
+  await waitFor(stageNode)
+  await rerender(<App reply={writing} stage={false} />)
+  expect(stageNode()).toBeNull()
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+test('a settled write that no runtime takes over lets the workspace go', async () => {
+  const done = progress({ status: 'complete', streaming: false })
+  const { rerender } = await render(<App reply={writing} />)
+  await waitFor(stageNode)
+  await rerender(<App reply={{ parts: [done, call, result('complete')] }} />)
+  expect(stageNode()?.dataset.state).toBe('settled')
+  await waitFor(() => !stageNode(), HANDOVER_MS * 3)
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+test('no draft covers a running app, and none comes up after the person closes one', async () => {
+  const idle: Reply = { id: 'idle', parts: [], running: false }
+  const { rerender } = await render(<App reply={idle} runtime />)
+  await waitFor(() => document.querySelector('[data-for]'))
+  const holder = Object.values(state().runtimes)[0].holder!
+  // A write that names the running document never drafts over it.
+  await rerender(
+    <App
+      reply={{ parts: [progress({ documentId: 'counter-doc' })] }}
+      runtime
+    />,
+  )
+  expect(stageNode()).toBeNull()
+  // One that began while its workspace was open does not follow its closing.
+  await act(() => state().expand(holder))
+  await rerender(<App reply={{ id: 'other', parts: [progress()] }} runtime />)
+  expect(stageNode()).toBeNull()
+  await act(() => state().restore())
+  expect(stageNode()).toBeNull()
+})
+
+test('a patch leaves the running app and its state alone, and says what became of it', async () => {
+  const idle: Reply = { id: 'idle', parts: [], running: false }
+  const patch = (extra: Record<string, unknown> = {}) =>
+    progress({ toolName: 'patch_app', documentId: 'counter-doc', ...extra })
+  const patchCall: StoredPart = {
+    partId: 'call-1',
+    type: 'tool_call',
+    payload: { toolCallId: 'c1', toolName: 'patch_app', safeArguments: {} },
+  }
+  const { rerender } = await render(<App reply={idle} runtime />)
+  const counter = await waitFor(() =>
+    document.querySelector<HTMLButtonElement>('[data-for]'),
+  )
+  await act(() => state().expand(Object.values(state().runtimes)[0].holder!))
+  await click(counter)
+
+  await rerender(<App reply={{ parts: [patch()] }} runtime />)
+  const pill = await waitFor(notice)
+  expect(pill.textContent).toBe('Updating · you can keep using this')
+  expect(stageNode()).toBeNull()
+  expect(announced()).toBeDefined()
+  await click(counter)
+  expect(counter.textContent).toBe('Count 2')
+  expect(counter.isConnected).toBeTrue()
+
+  await rerender(
+    <App
+      reply={{
+        parts: [patch({ status: 'complete' }), patchCall, result('failed')],
+      }}
+      runtime
+    />,
+  )
+  await waitFor(() => notice()?.dataset.state === 'refused')
+  expect(notice()?.textContent).toBe(
+    'Update not applied · still the previous version',
+  )
+  await click(counter)
+  expect(counter.textContent).toBe('Count 3')
+  expect(document.querySelector('[data-for]')).toBe(counter)
+
+  await rerender(
+    <App
+      reply={{
+        parts: [patch({ status: 'complete' }), patchCall, result('complete')],
+      }}
+      runtime
+    />,
+  )
+  await waitFor(() => !notice())
+  expect(document.querySelector('[data-for]')).toBe(counter)
+})
+
+test('focus moves off what the draft covers and back, and stays in the composer', async () => {
+  const idle: Reply = { id: 'idle', parts: [], running: false }
+  const { rerender } = await render(<App reply={idle} />)
+  const opener = buttonNamed(document.body, 'Open in thread')!
+  opener.focus()
+  await rerender(<App reply={writing} />)
+  const draft = await waitFor(stageNode)
+  const back = buttonNamed(draft, 'Show conversation')!
+  expect(document.activeElement).toBe(back)
+  await click(back)
+  await waitFor(() => document.activeElement === opener)
+
+  const composer = document.querySelector('textarea')!
+  composer.focus()
+  await rerender(<App reply={{ id: 'next', parts: [progress()] }} />)
+  await waitFor(stageNode)
+  expect(document.activeElement).toBe(composer)
+})
+
+test('the line in the reply says what became of the call', async () => {
+  const done = progress({ status: 'complete', streaming: false })
+  const line = () =>
+    document.querySelector<HTMLElement>('[data-part="theorem-tool-progress"]')
+  const open = async () => {
+    const step = document.querySelector<HTMLElement>(
+      '[data-slot="activity"] [role="button"]',
+    )
+    if (step && step.getAttribute('aria-expanded') !== 'true')
+      await click(step)
+  }
+  const { rerender } = await render(
+    <App reply={writing} stage={false} thread />,
+  )
+  await waitFor(() => document.body.textContent.includes('Working on it.'))
+  if (!line()) await open()
+  await waitFor(() => line()?.textContent.includes('Building Dune field…'))
+  await rerender(
+    <App reply={{ parts: [done, call] }} stage={false} thread />,
+  )
+  await waitFor(() =>
+    line()?.textContent.includes('Dune field source received'),
+  )
+  await rerender(
+    <App
+      reply={{ parts: [done, call, result('failed')] }}
+      stage={false}
+      thread
+    />,
+  )
+  await waitFor(() =>
+    line()?.textContent.includes("Dune field wasn't accepted"),
+  )
+})
