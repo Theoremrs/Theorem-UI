@@ -3012,6 +3012,16 @@
   margin-block-start: 6px;
 }
 
+/* A menu takes the focus to itself so the keys reach it; its rows show where it is, so it needs no box. */
+.theorem-note.note-engine .ec-popover:focus-visible {
+  outline: none;
+}
+
+/* The selection toolbar is never wider than the pane it belongs to; what does not fit scrolls inside it. */
+.theorem-note.note-engine .ec-bubble {
+  max-inline-size: calc(100cqi - 1rem);
+}
+
 /* Editorcn's popups and handles take the app's surfaces, not the system's light or dark. */
 .theorem-note.note-engine {
   --editorcn-surface: var(--popover);
@@ -3032,7 +3042,8 @@
 
 .note-page-holder .note-fold-chevron {
   position: absolute;
-  inset-inline-start: -1.35rem;
+  /* Inside the gutter even in a narrow pane, where the page's margin is 20px: it is never under a neighbour. */
+  inset-inline-start: -1.2rem;
   inset-block-start: 0.25em;
   display: inline-flex;
   align-items: center;
@@ -3723,7 +3734,9 @@
 .page-kind[data-kind='table'] .page-table-tools {
   position: absolute;
   inset-block-end: 100%;
-  inset-inline-end: 0;
+  inset-inline-start: 0;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
   z-index: 5;
   display: none;
   gap: 2px;

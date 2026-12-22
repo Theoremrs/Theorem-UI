@@ -1,0 +1,549 @@
+// What a person SEES in the Notes editor, measured in real Chromium: one selection toolbar, no ring round
+// the text being written, one pair of handles at the block they act on, cards that show the block and
+// never its source, tools that fit a phone. Run against a stack from `scripts/e2e/stack.mjs`
+// (`E2E_*` ports as in config.mjs); `SURFACE_SHOTS=<dir>` keeps the pictures and `SURFACE_TAG=before|after`
+// names them, so a change is shown by the same script run on either side of it.
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { UI } from './config.mjs'
+import { check, finish, open, READ, SHOTS } from './lib.mjs'
+
+const TAG = process.env.SURFACE_TAG ?? 'after'
+const OUT = process.env.SURFACE_SHOTS ?? join(SHOTS, 'surface')
+mkdirSync(OUT, { recursive: true })
+
+const ONLY = (name) => (process.env[name] ? process.env[name].split(',') : null)
+const SIZES = [
+  { name: '1440', width: 1440, height: 900 },
+  { name: '1728', width: 1728, height: 1000 },
+  { name: '390', width: 390, height: 844 },
+].filter((size) => ONLY('SURFACE_SIZES')?.includes(size.name) ?? true)
+const SCHEMES = ['light', 'dark'].filter((scheme) => ONLY('SURFACE_SCHEMES')?.includes(scheme) ?? true)
+const EDITABLE = '[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block [contenteditable="true"]'
+
+const s = await open('/notes')
+const { page } = s
+if (process.env.SURFACE_DEBUG) page.on('console', (m) => { if (m.text().includes('[DBG]')) console.log(m.text().slice(0, 300)) })
+
+const shot = (item, size, scheme, name = '') =>
+  page.screenshot({ path: join(OUT, `${item}${name ? `-${name}` : ''}-${size.name}-${scheme}-${TAG}.png`) })
+
+async function look(size, scheme) {
+  await page.setViewportSize({ width: size.width, height: size.height })
+  await page.emulateMedia({ colorScheme: scheme })
+  await page.waitForTimeout(300)
+}
+
+/** A new page note through the Notes tools, as a person would make one. */
+async function newNote() {
+  await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
+  const tools = page.getByRole('toolbar', { name: 'Notes tools' })
+  const [created] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/documents/v2/documents', READ),
+    (async () => {
+      await tools.getByRole('button', { name: 'New', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Note', exact: true }).click()
+    })(),
+  ])
+  const made = await created.json()
+  const editable = page.locator(EDITABLE).first()
+  await editable.waitFor({ timeout: 60_000 })
+  // A page that has only just mounted drops the first keys; it is ready when a click puts the caret in it.
+  await page.waitForTimeout(1200)
+  return { id: (made.document ?? made.summary ?? made).documentId, editable }
+}
+
+const box = (locator, timeout) => locator.evaluate((el) => {
+  const r = el.getBoundingClientRect()
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+}, undefined, timeout === undefined ? undefined : { timeout })
+
+/** The selection's own rectangle, in the page's coordinates. */
+const selectionBox = () => page.evaluate(() => {
+  const r = getSelection().getRangeAt(0).getBoundingClientRect()
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+})
+
+const inside = (inner, outer) =>
+  inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1
+
+/** Replace the first paragraph's text as a person types it; a page that is still mounting loses keys, so ask until it shows. */
+async function write(editable, text) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await editable.click()
+    await page.keyboard.press('Meta+A')
+    await page.keyboard.type(text)
+    if ((await editable.innerText()).includes(text)) return
+    await page.waitForTimeout(500)
+  }
+  throw new Error(`the page never took "${text}"`)
+}
+
+/** The first `length` characters, selected with the keyboard. A page still mounting may not offer its toolbar yet, so ask again. */
+async function selectWord(editable, length = 12) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await editable.click()
+    await page.keyboard.press('Home')
+    await page.keyboard.down('Shift')
+    for (let i = 0; i < length; i++) await page.keyboard.press('ArrowRight')
+    await page.keyboard.up('Shift')
+    const shown = await page.locator('.ec-bubble').first().waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)
+    if (shown) break
+  }
+  await page.waitForTimeout(250)
+}
+
+// ── Items 1, 2, 4: toolbar, focus, handles ─────────────────────────────────────────────────────────────
+async function selectionToolbar(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const editable = page.locator(EDITABLE).first()
+  await write(editable, 'Intro paragraph here and some more words after')
+  await selectWord(editable)
+  await shot('1-toolbar', size, scheme)
+  const bubble = page.locator('.ec-bubble').first()
+  const shown = await bubble.isVisible()
+  check(`1 one Editorcn toolbar shows over the selection (${tag})`, shown)
+  if (!shown) return
+  const b = await box(bubble)
+  const sel = await selectionBox()
+  const pane = await box(page.locator('[data-note-engine]:visible').first())
+  check(`1 it is a toolbar, not a sliver (${tag})`, b.width >= 160 && b.height >= 24, `${b.width.toFixed(0)}x${b.height.toFixed(0)}`)
+  check(`1 it sits beside the selection (${tag})`, Math.abs(b.bottom - sel.top) < 60 || Math.abs(b.top - sel.bottom) < 60, `bubble ${b.top.toFixed(0)}-${b.bottom.toFixed(0)}, selection ${sel.top.toFixed(0)}-${sel.bottom.toFixed(0)}`)
+  // Clipped means something else answers where the toolbar is drawn: ask at its corners and middle.
+  const unclipped = await bubble.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    const points = [[r.left + 4, r.top + 4], [r.right - 4, r.top + 4], [r.left + 4, r.bottom - 4], [r.right - 4, r.bottom - 4], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]
+    return points.every(([x, y]) => el.contains(document.elementFromPoint(x, y)))
+  })
+  check(`1 nothing clips it (${tag})`, unclipped && b.left >= 0 && b.right <= size.width && b.top >= 0, `bubble ${b.left.toFixed(0)}-${b.right.toFixed(0)}`)
+  void pane
+  const second = await page.locator('.ce-inline-toolbar:visible, .ce-conversion-toolbar:visible').count()
+  check(`1 Editor.js's own inline toolbar stays away (${tag})`, second === 0)
+  const bg = await bubble.evaluate((el) => getComputedStyle(el).backgroundColor)
+  const popover = await page.evaluate(() => {
+    const probe = document.createElement('div')
+    probe.style.background = 'var(--popover)'
+    document.body.append(probe)
+    const c = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return c
+  })
+  check(`1 it wears the app's popover colour (${tag})`, bg === popover, `${bg} vs ${popover}`)
+
+  // The keyboard: Alt+F10 enters the toolbar, Enter on Bold bolds the words, the caret comes back to the text.
+  await page.keyboard.press('Alt+F10')
+  const inToolbar = await page.evaluate(() => document.activeElement?.closest('.ec-bubble') !== null)
+  check(`1 Alt+F10 moves focus into the toolbar (${tag})`, inToolbar)
+  await page.keyboard.press('Escape')
+  const back = await editable.evaluate((el) => el.contains(document.activeElement) || el === document.activeElement)
+  check(`1 Escape gives the caret back to the text (${tag})`, back)
+
+  // After a resize the toolbar still sits at the selection (Escape keeps the bubble closed for the same range, so choose another).
+  await selectWord(editable, 11)
+  await page.setViewportSize({ width: size.width - 40, height: size.height })
+  await page.waitForTimeout(400)
+  const moved = await box(page.locator('.ec-bubble').first(), 1500).catch(() => null)
+  const sel2 = await selectionBox()
+  check(`1 after a resize it is still at the selection (${tag})`, moved !== null && (Math.abs(moved.bottom - sel2.top) < 60 || Math.abs(moved.top - sel2.bottom) < 60), moved === null ? 'toolbar gone' : `bubble ${moved.top.toFixed(0)}-${moved.bottom.toFixed(0)}, selection ${sel2.top.toFixed(0)}-${sel2.bottom.toFixed(0)}`)
+  await page.setViewportSize({ width: size.width, height: size.height })
+  await page.keyboard.press('ArrowRight')
+}
+
+async function writtenTextHasNoRing(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const editable = page.locator(EDITABLE).first()
+  await editable.click()
+  const ring = await editable.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) }
+  })
+  check(`2 written text has no ring round it (${tag})`, ring.style === 'none' || ring.width === 0, `${ring.style} ${ring.width}px`)
+  await shot('2-focus', size, scheme)
+  // A block chosen as an object shows it: Cmd+A twice selects the whole block, then the page.
+  for (let press = 0; press < 3; press++) {
+    await page.keyboard.press('Meta+A')
+    if ((await page.locator('.note-page-holder .ce-block--selected').count()) > 0) break
+  }
+  await page.waitForTimeout(300)
+  const selected = await page.evaluate(() => {
+    const el = document.querySelector('.note-page-holder .ce-block--selected .ce-block__content')
+    return el === null ? null : getComputedStyle(el).backgroundColor
+  })
+  check(`2 a block chosen as an object is drawn chosen (${tag})`, selected !== null && selected !== 'rgba(0, 0, 0, 0)', String(selected))
+  await shot('2-selected', size, scheme)
+  await page.keyboard.press('Escape')
+  // Controls keep their ring: Tab into the page's chrome and read a button's outline.
+  const control = await page.evaluate(() => {
+    const button = [...document.querySelectorAll('[data-note-engine] button')].find((b) => b.offsetParent !== null)
+    if (button === undefined) return null
+    button.focus({ focusVisible: true })
+    const cs = getComputedStyle(button)
+    return { style: cs.outlineStyle, width: parseFloat(cs.outlineWidth), shadow: cs.boxShadow }
+  })
+  check(`2 a control keeps a visible focus indicator (${tag})`, control !== null && ((control.style !== 'none' && control.width > 0) || control.shadow !== 'none'), JSON.stringify(control))
+}
+
+async function handles(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const editable = page.locator(EDITABLE).first()
+  const block = page.locator('[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block').first()
+  const b = await box(block)
+  await page.mouse.move(b.left + b.width / 2, b.top + 8)
+  await page.mouse.move(b.left + b.width / 2 + 4, b.top + 10)
+  await page.waitForTimeout(300)
+  await shot('4-handle', size, scheme)
+  const oldPair = await page.locator('.note-page-holder .ce-toolbar:visible').count()
+  check(`4 Editor.js's own handle pair is not drawn (${tag})`, oldPair === 0)
+  const handle = page.locator('.ec-block-handle:visible')
+  check(`4 exactly one handle pair shows (${tag})`, (await handle.count()) === 1, String(await handle.count()))
+  if ((await handle.count()) !== 1) return
+  const h = await box(handle.first())
+  const text = await box(editable)
+  const pane = await box(block)
+  // A pane too narrow for a gutter keeps the pair at its own edge instead (it overlaps the text's first letters).
+  const gutter = text.left - pane.left
+  const placed = h.left >= pane.left && (h.right <= text.left + 2 || gutter < h.width + 4)
+  check(`4 it is in the gutter, at its block (${tag})`, placed && h.top >= b.top - 8 && h.top <= b.bottom, `handle ${h.left.toFixed(0)}-${h.right.toFixed(0)} x ${h.top.toFixed(0)}, text starts ${text.left.toFixed(0)}, block ${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`)
+  // Open its Insert menu: the first row must be reachable, not covered by the handle.
+  await handle.first().getByRole('button').first().click()
+  const menu = page.locator('[role="menu"]:visible').first()
+  const opened = await menu.waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)
+  if (opened) {
+    await page.waitForTimeout(400)
+    const row = menu.getByRole('menuitem').first()
+    const covered = await row.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return top === el || el.contains(top) ? null : `${top?.tagName}.${String(top?.className).slice(0, 50)} covers ${el.textContent}`
+    })
+    check(`4 the handle does not cover the menu's first row (${tag})`, covered === null, String(covered))
+    await shot('4-menu', size, scheme)
+    await page.keyboard.press('Escape')
+  } else check(`4 the handle's + opens a menu (${tag})`, false)
+}
+
+
+// ── Items 3, 7, 8: cards, tables, diagrams, the find bar, menus ────────────────────────────────────
+/** Picks a block by typing `/` and its name, then Enter alone: the first row after filtering must be the chosen one. */
+async function slash(name, expectRow) {
+  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { window.__enter ??= []; document.addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__enter.push({ prevented: e.defaultPrevented, menu: !!document.querySelector('.ec-popover [role=option]'), active: document.querySelector('.ec-popover [role=option][data-active]')?.textContent?.trim() }) }) })
+  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { window.__mut = []; const r = [...document.querySelectorAll('.codex-editor__redactor')].find((e) => e.offsetParent !== null); new MutationObserver((rs) => { for (const m of rs) window.__mut.push(Math.round(performance.now()) + ' ' + m.type + ' ' + (m.target.className || m.target.nodeName).toString().slice(0, 30) + ' +' + m.addedNodes.length + ' -' + m.removedNodes.length + ' ' + (m.attributeName ?? '')) } ).observe(r, { subtree: true, childList: true, attributes: true, characterData: true }) })
+  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { Error.stackTraceLimit = 30; for (const m of ['collapse', 'addRange', 'setBaseAndExtent', 'removeAllRanges', 'selectAllChildren', 'setPosition', 'extend']) { const orig = Selection.prototype[m]; Selection.prototype[m] = function (...a) { console.log('[DBG] sel.' + m + ' ' + Math.round(performance.now()) + ' ' + new Error().stack.split('\n').slice(2, 9).map((l) => l.trim().replace(/http:\/\/localhost:\d+\//, '').replace(/\?[^ )]*/, '')).join(' < ')); return orig.apply(this, a) } } const f = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (...a) { console.log('[DBG] focus ' + Math.round(performance.now()) + ' ' + this.className + ' ' + new Error().stack.split('\n').slice(2, 7).map((l) => l.trim().replace(/http:\/\/localhost:\d+\//, '').replace(/\?[^ )]*/, '')).join(' < ')); return f.apply(this, a) } })
+  if (process.env.SURFACE_DEBUG) await page.evaluate(() => window.addEventListener('keydown', (e) => { if (e.key === 'Enter') console.log('[DBG] window keydown Enter target', e.target.className, 'in', e.target.closest('.codex-editor')?.parentElement?.className, 'connected', e.target.isConnected) }, true))
+  await page.keyboard.type(`/${name}`, { delay: 40 })
+  const row = page.locator('.ec-popover [role="option"][data-active]').first()
+  await row.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
+  const chosen = (await row.textContent().catch(() => '')) ?? ''
+  check(`8 after typing /${name} the first row is the chosen one`, chosen.includes(expectRow), `chosen "${chosen}"`)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  if (process.env.SURFACE_DEBUG) console.log('MUT', JSON.stringify(await page.evaluate(() => window.__mut.slice(-14))))
+  if (process.env.SURFACE_DEBUG) console.log('enter', JSON.stringify(await page.evaluate(() => ({ keys: window.__enter.splice(0), live: [...document.querySelectorAll('[aria-live]')].map((e) => e.textContent.trim()).filter(Boolean), roles: [...document.querySelectorAll('[role=status],[role=alert]')].map((e) => e.textContent.trim()).filter(Boolean) }))))
+}
+
+/** The caret on a fresh line at the end of the page: a click just below the last block, as a person would. */
+async function lineAtEnd() {
+  const last = await box(holderBlocks().last())
+  const content = await box(holderBlocks().last().locator('.ce-block__content'))
+  await page.mouse.click(content.left + 40, last.bottom + 24)
+  await page.waitForTimeout(500)
+}
+
+const holderBlocks = () => page.locator('[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block')
+
+/** On a phone the note already built is measured (a long page cannot be written there with a click below its end). */
+async function phoneBlocks(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const pane = await box(page.locator('[data-note-engine]:visible').first())
+  const table = page.locator('[data-note-engine]:visible .page-kind[data-kind="table"]').first()
+  if ((await table.count()) > 0) {
+    await table.scrollIntoViewIfNeeded()
+    await table.locator('input').first().click()
+    await page.waitForTimeout(300)
+    const tools = await box(table.locator('.page-table-tools'))
+    check(`7 a table's tools are on screen, in the pane (${tag})`, tools.left >= pane.left - 1 && tools.right <= Math.min(size.width, pane.right) + 1, `${tools.left.toFixed(0)}-${tools.right.toFixed(0)}, pane ${pane.left.toFixed(0)}-${pane.right.toFixed(0)}`)
+    await shot('7-table', size, scheme)
+  } else check(`7 the page has a table to measure (${tag})`, false)
+  const heading = page.locator('[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block.note-foldable').first()
+  if ((await heading.count()) > 0) {
+    await heading.scrollIntoViewIfNeeded()
+    const hb = await box(heading)
+    await page.mouse.move(hb.left + hb.width / 2, hb.top + hb.height / 2)
+    await page.waitForTimeout(400)
+    const chevron = heading.locator('.note-fold-chevron')
+    const cb = await box(chevron)
+    check(`4 a heading's fold chevron is on screen, in the pane (${tag})`, cb.left >= pane.left - 1 && cb.right <= Math.min(size.width, pane.right) + 1, `chevron ${cb.left.toFixed(0)}-${cb.right.toFixed(0)}, pane ${pane.left.toFixed(0)}-${pane.right.toFixed(0)}`)
+    await shot('4-chevron', size, scheme)
+  } else check(`4 the page has a heading to measure (${tag})`, false)
+}
+
+async function blockCards(size, scheme) {
+  if (size.name === '390') return phoneBlocks(size, scheme)
+  const tag = `${size.name} ${scheme}`
+  const { id, editable } = await newNote()
+  await editable.click()
+  await page.keyboard.type('Heron ledger')
+  await page.keyboard.press('Enter')
+
+  // 7: a table's tools are for a table being used; a diagram asks to be written; an embed is a block.
+  await lineAtEnd()
+  await slash('table', 'Table')
+  const table = page.locator('[data-note-engine]:visible .page-kind[data-kind="table"]').first()
+  const tableShown = await table.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false)
+  check(`7 /table makes a table (${tag})`, tableShown)
+  if (tableShown) {
+    // Not in use: the caret is in the first line, the pointer is away.
+    await page.locator(EDITABLE).first().click()
+    await page.mouse.move(2, 2)
+    await page.waitForTimeout(250)
+    const restingTools = await table.locator('.page-table-tools').evaluate((el) => getComputedStyle(el).display)
+    check(`7 a table's tools are hidden while it is not in use (${tag})`, restingTools === 'none', restingTools)
+    const tb = await box(table)
+    await page.mouse.move(tb.left + tb.width / 2, tb.top + tb.height / 2)
+    await page.waitForTimeout(250)
+    const tools = table.locator('.page-table-tools')
+    const usedTools = await tools.evaluate((el) => {
+      const cs = getComputedStyle(el)
+      const button = el.querySelector('button')
+      const r = el.getBoundingClientRect()
+      return { display: cs.display, bg: cs.backgroundColor, italic: button ? getComputedStyle(button).fontStyle : null, right: r.right, left: r.left }
+    })
+    const popover = await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.style.background = 'var(--popover)'
+      document.body.append(probe)
+      const c = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return c
+    })
+    check(`7 they show while the pointer is over the table (${tag})`, usedTools.display === 'flex', usedTools.display)
+    check(`7 they are app controls on the popover surface, not italic text (${tag})`, usedTools.bg === popover && usedTools.italic === 'normal', `${usedTools.bg} / ${usedTools.italic}`)
+    check(`7 they are on screen (${tag})`, usedTools.left >= 0 && usedTools.right <= size.width, `${usedTools.left.toFixed(0)}-${usedTools.right.toFixed(0)}`)
+    await shot('7-table', size, scheme)
+    const cellFont = await table.locator('input').first().evaluate((el) => getComputedStyle(el).fontStyle)
+    check(`7 a table's cells are not italic (${tag})`, cellFont === 'normal', cellFont)
+  }
+  await lineAtEnd()
+  await slash('diagram', 'Diagram')
+  await page.waitForTimeout(500)
+  const invitation = await page.evaluate(() => {
+    const el = document.querySelector('[data-note-engine] .page-code[data-language="mermaid"]')
+    return el === null ? null : getComputedStyle(el, '::before').content
+  })
+  check(`7 an empty diagram asks to be written (${tag})`, invitation !== null && invitation.includes('Write a diagram'), String(invitation))
+  const failedDiagram = await page.locator('[data-note-engine]:visible').getByText('could not be drawn').count()
+  check(`7 an empty diagram is not an error (${tag})`, failedDiagram === 0)
+  await shot('7-diagram', size, scheme)
+
+  // Embed: Insert → Embed asks for an address and makes a block.
+  await lineAtEnd()
+  await slash('embed', 'Embed')
+  const address = page.getByRole('dialog', { name: 'Add a link' }).getByLabel('Address')
+  const asked = await address.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false)
+  check(`5 Embed asks for an address (${tag})`, asked)
+  if (asked) {
+    await address.fill('https://example.com/video')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(2000)
+    const embeds = await page.locator('[data-note-engine]:visible .page-kind[data-kind="embed"]').count()
+    check(`5 Embed makes a block (${tag})`, embeds === 1, String(embeds))
+    await shot('5-embed', size, scheme)
+  }
+
+  // A heading folds from a chevron the mouse can reach, inside its pane.
+  await lineAtEnd()
+  await slash('heading', 'Heading 1')
+  await page.keyboard.type('Section heading')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('body under the heading')
+  await page.waitForTimeout(800)
+  const heading = page.locator('[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block.note-foldable').first()
+  if ((await heading.count()) > 0) {
+    const hb = await box(heading)
+    await page.mouse.move(hb.left + hb.width / 2, hb.top + hb.height / 2)
+    await page.waitForTimeout(400)
+    const chevron = heading.locator('.note-fold-chevron')
+    const cb = await box(chevron)
+    const pane = await box(page.locator('[data-note-engine]:visible').first())
+    const reached = await chevron.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return hit === el || el.contains(hit)
+    })
+    check(`4 a heading's fold chevron is inside its pane (${tag})`, cb.left >= pane.left && cb.right <= pane.right, `chevron ${cb.left.toFixed(0)}-${cb.right.toFixed(0)}, pane ${pane.left.toFixed(0)}-${pane.right.toFixed(0)}`)
+    check(`4 the mouse reaches the fold chevron (${tag})`, reached)
+    await shot('4-chevron', size, scheme)
+  } else check(`4 a heading is foldable (${tag})`, false)
+
+  // 3: a collection is one card, never its source, and its view is kept.
+  await lineAtEnd()
+  await slash('collection', 'Collection table')
+  try {
+    await page.getByRole('dialog', { name: 'Add a collection' }).getByText('Pages', { exact: true }).click({ timeout: 10_000 })
+  } catch (error) {
+    await shot('3-collection-no-picker', size, scheme)
+    check(`3 /collection opens its picker (${tag})`, false, String(error.message).split('\n')[0])
+    return
+  }
+  await page.waitForTimeout(2500)
+  const cards = await page.locator('[data-note-engine]:visible [data-collection-block]').count()
+  check(`3 one insert is one collection card (${tag})`, cards === 1, String(cards))
+  const sourceShown = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-note-engine] .page-code-block:has(> .page-code-preview--embed) > .page-code')].some((el) => {
+      const r = el.getBoundingClientRect()
+      return r.width > 2 || r.height > 2
+    }),
+  )
+  check(`3 its source is not shown (${tag})`, !sourceShown)
+  await shot('3-collection', size, scheme)
+  const gallery = page.locator('[data-note-engine]:visible [data-collection-block]').getByRole('button', { name: 'Gallery', exact: true })
+  if ((await gallery.count()) > 0) {
+    await gallery.click()
+    await page.waitForTimeout(800)
+    const pressed = await gallery.getAttribute('aria-pressed')
+    check(`3 Gallery is pressed after it is pressed (${tag})`, pressed === 'true', String(pressed))
+    await page.waitForTimeout(3500)
+    await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+    await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
+    await page.waitForTimeout(3500)
+    const after = page.locator('[data-note-engine]:visible [data-collection-block]')
+    check(`3 after a reload there is still one card, in Gallery (${tag})`, (await after.count()) === 1 && (await after.getByRole('button', { name: 'Gallery', exact: true }).getAttribute('aria-pressed')) === 'true')
+  } else check(`3 the card has a Gallery button (${tag})`, false)
+
+
+  // The find bar sits clear of the text.
+  await page.keyboard.press('Meta+f')
+  const bar = page.locator('[data-note-find-bar]').first()
+  const barShown = await bar.waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)
+  if (barShown) {
+    const bb = await box(bar)
+    const first = await box(holderBlocks().first().locator('.ce-block__content'))
+    const firstText = await box(page.locator(EDITABLE).first())
+    check(`7 the find bar does not cover the first lines (${tag})`, bb.bottom <= firstText.top + 2 || bb.left >= firstText.right || bb.right <= first.left, `bar ${bb.top.toFixed(0)}-${bb.bottom.toFixed(0)} x ${bb.left.toFixed(0)}-${bb.right.toFixed(0)}, text ${firstText.top.toFixed(0)} x ${firstText.left.toFixed(0)}-${firstText.right.toFixed(0)}`)
+    await shot('7-find', size, scheme)
+    await page.keyboard.press('Escape')
+  } else check(`7 Cmd+F opens the find bar (${tag})`, false)
+}
+
+const wanted = (section) => ONLY('SURFACE_ONLY')?.includes(section) ?? true
+
+// Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
+for (const size of SIZES) {
+  for (const scheme of SCHEMES) {
+    await look(size, scheme)
+    if (!(await page.locator(EDITABLE).count())) {
+      // A phone's toolbar has no New on screen (the shell's part): make the note on a desktop, then come back.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await newNote()
+      await look(size, scheme)
+    }
+    if (wanted('toolbar')) await selectionToolbar(size, scheme)
+    if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
+    if (wanted('handles')) await handles(size, scheme)
+    if (wanted('cards')) await blockCards(size, scheme)
+  }
+}
+
+// ── Item 5: cards on the canvas ───────────────────────────────────────────────────────────────────
+// A one-pixel red PNG: pasted into a note it is uploaded, as a person's picture would be.
+const RED_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+const pastePicture = () =>
+  page.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'red.png', { type: 'image/png' }))
+    const target = document.activeElement.closest('[contenteditable="true"]')
+    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, RED_PNG)
+
+async function canvasCards() {
+  await look(SIZES[0], 'dark')
+  // The notes the cards will show, made as a person makes them.
+  const text = await newNote()
+  await text.editable.click()
+  await page.keyboard.type('Canvas source note')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('second line of text')
+  await page.waitForTimeout(3000)
+  const picture = await newNote()
+  await picture.editable.click()
+  await pastePicture()
+  await page.waitForTimeout(5000)
+  const caption = await newNote()
+  await caption.editable.click()
+  await page.keyboard.type('Text above the picture')
+  await page.keyboard.press('Enter')
+  await pastePicture()
+  await page.waitForTimeout(5000)
+  const diagram = await newNote()
+  await diagram.editable.click()
+  await slash('diagram', 'Diagram')
+  await page.waitForTimeout(3000)
+
+  const csrf = (await (await s.context.request.get(`${UI}/api/chat/v1/bootstrap`, READ)).json()).csrfToken
+  const spaceId = `space:canvas:${crypto.randomUUID()}`
+  const authorship = { placed_by: { actor: 'user' }, arranged: false }
+  const placements = [text, picture, caption, diagram].map(({ id }, i) => ({
+    target: 'object',
+    id: `p${i}`,
+    rect: { x: 40 + i * 310, y: 80, w: 290, h: 240 },
+    authorship,
+    object: { kind: 'document', id },
+  }))
+  const put = await s.context.request.put(`${UI}/api/spaces/v1/${encodeURIComponent(spaceId)}`, {
+    ...READ,
+    headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID(), 'If-Match': '0', 'content-type': 'application/json' },
+    data: { schema: 'theorem.space/1', revision: 0, space: { role: 'custom', format: 1, id: spaceId, title: 'cards', placements, connections: [] } },
+  })
+  check('5 a canvas of four cards is made', put.status() === 200, String(put.status()))
+
+  const asked = []
+  page.on('request', (request) => asked.push(request.url().replace(UI, '')))
+  await page.goto(`${UI}/spaces?canvas=${encodeURIComponent(spaceId)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('.react-flow__node').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(7000)
+  for (const scheme of SCHEMES) {
+    for (const size of SIZES) {
+      await look(size, scheme)
+      await page.locator('.react-flow__node').first().waitFor()
+      await page.waitForTimeout(600)
+      await shot('5-canvas', size, scheme)
+    }
+  }
+  await look(SIZES[0], 'dark')
+  const pictures = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map((n) => [...n.querySelectorAll('img')].map((i) => i.naturalWidth)))
+  check('5 an image card draws its picture', (pictures[1] ?? []).some((w) => w > 0), JSON.stringify(pictures))
+  check('5 a card with text and a picture draws the picture too', (pictures[2] ?? []).some((w) => w > 0), JSON.stringify(pictures))
+  check('5 no upload is asked for by an empty id', !asked.some((url) => url.includes('/uploads//')), asked.filter((url) => url.includes('/uploads/')).join(' '))
+  check('5 no document is asked for by an empty id', !asked.some((url) => /\/documents\/(\?|$)/.test(url)), asked.filter((url) => /\/documents\/(\?|$)/.test(url)).join(' '))
+  const emptyDiagram = await page.locator('.react-flow__node').nth(3).innerText()
+  check('5 an empty diagram card invites writing, not an error', /empty diagram/i.test(emptyDiagram) && !/could not|error/i.test(emptyDiagram), emptyDiagram.slice(0, 80))
+
+  // Double-click a card: the caret goes where the click was and typing works at once.
+  for (const index of [0, 2, 1]) {
+    const node = page.locator('.react-flow__node').nth(index)
+    const nb = await box(node)
+    await page.mouse.dblclick(nb.left + 60, nb.top + 40)
+    await page.waitForTimeout(1500)
+    const where = await page.evaluate(() => {
+      const active = document.activeElement
+      return { inEditor: active?.closest('.react-flow__node [contenteditable="true"]') !== null && active?.closest('.react-flow__node [contenteditable="true"]') !== undefined }
+    })
+    check(`5 after a double-click on card ${index + 1} the caret is in its editor`, where.inEditor, JSON.stringify(where))
+    if (where.inEditor) {
+      await page.keyboard.type('TYPED')
+      await page.waitForTimeout(500)
+      const typed = (await node.innerText()).includes('TYPED')
+      check(`5 typing in card ${index + 1} lands at once`, typed)
+      await shot(`5-typed-card${index + 1}`, SIZES[0], 'dark')
+    }
+    await page.mouse.click(nb.left + 700, nb.top + 500)
+    await page.waitForTimeout(600)
+  }
+}
+
+
+if (wanted('canvas')) await canvasCards()
+
+await finish(s)
