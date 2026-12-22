@@ -32,6 +32,15 @@ GlobalRegistrator.register({
     },
   },
 })
+// happy-dom has no queryCommandState. Editor.js asks it for each inline tool's
+// state when the inline toolbar opens, in a promise nobody awaits, so a test
+// that selects text could end the run with an unhandled TypeError (exit 1)
+// after every test had passed. No format is active in a fresh document.
+const commands = document as unknown as {
+  queryCommandState?: (command: string) => boolean
+}
+commands.queryCommandState ??= () => false
+
 // happy-dom answers getModifierState('AltGraph') with altKey, so every Ctrl+Alt
 // chord reads as AltGr and no Mod+Alt shortcut matches on Linux. A browser
 // reports AltGraph only while AltGr itself is held, which no test event models.
