@@ -1,7 +1,7 @@
 {
   "case": "IDE-033",
-  "generated": "2026-11-30T05:07:31.238Z",
-  "implementationRevision": "c3c2598986dedd0ae70827bc768c88d606ee3b98",
+  "generated": "2026-12-22T02:21:19.196Z",
+  "implementationRevision": "1eb25d843549646679f89a24b52776ba3cfb6a9f",
   "commands": [
     "(cd terminal && cargo metadata --offline --format-version 1 --filter-platform wasm32-unknown-unknown)",
     "(cd terminal && cargo info ratatui-code-editor@0.0.6)",
@@ -608,10 +608,10 @@
     }
   ],
   "webEditors": {
-    "note": "CodeMirror and Milkdown serve the page's own code and Markdown handlers and block editors (src/components/handlers, src/components/blocks, src/components/program). The workbench IDE editor is the native workbench-editor crate, not these.",
+    "note": "CodeMirror serves the page's own code handlers and block editors (src/components/handlers, src/components/blocks, src/components/program). The workbench IDE editor is the native workbench-editor crate, not these.",
     "handlersImportDocumentsPort": "no",
     "documentsPortSourceBytes": 16223,
-    "bunPmLsAllLines": 1356,
+    "bunPmLsAllLines": 1332,
     "modules": [
       {
         "name": "codemirror",
@@ -644,22 +644,6 @@
         "version": "4.25.12",
         "license": "MIT",
         "transitiveDependencies": 19
-      },
-      {
-        "name": "@milkdown/crepe",
-        "ecosystem": "npm",
-        "declared": "7.22.3",
-        "version": "7.22.3",
-        "license": "MIT",
-        "transitiveDependencies": 210
-      },
-      {
-        "name": "@milkdown/kit",
-        "ecosystem": "npm",
-        "declared": "7.22.3",
-        "version": "7.22.3",
-        "license": "MIT",
-        "transitiveDependencies": 145
       }
     ],
     "ownerSync": "no file under src/components/handlers imports src/lib/workbench/documents (grep result recorded above as handlersImportDocumentsPort), so these editors are not wired to the workbench documents owner by that route."
