@@ -150,20 +150,17 @@ describe('reference Editor.js controller', () => {
     })
   })
 
-  test('mark actions are disabled with a reason at a caret', async () => {
+  test('at a caret a mark is for what is typed next, and linking and clearing still need a selection', async () => {
     mounted = await mount([paragraph('Hello')])
     mounted.select(0, 2)
     await settle()
-    const bold = mounted.controller
-      .describeActions()
-      .find((a) => a.id === 'mark:bold')!
-    expect(bold.enabled).toBe(false)
-    expect(bold.disabledReason).toBe('Select text to format it')
-    const result = await mounted.controller.execute({
-      action: 'mark:bold',
-      target: mounted.controller.captureSelection(),
-    })
-    expect(result).toMatchObject({ status: 'refused', reason: 'disabled' })
+    const actions = mounted.controller.describeActions()
+    expect(actions.find((a) => a.id === 'mark:bold')).toMatchObject({ enabled: true, pressed: 'off' })
+    const link = actions.find((a) => a.id === 'link:set')!
+    expect(link.enabled).toBe(false)
+    expect(link.disabledReason).toBe('Select text to link it')
+    const clear = actions.find((a) => a.id === 'mark:clear')!
+    expect(clear.enabled).toBe(false)
   })
 
   test('validates links through the link policy', async () => {
@@ -350,5 +347,74 @@ describe('reference Editor.js controller', () => {
       expect(keys).not.toContain('documentId')
     }
     expect(changes.flat()).toContain('selection')
+  })
+})
+
+describe('a mark switched with the caret alone', () => {
+  /** What a browser does for one typed character: the text goes in, the caret goes after it. */
+  async function type(mounted: Mounted, block: number, at: number, char: string) {
+    const element = mounted.input(block)
+    mounted.select(block, at)
+    await settle()
+    element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: char, bubbles: true, cancelable: true }))
+    // As a browser puts it in: into the text node the caret is in, which is the one that ends at the caret.
+    const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    let passed = 0
+    for (let node = nodes.nextNode() as Text | null; node !== null; node = nodes.nextNode() as Text | null) {
+      if (at <= passed + node.length) {
+        node.insertData(at - passed, char)
+        break
+      }
+      passed += node.length
+    }
+    mounted.select(block, at + 1)
+    element.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: char, bubbles: true }))
+    await settle()
+  }
+  const toggle = async (m: Mounted, mark: string) => {
+    const result = await m.controller.execute({ action: `mark:${mark}`, target: m.controller.captureSelection() })
+    expect(result.status).toBe('accepted')
+  }
+
+  test('Mod+B at the caret makes what is typed next bold, and again makes it plain', async () => {
+    mounted = await mount([paragraph('abc ')])
+    mounted.select(0, 4)
+    await settle()
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')).toMatchObject({
+      enabled: true,
+      pressed: 'off',
+    })
+    await toggle(mounted, 'bold')
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await type(mounted, 0, 4, 'd')
+    await type(mounted, 0, 5, 'e')
+    expect(mounted.input(0).innerHTML).toBe('abc <b>de</b>')
+    // Still on while typing goes on, and off once switched back.
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await toggle(mounted, 'bold')
+    await type(mounted, 0, 6, 'f')
+    expect(mounted.input(0).innerHTML).toBe('abc <b>de</b>f')
+  })
+
+  test('at the end of bold text it switches bold off for what is typed next; moving the caret drops the switch', async () => {
+    mounted = await mount([paragraph('<b>abc</b>'), paragraph('other')])
+    mounted.select(0, 3)
+    await settle()
+    expect(mounted.controller.describeActions().find((action) => action.id === 'mark:bold')?.pressed).toBe('on')
+    await toggle(mounted, 'bold')
+    await type(mounted, 0, 3, 'x')
+    expect(mounted.input(0).innerHTML).toBe('<b>abc</b>x')
+    // A switch made for one place is not kept when the caret goes elsewhere.
+    await toggle(mounted, 'italic')
+    mounted.select(1, 2)
+    await settle()
+    await type(mounted, 1, 2, 'y')
+    expect(mounted.input(1).innerHTML).toBe('otyher')
+  })
+
+  test('nothing happens to text typed without a switch, in a block with no text, or in a read-only editor', async () => {
+    mounted = await mount([paragraph('abc')])
+    await type(mounted, 0, 3, 'd')
+    expect(mounted.input(0).innerHTML).toBe('abcd')
   })
 })

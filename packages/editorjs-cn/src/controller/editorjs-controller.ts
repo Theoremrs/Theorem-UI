@@ -369,6 +369,14 @@ export class EditorJsController implements EditorController {
   #ready = false
   #disposed = false
   #variantOf = new Map<string, string>()
+  /**
+   * Marks switched on or off with the caret alone, for what is typed next (Mod+B with nothing selected): each
+   * name is added or removed. They hold where the caret stands (`at`) and go when it moves away.
+   */
+  readonly #typing = new Map<string, 'add' | 'remove'>()
+  #typingAt: { readonly blockId: string; readonly offset: number } | null = null
+  /** Where the caret was when a character was about to be typed, so the typed run can be marked. */
+  #typedFrom: { readonly blockId: string; readonly offset: number } | null = null
   #state: EditorState
 
   constructor(options: EditorJsControllerOptions) {
@@ -411,14 +419,21 @@ export class EditorJsController implements EditorController {
     this.#cleanup.push(() => observer.disconnect())
 
     const onSelection = () => {
+      this.#dropTypingMarksAway()
       this.#refreshVariant()
       this.#publish()
     }
     document.addEventListener('selectionchange', onSelection)
     document.addEventListener('focusin', onSelection)
+    const beforeTyped = (event: Event) => this.#beforeTyped(event as InputEvent)
+    const typed = () => this.#typed()
+    this.root.addEventListener('beforeinput', beforeTyped, true)
+    this.root.addEventListener('input', typed, true)
     this.#cleanup.push(() => {
       document.removeEventListener('selectionchange', onSelection)
       document.removeEventListener('focusin', onSelection)
+      this.root.removeEventListener('beforeinput', beforeTyped, true)
+      this.root.removeEventListener('input', typed, true)
     })
     if (this.#history !== undefined) {
       this.#cleanup.push(this.#history.subscribe(() => this.#publish()))
@@ -860,13 +875,15 @@ export class EditorJsController implements EditorController {
       const block = this.#block(blockId)
       return block !== null && inputsOf(block).length > 0
     }
+    // A caret in text can switch a mark on or off for what is typed next.
+    const atCaret = current?.kind === 'caret' && textBlock(current.at.blockId)
     const focused = current === null ? null : this.#focusedBlock(current)
 
     for (const mark of this.#marks) {
       if (mark.valued) continue
       const pressed: MarkState =
         current !== null && current.kind !== 'block'
-          ? this.#markState(mark.name, current)
+          ? this.#caretPressed(mark.name, current)
           : 'off'
       actions.push({
         id: `mark:${mark.name}`,
@@ -876,10 +893,10 @@ export class EditorJsController implements EditorController {
         effect: 'format',
         applicability: 'range',
         pressed,
-        enabled: editable && hasRange,
+        enabled: editable && (hasRange || atCaret),
         ...(!editable
           ? { disabledReason: readOnlyReason }
-          : !hasRange && { disabledReason: 'Select text to format it' }),
+          : !(hasRange || atCaret) && { disabledReason: 'Select text to format it' }),
         ...(mark.icon !== undefined && { icon: mark.icon }),
         ...(mark.shortcut !== undefined && { shortcut: mark.shortcut }),
       })
@@ -1233,8 +1250,9 @@ export class EditorJsController implements EditorController {
     const [family, name = ''] = request.action.split(':') as [string, string?]
     switch (family) {
       case 'mark':
-        return name === 'clear'
-          ? this.#clear(resolved!)
+        if (name === 'clear') return this.#clear(resolved!)
+        return resolved?.kind === 'caret'
+          ? this.#toggleTyping(name, resolved, descriptor.pressed ?? 'off')
           : this.#toggleMark(name, resolved!, descriptor.pressed ?? 'off')
       case 'link':
         return name === 'set'
@@ -1303,6 +1321,84 @@ export class EditorJsController implements EditorController {
     for (const block of touched) block.dispatchChange()
     this.focus(target)
     return this.#accepted(this.captureSelection() ?? target)
+  }
+
+  /**
+   * Whether a mark is on at the caret for what is typed next: what the person switched, else what the text
+   * at the caret has.
+   */
+  #caretPressed(mark: string, target: SelectionTarget): MarkState {
+    if (target.kind !== 'caret') return this.#markState(mark, target)
+    const switched = this.#typing.get(mark)
+    if (switched !== undefined && this.#typingHere(target)) return switched === 'add' ? 'on' : 'off'
+    return this.#markState(mark, target)
+  }
+
+  #typingHere(target: SelectionTarget): boolean {
+    const at = this.#typingAt
+    return (
+      target.kind === 'caret' &&
+      at !== null &&
+      at.blockId === target.at.blockId &&
+      at.offset === target.at.offset
+    )
+  }
+
+  /** Mod+B with nothing selected: bold for what is typed next, or no longer bold, until it is switched back. */
+  #toggleTyping(mark: string, target: SelectionTarget, pressed: MarkState): ExecuteResult {
+    if (target.kind !== 'caret') return refuse('not-applicable', 'Select text to format it')
+    if (!this.#typingHere(target)) {
+      this.#typing.clear()
+      this.#typingAt = { blockId: target.at.blockId, offset: target.at.offset }
+    }
+    this.#typing.set(mark, pressed === 'on' ? 'remove' : 'add')
+    // Turned back to what the text already has: nothing to do for it.
+    if (this.#markState(mark, target) === (this.#typing.get(mark) === 'add' ? 'on' : 'off')) this.#typing.delete(mark)
+    this.#publish()
+    return this.#accepted(this.captureSelection() ?? target)
+  }
+
+  /** A caret that has left the place the switches were made for takes them with it. */
+  #dropTypingMarksAway(): void {
+    // The caret moving on as a character goes in is not the caret leaving.
+    if (this.#typing.size === 0 || this.#typedFrom !== null) return
+    const now = this.captureSelection()
+    // No selection in the editor at this moment (it is being replaced, or is elsewhere) says nothing yet.
+    if (now !== null && (now.kind !== 'caret' || !this.#typingHere(now))) {
+      this.#typing.clear()
+      this.#typingAt = null
+    }
+  }
+
+  #beforeTyped(event: InputEvent): void {
+    this.#typedFrom = null
+    if (this.#typing.size === 0 || event.isComposing || !event.inputType.startsWith('insertText')) return
+    const now = this.captureSelection()
+    if (now?.kind === 'caret' && this.#typingHere(now)) {
+      this.#typedFrom = { blockId: now.at.blockId, offset: now.at.offset }
+    }
+  }
+
+  /** What was just typed takes the marks switched for it, and the caret stays after it. */
+  #typed(): void {
+    const from = this.#typedFrom
+    this.#typedFrom = null
+    if (from === null || this.#typing.size === 0) return
+    const now = this.captureSelection()
+    if (now?.kind !== 'caret' || now.at.blockId !== from.blockId || now.at.offset <= from.offset) return
+    const range: SelectionTarget = {
+      kind: 'range',
+      documentId: now.documentId,
+      revision: now.revision,
+      unit: now.unit,
+      start: { blockId: from.blockId, offset: from.offset },
+      end: { blockId: now.at.blockId, offset: now.at.offset },
+    }
+    for (const [mark, change] of this.#typing) {
+      this.#editSlices(range, (input, start, end) => applyMark(input, this.#marks, mark, start, end, { type: change }))
+    }
+    this.#typingAt = { blockId: now.at.blockId, offset: now.at.offset }
+    this.focus(now)
   }
 
   #toggleMark(mark: string, target: SelectionTarget, pressed: MarkState) {
