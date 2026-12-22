@@ -130,6 +130,14 @@ const open = (container: HTMLElement, panel: string) =>
     details.dispatchEvent(new Event('toggle'))
   })
 
+/** What a browser does when a person comes back to this tab. */
+const returnToWindow = () =>
+  act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+
 const summary = (over: Partial<Parameters<typeof summarize>[0]> = {}) =>
   summarize({
     saved: true,
@@ -148,6 +156,9 @@ test('the status line names the most pressing state the owner reported', () => {
   const held = summary({ conflictCount: 2, dirty: true })
   expect(held.title).toBe('2 edits are held for review')
   expect(held.tone).toBe('pending')
+  expect(summary({ conflictsUnknown: true }).title).toBe(
+    'Held edits could not be checked',
+  )
 })
 
 const unavailable: Array<[string, () => Response, string]> = [
@@ -179,7 +190,14 @@ for (const [name, answer, said] of unavailable)
     expect(container.textContent).not.toContain('No notes selected.')
     expect(container.querySelector('button')).toBeNull()
     expect(container.querySelector('[role="alert"]')).toBeNull()
-    expect(sent.map((call) => call.path)).toEqual([ROOT])
+    const asked = () =>
+      sent
+        .map((call) => call.path)
+        .filter((path) => !path.endsWith('/bootstrap'))
+    expect(asked()).toEqual([ROOT])
+    // Returning to the window checks who is signed in, and asks nothing else.
+    await returnToWindow()
+    expect(asked()).toEqual([ROOT])
   })
 
 test('a profile that was never saved reads as an empty selection', async () => {
@@ -248,8 +266,32 @@ test('incoming text can be copied and is never written into the note', async () 
   await click(await button(container, 'Copy incoming text'))
   await says(container, 'Copied.')
   expect(copy).toHaveBeenCalledWith('incoming text')
-  expect(container.textContent).toContain('theorem vault personal prepare')
   expect(buttonNamed(container, 'Use incoming text')).toBeUndefined()
+
+  // The guidance for this edit and the review step name one new key and file.
+  const commands = () =>
+    [...container.querySelectorAll('code')]
+      .map((code) => code.textContent)
+      .filter((text) => text.includes(' prepare '))
+  const keyed = /--review-key (edit-\S+) --candidate-out (proposal-\S+\.json)/
+  const named = () => commands().map((text) => keyed.exec(text)!.slice(1))
+  const before = named()
+  expect(before).toHaveLength(2)
+  expect(before[0]).toEqual(before[1]!)
+
+  // Both move on once a file has been previewed, whatever the answer.
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.defineProperty(input, 'files', {
+    value: [new File(['{}'], 'proposal.json')],
+    configurable: true,
+  })
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await click(await button(container, 'Preview edit'))
+  await says(container, 'does not match your current personal selection')
+  await waitFor(() => named()[0]![0] !== before[0]![0])
+  expect(named()[0]).toEqual(named()[1]!)
 
   await click(await button(container, 'Keep Theorem text'))
   // Focus is on the confirmation, and the conflict is still open.
@@ -415,8 +457,9 @@ test('held edits attached to no person are counted, never listed', async () => {
   const container = await mount()
   await says(container, '2 held edits are not attached to any person')
   expect(container.textContent).toContain(
-    'Settings cannot recover them; the text stays on the server.',
+    'so Settings cannot show or recover them.',
   )
+  expect(container.textContent).not.toContain('administrator')
   // The person's own edit is still the only one listed and counted as theirs.
   expect(container.textContent).toContain('1 edit is held for review')
   expect(container.querySelectorAll('li details')).toHaveLength(1)
@@ -428,22 +471,102 @@ test('held edits attached to no person are counted, never listed', async () => {
   await says(container, 'One held edit is not attached to any person')
 })
 
-test('a closed review panel says when held edits need an administrator', async () => {
+test('a closed review panel says how many held edits it cannot show', async () => {
   serve((call) =>
     call.path === CONFLICTS
       ? Response.json({ conflicts: [], heldWithoutPerson: 1 })
       : undefined,
   )
   const container = await mount()
-  await says(container, 'Needs an administrator')
+  await says(container, '1 not shown here')
   expect(container.textContent).toContain(
     'No edits of yours are being held for review.',
   )
 })
 
-test('a server that reports no count says nothing about an administrator', async () => {
+test('a server that reports no count says nothing about unattached edits', async () => {
   serve(() => undefined)
   const container = await mount()
   await says(container, 'No edits of yours are being held for review.')
-  expect(container.textContent).not.toContain('administrator')
+  expect(container.textContent).not.toContain('not shown here')
+  expect(container.textContent).not.toContain('attached to any person')
+})
+
+test('a first save says there is no earlier selection', async () => {
+  const sent = serve((call) => {
+    if (call.path !== ROOT) return undefined
+    return call.method === 'PUT'
+      ? Response.json({ revision: 1, documentIds: ['doc-plan'] })
+      : problem(404, 'not_found')
+  })
+  const container = await mount()
+  await click(await button(container, 'Choose notes'))
+  const box = await waitFor(() => container.querySelector('label input'))
+  await click(box)
+  await click(await button(container, 'Save selection'))
+  await says(container, 'Selection saved')
+  const saved = sent.find((call) => call.method === 'PUT')!
+  expect(saved.body.expectedRevision).toBeNull()
+  expect(saved.body.documentIds).toEqual(['doc-plan'])
+})
+
+test('a conflict list that fails to load is not counted as none', async () => {
+  let down = true
+  serve((call) =>
+    call.path === CONFLICTS && down
+      ? problem(500, 'store detail that stays private')
+      : undefined,
+  )
+  const container = await mount()
+  await says(container, 'Held edits could not be checked')
+  expect(container.textContent).toContain('Could not check')
+  expect(container.textContent).not.toContain('Selection saved')
+  expect(container.textContent).not.toContain(
+    'No edits of yours are being held',
+  )
+  expect(container.textContent).not.toContain('store detail')
+  down = false
+  await click(await button(container, 'Retry conflicts'))
+  await says(container, 'No edits of yours are being held for review.')
+  expect(container.textContent).toContain('Selection saved')
+})
+
+test('a failed re-read keeps unsaved ticks and the conflicts already listed', async () => {
+  let down = false
+  serve((call) => {
+    if (down && (call.path === ROOT || call.path === CONFLICTS))
+      return problem(503, 'unavailable')
+    if (call.path === CONFLICTS) return Response.json({ conflicts: [held] })
+    if (call.path === '/api/files/v1/content')
+      return Response.json(content('current text'))
+    return undefined
+  })
+  const container = await mount()
+  await click(await button(container, 'Choose notes'))
+  const box = () =>
+    waitFor(() => container.querySelector<HTMLInputElement>('label input'))
+  await click(await box())
+  expect((await box()).checked).toBe(false)
+  down = true
+  await act(async () => {
+    await clients.at(-1)!.refetchQueries()
+  })
+  await says(container, 'Theorem could not complete this just now.')
+  expect((await box()).checked).toBe(false)
+  expect(buttonNamed(container, 'Save selection')!.disabled).toBe(false)
+  expect(container.querySelectorAll('li details')).toHaveLength(1)
+})
+
+test('a sign-in check that fails at first can be retried', async () => {
+  let down = true
+  serve((call) =>
+    call.path.endsWith('/bootstrap') && down
+      ? problem(503, 'unavailable')
+      : undefined,
+  )
+  const container = await mount()
+  const retry = await button(container, 'Retry')
+  down = false
+  await click(retry)
+  await says(container, '1 note selected')
 })

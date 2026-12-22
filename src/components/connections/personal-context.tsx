@@ -9,10 +9,11 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 import {
+  AccountChanged,
   applyProposal,
+  explain,
   isUnserved,
   listConflicts,
   listNotes,
@@ -28,7 +29,18 @@ import {
 import type { Candidate, Profile, ProfileState } from './personal-context-api'
 import { HeldConflicts } from './personal-context-conflicts'
 import { History } from './personal-context-history'
-import { Compare, ConfirmAction, Panel } from './personal-context-parts'
+import {
+  OwnerContext,
+  useOwner,
+  useSessionOwner,
+} from './personal-context-owner'
+import {
+  Compare,
+  ConfirmAction,
+  Panel,
+  useProposalCommand,
+} from './personal-context-parts'
+import type { ProposalCommand } from './personal-context-parts'
 import { StatusLine, summarize } from './personal-context-status'
 import type { PanelId } from './personal-context-status'
 
@@ -42,8 +54,52 @@ const UNAVAILABLE = {
 }
 
 export function PersonalContextSection() {
+  const session = useSessionOwner()
+  return (
+    <SettingsSection
+      title="Personal context"
+      description="Choose which of your notes make up your personal context. Write them to an ordinary folder, edit them with any tool, and review every change before it is applied. No model key is needed."
+    >
+      <p role="status" className={session.switched ? 'text-sm' : 'sr-only'}>
+        {session.switched
+          ? 'The signed-in account changed. What was on screen for the earlier account has been cleared.'
+          : ''}
+      </p>
+      {session.owner !== undefined ? (
+        // Nothing on screen outlives the person it was read for.
+        <OwnerContext.Provider key={session.owner} value={session.owner}>
+          <Selection />
+        </OwnerContext.Provider>
+      ) : session.error ? (
+        <Failed error={session.error} onRetry={session.retry} />
+      ) : (
+        <p role="status">Checking your selection…</p>
+      )}
+    </SettingsSection>
+  )
+}
+
+function Failed({
+  error,
+  onRetry,
+}: {
+  error: unknown
+  onRetry: () => unknown
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="alert">{explain(error)}</p>
+      <Button size="sm" variant="outline" onClick={() => void onRetry()}>
+        Retry
+      </Button>
+    </div>
+  )
+}
+
+function Selection() {
+  const owner = useOwner()
   const profile = useQuery({
-    queryKey: personalKeys.profile,
+    queryKey: personalKeys(owner).profile,
     retry: false,
     queryFn: readProfile,
     // An unavailable answer is not asked for again when the window regains focus.
@@ -54,32 +110,28 @@ export function PersonalContextSection() {
   // person where they were.
   const [panels, setPanels] = useState<Panels>({})
   const justSavedRef = useRef(false)
+  // What was read before stays, with its review and unsaved ticks, when reading
+  // it again fails. A lapsed sign-in is the exception.
+  const data = statusOf(profile.error) === 401 ? undefined : profile.data
+  if (profile.isPending) return <p role="status">Checking your selection…</p>
   return (
-    <SettingsSection
-      title="Personal context"
-      description="Choose which of your notes make up your personal context. Write them to an ordinary folder, edit them with any tool, and review every change before it is applied. No model key is needed."
-    >
-      {profile.isPending ? (
-        <p role="status">Checking your selection…</p>
-      ) : profile.error ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="alert">{describeError(profile.error, 'Files')}</p>
-          <Button size="sm" variant="outline" onClick={() => profile.refetch()}>
-            Retry
-          </Button>
-        </div>
-      ) : !profile.data.available ? (
-        <p role="status">{UNAVAILABLE[profile.data.why]}</p>
-      ) : (
-        <Journey
-          key={profile.data.profile?.revision ?? 'new'}
-          profile={profile.data.profile}
-          panels={panels}
-          setPanels={setPanels}
-          justSavedRef={justSavedRef}
-        />
+    <>
+      {profile.error && (
+        <Failed error={profile.error} onRetry={() => profile.refetch()} />
       )}
-    </SettingsSection>
+      {data &&
+        (!data.available ? (
+          <p role="status">{UNAVAILABLE[data.why]}</p>
+        ) : (
+          <Journey
+            key={data.profile?.revision ?? 'new'}
+            profile={data.profile}
+            panels={panels}
+            setPanels={setPanels}
+            justSavedRef={justSavedRef}
+          />
+        ))}
+    </>
   )
 }
 
@@ -95,22 +147,26 @@ function Journey({
   justSavedRef: RefObject<boolean>
 }) {
   const client = useQueryClient()
+  const owner = useOwner()
+  const keys = personalKeys(owner)
   const [selected, setSelected] = useState(
     () => new Set(profile?.documentIds ?? []),
   )
   const [showNotes, setShowNotes] = useState(false)
   const openFolder = useOpenFolder()
   const notes = useQuery({
-    queryKey: personalKeys.notes,
+    queryKey: keys.notes,
     enabled: showNotes,
     retry: false,
     queryFn: listNotes,
   })
   const conflicts = useQuery({
-    queryKey: personalKeys.conflicts,
+    queryKey: keys.conflicts,
     retry: false,
     queryFn: listConflicts,
   })
+  // One key and file for the next proposal, wherever its command is printed.
+  const proposal = useProposalCommand()
   // The server replays a save by its key and body. Saving the same thing again
   // after a lost reply then answers with what was saved, not a stale revision.
   const lastSave = useRef<{ body: string; key: string }>(undefined)
@@ -129,11 +185,11 @@ function Journey({
       const text = JSON.stringify(body)
       if (lastSave.current?.body !== text)
         lastSave.current = { body: text, key: crypto.randomUUID() }
-      return saveSelection(body, lastSave.current.key)
+      return saveSelection(owner, body, lastSave.current.key)
     },
     onSuccess: (saved) => {
       justSavedRef.current = true
-      client.setQueryData(personalKeys.profile, {
+      client.setQueryData(keys.profile, {
         available: true,
         profile: saved,
       } satisfies ProfileState)
@@ -148,7 +204,7 @@ function Journey({
       ?.focus()
   }, [justSavedRef])
   const preview = useMutation({
-    mutationFn: () => previewSelection(profile?.revision),
+    mutationFn: () => previewSelection(owner, profile?.revision),
   })
   const differs = (choice: Set<string>, saved: string[] = []) =>
     choice.size !== saved.length || saved.some((id) => !choice.has(id))
@@ -156,6 +212,9 @@ function Journey({
   const unsaved = dirty || (!profile && !!selected.size)
   // A conflict list this server does not serve counts as none.
   const conflictCount = conflicts.data?.conflicts.length ?? 0
+  // A list that could not be read is unknown, not empty.
+  const conflictsUnknown =
+    !conflicts.data && !!conflicts.error && !isUnserved(conflicts.error)
   // Not this person's to list, but the panel says they are there while closed.
   const unattached = conflicts.data?.heldWithoutPerson ?? 0
 
@@ -184,6 +243,7 @@ function Journey({
           dirty: unsaved,
           selectedCount: selected.size,
           conflictCount,
+          conflictsUnknown,
         })}
         onShow={show}
       />
@@ -295,10 +355,7 @@ function Journey({
           <p role="alert">
             {statusOf(selection.error) === 412
               ? 'The selection was changed somewhere else. Reload this page, then choose again.'
-              : describeError(
-                  selection.error ?? preview.error ?? notes.error,
-                  'Files',
-                )}
+              : explain(selection.error ?? preview.error ?? notes.error)}
           </p>
         )}
         {preview.isPending && <p role="status">Preparing the preview…</p>}
@@ -329,17 +386,20 @@ function Journey({
         hint={
           conflictCount
             ? `${conflictCount} held`
-            : unattached
-              ? 'Needs an administrator'
-              : undefined
+            : conflictsUnknown
+              ? 'Could not check'
+              : unattached
+                ? `${unattached} not shown here`
+                : undefined
         }
       >
-        {profile && <ReviewFile profile={profile} />}
+        {profile && <ReviewFile profile={profile} proposal={proposal} />}
         <h3 className="font-medium">Held conflicts</h3>
         {conflicts.error && isUnserved(conflicts.error) ? (
           <p>This Theorem server does not keep a list of held conflicts.</p>
         ) : (
           <HeldConflicts
+            proposal={proposal}
             conflicts={conflicts}
             documentIds={profile?.documentIds ?? []}
           />
@@ -386,9 +446,18 @@ function Choice({
   )
 }
 
-function ReviewFile({ profile }: { profile: Profile }) {
+function ReviewFile({
+  profile,
+  proposal,
+}: {
+  profile: Profile
+  proposal: ProposalCommand
+}) {
   const client = useQueryClient()
+  const owner = useOwner()
   const picker = useRef<HTMLInputElement>(null)
+  const result = useRef<HTMLParagraphElement>(null)
+  const unconfirmed = useRef<HTMLParagraphElement>(null)
   const [file, setFile] = useState<File>()
   const reviewed = useMutation({
     mutationFn: async (input: File) => {
@@ -396,10 +465,12 @@ function ReviewFile({ profile }: { profile: Profile }) {
         throw new Error(
           'This review file is too large for Settings. Review it with the local vault command.',
         )
-      const bundle = JSON.parse(await input.text()) as {
-        profileId?: string
-        candidate?: Candidate
-      } | null
+      let bundle: { profileId?: string; candidate?: Candidate } | null
+      try {
+        bundle = JSON.parse(await input.text())
+      } catch {
+        throw new Error('This file is not a personal context review file.')
+      }
       const candidate = bundle?.candidate
       const profileId = bundle?.profileId
       if (typeof profileId === 'string' && profileId !== 'personal')
@@ -427,19 +498,23 @@ function ReviewFile({ profile }: { profile: Profile }) {
         archive: candidate.archive,
         changes: candidate.changes,
       }
-      const answer = await reviewProposal(checked)
+      const answer = await reviewProposal(owner, checked)
       return { checked, answer }
     },
+    // Whatever the answer, another proposal needs another key and file.
+    onSettled: () => proposal.next(),
   })
   const approved = useMutation({
     mutationFn: ({ checked, answer }: NonNullable<typeof reviewed.data>) =>
-      applyProposal(checked, answer.digest),
+      applyProposal(owner, checked, answer.digest),
     // A refusal can follow a partial effect, so the lists are read again
     // either way.
     onSettled: () =>
       Promise.all(
         ['conflicts', 'revisions', 'content'].map((list) =>
-          client.invalidateQueries({ queryKey: ['personal-context', list] }),
+          client.invalidateQueries({
+            queryKey: ['personal-context', owner, list],
+          }),
         ),
       ),
   })
@@ -450,6 +525,18 @@ function ReviewFile({ profile }: { profile: Profile }) {
   useEffect(() => {
     if (stale) previewEdit.current?.focus()
   }, [stale])
+  // A lost reply: the result is unknown and the same apply can be sent again.
+  const lost =
+    !!approved.error &&
+    !(approved.error instanceof AccountChanged) &&
+    !((statusOf(approved.error) ?? 500) < 500)
+  // The buttons pressed are gone or were disabled, so focus is put on the answer.
+  useEffect(() => {
+    if (approved.data) result.current?.focus()
+  }, [approved.data])
+  useEffect(() => {
+    if (lost) unconfirmed.current?.focus()
+  }, [lost])
   const review = stale ? undefined : reviewed.data
   const plan = review?.answer.plan
   const changes = plan
@@ -467,6 +554,7 @@ function ReviewFile({ profile }: { profile: Profile }) {
     if (picker.current) picker.current.value = ''
     reviewed.reset()
     approved.reset()
+    picker.current?.focus()
   }
   return (
     <div className="flex min-w-0 flex-col gap-3 border-b border-separator pb-3">
@@ -475,11 +563,16 @@ function ReviewFile({ profile }: { profile: Profile }) {
         Save a proposal from your folder. This works offline and needs no
         sign-in:{' '}
         <code className="wrap-anywhere">
-          theorem vault personal prepare ./personal-context --review-key
-          first-edit --candidate-out proposal.json
+          {proposal.command('./personal-context')}
         </code>
         . Preview the file here to see the exact text before anything is
         written.
+      </p>
+      <p className="text-sm text-ink-muted">
+        Each proposal needs its own review key and file name. The command above
+        changes after you preview one; if you ran it and did not preview the
+        file, change both. After applying, write your selection into a new
+        folder before you edit again.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -508,9 +601,10 @@ function ReviewFile({ profile }: { profile: Profile }) {
           Preview edit
         </Button>
       </div>
-      {reviewed.isPending && <p role="status">Checking the edit…</p>}
       {(reviewed.error || approved.error) && (
         <p role="alert">
+          {statusOf(reviewed.error) === 409 &&
+            'Theorem would not accept this proposal, and nothing was written. If its review key was used before, prepare it again with the command above. '}
           {statusOf(reviewed.error) === 412 &&
             'The selection changed after this file was prepared, so nothing was written. Prepare the file again from the current selection. '}
           {/* Only a change that alters the reviewed plan is refused. */}
@@ -518,13 +612,13 @@ function ReviewFile({ profile }: { profile: Profile }) {
             'Something changed after your review that changes what would be written, so nothing was written. Preview the file again to see where it stands. '}
           {statusOf(approved.error) === 409 &&
             'That review is no longer current. Preview the file again. '}
-          {describeError(reviewed.error ?? approved.error, 'Files')}
+          {explain(reviewed.error ?? approved.error)}
         </p>
       )}
       {/* The server resumes an application by its review digest, so a lost
           reply is retried with the same one. */}
-      {approved.error && !((statusOf(approved.error) ?? 500) < 500) && (
-        <p>
+      {lost && (
+        <p ref={unconfirmed} tabIndex={-1}>
           Theorem did not confirm the result. Choose Apply again: the same
           reviewed change is not applied twice.
         </p>
@@ -549,7 +643,7 @@ function ReviewFile({ profile }: { profile: Profile }) {
             </li>
           ))}
           {plan.conflicts.map(({ path, detail }) => (
-            <li key={`conflict/${path}`} role="alert">
+            <li key={`conflict/${path}`}>
               Conflict: {path} · {detail}
             </li>
           ))}
@@ -628,7 +722,16 @@ function ReviewFile({ profile }: { profile: Profile }) {
           </Button>
         </div>
       )}
-      {approved.data && <p role="status">{outcome(approved.data)}</p>}
+      {/* Present before anything is said in it, so that it is announced. */}
+      <p ref={result} role="status" tabIndex={-1} className="empty:sr-only">
+        {reviewed.isPending
+          ? 'Checking the edit…'
+          : approved.isPending
+            ? 'Applying…'
+            : approved.data
+              ? outcome(approved.data)
+              : ''}
+      </p>
     </div>
   )
 }
@@ -656,8 +759,9 @@ const counted = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`
 
 /** What Theorem holds at a conflicting path, before anything is held. */
 function CurrentNote({ path }: { path: string }) {
+  const keys = personalKeys(useOwner())
   const current = useQuery({
-    queryKey: personalKeys.content(path),
+    queryKey: keys.content(path),
     retry: false,
     queryFn: () => readNote(path),
   })
@@ -667,9 +771,7 @@ function CurrentNote({ path }: { path: string }) {
         Current text in Theorem: {path}
       </summary>
       {current.isLoading && <p role="status">Reading the current note…</p>}
-      {current.error && (
-        <p role="alert">{describeError(current.error, 'Files')}</p>
-      )}
+      {current.error && <p role="alert">{explain(current.error)}</p>}
       {current.data !== undefined && (
         <pre
           tabIndex={0}

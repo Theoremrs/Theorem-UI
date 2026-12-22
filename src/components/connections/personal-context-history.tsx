@@ -4,14 +4,15 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
 import {
+  explain,
   listNotes,
   listRevisions,
   personalKeys,
   readRevision,
 } from './personal-context-api'
 import type { RevisionEntry } from './personal-context-api'
+import { useOwner } from './personal-context-owner'
 import { Compare } from './personal-context-parts'
 
 const PAGE = 10
@@ -32,8 +33,9 @@ export function History({
   active: boolean
   documentIds: string[]
 }) {
+  const keys = personalKeys(useOwner())
   const notes = useQuery({
-    queryKey: personalKeys.notes,
+    queryKey: keys.notes,
     enabled: active && !!documentIds.length,
     retry: false,
     queryFn: listNotes,
@@ -55,7 +57,7 @@ export function History({
       )}
       {notes.error && (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="alert">{describeError(notes.error, 'Files')}</p>
+          <p role="alert">{explain(notes.error)}</p>
           <Button size="sm" variant="outline" onClick={() => notes.refetch()}>
             Retry
           </Button>
@@ -97,16 +99,17 @@ export function History({
 function Revisions({ documentId, name }: { documentId: string; name: string }) {
   const [shown, setShown] = useState(PAGE)
   const [inspected, setInspected] = useState<number>()
+  const keys = personalKeys(useOwner())
   const revisions = useQuery({
-    queryKey: personalKeys.revisions(documentId),
+    queryKey: keys.revisions(documentId),
     retry: false,
     queryFn: () => listRevisions(documentId),
   })
   if (revisions.isPending) return <p role="status">Loading history…</p>
-  if (revisions.error)
+  if (revisions.error && !revisions.data)
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <p role="alert">{describeError(revisions.error, 'document')}</p>
+        <p role="alert">{explain(revisions.error, 'document')}</p>
         <Button size="sm" variant="outline" onClick={() => revisions.refetch()}>
           Retry history
         </Button>
@@ -163,15 +166,16 @@ function Revision({
   open: boolean
   onToggle: () => void
 }) {
+  const keys = personalKeys(useOwner())
   const text = useQuery({
-    queryKey: personalKeys.revision(documentId, entry.revision),
+    queryKey: keys.revision(documentId, entry.revision),
     enabled: open,
     retry: false,
     staleTime: Infinity,
     queryFn: () => readRevision(documentId, entry.revision),
   })
   const before = useQuery({
-    queryKey: personalKeys.revision(documentId, previous ?? 0),
+    queryKey: keys.revision(documentId, previous ?? 0),
     enabled: open && previous !== undefined,
     retry: false,
     staleTime: Infinity,
@@ -197,7 +201,7 @@ function Revision({
           {open ? 'Hide changes' : 'Show changes'}
         </Button>
       </div>
-      {open && error && <p role="alert">{describeError(error, 'document')}</p>}
+      {open && error && <p role="alert">{explain(error, 'document')}</p>}
       {open && !error && (text.isPending || before.isLoading) && (
         <p role="status">Loading revision…</p>
       )}

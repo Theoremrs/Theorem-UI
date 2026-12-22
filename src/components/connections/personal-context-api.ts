@@ -4,22 +4,40 @@
 // this module, for a regenerated SDK client to replace.
 import { TheoremError } from '@theoremharness/sdk'
 import { fromBase64 } from '@/lib/blocks/state'
-import { mutate, theorem } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  describeError,
+  Theorem,
+  theorem,
+} from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 
 export const PERSONAL_SCHEMA = 'theorem-personal-context/1'
 const FILES_SCHEMA = 'theorem-files/1'
 const PERSONAL_ROOT = '/api/files/v1/personal-context/profiles/personal'
 
-export const personalKeys = {
-  profile: ['personal-context', 'personal'] as const,
-  notes: ['personal-context', 'selectable-notes'] as const,
-  conflicts: ['personal-context', 'conflicts'] as const,
-  content: (path: string) => ['personal-context', 'content', path] as const,
+/** Every read is cached for one person, so another never sees it. */
+export const personalKeys = (owner: string) => ({
+  profile: ['personal-context', owner, 'personal'] as const,
+  notes: ['personal-context', owner, 'selectable-notes'] as const,
+  conflicts: ['personal-context', owner, 'conflicts'] as const,
+  content: (path: string) =>
+    ['personal-context', owner, 'content', path] as const,
   revisions: (documentId: string) =>
-    ['personal-context', 'revisions', documentId] as const,
+    ['personal-context', owner, 'revisions', documentId] as const,
   revision: (documentId: string, position: number) =>
-    ['personal-context', 'revision', documentId, position] as const,
+    ['personal-context', owner, 'revision', documentId, position] as const,
+})
+
+/** Who a session belongs to, as one comparable string. */
+export const ownerOf = (
+  session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>>,
+) => JSON.stringify([session.tenantId ?? '', session.principalId ?? ''])
+
+export class AccountChanged extends Error {
+  constructor() {
+    super('The signed-in account changed, so nothing was sent.')
+  }
 }
 
 export type Profile = {
@@ -42,15 +60,36 @@ export type NoteEntry = {
   readOnly?: boolean
 }
 
-/** `key` repeats an earlier write's idempotency key, so the server replays it. */
-const change = <T>(path: string, method: string, body: unknown, key?: string) =>
-  mutate((headers) =>
-    theoremJson<T>(path, {
+/**
+ * One write for the person the screen was built for. Who is signed in is asked
+ * again before every attempt, so neither a switch made in another tab nor the
+ * resend after a 403 can send one person's body as another. `key` repeats an
+ * earlier write's idempotency key, so the server replays it.
+ */
+async function change<T>(
+  owner: string,
+  path: string,
+  method: string,
+  body: unknown,
+  key: string = crypto.randomUUID(),
+): Promise<T> {
+  const attempt = async () => {
+    const session = await bootstrap(true)
+    if (ownerOf(session) !== owner) throw new AccountChanged()
+    return theoremJson<T>(path, {
       method,
       body,
-      headers: key ? { ...headers, 'Idempotency-Key': key } : headers,
-    }),
-  )
+      headers: { 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key },
+    })
+  }
+  try {
+    return await attempt()
+  } catch (error) {
+    // The token lives in server memory, so a 403 is tried once more.
+    if (statusOf(error) !== 403) throw error
+    return attempt()
+  }
+}
 
 const problemCode = (error: TheoremError) =>
   error.body && typeof error.body === 'object'
@@ -73,6 +112,36 @@ export const isUnserved = (error: unknown) =>
 
 export const statusOf = (error: unknown) =>
   error instanceof TheoremError ? error.statusCode : undefined
+
+/**
+ * What to tell a person about a failure. The server's own words are shown only
+ * for a refusal (4xx); a fault of the server's shows fixed wording and the
+ * reference number.
+ */
+export function explain(
+  error: unknown,
+  service: 'Files' | 'document' = 'Files',
+): string {
+  const status = statusOf(error)
+  if (status !== undefined && status < 500) return describeError(error, service)
+  if (status !== undefined) {
+    const body = (error as TheoremError).body as
+      { correlationId?: unknown } | undefined
+    const reference = body?.correlationId
+    const said = 'Theorem could not complete this just now. Try again shortly.'
+    return typeof reference === 'string' && reference
+      ? `${said} Reference: ${reference}`
+      : said
+  }
+  // A failed or unreadable request. Anything else was worded in this module.
+  if (
+    error instanceof TheoremError ||
+    error instanceof TypeError ||
+    error instanceof SyntaxError
+  )
+    return 'Theorem could not be reached. Check your connection and try again.'
+  return error instanceof Error ? error.message : String(error)
+}
 
 const isProfile = (value: unknown): value is Profile =>
   !!value &&
@@ -108,15 +177,21 @@ export type Selection = {
   window?: Profile['window']
 }
 
-export const saveSelection = (selection: Selection, key: string) =>
-  change<Profile>(PERSONAL_ROOT, 'PUT', selection, key)
+export const saveSelection = (
+  owner: string,
+  selection: Selection,
+  key: string,
+) => change<Profile>(owner, PERSONAL_ROOT, 'PUT', selection, key)
 
 export type SelectionPreview = {
   documents: Array<{ path: string; revision: { position: number } }>
 }
 
-export const previewSelection = (profileRevision: number | undefined) =>
-  change<SelectionPreview>(PERSONAL_ROOT + '/previews', 'POST', {
+export const previewSelection = (
+  owner: string,
+  profileRevision: number | undefined,
+) =>
+  change<SelectionPreview>(owner, PERSONAL_ROOT + '/previews', 'POST', {
     schema: PERSONAL_SCHEMA,
     profileRevision,
   })
@@ -157,12 +232,16 @@ export type Application = {
   conflicts: NoteConflict[]
 }
 
-export const reviewProposal = (candidate: Candidate) =>
-  change<NoteReview>(PERSONAL_ROOT + '/reviews', 'POST', candidate)
+export const reviewProposal = (owner: string, candidate: Candidate) =>
+  change<NoteReview>(owner, PERSONAL_ROOT + '/reviews', 'POST', candidate)
 
 /** Applies only what the review with this digest showed. */
-export const applyProposal = (candidate: Candidate, reviewedDigest: string) =>
-  change<Application>(PERSONAL_ROOT + '/applications', 'POST', {
+export const applyProposal = (
+  owner: string,
+  candidate: Candidate,
+  reviewedDigest: string,
+) =>
+  change<Application>(owner, PERSONAL_ROOT + '/applications', 'POST', {
     ...candidate,
     reviewedDigest,
   })
@@ -233,8 +312,9 @@ export const listConflicts = async (): Promise<ConflictList> => {
   }
 }
 
-export const closeConflict = (id: string) =>
+export const closeConflict = (owner: string, id: string) =>
   change<unknown>(
+    owner,
     `/api/files/v1/archive/conflicts/${encodeURIComponent(id)}/resolution?schema=theorem-files%2F1`,
     'POST',
     undefined,

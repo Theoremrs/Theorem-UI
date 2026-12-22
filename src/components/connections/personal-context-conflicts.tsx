@@ -5,14 +5,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
-import { closeConflict, personalKeys, readNote } from './personal-context-api'
+import {
+  closeConflict,
+  explain,
+  personalKeys,
+  readNote,
+} from './personal-context-api'
 import type {
   ConflictList,
   ConflictReason,
   HeldConflict,
 } from './personal-context-api'
+import { useOwner } from './personal-context-owner'
 import { Compare, ConfirmAction, CopyText } from './personal-context-parts'
+import type { ProposalCommand } from './personal-context-parts'
 
 // A newer server may name a reason this build does not know.
 const REASONS: Partial<Record<string, string>> = {
@@ -27,34 +33,38 @@ const REASONS: Partial<Record<string, string>> = {
 export function HeldConflicts({
   conflicts,
   documentIds,
+  proposal,
 }: {
+  proposal: ProposalCommand
   conflicts: UseQueryResult<ConflictList>
   documentIds: string[]
 }) {
   const [settled, setSettled] = useState<string>()
   if (conflicts.isLoading) return <p role="status">Checking for conflicts…</p>
-  if (conflicts.error)
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <p role="alert">{describeError(conflicts.error, 'Files')}</p>
-        <Button size="sm" variant="outline" onClick={() => conflicts.refetch()}>
-          Retry conflicts
-        </Button>
-      </div>
-    )
+  const failed = conflicts.error && (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="alert">{explain(conflicts.error)}</p>
+      <Button size="sm" variant="outline" onClick={() => conflicts.refetch()}>
+        Retry conflicts
+      </Button>
+    </div>
+  )
+  // A list read before stays on screen when reading it again fails.
+  if (!conflicts.data) return failed || null
   const held = conflicts.data?.conflicts ?? []
   const unattached = conflicts.data?.heldWithoutPerson ?? 0
   const selected = new Set(documentIds)
   return (
     <>
-      {settled && <p role="status">{settled}</p>}
+      <p role="status" className="empty:sr-only">
+        {settled}
+      </p>
+      {failed}
       {unattached > 0 && (
         <p>
           {unattached === 1
-            ? 'One held edit is not attached to any person, so it is'
-            : `${unattached} held edits are not attached to any person, so they are`}{' '}
-          not listed or shown here. Settings cannot recover{' '}
-          {unattached === 1 ? 'it' : 'them'}; the text stays on the server.
+            ? 'One held edit is not attached to any person, so Settings cannot show or recover it.'
+            : `${unattached} held edits are not attached to any person, so Settings cannot show or recover them.`}
         </p>
       )}
       {!held.length ? (
@@ -74,6 +84,7 @@ export function HeldConflicts({
               >
                 <Conflict
                   conflict={conflict}
+                  proposal={proposal}
                   inSelection={
                     !!conflict.documentId && selected.has(conflict.documentId)
                   }
@@ -91,32 +102,35 @@ export function HeldConflicts({
 
 function Conflict({
   conflict,
+  proposal,
   inSelection,
   only,
   onSettled,
 }: {
   conflict: HeldConflict
+  proposal: ProposalCommand
   inSelection: boolean
   only: boolean
   onSettled: (message: string | undefined) => void
 }) {
   const client = useQueryClient()
+  const owner = useOwner()
+  const keys = personalKeys(owner)
   const [open, setOpen] = useState(only)
   const current = useQuery({
-    queryKey: personalKeys.content(conflict.path),
+    queryKey: keys.content(conflict.path),
     enabled: open,
     retry: false,
     queryFn: () => readNote(conflict.path),
   })
   const keep = useMutation({
-    mutationFn: () => closeConflict(conflict.id),
+    mutationFn: () => closeConflict(owner, conflict.id),
     onMutate: () => onSettled(undefined),
     onSuccess: () =>
       onSettled(
         `Kept the Theorem text of ${conflict.path}. The conflict is closed.`,
       ),
-    onSettled: () =>
-      client.invalidateQueries({ queryKey: personalKeys.conflicts }),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.conflicts }),
   })
   const now = current.data
   const same = !!now && conflict.text === now.text
@@ -137,9 +151,7 @@ function Conflict({
           Theorem said: {conflict.detail}
         </p>
         {current.isLoading && <p role="status">Reading the current note…</p>}
-        {current.error && (
-          <p role="alert">{describeError(current.error, 'Files')}</p>
-        )}
+        {current.error && <p role="alert">{explain(current.error)}</p>}
         {now !== undefined && (
           <Compare
             name={conflict.path}
@@ -167,9 +179,13 @@ function Conflict({
               {inSelection ? (
                 <>
                   To take the incoming text, write your selection into a new
-                  folder, put this text in the note there, run{' '}
-                  <code>theorem vault personal prepare</code> and preview that
-                  file under Review an edit. Then close this conflict.
+                  folder such as <code>{proposal.folder}</code>, put this text
+                  in the note there, run{' '}
+                  <code className="wrap-anywhere">
+                    {proposal.command(proposal.folder)}
+                  </code>{' '}
+                  and preview that file under Review an edit. Then close this
+                  conflict.
                 </>
               ) : (
                 <>
@@ -181,7 +197,7 @@ function Conflict({
             <CopyText label="Copy incoming text" text={conflict.text} />
           </>
         )}
-        {keep.error && <p role="alert">{describeError(keep.error, 'Files')}</p>}
+        {keep.error && <p role="alert">{explain(keep.error)}</p>}
         <div className="flex flex-wrap items-start gap-2">
           <ConfirmAction
             label={same ? 'Close conflict' : 'Keep Theorem text'}

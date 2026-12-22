@@ -1,6 +1,6 @@
 // SOURCING: native <details> for disclosure (keyboard and screen reader support
 // without script), ui/text-diff for the change view, ui/button for actions.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -143,6 +143,7 @@ export function ConfirmAction({
   onConfirm: () => void
 }) {
   const [asking, setAsking] = useState(false)
+  const explains = useId()
   const confirm = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const returning = useRef(false)
@@ -178,12 +179,15 @@ export function ConfirmAction({
         close()
       }}
     >
-      <p className="text-sm">{explanation}</p>
+      <p id={explains} className="text-sm">
+        {explanation}
+      </p>
       <div className="flex flex-wrap gap-2">
         <Button
           ref={confirm}
           size="sm"
           disabled={disabled}
+          aria-describedby={explains}
           onClick={() => {
             close()
             onConfirm()
@@ -197,4 +201,23 @@ export function ConfirmAction({
       </div>
     </div>
   )
+}
+
+const proposalKey = () => crypto.randomUUID().slice(0, 8)
+
+/**
+ * The command that writes the next proposal. The server keeps one proposal per
+ * review key and the CLI never overwrites a file, so each proposal gets its own
+ * of both. They stay as they are until `next` is called.
+ */
+export type ProposalCommand = ReturnType<typeof useProposalCommand>
+
+export function useProposalCommand() {
+  const [key, setKey] = useState(proposalKey)
+  return {
+    folder: `./personal-context-${key}`,
+    command: (folder: string) =>
+      `theorem vault personal prepare ${folder} --review-key edit-${key} --candidate-out proposal-${key}.json`,
+    next: () => setKey(proposalKey()),
+  }
 }

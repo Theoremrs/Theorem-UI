@@ -17,11 +17,14 @@ export function summarize({
   dirty,
   selectedCount,
   conflictCount,
+  conflictsUnknown = false,
 }: {
   saved: boolean
   dirty: boolean
   selectedCount: number
   conflictCount: number
+  /** The list of held edits could not be read, which is not the same as none. */
+  conflictsUnknown?: boolean
 }): Summary {
   if (conflictCount)
     return {
@@ -36,6 +39,13 @@ export function summarize({
       title: 'Selection not saved',
       detail: 'Save it to preview these choices.',
       next: { panel: 'selection', label: 'Show selection' },
+    }
+  if (conflictsUnknown)
+    return {
+      tone: 'pending',
+      title: 'Held edits could not be checked',
+      detail: 'Open Review changes to try again.',
+      next: { panel: 'review', label: 'Show review' },
     }
   if (!saved || !selectedCount)
     return {
