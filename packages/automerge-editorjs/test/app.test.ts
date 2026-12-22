@@ -46,6 +46,13 @@ describe('an App page', () => {
     expect(appSource(A.merge(ours, peer))?.source).toBe('<p>Oh, Hello there world</p>')
     expect(reviseAppSource(ours, '<p>Hello there world</p>')).toBe(ours)
   })
+
+  test('a source whose emoji differs only in its second half is written whole, not through half a pair', () => {
+    const base = createAppPage('writer', 'src', '<p>Ship it 🚀 now</p>', 'html-app')
+    expect(appSource(reviseAppSource(base, '<p>Ship it 👍 now</p>'))?.source).toBe('<p>Ship it 👍 now</p>')
+    const smiles = createAppPage('writer', 'src', 'a😀b', 'html-app')
+    expect(appSource(reviseAppSource(smiles, 'a😁b'))?.source).toBe('a😁b')
+  })
 })
 
 describe('state collections', () => {

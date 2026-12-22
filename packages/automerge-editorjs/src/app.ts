@@ -8,6 +8,7 @@
 
 import * as A from '@automerge/automerge'
 import { blockView, createBlock, createPage, editText, outline, plainJson, putJson } from './page.ts'
+import { textEdit } from './html.ts'
 import type { PageDocument, PageRoot } from './page.ts'
 
 export const APP_KIND = 'theorem.app'
@@ -54,21 +55,9 @@ export function createAppPage(actor: string, blockId: string, source: string, fo
 export function reviseAppSource(doc: PageDocument, source: string): PageDocument {
   const app = appSource(doc)
   if (app === null) throw new Error('This App uses an unsupported page layout')
-  const before = app.source
-  if (before === source) return doc
-  let start = 0
-  const shorter = Math.min(before.length, source.length)
-  while (start < shorter && before[start] === source[start]) start += 1
-  let end = 0
-  while (
-    end < shorter - start &&
-    before[before.length - 1 - end] === source[source.length - 1 - end]
-  ) {
-    end += 1
-  }
-  return A.change(doc, (draft) =>
-    editText(draft, app.blockId, start, before.length - start - end, source.slice(start, source.length - end)),
-  )
+  const edit = textEdit(app.source, source)
+  if (edit === null) return doc
+  return A.change(doc, (draft) => editText(draft, app.blockId, edit.index, edit.remove, edit.insert))
 }
 
 type Holder = Record<string, unknown>

@@ -39,6 +39,34 @@ describe('diffs', () => {
     expect(textEdit('abc', 'abXc')).toEqual({ index: 2, remove: 0, insert: 'X' })
   })
 
+  test('any two texts of emoji, joiners and combining marks differ by one splice that never leaves half a pair', () => {
+    // The pieces a person types: single and paired code units, a skin tone, a joined family, a combining accent.
+    const pieces = ['a', 'b', ' ', '😀', '😁', '👍', '👍🏽', '👨‍👩‍👧', 'e\u0301', 'é', '\u200d', '🇨🇦', '🚀']
+    let seed = 12345
+    const next = (n: number) => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296
+      return seed % n
+    }
+    const text = () => Array.from({ length: next(7) }, () => pieces[next(pieces.length)]!).join('')
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    for (let i = 0; i < 4000; i += 1) {
+      // Half the cases share a head and a tail, which is where a splice is most likely to cut a pair.
+      const from = i % 2 === 0 ? text() : `${text()}${text()}`
+      const points = Array.from(from)
+      const cut = next(points.length + 1)
+      const to = i % 2 === 0 ? text() : points.slice(0, cut).join('') + text() + points.slice(cut + next(3)).join('')
+      const edit = textEdit(from, to)
+      if (edit === null) {
+        expect(to).toBe(from)
+        continue
+      }
+      const applied = from.slice(0, edit.index) + edit.insert + from.slice(edit.index + edit.remove)
+      expect(applied).toBe(to)
+      expect(lone.test(edit.insert)).toBe(false)
+      expect(lone.test(from.slice(edit.index, edit.index + edit.remove))).toBe(false)
+    }
+  })
+
   test('mark range writes are the difference only', () => {
     const from = [{ name: 'bold', value: true as const, start: 0, end: 4 }]
     const to = [

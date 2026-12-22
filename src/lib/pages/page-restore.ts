@@ -45,28 +45,6 @@ const sameMarks = (a: readonly MarkSpan[], b: readonly MarkSpan[]) =>
       mark.end === b[index]!.end,
   )
 
-/** Make `id`'s text `text` by one splice over the part that differs. */
-function rewrite(session: PageSession, id: string, text: string) {
-  const now = blockView(session.doc, id).text
-  if (now === text) return
-  let start = 0
-  while (
-    start < now.length &&
-    start < text.length &&
-    now[start] === text[start]
-  )
-    start += 1
-  let end = 0
-  while (
-    end < now.length - start &&
-    end < text.length - start &&
-    now[now.length - 1 - end] === text[text.length - 1 - end]
-  )
-    end += 1
-  session.deleteText(id, start, now.length - start - end)
-  session.insertText(id, start, text.slice(start, text.length - end))
-}
-
 /**
  * Make the live page show what `old` (an earlier revision of the same page) showed, inside the caller's
  * batch. Returns the ids of blocks that could not keep their id (a kind change the registry does not
@@ -126,7 +104,7 @@ export function restorePage(
       )
       session.setAttrs(id, { ...cleared, ...want.attrs }, capabilities)
     }
-    rewrite(session, target, want.text)
+    session.setText(target, want.text)
     const marks = marksOf(old, id)
     const current = marksOf(session.doc, target)
     if (!sameMarks(current, marks)) {

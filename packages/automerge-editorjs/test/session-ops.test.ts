@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs'
 import { mountPage } from '../src/binding.ts'
 import type { EditorFactory, PageBinding } from '../src/binding.ts'
 import { PageEditError, pageCapabilities, type RegistrationLike } from '../src/capabilities.ts'
-import { blockView, loadPage, marksOf, outline } from '../src/page.ts'
+import * as A from '@automerge/automerge'
+import { blockView, createBlock, createPage, loadPage, marksOf, outline, setMark } from '../src/page.ts'
 import { DeferredPage, projectPage, type DeferredPageState } from '../src/projection.ts'
 import { PageSession } from '../src/session.ts'
 
@@ -393,5 +394,34 @@ describe('deferred page state', () => {
     expect(seen[1]).toMatchObject({ phase: 'hydrated', revision: page.projection.cursor, refusal: null })
     page.session.insertText('a', 0, '!')
     expect(seen.at(-1)?.revision).not.toBe(page.projection.cursor)
+  })
+})
+
+describe('setText', () => {
+  const page = (body: string) => {
+    const doc = A.change(createPage('seed'), (draft) => {
+      createBlock(draft, 'b', { kind: 'paragraph', text: body }, null, { at: 'last' })
+      setMark(draft, 'b', 0, 2, 'bold', true, 'after')
+    })
+    return new PageSession(doc)
+  }
+
+  test('writes only the stretch that differs, so a mark on the rest stays and a no-change writes nothing', () => {
+    const session = page('aa table zz')
+    expect(session.setText('b', 'aa board zz')).toBe(true)
+    expect(text(session, 'b')).toBe('aa board zz')
+    expect(marksOf(session.doc, 'b')).toContainEqual({ name: 'bold', value: true, start: 0, end: 2 })
+    const heads = session.heads()
+    expect(session.setText('b', 'aa board zz')).toBe(false)
+    expect(session.heads()).toEqual(heads)
+  })
+
+  test('an emoji that differs only in its second half is replaced whole, never left half written', () => {
+    const session = page('Ship it 🚀 now')
+    session.setText('b', 'Ship it 👍 now')
+    expect(text(session, 'b')).toBe('Ship it 👍 now')
+    session.setText('b', 'a😁b')
+    session.setText('b', 'a😀b')
+    expect(text(session, 'b')).toBe('a😀b')
   })
 })

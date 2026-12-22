@@ -25,7 +25,9 @@ interface Shape {
   readonly kind: string
   readonly attrs: Record<string, unknown>
   readonly text: string
-  readonly marks: ReadonlyArray<readonly [string, string | true, number, number]>
+  readonly marks: ReadonlyArray<
+    readonly [string, string | true, number, number]
+  >
   readonly children: readonly Shape[]
 }
 
@@ -197,20 +199,7 @@ function rewriteInPlace(
   } catch {
     return false
   }
-  if (from.text !== spec.text) {
-    let head = 0
-    const most = Math.min(from.text.length, spec.text.length)
-    while (head < most && from.text[head] === spec.text[head]) head++
-    let tail = 0
-    while (
-      tail < most - head &&
-      from.text[from.text.length - 1 - tail] ===
-        spec.text[spec.text.length - 1 - tail]
-    )
-      tail++
-    session.deleteText(id, head, from.text.length - head - tail)
-    session.insertText(id, head, spec.text.slice(head, spec.text.length - tail))
-  }
+  session.setText(id, spec.text)
   const now = normalised(marksOf(session.doc, id))
   if (JSON.stringify(now) !== JSON.stringify(to.marks)) {
     for (const [name] of now)
@@ -242,7 +231,10 @@ export function replaceBlocks(
 ): string[] {
   const old = liveBlocks(session.doc)
   const next = specs.map(specShape)
-  const pairs = anchors(old.map((block) => key(block.shape)), next.map(key))
+  const pairs = anchors(
+    old.map((block) => key(block.shape)),
+    next.map(key),
+  )
   const kept: string[] = []
   let previous: string | null = null
   let o = 0

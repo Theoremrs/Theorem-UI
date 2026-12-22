@@ -20,7 +20,6 @@ import { useNoteView } from '../note-view'
 import { QueryBlock } from '../queries/query-block'
 import { OWN_EVENTS } from './kind-tools'
 import type { PageSlice } from './page-headings'
-import { writeTextDiff } from './page-text-diff'
 
 interface EmbedSlot {
   readonly key: string
@@ -358,10 +357,5 @@ export function writeEmbedSource(
   blockId: string,
   nextSource: string,
 ): void {
-  writeTextDiff(
-    session,
-    blockId,
-    blockView(session.doc, blockId).text,
-    nextSource,
-  )
+  session.setText(blockId, nextSource)
 }

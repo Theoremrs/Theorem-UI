@@ -27,6 +27,8 @@ import {
   pageHighlights,
   pageHolds,
 } from '@/components/notes/media/page-highlights'
+import { buildPage } from '@/lib/pages/markdown-blocks'
+import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { restorePage } from '@/lib/pages/page-restore'
 import type { SyncScope } from '@/lib/sync'
 import { pagesServer } from '@/lib/sync/automerge/test-pages'
@@ -39,6 +41,7 @@ import {
 } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 import { editPageNote, readPageNote, replacePageMarkdown } from './page-edit'
+import { replaceBlocks } from './page-replace'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 
 const REGISTRATION = registrationJson as unknown as RegistrationLike
@@ -237,11 +240,7 @@ describe('an edit from outside the editor', () => {
         'First\n\nSecond\n\nThird',
       )
       const before = ids()
-      await replacePageMarkdown(
-        DOCUMENT,
-        'First\n\n## Second\n\nThird',
-        wiring,
-      )
+      await replacePageMarkdown(DOCUMENT, 'First\n\n## Second\n\nThird', wiring)
       expect(ids()).toEqual(before)
       expect(read(editor.session.doc)[1]).toMatchObject({
         kind: 'heading',
@@ -273,9 +272,13 @@ describe('an edit from outside the editor', () => {
       expect(after).not.toContain(goneTwo)
       // Trashed, not erased: they can come back.
       expect(blockView(editor.session.doc, goneOne).trashed).toBe(true)
-      expect(
-        read(editor.session.doc).map((block) => block.text),
-      ).toEqual(['Keep one', 'New a', 'New b', 'New c', 'Keep two'])
+      expect(read(editor.session.doc).map((block) => block.text)).toEqual([
+        'Keep one',
+        'New a',
+        'New b',
+        'New c',
+        'Keep two',
+      ])
       holding()
     })
 
@@ -397,9 +400,7 @@ function original(): PageDocument {
 describe('restoring a revision of a page', () => {
   test('brings back what it showed, every block under its own id, as one undo step', () => {
     const old = original()
-    const session = new PageSession(
-      A.clone<PageRoot>(old, { actor: '0101' }),
-    )
+    const session = new PageSession(A.clone<PageRoot>(old, { actor: '0101' }))
     session.batch('later edits', (s) => {
       s.deleteText('h', 0, 4)
       s.insertText('h', 0, 'Changed')
@@ -426,12 +427,9 @@ describe('restoring a revision of a page', () => {
 
   test('a block whose kind the registry cannot convert back returns under a new id', () => {
     const old = original()
-    const later = A.change(
-      A.clone<PageRoot>(old, { actor: '0202' }),
-      (doc) => {
-        setKind(doc, 'd', 'paragraph')
-      },
-    )
+    const later = A.change(A.clone<PageRoot>(old, { actor: '0202' }), (doc) => {
+      setKind(doc, 'd', 'paragraph')
+    })
     const session = new PageSession(later)
     const renamed = session.batch('restore', (s) =>
       restorePage(s, old, CAPABILITIES),
@@ -447,9 +445,7 @@ describe('restoring a revision of a page', () => {
 
   test('an unchanged page is left alone: nothing is written', () => {
     const old = original()
-    const session = new PageSession(
-      A.clone<PageRoot>(old, { actor: '0303' }),
-    )
+    const session = new PageSession(A.clone<PageRoot>(old, { actor: '0303' }))
     const heads = session.heads()
     session.batch('restore', (s) => restorePage(s, old, CAPABILITIES))
     expect(session.heads()).toEqual(heads)
@@ -459,10 +455,35 @@ describe('restoring a revision of a page', () => {
 // The page's shape is the page's: a reload of what a restore wrote reads the same.
 test('a restored page survives a save and load', () => {
   const old = original()
-  const session = new PageSession(
-    A.clone<PageRoot>(old, { actor: '0404' }),
-  )
+  const session = new PageSession(A.clone<PageRoot>(old, { actor: '0404' }))
   session.batch('edit', (s) => s.trashBlock('h'))
   session.batch('restore', (s) => restorePage(s, old, CAPABILITIES))
   expect(read(A.load<PageRoot>(session.save()))).toEqual(read(old))
+})
+
+// Text that differs only in the second half of an emoji is written whole: no half a character is left.
+describe('emoji at the edge of a change', () => {
+  const one = (text: string) =>
+    new PageSession(
+      buildPage('t', [{ id: 'p', kind: 'paragraph', text }], CAPABILITIES),
+    )
+  const texts = (session: PageSession) =>
+    outline(session.doc).ordered.map(([id]) => blockView(session.doc, id).text)
+
+  test('a restored revision whose emoji differs from the live one', () => {
+    const live = one('a😁b')
+    const old = one('a😀b').doc
+    live.batch('restore', (s) => restorePage(s, old, CAPABILITIES))
+    expect(texts(live)).toEqual(['a😀b'])
+  })
+
+  test('a page rewritten from Markdown whose emoji differs from the one it had', () => {
+    const live = one('Ship it 🚀 now')
+    replaceBlocks(
+      live,
+      CAPABILITIES,
+      importNoteBlocks('Ship it 👍 now', CAPABILITIES),
+    )
+    expect(texts(live)).toEqual(['Ship it 👍 now'])
+  })
 })

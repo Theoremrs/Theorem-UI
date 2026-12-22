@@ -43,6 +43,7 @@ import {
   trashBlock,
   writeFlags,
 } from './page.ts'
+import { textEdit } from './html.ts'
 import { scopePlace } from './slice.ts'
 import type { PageSliceSpec } from './slice.ts'
 import type { PageCapabilities } from './capabilities.ts'
@@ -430,6 +431,19 @@ export class PageSession {
         },
       }
     })
+  }
+
+  /**
+   * Makes block `id`'s text read `target` by writing only the stretch that differs (`textEdit`: one splice,
+   * never through half a surrogate pair). What is common at either end is not touched, so marks over it,
+   * other people's concurrent typing and the cursor stay where they are. True when anything was written.
+   */
+  setText(id: string, target: string): boolean {
+    const edit = textEdit(blockView(this.current, id).text, target)
+    if (edit === null) return false
+    this.deleteText(id, edit.index, edit.remove)
+    this.insertText(id, edit.index, edit.insert)
+    return true
   }
 
   deleteText(id: string, index: number, length: number): void {
