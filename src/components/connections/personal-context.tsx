@@ -1,63 +1,54 @@
-// SOURCING: the settings frame's SettingsSection and SettingsBox, the CRM
-// record search for Goals, and the personal-context-* parts for status, history,
-// conflicts and GitHub. The native Files owner supplies every state shown.
+// SOURCING: the settings frame's SettingsSection and SettingsBox and the
+// personal-context-* parts for status, history and held conflicts. The server
+// supplies every state shown.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
-import { Input } from '@/components/coss/input'
-import { crmTypes, isPrivate } from '@/components/crm/model'
-import { useCrmRecordSearch } from '@/components/crm/record-search'
-import { recordTitle } from '@/components/records/model'
-import { useDataModel } from '@/components/records/queries'
 import {
   SettingsBox,
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
-import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 import {
-  change,
-  isMissing,
+  applyProposal,
   isUnserved,
   listConflicts,
   listNotes,
-  PERSONAL_ROOT as root,
   PERSONAL_SCHEMA as schema,
   personalKeys,
+  previewSelection,
   readNote,
+  readProfile,
+  reviewProposal,
+  saveSelection,
   statusOf,
 } from './personal-context-api'
-import type { Profile } from './personal-context-api'
+import type { Candidate, Profile, ProfileState } from './personal-context-api'
 import { HeldConflicts } from './personal-context-conflicts'
 import { History } from './personal-context-history'
 import { Compare, ConfirmAction, Panel } from './personal-context-parts'
-import { Remote, useGithub } from './personal-context-remote'
 import { StatusLine, summarize } from './personal-context-status'
 import type { PanelId } from './personal-context-status'
 
-type Preview = {
-  documents: Array<{ path: string; revision: { position: number } }>
-  goals?: Array<{ recordId: string; value: string }>
-  spaces?: Array<{ spaceId: string; title?: string }>
-  partial?: boolean
-}
-
 type Panels = Partial<Record<PanelId, boolean>>
+
+const UNAVAILABLE = {
+  unserved:
+    'Personal context is not available from this Theorem server yet. Nothing has been selected or shared.',
+  refused:
+    'This sign-in cannot use personal context. It needs a sign-in that identifies you as a person. Nothing has been selected or shared.',
+}
 
 export function PersonalContextSection() {
   const profile = useQuery({
     queryKey: personalKeys.profile,
     retry: false,
-    queryFn: async () => {
-      try {
-        return await theoremJson<Profile>(root)
-      } catch (error) {
-        if (isMissing(error)) return null
-        throw error
-      }
-    },
+    queryFn: readProfile,
+    // An unavailable answer is not asked for again when the window regains focus.
+    staleTime: (query) =>
+      query.state.data?.available === false ? Infinity : 0,
   })
   // Held here so saving a selection, which remounts the journey, keeps the
   // person where they were.
@@ -65,16 +56,11 @@ export function PersonalContextSection() {
   const justSavedRef = useRef(false)
   return (
     <SettingsSection
-      title="Personal context repository"
-      description="Keep chosen notes in an ordinary Git folder. Local use is free and does not need a model key or a GitHub connection."
+      title="Personal context"
+      description="Choose which of your notes make up your personal context. Write them to an ordinary folder, edit them with any tool, and review every change before it is applied. No model key is needed."
     >
       {profile.isPending ? (
         <p role="status">Checking your selection…</p>
-      ) : profile.error && isUnserved(profile.error) ? (
-        <p role="status">
-          This Theorem does not offer personal context repositories yet. Nothing
-          has been selected or shared.
-        </p>
       ) : profile.error ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert">{describeError(profile.error, 'Files')}</p>
@@ -82,10 +68,12 @@ export function PersonalContextSection() {
             Retry
           </Button>
         </div>
+      ) : !profile.data.available ? (
+        <p role="status">{UNAVAILABLE[profile.data.why]}</p>
       ) : (
         <Journey
-          key={profile.data?.revision ?? 'new'}
-          profile={profile.data ?? null}
+          key={profile.data.profile?.revision ?? 'new'}
+          profile={profile.data.profile}
           panels={panels}
           setPanels={setPanels}
           justSavedRef={justSavedRef}
@@ -111,14 +99,6 @@ function Journey({
     () => new Set(profile?.documentIds ?? []),
   )
   const [showNotes, setShowNotes] = useState(false)
-  const [showGoals, setShowGoals] = useState(false)
-  const [showSpaces, setShowSpaces] = useState(false)
-  const [selectedGoals, setSelectedGoals] = useState(
-    () => new Set(profile?.goalIds),
-  )
-  const [selectedSpaces, setSelectedSpaces] = useState(
-    () => new Set(profile?.spaceIds),
-  )
   const openFolder = useOpenFolder()
   const notes = useQuery({
     queryKey: personalKeys.notes,
@@ -131,8 +111,7 @@ function Journey({
     retry: false,
     queryFn: listConflicts,
   })
-  const remote = useGithub(profile?.revision)
-  // The owner replays a save by its key and body. Saving the same thing again
+  // The server replays a save by its key and body. Saving the same thing again
   // after a lost reply then answers with what was saved, not a stale revision.
   const lastSave = useRef<{ body: string; key: string }>(undefined)
   const selection = useMutation({
@@ -141,20 +120,23 @@ function Journey({
         schema,
         expectedRevision: profile?.revision ?? null,
         documentIds: [...selected],
-        goalIds: [...selectedGoals],
-        spaceIds: [...selectedSpaces],
-        // The owner replaces the whole selection, so what this screen does not
+        goalIds: profile?.goalIds ?? [],
+        spaceIds: profile?.spaceIds ?? [],
+        // The server replaces the whole selection, so what this screen does not
         // edit has to be sent back or it is removed.
         ...(profile?.window && { window: profile.window }),
       }
       const text = JSON.stringify(body)
       if (lastSave.current?.body !== text)
         lastSave.current = { body: text, key: crypto.randomUUID() }
-      return change<Profile>(root, 'PUT', body, lastSave.current.key)
+      return saveSelection(body, lastSave.current.key)
     },
     onSuccess: (saved) => {
       justSavedRef.current = true
-      client.setQueryData(personalKeys.profile, saved)
+      client.setQueryData<ProfileState>(personalKeys.profile, {
+        available: true,
+        profile: saved,
+      })
     },
   })
   // Saving replaces this journey, which would drop keyboard focus on the page.
@@ -166,24 +148,13 @@ function Journey({
       ?.focus()
   }, [justSavedRef])
   const preview = useMutation({
-    mutationFn: () =>
-      change<Preview>(root + '/previews', 'POST', {
-        schema,
-        profileRevision: profile?.revision,
-      }),
+    mutationFn: () => previewSelection(profile?.revision),
   })
   const differs = (choice: Set<string>, saved: string[] = []) =>
     choice.size !== saved.length || saved.some((id) => !choice.has(id))
-  const dirty =
-    !!profile &&
-    (differs(selected, profile.documentIds) ||
-      differs(selectedGoals, profile.goalIds) ||
-      differs(selectedSpaces, profile.spaceIds))
-  const unsaved =
-    dirty ||
-    (!profile && !!(selected.size || selectedGoals.size || selectedSpaces.size))
-  const chosen = selected.size + selectedGoals.size + selectedSpaces.size
-  // A conflict list this Theorem does not serve counts as none.
+  const dirty = !!profile && differs(selected, profile.documentIds)
+  const unsaved = dirty || (!profile && !!selected.size)
+  // A conflict list this server does not serve counts as none.
   const conflictCount = conflicts.data?.length ?? 0
 
   const isOpen = (panel: PanelId) =>
@@ -209,16 +180,15 @@ function Journey({
         summary={summarize({
           saved: !!profile,
           dirty: unsaved,
-          selectedCount: chosen,
+          selectedCount: selected.size,
           conflictCount,
-          remote,
         })}
         onShow={show}
       />
       <Panel
         {...panel('selection')}
         title="What’s included"
-        hint={chosen ? counted(chosen, 'item') : 'Nothing'}
+        hint={selected.size ? counted(selected.size, 'note') : 'Nothing'}
       >
         <p>
           {selected.size
@@ -226,9 +196,7 @@ function Journey({
             : 'No notes selected.'}
         </p>
         <p className="text-sm text-ink-muted">
-          {counted(selectedGoals.size, 'Goal')} and{' '}
-          {counted(selectedSpaces.size, 'Space')} selected. Nothing is shared by
-          default.
+          Nothing is included until you choose it.
         </p>
         {profile?.window && (
           <p className="text-sm text-ink-muted">
@@ -244,22 +212,6 @@ function Journey({
             onClick={() => setShowNotes(!showNotes)}
           >
             {showNotes ? 'Hide notes' : 'Choose notes'}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            aria-expanded={showGoals}
-            onClick={() => setShowGoals(!showGoals)}
-          >
-            {showGoals ? 'Hide Goals' : 'Choose Goals'}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            aria-expanded={showSpaces}
-            onClick={() => setShowSpaces(!showSpaces)}
-          >
-            {showSpaces ? 'Hide Spaces' : 'Choose Spaces'}
           </Button>
         </div>
         {showNotes && (
@@ -304,15 +256,6 @@ function Journey({
                   />
                 ))}
           </fieldset>
-        )}
-        {showGoals && (
-          <GoalChoices selected={selectedGoals} onChange={setSelectedGoals} />
-        )}
-        {showSpaces && (
-          <SpaceChoices
-            selected={selectedSpaces}
-            onChange={setSelectedSpaces}
-          />
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -359,11 +302,7 @@ function Journey({
         {preview.isPending && <p role="status">Preparing the preview…</p>}
         {!dirty && preview.data && (
           <div className="flex flex-col gap-2">
-            <p>
-              {preview.data.partial
-                ? 'Only these notes can be included. Some selected notes have sources outside the allowed scope.'
-                : 'Only these notes are included in the saved selection.'}
-            </p>
+            <p>These notes are in the saved selection.</p>
             <ul className="max-h-40 overflow-auto text-sm wrap-anywhere">
               {preview.data.documents.map(({ path, revision }) => (
                 <li key={path}>
@@ -371,26 +310,9 @@ function Journey({
                 </li>
               ))}
             </ul>
-            {!!preview.data.goals?.length && (
-              <p>
-                Selected Goal statuses:{' '}
-                {preview.data.goals
-                  .map((goal) => goal.value.replaceAll('_', ' '))
-                  .join(', ')}
-              </p>
-            )}
-            {!!preview.data.spaces?.length && (
-              <ul className="max-h-32 overflow-auto text-sm">
-                {preview.data.spaces.map((space) => (
-                  <li key={space.spaceId}>
-                    {space.title ?? 'Selected Space with linked sources'}
-                  </li>
-                ))}
-              </ul>
-            )}
             <p className="text-sm text-ink-muted">
-              To create the local Git folder, run this in a terminal with
-              Theorem signed in. Choose your own folder path.
+              To write them to a folder, run this in a terminal signed in to
+              Theorem as yourself. Choose your own folder path.
             </p>
             <code className="wrap-anywhere">
               theorem vault personal project personal --revision{' '}
@@ -407,7 +329,7 @@ function Journey({
         {profile && <ReviewFile profile={profile} />}
         <h3 className="font-medium">Held conflicts</h3>
         {conflicts.error && isUnserved(conflicts.error) ? (
-          <p>This Theorem does not keep a list of held conflicts.</p>
+          <p>This Theorem server does not keep a list of held conflicts.</p>
         ) : (
           <HeldConflicts
             conflicts={conflicts}
@@ -419,29 +341,8 @@ function Journey({
         <History
           active={isOpen('history')}
           documentIds={profile?.documentIds ?? []}
-          typedCount={
-            (profile?.goalIds.length ?? 0) + (profile?.spaceIds.length ?? 0)
-          }
-          destination={remote.status.data?.destination}
         />
       </Panel>
-      {profile && (
-        <Panel
-          {...panel('sync')}
-          title="Private GitHub sync"
-          hint={
-            remote.status.data?.destination
-              ? remote.status.data.status === 'ready'
-                ? 'On'
-                : 'Paused or waiting'
-              : remote.status.data
-                ? 'Off'
-                : 'Optional'
-          }
-        >
-          <Remote profile={profile} dirty={dirty} remote={remote} />
-        </Panel>
-      )}
     </SettingsBox>
   )
 }
@@ -477,140 +378,6 @@ function Choice({
   )
 }
 
-function GoalChoices(props: ChoiceProps) {
-  const [query, setQuery] = useState('')
-  const model = useDataModel()
-  const types = useMemo(
-    () => crmTypes(model.data).filter((type) => type.label_singular === 'Goal'),
-    [model.data],
-  )
-  const search = useCrmRecordSearch(types, useDeferredValue(query))
-  return (
-    <fieldset className="flex flex-col gap-2">
-      <legend>Select Goal statuses</legend>
-      <p className="text-sm text-ink-muted">
-        Only the status is written to the repository.
-      </p>
-      <Input
-        aria-label="Search Goals"
-        placeholder="Search Goals"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      {model.isPending && <p role="status">Loading Goal types…</p>}
-      {!!model.error && <p role="alert">{describeError(model.error)}</p>}
-      {model.data && !types.length && (
-        <p>No Goal type is available in Records.</p>
-      )}
-      {types.map((type) => {
-        const status = search.statusOf(type)
-        const goals = search
-          .recordsOf(type)
-          .filter((record) => !isPrivate(record))
-        return (
-          <div className="max-h-40 overflow-auto" key={type.object_type_id}>
-            {status === 'pending' && <p role="status">Loading Goals…</p>}
-            {status === 'denied' && (
-              <p>Goals are not available to this sign-in.</p>
-            )}
-            {status === 'failed' && (
-              <Button size="sm" variant="outline" onClick={search.retryFailed}>
-                Retry Goals
-              </Button>
-            )}
-            {status === 'ready' && !goals.length && (
-              <p>No matching Goals are available.</p>
-            )}
-            {goals.map((goal) => (
-              <Choice
-                key={goal.id}
-                id={goal.id}
-                label={recordTitle(type, goal)}
-                {...props}
-              />
-            ))}
-          </div>
-        )
-      })}
-      {!!props.selected.size && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => props.onChange(new Set())}
-        >
-          Clear Goal selection
-        </Button>
-      )}
-    </fieldset>
-  )
-}
-
-function SpaceChoices(props: ChoiceProps) {
-  const spaces = useQuery({
-    queryKey: ['personal-context', 'selectable-spaces'],
-    queryFn: () =>
-      theoremJson<{ spaces: Array<{ space: { id: string; title: string } }> }>(
-        '/api/spaces/v1',
-      ),
-  })
-  return (
-    <fieldset className="flex flex-col gap-2">
-      <legend>Select Spaces</legend>
-      <p className="text-sm text-ink-muted">
-        The local repository includes titles and links to selected notes. It
-        does not include the canvas layout.
-      </p>
-      {spaces.isPending && <p role="status">Loading Spaces…</p>}
-      {spaces.error && <p role="alert">{describeError(spaces.error)}</p>}
-      <div className="max-h-40 overflow-auto">
-        {spaces.data?.spaces.map(({ space }) => (
-          <Choice
-            key={space.id}
-            id={space.id}
-            label={space.title || 'Untitled Space'}
-            {...props}
-          />
-        ))}
-      </div>
-      {!!props.selected.size && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => props.onChange(new Set())}
-        >
-          Clear Space selection
-        </Button>
-      )}
-    </fieldset>
-  )
-}
-
-type Candidate = {
-  schema: string
-  profileRevision: number
-  reviewKey: string
-  archive: string
-  changes?: unknown
-}
-type NoteConflict = { path: string; detail: string }
-type NoteReview = {
-  digest: string
-  preview?: Array<{
-    oldPath: string | null
-    newPath: string | null
-    basePosition: number | null
-    before: string | null
-    after: string | null
-  }>
-  plan: {
-    edits: string[]
-    creations: string[]
-    deletions: string[]
-    renames: Record<string, string>
-    conflicts: NoteConflict[]
-  }
-}
-
 function ReviewFile({ profile }: { profile: Profile }) {
   const client = useQueryClient()
   const picker = useRef<HTMLInputElement>(null)
@@ -627,9 +394,12 @@ function ReviewFile({ profile }: { profile: Profile }) {
       } | null
       const candidate = bundle?.candidate
       const profileId = bundle?.profileId
+      if (typeof profileId === 'string' && profileId !== 'personal')
+        throw new Error(
+          'This proposal is for another selection. Settings reviews your personal selection only.',
+        )
       if (
-        typeof profileId !== 'string' ||
-        !/^[a-zA-Z0-9_-]{1,96}$/.test(profileId) ||
+        profileId !== 'personal' ||
         candidate?.schema !== schema ||
         typeof candidate.reviewKey !== 'string' ||
         typeof candidate.archive !== 'string'
@@ -637,19 +407,10 @@ function ReviewFile({ profile }: { profile: Profile }) {
         throw new Error(
           'This review file does not match your current personal selection.',
         )
-      const reviewRoot = root.replace(/personal$/, profileId)
-      const source =
-        profileId === 'personal'
-          ? profile
-          : await theoremJson<Profile>(reviewRoot)
-      if (
-        candidate.profileRevision !== source.revision ||
-        (profileId !== 'personal' &&
-          (source.parent?.profileId !== 'personal' ||
-            source.parent.revision !== profile.revision))
-      ) {
-        throw new Error('The selection for this review has changed.')
-      }
+      if (candidate.profileRevision !== profile.revision)
+        throw new Error(
+          'This proposal was made for an earlier selection. Write your selection into a new folder and make the edit again.',
+        )
       // Do not trust a receipt or preview supplied with the uploaded file.
       const checked = {
         schema,
@@ -658,30 +419,13 @@ function ReviewFile({ profile }: { profile: Profile }) {
         archive: candidate.archive,
         changes: candidate.changes,
       }
-      const answer = await change<NoteReview>(
-        reviewRoot + '/reviews',
-        'POST',
-        checked,
-      )
-      return { checked, answer, reviewRoot }
+      const answer = await reviewProposal(checked)
+      return { checked, answer }
     },
   })
   const approved = useMutation({
-    mutationFn: ({
-      checked,
-      answer,
-      reviewRoot,
-    }: NonNullable<typeof reviewed.data>) =>
-      change<{
-        changed: number
-        created: number
-        renamed: number
-        quarantined: unknown[]
-        conflicts: NoteConflict[]
-      }>(reviewRoot + '/applications', 'POST', {
-        ...checked,
-        reviewedDigest: answer.digest,
-      }),
+    mutationFn: ({ checked, answer }: NonNullable<typeof reviewed.data>) =>
+      applyProposal(checked, answer.digest),
     // A refusal can follow a partial effect, so the lists are read again
     // either way.
     onSettled: () =>
@@ -713,9 +457,14 @@ function ReviewFile({ profile }: { profile: Profile }) {
     <div className="flex min-w-0 flex-col gap-3 border-b border-separator pb-3">
       <h3 className="font-medium">Review an edit</h3>
       <p className="text-sm text-ink-muted">
-        Save a proposal with <code>theorem vault personal prepare</code>. It can
-        be prepared offline without credentials. Preview the file here before
-        accepting the exact note bytes.
+        Save a proposal from your folder. This works offline and needs no
+        sign-in:{' '}
+        <code className="wrap-anywhere">
+          theorem vault personal prepare ./personal-context --review-key
+          first-edit --candidate-out proposal.json
+        </code>
+        . Preview the file here to see the exact text before anything is
+        written.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -735,7 +484,10 @@ function ReviewFile({ profile }: { profile: Profile }) {
           size="sm"
           variant="outline"
           disabled={!file || busy}
-          onClick={() => file && reviewed.mutate(file)}
+          onClick={() => {
+            approved.reset()
+            if (file) reviewed.mutate(file)
+          }}
         >
           Preview edit
         </Button>
@@ -743,14 +495,14 @@ function ReviewFile({ profile }: { profile: Profile }) {
       {reviewed.isPending && <p role="status">Checking the edit…</p>}
       {(reviewed.error || approved.error) && (
         <p role="alert">
-          {[409, 412].includes(
-            statusOf(reviewed.error ?? approved.error) ?? 0,
-          ) &&
-            'The selection or a note changed. Preview the file again; if it is still refused, export again and redo the edit. '}
+          {statusOf(reviewed.error ?? approved.error) === 412 &&
+            'The selection or a note changed, so nothing was written. Preview the file again to see where it stands. '}
+          {statusOf(approved.error) === 409 &&
+            'That review is no longer current. Preview the file again. '}
           {describeError(reviewed.error ?? approved.error, 'Files')}
         </p>
       )}
-      {/* The owner resumes an application by its review digest, so a lost
+      {/* The server resumes an application by its review digest, so a lost
           reply is retried with the same one. */}
       {approved.error && !((statusOf(approved.error) ?? 500) < 500) && (
         <p>
@@ -786,9 +538,10 @@ function ReviewFile({ profile }: { profile: Profile }) {
       )}
       {!!held && !approved.data && (
         <p>
-          Keep your local note, compare it with the current source in Files,
-          then produce a new review. You can also hold the conflicting text here
-          and compare it below.
+          Compare your edit with the current note below. To redo it, write your
+          selection into a new folder, make the edit there and prepare a new
+          proposal. You can also hold the conflicting text here and compare it
+          under Held conflicts.
         </p>
       )}
       {!approved.data &&
@@ -814,8 +567,8 @@ function ReviewFile({ profile }: { profile: Profile }) {
       ))}
       {review && !review.answer.preview && (
         <p>
-          Settings could not display the complete edit. Compare the local change
-          with its original revision and review it with Theorem Vault.
+          Settings could not display the complete edit. Review it in a terminal
+          with <code>theorem vault personal review</code>.
         </p>
       )}
       {review && !approved.data && (
@@ -869,8 +622,7 @@ function outcome(result: {
   conflicts: unknown[]
 }) {
   const held = result.conflicts.length
-  if (!held)
-    return 'Theorem applied the reviewed changes. Refresh the local folder when ready.'
+  if (!held) return 'Theorem applied the reviewed changes.'
   const applied =
     result.changed + result.created + result.renamed + result.quarantined.length
   // A conflict already settled for this same file is not listed again.

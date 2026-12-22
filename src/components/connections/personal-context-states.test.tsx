@@ -86,8 +86,6 @@ function serve(route: (sent: Sent) => Reply = () => undefined) {
     if (call.path.endsWith('/bootstrap'))
       return Response.json({ csrfToken: 'test-csrf' })
     if (call.path === ROOT) return Response.json(profile)
-    if (call.path === `${ROOT}/github`)
-      return Response.json({ status: 'local_only' })
     if (call.path === CONFLICTS) return Response.json({ conflicts: [] })
     if (call.path === '/api/files/v1/entries')
       return Response.json({
@@ -132,66 +130,57 @@ const open = (container: HTMLElement, panel: string) =>
     details.dispatchEvent(new Event('toggle'))
   })
 
-const quiet = {
-  status: { data: { status: 'local_only' }, error: null, isLoading: false },
-  action: { error: null },
-  pulled: undefined,
-}
-
-const summary = (
-  over: Partial<Omit<Parameters<typeof summarize>[0], 'remote'>> & {
-    remote?: object
-  } = {},
-) =>
+const summary = (over: Partial<Parameters<typeof summarize>[0]> = {}) =>
   summarize({
     saved: true,
     dirty: false,
     selectedCount: 1,
     conflictCount: 0,
     ...over,
-    remote: { ...quiet, ...over.remote } as any,
   })
 
 test('the status line names the most pressing state the owner reported', () => {
-  expect(summary().title).toBe('Ready, local only')
+  expect(summary().title).toBe('Selection saved')
   expect(summary({ saved: false, selectedCount: 0 }).title).toBe(
     'Nothing is selected',
   )
   expect(summary({ dirty: true }).title).toBe('Selection not saved')
-  expect(
-    summary({
-      remote: {
-        status: { data: { status: 'pending_remote_sync' }, isLoading: false },
-      },
-    }).title,
-  ).toBe('Waiting to finish publishing')
-  expect(
-    summary({
-      remote: {
-        status: { data: { status: 'needs_review' }, isLoading: false },
-      },
-    }).title,
-  ).toBe('Sync is paused: your selection changed')
   const held = summary({ conflictCount: 2, dirty: true })
   expect(held.title).toBe('2 edits are held for review')
   expect(held.tone).toBe('pending')
-  // A status that could not be read is never reported as ready.
-  expect(
-    summary({
-      remote: { status: { error: new Error('down'), isLoading: false } },
-    }).title,
-  ).toBe('Sync status is unavailable')
 })
 
-test('a server without the routes is unavailable, not an empty selection', async () => {
-  serve((call) =>
-    call.path === ROOT ? new Response(null, { status: 404 }) : undefined,
-  )
-  const container = await mount()
-  await says(container, 'does not offer personal context repositories yet')
-  expect(container.textContent).not.toContain('No notes selected.')
-  expect(container.querySelector('button')).toBeNull()
-})
+const unavailable: Array<[string, () => Response, string]> = [
+  [
+    'has no such route',
+    () => new Response(null, { status: 404 }),
+    'not available from this Theorem server yet',
+  ],
+  [
+    'answers unknown paths with a page',
+    () =>
+      new Response('<!doctype html><title>Theorem</title>', {
+        headers: { 'content-type': 'text/html' },
+      }),
+    'not available from this Theorem server yet',
+  ],
+  [
+    'will not serve this sign-in',
+    () => problem(403, 'forbidden'),
+    'a sign-in that identifies you as a person',
+  ],
+]
+
+for (const [name, answer, said] of unavailable)
+  test(`a server that ${name} is said to be unavailable, once`, async () => {
+    const sent = serve((call) => (call.path === ROOT ? answer() : undefined))
+    const container = await mount()
+    await says(container, said)
+    expect(container.textContent).not.toContain('No notes selected.')
+    expect(container.querySelector('button')).toBeNull()
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(sent.map((call) => call.path)).toEqual([ROOT])
+  })
 
 test('a profile that was never saved reads as an empty selection', async () => {
   serve((call) => (call.path === ROOT ? problem(404, 'not_found') : undefined))
@@ -377,21 +366,6 @@ test('saving again after a lost reply repeats the same key and body', async () =
   expect(saves()[2]!.key).not.toBe(saves()[0]!.key)
 })
 
-test('a refused GitHub step does not guess that access was lost', async () => {
-  serve((call) =>
-    call.path !== `${ROOT}/github`
-      ? undefined
-      : call.body.operation.type === 'sync'
-        ? problem(403, 'forbidden')
-        : Response.json({ status: 'ready', destination, retention: '' }),
-  )
-  const container = await mount()
-  await click(await button(container, 'Sync now'))
-  await says(container, 'Theorem refused this step.')
-  await says(container, 'Paused: the last GitHub step was refused')
-  expect(container.textContent).not.toContain('could not be verified')
-})
-
 test('history shows both exact revisions once a panel and a note are opened', async () => {
   const base = '/api/documents/v2/documents/doc-plan/revisions'
   const sent = serve((call) => {
@@ -427,68 +401,4 @@ test('history shows both exact revisions once a panel and a note are opened', as
   expect(exact('Revision 1')).toBe('text 1')
   expect(exact('Revision 2')).toBe('text 2')
   expect(container.textContent).toContain('An agent')
-})
-
-const destination = {
-  fullName: 'owner/context',
-  repositoryId: 1,
-  branch: 'main',
-  head: 'abc',
-}
-
-function syncServer(changes: unknown[] = []) {
-  let connected = true
-  return serve((call) => {
-    if (call.path === '/api/files/v1/content')
-      return Response.json(content('current text'))
-    if (call.path !== `${ROOT}/github`) return undefined
-    const type = call.body.operation.type
-    if (type === 'disconnect') connected = false
-    if (type === 'pull')
-      return Response.json({ status: 'needs_review', head: 'def', changes })
-    return Response.json(
-      connected
-        ? { status: 'ready', destination, retention: '' }
-        : { status: 'local_only' },
-    )
-  })
-}
-
-const operations = (sent: Sent[]) =>
-  sent
-    .filter((call) => call.path === `${ROOT}/github`)
-    .map((call) => call.body.operation.type as string)
-
-test('disconnect asks first and says what is kept', async () => {
-  const sent = syncServer()
-  const container = await mount()
-  await click(await button(container, 'Disconnect'))
-  expect(container.textContent).toContain('cannot reconnect')
-  expect(operations(sent)).not.toContain('disconnect')
-  await click(await button(container, 'Stop syncing'))
-  await says(container, 'Your notes and local folder are unchanged')
-  expect(operations(sent)).toContain('disconnect')
-})
-
-test('reviewing GitHub changes applies none of them', async () => {
-  const sent = syncServer([
-    {
-      kind: 'edited',
-      path: `context/${NOTE}`,
-      localPath: NOTE,
-      beforeDigest: 'older',
-      markdown: 'remote text',
-    },
-    { kind: 'deleted', path: 'context/notes/old.md' },
-  ])
-  const container = await mount()
-  await click(await button(container, 'Review GitHub changes'))
-  await says(container, '2 changes on GitHub. Nothing has been applied.')
-  await says(container, 'Both sides changed since the last publication.')
-  expect(container.textContent).toContain(
-    'A missing file never deletes a note.',
-  )
-  expect(buttonNamed(container, 'Copy GitHub text')).toBeDefined()
-  expect(buttonNamed(container, 'Use GitHub text')).toBeUndefined()
-  expect(writes(sent)).toHaveLength(0)
 })

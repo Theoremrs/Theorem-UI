@@ -1,6 +1,5 @@
 // SOURCING: the Documents owner's revision list and revision reads, shown with
-// the Panel parts and ui/text-diff. Theorem has no route for the repository's
-// own commits, so none are shown or inferred here.
+// the Panel parts and ui/text-diff.
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Icon } from '@/components/icons'
@@ -12,7 +11,7 @@ import {
   personalKeys,
   readRevision,
 } from './personal-context-api'
-import type { Destination, RevisionEntry } from './personal-context-api'
+import type { RevisionEntry } from './personal-context-api'
 import { Compare } from './personal-context-parts'
 
 const PAGE = 10
@@ -28,14 +27,10 @@ const when = (at?: number | null) =>
 export function History({
   active,
   documentIds,
-  typedCount,
-  destination,
 }: {
   /** Whether the panel is open: nothing is read until it is. */
   active: boolean
   documentIds: string[]
-  typedCount: number
-  destination?: Destination
 }) {
   const notes = useQuery({
     queryKey: personalKeys.notes,
@@ -95,29 +90,6 @@ export function History({
           })}
         </ul>
       )}
-      {!!typedCount && (
-        <p className="text-sm text-ink-muted">
-          Revision history for Goal statuses and Space titles is not available
-          here.
-        </p>
-      )}
-      <p className="text-sm text-ink-muted">
-        This screen cannot read the repository’s own commits. Run{' '}
-        <code>git log</code> in your folder to see them.
-        {destination && (
-          <>
-            {' '}
-            <a
-              className="underline underline-offset-4"
-              href={`https://github.com/${destination.fullName.split('/').map(encodeURIComponent).join('/')}/commits/${destination.branch.split('/').map(encodeURIComponent).join('/')}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Publication history on GitHub
-            </a>
-          </>
-        )}
-      </p>
     </>
   )
 }

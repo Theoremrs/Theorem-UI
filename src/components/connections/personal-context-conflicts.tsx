@@ -1,5 +1,5 @@
-// SOURCING: the Files owner's recorded import conflicts (list and resolution).
-// The owner keeps the incoming text. Nothing here writes a note: taking the
+// SOURCING: the recorded import conflicts (list and resolution). The server
+// keeps the incoming text and shows it to the person who sent it. Nothing here writes a note: taking the
 // text goes back through the digest-bound review.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseQueryResult } from '@tanstack/react-query'
@@ -48,9 +48,9 @@ export function HeldConflicts({
       ) : (
         <>
           <p className="text-sm text-ink-muted">
-            These edits were not applied. Theorem kept the incoming text so you
-            can compare it. The list covers every import into this vault, not
-            only your selection.
+            These edits of yours were not applied. Theorem kept the incoming
+            text so you can compare it. The list is not limited to your current
+            selection.
           </p>
           <ul className="flex flex-col gap-2">
             {held.map((conflict) => (
@@ -152,8 +152,8 @@ function Conflict({
             <p className="text-sm">
               {inSelection ? (
                 <>
-                  To take the incoming text, bring your local folder up to date,
-                  put this text in the note there, run{' '}
+                  To take the incoming text, write your selection into a new
+                  folder, put this text in the note there, run{' '}
                   <code>theorem vault personal prepare</code> and preview that
                   file under Review an edit. Then close this conflict.
                 </>

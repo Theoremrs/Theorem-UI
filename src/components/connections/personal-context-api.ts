@@ -1,21 +1,19 @@
-// SOURCING: @theoremharness/sdk files client for note reads and conditional
-// writes; its passthrough (lib/theorem/passthrough) for the personal context,
-// conflict and revision routes the vendored SDK has no client for.
+// SOURCING: @theoremharness/sdk files client for note reads; its passthrough
+// (lib/theorem/passthrough) for the personal context, held conflict and
+// revision routes the vendored SDK has no client for. Every such call is in
+// this module, for a regenerated SDK client to replace.
 import { TheoremError } from '@theoremharness/sdk'
 import { fromBase64 } from '@/lib/blocks/state'
 import { mutate, theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 
 export const PERSONAL_SCHEMA = 'theorem-personal-context/1'
-export const FILES_SCHEMA = 'theorem-files/1'
-export const DOCUMENT_SCHEMA = 'theorem-document/2'
-export const PERSONAL_ROOT = '/api/files/v1/personal-context/profiles/personal'
+const FILES_SCHEMA = 'theorem-files/1'
+const PERSONAL_ROOT = '/api/files/v1/personal-context/profiles/personal'
 
 export const personalKeys = {
   profile: ['personal-context', 'personal'] as const,
   notes: ['personal-context', 'selectable-notes'] as const,
-  github: (revision: number) =>
-    ['personal-context', 'github-status', revision] as const,
   conflicts: ['personal-context', 'conflicts'] as const,
   content: (path: string) => ['personal-context', 'content', path] as const,
   revisions: (documentId: string) =>
@@ -27,12 +25,16 @@ export const personalKeys = {
 export type Profile = {
   revision: number
   documentIds: string[]
-  goalIds: string[]
-  spaceIds: string[]
+  /** Not edited here. A save sends them back unchanged. */
+  goalIds?: string[]
+  spaceIds?: string[]
   /** Set from the CLI. A save that omits it removes it. */
   window?: { updatedFromMs?: number; updatedBeforeMs?: number }
-  parent?: { profileId: string; revision: number }
 }
+
+export type ProfileState =
+  | { available: true; profile: Profile | null }
+  | { available: false; why: 'unserved' | 'refused' }
 
 export type NoteEntry = {
   path: string
@@ -40,13 +42,8 @@ export type NoteEntry = {
   readOnly?: boolean
 }
 
-/** `key` repeats an earlier write's idempotency key, so the owner replays it. */
-export const change = <T>(
-  path: string,
-  method: string,
-  body: unknown,
-  key?: string,
-) =>
+/** `key` repeats an earlier write's idempotency key, so the server replays it. */
+const change = <T>(path: string, method: string, body: unknown, key?: string) =>
   mutate((headers) =>
     theoremJson<T>(path, {
       method,
@@ -65,7 +62,7 @@ const problemCode = (error: TheoremError) =>
  * server that predates it answers a bare 404 or 405. Only the first means the
  * person has no selection yet.
  */
-export const isMissing = (error: unknown) =>
+const isMissing = (error: unknown) =>
   error instanceof TheoremError &&
   error.statusCode === 404 &&
   problemCode(error) === 'not_found'
@@ -76,6 +73,99 @@ export const isUnserved = (error: unknown) =>
 
 export const statusOf = (error: unknown) =>
   error instanceof TheoremError ? error.statusCode : undefined
+
+const isProfile = (value: unknown): value is Profile =>
+  !!value &&
+  typeof value === 'object' &&
+  typeof (value as Profile).revision === 'number' &&
+  Array.isArray((value as Profile).documentIds)
+
+/**
+ * The saved selection, or why there is none to show. A server without these
+ * routes and a sign-in the server will not serve are answers, not failures:
+ * asking again would not change them.
+ */
+export async function readProfile(): Promise<ProfileState> {
+  const unserved = { available: false, why: 'unserved' } as const
+  try {
+    const profile = await theoremJson<unknown>(PERSONAL_ROOT)
+    // A server that answers unknown paths with a page is not serving this one.
+    return isProfile(profile) ? { available: true, profile } : unserved
+  } catch (error) {
+    if (isMissing(error)) return { available: true, profile: null }
+    if (isUnserved(error) || error instanceof SyntaxError) return unserved
+    if (statusOf(error) === 403) return { available: false, why: 'refused' }
+    throw error
+  }
+}
+
+export type Selection = {
+  schema: string
+  expectedRevision: number | null
+  documentIds: string[]
+  goalIds: string[]
+  spaceIds: string[]
+  window?: Profile['window']
+}
+
+export const saveSelection = (selection: Selection, key: string) =>
+  change<Profile>(PERSONAL_ROOT, 'PUT', selection, key)
+
+export type SelectionPreview = {
+  documents: Array<{ path: string; revision: { position: number } }>
+}
+
+export const previewSelection = (profileRevision: number | undefined) =>
+  change<SelectionPreview>(PERSONAL_ROOT + '/previews', 'POST', {
+    schema: PERSONAL_SCHEMA,
+    profileRevision,
+  })
+
+export type Candidate = {
+  schema: string
+  profileRevision: number
+  reviewKey: string
+  archive: string
+  changes?: unknown
+}
+
+export type NoteConflict = { path: string; detail: string }
+
+export type NoteReview = {
+  digest: string
+  preview?: Array<{
+    oldPath: string | null
+    newPath: string | null
+    basePosition: number | null
+    before: string | null
+    after: string | null
+  }>
+  plan: {
+    edits: string[]
+    creations: string[]
+    deletions: string[]
+    renames: Record<string, string>
+    conflicts: NoteConflict[]
+  }
+}
+
+export type Application = {
+  changed: number
+  created: number
+  renamed: number
+  quarantined: unknown[]
+  conflicts: NoteConflict[]
+}
+
+export const reviewProposal = (candidate: Candidate) =>
+  change<NoteReview>(PERSONAL_ROOT + '/reviews', 'POST', candidate)
+
+/** Applies only what the review with this digest showed. */
+export const applyProposal = (candidate: Candidate, reviewedDigest: string) =>
+  change<Application>(PERSONAL_ROOT + '/applications', 'POST', {
+    ...candidate,
+    reviewedDigest,
+  })
 
 export async function listNotes(): Promise<NoteEntry[]> {
   const result = await theoremJson<{
@@ -122,7 +212,7 @@ export type HeldConflict = {
   documentId?: string
   reason: ConflictReason
   detail: string
-  /** The incoming text the owner kept, when it was readable Markdown. */
+  /** The incoming text the server kept, when it was readable Markdown. */
   text?: string
 }
 
@@ -163,64 +253,3 @@ export const readRevision = async (documentId: string, position: number) =>
       `${documentRoute(documentId)}/${position}?schema=theorem-document%2F2`,
     )
   ).markdown
-
-export type Destination = {
-  fullName: string
-  repositoryId: number
-  branch: string
-  head: string
-}
-
-export type RemoteChange = {
-  kind: 'edited' | 'added' | 'deleted' | 'moved' | 'unsupported'
-  path: string
-  localPath?: string
-  from?: string
-  localFrom?: string
-  recordView?: boolean
-  reason?: string
-  beforeDigest?: string
-  afterDigest?: string
-  markdown?: string
-}
-
-export type RemoteResult = {
-  status: string
-  head?: string
-  committed?: boolean
-  destination?: Destination
-  previewDigest?: string
-  retention?: string
-  files?: Record<string, string>
-  changes?: RemoteChange[]
-}
-
-export type RemoteOperation =
-  | { type: 'create'; repository: string }
-  | { type: 'preview'; repository: string; branch: string }
-  | {
-      type: 'connect'
-      repository: string
-      branch: string
-      repositoryId: number
-      previewDigest: string
-    }
-  | { type: 'status' | 'sync' | 'pull' | 'disconnect' }
-  | { type: 'accept_remote_base'; expectedHead: string }
-
-export const github = (profileRevision: number, operation: RemoteOperation) =>
-  change<RemoteResult>(PERSONAL_ROOT + '/github', 'POST', {
-    schema: PERSONAL_SCHEMA,
-    profileRevision,
-    operation,
-  })
-
-export async function sha256Hex(text: string) {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(text),
-  )
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('')
-}
