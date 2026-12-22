@@ -401,11 +401,13 @@ export function InsertMenu({
 
   const visible = shown !== null && (!hideWhenEmpty || options.length > 0)
 
-  useEffect(() => {
-    const root = controller.root
-    if (root === null || !visible) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return
+  // The keys are read by one listener that stays on the editor: the menu is drawn again between two
+  // listeners of one keydown (a host's handler flushes the page first), and a listener taken off and put
+  // back in that gap is skipped for that key, so Enter would split the line instead of picking.
+  const keys = useRef<(event: KeyboardEvent) => void>(() => undefined)
+  useLayoutEffect(() => {
+    keys.current = (event) => {
+      if (!visible || event.isComposing || event.keyCode === 229) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (options.length === 0) return
         event.preventDefault()
@@ -427,10 +429,15 @@ export function InsertMenu({
         close(true)
       }
     }
+  })
+  useEffect(() => {
+    const root = controller.root
+    if (root === null) return
+    const onKeyDown = (event: KeyboardEvent) => keys.current(event)
     // Capture, so Editor.js does not split the block on the Enter we consume.
     root.addEventListener('keydown', onKeyDown, true)
     return () => root.removeEventListener('keydown', onKeyDown, true)
-  }, [controller, visible, options, active, pick, close])
+  }, [controller])
 
   // Expose the active option to assistive technology on the focused input.
   const input = useRef<Element | null>(null)
