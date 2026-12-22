@@ -2,6 +2,7 @@
 // typed into at full speed by scripts/e2e/page-typing.mjs. `?scene=` picks what is seeded:
 //   plain   one empty paragraph          toggle  a toggle holding one empty paragraph
 //   card    a heading's section slice    bare    Editor.js alone, with nothing of the binding
+//   big     `?blocks=N` paragraphs (2,000 by default), to time the page's opening
 import * as A from '@automerge/automerge'
 import EditorJS from '@editorjs/editorjs'
 import { blockView, createBlock, createPage, outline } from '@theorem/automerge-editorjs'
@@ -27,6 +28,14 @@ function seed(): PageDocument {
     if (scene === 'card') {
       createBlock(doc, 'card', { kind: 'heading', text: 'Card', attrs: { level: 1 } }, null, { at: 'last' })
       createBlock(doc, 'body', { kind: 'paragraph', text: '' }, null, { at: 'last' })
+    } else if (scene === 'big') {
+      // Every block is placed against the empty page, so none reads the others: the same ids in order, fast to make.
+      const empty = createPage('empty')
+      const count = Number(new URLSearchParams(window.location.search).get('blocks') ?? 2000)
+      for (let at = 0; at < count; at += 1) {
+        const id = `b${String(at).padStart(6, '0')}`
+        createBlock(doc, id, { kind: 'paragraph', text: `Paragraph number ${at}, with a little text in it.` }, null, { at: 'last' }, empty)
+      }
     } else if (scene === 'toggle') {
       createBlock(doc, 'tg', { kind: 'toggle', text: 'Toggle' }, null, { at: 'last' })
       createBlock(doc, 'tg-body', { kind: 'paragraph', text: '' }, 'tg', { at: 'last' })
