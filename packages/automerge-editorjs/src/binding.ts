@@ -983,6 +983,67 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * listeners). Editor.js's own bookkeeping for that block is not reachable through its API.
    */
   /**
+   * A checklist item's check box is not text and belongs at the start of its item. Chromium puts a caret in an
+   * empty item before the box (the same visible place as after it), so what is typed, pasted or dictated
+   * there lands before the box, and Enter after it makes two items. The text before the box is the item's:
+   * the box goes back to the front, and the caret stays where it was in the text.
+   */
+  function boxFirst(): void {
+    const selection = holder.ownerDocument.getSelection()
+    const anchor = selection?.anchorNode ?? null
+    const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
+    const item = element?.closest<HTMLElement>('li')
+    if (selection === null || item === null || item === undefined || !redactor.contains(item)) return
+    if (item.parentElement?.classList.contains('page-checklist') !== true) return
+    const box = item.querySelector<HTMLElement>(':scope > .page-check')
+    if (box === null) return
+    if (box !== item.firstChild) {
+      const at = caretOffset(item, 'paragraph')
+      item.prepend(box)
+      if (at !== null) placeCaret(item, at, 'paragraph')
+      return
+    }
+    // A caret at the very start is before the box; Enter there makes line breaks inside the item instead of
+    // an item. At the start of the item's text it is the same place, and the browser splits there.
+    if (selection.isCollapsed && selection.anchorNode === item && selection.anchorOffset === 0 && box.nextSibling?.nodeType === 3) {
+      placeCaret(item, 0, 'paragraph')
+    }
+  }
+
+  /**
+   * Backspace at the start of a checklist item, or Delete at its end, joins it with its neighbour: the item
+   * keeps the first one's box. The browser's own join runs into the box, which it treats as a character to delete.
+   * True when it joined (the key is then done).
+   */
+  function joinItems(key: string): boolean {
+    const selection = holder.ownerDocument.getSelection()
+    const anchor = selection?.anchorNode ?? null
+    const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
+    const item = element?.closest<HTMLElement>('li')
+    if (selection === null || !selection.isCollapsed || item === null || item === undefined || !redactor.contains(item)) return false
+    if (item.parentElement?.classList.contains('page-checklist') !== true) return false
+    const at = caretOffset(item, 'paragraph')
+    if (at === null) return false
+    const length = fromElement(item).text.length
+    const sibling = key === 'Backspace' ? item.previousElementSibling : item.nextElementSibling
+    if (!(sibling instanceof HTMLElement) || sibling.tagName !== 'LI') return false
+    if (key === 'Backspace' ? at !== 0 : at !== length) return false
+    const [first, second] = key === 'Backspace' ? [sibling, item] : [item, sibling]
+    const joinAt = fromElement(first).text.length
+    const placeholder = (node: ChildNode | null) => node?.nodeType === 1 && (node as Element).tagName === 'BR'
+    if (placeholder(first.lastChild)) first.lastChild?.remove()
+    for (const node of [...second.childNodes]) {
+      if (node instanceof Element && node.classList.contains('page-check')) continue
+      if (placeholder(node) && node.nextSibling === null && fromElement(second).text === '') continue
+      first.append(node)
+    }
+    second.remove()
+    if (fromElement(first).text === '') first.append(first.ownerDocument.createElement('br'))
+    placeCaret(first, joinAt, 'paragraph')
+    return true
+  }
+
+  /**
    * Editor.js answers Enter, Backspace, Delete and Tab for its "current block", and learns which that is from
    * a selectionchange listener it debounces by 180 ms, which fast typing keeps from ever running. A key that
    * finds none, or the wrong one, falls through to the browser, which makes its own paragraph or line break
@@ -1094,7 +1155,15 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
     if (readOnly) return
-    if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) nameCurrentBlock()
+    if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) {
+      boxFirst()
+      nameCurrentBlock()
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && joinItems(event.key)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+    }
     const mod = event.metaKey || event.ctrlKey
     if (
       sliceSpec?.kind === 'block' &&
@@ -1168,6 +1237,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (enter.defaultPrevented) event.preventDefault()
   }
   holder.addEventListener('beforeinput', onBeforeInput, true)
+  // After what was typed, pasted or dictated: the check box goes back before the text it was typed past.
+  const onInput = (event: Event) => {
+    if (!readOnly && !(event as InputEvent).isComposing) boxFirst()
+  }
+  holder.addEventListener('input', onInput)
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
@@ -1221,6 +1295,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     pending = []
     holder.removeEventListener('keydown', onKey, true)
     holder.removeEventListener('beforeinput', onBeforeInput, true)
+    holder.removeEventListener('input', onInput)
     holder.removeEventListener('page-check', onCheck)
     holder.removeEventListener('page-toggle', onToggleEvent)
     holder.removeEventListener('page-tone', onTone)

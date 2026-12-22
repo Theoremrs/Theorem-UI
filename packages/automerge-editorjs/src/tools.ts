@@ -429,15 +429,29 @@ export class ChecklistTool {
     this.element.addEventListener('mousedown', (event) => {
       if ((event.target as Element | null)?.closest?.('.page-check')) event.preventDefault()
     })
-    this.element.addEventListener('click', (event) => {
-      const box = (event.target as Element | null)?.closest?.<HTMLElement>('.page-check')
-      if (box === null || box === undefined || !this.element.contains(box)) return
-      event.preventDefault()
+    const flip = (box: HTMLElement) => {
       const checked = box.getAttribute('aria-checked') !== 'true'
       box.setAttribute('aria-checked', String(checked))
       const item = box.closest<HTMLElement>('li')
       if (item !== null) item.dataset.checked = String(checked)
       this.element.dispatchEvent(new CustomEvent('page-check', { bubbles: true }))
+    }
+    this.element.addEventListener('click', (event) => {
+      const box = (event.target as Element | null)?.closest?.<HTMLElement>('.page-check')
+      if (box === null || box === undefined || !this.element.contains(box)) return
+      event.preventDefault()
+      flip(box)
+    })
+    // The keyboard's way to the box, which cannot take focus: Ctrl or Cmd with Enter in the item.
+    this.element.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return
+      const at = this.element.ownerDocument.getSelection()?.anchorNode ?? null
+      const item = (at instanceof Element ? at : at?.parentElement)?.closest<HTMLElement>('li')
+      const box = item?.querySelector<HTMLElement>(':scope > .page-check')
+      if (box === null || box === undefined || !this.element.contains(box)) return
+      event.preventDefault()
+      event.stopPropagation()
+      flip(box)
     })
   }
 
