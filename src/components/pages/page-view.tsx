@@ -677,10 +677,11 @@ function PageEditor({
               setDraft((current) => ({ ...(current ?? held.page), layout }))
             }}
           >
-            <div className="flex h-full min-h-0 flex-col">
+            <div className="@container/arrange flex h-full min-h-0 flex-col">
               {header(<SaveAsModule client={client} />)}
-              <div className="flex min-h-0 flex-1">
-                <aside className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-e border-separator p-2 text-sm">
+              {/* Too narrow for three columns, they stack and scroll as one. */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @4xl/arrange:flex-row @4xl/arrange:overflow-visible">
+                <aside className="flex shrink-0 flex-col gap-3 border-b border-separator p-2 text-sm @4xl/arrange:w-56 @4xl/arrange:overflow-y-auto @4xl/arrange:border-e @4xl/arrange:border-b-0">
                   <section>
                     <h2 className="px-1 pb-1 text-xs font-medium text-ink-muted">
                       Add
@@ -698,11 +699,11 @@ function PageEditor({
                   ref={canvas}
                   tabIndex={-1}
                   aria-label="Arrangement"
-                  className="min-w-0 flex-1 overflow-auto bg-sheet outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
+                  className="min-h-80 min-w-0 shrink-0 bg-sheet outline-none @4xl/arrange:min-h-0 @4xl/arrange:flex-1 @4xl/arrange:shrink @4xl/arrange:overflow-auto focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
                 >
                   <Puck.Preview />
                 </main>
-                <aside className="w-72 shrink-0 overflow-y-auto border-s border-separator text-sm">
+                <aside className="shrink-0 border-t border-separator text-sm @4xl/arrange:w-72 @4xl/arrange:overflow-y-auto @4xl/arrange:border-s @4xl/arrange:border-t-0">
                   <Puck.Fields />
                 </aside>
               </div>
