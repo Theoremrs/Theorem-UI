@@ -126,3 +126,123 @@ test('a caret the composer or the person put elsewhere in the block is left', as
   expect(selected()).toBe('')
   expect(window.getSelection()?.anchorOffset).toBe(3)
 })
+
+// The message box is one stop in the tab order: Tab and Shift+Tab reach one block, which gives back the
+// place the person left (the end of the draft the first time), and one more Tab leaves the box.
+
+const blocksOf = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLElement>(
+    '[data-block-id][contenteditable="true"]',
+  ),
+]
+/** The ids of the blocks Tab can reach. */
+const stops = (container: HTMLElement) =>
+  blocksOf(container)
+    .filter((block) => block.tabIndex >= 0)
+    .map((block) => block.dataset.blockId)
+const idOf = (block: HTMLElement) => block.dataset.blockId
+
+async function mountedAll(text: string) {
+  const view = await render(<Harness text={text} />)
+  await waitFor(() => {
+    if (view.container.querySelector('[data-composer-ready="true"]') === null)
+      return null
+    return blocksOf(view.container).length >= 3 ? true : null
+  })
+  await act(async () => {
+    await Bun.sleep(30)
+  })
+  return view
+}
+
+const THREE = 'alpha beta\n\ngamma\n\ndelta epsilon'
+
+test('several blocks are one tab stop, the last until the person is in another', async () => {
+  const { container } = await mountedAll(THREE)
+  const blocks = blocksOf(container)
+  expect(stops(container)).toEqual([idOf(blocks[2]!)])
+  await act(async () => {
+    blocks[0]!.focus()
+    setCaretOffset(blocks[0]!, 3)
+    document.dispatchEvent(new Event('selectionchange'))
+    await Bun.sleep(30)
+  })
+  expect(stops(container)).toEqual([idOf(blocks[0]!)])
+})
+
+test('arriving by Tab the first time puts the caret at the end of the draft', async () => {
+  const { container } = await mountedAll(THREE)
+  const last = blocksOf(container).find(
+    (block) => block.tabIndex >= 0,
+  )!
+  await act(async () => {
+    focusFromOutside(last)
+    await Bun.sleep(30)
+  })
+  expect(last.textContent).toBe('delta epsilon')
+  expect(window.getSelection()?.anchorOffset).toBe('delta epsilon'.length)
+})
+
+test('arriving by Tab again gives back the selection that was left, in whichever block', async () => {
+  const { container } = await mountedAll(THREE)
+  const blocks = blocksOf(container)
+  await act(async () => {
+    blocks[0]!.focus()
+    setSelectionOffsets(blocks[0]!, 6, 10)
+    document.dispatchEvent(new Event('selectionchange'))
+    await Bun.sleep(10)
+  })
+  await act(async () => {
+    container.querySelector('button')!.focus()
+    window.getSelection()?.removeAllRanges()
+    await Bun.sleep(10)
+  })
+  const stop = blocksOf(container).find((block) => block.tabIndex >= 0)!
+  expect(idOf(stop)).toBe(idOf(blocks[0]!))
+  await act(async () => {
+    focusFromOutside(stop)
+    await Bun.sleep(30)
+  })
+  expect(selected()).toBe('beta')
+})
+
+test('a Tab pressed outside the editor is not read as a block move by the block editor', async () => {
+  const { container } = await mountedAll(THREE)
+  const outside = document.createElement('input')
+  document.body.append(outside)
+  const heard: number[] = []
+  // The block editor listens on the document, and moves to the next or previous block on a Tab by `keyCode`.
+  const listener = (event: KeyboardEvent) => heard.push(event.keyCode)
+  document.addEventListener('keydown', listener)
+  try {
+    await act(async () => {
+      outside.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', keyCode: 9, bubbles: true }),
+      )
+    })
+    expect(heard).toEqual([0])
+    // A Tab inside an editor is still its own.
+    const editor = document.createElement('div')
+    editor.className = 'codex-editor'
+    const inner = document.createElement('input')
+    editor.append(inner)
+    document.body.append(editor)
+    await act(async () => {
+      inner.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', keyCode: 9, bubbles: true }),
+      )
+    })
+    expect(heard).toEqual([0, 9])
+    // And other keys are untouched.
+    await act(async () => {
+      outside.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'a', keyCode: 65, bubbles: true }),
+      )
+    })
+    expect(heard).toEqual([0, 9, 65])
+  } finally {
+    document.removeEventListener('keydown', listener)
+    outside.remove()
+  }
+  expect(container.isConnected).toBe(true)
+})

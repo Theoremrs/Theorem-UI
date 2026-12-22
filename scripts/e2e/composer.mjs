@@ -72,6 +72,92 @@ try {
     )
   }
 
+  // The message box is one stop in the tab order, however many blocks it holds: Tab and Shift+Tab reach the
+  // block the person was last in (the end of the draft the first time), with their caret or selection, and
+  // one more Tab leaves the box.
+  await load('Empty')
+  await page.locator('[data-note-engine] [data-block-id]').first().click()
+  await page.evaluate(() =>
+    navigator.clipboard.writeText('alpha beta\n\ngamma delta epsilon'),
+  )
+  await page.keyboard.press('ControlOrMeta+V')
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-testid="draft"]').textContent ===
+      'alpha beta\n\ngamma delta epsilon',
+  )
+  await page.evaluate(() => {
+    const shell = document.querySelector('[data-slot="aui_composer-shell"]')
+    for (const [id, place] of [['tab-before', 'before'], ['tab-after', 'after']]) {
+      const stop = document.createElement('input')
+      stop.id = id
+      shell[place](stop)
+    }
+  })
+  // The caret is given back a moment after the focus arrives; read it once that has passed.
+  const focused = async () => {
+    await page.waitForTimeout(80)
+    return page.evaluate(() => {
+      const el = document.activeElement
+      const selection = getSelection()
+      return el?.dataset?.blockId
+        ? {
+            block: el.textContent,
+            offset: selection?.anchorOffset ?? -1,
+            selected: selection?.toString() ?? '',
+          }
+        : { outside: `${el?.tagName}#${el?.id}` }
+    })
+  }
+  // Shift+Tab from after the box passes the buttons that follow the text, then enters it once.
+  const backIn = async () => {
+    await page.locator('#tab-after').focus()
+    for (let step = 0; step < 6; step += 1) {
+      await page.keyboard.press('Shift+Tab')
+      const where = await focused()
+      if (where.outside === undefined) return where
+    }
+    return { outside: 'never entered' }
+  }
+  await page.locator('#tab-before').focus()
+  await page.keyboard.press('Tab')
+  const first = await focused()
+  await page.keyboard.press('Tab')
+  const leaves = await focused()
+  const backwards = await backIn()
+  check(
+    'Tab and Shift+Tab reach the end of the draft the first time, and one more Tab leaves the box',
+    first.block === 'gamma delta epsilon' &&
+      first.offset === 'gamma delta epsilon'.length &&
+      backwards.block === 'gamma delta epsilon' &&
+      backwards.offset === 'gamma delta epsilon'.length &&
+      leaves.outside !== undefined,
+    { first, leaves, backwards },
+  )
+  // Select a word in the first block, leave, and come back by either key.
+  const firstBlock = page.locator('[data-note-engine] [data-block-id]').first()
+  await firstBlock.click()
+  await page.keyboard.press('Home')
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('Shift+ArrowRight')
+  const word = await focused()
+  await page.locator('#tab-before').focus()
+  await page.keyboard.press('Tab')
+  const back = await focused()
+  const backAgain = await backIn()
+  check(
+    'Tab and Shift+Tab give back the selection that was left, in the block it was in',
+    word.selected !== '' &&
+      back.block === 'alpha beta' &&
+      back.selected === word.selected &&
+      backAgain.block === 'alpha beta' &&
+      backAgain.selected === word.selected,
+    { word, back, backAgain },
+  )
+  check(
+    'a screen reader finds one textbox named Message input',
+    (await page.getByRole('textbox', { name: 'Message input' }).count()) === 1,
+  )
+
   // Typing in the middle of a line goes in at the caret, a character at a time.
   await load('Plain')
   await caretIntoInput()
