@@ -29,7 +29,12 @@ function positionAt(doc: Document, point: FocusPoint): TextPosition | null {
   return range ? { node: range.startContainer, offset: range.startOffset } : null
 }
 
-const END = Number.MAX_SAFE_INTEGER
+const MAX = Number.MAX_SAFE_INTEGER
+
+/** Editor.js's own caret API, which also tells it which block is current (`PageBinding.setCaret` does not). */
+interface EditorCaret {
+  setToBlock: (index: number, position?: 'start' | 'end' | 'default', offset?: number) => boolean
+}
 
 /** The text under `point`, when it is the page's own (not a card's or a tool's). */
 function focusUnder(holder: HTMLElement, point: FocusPoint): boolean {
@@ -51,14 +56,17 @@ function focusUnder(holder: HTMLElement, point: FocusPoint): boolean {
  */
 function focusNear(binding: PageBinding, point: FocusPoint | null): boolean {
   const { blocks } = binding.editor
+  const { caret } = binding.editor as { caret?: EditorCaret }
   const count = blocks.getBlocksCount()
   for (let index = 0; index < count; index += 1) {
     const block = blocks.getBlockByIndex(index)
     if (block === undefined) continue
     const rect = block.holder.getBoundingClientRect()
-    const last = index === count - 1
-    if (point === null || point.y <= rect.bottom || last) {
-      if (binding.setCaret(block.id, point !== null && point.y > rect.bottom ? END : 0)) return true
+    const below = point !== null && point.y > rect.bottom
+    if (point === null || !below || index === count - 1) {
+      // Editor.js is told which block is current, then the binding puts the caret in its text.
+      const told = caret?.setToBlock(index, below ? 'end' : 'start') ?? false
+      if (binding.setCaret(block.id, below ? MAX : 0) || told) return true
     }
   }
   return false
