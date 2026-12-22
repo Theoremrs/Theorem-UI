@@ -13,10 +13,7 @@ import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { NotePageEditor } from './note-page-editor'
-import {
-  closeEngineDocuments as closePageDocuments,
-  openEngineDocument as openPageDocument,
-} from '../engine/document'
+import { closeEngineDocuments as closePageDocuments } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
 
 const DOCUMENT = 'note-click'

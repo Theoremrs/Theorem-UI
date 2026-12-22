@@ -2,7 +2,6 @@
 // portals, as the Notes kinds are drawn (./kind-tools), CollectionBlock (with `update` writing view/pin
 // settings back to the page block), QueryBlock, live inline NoteEditor for embedded documents/slices, and
 // EmbedBlock / NoteExcerpt for other embed kinds.
-import { blockView } from '@theorem/automerge-editorjs'
 import type { CodePreview, PageSession } from '@theorem/automerge-editorjs'
 import { useContext, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
