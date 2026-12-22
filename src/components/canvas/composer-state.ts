@@ -2,7 +2,8 @@
 import { create } from 'zustand'
 import type { ComposerReference } from '@/components/chat/composer-references'
 import type { CanvasSource, RecordSource } from '@/lib/theorem/canvas-agent'
-import { isUnsaved } from '@/lib/theorem/notes'
+import type { QueryClient } from '@tanstack/react-query'
+import { isUnsaved, noteKey, settleNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 
 export type ComposerRequest = {
@@ -115,4 +116,32 @@ export function noteSource(
     placementId,
     selection: quote ? { quote, range } : undefined,
   }
+}
+
+/**
+ * The sources as they stand once what the person just typed has been handed over. A note chosen while its
+ * edits were still on their way is asked about as saved: the same text, the revision the save made. A passage
+ * that is no longer in the note after the save stays as it was, so the request is refused as changed rather
+ * than asking about words that are gone.
+ */
+export async function settledSources(
+  queryClient: QueryClient,
+  sources: readonly CanvasSource[],
+  settle: (documentId: string) => Promise<void> = settleNote,
+): Promise<CanvasSource[]> {
+  return Promise.all(
+    sources.map(async (source) => {
+      if (!source.unsaved) return source
+      try {
+        await settle(source.documentId)
+      } catch {
+        return source
+      }
+      const note = queryClient.getQueryData<Note>(noteKey(source.documentId))
+      const quote = source.selection?.quote
+      if (!note || isUnsaved(source.documentId)) return source
+      if (quote && !note.markdown.includes(quote)) return source
+      return noteSource(note, source.placementId, quote)
+    }),
+  )
 }

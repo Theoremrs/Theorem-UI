@@ -42,7 +42,7 @@ import {
 import type { Op } from '@/lib/theorem/spaces'
 import { connectOp, placeCardOp } from '@/lib/theorem/canvas-ops'
 import { useCanvasView } from './canvas-view'
-import { useComposer } from './composer-state'
+import { settledSources, useComposer } from './composer-state'
 import type { ComposerRequest } from './composer-state'
 
 const RESULT_SIZE = { w: 380, h: 300 }
@@ -265,12 +265,13 @@ function ComposerBody({
   const start = async (text: string, label: string) => {
     const controller = new AbortController()
     abort.current = controller
-    const sources = request.sources
     setRun({ phase: 'running', text: '', parts: [] })
     let threadId: string | undefined
     let answer = ''
     let parts: Parts = []
     try {
+      // What was typed a moment ago is handed over first, so the note is asked about as it is now.
+      const sources = await settledSources(queryClient, request.sources)
       const stale = await staleReason(queryClient, sources, records)
       if (stale) throw new Error(stale)
       for await (const update of askOnCanvas({
