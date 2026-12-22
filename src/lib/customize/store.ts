@@ -3,10 +3,6 @@
 // and out-of-guest session recovery (`RecoverSession`).
 import { create } from 'zustand'
 import { useReviewFeedback } from '@/components/code/review-comments'
-import {
-  ArrangementController,
-  createDefaultCodeArrangement,
-} from './arrangement-layout'
 import type {
   BindingDelta,
   CustomizeArtifactBundle,
@@ -74,7 +70,7 @@ const DEFAULT_ACCOUNT = 'local'
 const UNDO_STORAGE_KEY = 'theorem:customize:undo:v1'
 
 function readPersisted<T>(key: string, account: string): Record<string, T> {
-  if (typeof window === 'undefined' || !window.localStorage) return {}
+  if (typeof window === 'undefined') return {}
   try {
     const raw = window.localStorage.getItem(`${key}:${account}`)
     if (!raw) return {}
@@ -91,7 +87,7 @@ function persist(
   account: string,
   value: Record<string, unknown>,
 ): string | null {
-  if (typeof window === 'undefined' || !window.localStorage) return null
+  if (typeof window === 'undefined') return null
   try {
     window.localStorage.setItem(`${key}:${account}`, JSON.stringify(value))
     return null
@@ -126,8 +122,6 @@ interface CustomizeStoreState {
   preview: ComparePreviewState | null
   mountedReviewHandles: Record<string, MountedReviewHandle>
   resolutionVersion: number
-  arrangementController: ArrangementController
-  arrangementVersion: number
 
   openDrawer: (target: {
     roleId?: string
@@ -159,7 +153,6 @@ interface CustomizeStoreState {
   stopComparePreview: () => void
   setSessionRecovery: (active: boolean) => void
   triggerResolutionRefresh: () => void
-  resetArrangement: () => void
   registerMountedReview: (handle: MountedReviewHandle) => () => void
   reset: () => void
 }
@@ -190,10 +183,6 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   preview: null,
   mountedReviewHandles: {},
   resolutionVersion: 0,
-  arrangementController: new ArrangementController(
-    createDefaultCodeArrangement(),
-  ),
-  arrangementVersion: 0,
 
   openDrawer: (target) =>
     set((state) => ({
@@ -331,14 +320,6 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
   triggerResolutionRefresh: () =>
     set((state) => ({ resolutionVersion: state.resolutionVersion + 1 })),
 
-  resetArrangement: () =>
-    set((state) => ({
-      arrangementController: new ArrangementController(
-        createDefaultCodeArrangement(),
-      ),
-      arrangementVersion: state.arrangementVersion + 1,
-    })),
-
   registerMountedReview: (handle) => {
     set((state) => ({
       mountedReviewHandles: {
@@ -381,9 +362,5 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
       preview: null,
       mountedReviewHandles: {},
       resolutionVersion: 0,
-      arrangementController: new ArrangementController(
-        createDefaultCodeArrangement(),
-      ),
-      arrangementVersion: 0,
     }),
 }))

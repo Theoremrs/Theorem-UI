@@ -3,15 +3,14 @@
 // withdrawal & offline/reconnect stale-epoch fencing, real dual-worktree Git fixtures
 // (identical basename + HEAD, 3-line & 5-line nested/spaces/Unicode paths), declared
 // operation dispatch, compatible/incompatible revision updates, 3 post-freeze QuickJS
-// authored grouping rules, and mounted React DOM verification of BS-019 optional panel
-// removal, owned-action retirement, narrow/wide reflow, focus transfer & staged required removal.
+// authored grouping rules. BS-019 (removing panels) belongs to the page editor: see
+// components/pages/page-view.test.tsx and lib/modules/required-roles.test.ts.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { act, useState } from 'react'
-import { cleanup, render } from '../../../test/workspace'
+import { cleanup } from '../../../test/workspace'
 import {
   buildReviewFeedbackItem,
   reconcileFeedbackStaleness,
@@ -20,13 +19,6 @@ import {
   useReviewFeedback,
 } from '@/components/code/review-comments'
 import { parseUnifiedDiff } from '@/components/code/unified-diff-parser'
-import {
-  ArrangementController,
-  auditArrangementInvariants,
-  computeArrangementGeometry,
-  createDefaultCodeArrangement,
-} from '@/lib/customize/arrangement-layout'
-import type { ArrangementPanelSpec } from '@/lib/customize/arrangement-layout'
 import {
   buildArtifactBundle,
   executeBundleExportPure,
@@ -56,10 +48,13 @@ import type {
   TargetRuntime,
   VariantRevision,
 } from '@/lib/customize/contracts'
+import {
+  CUSTOMIZE_OPERATE,
+  answerCustomizeRequest,
+} from '@/lib/customize/operations'
 import { SafeBoundarySwapController } from '@/lib/customize/controller'
 import { createScopedReviewBridge, projectAuthorizedReview } from '@/lib/customize/review-bridge'
 import { useCustomizeStore } from '@/lib/customize/store'
-import { ArrangementSurface } from './arrangement-surface'
 
 // ---------------------------------------------------------------------------
 // Multi-Target In-Process Customize Server Harness (matches Theorem api::customize)
@@ -585,7 +580,7 @@ function createMultiTargetCustomizeServer() {
         const previous = bindings.get(key)?.choice ?? null
         bindings.set(key, { scope, selector, choice })
         currentRoot = nextRoot()
-        const targets = (args.targets as string[]) ?? ['review']
+        const targets = (args.targets as string[] | undefined) ?? ['review']
         const perTarget: Record<string, Record<string, unknown>> = {}
         for (const t of targets) {
           perTarget[t] = { kind: 'pending' }
@@ -912,7 +907,7 @@ function resolveProjectCheckout(
 function toGroupMap(
   groups: unknown,
 ): Record<string, string[]> {
-  const entries = (groups as Array<{ group: string; paths: string[] }>) ?? []
+  const entries = (groups as Array<{ group: string; paths: string[] }> | undefined) ?? []
   return Object.fromEntries(
     entries.map((entry) => [entry.group, [...entry.paths].sort()]),
   )
@@ -1618,34 +1613,30 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
 // ---------------------------------------------------------------------------
 
 describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Post-Freeze Authored Rules', () => {
-  test('V2-05: dispatches declared operations uniformly via palette/shortcut/pointer, refuses unknown/retired, preserves personal shortcuts', () => {
-    const dispatched: string[] = []
-    const arrangement = createDefaultCodeArrangement({
-      actionHandlers: {
-        'review.refresh': () => {
-          dispatched.push('refresh')
-          return { refreshed: true }
-        },
-        'review.attach': () => {
-          dispatched.push('attach')
-          return { attached: true }
-        },
-      },
+  // Attach, open and refresh from a grouped Review are the ordinary Review
+  // panel's own controls; the live browser run exercises those.
+  test('V2-05: an action or operation Customize does not declare is refused by name, never swallowed', async () => {
+    const ask = (operation: string, action: string) =>
+      answerCustomizeRequest({
+        runId: 'run-v2-05',
+        requestRef: 'ref-v2-05',
+        operation,
+        args: { action, instance: 'review' },
+        expectedRevision: 0,
+      })
+    for (const answer of [
+      await ask(CUSTOMIZE_OPERATE, 'stage_everything'),
+      await ask('review.nonExistentOp', 'describe'),
+    ])
+      expect(answer.outcome).toBe('rejected')
+    expect((await ask(CUSTOMIZE_OPERATE, 'stage_everything')).reason).toContain(
+      'stage_everything',
+    )
+    // Declared, but the Review it names is not on screen.
+    expect(await ask(CUSTOMIZE_OPERATE, 'refresh_review')).toMatchObject({
+      outcome: 'rejected',
+      reason: expect.stringContaining('not mounted'),
     })
-    const controller = new ArrangementController(arrangement)
-
-    // Palette dispatch
-    expect(controller.invokeCommand('review.refresh').ok).toBe(true)
-    // Shortcut lookup & dispatch (personal shortcut preserved!)
-    const byShortcut = controller.findCommandByShortcut('Mod+Shift+A')
-    expect(byShortcut?.actionId).toBe('review.attach')
-    expect(controller.invokeCommand(byShortcut!.actionId).ok).toBe(true)
-    expect(dispatched).toEqual(['refresh', 'attach'])
-
-    // Unknown action explicitly refused (never silently swallowed!)
-    const unknown = controller.invokeCommand('review.nonExistentOp')
-    expect(unknown.ok).toBe(false)
-    if (!unknown.ok) expect(unknown.code).toBe('unknown_action')
   })
 
   test('V2-06: compatible upgrade preserves personal settings, incompatible revision missing attach is refused, undo restores exact prior revision', async () => {
@@ -1952,368 +1943,6 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
     expect(server.getLastWorking('review.v2-portable', 'browser')).toBe('rev-p2')
     expect(server.getLastWorking('review.v2-portable', 'native')).toBe('rev-p1')
     expect(bindA.root).toBeDefined()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// BS-019: Mounted React Optional Panel Removal, Action Retirement, Narrow/Wide Reflow
-// & Staged Required-Role Removal
-// ---------------------------------------------------------------------------
-
-describe('BS-019: Optional Panel Removal, Action Retirement, Reflow, Focus Transfer & Staged Required-Role Removal', () => {
-  test('removes optional Files panel at wide (1440px) and narrow (640px & 360px), retires owned actions, reflows cleanly, transfers focus, preserves composer & Review drafts', async () => {
-    let filesCommandFired = 0
-    const controller = new ArrangementController(
-      createDefaultCodeArrangement({
-        actionHandlers: {
-          'files.toggleTree': () => {
-            filesCommandFired += 1
-            return { toggled: true }
-          },
-        },
-      }),
-    )
-
-    // Preload a real Review inline draft alongside unsent composer text.
-    const reviewDraftKey = 'alice|proj-a|repo-a|/tmp/wt|draft-bs019'
-    const reviewDraft = buildReviewFeedbackItem({
-      draftKey: reviewDraftKey,
-      source: { kind: 'working', workspaceId: 'ws-a' },
-      filePath: 'src/core.rs',
-      startLine: 3,
-      endLine: 3,
-      side: 'additions',
-      text: 'Do not lose this inline review draft during reflow',
-      excerpt: 'fn core() {}',
-    })
-    useReviewFeedback.getState().add(reviewDraft)
-
-    // Measure wide geometry BEFORE optional panel removal.
-    const beforeWide = computeArrangementGeometry(controller.getActiveRoot(), {
-      width: 1440,
-      height: 900,
-    })
-    expect(beforeWide.mode).toBe('wide')
-    expect(beforeWide.panels).toHaveLength(3)
-    const reviewWidthBefore = beforeWide.panels.find(
-      (p) => p.placementId === 'placement-review',
-    )!.width
-
-    let setViewport: ((next: { width: number; height: number }) => void) | null = null
-    function ResponsiveHarness() {
-      const [vp, setVp] = useState({ width: 1440, height: 900 })
-      setViewport = setVp
-      return (
-        <ArrangementSurface
-          controller={controller}
-          viewportWidth={vp.width}
-          viewportHeight={vp.height}
-          initialComposerDraft="Unsent composer draft must survive panel removal"
-          renderPanelBody={(panel) =>
-            panel.roleId === REVIEW_ROLE_ID ? (
-              <div data-slot="review-inline-draft-text">
-                {useReviewFeedback.getState().forDraft(reviewDraftKey)[0]?.text}
-              </div>
-            ) : (
-              <div>{panel.title} body</div>
-            )
-          }
-        />
-      )
-    }
-
-    const view = await render(<ResponsiveHarness />)
-
-    // Verify optional command works BEFORE removal.
-    expect(controller.findCommandByShortcut('Mod+Shift+E')?.actionId).toBe(
-      'files.toggleTree',
-    )
-    expect(controller.invokeCommand('files.toggleTree').ok).toBe(true)
-    expect(filesCommandFired).toBe(1)
-
-    // Focus the Remove button INSIDE the optional Files panel, then click it.
-    const removeFilesBtn = view.container.querySelector<HTMLButtonElement>(
-      '[data-remove-panel="placement-files"]',
-    )
-    expect(removeFilesBtn).not.toBeNull()
-    await act(async () => {
-      removeFilesBtn!.focus()
-    })
-    expect(document.activeElement).toBe(removeFilesBtn)
-
-    await act(async () => {
-      removeFilesBtn!.click()
-    })
-
-    // 1. Optional panel unmounted & 0 orphan commands remain!
-    expect(
-      view.container.querySelector('[data-placement-id="placement-files"]'),
-    ).toBeNull()
-    const activeCommands = controller.listActiveCommands()
-    expect(activeCommands.some((c) => c.ownerPlacementId === 'placement-files')).toBe(
-      false,
-    )
-    expect(controller.findCommandByShortcut('Mod+Shift+E')).toBeNull()
-    expect(controller.findCommandByShortcut('Mod+Shift+F')).toBeNull()
-
-    // Invoking retired command returns explicit `action_retired` without firing handler!
-    const retiredOutcome = controller.invokeCommand('files.toggleTree')
-    expect(retiredOutcome.ok).toBe(false)
-    if (!retiredOutcome.ok) expect(retiredOutcome.code).toBe('action_retired')
-    expect(filesCommandFired).toBe(1)
-
-    // Keyboard shortcut on retired panel does NOT fire!
-    const surfaceEl = view.container.querySelector<HTMLElement>(
-      '[data-slot="arrangement-surface"]',
-    )!
-    await act(async () => {
-      surfaceEl.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'e',
-          metaKey: true,
-          shiftKey: true,
-          bubbles: true,
-        }),
-      )
-    })
-    expect(filesCommandFired).toBe(1)
-
-    // 2. Deterministic visible focus transfer to declared focusDestination (`placement-review`), NEVER document.body!
-    const reviewFocusAnchor = view.container.querySelector<HTMLElement>(
-      '[data-focus-anchor="placement-review"]',
-    )
-    expect(reviewFocusAnchor).not.toBeNull()
-    expect(document.activeElement).toBe(reviewFocusAnchor)
-    expect(document.activeElement).not.toBe(document.body)
-
-    // 3. Wide (1440px) reflow: surviving Review panel expanded cleanly, zero clipping, composer clearance intact.
-    const afterWide = computeArrangementGeometry(controller.getActiveRoot(), {
-      width: 1440,
-      height: 900,
-    })
-    const reviewWidthAfter = afterWide.panels.find(
-      (p) => p.placementId === 'placement-review',
-    )!.width
-    expect(reviewWidthAfter).toBeGreaterThan(reviewWidthBefore)
-    const wideAudit = auditArrangementInvariants({
-      root: controller.getActiveRoot(),
-      activeCommands,
-      geometry: afterWide,
-      activeElement: document.activeElement,
-      documentBody: document.body,
-    })
-    expect(wideAudit.ok).toBe(true)
-
-    // 4. Narrow viewports (640px and 360px): live in-place resize -> stacked reflow, zero clipping, composer clearance >= 56px, surviving drafts!
-    for (const [width, height] of [
-      [640, 720],
-      [360, 640],
-    ] as const) {
-      await act(async () => {
-        setViewport?.({ width, height })
-      })
-
-      const narrowGeom = computeArrangementGeometry(controller.getActiveRoot(), {
-        width,
-        height,
-      })
-      expect(narrowGeom.mode).toBe('narrow')
-      expect(narrowGeom.hasClippedControls).toBe(false)
-      expect(narrowGeom.hasComposerOverlap).toBe(false)
-      expect(narrowGeom.composerRect.height).toBeGreaterThanOrEqual(56)
-      expect(narrowGeom.composerRect.clearOfPanels).toBe(true)
-
-      const narrowAudit = auditArrangementInvariants({
-        root: controller.getActiveRoot(),
-        activeCommands: controller.listActiveCommands(),
-        geometry: narrowGeom,
-        activeElement: document.activeElement,
-        documentBody: document.body,
-      })
-      expect(narrowAudit.ok).toBe(true)
-
-      // Both unsent composer text AND unsent Review inline draft survive!
-      const composerInput = view.container.querySelector<HTMLTextAreaElement>(
-        '[data-slot="arrangement-composer-input"]',
-      )
-      expect(composerInput?.value).toBe(
-        'Unsent composer draft must survive panel removal',
-      )
-      expect(
-        view.container.querySelector('[data-slot="review-inline-draft-text"]')
-          ?.textContent,
-      ).toBe('Do not lose this inline review draft during reflow')
-
-      // Monotonic reading order & keyboard reachability (no positive tabindex traps).
-      const renderedPanels = Array.from(
-        view.container.querySelectorAll<HTMLElement>('[data-slot="arrangement-panel"]'),
-      )
-      const orders = renderedPanels.map((el) =>
-        Number(el.getAttribute('data-reading-order')),
-      )
-      expect(orders).toEqual([1, 2])
-      const positiveTabIndexEls = view.container.querySelectorAll('[tabindex]')
-      for (const el of Array.from(positiveTabIndexEls)) {
-        expect(Number(el.getAttribute('tabindex'))).toBeLessThanOrEqual(0)
-      }
-      expect(
-        view.container.querySelector('[data-slot="arrangement-recovery-trigger"]'),
-      ).not.toBeNull()
-    }
-  })
-
-  test('required-role removal without compatible substitute stays staged, preserves active root, rejects incompatible substitute, and commits with compatible substitute', async () => {
-    const controller = new ArrangementController(createDefaultCodeArrangement())
-    const initialRevision = controller.getActiveRoot().revision
-
-    const view = await render(
-      <ArrangementSurface
-        controller={controller}
-        viewportWidth={1440}
-        viewportHeight={900}
-        initialComposerDraft="Draft stays live during staged required removal"
-      />,
-    )
-
-    // Attempt to remove required `theorem.code.review` without a compatible substitute.
-    const removeReviewBtn = view.container.querySelector<HTMLButtonElement>(
-      '[data-remove-panel="placement-review"]',
-    )
-    expect(removeReviewBtn).not.toBeNull()
-    await act(async () => {
-      removeReviewBtn!.click()
-    })
-
-    // Active root MUST NOT mutate; Review stays mounted; staged banner names missing role!
-    expect(controller.getActiveRoot().revision).toBe(initialRevision)
-    expect(
-      view.container.querySelector('[data-placement-id="placement-review"]'),
-    ).not.toBeNull()
-    const stagedBanner = view.container.querySelector(
-      '[data-slot="arrangement-staged-banner"]',
-    )
-    expect(stagedBanner).not.toBeNull()
-    expect(stagedBanner?.getAttribute('data-missing-roles')).toContain(REVIEW_ROLE_ID)
-    expect(controller.invokeCommand('review.refresh').ok).toBe(true)
-
-    // Supplying an INCOMPATIBLE substitute (missing `attach` op) keeps commit staged!
-    const incompatibleSub: ArrangementPanelSpec = {
-      roleId: REVIEW_ROLE_ID,
-      roleVersion: '1.0.0',
-      instanceId: 'review-bad',
-      placementId: 'placement-review-bad',
-      title: 'Broken Review',
-      required: true,
-      declaredOperations: REVIEW_REQUIRED_OPERATIONS.filter((op) => op !== 'attach'),
-      dimensions: { minWidthPx: 320, preferredWidthPx: 560, minHeightPx: 160 },
-      priority: 90,
-      readingOrder: 2,
-      keyboardAccess: { tabStop: true },
-      focusDestination: 'placement-conversation',
-      themeRevision: 'sunset-dock@1.0.0',
-      ownedActions: [],
-    }
-    controller.stageSubstitutePanel(incompatibleSub)
-    const badCommit = controller.commitStagedArrangement()
-    expect(badCommit.status).toBe('staged')
-    expect(badCommit.activeRootChanged).toBe(false)
-
-    // Supplying a COMPATIBLE substitute for `theorem.code.review` commits cleanly!
-    const compatibleSub: ArrangementPanelSpec = {
-      ...incompatibleSub,
-      instanceId: 'review-grouped',
-      placementId: 'placement-review-grouped',
-      title: 'Grouped Review',
-      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
-      ownedActions: [
-        {
-          actionId: 'review.grouped.refresh',
-          label: 'Refresh Grouped',
-          ownerPlacementId: 'placement-review-grouped',
-          ownerInstanceId: 'review-grouped',
-          roleId: REVIEW_ROLE_ID,
-        },
-      ],
-    }
-    // Remove incompatible candidate and stage compatible substitute.
-    controller.cancelStagedArrangement()
-    expect(controller.removePanel('placement-review').status).toBe('staged')
-    controller.stageSubstitutePanel(compatibleSub)
-    const goodCommit = controller.commitStagedArrangement()
-    expect(goodCommit.status).toBe('committed')
-    expect(goodCommit.activeRootChanged).toBe(true)
-    expect(
-      controller
-        .getActiveRoot()
-        .panels.some((p) => p.placementId === 'placement-review-grouped'),
-    ).toBe(true)
-    expect(controller.invokeCommand('review.grouped.refresh').ok).toBe(true)
-    expect(controller.invokeCommand('review.refresh').ok).toBe(false)
-  })
-
-  test('BS-019 negative controls: auditArrangementInvariants catches orphan commands, clipped/overlapping composer, focus dropped to body, and invalid root missing required role', () => {
-    const root = createDefaultCodeArrangement()
-    const withoutFiles = {
-      ...root,
-      panels: root.panels.filter((p) => p.placementId !== 'placement-files'),
-    }
-    const validGeom = computeArrangementGeometry(withoutFiles, {
-      width: 1440,
-      height: 900,
-    })
-
-    // 1. Orphan command left behind from removed placement -> caught!
-    const orphanAudit = auditArrangementInvariants({
-      root: withoutFiles,
-      activeCommands: root.panels.flatMap((p) => p.ownedActions),
-      geometry: validGeom,
-    })
-    expect(orphanAudit.ok).toBe(false)
-    expect(orphanAudit.orphanCommands).toEqual(['files.toggleTree', 'files.revealActive'])
-
-    // 2. Clipped/overlapping composer rect -> caught!
-    const badGeom = {
-      ...validGeom,
-      hasComposerOverlap: true,
-      panels: validGeom.panels.map((p, idx) =>
-        idx === 0 ? { ...p, clipped: true } : p,
-      ),
-    }
-    const clipAudit = auditArrangementInvariants({
-      root: withoutFiles,
-      activeCommands: withoutFiles.panels.flatMap((p) => p.ownedActions),
-      geometry: badGeom,
-    })
-    expect(clipAudit.ok).toBe(false)
-    expect(clipAudit.composerOverlap).toBe(true)
-    expect(clipAudit.clippedPanels).toHaveLength(1)
-
-    // 3. Focus dropped to document.body -> caught!
-    const focusAudit = auditArrangementInvariants({
-      root: withoutFiles,
-      activeCommands: withoutFiles.panels.flatMap((p) => p.ownedActions),
-      geometry: validGeom,
-      activeElement: document.body,
-      documentBody: document.body,
-    })
-    expect(focusAudit.ok).toBe(false)
-    expect(focusAudit.focusLostToBody).toBe(true)
-
-    // 4. Invalid active root missing required role -> caught!
-    const missingReqRoot = {
-      ...root,
-      panels: root.panels.filter((p) => p.roleId !== REVIEW_ROLE_ID),
-    }
-    const missingReqAudit = auditArrangementInvariants({
-      root: missingReqRoot,
-      activeCommands: missingReqRoot.panels.flatMap((p) => p.ownedActions),
-      geometry: computeArrangementGeometry(missingReqRoot, {
-        width: 1440,
-        height: 900,
-      }),
-    })
-    expect(missingReqAudit.ok).toBe(false)
-    expect(missingReqAudit.missingRequiredRoles).toEqual([REVIEW_ROLE_ID])
   })
 })
 
