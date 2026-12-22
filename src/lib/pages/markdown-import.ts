@@ -10,13 +10,7 @@
 // definition, a list holding more than lines of text) is kept as a paragraph of its own source, and an
 // inline one stays the source it was written as. It parses the whole text once; no keystroke takes this path.
 import { CHECKED_ATTR, safeHref } from '@theorem/automerge-editorjs'
-import type {
-  List,
-  ListItem,
-  PhrasingContent,
-  Root,
-  RootContent,
-} from 'mdast'
+import type { List, ListItem, PhrasingContent, Root, RootContent } from 'mdast'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { frontmatterFromMarkdown } from 'mdast-util-frontmatter'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
@@ -46,9 +40,38 @@ export interface SourceSpan {
   readonly to: number
 }
 
+/** How a text is read: an underscore is Markdown's, or only the character. */
+export interface ImportOptions {
+  /**
+   * `literal`: `_` is never emphasis (`__init__.py` is a file name, `_x_` is three characters). Only the
+   * composer reads this way, and so writes: its text is what a person typed, and names have underscores.
+   * A file's text (a canvas card) is read as Markdown, where `_x_` is italic.
+   */
+  readonly underscores?: 'literal' | 'markdown'
+}
+
+/** A character no text of ours holds, in place of `_` while a text is parsed, so that nothing reads it as emphasis. */
+function maskFor(text: string): string {
+  let code = 0xe000
+  while (text.includes(String.fromCodePoint(code))) code += 1
+  return String.fromCodePoint(code)
+}
+
 /** The blocks a Markdown text describes, each with its place in the text; none for a text that is blank. */
-export function importMarkdownSpans(text: string): SourceSpan[] {
+export function importMarkdownSpans(
+  text: string,
+  options: ImportOptions = {},
+): SourceSpan[] {
   if (text.trim() === '') return []
+  const mask = options.underscores === 'literal' ? maskFor(text) : undefined
+  const read = spansOf(mask === undefined ? text : text.replaceAll('_', mask))
+  // The same offsets: the mask is one character for one character.
+  return mask === undefined
+    ? read
+    : (JSON.parse(JSON.stringify(read).replaceAll(mask, '_')) as SourceSpan[])
+}
+
+function spansOf(text: string): SourceSpan[] {
   return parse(text).children.flatMap((node) => {
     const from = node.position?.start.offset
     const to = node.position?.end.offset
@@ -59,8 +82,11 @@ export function importMarkdownSpans(text: string): SourceSpan[] {
 }
 
 /** The blocks a Markdown text describes, in order; none for a text that is blank. */
-export function importMarkdownBlocks(text: string): BlockSpec[] {
-  return importMarkdownSpans(text).map((span) => span.spec)
+export function importMarkdownBlocks(
+  text: string,
+  options: ImportOptions = {},
+): BlockSpec[] {
+  return importMarkdownSpans(text, options).map((span) => span.spec)
 }
 
 /** The blocks with only the marks their kind declares: a mark it does not is dropped, not written as another. */
@@ -140,9 +166,10 @@ function quoteOf(
 }
 
 /** Texts one under another, one per line, with the marks over each carried to its place. */
-function joined(
-  parts: readonly { text: string; marks: MarkSpan[] }[],
-): { text: string; marks: MarkSpan[] } {
+function joined(parts: readonly { text: string; marks: MarkSpan[] }[]): {
+  text: string
+  marks: MarkSpan[]
+} {
   let at = 0
   const marks: MarkSpan[] = []
   for (const part of parts) {
@@ -182,7 +209,11 @@ function listOf(source: string, list: List): BlockSpec {
       ...body,
       attrs: { [CHECKED_ATTR]: list.children.map((i) => i.checked === true) },
     }
-  return { kind: 'list', ...body, ...(ordered ? { attrs: { style: 'ordered' } } : {}) }
+  return {
+    kind: 'list',
+    ...body,
+    ...(ordered ? { attrs: { style: 'ordered' } } : {}),
+  }
 }
 
 /** The text of inline nodes, and the marks over it, by offset into that text. */
@@ -201,14 +232,17 @@ function inlineOf(
     const inner = inlineOf(source, children)
     text += inner.text
     marks.push(...shift(inner.marks, start))
-    if (text.length > start) marks.push({ start, end: text.length, mark, value })
+    if (text.length > start)
+      marks.push({ start, end: text.length, mark, value })
   }
   for (const node of nodes) {
     switch (node.type) {
       case 'text': {
         // A character reference stays as it was written: decoding it would change what was sent.
         const raw = written(source, node)
-        text += unixLines(raw.includes('&') ? raw.replace(ESCAPE, '$1') : node.value)
+        text += unixLines(
+          raw.includes('&') ? raw.replace(ESCAPE, '$1') : node.value,
+        )
         break
       }
       case 'break':

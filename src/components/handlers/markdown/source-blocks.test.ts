@@ -166,8 +166,7 @@ describe('what makes a block the same block', () => {
     marks: [{ start: 0, end: 3, mark: 'bold', value: null }],
     attrs: {},
   } as const
-  const sign = (change: object) =>
-    signatureOf({ ...base, ...change })
+  const sign = (change: object) => signatureOf({ ...base, ...change })
 
   test('the same words, marks and attributes are the same block, whatever its id or the order they are listed in', () => {
     const marks = [
@@ -246,5 +245,38 @@ describe('what is written for a block that is not as it was read', () => {
         `One.${eol}${eol}added${eol}${eol}Two.${eol}`,
       )
     }
+  })
+})
+
+describe('a file is Markdown: its underscores are Markdown whatever the composer does with its own', () => {
+  test('_x_ and __y__ read from a file are italic and bold, and an untouched file is written byte for byte', () => {
+    const text = 'See _x_ and __y__ and snake_case.\n\nSecond.\n'
+    const opened = open(text)
+    const [first] = pageBlocks(opened.session.doc)
+    expect(first!.text).toBe('See x and y and snake_case.')
+    expect(
+      first!.marks
+        .map((mark) => [mark.mark, mark.start, mark.end])
+        .sort((a, b) => Number(a[1]) - Number(b[1])),
+    ).toEqual([
+      ['italic', 4, 5],
+      ['bold', 10, 11],
+    ])
+    expect(written(opened)).toBe(text)
+  })
+
+  test('a block edited beside them leaves their source alone; edited itself it is written with its underscores escaped or as stars', () => {
+    const text = 'See _x_ and __y__.\n\nSecond.\n'
+    const beside = open(text)
+    const second = pageBlocks(beside.session.doc)[1]!
+    beside.session.insertText(second.id, second.text.length, '!')
+    expect(written(beside)).toBe('See _x_ and __y__.\n\nSecond.!\n')
+    // Literal underscores (escaped in the file) are text; an edit writes them escaped again, as the file's
+    // own Markdown needs, not as the composer's unescaped underscores.
+    const literal = open('\\_x\\_ and \\_\\_y\\_\\_\n\nOther.\n')
+    const block = pageBlocks(literal.session.doc)[0]!
+    expect(block.text).toBe('_x_ and __y__')
+    literal.session.insertText(block.id, block.text.length, '!')
+    expect(written(literal)).toBe('\\_x\\_ and \\_\\_y\\_\\_!\n\nOther.\n')
   })
 })

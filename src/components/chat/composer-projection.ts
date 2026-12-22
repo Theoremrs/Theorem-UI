@@ -15,6 +15,7 @@
 // what replaces serializing the draft with a caret stand-in: a caret is a typed
 // position, and its offset in the composer's text is read from here.
 import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
+import type { ImportOptions } from '@/lib/pages/markdown-import'
 import { safeHref } from '@theorem/automerge-editorjs'
 import { linkHref } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
@@ -117,7 +118,7 @@ interface Piece {
  * a bracket or before `(` stays text (that is what a person typing
  * `:tool\[x\](url)` meant).
  */
-function escapable(text: string): Set<number> {
+function escapable(text: string, options: ImportOptions): Set<number> {
   const directives = findDirectives(text).filter(
     (found) =>
       (found.from === 0 || /\s/u.test(text[found.from - 1] ?? '')) &&
@@ -126,6 +127,8 @@ function escapable(text: string): Set<number> {
   const found = new Set<number>()
   for (let index = 0; index < text.length; index += 1) {
     if (!ESCAPED.has(text[index]!)) continue
+    // In the composer an underscore is never syntax, so never escaped: what is sent has the ones that were typed.
+    if (text[index] === '_' && options.underscores === 'literal') continue
     if (directives.some((one) => index >= one.from && index < one.to)) continue
     found.add(index)
   }
@@ -502,8 +505,12 @@ function tightMarks(
 /** How Markdown reads a written block, against what the block says. */
 type Reading = 'same' | 'other-kind' | 'differs'
 
-function reading(block: ProjectionBlock, written: string): Reading {
-  const [read, ...rest] = importMarkdownBlocks(written)
+function reading(
+  block: ProjectionBlock,
+  written: string,
+  options: ImportOptions,
+): Reading {
+  const [read, ...rest] = importMarkdownBlocks(written, options)
   // A line that opens a heading, a list or a quote stands as it was typed:
   // no escape of the characters above changes what kind of block it is.
   if (read === undefined || rest.length > 0 || !sameKind(block, read))
@@ -541,21 +548,29 @@ function sameKind(block: ProjectionBlock, read: BlockSpec): boolean {
  * characters that can pair are escaped, and every one of them only when that
  * is not enough.
  *
+ * An underscore is never syntax here, unless `options.underscores` is `'markdown'` (a
+ * file's text, where `_x_` is italic and a literal underscore is written `\\_`): it is
+ * never escaped, and a `_` the person typed is sent as that character.
+ *
  * A kind the compact profile does not offer (an imported block of another
  * kind) is written as its own text, so nothing a person wrote disappears from
  * the message.
  */
-export function projectComposerBlock(typed: ProjectionBlock): ProjectedBlock {
+export function projectComposerBlock(
+  typed: ProjectionBlock,
+  given: ImportOptions = {},
+): ProjectedBlock {
+  const options: ImportOptions = { underscores: given.underscores ?? 'literal' }
   const block = { ...typed, marks: tightMarks(typed.text, typed.marks) }
   if (block.kind === 'divider' || block.kind === 'code')
     return render(block, new Set())
-  const candidates = escapable(block.text)
+  const candidates = escapable(block.text, options)
   const none = render(block, new Set())
   if (candidates.size === 0) return none
   for (const escaping of ['none', 'needed', 'all'] as const) {
     const escaped = escapedAt(block.text, candidates, escaping)
     const written = escaping === 'none' ? none : render(block, escaped)
-    const read = reading(block, written.text)
+    const read = reading(block, written.text, options)
     if (read === 'same') return written
     // A line the person typed that opens another block stands as typed. With marks the delimiters are ours:
     // `***` (an italic `*`) reads as a rule, and is written `*\\**`.

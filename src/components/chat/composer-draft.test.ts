@@ -132,7 +132,7 @@ describe('the provider projection', () => {
     expect(project('keep *this* and snake_case_fn')).toBe(
       'keep \\*this\\* and snake_case_fn',
     )
-    expect(project('say _hi_ to a_b')).toBe('say \\_hi\\_ to a_b')
+    expect(project('say _hi_ to a_b')).toBe('say _hi_ to a_b')
     expect(project('a [link](https://x.y) typed')).toBe(
       'a \\[link](https://x.y) typed',
     )
@@ -394,17 +394,15 @@ describe('the provider projection', () => {
       projectComposerBlock({ kind: 'paragraph', text, marks: [], attrs: {} })
         .text
     // A directive that starts the text or follows a space is the app's own, and is written as it is.
-    expect(typed(':tool[recall] a_b_ *x*')).toBe(':tool[recall] a_b\\_ \\*x\\*')
+    expect(typed(':tool[recall] a_b_ *x*')).toBe(':tool[recall] a_b_ \\*x\\*')
     expect(typed('see :tool[recall] *x*')).toBe('see :tool[recall] \\*x\\*')
     // Inside a word, or followed by an address, it is text that looks like syntax.
-    expect(typed('x:tool[recall] a_b_ *x*')).toBe(
-      'x:tool[recall] a_b\\_ \\*x\\*',
-    )
+    expect(typed('x:tool[recall] a_b_ *x*')).toBe('x:tool[recall] a_b_ \\*x\\*')
     expect(typed('see :tool[recall](x) *x*')).toBe(
       'see :tool\\[recall](x) \\*x\\*',
     )
     expect(typed('*a* and *b*')).toBe('\\*a\\* and \\*b\\*')
-    expect(typed('snake_case_word and _x_')).toBe('snake_case_word and \\_x\\_')
+    expect(typed('snake_case_word and _x_')).toBe('snake_case_word and _x_')
     expect(typed('a [b] c [d](e) f')).toBe('a \\[b] c \\[d](e) f')
     expect(typed('a [b]( c')).toBe('a [b]( c')
     // A backslash is doubled where it would escape what follows it, and left alone before a space.
@@ -557,13 +555,13 @@ describe('the provider projection', () => {
         marks: marks as never,
         attrs: {},
       }).text
-    expect(kind('callout', 'a_b_ *x*')).toBe('a_b\\_ \\*x\\*')
-    expect(kind('mystery', 'a_b_ *x*')).toBe('a_b\\_ \\*x\\*')
+    expect(kind('callout', 'a_b_ *x*')).toBe('a_b_ \\*x\\*')
+    expect(kind('mystery', 'a_b_ *x*')).toBe('a_b_ \\*x\\*')
     expect(
       kind('toggle', 'a_b_ *x*', [
         { start: 0, end: 1, mark: 'bold', value: true },
       ]),
-    ).toBe('**a**_b\\_ \\*x\\*')
+    ).toBe('**a**_b_ \\*x\\*')
     // A second line that Markdown would read as a list is the person's own line, not a reason to escape the first.
     expect(kind('paragraph', 'a\n* b *c*')).toBe('a\n* b *c*')
     expect(kind('paragraph', 'a\n\n* b')).toBe('a\n\n* b')
@@ -650,6 +648,63 @@ describe('the provider projection', () => {
         attrs: {},
       }).text,
     ).toBe('**-**')
+  })
+
+  test('an underscore is never syntax in the composer: what is sent has the ones that were typed', () => {
+    const typed = (text: string, marks: object[] = []) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: marks as never,
+        attrs: {},
+      }).text
+    for (const text of [
+      '__init__.py',
+      '__main__',
+      '_private_',
+      '_x_ and __y__',
+      'say _hi_ to a_b_c _ and *z*',
+      '\\_x',
+    ])
+      expect(typed(text).replaceAll('\\', '').replace(/\*/gu, '')).toBe(
+        text.replaceAll('\\', '').replace(/\*/gu, ''),
+      )
+    expect(typed('__init__.py')).toBe('__init__.py')
+    expect(typed('_private_ and *z*')).toBe('_private_ and \\*z\\*')
+    // Inside a mark, a link and a list: written as the characters they are.
+    expect(
+      typed('__init__', [{ start: 0, end: 8, mark: 'bold', value: true }]),
+    ).toBe('**__init__**')
+    expect(
+      typed('_a b c_', [{ start: 3, end: 4, mark: 'bold', value: true }]),
+    ).toBe('_a **b** c_')
+    expect(
+      typed('__init__.py', [
+        { start: 0, end: 8, mark: 'link', value: 'https://a.test/x_y_' },
+      ]),
+    ).toBe('[__init__](https://a.test/x_y_).py')
+    expect(
+      projectComposerBlock({
+        kind: 'list',
+        text: '__init__\n_x_',
+        marks: [],
+        attrs: {},
+      }).text,
+    ).toBe('- __init__\n- _x_')
+  })
+
+  test('a text read back keeps its underscores as characters, so edit and send again is exact', () => {
+    for (const text of [
+      '__init__.py',
+      '_private_ and __x__',
+      '**__init__**',
+      '_a **b** c_',
+      '[__init__](https://a.test/x_y_).py',
+      '- __init__\n- _x_',
+      '> _quoted_',
+    ]) {
+      expect(new ComposerDraft({ registration, text }).text).toBe(text)
+    }
   })
 
   test('a link with no target keeps its words and no syntax', () => {

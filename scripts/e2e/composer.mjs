@@ -185,6 +185,25 @@ try {
     star === 'use snake_case_name here and my_var_2 and *star* and more',
     star,
   )
+  // An underscore is never syntax in the composer: code names are sent with exactly the underscores typed.
+  for (const line of [
+    'Open __init__.py, __main__ and _private_ and _x_ and __y__ now',
+    '**__init__** and _a **b** c_',
+  ]) {
+    await load('Empty')
+    await caretIntoInput()
+    for (const character of line)
+      character === '\n'
+        ? await page.keyboard.press('Shift+Enter')
+        : await page.keyboard.type(character, { delay: 12 })
+    await page.waitForTimeout(200)
+    const sentLine = await draft()
+    check(
+      `${JSON.stringify(line)} is sent with the underscores that were typed`,
+      sentLine === line,
+      sentLine,
+    )
+  }
   await load('Empty')
   await caretIntoInput()
   await page.keyboard.type('x *pair*', { delay: 25 })

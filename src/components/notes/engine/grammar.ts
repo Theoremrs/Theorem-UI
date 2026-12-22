@@ -131,15 +131,16 @@ export interface GrammarContext {
 /**
  * The delimiters a mark can be typed with.
  *
- * This is the grammar's own vocabulary, not the roster's: the roster says which
+ * An underscore is not here: people type names with them (`__init__.py`), and what is sent
+ * has the underscores that were typed. This is the grammar's own vocabulary, not the roster's: the roster says which
  * marks exist (and `underline`, `link`, `mention` and `citation` are placed by a
  * tool rather than typed), while which characters close a run is a typing
  * convention. A mark the table does not know is simply not typed -- it is still
  * applied by the toolbar.
  */
 export const MARK_PAIRS: Readonly<Record<string, readonly string[]>> = {
-  bold: ['**', '__'],
-  italic: ['*', '_'],
+  bold: ['**'],
+  italic: ['*'],
   strike: ['~~'],
   code: ['`'],
   highlight: ['=='],
@@ -277,7 +278,7 @@ const isPunctuation = (char: string | undefined) =>
 /**
  * Whether a run of `delimiter` between `before` and `after` can open emphasis, as CommonMark reads it: the
  * character after it is not a space, and not punctuation unless the one before is a space or punctuation
- * (left-flanking); and for `_` it may not stand inside a word, so `snake_case` opens nothing.
+ * (left-flanking).
  */
 function canOpen(
   delimiter: string,
@@ -286,15 +287,10 @@ function canOpen(
 ): boolean {
   // A code span has no flanking rule: only the spaces at its edges, which Markdown strips.
   if (delimiter === '`') return !isSpace(after)
-  const left =
+  return (
     !isSpace(after) &&
     (!isPunctuation(after) || isSpace(before) || isPunctuation(before))
-  if (!left) return false
-  if (delimiter[0] !== '_') return true
-  const right =
-    !isSpace(before) &&
-    (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
-  return !right || isPunctuation(before)
+  )
 }
 
 /** Whether a run of `delimiter` can close emphasis: the mirror of {@link canOpen}. */
@@ -304,15 +300,10 @@ function canClose(
   after: string | undefined,
 ): boolean {
   if (delimiter === '`') return !isSpace(before)
-  const right =
+  return (
     !isSpace(before) &&
     (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
-  if (!right) return false
-  if (delimiter[0] !== '_') return true
-  const left =
-    !isSpace(after) &&
-    (!isPunctuation(after) || isSpace(before) || isPunctuation(before))
-  return !left || isPunctuation(after)
+  )
 }
 
 /**
@@ -376,7 +367,7 @@ function pairPlan(context: GrammarContext): GrammarPlan | null {
         : {
             closer: {
               delimiter,
-              wordFollowing: delimiter[0] === '_' || isPunctuation(run.at(-1)),
+              wordFollowing: isPunctuation(run.at(-1)),
             },
           }),
       mark: { key: mark, start: opener, length: run.length },

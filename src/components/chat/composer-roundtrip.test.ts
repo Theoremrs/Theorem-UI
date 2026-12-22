@@ -86,10 +86,30 @@ describe('what is typed is what Markdown reads back', () => {
     seed = (seed * 1664525 + 1013904223) >>> 0
     return seed / 2 ** 32
   }
-  const ALPHABET = ['a', 'b', '_', '*', '~', '`', '[', ']', '(', ')', '\\', ' ', '!', '<', '&', ':', '.', '1']
+  const ALPHABET = [
+    'a',
+    'b',
+    '_',
+    '*',
+    '~',
+    '`',
+    '[',
+    ']',
+    '(',
+    ')',
+    '\\',
+    ' ',
+    '!',
+    '<',
+    '&',
+    ':',
+    '.',
+    '1',
+  ]
   const typed = Array.from({ length: 400 }, () =>
-    Array.from({ length: 1 + Math.floor(next() * 16) }, () =>
-      ALPHABET[Math.floor(next() * ALPHABET.length)],
+    Array.from(
+      { length: 1 + Math.floor(next() * 16) },
+      () => ALPHABET[Math.floor(next() * ALPHABET.length)],
     ).join(''),
   )
 
@@ -104,7 +124,9 @@ describe('what is typed is what Markdown reads back', () => {
       const sent = new ComposerDraft({ registration })
       const block = sent.blocks()[0]!.id
       sent.session.insertText(block, 0, text)
-      const [read, ...rest] = importMarkdownBlocks(sent.text)
+      const [read, ...rest] = importMarkdownBlocks(sent.text, {
+        underscores: 'literal',
+      })
       if (
         rest.length > 0 ||
         read?.kind !== 'paragraph' ||

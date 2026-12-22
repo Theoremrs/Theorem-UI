@@ -73,6 +73,26 @@ describe('a canvas text card', () => {
     expect(writes).toEqual([])
   })
 
+  test('_x_ and __y__ in a card are italic and bold as the file says, and a card edited beside them writes them untouched', async () => {
+    const body = 'See _x_ and __y__.\n\nSecond.\n\nThird.\n'
+    const writes: string[] = []
+    const { container } = await mount(body, (next) => writes.push(next))
+    const first = editables(container).find((block) =>
+      block.textContent.startsWith('See '),
+    )!
+    // The file's Markdown is read: the underscores are not text.
+    expect(first.textContent).toBe('See x and y.')
+    expect(writes).toEqual([])
+    const second = editables(container).find(
+      (block) => block.textContent === 'Second.',
+    )!
+    await type(second, 'Second, edited.')
+    await waitFor(() => writes.length > 0)
+    expect(writes.at(-1)).toBe(
+      'See _x_ and __y__.\n\nSecond, edited.\n\nThird.\n',
+    )
+  })
+
   test('a link to a script is text on the card: no href, and opening writes nothing', async () => {
     // A vault file can come from anywhere. The card draws a link only to an address the page opens, and
     // keeps the others as the words they were written as.
@@ -138,7 +158,10 @@ describe('a canvas text card', () => {
   test('a change of read-only state keeps what was just typed', async () => {
     const writes: string[] = []
     const view = await render(
-      <StructuredBlocksEditor body={TEXT} onBody={(next) => writes.push(next)} />,
+      <StructuredBlocksEditor
+        body={TEXT}
+        onBody={(next) => writes.push(next)}
+      />,
     )
     await waitFor(() => editables(view.container).length >= 3)
     await act(async () => {
@@ -148,7 +171,11 @@ describe('a canvas text card', () => {
       (block) => block.textContent === 'First para.',
     )!
     await type(first, 'First para, edited.')
-    await show(view, { body: TEXT, readOnly: true, onBody: (next) => writes.push(next) })
+    await show(view, {
+      body: TEXT,
+      readOnly: true,
+      onBody: (next) => writes.push(next),
+    })
     await act(async () => {
       await Bun.sleep(300)
     })
@@ -160,7 +187,10 @@ describe('a canvas text card', () => {
   test('an outside change arriving while typing reports the typed text first', async () => {
     const writes: string[] = []
     const view = await render(
-      <StructuredBlocksEditor body={TEXT} onBody={(next) => writes.push(next)} />,
+      <StructuredBlocksEditor
+        body={TEXT}
+        onBody={(next) => writes.push(next)}
+      />,
     )
     await waitFor(() => editables(view.container).length >= 3)
     await act(async () => {
@@ -170,7 +200,10 @@ describe('a canvas text card', () => {
       (block) => block.textContent === 'First para.',
     )!
     await type(first, 'First para, edited.')
-    await show(view, { body: 'Outside.\n\nSecond.\n', onBody: (next) => writes.push(next) })
+    await show(view, {
+      body: 'Outside.\n\nSecond.\n',
+      onBody: (next) => writes.push(next),
+    })
     await act(async () => {
       await Bun.sleep(300)
     })

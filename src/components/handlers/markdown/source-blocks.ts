@@ -126,11 +126,9 @@ export function markdownFromBlocks(
     const source =
       was !== undefined && was.signature === signatureOf(block)
         ? was.source
-        : projectComposerBlock(block).text
+        : projectComposerBlock(block, { underscores: 'markdown' }).text
     const gap =
-      index === blocks.length - 1
-        ? map.tail
-        : (was?.gap ?? map.eol + map.eol)
+      index === blocks.length - 1 ? map.tail : (was?.gap ?? map.eol + map.eol)
     return source + gap
   })
   return map.head + written.join('')

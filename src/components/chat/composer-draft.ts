@@ -599,7 +599,7 @@ export class ComposerDraft {
 
   /** Build a fresh page for the import boundary. */
   private build(text?: string): PageSession['doc'] {
-    const specs = text === undefined ? [] : importMarkdownBlocks(text)
+    const specs = text === undefined ? [] : importMarkdownBlocks(text, { underscores: 'literal' })
     return buildPage(
       this.actor,
       withDeclaredMarks(specs, this.capabilities),

@@ -472,7 +472,7 @@ async function typedAndSent(line: string) {
 }
 
 for (const line of [
-  'use snake_case_name here and my_var_2 and __init__x',
+  'use snake_case_name here and my_var_2 and __init__.py, __main__ and _private_',
   '2 * 3 * 4 and a_b_c and x *a)*b',
   'a ~~ b ~~ c, ` x ` and == y ==',
 ])
@@ -488,8 +488,10 @@ const PAIRS: Array<[typed: string, shown: string, sentAs?: string]> = [
   ['a **bold**', 'a bold'],
   ['a ~~gone~~', 'a gone'],
   ['a `code`', 'a code'],
-  // Emphasis is written with `*`: the same italic, read the same.
-  ['a _under_', 'a under', 'a *under*'],
+  // An underscore is never syntax: nothing is marked, and nothing is lost or escaped.
+  ['a _under_', 'a _under_'],
+  ['__init__.py', '__init__.py'],
+  ['**__init__**', '__init__'],
 ]
 for (const [typed, shown, sentAs] of PAIRS)
   test(`${typed} typed key by key is a mark, and is sent as Markdown that reads the same`, async () => {

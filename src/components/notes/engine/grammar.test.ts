@@ -271,12 +271,18 @@ describe('formatting pairs', () => {
   })
 
   test('a pair that Markdown does not read as emphasis stays the text that was typed', () => {
-    // `_` opens and closes nothing inside a word, so identifiers are not italic.
-    expect(plan('snake_case', '_')).toBeNull()
-    expect(plan('use snake_case', '_')).toBeNull()
-    expect(plan('my_var', '_')).toBeNull()
-    expect(plan('foo__bar_', '_')).toBeNull()
-    expect(plan('foo__bar', '_')).toBeNull()
+    // An underscore is never syntax here: names are typed with them, and what is sent has the ones typed.
+    for (const text of [
+      'snake_case',
+      'use snake_case',
+      '__init_',
+      '_x',
+      'see _x',
+      '(_x',
+      'foo__bar_',
+      '_private',
+    ])
+      expect(plan(text, '_')).toBeNull()
     // A delimiter beside a space does not open or close: arithmetic and lists of stars stay text.
     expect(plan('2 * 3 ', '*')).toBeNull()
     expect(plan('* a', '*')).toBeNull()
@@ -285,22 +291,7 @@ describe('formatting pairs', () => {
     expect(plan('~~a ~', '~')).toBeNull()
     expect(plan('~~a~', '~')?.mark?.key).toBe('strike')
     expect(plan('`a ', '`')).toBeNull()
-    // The same delimiters at the edge of a word or after punctuation are emphasis.
-    expect(plan('_x', '_')?.mark).toEqual({
-      key: 'italic',
-      start: 0,
-      length: 1,
-    })
-    expect(plan('see _x', '_')?.mark).toEqual({
-      key: 'italic',
-      start: 4,
-      length: 1,
-    })
-    expect(plan('(_x', '_')?.mark).toEqual({
-      key: 'italic',
-      start: 1,
-      length: 1,
-    })
+    // The same stars at the edge of a word or after punctuation are emphasis.
     expect(plan('*star', '*')?.mark).toEqual({
       key: 'italic',
       start: 0,
@@ -312,21 +303,10 @@ describe('formatting pairs', () => {
       start: 1,
       length: 1,
     })
-    expect(plan('__init_', '_')?.mark).toEqual({
-      key: 'bold',
-      start: 0,
-      length: 4,
-    })
   })
 
   test('a closer that is one only because nothing follows it is taken back when the next character says so', () => {
-    // `_` and a run that ends in punctuation: whether Markdown reads them as closing depends on the next character.
-    const underscore = plan('_x', '_')!
-    expect(pairTakenBack(underscore, 'y')).toBe(true)
-    expect(pairTakenBack(underscore, '7')).toBe(true)
-    expect(pairTakenBack(underscore, '_')).toBe(true)
-    expect(pairTakenBack(underscore, ' ')).toBe(false)
-    expect(pairTakenBack(underscore, '.')).toBe(false)
+    // A run that ends in punctuation: whether Markdown reads the closer as closing depends on the next character.
     const punctuated = plan('*x))', '*')!
     expect(pairTakenBack(punctuated, 'c')).toBe(true)
     expect(pairTakenBack(punctuated, '*')).toBe(true)
@@ -351,11 +331,11 @@ describe('formatting pairs', () => {
   })
 
   test('a delimiter inside a code span is its characters, and opens and closes nothing', () => {
-    // `)_-` is code: the `_` in it is not the opener of the italic that the next `_` would close.
-    const text = 'c )_-#(('
-    expect(plan(text, '_')?.mark?.key).toBe('italic')
-    expect(plan(text, '_', text.length, { literal: [[2, 5]] })).toBeNull()
-    expect(plan('c )_- a _b', '_', 10, { literal: [[2, 5]] })?.mark).toEqual({
+    // `)*-` is code: the `*` in it is not the opener of the italic that the next `*` would close.
+    const text = 'c )*-#(('
+    expect(plan(text, '*')?.mark?.key).toBe('italic')
+    expect(plan(text, '*', text.length, { literal: [[2, 5]] })).toBeNull()
+    expect(plan('c )*- a *b', '*', 10, { literal: [[2, 5]] })?.mark).toEqual({
       key: 'italic',
       start: 8,
       length: 1,
@@ -364,7 +344,7 @@ describe('formatting pairs', () => {
 
   test('emphasis typed inside a backtick that is not closed yet waits, because the backtick may make it code', () => {
     expect(plan('a `b *c', '*')?.mark).toBeUndefined()
-    expect(plan('a `b _c d_', '_', 10)).toBeNull()
+    expect(plan('a `b *c d*', '*', 10)).toBeNull()
     // Closed, the backtick is behind it.
     expect(plan('a `b` *c', '*')?.mark?.key).toBe('italic')
     // And the code pair itself still closes.
@@ -399,10 +379,8 @@ describe('formatting pairs', () => {
   })
 
   test('a mark pair is not typed in a kind that declares no such mark', () => {
-    expect(markPairsFor(['bold'])).toEqual([
-      ['**', 'bold'],
-      ['__', 'bold'],
-    ])
+    // No underscore pair: `__` is not a bold.
+    expect(markPairsFor(['bold'])).toEqual([['**', 'bold']])
   })
 })
 
