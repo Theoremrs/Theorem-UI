@@ -87,6 +87,12 @@ import {
 
 const CLIENT_ID = 'theorem-ui-e2e'
 const IDENTITY_CLIENT_ID = 'theorem-e2e'
+const OWN_SCOPES = [
+  'pages:read',
+  'pages:write',
+  'capabilities:read',
+  'capabilities:write',
+]
 // A store whose journal has grown replays for minutes before Theorem answers.
 const READY_ATTEMPTS = 600
 const READY_INTERVAL_MS = 1_000
@@ -435,8 +441,10 @@ start('server', server, [], {
       redirect_uris: [`${UI}/auth/callback`],
       // A signed-in person reads and changes their workspace's records with
       // graph:read and graph:write, which every client is granted; no
-      // per-type record scope is added here.
-      extra_scopes: ['models:invoke', 'agency:approve'],
+      // per-type record scope is added here. Saving a page or a capability
+      // has scopes of its own, registered for the web client as Theorem's
+      // docs/plans/user-authored-capabilities/README.md rolls them out.
+      extra_scopes: ['models:invoke', 'agency:approve', ...OWN_SCOPES],
     },
   ]),
 })
@@ -472,6 +480,10 @@ start(
     }),
     THEOREM_API_URL: API,
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
+    THEOREM_OAUTH_SCOPE: [
+      'run:read run:write models:invoke graph:read graph:write agency:approve',
+      ...OWN_SCOPES,
+    ].join(' '),
     THEOREM_SESSION_SECRET: secret.uiSessionSecret,
     // Another stack on another port would otherwise overwrite this sign-in.
     THEOREM_SESSION_COOKIE: `theorem_session_${UI_PORT}`,
