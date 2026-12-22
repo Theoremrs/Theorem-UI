@@ -49,25 +49,32 @@ function focusUnder(holder: HTMLElement, point: FocusPoint): boolean {
   return true
 }
 
+/** How far `y` is from a block's vertical extent: 0 inside it. */
+const gap = (y: number, rect: { top: number; bottom: number }): number => Math.max(rect.top - y, y - rect.bottom, 0)
+
 /**
- * Where nothing is written under the point (the empty part of a card, a margin): the line it is level with,
- * at its end when the point is below that line's text and at its start otherwise; past the last line, the
- * end of the page.
+ * Where nothing is written under the point (the empty part of a card, a margin, a picture): the nearest line
+ * that takes a caret, at its end when the point is below that line's text and at its start otherwise. With
+ * no point, the first line.
  */
 function focusNear(binding: PageBinding, point: FocusPoint | null): boolean {
   const { blocks } = binding.editor
   const { caret } = binding.editor as { caret?: EditorCaret }
-  const count = blocks.getBlocksCount()
-  for (let index = 0; index < count; index += 1) {
+  const lines: { index: number; id: string; gap: number; below: boolean }[] = []
+  for (let index = 0; index < blocks.getBlocksCount(); index += 1) {
     const block = blocks.getBlockByIndex(index)
     if (block === undefined) continue
+    // A picture, a diagram or a rule has no text to put a caret in (Editor.js would only select it).
+    if (block.holder.querySelector('[contenteditable="true"]') === null) continue
     const rect = block.holder.getBoundingClientRect()
-    const below = point !== null && point.y > rect.bottom
-    if (point === null || !below || index === count - 1) {
-      // Editor.js is told which block is current, then the binding puts the caret in its text.
-      const told = caret?.setToBlock(index, below ? 'end' : 'start') ?? false
-      if (binding.setCaret(block.id, below ? MAX : 0) || told) return true
-    }
+    lines.push({ index, id: block.id, gap: point === null ? index : gap(point.y, rect), below: point !== null && point.y > rect.bottom })
+  }
+  // The nearest first.
+  lines.sort((a, b) => a.gap - b.gap || a.index - b.index)
+  for (const line of lines) {
+    // Editor.js is told which block is current, then the binding puts the caret in its text.
+    const told = caret?.setToBlock(line.index, line.below ? 'end' : 'start') ?? false
+    if (binding.setCaret(line.id, line.below ? MAX : 0) || told) return true
   }
   return false
 }

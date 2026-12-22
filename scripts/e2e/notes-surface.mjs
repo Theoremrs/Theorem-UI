@@ -23,7 +23,6 @@ const EDITABLE = '[data-note-engine]:visible .note-engine__holder:not([inert]) .
 
 const s = await open('/notes')
 const { page } = s
-if (process.env.SURFACE_DEBUG) page.on('console', (m) => { if (m.text().includes('[DBG]')) console.log(m.text().slice(0, 300)) })
 
 const shot = (item, size, scheme, name = '') =>
   page.screenshot({ path: join(OUT, `${item}${name ? `-${name}` : ''}-${size.name}-${scheme}-${TAG}.png`) })
@@ -226,10 +225,6 @@ async function handles(size, scheme) {
 // ── Items 3, 7, 8: cards, tables, diagrams, the find bar, menus ────────────────────────────────────
 /** Picks a block by typing `/` and its name, then Enter alone: the first row after filtering must be the chosen one. */
 async function slash(name, expectRow) {
-  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { window.__enter ??= []; document.addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__enter.push({ prevented: e.defaultPrevented, menu: !!document.querySelector('.ec-popover [role=option]'), active: document.querySelector('.ec-popover [role=option][data-active]')?.textContent?.trim() }) }) })
-  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { window.__mut = []; const r = [...document.querySelectorAll('.codex-editor__redactor')].find((e) => e.offsetParent !== null); new MutationObserver((rs) => { for (const m of rs) window.__mut.push(Math.round(performance.now()) + ' ' + m.type + ' ' + (m.target.className || m.target.nodeName).toString().slice(0, 30) + ' +' + m.addedNodes.length + ' -' + m.removedNodes.length + ' ' + (m.attributeName ?? '')) } ).observe(r, { subtree: true, childList: true, attributes: true, characterData: true }) })
-  if (process.env.SURFACE_DEBUG) await page.evaluate(() => { Error.stackTraceLimit = 30; for (const m of ['collapse', 'addRange', 'setBaseAndExtent', 'removeAllRanges', 'selectAllChildren', 'setPosition', 'extend']) { const orig = Selection.prototype[m]; Selection.prototype[m] = function (...a) { console.log('[DBG] sel.' + m + ' ' + Math.round(performance.now()) + ' ' + new Error().stack.split('\n').slice(2, 9).map((l) => l.trim().replace(/http:\/\/localhost:\d+\//, '').replace(/\?[^ )]*/, '')).join(' < ')); return orig.apply(this, a) } } const f = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (...a) { console.log('[DBG] focus ' + Math.round(performance.now()) + ' ' + this.className + ' ' + new Error().stack.split('\n').slice(2, 7).map((l) => l.trim().replace(/http:\/\/localhost:\d+\//, '').replace(/\?[^ )]*/, '')).join(' < ')); return f.apply(this, a) } })
-  if (process.env.SURFACE_DEBUG) await page.evaluate(() => window.addEventListener('keydown', (e) => { if (e.key === 'Enter') console.log('[DBG] window keydown Enter target', e.target.className, 'in', e.target.closest('.codex-editor')?.parentElement?.className, 'connected', e.target.isConnected) }, true))
   await page.keyboard.type(`/${name}`, { delay: 40 })
   const row = page.locator('.ec-popover [role="option"][data-active]').first()
   await row.waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
@@ -237,8 +232,6 @@ async function slash(name, expectRow) {
   check(`8 after typing /${name} the first row is the chosen one`, chosen.includes(expectRow), `chosen "${chosen}"`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(600)
-  if (process.env.SURFACE_DEBUG) console.log('MUT', JSON.stringify(await page.evaluate(() => window.__mut.slice(-14))))
-  if (process.env.SURFACE_DEBUG) console.log('enter', JSON.stringify(await page.evaluate(() => ({ keys: window.__enter.splice(0), live: [...document.querySelectorAll('[aria-live]')].map((e) => e.textContent.trim()).filter(Boolean), roles: [...document.querySelectorAll('[role=status],[role=alert]')].map((e) => e.textContent.trim()).filter(Boolean) }))))
 }
 
 /** The caret on a fresh line at the end of the page: a click just below the last block, as a person would. */
@@ -514,23 +507,47 @@ async function canvasCards() {
   // The canvas keeps the pan and zoom it had at phone width: bring every card into view, as a person would.
   await page.getByRole('button', { name: /fit view/i }).click().catch(() => {})
   await page.waitForTimeout(1500)
-  const pictures = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map((n) => [...n.querySelectorAll('img')].map((i) => i.naturalWidth)))
-  check('5 an image card draws its picture', (pictures[1] ?? []).some((w) => w > 0), JSON.stringify(pictures))
-  check('5 a card with text and a picture draws the picture too', (pictures[2] ?? []).some((w) => w > 0), JSON.stringify(pictures))
+  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].filter((n) => [...n.querySelectorAll('img')].some((i) => i.naturalWidth > 0)).length)
+  await page.waitForFunction(() => [...document.querySelectorAll('.react-flow__node')].filter((n) => [...n.querySelectorAll('img')].some((i) => i.naturalWidth > 0)).length >= 2, null, { timeout: 40_000 }).catch(() => {})
+  check('5 an image card and a text-and-picture card both draw their picture', (await drawn()) >= 2, JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map((n) => [...n.querySelectorAll('img')].map((i) => `${i.complete}/${i.naturalWidth}/${i.getAttribute('src')?.slice(0, 50)}`)))))
   check('5 no upload is asked for by an empty id', !asked.some((url) => url.includes('/uploads//')), asked.filter((url) => url.includes('/uploads/')).join(' '))
   check('5 no document is asked for by an empty id', !asked.some((url) => /\/documents\/(\?|$)/.test(url)), asked.filter((url) => /\/documents\/(\?|$)/.test(url)).join(' '))
-  const emptyDiagram = await page.locator('.react-flow__node').nth(3).innerText()
+  await page.waitForFunction(() => [...document.querySelectorAll('.react-flow__node')].some((n) => /empty diagram/i.test(n.innerText)), null, { timeout: 40_000 }).catch(() => {})
+  const texts = await page.locator('.react-flow__node').allInnerTexts()
+  const emptyDiagram = texts.find((text) => /empty diagram/i.test(text)) ?? texts.join(' | ')
   check('5 an empty diagram card invites writing, not an error', /empty diagram/i.test(emptyDiagram) && !/could not|error/i.test(emptyDiagram), emptyDiagram.slice(0, 80))
 
   // Double-click a card: the caret goes where the click was and typing works at once.
-  for (const index of [0, 2, 1]) {
+  // The picture-only card (second) has no text to hold a caret; the others do, and one has its text beside a picture.
+  for (const index of [0, 2]) {
     const node = page.locator('.react-flow__node').nth(index)
+    // A card too small on screen opens the Notes panel instead: zoom in on it as a person does, with ctrl + wheel.
+    for (let step = 0; step < 12; step += 1) {
+      const scale = await page.evaluate(() => new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a)
+      if (scale >= 0.7) break
+      const at = await box(node)
+      await page.mouse.move(at.left + at.width / 2, at.top + at.height / 2)
+      await page.keyboard.down('Control')
+      await page.mouse.wheel(0, -200)
+      await page.keyboard.up('Control')
+      await page.waitForTimeout(250)
+    }
     const nb = await box(node)
     await page.mouse.dblclick(nb.left + 60, nb.top + 40)
-    await page.waitForTimeout(1500)
+    // The page is fetched and bound before it takes the caret: wait for it as a person would.
+    await page.waitForFunction((i) => document.querySelectorAll('.react-flow__node')[i]?.contains(document.activeElement) && document.activeElement?.isContentEditable, index, { timeout: 30_000 }).catch(() => {})
+    await page.waitForTimeout(500)
     const where = await page.evaluate(() => {
       const active = document.activeElement
-      return { inEditor: active?.closest('.react-flow__node [contenteditable="true"]') !== null && active?.closest('.react-flow__node [contenteditable="true"]') !== undefined }
+      const editor = active?.closest('.react-flow__node [contenteditable="true"]')
+      return {
+        inEditor: Boolean(editor),
+        active: active ? `${active.tagName}.${String(active.className).slice(0, 60)}` : null,
+        editors: document.querySelectorAll('.react-flow__node [contenteditable="true"]').length,
+        inert: document.querySelectorAll('.react-flow__node [inert]').length,
+        scale: new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a,
+        noteOpen: Boolean(document.querySelector('[data-note-engine]:not(.react-flow__node *)')),
+      }
     })
     check(`5 after a double-click on card ${index + 1} the caret is in its editor`, where.inEditor, JSON.stringify(where))
     if (where.inEditor) {

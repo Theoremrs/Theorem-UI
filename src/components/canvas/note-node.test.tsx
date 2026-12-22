@@ -316,13 +316,16 @@ test('pressing Enter to split a paragraph inside a canvas heading card keeps bot
       )
       return found.length === 3 ? found : false
     })
+    // Enter splits where the caret was: after "Setup steps".
+    expect(afterSplit[1]!.textContent).toBe('Setup steps')
+    expect(afterSplit[2]!.textContent).toBe(' are short.')
     await act(async () => {
       afterSplit[1]!.textContent = 'Prep step.'
       afterSplit[1]!.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(afterSplit[0]!.textContent).toBe('Setup')
     expect(afterSplit[1]!.textContent).toBe('Prep step.')
-    expect(afterSplit[2]!.textContent).toBe('Setup steps are short.')
+    expect(afterSplit[2]!.textContent).toBe(' are short.')
 
     // Flush the page editor and await server delivery before cold-closing all engine documents.
     await act(async () => {
@@ -354,7 +357,8 @@ test('pressing Enter to split a paragraph inside a canvas heading card keeps bot
     })
     expect(reloadedEditables[0]!.textContent).toBe('Setup')
     expect(reloadedEditables[1]!.textContent).toBe('Prep step.')
-    expect(reloadedEditables[2]!.textContent).toBe('Setup steps are short.')
+    // A leading space is drawn as a no-break space once the page is read back.
+    expect(reloadedEditables[2]!.textContent.replace(/\u00a0/g, ' ')).toBe(' are short.')
     expect(reloaded.container.textContent).not.toContain('Run the thing.')
   } finally {
     restore()

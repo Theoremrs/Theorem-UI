@@ -8,6 +8,8 @@ import type { Note } from '@/lib/theorem/notes'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
+import type { PageBinding } from '@theorem/automerge-editorjs'
+import { focusPage } from './page-focus'
 import { NotePageEditor } from './note-page-editor'
 import { places } from './pane-place'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
@@ -94,5 +96,44 @@ describe('where the caret goes when a page opens to be written in', () => {
     const line = await waitFor(() => container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'))
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(document.activeElement).not.toBe(line)
+  })
+})
+
+describe('a point on something that cannot take a caret', () => {
+  // A picture under the point: the caret goes to the nearest line that can take one, not nowhere.
+  const bindingOf = (rects: [number, number][], takes: boolean[]) => {
+    const calls: [string, number][] = []
+    const binding = {
+      editor: {
+        blocks: {
+          getBlocksCount: () => rects.length,
+          getBlockByIndex: (index: number) => ({
+            id: `b${index}`,
+            holder: {
+              getBoundingClientRect: () => ({ top: rects[index]![0], bottom: rects[index]![1] }),
+              querySelector: () => (takes[index] ? {} : null),
+            },
+          }),
+        },
+      },
+      setCaret: (id: string, offset: number) => {
+        calls.push([id, offset])
+        return true
+      },
+    } as unknown as PageBinding
+    return { binding, calls }
+  }
+
+  test('the line above a picture takes it, at its end', () => {
+    const { binding, calls } = bindingOf([[0, 30], [30, 200]], [true, false])
+    focusPage(binding, document.createElement('div'), { x: 10, y: 100 })
+    // The picture is nearest (the point is inside it) and has no text; the line above takes the caret.
+    expect(calls).toEqual([['b0', Number.MAX_SAFE_INTEGER]])
+  })
+
+  test('the line level with the point takes it at its start', () => {
+    const { binding, calls } = bindingOf([[0, 30], [30, 200]], [true, true])
+    focusPage(binding, document.createElement('div'), { x: 10, y: 10 })
+    expect(calls).toEqual([['b0', 0]])
   })
 })
