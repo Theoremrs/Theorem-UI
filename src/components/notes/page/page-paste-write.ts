@@ -47,6 +47,14 @@ export function insertBlockSpecsInSession(
   return top
 }
 
+/** The end of what `blockId` says, where the caret goes after it was pasted; null for a block with no text to stand in. */
+export function endOfText(doc: NotePageDocument, blockId: string | null): number | null {
+  if (blockId === null || doc.session.doc.blocks[blockId] === undefined) return null
+  const view = blockView(doc.session.doc, blockId)
+  if (view.trashed || doc.capabilities.kinds.get(view.kind)?.textBearing !== true) return null
+  return view.text.length
+}
+
 /** `specs` after `anchor` (which an empty text line gives way to), taking `over`'s selected text out first. */
 export function pasteBlocks(
   doc: NotePageDocument,

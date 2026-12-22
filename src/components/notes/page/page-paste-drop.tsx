@@ -19,6 +19,7 @@ import type {
 import { editPageNote } from './page-edit'
 import { decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
 import {
+  endOfText,
   pasteBlocks,
   pasteInline,
   pasteLink,
@@ -197,7 +198,26 @@ export function usePagePasteDrop({
         const after =
           decision.after ??
           targetBlockForDrop(holderRef.current, controller, doc)
-        settled(pasteBlocks(doc, decision.specs, after, decision.over), after)
+        const placed = pasteBlocks(doc, decision.specs, after, decision.over)
+        settled(placed, after)
+        // The caret belongs after what was pasted, so typing goes on from there.
+        if ('anchor' in placed) {
+          const last = placed.anchor
+          const offset = endOfText(doc, last)
+          const at = selection?.kind === 'caret' ? selection : null
+          if (controller && last && offset !== null && at) {
+            // The blocks are drawn first; the caret goes into the last one once it is.
+            setTimeout(() => {
+              controller.focus({
+                kind: 'caret',
+                documentId: at.documentId,
+                revision: controller.getState().revision,
+                unit: 'utf16',
+                at: { blockId: last, offset },
+              })
+            }, 0)
+          }
+        }
         return
       }
       const caretAt = selection?.kind === 'caret' ? selection.at.offset : null

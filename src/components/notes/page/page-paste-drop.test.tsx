@@ -464,4 +464,33 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     )
     expect(blockView(server.doc, 'p1').text).toBe('Intro  tail')
   })
+
+  test('the caret is after the last pasted block, so typing goes on from there', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro ') })
+    const { container } = await render(
+      <div data-note-pane="pane-paste">
+        <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
+    )
+    content.focus()
+    const range = document.createRange()
+    range.setStart(content.firstChild!, 6)
+    range.collapse(true)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    await pasteInto(content, { 'text/plain': '# Plan\n\nLast words' })
+    await waitFor(() => outline(server.doc).ordered.length === 3)
+    const last = outline(server.doc).ordered.at(-1)![0]
+    await waitFor(() => {
+      const anchor = document.getSelection()?.anchorNode
+      const holder = anchor && (anchor instanceof Element ? anchor : anchor.parentElement)
+      return holder?.closest('.ce-block')?.getAttribute('data-id') === last
+    })
+    const selection = document.getSelection()!
+    expect(selection.isCollapsed).toBe(true)
+    expect(selection.anchorOffset).toBe('Last words'.length)
+  })
 })
