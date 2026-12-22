@@ -181,12 +181,12 @@ export function ComposerEngine({
     setCaretOffset(element, at === 'start' ? 0 : element.textContent.length)
   }
 
-  const focusEnd = () => {
+  /** The caret to the end of the draft, for focus put on the input as a whole. */
+  const focusLast = () => {
     const draft = draftRef.current
     const holderElement = holder.current
-    if (draft === null || holderElement === null || !live.current.autoFocus)
+    if (draft === null || holderElement === null || live.current.isDisabled)
       return
-    if (live.current.isDisabled) return
     const block = draft.blocks().at(-1)
     if (block === undefined) return
     focusBlock(
@@ -197,9 +197,14 @@ export function ComposerEngine({
     )
   }
 
-  const callbacks = useRef({ place, focusEnd })
+  /** The caret to the end of the draft, where a composer that takes the cursor puts it. */
+  const focusEnd = () => {
+    if (live.current.autoFocus) focusLast()
+  }
+
+  const callbacks = useRef({ place, focusEnd, focusLast })
   useLayoutEffect(() => {
-    callbacks.current = { place, focusEnd }
+    callbacks.current = { place, focusEnd, focusLast }
   })
 
   useEffect(() => {
@@ -951,6 +956,13 @@ export function ComposerEngine({
       <div
         ref={holder}
         className="theorem-composer-engine"
+        // The input's name and role are the holder's; the keys and the caret are its blocks'. Focus put
+        // on the holder (a label, assistive technology, a press on its padding) goes on to the caret.
+        tabIndex={-1}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget)
+            callbacks.current.focusLast()
+        }}
         role="textbox"
         aria-multiline="true"
         aria-label={label}

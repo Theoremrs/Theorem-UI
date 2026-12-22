@@ -64,6 +64,19 @@ function Harness({
   )
 }
 
+test('focus put on the input as a whole goes to the end of the draft', async () => {
+  const { container } = await mounted('First\n\nSecond')
+  const holder = container.querySelector<HTMLElement>('[role="textbox"]')!
+  await act(async () => {
+    holder.focus()
+    await Bun.sleep(10)
+  })
+  const active = document.activeElement as HTMLElement
+  expect(active.dataset.blockId).toBeDefined()
+  expect(active.textContent).toBe('Second')
+  expect(window.getSelection()?.anchorOffset).toBe('Second'.length)
+})
+
 test('a composer disabled before Editor.js mounts opens read-only', async () => {
   const { container } = await render(
     <Harness text="Held draft" sent={[]} disabled />,
