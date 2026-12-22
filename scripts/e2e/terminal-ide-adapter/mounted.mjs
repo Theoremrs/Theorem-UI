@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { composerInput } from '../composer-input.mjs'
 
 const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
@@ -736,7 +737,7 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
       await page.locator('[data-code-module][data-workspace-id]').first().waitFor({ state: 'attached', timeout })
     },
     async setComposerDraft(text) {
-      const composer = page.locator('[aria-label="Message input"]').filter({ visible: true }).first()
+      const composer = composerInput(page)
       await composer.click()
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
       await page.keyboard.press('Backspace')

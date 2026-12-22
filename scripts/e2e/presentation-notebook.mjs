@@ -38,6 +38,7 @@
 import { join } from 'node:path'
 import { UI } from './config.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const STORY = process.argv.includes('--story')
 const NOTEBOOK_STORY = '/story/presentation-notebook'
@@ -315,10 +316,7 @@ if (STORY) {
     [],
     `${SCRIPTED_MODEL.provider}/${SCRIPTED_MODEL.model}`,
   )
-  const composer = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  const composer = composerInput(page)
   log('asking the agent for the notebook')
   await thread.send(ASK_FOR_NOTEBOOK, {
     box: composer,

@@ -4,6 +4,7 @@ import { applyOverrides } from './browser-controls.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const origin = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const out =
@@ -267,11 +268,7 @@ async function installTransport() {
   )
 }
 
-// The composer's textbox role sits on the holder of block editables; text is typed into the first block.
-const input = page
-  .locator('.theorem-composer [data-block-id][contenteditable="true"]')
-  .filter({ visible: true })
-  .first()
+const input = composerInput(page)
 const control = (name) =>
   page
     .getByRole('button', { name, exact: true })

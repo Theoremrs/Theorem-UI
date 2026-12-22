@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { UI } from './config.mjs'
 import { READ, check } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const LOOK_MS = 3_000
 const LOOKS = 100
@@ -85,7 +86,7 @@ export function turns({ context, page }) {
    */
   async function send(
     text,
-    { box = page.getByRole('textbox').first(), keys = 'Enter' } = {},
+    { box = composerInput(page), keys = 'Enter' } = {},
   ) {
     const before = (await lastRunOf())?.runId
     await box.click()

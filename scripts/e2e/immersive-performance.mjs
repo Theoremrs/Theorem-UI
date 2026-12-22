@@ -28,6 +28,7 @@ import { join } from 'node:path'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
 import { DATA_DIR, SCRIPTED_MODEL } from './config.mjs'
 import { ASK_FOR_WORKLOAD, WORKLOAD, WORKLOAD_DOC } from './workload-bench.mjs'
+import { composerInput } from './composer-input.mjs'
 
 /** What the profile was written for: the reference device and the budgets. */
 export const PROFILE = {
@@ -119,10 +120,7 @@ await thread.setPreferences(
   `${SCRIPTED_MODEL.provider}/${SCRIPTED_MODEL.model}`,
 )
 log('asking the agent for the reference workload')
-const composer = page.getByRole('textbox', {
-  name: 'Message input',
-  exact: true,
-})
+const composer = composerInput(page)
 await thread.send(ASK_FOR_WORKLOAD, {
   box: composer,
   keys: 'ControlOrMeta+Enter',

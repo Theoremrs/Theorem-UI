@@ -26,6 +26,7 @@
 // cannot show is reported unavailable once (AP-14) instead of claimed.
 import { join } from 'node:path'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const STORY = process.argv.includes('--story')
 const STORY_PATH = '/story/presentation-gradient-descent'
@@ -242,10 +243,7 @@ if (STORY) {
     `${SCRIPTED_MODEL.provider}/${SCRIPTED_MODEL.model}`,
   )
   // The composer is an editor: Enter is a new line there, Ctrl+Enter sends.
-  const composer = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  const composer = composerInput(page)
   log('asking the agent for the exemplar')
   await thread.send(ASK_FOR_APP, { box: composer, keys: 'ControlOrMeta+Enter' })
   const run = await thread.ended()
@@ -911,10 +909,7 @@ if (STORY) {
   // reach the App: it is, and the scene is open in front of it.
   await openWorkspace()
   log('asking the agent to drive one control')
-  const composer = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  const composer = composerInput(page)
   await thread.send(ASK_FOR_CONTROL, {
     box: composer,
     keys: 'ControlOrMeta+Enter',

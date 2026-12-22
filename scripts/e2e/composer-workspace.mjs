@@ -5,14 +5,12 @@ import { SCRIPTED_MODEL, UI } from './config.mjs'
 import { finish, open } from './lib.mjs'
 import { setPrincipals } from './ide-host.mjs'
 import { turns } from './turns.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const session = await open('/', { browser: 'firefox' })
 const { page, context, browser } = session
 const { ended, json, setPreferences, writing } = turns(session)
-const composer = page.getByRole('textbox', {
-  name: 'Message input',
-  exact: true,
-})
+const composer = composerInput(page)
 const workspace = page.getByRole('navigation', { name: 'Workspace controls' })
 const grid = page.locator('[id^="workbench-"]').first()
 const status = (name) => page.getByText(name, { exact: true }).first()

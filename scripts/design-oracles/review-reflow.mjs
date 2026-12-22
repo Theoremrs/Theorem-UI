@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { contrastRatio } from './colors.mjs'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
 const output = reviewOutput
@@ -110,7 +111,7 @@ try {
       enlarged.draft === initial.draft,
     { zoom, initial, enlarged },
   )
-  const input = page.getByRole('textbox', { name: 'Message input' })
+  const input = composerInput(page)
   await input.click()
   await input.press('End')
   await input.press('Shift+ArrowLeft')

@@ -16,6 +16,7 @@
 // Long tasks are collected separately so a stall is a number, not an impression.
 import { chromium } from 'playwright-core'
 import { servePage } from './harness.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const SIZES = [200, 20000, 100000, 300000]
 const KEYS = 30
@@ -38,7 +39,7 @@ try {
   })
   const page = await browser.newPage()
   await page.goto(served.url)
-  const input = page.getByRole('textbox', { name: 'Message input' })
+  const input = composerInput(page)
   await input.waitFor()
 
   for (const size of SIZES) {

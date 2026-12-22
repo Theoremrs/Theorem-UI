@@ -30,6 +30,7 @@ import {
 } from './config.mjs'
 import { check, finish, log, open } from './lib.mjs'
 import { actingPayload, turns } from './turns.mjs'
+import { composerInput } from './composer-input.mjs'
 
 /** The gate's own switch: the profile is asked for by name, never by default. */
 const ENGINE = '?composer=engine'
@@ -95,10 +96,7 @@ if (!(loopback && disposableAccount && disposableStore)) {
 const session = await open(`/${ENGINE}`)
 const { page, context, browser } = session
 const { ended, json, lastReply, setPreferences } = turns(session)
-const composer = page.getByRole('textbox', {
-  name: 'Message input',
-  exact: true,
-})
+const composer = composerInput(page)
 const editor = page.locator('[data-note-engine]')
 const readyEditor = editor
   .locator('[data-block-id][contenteditable=true]')

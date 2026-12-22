@@ -27,6 +27,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SCRIPTED_MODEL } from './config.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const EVIDENCE = join(
   import.meta.dirname,
@@ -39,10 +40,7 @@ const ASK_FOR_APP = 'Show the gradient descent exemplar.'
 
 const session = await open('/')
 const { page } = session
-const composer = page.getByRole('textbox', {
-  name: 'Message input',
-  exact: true,
-})
+const composer = composerInput(page)
 
 const pause = (ms) => page.waitForTimeout(ms)
 
@@ -236,10 +234,7 @@ try {
     )
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
-  const textbox = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  const textbox = composerInput(page)
   await textbox.waitFor({ state: 'visible', timeout: 60_000 })
 
   const { turns } = await import('./turns.mjs')

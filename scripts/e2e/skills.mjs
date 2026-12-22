@@ -7,6 +7,7 @@
 import { join } from 'node:path'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
 import { turns } from './turns.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const session = await open('/')
 const { page } = session
@@ -27,7 +28,7 @@ await shot('menu')
 check(`the Skills submenu lists ${skill.name}`, await listed.isVisible())
 await listed.click()
 
-const box = composer.getByRole('textbox', { name: 'Message input' })
+const box = composerInput(composer)
 const directive = `:skill[${skill.name}]{name=${skill.id}}`
 await page.waitForFunction(
   (text) => document.querySelector('.theorem-composer')?.textContent?.includes(text),

@@ -2,6 +2,7 @@
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { composerInput } from '../e2e/composer-input.mjs'
 
 const engine = process.env.ORACLE_BROWSER ?? 'chromium'
 const base = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
@@ -21,11 +22,7 @@ const check = (name, pass, observed) => {
 page.on('pageerror', (e) => errors.push(e.message))
 try {
   await page.goto(`${base}/story/compare-pane-standalone`)
-  // The composer's textbox role sits on the holder of block editables; text is typed into the first block.
-  const editor = page
-    .locator('.theorem-composer [data-block-id][contenteditable="true"]')
-    .filter({ visible: true })
-    .first()
+  const editor = composerInput(page)
   await editor.waitFor()
   await page.evaluate(() => {
     const original = window.fetch

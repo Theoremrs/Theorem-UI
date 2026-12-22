@@ -21,6 +21,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
+import { composerInput } from './composer-input.mjs'
 
 const REUSE = process.argv.includes('--reuse')
 const ROOT = join(import.meta.dirname, '../..')
@@ -178,7 +179,7 @@ const { turns } = await import('./turns.mjs')
 const { ASK_FOR_WORKLOAD } = await import('./workload-bench.mjs')
 const thread = turns(session)
 const composer = () =>
-  page.getByRole('textbox', { name: 'Message input', exact: true })
+  composerInput(page)
 const ask = async (text) => {
   await thread.send(text, { box: composer(), keys: 'ControlOrMeta+Enter' })
   return thread.ended()
