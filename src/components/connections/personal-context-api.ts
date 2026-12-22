@@ -216,12 +216,22 @@ export type HeldConflict = {
   text?: string
 }
 
-export const listConflicts = async () =>
-  (
-    await theoremJson<{ conflicts: HeldConflict[] }>(
-      '/api/files/v1/archive/conflicts?schema=theorem-files%2F1',
-    )
-  ).conflicts
+export type ConflictList = {
+  conflicts: HeldConflict[]
+  /** Held edits attached to no person: a count only, never listed. */
+  heldWithoutPerson: number
+}
+
+export const listConflicts = async (): Promise<ConflictList> => {
+  const result = await theoremJson<{
+    conflicts: HeldConflict[]
+    heldWithoutPerson?: number
+  }>('/api/files/v1/archive/conflicts?schema=theorem-files%2F1')
+  return {
+    conflicts: result.conflicts,
+    heldWithoutPerson: result.heldWithoutPerson ?? 0,
+  }
+}
 
 export const closeConflict = (id: string) =>
   change<unknown>(

@@ -266,7 +266,7 @@ test('incoming text can be copied and is never written into the note', async () 
 
   await click(await button(container, 'Keep Theorem text'))
   await click(await button(container, 'Keep and close'))
-  await says(container, 'No edits are being held for review.')
+  await says(container, 'No edits of yours are being held for review.')
   expect(closes(sent)).toHaveLength(1)
   expect(writes(sent)).toHaveLength(0)
   copy.mockRestore()
@@ -401,4 +401,49 @@ test('history shows both exact revisions once a panel and a note are opened', as
   expect(exact('Revision 1')).toBe('text 1')
   expect(exact('Revision 2')).toBe('text 2')
   expect(container.textContent).toContain('An agent')
+})
+
+test('held edits attached to no person are counted, never listed', async () => {
+  let heldWithoutPerson = 2
+  serve((call) => {
+    if (call.path === CONFLICTS)
+      return Response.json({ conflicts: [held], heldWithoutPerson })
+    if (call.path === '/api/files/v1/content')
+      return Response.json(content('current text'))
+    return undefined
+  })
+  const container = await mount()
+  await says(container, '2 held edits are not attached to any person')
+  expect(container.textContent).toContain(
+    'An administrator is needed to recover them.',
+  )
+  // The person's own edit is still the only one listed and counted as theirs.
+  expect(container.textContent).toContain('1 edit is held for review')
+  expect(container.querySelectorAll('li details')).toHaveLength(1)
+
+  heldWithoutPerson = 1
+  await act(async () => {
+    await clients.at(-1)!.refetchQueries()
+  })
+  await says(container, 'One held edit is not attached to any person')
+})
+
+test('a closed review panel says when held edits need an administrator', async () => {
+  serve((call) =>
+    call.path === CONFLICTS
+      ? Response.json({ conflicts: [], heldWithoutPerson: 1 })
+      : undefined,
+  )
+  const container = await mount()
+  await says(container, 'Needs an administrator')
+  expect(container.textContent).toContain(
+    'No edits of yours are being held for review.',
+  )
+})
+
+test('a server that reports no count says nothing about an administrator', async () => {
+  serve(() => undefined)
+  const container = await mount()
+  await says(container, 'No edits of yours are being held for review.')
+  expect(container.textContent).not.toContain('administrator')
 })

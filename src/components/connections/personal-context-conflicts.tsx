@@ -7,7 +7,11 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { closeConflict, personalKeys, readNote } from './personal-context-api'
-import type { ConflictReason, HeldConflict } from './personal-context-api'
+import type {
+  ConflictList,
+  ConflictReason,
+  HeldConflict,
+} from './personal-context-api'
 import { Compare, ConfirmAction, CopyText } from './personal-context-parts'
 
 // A newer server may name a reason this build does not know.
@@ -24,7 +28,7 @@ export function HeldConflicts({
   conflicts,
   documentIds,
 }: {
-  conflicts: UseQueryResult<HeldConflict[]>
+  conflicts: UseQueryResult<ConflictList>
   documentIds: string[]
 }) {
   const [settled, setSettled] = useState<string>()
@@ -38,13 +42,23 @@ export function HeldConflicts({
         </Button>
       </div>
     )
-  const held = conflicts.data ?? []
+  const held = conflicts.data?.conflicts ?? []
+  const unattached = conflicts.data?.heldWithoutPerson ?? 0
   const selected = new Set(documentIds)
   return (
     <>
       {settled && <p role="status">{settled}</p>}
+      {unattached > 0 && (
+        <p>
+          {unattached === 1
+            ? 'One held edit is not attached to any person, so it is'
+            : `${unattached} held edits are not attached to any person, so they are`}{' '}
+          not listed or shown here. An administrator is needed to recover{' '}
+          {unattached === 1 ? 'it' : 'them'}.
+        </p>
+      )}
       {!held.length ? (
-        <p>No edits are being held for review.</p>
+        <p>No edits of yours are being held for review.</p>
       ) : (
         <>
           <p className="text-sm text-ink-muted">

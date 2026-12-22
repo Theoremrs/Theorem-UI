@@ -155,7 +155,9 @@ function Journey({
   const dirty = !!profile && differs(selected, profile.documentIds)
   const unsaved = dirty || (!profile && !!selected.size)
   // A conflict list this server does not serve counts as none.
-  const conflictCount = conflicts.data?.length ?? 0
+  const conflictCount = conflicts.data?.conflicts.length ?? 0
+  // Not this person's to list, but the panel says they are there while closed.
+  const unattached = conflicts.data?.heldWithoutPerson ?? 0
 
   const isOpen = (panel: PanelId) =>
     panels[panel] ?? (panel === 'selection' && !profile)
@@ -324,7 +326,13 @@ function Journey({
       <Panel
         {...panel('review')}
         title="Review changes"
-        hint={conflictCount ? `${conflictCount} held` : undefined}
+        hint={
+          conflictCount
+            ? `${conflictCount} held`
+            : unattached
+              ? 'Needs an administrator'
+              : undefined
+        }
       >
         {profile && <ReviewFile profile={profile} />}
         <h3 className="font-medium">Held conflicts</h3>
@@ -495,8 +503,11 @@ function ReviewFile({ profile }: { profile: Profile }) {
       {reviewed.isPending && <p role="status">Checking the edit…</p>}
       {(reviewed.error || approved.error) && (
         <p role="alert">
-          {statusOf(reviewed.error ?? approved.error) === 412 &&
-            'The selection or a note changed, so nothing was written. Preview the file again to see where it stands. '}
+          {statusOf(reviewed.error) === 412 &&
+            'The selection changed after this file was prepared, so nothing was written. Prepare the file again from the current selection. '}
+          {/* Only a change that alters the reviewed plan is refused. */}
+          {statusOf(approved.error) === 412 &&
+            'Something changed after your review that changes what would be written, so nothing was written. Preview the file again to see where it stands. '}
           {statusOf(approved.error) === 409 &&
             'That review is no longer current. Preview the file again. '}
           {describeError(reviewed.error ?? approved.error, 'Files')}
