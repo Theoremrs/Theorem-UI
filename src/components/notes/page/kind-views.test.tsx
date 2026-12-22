@@ -90,7 +90,6 @@ function noteOf(server: PagesServer, editable = true): Note {
     documentId: DOCUMENT,
     title: 'Note',
     markdown: 'Body',
-    savedMarkdown: 'Body',
     revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',

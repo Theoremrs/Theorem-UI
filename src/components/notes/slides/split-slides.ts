@@ -66,11 +66,3 @@ export function splitSlides(note: string): Slide[] {
   push(from, note.length)
   return slides
 }
-
-/** The note with slide `index`'s Markdown replaced by `markdown`. */
-export function replaceSlide(note: string, index: number, markdown: string) {
-  const slide = splitSlides(note)[index]
-  return slide
-    ? note.slice(0, slide.from) + markdown + note.slice(slide.to)
-    : note
-}

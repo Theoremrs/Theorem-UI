@@ -1,11 +1,6 @@
-// SOURCING: none. Hand-rolled because no package models a highlight that is a Markdown block carrying its own id: Obsidian's callout (`> [!type]`, already parsed by the Markdown handler's remark callout plugin) and its block id (`^id`, six base-36 characters as the contract's block identity writes them) are the Markdown, and the Selection and Range DOM APIs find the text again.
+// SOURCING: none. Hand-rolled because no package models a highlight that is a block of the media object's body carrying its own id (six base-36 characters, as the contract's block identity writes them), and the Selection and Range DOM APIs find the text again.
 //
-// A highlight is a block in the media object's body:
-//
-//     > [!highlight] Page 2
-//     > the sentence that was selected ^k3x9ab
-//
-// Its block id is the annotation id. The PDF and the reader draw their marks
+// A highlight is a quote block of the media object's body page (./page-highlights). Its block id is the annotation id. The PDF and the reader draw their marks
 // from the blocks, so deleting the block deletes the mark, and nothing else is
 // stored.
 
@@ -28,30 +23,6 @@ export function mintBlockId() {
 
 /** A selection's text on one line, as a block holds it. */
 export const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
-
-/** The Markdown block for a highlight. */
-export function highlightMarkdown({ id, text, page }: Highlight) {
-  const title = page === undefined ? '' : ` Page ${page}`
-  return `> [!highlight]${title}\n> ${squash(text)} ^${id}`
-}
-
-/** The body with a highlight block added at its end. */
-export function withHighlight(markdown: string, highlight: Highlight) {
-  const body = markdown.replace(/\s+$/, '')
-  return `${body}${body ? '\n\n' : ''}${highlightMarkdown(highlight)}\n`
-}
-
-const BLOCK =
-  /^> \[!highlight\](?:[ \t]+Page[ \t]+(\d+))?[ \t]*\n> (.*?)[ \t]+\^([a-z0-9]{6})[ \t]*$/gm
-
-/** The highlight blocks a body holds, in order. */
-export function parseHighlights(markdown: string): Highlight[] {
-  return Array.from(markdown.matchAll(BLOCK), (match) => ({
-    id: match[3]!,
-    text: match[2]!,
-    ...(match[1] ? { page: Number(match[1]) } : {}),
-  }))
-}
 
 // ---- Finding a highlight's text again ----------------------------------------------
 

@@ -103,7 +103,6 @@ function noteOf(id: string, server: PagesServer): Note {
     documentId: id,
     title: 'Note',
     markdown: '',
-    savedMarkdown: '',
     revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
@@ -230,7 +229,7 @@ function App() {
         sliceServer = pagesServer({ documentId: 'doc-slice', page: nextDoc })
       },
       coldReloadNotes: async (withDuplicateSetup?: boolean) => {
-        await settleNote(queryClient, view === 'slice' ? 'doc-slice' : 'doc-mark')
+        await settleNote(view === 'slice' ? 'doc-slice' : 'doc-mark')
         await closeEngineDocuments()
         if (withDuplicateSetup) {
           window.__reconcileHarness.appendDuplicateSetupOnServer()

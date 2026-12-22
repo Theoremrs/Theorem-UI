@@ -225,7 +225,7 @@ export function useNoteLifecycle(
     }) => {
       // The Trash keeps the revision it retires, so it is the latest text.
       if (action === 'retire') {
-        await settleNote(queryClient, documentId)
+        await settleNote(documentId)
         await settle(documentId)
       }
       const { summary } = await theorem().documents.get({

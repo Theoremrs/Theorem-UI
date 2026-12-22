@@ -29,7 +29,7 @@ export function NoteHistory({ documentId }: { documentId: string }) {
   const [chosen, setChosen] = useState<number>()
   const content = useRevisionContent(documentId, chosen)
   const restore = useRestoreRevision(documentId)
-  const current = note.data?.savedMarkdown ?? ''
+  const current = note.data?.markdown ?? ''
   const latest = revisions.data?.[0]?.revision
   return (
     <div className="flex min-h-0 flex-col gap-3">

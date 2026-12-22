@@ -62,7 +62,6 @@ function noteOf(server: PagesServer): Note {
     documentId: DOCUMENT,
     title: 'Note',
     markdown: '',
-    savedMarkdown: '',
     revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
@@ -295,7 +294,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
       settings: async () => ({ dayFormat: 'YYYY-MM-DD' }),
       outline: async () => [],
       searchBlocks: async () => [],
-      referenceBlock: async (_qc, _doc, match) => match.id ?? 'b1',
+      referenceBlock: async (_doc, match) => match.id ?? 'b1',
       backlinks: async () => [],
       createObject: async () => undefined,
     }
@@ -509,7 +508,7 @@ describe('PageSuggestions over a mounted NotePageEditor with Editorcn', () => {
           heading: 'Setup',
         },
       ],
-      referenceBlock: async (_qc, _docId, match) => match.id ?? 'b-step1',
+      referenceBlock: async (_doc, match) => match.id ?? 'b-step1',
       backlinks: async () => [],
       createObject: async () => undefined,
     }

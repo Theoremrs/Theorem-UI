@@ -58,7 +58,6 @@ function noteOf(server: PagesServer, id = DOCUMENT): Note {
     documentId: id,
     title: 'Source Note',
     markdown: '',
-    savedMarkdown: '',
     revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
     canonical: A.save(server.doc),
     documentKind: 'authored',

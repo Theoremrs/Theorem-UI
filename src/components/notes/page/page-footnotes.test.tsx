@@ -124,7 +124,6 @@ describe('footnote jumps in the editor', () => {
       documentId: DOCUMENT,
       title: 'Note',
       markdown: '',
-      savedMarkdown: '',
       revision: { position: 1n, contentDigest: 'sha256:x' },
       canonical: A.save(server.doc),
       documentKind: 'authored',

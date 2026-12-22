@@ -205,7 +205,6 @@ function sourceNote(): Note {
     documentId: 'doc:src',
     title: 'Call',
     markdown: '',
-    savedMarkdown: '',
     revision: { position: 1, contentDigest: 'sha256:0' },
     canonical: A.save(page),
     documentKind: 'authored',

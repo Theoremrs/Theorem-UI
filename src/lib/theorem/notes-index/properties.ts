@@ -1,13 +1,6 @@
-// SOURCING: the @theoremharness/sdk files client (the property catalog, type and rename routes), mutate (CSRF and an idempotency key), the Markdown handler's splitFrontmatter and writeProperty (the YAML head, rewritten key by key so the rest of it stays as written), notes.ts editNote and the note cache (a property edit is an edit of the note's one Markdown text, so it takes the same save, stale-revision fetch and Automerge merge as typing), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk files client (the property catalog, type and rename routes), mutate (CSRF and an idempotency key), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { QueryClient } from '@tanstack/react-query'
-import {
-  splitFrontmatter,
-  writeProperty,
-} from '@/components/handlers/markdown/frontmatter'
 import { mutate, theorem } from '../client'
-import { editNote, noteKey } from '../notes'
-import type { Note } from '../notes'
 
 const SCHEMA = 'theorem-files/1'
 
@@ -173,21 +166,10 @@ export function controlText(type: PropertyType, value: unknown): string {
 }
 
 /**
- * Writes one property into a note's frontmatter. The edit is made on the
- * latest Markdown the cache holds, body typed but not yet saved included, and
- * goes through editNote: the same save queue, stale-revision refetch and
- * Automerge merge as typing, so a body edit made elsewhere at the same time
- * survives.
+ * What a person is told when they change a property. A page holds blocks, and
+ * Theorem has no place on a page to store a note's properties yet, so the YAML
+ * head the controls read is shown but cannot be written back. Nothing is saved,
+ * and the control returns to the value it showed.
  */
-export function editProperty(
-  client: QueryClient,
-  documentId: string,
-  key: string,
-  value: unknown,
-) {
-  const note = client.getQueryData<Note>(noteKey(documentId))
-  if (!note?.editable) return false
-  const split = splitFrontmatter(note.markdown)
-  editNote(client, documentId, writeProperty(split, key, value) + split.body)
-  return true
-}
+export const PROPERTIES_ON_A_PAGE =
+  "Theorem can't save properties on a page yet."

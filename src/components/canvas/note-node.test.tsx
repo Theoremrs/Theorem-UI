@@ -4,7 +4,6 @@ import * as A from '@automerge/automerge'
 import { createBlock } from '@theorem/automerge-editorjs'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
-import { QueryClient } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import {
@@ -139,7 +138,7 @@ test('renaming a section heading and remounting with a duplicate heading stays b
     })
     // Flush the active page editor and await server delivery via settleNote.
     await act(async () => {
-      await settleNote(new QueryClient(), 'b')
+      await settleNote('b')
     })
     // The new name is kept when the person leaves the heading.
     await act(async () => {
@@ -327,7 +326,7 @@ test('pressing Enter to split a paragraph inside a canvas heading card keeps bot
 
     // Flush the page editor and await server delivery before cold-closing all engine documents.
     await act(async () => {
-      await settleNote(new QueryClient(), 'b')
+      await settleNote('b')
       useCanvasView.setState({ editing: undefined })
       first.root.unmount()
     })

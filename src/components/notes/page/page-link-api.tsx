@@ -4,7 +4,6 @@
 // defaultValidateLink.
 import { createContext, use, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import type { QueryClient } from '@tanstack/react-query'
 import { blockView, outline } from '@theorem/automerge-editorjs'
 import { defaultValidateLink } from 'editorjs-cn/controller'
 import type { LinkCheck } from 'editorjs-cn/controller'
@@ -22,7 +21,6 @@ import type { ObjectClass } from '@/lib/objects/classes'
 import type { EmbedRef } from '@/lib/theorem/embeds'
 import {
   fetchOutline,
-  referenceBlock,
   searchBlocks,
 } from '@/lib/theorem/notes-index/blocks'
 import type { BlockMatch, OutlineEntry } from '@/lib/theorem/notes-index/blocks'
@@ -162,32 +160,22 @@ async function readPageOutline(documentId: string): Promise<OutlineEntry[]> {
   }
 }
 
+/** The id of the block of a page note that `match` names; throws when the note has no such block. */
 async function readPageBlockId(
-  queryClient: QueryClient | undefined,
   documentId: string,
   match: BlockMatch,
 ): Promise<string> {
-  try {
-    const found = await readPageNote(documentId, (page) => {
-      const live = outline(page).ordered.map(([id]) => blockView(page, id))
-      const wanted = match.text.trim()
-      return (
-        (match.id ? live.find((block) => block.id === match.id) : undefined) ??
-        live.find((block) => block.text.trim() === wanted) ??
-        live.find((block) => wanted !== '' && block.text.includes(wanted))
-      )?.id
-    })
-    if (!found) throw new Error('That block is no longer in the note.')
-    return found
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === 'That block is no longer in the note.'
-    ) {
-      throw error
-    }
-    return referenceBlock(queryClient, documentId, match)
-  }
+  const found = await readPageNote(documentId, (page) => {
+    const live = outline(page).ordered.map(([id]) => blockView(page, id))
+    const wanted = match.text.trim()
+    return (
+      (match.id ? live.find((block) => block.id === match.id) : undefined) ??
+      live.find((block) => block.text.trim() === wanted) ??
+      live.find((block) => wanted !== '' && block.text.includes(wanted))
+    )?.id
+  })
+  if (!found) throw new Error('That block is no longer in the note.')
+  return found
 }
 
 export type LinkApi = {
@@ -202,11 +190,7 @@ export type LinkApi = {
   settings: typeof noteSettings
   outline: (documentId: string) => Promise<OutlineEntry[]>
   searchBlocks: typeof searchBlocks
-  referenceBlock: (
-    queryClient: QueryClient | undefined,
-    documentId: string,
-    match: BlockMatch,
-  ) => Promise<string>
+  referenceBlock: (documentId: string, match: BlockMatch) => Promise<string>
   backlinks: (documentId: string) => Promise<NoteLink[]>
   createObject: (type: ObjectType, title: string) => Promise<void>
 }

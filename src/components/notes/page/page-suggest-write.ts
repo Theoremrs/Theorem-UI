@@ -262,7 +262,7 @@ async function planFragment(
   let fragment = item.fragment
   if (docId && item.blockMatch) {
     try {
-      fragment = `^${await ctx.api.referenceBlock(ctx.queryClient, docId, item.blockMatch)}`
+      fragment = `^${await ctx.api.referenceBlock(docId, item.blockMatch)}`
     } catch {
       // Keep the block id the entry already carries.
     }

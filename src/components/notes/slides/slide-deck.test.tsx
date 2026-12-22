@@ -16,7 +16,6 @@ const note = (markdown: string): Note =>
     documentId: 'doc:talk',
     title: 'Talk',
     markdown,
-    savedMarkdown: markdown,
     editable: true,
     retired: false,
     documentKind: 'theorem.note',
@@ -88,21 +87,14 @@ test('Escape leaves with the slide it was on, and the deck reopens there', async
   await waitFor(() => shown(again.deck).includes('Second.'))
 })
 
-test('slides are read-only until the setting is on, then an edit on a slide is an edit of the note', async () => {
-  const { view, deck } = await present()
+test('slides of a note that is not a page stay read-only: there is no field and no Edit button, and the note is not written', async () => {
+  const { deck } = await present()
+  const before = client.getQueryData<Note>(noteKey('doc:talk'))!.markdown
   expect(deck.querySelector('textarea')).toBeNull()
+  expect(deck.querySelector('button[aria-pressed]')).toBeNull()
   await act(async () => useSlidesPrefs.getState().setEditable(true))
-  const field = await waitFor(() => deck.querySelector('textarea'))
-  await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      'value',
-    )!.set!
-    set.call(field, '# Talk\n\nIntro, changed.')
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  expect(client.getQueryData<Note>(noteKey('doc:talk'))!.markdown).toBe(
-    '# Talk\n\nIntro, changed.\n\n## One\nFirst.\n\n## Two\nSecond.\n\n## Three\nThird.\n',
-  )
-  void view
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(deck.querySelector('textarea')).toBeNull()
+  expect(deck.querySelector('[aria-label="Slide editor"]')).toBeNull()
+  expect(client.getQueryData<Note>(noteKey('doc:talk'))!.markdown).toBe(before)
 })

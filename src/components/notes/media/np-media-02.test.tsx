@@ -3,7 +3,6 @@ import {
   afterAll,
   afterEach,
   beforeAll,
-  describe,
   expect,
   spyOn,
   test,
@@ -18,8 +17,16 @@ import { cleanup, click, waitFor } from '../../../../test/blocks/render'
 import { fakeWorkspace } from '../../../../test/workspace'
 import { useHighlightJump } from './highlight-blocks'
 import { useMediaPageRequest } from './media-page-request'
-import { mintBlockId, parseHighlights, withHighlight } from './highlights'
-import { filesRoutes, queries, renderWith, seedNote } from './media-test-kit'
+import { appendHighlight, appendOnce } from './append-highlight'
+import { mintBlockId } from './highlights'
+import {
+  filesRoutes,
+  highlightsOf,
+  queries,
+  renderWith,
+  seedNote,
+  seedPageNote,
+} from './media-test-kit'
 
 const PDF = await Bun.file(
   new URL(
@@ -50,24 +57,22 @@ afterEach(async () => {
 
 const { MediaObjectView } = await import('./media-object-view')
 
-describe('NP-MEDIA-02 highlight blocks', () => {
-  test('a highlight is a block with its id, and the body reads it back', () => {
-    const id = mintBlockId()
-    expect(id).toMatch(/^[0-9a-z]{6}$/)
-    const body = withHighlight('Notes', {
-      id,
-      text: 'Quarterly  field\nnotes',
-      page: 2,
-    })
-    expect(body).toBe(
-      `Notes\n\n> [!highlight] Page 2\n> Quarterly field notes ^${id}\n`,
-    )
-    expect(parseHighlights(body)).toEqual([
-      { id, text: 'Quarterly field notes', page: 2 },
-    ])
-    // Deleting the block deletes the highlight.
-    expect(parseHighlights('Notes\n')).toEqual([])
-  })
+test('NP-MEDIA-02: a highlight is a block with a six-character id', () => {
+  expect(mintBlockId()).toMatch(/^[0-9a-z]{6}$/)
+})
+
+test('NP-MEDIA-02: a highlight or a transcript is refused for a body that is not a page, and nothing is written', async () => {
+  const client = queries()
+  seedNote(client, 'body-pdf', 'Reading notes')
+  await expect(
+    appendHighlight(client, 'body-pdf', { id: 'abc123', text: 'Inventory' }),
+  ).rejects.toThrow('That note cannot be edited here.')
+  await expect(
+    appendOnce(client, 'body-pdf', 'Transcript', 'spoken words'),
+  ).rejects.toThrow('That note cannot be edited here.')
+  expect(client.getQueryData<Note>(noteKey('body-pdf'))!.markdown).toBe(
+    'Reading notes',
+  )
 })
 
 /** The PDF object's page, with its body drawing each highlight's block as Editor.js does. */
@@ -80,9 +85,7 @@ async function pdfObject(client: ReturnType<typeof queries>) {
       client={fakeWorkspace({ 'Files/field-notes.pdf': PDF }).client}
       body={(id) => (
         <div data-body={id}>
-          {parseHighlights(
-            client.getQueryData<Note>(noteKey(id))!.markdown,
-          ).map((h) => (
+          {highlightsOf(client, id).map((h) => (
             <div key={h.id} className="ce-block" data-id={h.id}>
               {h.text}
             </div>
@@ -94,20 +97,8 @@ async function pdfObject(client: ReturnType<typeof queries>) {
   return { ...view, scrollIntoView }
 }
 
-test('NP-MEDIA-02: selecting text in the PDF adds a highlight block, and its mark jumps to the block', async () => {
-  restore = installFakeTheorem(
-    filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
-  )
-  const client = queries()
-  seedNote(client, 'body-pdf', 'Reading notes')
-  // happy-dom does no layout: say where the text is.
-  const rects = spyOn(Range.prototype, 'getClientRects').mockReturnValue([
-    { left: 10, top: 20, width: 100, height: 12 },
-  ] as unknown as DOMRectList)
-  const box = spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
-    { left: 0, top: 0, width: 400, height: 500 } as DOMRect,
-  )
-  const { container, scrollIntoView } = await pdfObject(client)
+/** Select the first text span of the PDF, as a pointer drag would, and release over its page. */
+async function selectPdfText(container: HTMLElement) {
   const span = await waitFor(() =>
     [...container.querySelectorAll('.textLayer span')].find((s) =>
       s.textContent.includes('field'),
@@ -125,36 +116,84 @@ test('NP-MEDIA-02: selecting text in the PDF adds a highlight block, and its mar
         new MouseEvent('mouseup', { bubbles: true }),
       )
   })
-  await click(
+  return span
+}
+
+test('NP-MEDIA-02: selecting text in the PDF offers a highlight when the body is a page', async () => {
+  restore = installFakeTheorem(
+    filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
+  )
+  const client = queries()
+  seedPageNote(client, 'body-pdf')
+  const rects = spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+    { left: 10, top: 20, width: 100, height: 12 },
+  ] as unknown as DOMRectList)
+  const box = spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+    { left: 0, top: 0, width: 400, height: 500 } as DOMRect,
+  )
+  const { container, scrollIntoView } = await pdfObject(client)
+  await selectPdfText(container)
+  expect(
     await waitFor(() =>
       container.querySelector<HTMLButtonElement>('[data-highlight-action]'),
     ),
-  )
+  ).toBeTruthy()
+  rects.mockRestore()
+  box.mockRestore()
+  scrollIntoView.mockRestore()
+}, 20_000)
 
-  const markdown = client.getQueryData<Note>(noteKey('body-pdf'))!.markdown
-  const [highlight] = parseHighlights(markdown).slice(-1)
-  expect(highlight?.page).toBe(1)
-  expect(highlight?.text).toBe(span.textContent.replace(/\s+/g, ' ').trim())
-  expect(markdown.startsWith('Reading notes\n\n> [!highlight] Page 1')).toBe(
-    true,
+test('NP-MEDIA-02: a body that is not a page is shown as saved, and selecting text offers no highlight', async () => {
+  restore = installFakeTheorem(
+    filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
   )
+  const client = queries()
+  seedNote(client, 'body-pdf', 'Reading notes')
+  const rects = spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+    { left: 10, top: 20, width: 100, height: 12 },
+  ] as unknown as DOMRectList)
+  const box = spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+    { left: 0, top: 0, width: 400, height: 500 } as DOMRect,
+  )
+  const { container, scrollIntoView } = await pdfObject(client)
+  await selectPdfText(container)
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(container.querySelector('[data-highlight-action]')).toBeNull()
+  // Nothing was written to the note.
+  expect(client.getQueryData<Note>(noteKey('body-pdf'))!.markdown).toBe(
+    'Reading notes',
+  )
+  rects.mockRestore()
+  box.mockRestore()
+  scrollIntoView.mockRestore()
+}, 20_000)
 
-  // The mark sits where the text is; pressing it scrolls to the block.
+test('NP-MEDIA-02: a highlight block of the body is marked where its text is, and its mark jumps to the block', async () => {
+  restore = installFakeTheorem(
+    filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
+  )
+  const client = queries()
+  seedPageNote(client, 'body-pdf', [{ id: 'abc123', text: 'field', page: 1 }])
+  const rects = spyOn(Range.prototype, 'getClientRects').mockReturnValue([
+    { left: 10, top: 20, width: 100, height: 12 },
+  ] as unknown as DOMRectList)
+  const box = spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(
+    { left: 0, top: 0, width: 400, height: 500 } as DOMRect,
+  )
+  const { container, scrollIntoView } = await pdfObject(client)
   const mark = await waitFor(() =>
-    container.querySelector<HTMLElement>(
-      `button[data-highlight-id="${highlight!.id}"]`,
-    ),
+    container.querySelector<HTMLElement>('button[data-highlight-id="abc123"]'),
   )
   expect(mark.style.left).toBe('2.5%')
   await click(mark)
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
   expect(scrollIntoView.mock.contexts[0]).toBe(
-    container.querySelector(`div[data-body] [data-id="${highlight!.id}"]`),
+    container.querySelector('div[data-body] [data-id="abc123"]'),
   )
 
   // Deleting the block removes the mark.
   await act(async () => {
-    seedNote(client, 'body-pdf', 'Reading notes')
+    seedPageNote(client, 'body-pdf')
   })
   await waitFor(() => !container.querySelector('button[data-highlight-id]'))
   rects.mockRestore()
@@ -167,15 +206,9 @@ test('NP-MEDIA-02: pressing a highlight block in the body scrolls the PDF to its
     filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
   )
   const client = queries()
-  seedNote(
-    client,
-    'body-pdf',
-    withHighlight('Reading notes', {
-      id: 'abc123',
-      text: 'Inventory',
-      page: 2,
-    }),
-  )
+  seedPageNote(client, 'body-pdf', [
+    { id: 'abc123', text: 'Inventory', page: 2 },
+  ])
   const scrollTo = spyOn(Element.prototype, 'scrollTo')
   // happy-dom has no layout, so a scroller is as tall as nothing; say how tall.
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {

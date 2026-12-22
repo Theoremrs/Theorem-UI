@@ -1,22 +1,18 @@
-// SOURCING: ui/input and ui/button, the platform's date, datetime-local, number and checkbox inputs (labelled and keyboard complete, as views/controls does for the filter builder), the Markdown handler's splitFrontmatter and readProperties (the note's YAML head), the vault's property catalog for each name's type (lib/theorem/notes-index/properties), useNote's cache entry for the Markdown. Hand-rolled controls for list, tags, aliases and link: they are Obsidian's frontmatter types, which the register's FieldKinds (and so records/fields FieldEditor) do not model. NP-PROP-01, NP-PROP-02
-import { useQueryClient } from '@tanstack/react-query'
+// SOURCING: ui/input and ui/button, the platform's date, datetime-local, number and checkbox inputs (labelled and keyboard complete, as views/controls does for the filter builder), the Markdown handler's splitFrontmatter and readProperties (the note's YAML head), the vault's property catalog for each name's type (lib/theorem/notes-index/properties), useNote's cache entry for the server's Markdown projection. Hand-rolled controls for list, tags, aliases and link: they are Obsidian's frontmatter types, which the register's FieldKinds (and so records/fields FieldEditor) do not model. NP-PROP-01, NP-PROP-02
 import { useMemo, useState } from 'react'
 import {
   readProperties,
   splitFrontmatter,
 } from '@/components/handlers/markdown/frontmatter'
 import { Icon } from '@/components/icons'
-import { Pick } from '@/components/objects/views/controls'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useNote } from '@/lib/theorem/notes'
 import {
-  PROPERTY_TYPES,
   controlText,
-  editProperty,
+  PROPERTIES_ON_A_PAGE,
   inferType,
   useCatalog,
-  useSetCatalogType,
   valueOfControl,
 } from '@/lib/theorem/notes-index/properties'
 import type { PropertyType } from '@/lib/theorem/notes-index/properties'
@@ -83,16 +79,15 @@ export function PropertyControl({
 
 /**
  * A note's properties above its body: each key of its YAML head as a row with
- * the control its type calls for. A change rewrites that key of the head and
- * leaves the body, and the rest of the head, as they were.
+ * the control its type calls for. They are shown, but a page has no place yet
+ * to keep them, so a change is refused in words and the control goes back to
+ * the value it showed.
  */
 export function NoteProperties({ documentId }: { documentId: string }) {
-  const client = useQueryClient()
   const note = useNote(documentId)
-  const retype = useSetCatalogType()
-  const [adding, setAdding] = useState(false)
-  const [name, setName] = useState('')
-  const [type, setType] = useState<PropertyType>('text')
+  // A change cannot be saved on a page: say so, and draw the controls again from the stored values.
+  const [refusals, setRefusals] = useState(0)
+  const refuse = () => setRefusals((count) => count + 1)
   const markdown = note.data?.markdown
   const editable = note.data?.editable === true
   const values = useMemo(
@@ -108,18 +103,6 @@ export function NoteProperties({ documentId }: { documentId: string }) {
     catalog.data?.find((p) => p.name === key)?.type ??
     inferType(key, values[key])
   if (!note.data || (!keys.length && !editable)) return null
-  const add = () => {
-    const key = name.trim()
-    if (!key || key in values) return
-    // The empty value of each type, so the row exists in the YAML at once.
-    const empty = type === 'checkbox' ? false : type === 'number' ? 0 : ''
-    editProperty(client, documentId, key, empty === '' ? null : empty)
-    // A new name takes the type chosen for it across the vault; a plain value reads as text.
-    if (type !== inferType(key, empty === '' ? null : empty))
-      retype.mutate({ name: key, type })
-    setName('')
-    setAdding(false)
-  }
   return (
     <section
       aria-label="Properties"
@@ -127,7 +110,11 @@ export function NoteProperties({ documentId }: { documentId: string }) {
       className="notes-page-aside flex flex-col gap-1"
     >
       {keys.map((key) => (
-        <div key={key} className="flex items-center gap-2" data-property={key}>
+        <div
+          key={`${key}:${refusals}`}
+          className="flex items-center gap-2"
+          data-property={key}
+        >
           <span className="w-28 shrink-0 truncate text-xs text-ink-muted">
             {key}
           </span>
@@ -136,7 +123,7 @@ export function NoteProperties({ documentId }: { documentId: string }) {
               name={key}
               type={typeOf(key)}
               value={values[key]}
-              onCommit={(next) => editProperty(client, documentId, key, next)}
+              onCommit={refuse}
             />
           ) : (
             <span className="min-w-0 flex-1 truncate text-sm">
@@ -148,55 +135,29 @@ export function NoteProperties({ documentId }: { documentId: string }) {
               size="icon-xs"
               variant="ghost"
               aria-label={`Remove ${key}`}
-              onClick={() => editProperty(client, documentId, key, undefined)}
+              onClick={refuse}
             >
               <Icon.Close aria-hidden />
             </Button>
           )}
         </div>
       ))}
-      {editable &&
-        (adding ? (
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              add()
-            }}
-          >
-            <Input
-              autoFocus
-              aria-label="Property name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="h-7 w-28"
-            />
-            <Pick
-              label="Property type"
-              value={type}
-              onChange={(next) => setType(next as PropertyType)}
-            >
-              {PROPERTY_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </Pick>
-            <Button size="xs" type="submit" disabled={!name.trim()}>
-              Add
-            </Button>
-          </form>
-        ) : (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="self-start"
-            onClick={() => setAdding(true)}
-          >
-            <Icon.Add aria-hidden />
-            Add property
-          </Button>
-        ))}
+      {refusals > 0 && (
+        <p role="status" data-properties-refusal="" className="text-xs text-ink-muted">
+          {PROPERTIES_ON_A_PAGE}
+        </p>
+      )}
+      {editable && (
+        <Button
+          size="xs"
+          variant="ghost"
+          className="self-start"
+          onClick={refuse}
+        >
+          <Icon.Add aria-hidden />
+          Add property
+        </Button>
+      )}
     </section>
   )
 }

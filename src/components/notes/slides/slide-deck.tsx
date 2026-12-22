@@ -1,17 +1,15 @@
-// SOURCING: reveal.js 6.0.2 (the deck: slides, arrow-key and touch navigation, fragments, progress), react-markdown with remark-gfm (a slide's Markdown as the page's own elements), @tanstack/react-query through useNote and editNote (an edit made on a slide is an edit of the note, saved like any other). Capacities' presentation mode, docs.capacities.io/reference/presentation-mode.
+// SOURCING: reveal.js 6.0.2 (the deck: slides, arrow-key and touch navigation, fragments, progress), react-markdown with remark-gfm (a slide's Markdown as the page's own elements), @tanstack/react-query through useNote, and the page editor on the slide in view (an edit made on a slide is an edit of the note's page). Capacities' presentation mode, docs.capacities.io/reference/presentation-mode.
 import Reveal from 'reveal.js'
 import 'reveal.js/reveal.css'
-import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
-import { editNote, isPageNote, useNote } from '@/lib/theorem/notes'
+import { isPageNote, useNote } from '@/lib/theorem/notes'
 import { heldPage } from '@/components/canvas/slice-markdown'
 import { NoteEditor } from '../note-editor'
 import { pageSlides } from '../page/page-headings'
-import { replaceSlide, splitSlides } from './split-slides'
+import { splitSlides } from './split-slides'
 import { useSlidesPrefs } from './slides-state'
 
 /**
@@ -28,14 +26,15 @@ export function SlideDeck({
   documentId: string
   onExit: (slide: number, heading: string | undefined) => void
 }) {
-  const queryClient = useQueryClient()
   const note = useNote(documentId)
   const prefs = useSlidesPrefs()
   const { setEditable, leftAt } = prefs
   const markdown = note.data?.markdown ?? ''
   const pageNote =
     note.data !== undefined && isPageNote(note.data) ? note.data : null
-  const editable = prefs.editable && Boolean(note.data?.editable ?? true)
+  // Only a page can be edited in its slides; another note is shown as it was last saved.
+  const editable =
+    prefs.editable && pageNote !== null && Boolean(note.data?.editable ?? true)
   const ready = note.data !== undefined
   // Slides at rest are the note's own Markdown (the server's projection: marks, tables, images, embeds).
   const slides = useMemo(() => splitSlides(markdown), [markdown])
@@ -133,39 +132,24 @@ export function SlideDeck({
       <div className="slides">
         {slides.map((slide, index) => (
           <section key={index} data-slide={index}>
-            {index === hostIndex ? (
-              pageNote !== null ? (
-                <div
-                  aria-label="Slide editor"
-                  className="h-full min-h-0 overflow-y-auto text-left"
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Escape') event.stopPropagation()
-                  }}
-                >
-                  <NoteEditor
-                    note={pageNote}
-                    slice={
-                      anchors[index] === undefined
-                        ? { slide: index }
-                        : { slideBlock: anchors[index] }
-                    }
-                    autoFocus
-                  />
-                </div>
-              ) : (
-                <Textarea
-                  aria-label="Slide"
-                  className="h-full min-h-0 font-mono"
-                  value={slide.markdown}
-                  onChange={(event) =>
-                    editNote(
-                      queryClient,
-                      documentId,
-                      replaceSlide(markdown, index, event.target.value),
-                    )
+            {index === hostIndex && pageNote !== null ? (
+              <div
+                aria-label="Slide editor"
+                className="h-full min-h-0 overflow-y-auto text-left"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') event.stopPropagation()
+                }}
+              >
+                <NoteEditor
+                  note={pageNote}
+                  slice={
+                    anchors[index] === undefined
+                      ? { slide: index }
+                      : { slideBlock: anchors[index] }
                   }
+                  autoFocus
                 />
-              )
+              </div>
             ) : (
               <div className="slide-body text-left">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -176,7 +160,7 @@ export function SlideDeck({
           </section>
         ))}
       </div>
-      {(note.data?.editable ?? true) && (
+      {pageNote !== null && (note.data?.editable ?? true) && (
         <Button
           variant="ghost"
           size="xs"

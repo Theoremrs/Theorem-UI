@@ -1,11 +1,22 @@
 // SOURCING: none — bun:test support for the media lane's tests: a QueryClient around a view, and the Files routes a media object reads (properties, backlinks, entries).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { primeNote } from '@/lib/theorem/notes'
+import * as A from '@automerge/automerge'
+import {
+  PageSession,
+  createPage,
+  pageCapabilities,
+} from '@theorem/automerge-editorjs'
+import type { RegistrationLike } from '@theorem/automerge-editorjs'
+import { capturedRegistration } from '@/lib/pages/registry/captured'
+import { noteKey, primeNote } from '@/lib/theorem/notes'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
 import type { Note } from '@/lib/theorem/notes'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { render } from '../../../../test/blocks/render'
+import type { Highlight } from './highlights'
+import { appendHighlightBlock, pageHighlights } from './page-highlights'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 
 export const SCHEMA = 'theorem-files/1'
 
@@ -76,7 +87,6 @@ export function seedNote(
     documentId,
     title: 'Body',
     markdown,
-    savedMarkdown: markdown,
     revision: { position: 1 },
     canonical: undefined,
     documentKind: 'note',
@@ -84,4 +94,38 @@ export function seedNote(
     origin: 'person',
     retired: false,
   } as unknown as Note)
+}
+
+/** A page body in the cache, as an editor of the body would hold it, with the highlight blocks given. */
+export function seedPageNote(
+  client: QueryClient,
+  documentId: string,
+  highlights: readonly Highlight[] = [],
+) {
+  const session = new PageSession(createPage('media-test'))
+  const capabilities = pageCapabilities(
+    capturedRegistration() as unknown as RegistrationLike,
+  )
+  session.createBlock('p0', { kind: 'paragraph', text: 'Notes' }, null, {
+    at: 'last',
+  })
+  for (const highlight of highlights)
+    appendHighlightBlock(session, capabilities, highlight)
+  primeNote(client, {
+    documentId,
+    title: 'Body',
+    markdown: '',
+    revision: { position: 1 },
+    canonical: A.save(session.doc),
+    documentKind: 'authored',
+    editable: true,
+    origin: 'person',
+    retired: false,
+  } as unknown as Note)
+}
+
+/** The highlight blocks of a body held in the cache as a page, in order. */
+export function highlightsOf(client: QueryClient, documentId: string) {
+  const canonical = client.getQueryData<Note>(noteKey(documentId))?.canonical
+  return canonical ? pageHighlights(A.load<PageRoot>(canonical)) : []
 }

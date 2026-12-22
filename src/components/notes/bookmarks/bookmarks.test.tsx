@@ -40,7 +40,6 @@ const note = (documentId: string, title: string): Note => ({
   documentId,
   title,
   markdown: `# ${title}\n`,
-  savedMarkdown: `# ${title}\n`,
   revision: { position: 1 } as Note['revision'],
   canonical: encodeNote(`# ${title}\n`),
   documentKind: 'note',

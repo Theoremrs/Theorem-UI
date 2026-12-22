@@ -177,7 +177,6 @@ function noteFor(source: Seed): Note {
     documentId: DOCUMENT,
     title: 'Title',
     markdown: '# Title\n\nBody',
-    savedMarkdown: '# Title\n\nBody',
     revision: source.revision,
     canonical: source.bytes,
     documentKind: 'authored',
@@ -358,14 +357,14 @@ describe('the Notes editor on the Automerge page', () => {
   test('settling before Trash waits for the last DOM edit at the authority', async () => {
     const source = await seed()
     const authority = authorityFor(source)
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
     )
     await waitFor(
       () => container.querySelectorAll('.ce-block[data-id]').length === 2,
     )
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
@@ -615,7 +614,7 @@ describe('the Notes editor on the Automerge page', () => {
   test('a held edit blocks Trash only for its own note until delivery', async () => {
     const source = await seed()
     const authority = authorityFor(source)
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor note={noteFor(source)} deps={authority.deps} />,
     )
     await waitFor(
@@ -623,16 +622,16 @@ describe('the Notes editor on the Automerge page', () => {
     )
     authority.server.down = true
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, 'another-note')
+    await settleNote('another-note')
     expect(transacts(authority)).toHaveLength(0)
-    await expect(settleNote(queryClient, DOCUMENT)).rejects.toThrow()
+    await expect(settleNote(DOCUMENT)).rejects.toThrow()
     expect(blockView(authority.server.doc, BODY).text).toBe('Body')
     authority.server.down = false
     // The retry keeps its normal backoff. Settlement must not bypass it.
     await waitFor(() => authority.server.applied.length === 1, {
       timeout: 4000,
     })
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
   })
 
@@ -894,7 +893,7 @@ describe('the Notes editor on the Automerge page', () => {
         body: '<!DOCTYPE html><title>Worker exceeded resource limits</title>',
       })
     }
-    const { container, queryClient } = await render(
+    const { container } = await render(
       <NoteEngineEditor
         note={noteFor(source)}
         deps={{
@@ -918,7 +917,7 @@ describe('the Notes editor on the Automerge page', () => {
     )
     expect(container.querySelector('[role=alert]')).toBeNull()
     type(blockElement(container, BODY), '!')
-    await settleNote(queryClient, DOCUMENT)
+    await settleNote(DOCUMENT)
     expect(blockView(server.doc, BODY).text).toBe('Body!')
     expect(useNoteStatus.getState().status[DOCUMENT]).toBe('saved')
   })

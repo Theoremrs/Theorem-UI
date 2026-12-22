@@ -4,7 +4,6 @@
 // What a person does in a card that shows part of a note, and what the page and the card hold after.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { blockView, outline } from '@theorem/automerge-editorjs'
-import { QueryClient } from '@tanstack/react-query'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
 import { act } from 'react'
@@ -117,7 +116,7 @@ const typeInto = async (element: HTMLElement, text: string) => {
   await act(async () => {
     element.textContent = text
     element.dispatchEvent(new Event('input', { bubbles: true }))
-    await settleNote(new QueryClient(), 'b')
+    await settleNote('b')
   })
 }
 

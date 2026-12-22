@@ -24,7 +24,6 @@ import {
   queries,
   seedNote,
 } from '@/components/notes/media/media-test-kit'
-import { parseHighlights } from '@/components/notes/media/highlights'
 import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { installFakeTheorem } from '@/stories/fake-theorem'
@@ -108,7 +107,7 @@ function weblink() {
   return server.state.nodes.find((n) => n.properties.name === 'Field notes')!
 }
 
-test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, with backlinks and OCR/reader text, and a reader highlight lands in its body', async () => {
+test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, with backlinks and OCR/reader text, and a body that is not a page takes no highlight', async () => {
   restore = installFakeTheorem({
     ...filesRoutes({
       properties: {
@@ -157,14 +156,9 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
       .querySelector('[data-weblink-reader]')!
       .dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
-  await click(
-    await waitFor(() =>
-      media.querySelector<HTMLButtonElement>('[data-highlight-action]'),
-    ),
-  )
-  const markdown = client.getQueryData<Note>(noteKey('body-web'))!.markdown
-  expect(parseHighlights(markdown).map((h) => h.text)).toEqual([
-    'quick brown fox',
-  ])
+  // The body is not a page, so nothing is offered and nothing is written to it.
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(media.querySelector('[data-highlight-action]')).toBeNull()
+  expect(client.getQueryData<Note>(noteKey('body-web'))!.markdown).toBe('Notes')
   scrolled.mockRestore()
 }, 40_000)

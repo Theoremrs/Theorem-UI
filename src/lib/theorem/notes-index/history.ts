@@ -1,4 +1,4 @@
-// SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), notes.ts saveNote (the one Files write a legacy note body is saved through), components/notes/page/page-edit and lib/pages/page-restore (a page restored as page operations, its blocks keeping their ids), @automerge/automerge to read a revision's page, @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), components/notes/page/page-edit and lib/pages/page-restore (a page restored as page operations, its blocks keeping their ids), @automerge/automerge to read a revision's page, @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hasStatus, isStorageLimit, mutate, theorem } from '../client'
 import type { Theorem } from '../client'
@@ -7,7 +7,7 @@ import * as A from '@automerge/automerge'
 import type { PageRoot } from '@theorem/automerge-editorjs'
 import { editPageNote } from '@/components/notes/page/page-edit'
 import { restorePage } from '@/lib/pages/page-restore'
-import { fetchNote, isPageNote, noteKey, saveNote } from '../notes'
+import { fetchNote, isPageNote, noteKey } from '../notes'
 import type { Note } from '../notes'
 
 const SCHEMA = 'theorem-document/2'
@@ -71,15 +71,14 @@ export const useRevisionContent = (documentId: string, revision?: number) =>
 export function useRestoreRevision(documentId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    // A page is restored as page operations on its live blocks, which keep their ids. A legacy note's old
-    // text becomes its body through its own save, so Theorem merges it onto the head. Either way history
-    // only grows.
+    // A page is restored as page operations on its live blocks, which keep their ids, so history only
+    // grows. A note that is not a page, or a revision that holds no page, is not restored from its Markdown.
     mutationFn: async (content: RevisionContent) => {
       const note =
         queryClient.getQueryData<Note>(noteKey(documentId)) ??
         (await fetchNote(documentId))
       if (!isPageNote(note) || !content.canonical)
-        return saveNote(queryClient, documentId, content.markdown)
+        throw new Error('This revision cannot be restored here.')
       const old = A.load<PageRoot>(content.canonical)
       await editPageNote(documentId, 'restore', (session, capabilities) =>
         restorePage(session, old, capabilities),

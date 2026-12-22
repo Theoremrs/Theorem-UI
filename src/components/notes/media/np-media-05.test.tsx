@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over RecordAudio with a stand-in for the browser's MediaRecorder and microphone (happy-dom has neither), and the Audio object's page with the transcript Theorem's ingest wrote
 import { QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
@@ -95,7 +96,7 @@ test('NP-MEDIA-05: recording uploads the take as an Audio object', async () => {
   expect(stopped).toBeGreaterThan(0)
 })
 
-test('NP-MEDIA-05: the Audio object plays back, and its transcript lands in the body once', async () => {
+test('NP-MEDIA-05: the Audio object plays back, and a body that is not a page is not written to', async () => {
   restore = installFakeTheorem(
     filesRoutes({
       properties: {
@@ -117,11 +118,9 @@ test('NP-MEDIA-05: the Audio object plays back, and its transcript lands in the 
   )
   await waitFor(() => container.querySelector('audio[controls]'))
   const body = () => client.getQueryData<Note>(noteKey('body-audio'))!.markdown
-  await waitFor(() => body().includes('Remember to call the surveyor'))
-  expect(body()).toBe(
-    'Voice memo\n\n## Transcript\n\nRemember to call the surveyor on Monday.\n',
-  )
-  // Opening it again does not write it a second time.
+  // The body is not a page: the transcript is shown with the object and never written into the note.
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(body()).toBe('Voice memo')
   await rerender(
     <QueryClientProvider client={client}>
       <MediaObjectView
@@ -130,5 +129,5 @@ test('NP-MEDIA-05: the Audio object plays back, and its transcript lands in the 
       />
     </QueryClientProvider>,
   )
-  expect(body().match(/surveyor/g)).toHaveLength(1)
+  expect(body()).toBe('Voice memo')
 })

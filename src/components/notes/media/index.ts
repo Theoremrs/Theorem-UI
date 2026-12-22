@@ -14,4 +14,4 @@ export {
   targetOf,
 } from './media-search'
 export type { MediaTarget } from './media-search'
-export { highlightMarkdown, parseHighlights, withHighlight } from './highlights'
+

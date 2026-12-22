@@ -1,6 +1,6 @@
 // SOURCING: none — bun:test
 import { expect, test } from 'bun:test'
-import { replaceSlide, splitSlides } from './split-slides'
+import { splitSlides } from './split-slides'
 
 const NOTE = [
   '---',
@@ -49,13 +49,6 @@ test('a divider splits and is not shown; fenced headings and dividers split noth
 test('each slide sits where the note has it', () => {
   for (const slide of splitSlides(NOTE))
     expect(NOTE.slice(slide.from, slide.to)).toBe(slide.markdown)
-})
-
-test('replacing a slide edits the note in place and leaves the rest', () => {
-  const edited = replaceSlide(NOTE, 1, '## One\nChanged.')
-  expect(edited).toContain('## One\nChanged.\n\n## Two')
-  expect(edited.startsWith('---\ntags: [talk]\n---\n# Talk')).toBe(true)
-  expect(splitSlides(edited)).toHaveLength(5)
 })
 
 test('an empty note is no slides', () => {

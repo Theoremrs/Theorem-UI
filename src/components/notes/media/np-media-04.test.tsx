@@ -6,9 +6,15 @@ import type { Note } from '@/lib/theorem/notes'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import { cleanup, click, waitFor } from '../../../../test/blocks/render'
 import { fakeWorkspace } from '../../../../test/workspace'
-import { parseHighlights } from './highlights'
 import { MediaObjectView } from './media-object-view'
-import { filesRoutes, queries, renderWith, seedNote } from './media-test-kit'
+import {
+  filesRoutes,
+  highlightsOf,
+  queries,
+  renderWith,
+  seedNote,
+  seedPageNote,
+} from './media-test-kit'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -20,31 +26,26 @@ afterEach(async () => {
   await cleanup()
 })
 
-test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body, marked in the reader, and the mark jumps to it', async () => {
-  restore = installFakeTheorem(
-    filesRoutes({
-      properties: {
-        class: 'Weblink',
-        body: 'body-web',
-        url: 'https://example.com/a',
-        extracted_text:
-          'The quick brown fox jumps over the lazy dog.\n\nAnother paragraph.',
-      },
-    }),
-  )
-  const client = queries()
-  seedNote(client, 'body-web', 'Notes')
-  const scrolled = spyOn(Element.prototype, 'scrollIntoView')
-  const { container } = await renderWith(
+const WEBLINK = filesRoutes({
+  properties: {
+    class: 'Weblink',
+    body: 'body-web',
+    url: 'https://example.com/a',
+    extracted_text:
+      'The quick brown fox jumps over the lazy dog.\n\nAnother paragraph.',
+  },
+})
+
+/** The weblink object with its body drawing each highlight block as Editor.js does. */
+function weblink(client: ReturnType<typeof queries>) {
+  return renderWith(
     client,
     <MediaObjectView
       path="Weblink/A.md"
       client={fakeWorkspace({}).client}
       body={(id) => (
         <div data-body={id}>
-          {parseHighlights(
-            client.getQueryData<Note>(noteKey(id))!.markdown,
-          ).map((h) => (
+          {highlightsOf(client, id).map((h) => (
             <div key={h.id} className="ce-block" data-id={h.id}>
               {h.text}
             </div>
@@ -53,6 +54,10 @@ test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body
       )}
     />,
   )
+}
+
+/** Select 'quick brown fox' in the reader and release the pointer over it. */
+async function selectInReader(container: HTMLElement) {
   await click(
     await waitFor(() => container.querySelector('[role="tab"]:nth-child(2)')),
   )
@@ -71,28 +76,48 @@ test('NP-MEDIA-04: a highlight in the reader becomes a block in the weblink body
       .querySelector('[data-weblink-reader]')!
       .dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
   })
-  await click(
+}
+
+test('NP-MEDIA-04: a reader selection offers a highlight when the weblink body is a page', async () => {
+  restore = installFakeTheorem(WEBLINK)
+  const client = queries()
+  seedPageNote(client, 'body-web')
+  const { container } = await weblink(client)
+  await selectInReader(container)
+  expect(
     await waitFor(() =>
       container.querySelector<HTMLButtonElement>('[data-highlight-action]'),
     ),
+  ).toBeTruthy()
+})
+
+test('NP-MEDIA-04: a body that is not a page is shown as saved, and a reader selection offers no highlight', async () => {
+  restore = installFakeTheorem(WEBLINK)
+  const client = queries()
+  seedNote(client, 'body-web', 'Notes')
+  const { container } = await weblink(client)
+  await selectInReader(container)
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(container.querySelector('[data-highlight-action]')).toBeNull()
+  expect(client.getQueryData<Note>(noteKey('body-web'))!.markdown).toBe('Notes')
+})
+
+test('NP-MEDIA-04: a highlight block of the body is marked in the reader, and the mark jumps to it', async () => {
+  restore = installFakeTheorem(WEBLINK)
+  const client = queries()
+  seedPageNote(client, 'body-web', [{ id: 'k3x9ab', text: 'quick brown fox' }])
+  const scrolled = spyOn(Element.prototype, 'scrollIntoView')
+  const { container } = await weblink(client)
+  await click(
+    await waitFor(() => container.querySelector('[role="tab"]:nth-child(2)')),
   )
-
-  const markdown = client.getQueryData<Note>(noteKey('body-web'))!.markdown
-  const [highlight] = parseHighlights(markdown)
-  expect(highlight).toMatchObject({ text: 'quick brown fox' })
-  // A reader highlight has no page.
-  expect(highlight?.page).toBeUndefined()
-  expect(markdown).toContain('> [!highlight]\n> quick brown fox ^')
-
   const mark = await waitFor(() =>
-    container.querySelector<HTMLElement>(
-      `mark[data-highlight-id="${highlight!.id}"]`,
-    ),
+    container.querySelector<HTMLElement>('mark[data-highlight-id="k3x9ab"]'),
   )
   expect(mark.textContent).toBe('quick brown fox')
   await click(mark)
   expect(scrolled.mock.contexts[0]).toBe(
-    container.querySelector(`[data-body] [data-id="${highlight!.id}"]`),
+    container.querySelector('[data-body] [data-id="k3x9ab"]'),
   )
   scrolled.mockRestore()
 })

@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import type { ComposerReference } from '@/components/chat/composer-references'
 import type { CanvasSource, RecordSource } from '@/lib/theorem/canvas-agent'
+import { isUnsaved } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 
 export type ComposerRequest = {
@@ -109,7 +110,7 @@ export function noteSource(
     documentId: note.documentId,
     title: note.title,
     markdown: note.markdown,
-    savedMarkdown: note.savedMarkdown,
+    unsaved: isUnsaved(note.documentId),
     revision: { ...note.revision },
     placementId,
     selection: quote ? { quote, range } : undefined,

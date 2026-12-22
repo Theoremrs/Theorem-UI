@@ -38,7 +38,7 @@ import {
   openEngineDocument as openPageDocument,
 } from '../engine/document'
 import type { EngineDocumentDeps as PageDocumentDeps } from '../engine/document'
-import { editPageNote, readPageNote } from './page-edit'
+import { editPageNote, readPageNote, replacePageMarkdown } from './page-edit'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 
 const REGISTRATION = registrationJson as unknown as RegistrationLike
@@ -137,6 +137,38 @@ describe('an edit from outside the editor', () => {
     ])
     expect(pageHolds(held, 'second')).toBe(true)
     expect(pageHolds(held, 'third')).toBe(false)
+  })
+
+  test('a note rewritten from Markdown is written as page blocks, the old ones trashed, and reaches the server', async () => {
+    const server = pagesServer({ documentId: DOCUMENT })
+    const wiring = deps(server)
+    const editor = await openPageDocument(DOCUMENT, wiring)
+    const holding = editor.retain()
+    await replacePageMarkdown(
+      DOCUMENT,
+      '# Settled chat output\n\nwidth: 18\n',
+      wiring,
+    )
+    const shown = read(editor.session.doc).map((block) => [
+      block.kind,
+      block.text,
+    ])
+    expect(shown).toEqual([
+      ['heading', 'Settled chat output'],
+      ['paragraph', 'width: 18'],
+    ])
+    // One undo step: the old page comes back.
+    editor.session.undo()
+    expect(read(editor.session.doc).map((block) => block.text)).toEqual([
+      'Body',
+    ])
+    editor.session.redo()
+    await editor.flush()
+    expect(read(server.doc).map((block) => block.text)).toEqual([
+      'Settled chat output',
+      'width: 18',
+    ])
+    holding()
   })
 
   test('a refused page refuses the edit with its reason, and writes nothing', async () => {

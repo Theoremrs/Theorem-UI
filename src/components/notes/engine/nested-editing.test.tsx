@@ -82,7 +82,6 @@ function noteFor(source: Seed): Note {
     documentId: DOCUMENT,
     title: 'Section',
     markdown: 'Intro',
-    savedMarkdown: 'Intro',
     revision: source.revision,
     canonical: source.bytes,
     documentKind: 'authored',

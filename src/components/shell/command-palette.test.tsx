@@ -209,7 +209,6 @@ test('the Create row makes the note the name asks for, and opens it', async () =
     documentId: 'doc-new',
     title: 'Brand new idea',
     markdown: '# Brand new idea\n',
-    savedMarkdown: '# Brand new idea\n',
     revision: { position: 1, contentDigest: 'd' },
     documentKind: 'authored',
     editable: true,

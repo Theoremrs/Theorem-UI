@@ -21,7 +21,6 @@ test('a note without page bytes is shown read-only from its Markdown, never in a
     documentId: 'note-without-page',
     title: 'Visit notes',
     markdown: '# Visit notes\n\nBring the glaze samples.\n',
-    savedMarkdown: '# Visit notes\n\nBring the glaze samples.\n',
     revision: { position: 1, contentDigest: 'sha256:1' },
     canonical: undefined,
     documentKind: 'authored',

@@ -16,7 +16,7 @@ import {
   focusHighlightBlock,
   useHighlightJump,
 } from './highlight-blocks'
-import { mintBlockId, parseHighlights } from './highlights'
+import { mintBlockId } from './highlights'
 import { useMediaPageRequest } from './media-page-request'
 import { pageHighlights } from './page-highlights'
 import { MediaViewer } from './media-viewer'
@@ -145,10 +145,10 @@ export function useMediaAnnotations(
   const note = useNote(bodyId ?? '', !!bodyId)
   const highlights = useMemo(() => {
     const data = note.data
-    // A page body's highlights are its blocks; a legacy body's are its Markdown's callouts.
+    // A page body's highlights are its blocks; a note that is not a page has none to draw.
     if (data?.canonical && isPageNote(data))
       return pageHighlights(A.load<PageRoot>(data.canonical))
-    return parseHighlights(data?.markdown ?? '')
+    return []
   }, [note.data])
   // A pressed highlight block jumps the PDF to its page.
   const pressed = useHighlightJump((state) => state.jump)
@@ -160,7 +160,9 @@ export function useMediaAnnotations(
       (asked?.path === record?.path ? asked?.page : undefined)
     return page ? { page } : undefined
   }, [pressed, highlights, asked, record?.path])
-  const add = bodyId
+  // Only a page body takes a highlight: another note is shown, not written to.
+  const writable = note.data !== undefined && isPageNote(note.data) && note.data.editable
+  const add = bodyId && writable
     ? (selection: { text: string; page?: number }) =>
         void appendHighlight(queryClient, bodyId, {
           id: mintBlockId(),
@@ -226,7 +228,7 @@ export function MediaObjectView({
   const transcript =
     record?.class === 'Audio' ? textOf(record.extractedText) : ''
   useEffect(() => {
-    if (bodyId && note.data && transcript)
+    if (bodyId && note.data && isPageNote(note.data) && note.data.editable && transcript)
       void appendOnce(queryClient, bodyId, 'Transcript', transcript)
   }, [queryClient, bodyId, note.data, transcript])
 

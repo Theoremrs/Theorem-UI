@@ -31,7 +31,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
 }
 function noteOf(server: PagesServer): Note {
   return {
-    documentId: DOCUMENT, title: 'Note', markdown: '', savedMarkdown: '',
+    documentId: DOCUMENT, title: 'Note', markdown: '',
     revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc), documentKind: 'authored', editable: true,
     origin: { kind: 'user_authored' } as Note['origin'], retired: false,
