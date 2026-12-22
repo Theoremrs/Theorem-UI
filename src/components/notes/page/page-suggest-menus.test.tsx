@@ -338,6 +338,32 @@ describe('a picked #, @ or (( leaves no typed trigger behind', () => {
   })
 })
 
+describe('a # inside an open [[ or ((', () => {
+  // One key at a time, as a person types: each key is the page's text so far, then an input event.
+  const typeKeys = async (content: HTMLElement, text: string) => {
+    for (let at = 1; at <= text.length; at += 1) await type(content, text.slice(0, at))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400))
+    })
+  }
+  const options = (container: HTMLElement) =>
+    Array.from(container.ownerDocument.querySelectorAll<HTMLElement>('[role="option"]')).map((o) => o.textContent)
+
+  for (const typed of ['See [[#', 'See [[#res', 'See ((#res']) {
+    test(`${typed} belongs to the link, never opens the tag menu`, async () => {
+      const { content, container } = await mount(makeApi())
+      await typeKeys(content, typed)
+      expect(options(container).some((text) => text.includes('research/ml'))).toBe(false)
+    })
+  }
+
+  test('a tag typed after a closed link still opens the tag menu', async () => {
+    const { content, container } = await mount(makeApi())
+    await typeKeys(content, 'See [[Note]] #res')
+    await waitFor(() => options(container).some((text) => text.includes('research/ml')))
+  })
+})
+
 describe('links typed out in full', () => {
   const typeFully = async (typed: string, api = makeApi()) => {
     const { server, content, container } = await mount(api)

@@ -129,6 +129,10 @@ function matchesText(
   ].some((text) => text.toLocaleLowerCase().includes(needle))
 }
 
+/** A one-character trigger (`#`, `@`) straight after `[[` or `((` is that link's own text, not a menu of its own. */
+const insideLinkOpener = (before: string, index: number, trigger: string): boolean =>
+  trigger.length === 1 && /^(\[\[|\(\()$/.test(before.slice(Math.max(0, index - 2), index))
+
 function matchTrigger(
   before: string,
   trigger: string,
@@ -139,7 +143,7 @@ function matchTrigger(
   },
 ): { readonly query: string; readonly triggerStart: number } | null {
   const index = before.lastIndexOf(trigger)
-  if (index < 0) return null
+  if (index < 0 || insideLinkOpener(before, index, trigger)) return null
   if (index > 0) {
     const prev = before[index - 1]!
     const boundary =
@@ -169,7 +173,7 @@ function completedQuery(
   closeSequence: string | undefined,
 ): { readonly query: string; readonly range: InsertTriggerRange } | null {
   const triggerStart = before.lastIndexOf(trigger)
-  if (triggerStart < 0) return null
+  if (triggerStart < 0 || insideLinkOpener(before, triggerStart, trigger)) return null
   if (triggerStart > 0 && !(trigger.length > 1 ? /[\s([!{]/ : /[\s([{]/).test(before[triggerStart - 1]!)) {
     return null
   }
