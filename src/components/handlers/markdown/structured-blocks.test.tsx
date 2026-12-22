@@ -6,6 +6,8 @@
 // text with that block's bytes changed and every other block as it was written.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { flushTextFiles } from '@/lib/handlers/file-sync'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { StructuredBlocksEditor } from './structured-blocks'
 
@@ -30,6 +32,21 @@ async function mount(body: string, onBody: (next: string) => void) {
     await Bun.sleep(200)
   })
   return view
+}
+
+/** Shows the editor again with other props, as its parent does. */
+async function show(
+  view: Awaited<ReturnType<typeof render>>,
+  props: Parameters<typeof StructuredBlocksEditor>[0],
+) {
+  await act(async () => {
+    view.root.render(
+      <QueryClientProvider client={view.queryClient}>
+        <StructuredBlocksEditor {...props} />
+      </QueryClientProvider>,
+    )
+    await Bun.sleep(0)
+  })
 }
 
 async function type(line: HTMLElement, value: string) {
@@ -77,5 +94,90 @@ describe('a canvas text card', () => {
     await type(table, '| a | b |\n| - | - |\n| 1 | 3 |')
     await waitFor(() => writes.length > 0)
     expect(writes.at(-1)).toBe(TEXT.replace('| 1 | 2 |', '| 1 | 3 |'))
+  })
+
+  test('typing and closing the card at once keeps the last edit, without a blur', async () => {
+    const writes: string[] = []
+    const view = await mount(TEXT, (next) => writes.push(next))
+    const first = editables(view.container).find(
+      (block) => block.textContent === 'First para.',
+    )!
+    await type(first, 'First para, edited.')
+    cleanup()
+    await act(async () => {
+      await Bun.sleep(300)
+    })
+    expect(writes.at(-1)).toBe(
+      TEXT.replace('First para.', 'First para, edited.'),
+    )
+  })
+
+  test('a change of read-only state keeps what was just typed', async () => {
+    const writes: string[] = []
+    const view = await render(
+      <StructuredBlocksEditor body={TEXT} onBody={(next) => writes.push(next)} />,
+    )
+    await waitFor(() => editables(view.container).length >= 3)
+    await act(async () => {
+      await Bun.sleep(200)
+    })
+    const first = editables(view.container).find(
+      (block) => block.textContent === 'First para.',
+    )!
+    await type(first, 'First para, edited.')
+    await show(view, { body: TEXT, readOnly: true, onBody: (next) => writes.push(next) })
+    await act(async () => {
+      await Bun.sleep(300)
+    })
+    expect(writes.at(-1)).toBe(
+      TEXT.replace('First para.', 'First para, edited.'),
+    )
+  })
+
+  test('an outside change arriving while typing reports the typed text first', async () => {
+    const writes: string[] = []
+    const view = await render(
+      <StructuredBlocksEditor body={TEXT} onBody={(next) => writes.push(next)} />,
+    )
+    await waitFor(() => editables(view.container).length >= 3)
+    await act(async () => {
+      await Bun.sleep(200)
+    })
+    const first = editables(view.container).find(
+      (block) => block.textContent === 'First para.',
+    )!
+    await type(first, 'First para, edited.')
+    await show(view, { body: 'Outside.\n\nSecond.\n', onBody: (next) => writes.push(next) })
+    await act(async () => {
+      await Bun.sleep(300)
+    })
+    expect(writes[0]).toBe(TEXT.replace('First para.', 'First para, edited.'))
+  })
+
+  test('a page that is going away (window close, quit) takes the edit that was just typed', async () => {
+    const writes: string[] = []
+    const view = await mount(TEXT, (next) => writes.push(next))
+    const first = editables(view.container).find(
+      (block) => block.textContent === 'First para.',
+    )!
+    await type(first, 'First para, edited.')
+    // What the desktop's `leaving` event and the page's `pagehide` both call.
+    flushTextFiles()
+    expect(writes.at(-1)).toBe(
+      TEXT.replace('First para.', 'First para, edited.'),
+    )
+  })
+
+  test('a closing tab (pagehide) takes the edit that was just typed', async () => {
+    const writes: string[] = []
+    const view = await mount(TEXT, (next) => writes.push(next))
+    const first = editables(view.container).find(
+      (block) => block.textContent === 'First para.',
+    )!
+    await type(first, 'First para, edited.')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(writes.at(-1)).toBe(
+      TEXT.replace('First para.', 'First para, edited.'),
+    )
   })
 })

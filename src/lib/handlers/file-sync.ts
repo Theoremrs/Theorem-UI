@@ -141,8 +141,24 @@ export function useSaveState(
   )
 }
 
-/** Starts every scheduled write now, for a page that is going away. */
+/** Editors that hold typing not yet handed to a file, by what they do to hand it over. */
+const editors = new Set<() => void>()
+
+/**
+ * An editor says how to hand over what it holds, so a page that is going away takes it. Returns the way to
+ * stop saying it.
+ */
+export function onFlushTextFiles(flush: () => void): () => void {
+  editors.add(flush)
+  return () => void editors.delete(flush)
+}
+
+/**
+ * Hands over what editors still hold and starts every scheduled write now, for a page that is going away
+ * (the window closing, the app quitting).
+ */
 export function flushTextFiles() {
+  for (const flush of editors) flush()
   for (const sync of syncs.values()) sync.save.flush()
 }
 

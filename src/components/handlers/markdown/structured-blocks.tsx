@@ -37,6 +37,7 @@ import {
   importMarkdownSpans,
   withDeclaredMarks,
 } from '@/lib/pages/markdown-import'
+import { flushTextFiles, onFlushTextFiles } from '@/lib/handlers/file-sync'
 import { cn } from '@/lib/utils'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { markdownFromBlocks, pageBlocks, sourceMap } from './source-blocks'
@@ -109,6 +110,7 @@ export function StructuredBlocksEditor({
     let binding: PageBinding | null = null
     let made: EditorJsController | null = null
     let stopChange: (() => void) | null = null
+    let stopLeaving: (() => void) | null = null
 
     const { session, map } = open(lastBodyRef.current)
     const localOwner = pageOwner({
@@ -138,6 +140,13 @@ export function StructuredBlocksEditor({
       binding = mounted
       bindingRef.current = mounted
       localOwner.bind(mounted)
+      const unregister = onFlushTextFiles(() => mounted.flush())
+      // A closing tab does not blur the editor first.
+      window.addEventListener('pagehide', flushTextFiles)
+      stopLeaving = () => {
+        unregister()
+        window.removeEventListener('pagehide', flushTextFiles)
+      }
 
       stopChange = session.onChange((change) => {
         if (
@@ -188,11 +197,14 @@ export function StructuredBlocksEditor({
 
     return () => {
       abort.abort()
+      // What was typed since the last blur is written into the page first, while the change is still heard:
+      // the edit reaches the text before the editor is taken down.
+      binding?.flush()
+      stopLeaving?.()
       stopChange?.()
       made?.dispose()
       setController(undefined)
       if (binding !== null) {
-        binding.flush()
         localOwner.bind(null)
         binding.destroy()
       }
