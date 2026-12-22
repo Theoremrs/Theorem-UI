@@ -1,0 +1,264 @@
+// What is typed is what is stored, at full speed. Keys are sent to real Chromium through one CDP batch
+// (`Input.dispatchKeyEvent` with no wait between them, not even for the browser to answer), so Editor.js's
+// debounced selection listener (180 ms) never gets to run between two keys. After the page settles, what
+// the page stored must equal what the same keys stored when each was given time to land (the "slow" run),
+// and for the plain cases what was typed.
+//
+//   bun scripts/e2e/page-typing.mjs [--built] [--runs 50] [--parallel 4] [--only plain,heading] [--log]
+//
+// `bare` is Editor.js alone, with none of the binding: the same keys against it show what the editor does
+// by itself.
+import tailwindcss from '@tailwindcss/vite'
+import viteReact from '@vitejs/plugin-react'
+import { chromium } from 'playwright-core'
+import svgr from 'vite-plugin-svgr'
+import { servePage } from './harness.mjs'
+
+// The server-function entry points are not part of this page: they are stubbed, as in editorcn-reconcile.mjs.
+const startStub = {
+  name: 'e2e-start-server-stub',
+  enforce: 'pre',
+  resolveId(id) {
+    if (
+      id === '@tanstack/react-start' ||
+      id === '@tanstack/react-start/server' ||
+      id === '@tanstack/start-server-core' ||
+      id === '#tanstack-start-entry' ||
+      id === '#tanstack-router-entry'
+    ) {
+      return '\0e2e:start-stub'
+    }
+  },
+  load(id) {
+    if (id === '\0e2e:start-stub') {
+      return `
+        const chain = {
+          inputValidator() { return chain },
+          validator() { return chain },
+          middleware() { return chain },
+          handler(fn) { return fn },
+        };
+        export const createServerFn = () => chain;
+        export const createMiddleware = () => ({ client() { return this }, server() { return this } });
+        export const createIsomorphicFn = () => {
+          let clientImpl;
+          const fn = (...args) => clientImpl?.(...args);
+          fn.client = (impl) => { clientImpl = impl; return fn };
+          fn.server = () => fn;
+          return fn;
+        };
+        export const getCookie = () => undefined;
+        export const setCookie = () => {};
+        export const getRequestHeader = () => undefined;
+        export const getRequest = () => undefined;
+        export default {};
+      `
+    }
+  },
+}
+
+
+const argument = (name, fallback) => {
+  const at = process.argv.indexOf(`--${name}`)
+  return at < 0 ? fallback : process.argv[at + 1]
+}
+const RUNS = Number(argument('runs', 50))
+const ONLY = argument('only', '')
+  .split(',')
+  .filter(Boolean)
+const PARALLEL = Number(argument('parallel', 4))
+const SLOW_MS = 260
+
+const T = (text) => ({ text })
+const K = (key, modifiers = 0) => ({ key, modifiers })
+const HOLD = (key, count) => ({ hold: key, count })
+const IME = (composing, committed) => ({ ime: composing, committed })
+
+/** `literal`: what the keys say, where they say it plainly; every scenario is also held to its slow run. */
+const SCENES = [
+  { name: 'plain', scene: 'plain', keys: [T('Alpha'), K('Enter'), T('Beta line'), K('Enter'), T('Gamma line')],
+    literal: ['Alpha', 'Beta line', 'Gamma line'] },
+  { name: 'plain-bare', scene: 'bare', keys: [T('Alpha'), K('Enter'), T('Beta line'), K('Enter'), T('Gamma line')],
+    literal: ['Alpha', 'Beta line', 'Gamma line'], unbound: true },
+  { name: 'heading', scene: 'plain', keys: [T('# Title'), K('Enter'), T('Second line')], literal: ['Title', 'Second line'] },
+  { name: 'heading-two', scene: 'plain', keys: [T('## Deep'), K('Enter'), T('Body text'), K('Enter'), T('# Again'), K('Enter'), T('End')],
+    literal: ['Deep', 'Body text', 'Again', 'End'] },
+  { name: 'list', scene: 'plain', keys: [T('- one'), K('Enter'), T('two'), K('Enter'), T('three')] },
+  { name: 'ordered', scene: 'plain', keys: [T('1. one'), K('Enter'), T('two'), K('Enter'), T('three')] },
+  { name: 'checklist', scene: 'plain', keys: [T('[ ] task a'), K('Enter'), T('task b'), K('Enter'), T('task c')] },
+  { name: 'quote', scene: 'plain', keys: [T('> quoted'), K('Enter'), T('after quote')] },
+  { name: 'toggle', scene: 'toggle', keys: [T('Beta line'), K('Enter'), T('Gamma line')] },
+  { name: 'card', scene: 'card', keys: [T('Beta line'), K('Enter'), T('Gamma line')] },
+  { name: 'ime', scene: 'plain', keys: [T('Alpha'), IME('にほん', '日本'), K('Enter'), T('Gamma line')] },
+  { name: 'held-enter', scene: 'plain', keys: [T('Alpha'), HOLD('Enter', 4), T('Omega')] },
+  { name: 'held-backspace', scene: 'plain', keys: [T('Alpha'), K('Enter'), T('Beta'), HOLD('Backspace', 6), T('Z')] },
+  { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
+]
+
+const VK = { Enter: 13, Backspace: 8, Delete: 46, Tab: 9 }
+/** The keys of a US keyboard that the scenarios type: [code, windowsVirtualKeyCode]. A shifted character is typed as a real keyboard sends it. */
+const PUNCTUATION = {
+  ' ': ['Space', 32], '#': ['Digit3', 51], '>': ['Period', 190], '-': ['Minus', 189], '[': ['BracketLeft', 219],
+  ']': ['BracketRight', 221], '.': ['Period', 190], ',': ['Comma', 188], '*': ['Digit8', 56], '`': ['Backquote', 192],
+}
+const keyOf = (character) => {
+  if (/[a-z]/i.test(character)) return [`Key${character.toUpperCase()}`, character.toUpperCase().charCodeAt(0)]
+  if (/\d/.test(character)) return [`Digit${character}`, character.charCodeAt(0)]
+  return PUNCTUATION[character] ?? ['', character.charCodeAt(0)]
+}
+
+/** The CDP messages for a list of keys: every one, in order, ready to send without waiting. */
+function messages(keys) {
+  const out = []
+  for (const item of keys) {
+    if (item.text !== undefined) {
+      for (const character of item.text) {
+        const [code, windowsVirtualKeyCode] = keyOf(character)
+        const base = { key: character, code, windowsVirtualKeyCode, text: character, unmodifiedText: character }
+        out.push(['Input.dispatchKeyEvent', { type: 'keyDown', ...base }], ['Input.dispatchKeyEvent', { type: 'keyUp', ...base, text: undefined, unmodifiedText: undefined }])
+      }
+    } else if (item.ime !== undefined) {
+      out.push(['Input.imeSetComposition', { text: item.ime, selectionStart: item.ime.length, selectionEnd: item.ime.length }])
+      out.push(['Input.insertText', { text: item.committed }])
+    } else {
+      const repeats = item.hold === undefined ? 1 : item.count
+      const key = item.hold ?? item.key
+      const base = { key, code: key, windowsVirtualKeyCode: VK[key], modifiers: item.modifiers ?? 0 }
+      const text = key === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}
+      for (let at = 0; at < repeats; at += 1) {
+        out.push(['Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...text, ...(at > 0 ? { autoRepeat: true } : {}) }])
+      }
+      out.push(['Input.dispatchKeyEvent', { type: 'keyUp', ...base }])
+    }
+  }
+  return out
+}
+
+// `--editorjs <file>` serves another build of Editor.js (a copy with a log line in it), for finding out why a key was not taken.
+const otherEditorJs = process.argv.includes('--editorjs') ? process.argv[process.argv.indexOf('--editorjs') + 1] : undefined
+const useOtherEditorJs = {
+  name: 'e2e-editorjs-copy',
+  enforce: 'pre',
+  resolveId: (id) => (otherEditorJs !== undefined && id === '@editorjs/editorjs' ? otherEditorJs : undefined),
+}
+const served = await servePage('page-typing', [useOtherEditorJs, startStub, tailwindcss(), viteReact(), svgr()])
+let browser
+const failures = []
+const report = []
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** The blocks as `[kind, text]` rows, with the empty tail Editor.js keeps trimmed. */
+const rowsOf = (blocks) => blocks.map((block) => `${block.kind}:${block.text}`)
+
+async function open(context, scene, attempt = 0) {
+  const page = await context.newPage()
+  page.setDefaultTimeout(60_000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  if (process.argv.includes('--log')) page.on('console', (message) => message.text().startsWith('[dbg]') && console.log(message.text()))
+  try {
+    await page.goto(`${served.url}?scene=${scene}`)
+    await ready(page, scene)
+  } catch (error) {
+    // The machine is shared and a page can be slow to load: a page that never opened is tried once more, and says so.
+    await page.close()
+    if (attempt > 0) throw error
+    console.log(`  (a ${scene} page did not open in time; opened again)`)
+    return open(context, scene, attempt + 1)
+  }
+  return { page, errors }
+}
+
+async function ready(page, scene) {
+  if (scene === 'bare') {
+    await page.locator('.ce-paragraph').first().waitFor({ state: 'visible' })
+    await page.locator('.ce-paragraph').first().click()
+  } else {
+    await page.locator('[data-note-page][aria-busy="false"]').waitFor({ state: 'visible' })
+    if (scene === 'toggle') {
+      await page.locator('.page-toggle__button').first().click()
+      await page.locator('.ce-block[data-id="tg-body"] [contenteditable="true"]').click()
+    } else if (scene === 'card') {
+      await page.locator('.ce-block[data-id="body"] [contenteditable="true"]').click()
+    } else {
+      await page.locator('.ce-block [contenteditable="true"]').first().click()
+    }
+  }
+}
+
+/** Wait until the stored blocks stop changing for a while: the debounces (180 ms, 400 ms) have all run. */
+async function settled(page) {
+  let last = ''
+  let still = 0
+  for (let look = 0; look < 200; look += 1) {
+    const now = JSON.stringify(await page.evaluate(() => window.__typing.blocks()))
+    still = now === last ? still + 1 : 0
+    last = now
+    if (still >= 25) break
+    await sleep(100)
+  }
+  return JSON.parse(last)
+}
+
+async function run(context, spec, mode) {
+  const { page, errors } = await open(context, spec.scene)
+  const cdp = await context.newCDPSession(page)
+  const sent = messages(spec.keys)
+  if (mode === 'fast') {
+    // One batch: all of it written to the browser before any answer is read.
+    await Promise.all(sent.map(([method, params]) => cdp.send(method, params)))
+  } else {
+    for (const [method, params] of sent) {
+      await cdp.send(method, params)
+      await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
+    }
+  }
+  const blocks = await settled(page)
+  const log = await page.evaluate(() => window.__typing.log)
+  await page.close()
+  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log }
+}
+
+try {
+  browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  for (const spec of SCENES) {
+    if (ONLY.length > 0 && !ONLY.includes(spec.name)) continue
+    const slow = await run(context, spec, 'slow')
+    const expected = slow.rows
+    console.log(`${spec.name}: slow run stored ${JSON.stringify(expected)}`)
+    if (spec.literal !== undefined) {
+      const texts = slow.texts.filter((text) => text !== '' )
+      if (JSON.stringify(texts) !== JSON.stringify(spec.literal)) {
+        failures.push(`${spec.name}: the slow run itself stored ${JSON.stringify(texts)}, not what was typed ${JSON.stringify(spec.literal)}`)
+        console.log(`FAIL ${failures.at(-1)}`)
+        continue
+      }
+    }
+    let bad = 0
+    const seen = new Map()
+    for (let from = 0; from < RUNS; from += PARALLEL) {
+      const batch = await Promise.all(Array.from({ length: Math.min(PARALLEL, RUNS - from) }, () => run(context, spec, 'fast')))
+      for (const fast of batch) {
+        const same = JSON.stringify(fast.rows) === JSON.stringify(expected) && fast.errors.length === 0
+        if (same) continue
+        bad += 1
+        const key = JSON.stringify(fast.rows) + fast.errors.join('|')
+        seen.set(key, (seen.get(key) ?? 0) + 1)
+        if (process.argv.includes('--log')) console.log(fast.log.filter((line) => !/keydown [A-Za-z0-9 #]$/.test(line) || line.includes('Enter')).join(' | '))
+      }
+    }
+    report.push({ name: spec.name, runs: RUNS, bad })
+    console.log(`${bad === 0 ? 'ok  ' : 'FAIL'} ${spec.name}: ${RUNS - bad}/${RUNS} fast runs stored what the slow run stored`)
+    for (const [key, count] of seen) console.log(`      ${count}x ${key}`)
+    if (bad > 0 && !spec.unbound) failures.push(`${spec.name}: ${bad}/${RUNS}`)
+  }
+} finally {
+  await browser?.close()
+  await served.close()
+}
+console.log(JSON.stringify(report))
+if (failures.length > 0) {
+  console.log(`FAILED: ${failures.join('; ')}`)
+  process.exit(1)
+}
