@@ -141,6 +141,27 @@ describe('the provider projection', () => {
     expect(project('C:\\temp and \\* star')).toBe('C:\\temp and \\\\* star')
   })
 
+  test('a mark keeps its spaces outside its delimiters, where Markdown can read it', () => {
+    const marked = (text: string, mark: string, start: number, end: number) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: [{ start, end, mark, value: true }],
+        attrs: {},
+      })
+    // A closing `**` after a space is not a closing: it would reach the model as two literal pairs.
+    expect(marked('hello ', 'bold', 0, 6).text).toBe('**hello** ')
+    expect(marked(' hello', 'italic', 0, 6).text).toBe(' *hello*')
+    expect(marked('a  b  c', 'strike', 1, 6).text).toBe('a  ~~b~~  c')
+    // Nothing but space has nothing to mark.
+    expect(marked('a   b', 'bold', 1, 4).text).toBe('a   b')
+    // The marks are the same ones, and the caret map still counts every character.
+    const tight = marked('hello world', 'bold', 0, 6)
+    expect(tight.text).toBe('**hello** world')
+    expect(projectionOffset(tight, 5)).toBe(9)
+    expect(projectionOffset(tight, 6)).toBe(10)
+  })
+
   test('a line break the person typed is a line break', () => {
     expect(project('cd app\nbun test')).toBe('cd app\nbun test')
     expect(project('- one\n- two')).toBe('- one\n- two')

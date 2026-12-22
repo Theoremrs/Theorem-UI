@@ -447,6 +447,27 @@ function writtenMarks(marks: readonly ProjectionMark[], size: number): string[] 
   return merged.map(markKey).sort()
 }
 
+/** The marks whose delimiters must touch their text to be read: a space inside them ends the pair. */
+const TIGHT = new Set(['bold', 'italic', 'strike', 'highlight'])
+
+/**
+ * The marks as they can be written: a bold, italic, strike or highlight reaches over its words and not
+ * the spaces at its edges (`**hello** ` and not `**hello **`, which Markdown does not close), and one that
+ * covers only spaces is not written.
+ */
+function tightMarks(
+  text: string,
+  marks: readonly ProjectionMark[],
+): ProjectionMark[] {
+  return marks.flatMap((mark) => {
+    if (!TIGHT.has(mark.mark)) return [mark]
+    let { start, end } = mark
+    while (start < end && /\s/u.test(text[start] ?? '')) start += 1
+    while (end > start && /\s/u.test(text[end - 1] ?? '')) end -= 1
+    return end > start ? [{ ...mark, start, end }] : []
+  })
+}
+
 /** How Markdown reads a written block, against what the block says. */
 type Reading = 'same' | 'other-kind' | 'differs'
 
@@ -485,7 +506,8 @@ function sameKind(block: ProjectionBlock, read: BlockSpec): boolean {
  * kind) is written as its own text, so nothing a person wrote disappears from
  * the message.
  */
-export function projectComposerBlock(block: ProjectionBlock): ProjectedBlock {
+export function projectComposerBlock(typed: ProjectionBlock): ProjectedBlock {
+  const block = { ...typed, marks: tightMarks(typed.text, typed.marks) }
   if (block.kind === 'divider' || block.kind === 'code')
     return render(block, new Set())
   const candidates = escapable(block.text)
