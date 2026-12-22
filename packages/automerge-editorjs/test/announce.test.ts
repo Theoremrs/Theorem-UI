@@ -183,3 +183,19 @@ describe('listeners', () => {
     expect(session.heads().length).toBeGreaterThan(0)
   })
 })
+
+describe('a remote import that draws nothing', () => {
+  test('is still announced, so a host that follows the heads moves with it', () => {
+    const start = createPage('start')
+    const startBytes = A.save(start)
+    const session = new PageSession(loadPage(startBytes, 'person'))
+    const peer = loadPage(startBytes, 'peer')
+    const told: string[] = []
+    session.onChange((change) => told.push(change.origin))
+    // A change with no operations moves the heads and has no patch to draw.
+    const quiet = A.emptyChange(peer, { message: 'nothing' })
+    session.importRemote(A.saveSince(quiet, A.getHeads(peer)))
+    expect(session.heads()).toEqual(A.getHeads(quiet))
+    expect(told).toEqual(['remote'])
+  })
+})

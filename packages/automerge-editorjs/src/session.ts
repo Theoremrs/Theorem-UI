@@ -424,7 +424,12 @@ export class PageSession {
     if (after.length === before.length && after.every((head) => before.includes(head))) return
     this.closeGroup()
     const patches = A.diff(this.current, before, A.getHeads(this.current))
-    if (patches.length === 0) return
+    // Heads that moved with nothing to draw are still announced: a host that follows the heads (the one that
+    // sends the page) must not be left behind them, or it would send another client's change as its own.
+    if (patches.length === 0) {
+      this.emit({ origin: 'remote', blocks: new Set(), structure: false })
+      return
+    }
     const blocks = new Set<string>()
     let structure = false
     for (const patch of patches) {
