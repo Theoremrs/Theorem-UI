@@ -88,14 +88,12 @@ function messagesOf({ id = 'answer', parts, running = true }: Reply) {
       ],
     },
   ])
-  return projected.map(
-    (message): ThreadMessageLike => ({
-      ...message,
-      status: running
-        ? { type: 'running' }
-        : { type: 'complete', reason: 'stop' },
-    }),
-  )
+  return projected.map((message): ThreadMessageLike => ({
+    ...message,
+    status: running
+      ? { type: 'running' }
+      : { type: 'complete', reason: 'stop' },
+  }))
 }
 
 const artifact: TheoremArtifact = {
@@ -154,9 +152,7 @@ function App({
       <AssistantRuntimeProvider runtime={store}>
         <TheoremPartRenderers />
         <ArtifactRuntimeHost />
-        {stage && (
-          <ArtifactDraftStage conversationShown={conversationShown} />
-        )}
+        {stage && <ArtifactDraftStage conversationShown={conversationShown} />}
         <div data-workspace-area="">
           <WorkspaceSurface />
           <button>Open in thread</button>
@@ -362,7 +358,9 @@ test('only a few closed drafts are remembered', () => {
     state().dismissDraft(`run-${n}:p`, `run-${n}`)
   expect(state().dismissedDrafts).toHaveLength(DISMISSALS_KEPT)
   expect(state().declinedRuns).toHaveLength(DISMISSALS_KEPT)
-  expect(state().dismissedDrafts.at(-1)).toBe(`run-${DISMISSALS_KEPT * 3 - 1}:p`)
+  expect(state().dismissedDrafts.at(-1)).toBe(
+    `run-${DISMISSALS_KEPT * 3 - 1}:p`,
+  )
 })
 
 test('two writes in one step show one draft', async () => {
@@ -379,7 +377,7 @@ test('two writes in one step show one draft', async () => {
   await waitFor(stageNode)
   const drafts = document.querySelectorAll('[data-slot="artifact-draft-stage"]')
   expect(drafts).toHaveLength(1)
-  expect(drafts[0].getAttribute('aria-label')).toBe('Draft of Second')
+  expect(drafts[0]?.getAttribute('aria-label')).toBe('Draft of Second')
 })
 
 test('switching conversations or unmounting leaves no stage behind', async () => {
@@ -410,7 +408,7 @@ test('no draft covers a running app, and none comes up after the person closes o
   const idle: Reply = { id: 'idle', parts: [], running: false }
   const { rerender } = await render(<App reply={idle} runtime />)
   await waitFor(() => document.querySelector('[data-for]'))
-  const holder = Object.values(state().runtimes)[0].holder!
+  const holder = Object.values(state().runtimes)[0]!.holder!
   // A write that names the running document never drafts over it.
   await rerender(
     <App
@@ -440,7 +438,7 @@ test('a patch leaves the running app and its state alone, and says what became o
   const counter = await waitFor(() =>
     document.querySelector<HTMLButtonElement>('[data-for]'),
   )
-  await act(() => state().expand(Object.values(state().runtimes)[0].holder!))
+  await act(() => state().expand(Object.values(state().runtimes)[0]!.holder!))
   await click(counter)
 
   await rerender(<App reply={{ parts: [patch()] }} runtime />)
@@ -499,6 +497,176 @@ test('focus moves off what the draft covers and back, and stays in the composer'
   expect(document.activeElement).toBe(composer)
 })
 
+/** The shape current servers send, one part under one `partId` for every call of a run. */
+const older = (extra: Record<string, unknown> = {}): StoredPart => ({
+  partId: 'progress-1',
+  type: 'tool_progress',
+  payload: {
+    type: 'tool_progress',
+    partId: 'progress-1',
+    callIndex: 0,
+    toolName: 'write_app',
+    documentId: null,
+    title: 'Dune field',
+    bytesStreamed: 2048,
+    stage: 'receiving_source',
+    modules: [{ path: 'main.js', bytes: 2048, status: 'writing' }],
+    streaming: true,
+    ...extra,
+  },
+})
+const received = {
+  stage: 'source_received',
+  streaming: false,
+  modules: [{ path: 'main.js', bytes: 4096, status: 'ready' }],
+}
+const olderCall = (id: string): StoredPart => ({
+  partId: `call-${id}`,
+  type: 'tool_call',
+  payload: { toolCallId: id, toolName: 'write_app', safeArguments: {} },
+})
+const olderResult = (
+  id: string,
+  status: 'complete' | 'failed',
+): StoredPart => ({
+  partId: `result-${id}`,
+  type: 'tool_result',
+  payload: { toolCallId: id, status, safeOutput: {} },
+})
+
+test('a draft from the older shape shows what is known and nothing else', async () => {
+  const { rerender } = await render(<App reply={{ parts: [older()] }} />)
+  const draft = await waitFor(stageNode)
+  expect(draft.textContent).toContain('Dune field')
+  expect(draft.textContent).toContain('2.0 KB of source so far')
+  expect(draft.textContent).toContain('main.js')
+  expect(draft.textContent).not.toContain('lines')
+  expect(draft.querySelector('details')).toBeNull()
+  expect(draft.querySelector('[aria-label="Reported so far"]')).toBeNull()
+  expect(draft.dataset.stageTone).toBeUndefined()
+  await rerender(<App reply={{ parts: [older(received)] }} />)
+  await waitFor(() => draft.dataset.state === 'checking')
+  expect(draft.textContent).toContain('written')
+})
+
+test('a later call under a finished partId drafts again and is not refused for the earlier one', async () => {
+  const first = [olderCall('c1'), olderResult('c1', 'failed')]
+  const { rerender } = await render(<App reply={{ parts: [older()] }} />)
+  const draft = await waitFor(stageNode)
+  await click(buttonNamed(draft, 'Show conversation')!)
+  await waitFor(() => !stageNode())
+  await rerender(<App reply={{ parts: [older(received), ...first] }} />)
+  expect(stageNode()).toBeNull()
+
+  // The retry takes the finished part's place: it was not the one closed.
+  await rerender(<App reply={{ parts: [older(), ...first] }} />)
+  await waitFor(stageNode)
+  expect(state().declinedRuns).toEqual([])
+  // Its source has arrived and its own call has not shown yet.
+  await rerender(<App reply={{ parts: [older(received), ...first] }} />)
+  await waitFor(() => stageNode()?.dataset.state === 'checking')
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          older(received),
+          ...first,
+          olderCall('c2'),
+          olderResult('c2', 'failed'),
+        ],
+      }}
+    />,
+  )
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+test("a later call under a settled draft's partId does not leave it stuck", async () => {
+  const first = [olderCall('c1'), olderResult('c1', 'complete')]
+  const { rerender } = await render(<App reply={{ parts: [older()] }} />)
+  await waitFor(stageNode)
+  await rerender(<App reply={{ parts: [older(received), ...first] }} />)
+  await waitFor(() => !stageNode(), HANDOVER_MS * 3)
+  await rerender(<App reply={{ parts: [older(), ...first] }} />)
+  await waitFor(() => stageNode()?.dataset.state === 'writing')
+  await rerender(<App reply={{ parts: [older(), ...first], running: false }} />)
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
+const outcomes = () =>
+  [...document.querySelectorAll('[data-slot="app-outcome"]')].map(
+    (node) => node.textContent,
+  )
+
+test('cancelled, rejected and unsaved apps are said in the reply itself', async () => {
+  const done = progress({ status: 'complete', streaming: false })
+  const show = (parts: StoredPart[], running: boolean) => (
+    <App reply={{ parts, running }} thread />
+  )
+  const { rerender } = await render(show([progress()], true))
+  await waitFor(stageNode)
+  expect(outcomes()).toEqual([])
+  // The person stops the reply: the last update still says it is streaming.
+  await rerender(show([progress()], false))
+  await waitFor(() => !stageNode())
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual([
+    'Dune field stopped before it finished. It was not saved.',
+  ])
+  await rerender(show([done, call, result('failed')], false))
+  await waitFor(() => outcomes()[0]?.includes('not accepted'))
+  // Accepted arguments and an ended reply are still not a saved app.
+  await rerender(show([done], false))
+  await waitFor(() => outcomes()[0] === 'Dune field was not saved.')
+  await rerender(show([done, call, result('complete')], false))
+  await waitFor(() => outcomes()[0] === 'Dune field was not saved.')
+  await rerender(
+    show(
+      [
+        done,
+        call,
+        result('complete'),
+        {
+          partId: 'artifact-1',
+          type: 'artifact',
+          payload: {
+            type: 'artifact',
+            artifactId: 'dunes',
+            revision: '1',
+            artifactKind: 'app',
+            payload: { title: 'Dune field', documentId: 'dune-doc' },
+          },
+        },
+      ],
+      false,
+    ),
+  )
+  await waitFor(() => outcomes().length === 0)
+})
+
+test('a failed patch says the previous version is unchanged', async () => {
+  await render(
+    <App
+      reply={{
+        parts: [
+          progress({
+            toolName: 'patch_app',
+            status: 'incomplete',
+            streaming: false,
+          }),
+        ],
+        running: false,
+      }}
+      thread
+    />,
+  )
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual([
+    'The update to Dune field stopped before it finished. The previous version is unchanged.',
+  ])
+})
+
 test('the line in the reply says what became of the call', async () => {
   const done = progress({ status: 'complete', streaming: false })
   const line = () =>
@@ -507,8 +675,7 @@ test('the line in the reply says what became of the call', async () => {
     const step = document.querySelector<HTMLElement>(
       '[data-slot="activity"] [role="button"]',
     )
-    if (step && step.getAttribute('aria-expanded') !== 'true')
-      await click(step)
+    if (step && step.getAttribute('aria-expanded') !== 'true') await click(step)
   }
   const { rerender } = await render(
     <App reply={writing} stage={false} thread />,
@@ -516,9 +683,7 @@ test('the line in the reply says what became of the call', async () => {
   await waitFor(() => document.body.textContent.includes('Working on it.'))
   if (!line()) await open()
   await waitFor(() => line()?.textContent.includes('Building Dune field…'))
-  await rerender(
-    <App reply={{ parts: [done, call] }} stage={false} thread />,
-  )
+  await rerender(<App reply={{ parts: [done, call] }} stage={false} thread />)
   await waitFor(() =>
     line()?.textContent.includes('Dune field source received'),
   )

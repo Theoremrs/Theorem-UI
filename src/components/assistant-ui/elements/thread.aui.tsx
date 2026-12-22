@@ -1,5 +1,6 @@
 'use client'
 
+import { AppOutcome } from '@/components/artifacts/app-outcome'
 import { ProjectContextChip } from '@/components/organize/thread-header'
 import { ThreadReviewCards } from '@/components/review/review-card'
 import { UserMessageAttachments } from '@/components/assistant-ui/elements/attachment.aui'
@@ -895,6 +896,7 @@ export const AssistantMessageContent: FC<{ speaker?: string }> = ({
         className="appearance-assistant-prose text-foreground wrap-break-word"
       >
         <MessageParts />
+        <AppOutcome />
         <CitationSources />
         <MessageError />
       </div>
