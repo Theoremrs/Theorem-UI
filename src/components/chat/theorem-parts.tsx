@@ -51,6 +51,7 @@ import {
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
 import {
   byteCount,
+  lostContact,
   progressState,
   readToolProgress,
   TOOL_PROGRESS_PART,
@@ -1411,6 +1412,7 @@ function ToolProgressPart({ data }: { data: unknown }) {
       s.message.status?.type === 'running' ||
         s.message.status?.type === 'requires-action',
       stale,
+      lostContact(s.message),
     )
   })
   if (!progress || !state) return null
@@ -1418,7 +1420,10 @@ function ToolProgressPart({ data }: { data: unknown }) {
   const patch = progress.toolName === 'patch_app'
   const writing = state === 'writing'
   const failed =
-    state === 'refused' || state === 'interrupted' || state === 'unsaved'
+    state === 'refused' ||
+    state === 'interrupted' ||
+    state === 'unsaved' ||
+    state === 'unknown'
   if (!writing && !failed && modules.length === 0 && bytes === 0) return null
   const label = `${patch ? 'Updating' : 'Building'} ${title ?? 'interactive artifact'}`
   const name = title ?? 'Artifact'
@@ -1447,6 +1452,8 @@ function ToolProgressPart({ data }: { data: unknown }) {
               ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} stopped before it finished`
               : state === 'unsaved'
                 ? `${name}: no ${patch ? 'update' : 'app'} saved from this draft`
+                : state === 'unknown'
+                  ? `${name}: outcome unknown`
                 : `${name} source received`}
       </span>
       {modules.length > 0 && (

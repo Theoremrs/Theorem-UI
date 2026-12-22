@@ -33,7 +33,11 @@ import {
   useArtifactView,
 } from './artifact-view'
 import { OPENS_WHOLE, thingProps } from '@/lib/face/things'
-import { takeWorkspaceOnArrival, useArtifactRuntimes } from './artifact-runtime'
+import {
+  markArrived,
+  takeWorkspaceOnArrival,
+  useArtifactRuntimes,
+} from './artifact-runtime'
 import {
   inlineViewId,
   isHostedRenderer,
@@ -301,18 +305,21 @@ function useWorkspaceOnArrival(
   const following = useFollow((s) => s.following)
   const arriving = useAuiState((s) => s.message.status?.type === 'running')
   const run = useAuiState((s) => {
-    const id = (s.message.metadata?.custom as { theoremRunId?: unknown })
-      ?.theoremRunId
+    const id = (
+      s.message.metadata.custom as { theoremRunId?: unknown } | undefined
+    )?.theoremRunId
     return typeof id === 'string' ? id : s.message.id
   })
   // Someone who closed this run's draft chose the conversation over the scene.
   const declined = useArtifactRuntimes((s) => s.declinedRuns.includes(run))
   const opened = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!hosted || !arriving || !following || declined) return
+    if (!hosted || !arriving || !following) return
     if (opened.current === artifactId) return
     opened.current = artifactId
-    takeWorkspaceOnArrival(viewId, following, artifactId)
+    // Turned away for good: a later draft of the run must not bring it up.
+    if (declined) markArrived(artifactId)
+    else takeWorkspaceOnArrival(viewId, following, artifactId)
   }, [hosted, arriving, following, declined, viewId, artifactId])
 }
 

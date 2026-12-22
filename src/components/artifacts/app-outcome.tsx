@@ -5,34 +5,54 @@
 // not happen to someone's app is said in the reply itself.
 import { useAuiState } from '@assistant-ui/react'
 import { useMemo } from 'react'
-import { progressParts, progressState, useStaleCalls } from './tool-progress'
+import {
+  lostContact,
+  progressParts,
+  progressState,
+  superseded,
+  useStaleCalls,
+} from './tool-progress'
 import type { ContentPart, ProgressState, ToolProgress } from './tool-progress'
 
-type Failed = Extract<ProgressState, 'refused' | 'interrupted' | 'unsaved'>
+type Failed = Extract<
+  ProgressState,
+  'refused' | 'interrupted' | 'unsaved' | 'unknown'
+>
 
 const failed = (state: ProgressState): state is Failed =>
-  state === 'refused' || state === 'interrupted' || state === 'unsaved'
+  state === 'refused' ||
+  state === 'interrupted' ||
+  state === 'unsaved' ||
+  state === 'unknown'
 
-function sentence({ toolName, title }: ToolProgress, state: Failed) {
+// Each sentence is about one attempt, not about how the App now stands.
+function sentence(
+  { toolName, title, documentId }: ToolProgress,
+  state: Failed,
+) {
   if (toolName === 'patch_app') {
+    if (state === 'unknown')
+      return `The connection was lost during an update to ${title ?? 'an app'}. Whether it was saved is unknown.`
     if (state === 'unsaved')
       return title
-        ? `No update to ${title} was saved from this draft.`
+        ? `No update was saved from this draft of ${title}.`
         : 'No update was saved from this draft.'
-    const update = `The update to ${title ?? 'the app'}`
     const what = {
       refused: 'was not applied',
       interrupted: 'stopped before it finished',
     }[state]
-    return `${update} ${what}. The previous version is unchanged.`
+    const update = `One update to ${title ?? 'an app'} ${what}.`
+    // Without a document there is no telling which App it would have changed.
+    return documentId ? `${update} The previous version is unchanged.` : update
   }
-  const app = title ?? 'The app'
+  const app = title ?? 'an app'
   return {
-    refused: `${app} was not accepted, so it was not saved.`,
-    interrupted: `${app} stopped before it finished. It was not saved.`,
+    refused: `One attempt at ${app} was not accepted, so nothing was saved from it.`,
+    interrupted: `One attempt at ${app} stopped before it finished. Nothing was saved from it.`,
     unsaved: title
-      ? `No app was saved from the draft of ${title}.`
+      ? `No app was saved from this draft of ${title}.`
       : 'No app was saved from this draft.',
+    unknown: `The connection was lost before ${title ?? 'the app'} finished. Whether it was saved is unknown.`,
   }[state]
 }
 
@@ -46,16 +66,17 @@ export function AppOutcome() {
       s.message.status?.type === 'running' ||
       s.message.status?.type === 'requires-action',
   )
+  const lost = useAuiState((s) => lostContact(s.message))
   const stale = useStaleCalls(id, content)
   const lines = useMemo(
     () =>
       progressParts(content).flatMap(({ progress, index }) => {
-        const state = progressState(content, progress, index, live, stale)
-        return failed(state)
+        const state = progressState(content, progress, index, live, stale, lost)
+        return failed(state) && !superseded(content, { progress, index })
           ? [{ id: progress.partId, state, text: sentence(progress, state) }]
           : []
       }),
-    [content, live, stale],
+    [content, live, stale, lost],
   )
   return lines.map((line) => (
     <p

@@ -49,12 +49,19 @@ export type ToolProgress = {
  * - interrupted: it ended before it finished.
  * - unsaved: the source was sent, the reply ended, and no revision came of it.
  *   Nothing says why, so nothing says it was refused.
+ * - unknown: the page lost the run before it ended; it may still save.
  *
  * The end of the run decides that a call is over: a part may say it is still
  * streaming long after someone stopped the reply.
  */
 export type ProgressState =
-  'writing' | 'checking' | 'settled' | 'refused' | 'interrupted' | 'unsaved'
+  | 'writing'
+  | 'checking'
+  | 'settled'
+  | 'refused'
+  | 'interrupted'
+  | 'unsaved'
+  | 'unknown'
 
 export const TOOL_PROGRESS_PART = 'theorem-tool_progress'
 
@@ -76,8 +83,9 @@ const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 
 /** A colour the draft may be painted with: a literal, never a reference or a function that loads. */
+/** Opaque colours only: a see-through ground would not cover what is under it. */
 const COLOR =
-  /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-z.,%/\s+-]{1,60}\))$/i
+  /^(#[0-9a-f]{3}|#[0-9a-f]{6}|(rgb|hsl|oklch|oklab)\([0-9a-z.%\s+-]{1,60}\)|(rgb|hsl)\([^,()/]{1,20},[^,()/]{1,20},[^,()/]{1,20}\))$/i
 
 /** The newest part of the source, held to the bounds the event states whatever arrives. */
 function preview(value: unknown): string | undefined {
@@ -278,65 +286,147 @@ const named = (
       readArtifact(part.data)?.documentId === documentId,
   )
 
-/** Whether a revision of the App this part writes follows `from`. */
+/**
+ * Whether an App of this part follows `from`. One that another part of the
+ * message names, by document or by title, is that call's and not this one's.
+ */
 function revised(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
   from: number,
 ): boolean {
+  const others = progressParts(content)
+    .map((one) => one.progress)
+    .filter((one) => one.partId !== progress.partId)
   return content.slice(from + 1).some((part) => {
     if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
     const artifact = readArtifact(part.data)
-    return Boolean(
-      artifact &&
-      (!progress.documentId || artifact.documentId === progress.documentId),
+    if (!artifact) return false
+    if (progress.documentId) return artifact.documentId === progress.documentId
+    if (progress.title === artifact.title) return true
+    return !others.some(
+      (one) =>
+        (one.documentId !== undefined &&
+          one.documentId === artifact.documentId) ||
+        one.title === artifact.title,
     )
   })
 }
+
+/** An older engine's part can report a second call: its calls outnumber it. */
+const reused = (
+  content: ReadonlyArray<ContentPart>,
+  progress: ToolProgress,
+  earlier: ReadonlySet<string> | undefined,
+) =>
+  !progress.callId &&
+  (Boolean(earlier?.size) ||
+    content.filter(
+      (part) =>
+        part.type === 'tool-call' && part.toolName === progress.toolName,
+    ).length >
+      progressParts(content).filter(
+        (one) => one.progress.toolName === progress.toolName,
+      ).length)
 
 const notSaved = (result: unknown) =>
   typeof result === 'object' &&
   result !== null &&
   (result as { saved?: unknown }).saved === false
 
-/** `live` is whether the message's run is still going. */
+/**
+ * `live` is whether the message's run is still going. `lost` is whether the
+ * page stopped hearing from it before it said how it ended.
+ */
 export function progressState(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
   index: number,
   live: boolean,
   stale: StaleCalls = NO_CALLS,
+  lost = false,
 ): ProgressState {
   const earlier = stale.get(progress.partId)
   const call = callOf(content, progress, index, earlier)
   // A patch that did not pass keeps the last good revision, and says so.
   if (call?.isError || notSaved(call?.result)) return 'refused'
+  const produced = revised(
+    content,
+    progress,
+    call ? content.indexOf(call) : index,
+  )
+  // The run is over: an App that followed the call was saved, whatever the part
+  // still says, since its last snapshot can be lost.
+  if (!live && produced && !reused(content, progress, earlier)) return 'settled'
   if (progress.status === 'incomplete') return 'interrupted'
   // A revision already in the message when this part was still being written
   // belongs to an earlier call.
-  if (
-    !progress.streaming &&
-    (call || !earlier?.size) &&
-    revised(content, progress, call ? content.indexOf(call) : index)
-  )
+  if (!progress.streaming && (call || !earlier?.size) && produced)
     return 'settled'
-  if (call?.result !== undefined)
-    // A patch may replace its App's part where it already stands.
-    return live || named(content, progress.documentId) ? 'settled' : 'unsaved'
+  // A patch may replace its App's part where it already stands.
+  const inPlace = named(content, progress.documentId)
+  if (call?.result !== undefined && (live || inPlace)) return 'settled'
   if (live) return progress.streaming ? 'writing' : 'checking'
-  // The reply ended. A revision proves a save even if nothing else arrived: the
-  // part's last snapshot can be lost, and a script's patch may have replaced its
-  // App's part where it already stands.
+  // So may a patch that a script made, which has no result of its own.
   if (
+    !call &&
+    inPlace &&
     progress.callId &&
-    ((progress.documentId !== undefined && revised(content, progress, index)) ||
-      (!call &&
-        !progress.streaming &&
-        progress.toolName === 'patch_app' &&
-        named(content, progress.documentId)))
+    !progress.streaming &&
+    progress.toolName === 'patch_app'
   )
     return 'settled'
+  if (lost) return 'unknown'
+  if (call?.result !== undefined) return 'unsaved'
   return progress.streaming ? 'interrupted' : 'unsaved'
+}
+
+/** Whether this page stopped hearing from a run that never said how it ended. */
+export function lostContact(message: {
+  status?: { type: string }
+  metadata?: { custom?: unknown }
+}): boolean {
+  const custom = message.metadata?.custom as
+    { theoremReconnecting?: unknown } | undefined
+  return (
+    message.status?.type === 'incomplete' &&
+    custom?.theoremReconnecting === true
+  )
+}
+
+/**
+ * Whether a later call made good on a failed one: an App of the same document,
+ * or for a write that names none, of the same title, came after it.
+ */
+export function superseded(
+  content: ReadonlyArray<ContentPart>,
+  failed: { progress: ToolProgress; index: number },
+): boolean {
+  const { progress, index } = failed
+  const follows = content.slice(index + 1).some((part) => {
+    if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
+    const artifact = readArtifact(part.data)
+    if (!artifact) return false
+    if (progress.documentId) return artifact.documentId === progress.documentId
+    return (
+      progress.toolName === 'write_app' && artifact.title === progress.title
+    )
+  })
+  if (follows) return true
+  // A patch replaces its App's part where it stands: ask the later calls.
+  return progressParts(content).some((later) => {
+    if (later.index <= index) return false
+    const same =
+      progress.documentId && later.progress.documentId
+        ? progress.documentId === later.progress.documentId
+        : progress.title !== undefined &&
+          progress.title === later.progress.title
+    return (
+      same &&
+      named(content, later.progress.documentId) &&
+      progressState(content, later.progress, later.index, false) === 'settled'
+    )
+  })
 }
 
 const open = (state: ProgressState) =>
@@ -350,10 +440,11 @@ function newest(
   parts: ReadonlyArray<{ progress: ToolProgress; index: number }>,
   live: boolean,
   stale: StaleCalls | undefined,
+  lost: boolean,
 ): Draft | undefined {
   const drafts = parts.map(({ progress, index }) => ({
     progress,
-    state: progressState(content, progress, index, live, stale),
+    state: progressState(content, progress, index, live, stale, lost),
   }))
   return drafts.findLast((one) => open(one.state)) ?? drafts.at(-1)
 }
@@ -366,6 +457,7 @@ export function currentWrite(
   content: ReadonlyArray<ContentPart>,
   live: boolean,
   stale?: StaleCalls,
+  lost = false,
 ): Draft | undefined {
   const writes = progressParts(content).filter(
     (one) => one.progress.toolName === 'write_app',
@@ -378,6 +470,7 @@ export function currentWrite(
     writes.filter((one) => one.progress.step === step),
     live,
     stale,
+    lost,
   )
 }
 
@@ -390,6 +483,7 @@ export function currentUpdate(
   documentId: string,
   live: boolean,
   stale?: StaleCalls,
+  lost = false,
 ): Draft | undefined {
   return newest(
     content,
@@ -400,6 +494,7 @@ export function currentUpdate(
     ),
     live,
     stale,
+    lost,
   )
 }
 

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test, spyOn } from 'bun:test'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -33,6 +33,7 @@ import {
   mountRuntimes,
   RuntimeSurfaceContext,
 } from './artifact-runtime-host'
+import { readToolProgress } from './tool-progress'
 
 type StoredPart = Theorem.Message['parts'][number]
 
@@ -70,9 +71,20 @@ const result = (status: 'complete' | 'failed'): StoredPart => ({
   payload: { toolCallId: 'c1', status, safeOutput: {} },
 })
 
-type Reply = { id?: string; parts: StoredPart[]; running?: boolean }
+type Reply = {
+  id?: string
+  parts: StoredPart[]
+  running?: boolean
+  /** The page gave up reconnecting before the run said how it ended. */
+  lost?: boolean
+}
 
-function messagesOf({ id = 'answer', parts, running = true }: Reply) {
+function messagesOf({
+  id = 'answer',
+  parts,
+  running = true,
+  lost = false,
+}: Reply) {
   const projected = toAssistantMessages([
     {
       schema: 'theorem.chat.message.v1',
@@ -90,9 +102,12 @@ function messagesOf({ id = 'answer', parts, running = true }: Reply) {
   ])
   return projected.map((message): ThreadMessageLike => ({
     ...message,
-    status: running
-      ? { type: 'running' }
-      : { type: 'complete', reason: 'stop' },
+    status: lost
+      ? { type: 'incomplete', reason: 'error' }
+      : running
+        ? { type: 'running' }
+        : { type: 'complete', reason: 'stop' },
+    ...(lost ? { metadata: { custom: { theoremReconnecting: true } } } : {}),
   }))
 }
 
@@ -134,12 +149,14 @@ function App({
   stage = true,
   runtime = false,
   thread = false,
+  revision = '1',
 }: {
   reply: Reply
   conversationShown?: boolean
   stage?: boolean
   runtime?: boolean
   thread?: boolean
+  revision?: string
 }) {
   const store = useExternalStoreRuntime({
     messages: messagesOf(reply),
@@ -162,7 +179,7 @@ function App({
           {runtime && (
             <RuntimeSurfaceContext value="inline">
               <HostedArtifact
-                artifact={artifact}
+                artifact={{ ...artifact, revision }}
                 documentId="counter-doc"
                 renderer="draft-test-counter"
               />
@@ -182,6 +199,8 @@ const announced = () =>
 const notice = () =>
   document.querySelector<HTMLElement>('[data-slot="artifact-update-notice"]')
 const state = () => useArtifactRuntimes.getState()
+const updateSaid = () =>
+  document.querySelector('[data-slot="artifact-update-announcer"]')?.textContent
 const writing: Reply = { parts: [progress()] }
 
 // The thread's thinking indicator and the composer wait on fonts; happy-dom has none.
@@ -458,7 +477,10 @@ test('a patch leaves the running app and its state alone, and says what became o
   const pill = await waitFor(notice)
   expect(pill.textContent).toBe('Updating · you can keep using this')
   expect(stageNode()).toBeNull()
-  expect(announced()).toBeDefined()
+  expect(updateSaid()).toBe('Updating · you can keep using this')
+  // The notice is out of the control's flow: the width the App keeps clear of
+  // does not move with it.
+  expect(pill.className).toContain('absolute')
   await click(counter)
   expect(counter.textContent).toBe('Count 2')
   expect(counter.isConnected).toBeTrue()
@@ -475,6 +497,7 @@ test('a patch leaves the running app and its state alone, and says what became o
   expect(notice()?.textContent).toBe(
     'Update not applied · still the previous version',
   )
+  expect(updateSaid()).toBe('Update not applied · still the previous version')
   await click(counter)
   expect(counter.textContent).toBe('Count 3')
   expect(document.querySelector('[data-for]')).toBe(counter)
@@ -625,15 +648,19 @@ test('cancelled, rejected and unsaved apps are said in the reply itself', async 
   await waitFor(() => !stageNode())
   await waitFor(() => outcomes().length === 1)
   expect(outcomes()).toEqual([
-    'Dune field stopped before it finished. It was not saved.',
+    'One attempt at Dune field stopped before it finished. Nothing was saved from it.',
   ])
   await rerender(show([done, call, result('failed')], false))
-  await waitFor(() => outcomes()[0]?.includes('not accepted'))
+  await waitFor(() => outcomes()[0]?.includes('was not accepted'))
   // Accepted arguments and an ended reply are still not a saved app.
   await rerender(show([done], false))
-  await waitFor(() => outcomes()[0] === 'No app was saved from the draft of Dune field.')
+  await waitFor(
+    () => outcomes()[0] === 'No app was saved from this draft of Dune field.',
+  )
   await rerender(show([done, call, result('complete')], false))
-  await waitFor(() => outcomes()[0] === 'No app was saved from the draft of Dune field.')
+  await waitFor(
+    () => outcomes()[0] === 'No app was saved from this draft of Dune field.',
+  )
   await rerender(
     show(
       [
@@ -658,13 +685,14 @@ test('cancelled, rejected and unsaved apps are said in the reply itself', async 
   await waitFor(() => outcomes().length === 0)
 })
 
-test('a failed patch says the previous version is unchanged', async () => {
+test('a failed patch of a known App says the previous version is unchanged', async () => {
   await render(
     <App
       reply={{
         parts: [
           progress({
             toolName: 'patch_app',
+            documentId: 'counter-doc',
             status: 'incomplete',
             streaming: false,
           }),
@@ -676,7 +704,7 @@ test('a failed patch says the previous version is unchanged', async () => {
   )
   await waitFor(() => outcomes().length === 1)
   expect(outcomes()).toEqual([
-    'The update to Dune field stopped before it finished. The previous version is unchanged.',
+    'One update to Dune field stopped before it finished. The previous version is unchanged.',
   ])
 })
 
@@ -710,4 +738,266 @@ test('the line in the reply says what became of the call', async () => {
   await waitFor(() =>
     line()?.textContent.includes("Dune field wasn't accepted"),
   )
+})
+
+const draftOf = (n: number, extra: Record<string, unknown> = {}): StoredPart =>
+  progress(
+    {
+      callId: `c${n}`,
+      callIndex: n,
+      status: 'complete',
+      streaming: false,
+      ...extra,
+    },
+    `progress-${n}`,
+  )
+const callOf = (n: number, toolName = 'write_app'): StoredPart => ({
+  partId: `call-${n}`,
+  type: 'tool_call',
+  payload: { toolCallId: `c${n}`, toolName, safeArguments: {} },
+})
+const resultOf = (n: number, status: 'complete' | 'failed'): StoredPart => ({
+  partId: `result-${n}`,
+  type: 'tool_result',
+  payload: { toolCallId: `c${n}`, status, safeOutput: {} },
+})
+const appPart = (documentId: string, title: string): StoredPart => ({
+  partId: `artifact-${documentId}`,
+  type: 'artifact',
+  payload: {
+    type: 'artifact',
+    artifactId: documentId,
+    revision: '1',
+    artifactKind: 'app',
+    payload: { title, documentId },
+  },
+})
+const ended = (parts: StoredPart[]) => (
+  <App reply={{ parts, running: false }} thread />
+)
+
+test('a refused write made good by a retry is not reported as unsaved', async () => {
+  const refused = [draftOf(1), callOf(1), resultOf(1, 'failed')]
+  const { rerender } = await render(ended(refused))
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual([
+    'One attempt at Dune field was not accepted, so nothing was saved from it.',
+  ])
+  // Another App being saved says nothing about this one.
+  await rerender(
+    ended([
+      ...refused,
+      draftOf(2, { title: 'Kelp' }),
+      callOf(2),
+      resultOf(2, 'complete'),
+      appPart('kelp-doc', 'Kelp'),
+    ]),
+  )
+  await waitFor(() => document.body.textContent.includes('Working on it.'))
+  expect(outcomes()).toHaveLength(1)
+  await rerender(
+    ended([
+      ...refused,
+      draftOf(2),
+      callOf(2),
+      resultOf(2, 'complete'),
+      appPart('dune-doc', 'Dune field'),
+    ]),
+  )
+  await waitFor(() => outcomes().length === 0)
+})
+
+test('a failed patch followed by a good one in the same reply is not reported', async () => {
+  const patched = (n: number) =>
+    draftOf(n, { toolName: 'patch_app', documentId: 'counter-doc' })
+  const failed = [
+    appPart('counter-doc', 'Counter'),
+    patched(1),
+    callOf(1, 'patch_app'),
+    resultOf(1, 'failed'),
+  ]
+  const { rerender } = await render(ended(failed))
+  await waitFor(() => outcomes().length === 1)
+  // The good patch replaces the App's part where it already stands.
+  await rerender(
+    ended([
+      ...failed,
+      patched(2),
+      callOf(2, 'patch_app'),
+      resultOf(2, 'complete'),
+    ]),
+  )
+  await waitFor(() => outcomes().length === 0)
+})
+
+test('a patch that names no document claims nothing about a previous version', async () => {
+  await render(
+    ended([
+      progress({
+        toolName: 'patch_app',
+        title: undefined,
+        status: 'incomplete',
+        streaming: false,
+      }),
+    ]),
+  )
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual([
+    'One update to an app stopped before it finished.',
+  ])
+})
+
+test('a run the page lost has an unknown outcome, not an unsaved one', async () => {
+  await render(
+    <App reply={{ parts: [draftOf(1)], running: false, lost: true }} thread />,
+  )
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual([
+    'The connection was lost before Dune field finished. Whether it was saved is unknown.',
+  ])
+})
+
+test('how an update ended is not announced to someone who did not watch it', async () => {
+  const old: Reply = {
+    parts: [
+      draftOf(1, { toolName: 'patch_app', documentId: 'counter-doc' }),
+      callOf(1, 'patch_app'),
+      resultOf(1, 'failed'),
+    ],
+    running: false,
+  }
+  await render(<App reply={old} runtime />)
+  await waitFor(() => document.querySelector('[data-for]'))
+  await act(() => state().expand(Object.values(state().runtimes)[0]!.holder!))
+  await waitFor(notice)
+  expect(updateSaid()).toBe('')
+  expect(announced()).toBe('')
+})
+
+test('a revision arriving during a patch ends the notice and keeps the running App', async () => {
+  const patch = draftOf(1, {
+    toolName: 'patch_app',
+    documentId: 'counter-doc',
+    status: 'running',
+    streaming: true,
+  })
+  const idle: Reply = { id: 'idle', parts: [], running: false }
+  const { rerender } = await render(<App reply={idle} runtime />)
+  const counter = await waitFor(() =>
+    document.querySelector<HTMLButtonElement>('[data-for]'),
+  )
+  await act(() => state().expand(Object.values(state().runtimes)[0]!.holder!))
+  await click(counter)
+  await rerender(<App reply={{ parts: [patch] }} runtime />)
+  await waitFor(notice)
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          draftOf(1, { toolName: 'patch_app', documentId: 'counter-doc' }),
+          callOf(1, 'patch_app'),
+          resultOf(1, 'complete'),
+          appPart('counter-doc', 'Counter'),
+        ],
+      }}
+      revision="2"
+      runtime
+    />,
+  )
+  await waitFor(() => !notice())
+  expect(document.querySelector('[data-for]')).toBe(counter)
+  expect(counter.textContent).toBe('Count 1')
+})
+
+test('the runtime takes the workspace over from the draft', async () => {
+  const { rerender } = await render(
+    <App reply={{ parts: [progress({ documentId: 'counter-doc' })] }} />,
+  )
+  await waitFor(stageNode)
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          draftOf(1, { documentId: 'counter-doc' }),
+          callOf(1),
+          resultOf(1, 'complete'),
+          appPart('counter-doc', 'Counter'),
+        ],
+      }}
+      runtime
+    />,
+  )
+  await waitFor(() => document.querySelector('[data-for]'))
+  await act(() => state().expand(Object.values(state().runtimes)[0]!.holder!))
+  await waitFor(() => !stageNode())
+  expect(state().expanded).toBeDefined()
+  expect(state().drafting).toBeUndefined()
+})
+
+test('a second write after a closed draft drafts again, and focus is never left on the page', async () => {
+  const { rerender } = await render(<App reply={writing} />)
+  const first = await waitFor(stageNode)
+  const close = buttonNamed(first, 'Show conversation')!
+  close.focus()
+  await click(close)
+  await waitFor(() => !stageNode())
+  await waitFor(() => document.activeElement?.tagName === 'TEXTAREA')
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          draftOf(1),
+          callOf(1),
+          resultOf(1, 'complete'),
+          draftOf(2, { status: 'running', streaming: true, title: 'Kelp' }),
+        ],
+      }}
+    />,
+  )
+  const second = await waitFor(stageNode)
+  expect(second.textContent).toContain('Kelp')
+})
+
+test('Escape in the composer leaves the draft where it is', async () => {
+  await render(<App reply={writing} />)
+  await waitFor(stageNode)
+  const composer = document.querySelector('textarea')!
+  composer.focus()
+  await act(() => {
+    composer.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    )
+  })
+  expect(stageNode()).not.toBeNull()
+})
+
+test('two modules under one path are both listed', async () => {
+  const errors = spyOn(console, 'error')
+  try {
+    const module = { path: 'main.js', status: 'ready', bytes: 1, lines: 1 }
+    await render(
+      <App reply={{ parts: [progress({ modules: [module, module] })] }} />,
+    )
+    const draft = await waitFor(stageNode)
+    expect(draft.textContent.match(/main\.js/g)).toHaveLength(2)
+    expect(String(errors.mock.calls)).not.toContain('same key')
+  } finally {
+    errors.mockRestore()
+  }
+})
+
+test('a see-through background is not used to cover the page', async () => {
+  for (const color of ['#00000000', 'rgba(0,0,0,0)', 'rgb(0 0 0 / 0)'])
+    expect(
+      readToolProgress({
+        ...(older().payload as object),
+        backgroundColor: color,
+      })?.backgroundColor,
+    ).toBeUndefined()
+  expect(
+    readToolProgress({
+      ...(older().payload as object),
+      backgroundColor: 'rgb(1, 2, 3)',
+    })?.backgroundColor,
+  ).toBe('rgb(1, 2, 3)')
 })

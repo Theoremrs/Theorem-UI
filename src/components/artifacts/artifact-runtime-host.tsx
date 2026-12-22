@@ -791,6 +791,13 @@ export function ArtifactRuntimeHost() {
       className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
       <div ref={layer} data-slot="artifact-runtime-layer" />
+      <UpdateAnnouncer
+        update={
+          update && update.documentId === shownExpanded?.documentId
+            ? update
+            : undefined
+        }
+      />
       {/* The focused workspace's one standing control: over the scene, so the
           stage is edge to edge, and marked as an overlay so the frame keeps
           what it draws out of it. */}
@@ -845,12 +852,41 @@ const UPDATES: Record<UpdateNotice['state'], string> = {
   refused: 'Update not applied · still the previous version',
   interrupted: 'Update stopped · still the previous version',
   unsaved: 'No update saved · still the previous version',
+  unknown: 'Connection lost · update not confirmed',
 }
 
 /**
- * What is happening to the App while it runs, beside the workspace's own
- * control: it covers nothing of the scene's controls, which keep clear of it,
- * and takes no input. The draft stage announces the same to a screen reader.
+ * Says an update's changes of state to a screen reader: the conversation, and
+ * whatever it announces, is inert while the App holds the workspace. Only an
+ * update that was watched happening has its ending said.
+ */
+function UpdateAnnouncer({ update }: { update: UpdateNotice | undefined }) {
+  const region = useRef<HTMLSpanElement>(null)
+  const watched = useRef<string | undefined>(undefined)
+  const state = update?.state
+  const documentId = update?.documentId
+  useEffect(() => {
+    const open = state === 'writing' || state === 'checking'
+    if (open) watched.current = documentId
+    const say = state && (open || watched.current === documentId)
+    if (region.current) region.current.textContent = say ? UPDATES[state] : ''
+  }, [state, documentId])
+  return (
+    <span
+      ref={region}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-slot="artifact-update-announcer"
+      className="sr-only"
+    />
+  )
+}
+
+/**
+ * What is happening to the App while it runs, under the workspace's own
+ * control. It is out of that control's flow, so the width the App is told to
+ * keep clear of does not change with it, and it takes no input.
  */
 function UpdatePill({ update }: { update: UpdateNotice }) {
   const failed = update.state !== 'writing' && update.state !== 'checking'
@@ -858,9 +894,8 @@ function UpdatePill({ update }: { update: UpdateNotice }) {
     <div
       data-slot="artifact-update-notice"
       data-state={update.state}
-      data-runtime-exclusion=""
       className={cn(
-        'max-w-full truncate rounded-artifact border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink-muted',
+        'pointer-events-none absolute top-full left-2 w-max max-w-[calc(100vw-1rem)] truncate rounded-artifact border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink-muted',
         failed && 'text-error-ink',
       )}
     >

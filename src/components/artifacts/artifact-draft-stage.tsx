@@ -23,6 +23,7 @@ import {
   byteCount,
   currentUpdate,
   currentWrite,
+  lostContact,
   progressParts,
   useStaleCalls,
 } from './tool-progress'
@@ -62,10 +63,11 @@ function useNewestReply() {
         : message?.id,
     // Waiting on an approval, the run is not over, but the person has something
     // to read in the conversation.
+    lost: message ? lostContact(message) : false,
     live:
-      message?.status?.type === 'running' ||
-      message?.status?.type === 'requires-action',
-    blocked: message?.status?.type === 'requires-action',
+      message?.status.type === 'running' ||
+      message?.status.type === 'requires-action',
+    blocked: message?.status.type === 'requires-action',
   }
 }
 
@@ -85,6 +87,8 @@ function announcementOf(draft: Draft | undefined, showing: boolean) {
       return `${title}: stopped before it finished.`
     case 'unsaved':
       return `${title}: no ${draft.progress.toolName === 'patch_app' ? 'update' : 'app'} was saved from this draft.`
+    case 'unknown':
+      return `${title}: connection lost, outcome unknown.`
     case 'settled':
       return ''
   }
@@ -101,11 +105,11 @@ export function ArtifactDraftStage({
   conversationShown: boolean
 }) {
   const workspace = useWorkspaceSurface()
-  const { content, run, live, blocked } = useNewestReply()
+  const { content, run, live, lost, blocked } = useNewestReply()
   const stale = useStaleCalls(run, content)
   const draft = useMemo(
-    () => (content ? currentWrite(content, live, stale) : undefined),
-    [content, live, stale],
+    () => (content ? currentWrite(content, live, stale, lost) : undefined),
+    [content, live, stale, lost],
   )
   const progressed = useMemo(
     () => (content ? progressParts(content).length > 0 : false),
@@ -177,9 +181,15 @@ export function ArtifactDraftStage({
     [],
   )
 
-  useUpdateNotice(content, live, stale)
+  useUpdateNotice(content, live, stale, lost)
 
-  const announcement = announcementOf(draft, holding)
+  // How a call ended is said to someone who heard it being written, not to
+  // whoever opens the thread later.
+  const open = draft?.state === 'writing' || draft?.state === 'checking'
+  const [heard, setHeard] = useState<string>()
+  if (open && heard !== key) setHeard(key)
+  const announcement =
+    open || heard === key ? announcementOf(draft, holding) : ''
   const region = useRef<HTMLSpanElement>(null)
   // Written after the region is in the page, so its first words are heard.
   useEffect(() => {
@@ -223,6 +233,7 @@ function useUpdateNotice(
   content: ReadonlyArray<ContentPart> | undefined,
   live: boolean,
   stale: StaleCalls,
+  lost: boolean,
 ) {
   const runtime = useArtifactRuntimes((s) =>
     s.expanded ? s.runtimes[s.expanded] : undefined,
@@ -232,9 +243,9 @@ function useUpdateNotice(
   const update = useMemo(
     () =>
       content && documentId
-        ? currentUpdate(content, documentId, live, stale)
+        ? currentUpdate(content, documentId, live, stale, lost)
         : undefined,
-    [content, documentId, live, stale],
+    [content, documentId, live, stale, lost],
   )
   const here =
     runtime !== undefined &&
@@ -321,8 +332,14 @@ function DraftStage({
             : document.querySelector<HTMLElement>(
                 '[data-slot="artifact-runtime-chrome"] button',
               )
-        if (target?.isConnected && !target.closest('[inert]'))
-          target.focus({ preventScroll: true })
+        // Never left on the page's body: the composer is the fallback.
+        const usable = target?.isConnected && !target.closest('[inert]')
+        const fallback = usable
+          ? target
+          : document.querySelector<HTMLElement>(
+              '[data-runtime-exclusion] :is(textarea, [role="textbox"])',
+            )
+        fallback?.focus({ preventScroll: true })
       })
     }
   }, [workspace])
@@ -335,6 +352,10 @@ function DraftStage({
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (event.isComposing) return
+      // A stray Escape, say in the composer, is not about the draft.
+      const active = document.activeElement
+      if (active && active !== document.body && !root.current?.contains(active))
+        return
       close.current()
     }
     window.addEventListener('keydown', escape)
@@ -419,9 +440,9 @@ function DraftStage({
             aria-label="Source files"
             className="flex flex-col divide-y divide-separator border-y border-separator text-xs"
           >
-            {progress.modules.map((module) => (
+            {progress.modules.map((module, position) => (
               <li
-                key={module.path}
+                key={`${module.path}:${position}`}
                 data-status={module.status}
                 className="flex items-center justify-between gap-2 py-1"
               >

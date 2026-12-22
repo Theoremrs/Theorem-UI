@@ -599,6 +599,13 @@ export function isWorkspaceStageOpen(
   return state.expanded !== undefined || state.drafting !== undefined
 }
 
+/** `artifactId` has had its chance at the workspace, taken or not. */
+export function markArrived(artifactId: string) {
+  useArtifactRuntimes.setState((s) => ({
+    arrivedArtifacts: { ...s.arrivedArtifacts, [artifactId]: true },
+  }))
+}
+
 /**
  * A new main answer's App takes the workspace (D3), if the person follows the
  * agent: an answer that arrives while Follow is paused stays in the
@@ -616,11 +623,7 @@ export function takeWorkspaceOnArrival(
   if (!following || !id) return
   const stableId = artifactId ?? state.runtimes[id]?.artifactId
   if (stableId && state.arrivedArtifacts[stableId]) return
-  if (stableId) {
-    useArtifactRuntimes.setState((s) => ({
-      arrivedArtifacts: { ...s.arrivedArtifacts, [stableId]: true },
-    }))
-  }
+  if (stableId) markArrived(stableId)
   if (state.expanded === id) return
   state.expand(viewId)
 }

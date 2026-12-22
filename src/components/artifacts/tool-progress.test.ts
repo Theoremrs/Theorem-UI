@@ -377,11 +377,7 @@ test('a script that saved an app and then failed still saved it', () => {
   // The same, when the last snapshot of the part never arrived.
   expect(
     stateOf(
-      [
-        data({ callId: 'c1', documentId: 'doc' }),
-        failed,
-        artifact('doc'),
-      ],
+      [data({ callId: 'c1', documentId: 'doc' }), failed, artifact('doc')],
       false,
     ),
   ).toBe('settled')
@@ -412,6 +408,70 @@ test('a draft still running when its run has ended was stopped', () => {
   expect(stateOf([data({ callId: 'c1' }), engineCall()], false)).toBe(
     'interrupted',
   )
+})
+
+const stateAt = (
+  content: ReadonlyArray<ContentPart>,
+  index: number,
+  live = false,
+  lost = false,
+) =>
+  progressState(
+    content,
+    readToolProgress(content[index]?.data) as ToolProgress,
+    index,
+    live,
+    undefined,
+    lost,
+  )
+const appOf = (documentId: string, title: string): ContentPart => ({
+  type: 'data',
+  name: 'theorem-artifact',
+  data: {
+    type: 'artifact',
+    partId: documentId,
+    artifactId: documentId,
+    revision: '1',
+    kind: 'app',
+    payload: { title, documentId },
+  },
+})
+
+test('once the run has ended, an App after the call wins over a part still streaming', () => {
+  // The part's last snapshot was lost, or history holds a running one.
+  expect(stateAt([data({ callId: 'c1' }), artifact('doc')], 0)).toBe('settled')
+  expect(
+    stateAt(
+      [old({}), call({ toolCallId: 'c1', result: {} }), artifact('doc')],
+      0,
+    ),
+  ).toBe('settled')
+})
+
+test('an unrelated write’s App does not settle a different call', () => {
+  const content = [
+    data({ callId: 'a', title: 'Dunes', status: 'complete' }),
+    data({ partId: 'p2', callId: 'b', title: 'Kelp', status: 'complete' }),
+    appOf('kelp-doc', 'Kelp'),
+  ]
+  expect(stateAt(content, 0)).toBe('unsaved')
+  expect(stateAt(content, 1)).toBe('settled')
+})
+
+test('a run the page lost has no verdict', () => {
+  expect(stateAt([data({ callId: 'c1' })], 0, false, true)).toBe('unknown')
+  // What the run did say still holds.
+  expect(
+    stateAt([data({ callId: 'c1', status: 'incomplete' })], 0, false, true),
+  ).toBe('interrupted')
+  expect(
+    stateAt(
+      [data({ callId: 'c1' }), call({ result: {}, isError: true })],
+      0,
+      false,
+      true,
+    ),
+  ).toBe('refused')
 })
 
 test('byte counts', () => {
