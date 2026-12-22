@@ -479,8 +479,44 @@ async function appRoom() {
   return chrome && frame && `chrome ${chrome}, app ${Math.round(frame.width)}`
 }
 
+/** The controls around and in the App, and those the notice lies over. */
+async function covered() {
+  const notice = await page.locator(NOTICE).boundingBox()
+  const around = page.locator(
+    [
+      '[data-slot="artifact-runtime-chrome"] button',
+      '[data-slot="app-chrome"] :is(button, a[href], input, select, [role="button"])',
+    ].join(', '),
+  )
+  const app = await running()
+  const found = { controls: 0, over: [] }
+  for (const one of [
+    ...(await around.all()),
+    ...(await app.frame.locator('button').all()),
+  ]) {
+    if (!(await one.isVisible())) continue
+    const box = await one.boundingBox()
+    if (!box) continue
+    found.controls++
+    if (
+      box.x < notice.x + notice.width &&
+      notice.x < box.x + box.width &&
+      box.y < notice.y + notice.height &&
+      notice.y < box.y + box.height
+    )
+      found.over.push(
+        (await one.getAttribute('aria-label')) ??
+          (await one.textContent())?.trim(),
+      )
+  }
+  return found
+}
+
 /** A new app on a new thread, written and accepted: the starting point. */
-async function written(threadId, { handoff = false, draft = true } = {}) {
+async function written(
+  threadId,
+  { handoff = false, draft = true, ends = true } = {},
+) {
   const documentId = `doc-${threadId}`
   await openThread(threadId)
   await ask(threadId, 'Make an interactive dune scene')
@@ -492,7 +528,7 @@ async function written(threadId, { handoff = false, draft = true } = {}) {
     artifact(documentId, 1),
     toolResult(`call-${documentId}`, 'write_app'),
   )
-  await end(threadId)
+  if (ends) await end(threadId)
   await usable('v1')
   return documentId
 }
@@ -866,6 +902,81 @@ scenarios.patchInterrupted = async () => {
   await shot('patch-stopped-2-still-running')
 }
 
+// The next two stay in the reply that wrote the App, so that reply already
+// holds an App of the same document when the patch is judged.
+
+scenarios.patchNeverRan = async () => {
+  const documentId = await written('patch-never-ran', { ends: false })
+  await touch()
+  const before = (await running()).session
+  // The source arrived whole, and the run stopped before the call was made.
+  await emit(
+    'patch-never-ran',
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+  )
+  await until('the checking notice', async () =>
+    /Checking the update/.test(await words(NOTICE)),
+  )
+  await end('patch-never-ran', 'RUN.CANCELLED')
+  await until('the notice of no update', async () =>
+    /No update saved/.test(await words(NOTICE)),
+  )
+  await touch()
+  const after = (await running()).session
+  check(
+    'a patch that never ran leaves the same session running and usable',
+    after.boot === before.boot &&
+      after.version === 'v1' &&
+      after.clicks === before.clicks + 1,
+    `${before.clicks} -> ${after.clicks}`,
+  )
+  await there(OUTCOME)
+  check(
+    'the reply says no update was saved from it',
+    /No update was saved from this draft/.test(await words(OUTCOME)),
+    await words(OUTCOME),
+  )
+  await shot('patch-never-ran')
+}
+
+scenarios.patchOneOfTwo = async () => {
+  const documentId = await written('patch-one-of-two', {
+    handoff: true,
+    ends: false,
+  })
+  await touch()
+  const draft = { step: 2, status: 'complete', streaming: false }
+  const second = {
+    callIndex: 1,
+    partId: `patch-${documentId}-2-1`,
+    callId: `patch-call-${documentId}-2b`,
+  }
+  await save(documentId, appHtml('v2', { handoff: true }))
+  await emit(
+    'patch-one-of-two',
+    patching(documentId, draft),
+    patching(documentId, { ...draft, ...second }),
+    ...acceptedEdit(documentId, 2),
+    toolCall(second.callId, 'patch_app'),
+    toolResult(second.callId, 'patch_app', 'failed'),
+  )
+  await usable('v2')
+  await end('patch-one-of-two')
+  await there(OUTCOME)
+  check(
+    'of two patches in a step the refused one is still said',
+    (await words(OUTCOME)) === 'One update to Dune field was not applied.',
+    await words(OUTCOME),
+  )
+  check(
+    'neither the reply nor the notice calls the App unchanged',
+    !/previous version/.test(`${await words(OUTCOME)} ${await words(NOTICE)}`),
+    await words(NOTICE),
+  )
+  await touch()
+  await shot('patch-one-of-two')
+}
+
 /** A write that ends without an app: the draft leaves and the reply says why. */
 async function unfinished(threadId, finishRun, says) {
   await openThread(threadId)
@@ -1176,12 +1287,22 @@ scenarios.looks = async () => {
       await touch()
       room.push(await appRoom())
       await shot(`${name}-3-patching`)
+      const writing = await covered()
       await end(name, 'RUN.FAILED')
       await until('the stopped notice', async () =>
         /stopped/.test(await words(NOTICE)),
       )
       await painted()
       room.push(await appRoom())
+      for (const [when, found] of [
+        ['while it is written', writing],
+        ['once it stopped', await covered()],
+      ])
+        check(
+          `${name}: the notice ${when} covers no control`,
+          found.controls > 1 && found.over.length === 0,
+          JSON.stringify(found),
+        )
       timings[`${name}AppRoom`] = room
       check(
         `${name}: before, during and after a failed update the app keeps its room`,
