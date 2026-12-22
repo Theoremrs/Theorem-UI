@@ -33,6 +33,7 @@
 
 import type { PageCapabilities } from './capabilities.ts'
 import type { PageChange, PageSession } from './session.ts'
+import { idleCatch } from './idle.ts'
 import { DEFAULT_HEADING_LEVEL, blockView, checkedFlags, marksOf, outline, scalar } from './page.ts'
 import type { PageDocument, Placement } from './page.ts'
 import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
@@ -133,48 +134,12 @@ export const PAGE_KIND_TOOLS: readonly string[] = [
  */
 const FIRST_KINDS = new Set(['paragraph', 'heading', 'quote', 'code', 'divider', 'list', 'checklist'])
 
-/** Editor.js settings the binding owns: `editorConfig` may not name them. */
-let promptIdleUsers = 0
-let promptIdleRestore: (() => void) | undefined
-let promptIdleHandle = 0
-/** Editors being started: what they leave for idle must wait for it, as Editor.js wrote it to. */
-let editorsStarting = 0
-
-/**
- * Editor.js binds a new block's key listeners (Enter, Backspace, the arrow keys) from `requestIdleCallback`
- * (`BlockManager.composeBlock`, 2.31.7), which the browser runs when it has nothing to do, or after two
- * seconds. Typing never leaves it idle, so a block made by Enter has no Enter of its own until the person
- * stops: the next Enter went to the browser, which put a line break inside the block. While a page is
- * mounted, idle work runs as soon as the current task ends instead (Editor.js's own deadline would have run
- * it by then anyway, and it never cancels one). Not while an editor is starting, though: its toolbars are
- * left for idle because the editor is not yet built, and run too soon they fail. Returns the call that gives
- * the original back once the last page is gone.
- */
-export function promptIdle(win: Window): () => void {
-  if (promptIdleUsers === 0) {
-    const original = win.requestIdleCallback
-    win.requestIdleCallback = ((callback: IdleRequestCallback, options?: IdleRequestOptions) => {
-      if (editorsStarting > 0) return original.call(win, callback, options)
-      queueMicrotask(() => callback({ didTimeout: false, timeRemaining: () => 50 }))
-      promptIdleHandle += 1
-      return promptIdleHandle
-    }) as Window['requestIdleCallback']
-    promptIdleRestore = () => {
-      win.requestIdleCallback = original
-    }
-  }
-  promptIdleUsers += 1
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    promptIdleUsers -= 1
-    if (promptIdleUsers === 0) promptIdleRestore?.()
-  }
-}
+/** The events in whose dispatch Editor.js may make blocks (keys, input, paste, drop, a click on the page's end). */
+const STRETCH_EVENTS = ['keydown', 'beforeinput', 'paste', 'drop', 'click', 'cut'] as const
 
 /** The keys Editor.js answers for its current block (and so the ones that need it right). */
 const STRUCTURAL_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Delete', 'Tab'])
+/** Editor.js settings the binding owns: `editorConfig` may not name them. */
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
 
 export interface MountPageOptions {
@@ -482,31 +447,27 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   let unplaced = false
   const stats = { incremental: 0, full: 0 }
 
-  editorsStarting += 1
-  let editor: EditorLike
-  try {
-    editor = new EditorJS({
-      ...config,
-      holder,
-      data: { blocks: initial },
-      tools,
-      readOnly,
-      onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
-        if (destroyed) return
-        pending.push(...(Array.isArray(event) ? event : [event]))
-        if (ready) flush(false)
-      },
-    })
-    await editor.isReady
-  } finally {
-    editorsStarting -= 1
-  }
-  const releaseIdle = promptIdle(holder.ownerDocument.defaultView ?? window)
+  const editor: EditorLike = new EditorJS({
+    ...config,
+    holder,
+    data: { blocks: initial },
+    tools,
+    readOnly,
+    onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
+      if (destroyed) return
+      pending.push(...(Array.isArray(event) ? event : [event]))
+      if (ready) flush(false)
+    },
+  })
+  await editor.isReady
   ready = true
   const blocks = editor.blocks
 
   // Editor.js draws each block as a `.ce-block[data-id]` child of the redactor.
   const redactor = holder.querySelector<HTMLElement>('.codex-editor__redactor') ?? holder
+  // Editor.js binds a new block's keys from an idle callback, which typing never lets run (`idle.ts`). The
+  // callbacks it asks for while it runs for this page are remembered, and run before the next key or input.
+  const idle = idleCatch(holder.ownerDocument.defaultView ?? window)
   const blockOf = (node: Node | null): string | null => {
     const element = node instanceof Element ? node : (node?.parentElement ?? null)
     const block = element?.closest<HTMLElement>('.ce-block[data-id]')
@@ -912,7 +873,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         const at = order.indexOf(id)
         if (at < 0) {
           const { tool, data } = blockData(session, id, hosted)
-          blocks.insert(tool, data, undefined, index, false, false, id)
+          idle.during(() => blocks.insert(tool, data, undefined, index, false, false, id))
           showing(id, tool, data)
           fresh.add(id)
           order.splice(index, 0, id)
@@ -955,7 +916,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         const at = editorOrder().indexOf(id)
         // Editor.js moves its current block along as if a block had been inserted, though a replacement shifts
         // nothing. That is put right where it matters: before a structural key (`nameCurrentBlock`).
-        blocks.insert(tool, data, undefined, at, false, true, id)
+        idle.during(() => blocks.insert(tool, data, undefined, at, false, true, id))
         showing(id, tool, data)
         retire(block)
         continue
@@ -1103,6 +1064,31 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (pendingEdits()) flush(true)
   })
 
+  // Before a key or an input is handled, what Editor.js left for idle (the key listeners of the blocks it has
+  // made since) is run; and while an event is dispatched to this page, what Editor.js asks for in turn is
+  // remembered. These listeners come before every other, so they see the event first.
+  const stretches = new Map<Event, symbol>()
+  const endStretch = (event: Event) => {
+    const token = stretches.get(event)
+    if (token === undefined) return
+    stretches.delete(event)
+    idle.end(token)
+  }
+  const beginStretch = (event: Event) => {
+    if (readOnly || destroyed) return
+    if (event.type === 'keydown' || event.type === 'beforeinput') idle.runNow()
+    // A character typed makes no block: the keys that can (Enter, Tab, a shortcut) open a stretch, and so does
+    // every other kind of event on the list.
+    if (event instanceof KeyboardEvent && !STRUCTURAL_KEYS.has(event.key) && !event.ctrlKey && !event.metaKey) return
+    stretches.set(event, idle.begin())
+    // The redactor's own listener ends it; this is for an event that stops before it gets there.
+    setTimeout(() => endStretch(event), 0)
+  }
+  for (const type of STRETCH_EVENTS) {
+    holder.addEventListener(type, beginStretch, true)
+    redactor.addEventListener(type, endStretch)
+  }
+
   // Undo and redo are the page's: a person's undo reverts that person's edits, never an agent's.
   // In a single-block `#^blockId` slice (for a non-toggle block), Enter writes a newline inside `blockId`
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
@@ -1242,8 +1228,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     holder.removeEventListener('compositionend', endComposition)
     unsubscribe()
     unsubscribeBeforeRemote()
+    for (const type of STRETCH_EVENTS) {
+      holder.removeEventListener(type, beginStretch, true)
+      redactor.removeEventListener(type, endStretch)
+    }
+    for (const event of [...stretches.keys()]) endStretch(event)
+    idle.clear()
     editor.destroy()
-    releaseIdle()
   }
 
   try {

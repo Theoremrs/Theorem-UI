@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
 import { readFileSync } from 'node:fs'
-import { mountPage, promptIdle } from '../src/binding.ts'
+import { mountPage } from '../src/binding.ts'
 import type { EditorFactory, PageBinding } from '../src/binding.ts'
 import { loadPage } from '../src/page.ts'
 import { PageSession } from '../src/session.ts'
@@ -144,71 +144,5 @@ describe('a paragraph the browser would make on its own', () => {
     const beforeInput = new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true })
     editable.dispatchEvent(beforeInput)
     expect(beforeInput.defaultPrevented).toBe(false)
-  })
-})
-
-describe("Editor.js's idle work while a page is mounted", () => {
-  // Editor.js binds a new block's keys from requestIdleCallback: a block made by Enter has no Enter of its
-  // own until the browser is idle, which typing never lets it be.
-  test('runs before the next task, and only while a page is mounted', async () => {
-    const before = window.requestIdleCallback
-    const { binding } = await mount()
-    expect(window.requestIdleCallback).not.toBe(before)
-    let ran = false
-    window.requestIdleCallback(() => {
-      ran = true
-    })
-    expect(ran).toBe(false)
-    await Promise.resolve()
-    expect(ran).toBe(true)
-    binding.destroy()
-    mounted = undefined
-    expect(window.requestIdleCallback).toBe(before)
-  })
-
-  test('is given back only when the last of several pages is gone', () => {
-    const before = window.requestIdleCallback
-    const first = promptIdle(window)
-    const second = promptIdle(window)
-    first()
-    first()
-    expect(window.requestIdleCallback).not.toBe(before)
-    second()
-    expect(window.requestIdleCallback).toBe(before)
-  })
-
-  test('is not hurried for an editor that is still starting: what that one leaves for idle needs it built', async () => {
-    await mount()
-    let early = false
-    const Starting = function (this: unknown, options: ConstructorParameters<EditorFactory>[0]) {
-      window.requestIdleCallback(() => {
-        early = true
-      })
-      return new EditorJS(options as never)
-    } as unknown as EditorFactory
-    const holder = document.createElement('div')
-    document.body.append(holder)
-    const second = mountPage({ session: new PageSession(loadPage(bytes, 'second')), holder, EditorJS: Starting })
-    await Promise.resolve()
-    expect(early).toBe(false)
-    const binding = await second
-    binding.destroy()
-  })
-
-  test('a block Editor.js makes has its own keys at once', async () => {
-    const { holder, binding } = await mount()
-    const made = binding.editor.blocks.insert('paragraph', { text: 'new' }, undefined, 0, false, false, 'fresh')
-    await Promise.resolve()
-    const editable = made.holder.querySelector<HTMLElement>('[contenteditable="true"]')
-    if (editable === null) throw new Error('no editable')
-    const range = document.createRange()
-    range.selectNodeContents(editable)
-    range.collapse(false)
-    document.getSelection()?.removeAllRanges()
-    document.getSelection()?.addRange(range)
-    const keyDown = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true })
-    editable.dispatchEvent(keyDown)
-    expect(keyDown.defaultPrevented).toBe(true)
-    expect(holder.querySelectorAll('.ce-block').length).toBeGreaterThan(1)
   })
 })
