@@ -657,19 +657,24 @@ export function ComposerEngine({
       // text went in, not where it was: it goes there.
       focusBlock(write(text), 'end')
     }
-    // The caret the `/` and `@` menus are placed by is read once the keystroke's
-    // own work is done. A text edit is the binding's model write, and the caret
-    // that belongs to it is restored one microtask later (see `afterInput`); this
-    // listener is on the holder, so the block's own `beforeinput` is heard first
-    // and this microtask is queued after that caret's.
-    const placed = () => queueMicrotask(() => callbacks.current.place())
+    // The menus are told where the caret is whenever it moves: a keystroke (`onInput` below), and every other
+    // way it goes, which the browser reports only as a change of the selection (arrow keys, Home and End, a
+    // click, a drag). Only a selection in this editor is read; a caret that leaves the query closes the menu
+    // and one that comes back opens it, from the draft's typed positions and not from the draft's text.
+    const doc = wrapper.ownerDocument
+    const moved = () => {
+      const selection = doc.getSelection()
+      if (selection === null || selection.rangeCount === 0) return
+      if (holder.current?.contains(selection.anchorNode) === true)
+        callbacks.current.place()
+    }
     wrapper.addEventListener(COMPOSER_INSERT, insert)
     wrapper.addEventListener(COMPOSER_PASTE, paste)
-    wrapper.addEventListener('beforeinput', placed)
+    doc.addEventListener('selectionchange', moved)
     return () => {
       wrapper.removeEventListener(COMPOSER_INSERT, insert)
       wrapper.removeEventListener(COMPOSER_PASTE, paste)
-      wrapper.removeEventListener('beforeinput', placed)
+      doc.removeEventListener('selectionchange', moved)
     }
   }, [])
 

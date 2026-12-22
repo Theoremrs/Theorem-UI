@@ -701,6 +701,14 @@ function composerTool(
         // menus need the text the person just typed now.
         this.context.flush()
         this.syncChips()
+        const target = this.keystrokeCaret
+        this.keystrokeCaret = null
+        if (target !== null && kind !== 'code' && !this.destroyed) {
+          setCaretOffset(
+            this.element,
+            Math.min(target, this.element.textContent.length),
+          )
+        }
         const offsets = caretOffsets(this.element)
         if (offsets === null || offsets.start > 0) return
         setCaretOffset(this.element, this.element.textContent.length)
@@ -845,18 +853,15 @@ function composerTool(
       }
     }
 
+    /**
+     * Notes where the caret belongs once this keystroke's text is in: the keydown said where it ends. It is
+     * put there when `input` arrives (see `bindInput`), after the browser has typed: a microtask here would
+     * run between `beforeinput` and the browser's own insertion, and the text would go in a character late.
+     */
     private afterInput(event: Event): void {
-      const target = this.keystrokeCaret
-      this.keystrokeCaret = null
-      if (target === null || this.composing || this.destroyed) return
-      if (!TEXT_INPUTS.has((event as InputEvent).inputType)) return
-      queueMicrotask(() => {
-        if (this.destroyed || kind === 'code' || this.composing) return
-        setCaretOffset(
-          this.element,
-          Math.min(target, this.element.textContent.length),
-        )
-      })
+      if (!TEXT_INPUTS.has((event as InputEvent).inputType)) {
+        this.keystrokeCaret = null
+      }
     }
 
     /** One transaction for the whole transform: one undo step. */

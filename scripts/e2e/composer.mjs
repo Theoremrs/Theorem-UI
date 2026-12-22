@@ -72,6 +72,25 @@ try {
     )
   }
 
+  // Typing in the middle of a line goes in at the caret, a character at a time.
+  await load('Plain')
+  await caretIntoInput()
+  await page.keyboard.press('End')
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowLeft')
+  await page.keyboard.type('XY')
+  check(
+    'typing in the middle of a line goes in at the caret',
+    (await draft()) === 'First paragXYraph',
+    await draft(),
+  )
+  await page.keyboard.press('Home')
+  await page.keyboard.type('>')
+  check(
+    'typing at the start of a line goes in at the start',
+    (await draft()) === '>First paragXYraph',
+    await draft(),
+  )
+
   await load('Plain')
   await caretIntoInput()
   await page.keyboard.press('End')

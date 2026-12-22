@@ -7,7 +7,7 @@
 // starts the text or follows a space, an @ that does the same -- so what these
 // hold is the contract those menus rely on: the input tells them where the
 // caret is in the composer's own text, and a pick lands where it was typed.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { act, useEffect } from 'react'
 import {
   AssistantRuntimeProvider,
@@ -22,7 +22,8 @@ import type {
   TriggerMatcher,
   ThreadMessageLike,
 } from '@assistant-ui/react'
-import { caretOffsets } from './composer-dom'
+import { caretOffsets, setCaretOffset } from './composer-dom'
+import * as projection from './composer-projection'
 import { ComposerEngine } from './composer-engine'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 
@@ -64,9 +65,13 @@ const adapterOf = (items: TriggerItem[]): TriggerAdapter => ({
 const slashAdapter = adapterOf(TOOLS)
 const mentionAdapter = adapterOf(RECORDS)
 
+let composer: ReturnType<typeof useAui>['composer']
 function Draft({ text }: { text: string }) {
   const aui = useAui()
-  useEffect(() => aui.composer.setText(text), [aui, text])
+  useEffect(() => {
+    composer = aui.composer
+    aui.composer.setText(text)
+  }, [aui, text])
   return null
 }
 
@@ -142,13 +147,14 @@ function Harness({ text }: { text: string }) {
   )
 }
 
-async function mounted(text = '') {
+async function mounted(text = '', { code = false } = {}) {
   const { container } = await render(<Harness text={text} />)
   const block = await waitFor(() => {
     if (container.querySelector('[data-composer-ready="true"]') === null)
       return null
+    // A code block is not editable text: its own editor is the place the caret goes.
     return container.querySelector<HTMLElement>(
-      '[data-block-id][contenteditable="true"]',
+      code ? '[data-block-id]' : '[data-block-id][contenteditable="true"]',
     )
   })
   const holder = await waitFor(() =>
@@ -157,16 +163,13 @@ async function mounted(text = '') {
   return { container, block, holder }
 }
 
-/** Put the caret in a block, at one end of what it holds. */
+/**
+ * Put the caret in a block, at one end of what it holds: where a browser puts it, before the placeholder
+ * `<br>` an empty block ends with.
+ */
 async function placeCaret(element: HTMLElement, at: 'start' | 'end' = 'end') {
   await act(async () => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    range.collapse(at === 'start')
-    const selection = window.getSelection()
-    if (selection === null) throw new Error('no selection')
-    selection.removeAllRanges()
-    selection.addRange(range)
+    setCaretOffset(element, at === 'start' ? 0 : element.textContent.length)
   })
 }
 
@@ -326,4 +329,247 @@ test('a keystroke leaves the caret after what it typed', async () => {
   // Not at the start of the line: the next character, and the `/` and `@` menus,
   // are written where this one ended.
   expect(caretOffsets(block)?.start).toBe(2)
+})
+
+// The caret and the menus: the input tells the menus where the caret is, in the composer's own text, on
+// every move of it (arrow, click, Home/End), and it does so from the draft's typed positions: no block is
+// rendered again, so moving a caret costs no serialization of the draft.
+
+/** The caret in a block moved by the person: set it, and the browser says the selection changed. */
+async function moveCaret(block: HTMLElement, offset: number) {
+  await act(async () => {
+    setCaretOffset(block, offset)
+    document.dispatchEvent(new Event('selectionchange'))
+    await Bun.sleep(20)
+  })
+}
+
+const text = () => composer.getState().text
+
+/** Picks the first item of the open menu. */
+const pickFirst = () =>
+  act(async () => {
+    options()[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await Bun.sleep(30)
+  })
+
+/** How many blocks have been written out for the message since `count` was made. */
+function countProjections() {
+  const spy = spyOn(projection, 'projectComposerBlock')
+  return {
+    get calls() {
+      return spy.mock.calls.length
+    },
+    reset: () => spy.mockClear(),
+    stop: () => spy.mockRestore(),
+  }
+}
+
+test('a slash at the very start of a block opens the menu and picks', async () => {
+  const { block } = await mounted('word')
+  await waitFor(() => block.textContent === 'word')
+  await moveCaret(block, 0)
+  await type(block, '/')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+  await pickFirst()
+  expect(text()).toBe(':tool[recall] word')
+})
+
+test('a slash at the end of bold text opens the menu inside the mark', async () => {
+  const { container, block } = await mounted('**hello**')
+  await waitFor(() => container.querySelector('[data-mark="bold"]'))
+  await placeCaret(block)
+  await type(block, ' /rec')
+  expect(text()).toBe('**hello /rec**')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall'])
+  await pickFirst()
+  expect(text()).toBe('**hello :tool[recall]** ')
+})
+
+test('a slash in a list item opens the menu and picks', async () => {
+  const { container } = await mounted('- one\n- two')
+  const list = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="list"]'),
+  )
+  await placeCaret(list)
+  await type(list, ' /')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+  await pickFirst()
+  expect(text()).toBe('- one\n- two :tool[recall] ')
+})
+
+test('a slash in a block quote opens the menu and picks', async () => {
+  const { container } = await mounted('> quote')
+  const quote = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="quote"]'),
+  )
+  await placeCaret(quote)
+  await type(quote, ' /')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+  await pickFirst()
+  expect(text()).toBe('> quote :tool[recall] ')
+})
+
+test('a caret move closes the menu and moving back reopens it', async () => {
+  const { block } = await mounted('Hello world')
+  await waitFor(() => block.textContent === 'Hello world')
+  await placeCaret(block)
+  await type(block, ' /')
+  await waitFor(() => options().length > 0)
+  const end = block.textContent.length
+  await moveCaret(block, 5)
+  expect(options().length).toBe(0)
+  await moveCaret(block, end)
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+})
+
+test('a caret move within the query narrows the menu without an edit', async () => {
+  const { block } = await mounted('a /rec b')
+  await waitFor(() => block.textContent === 'a /rec b')
+  await moveCaret(block, 'a /rec'.length)
+  await waitFor(() => options().length === 1)
+  expect(labels()).toEqual(['recall'])
+  await moveCaret(block, 'a /r'.length)
+  expect(text()).toBe('a /rec b')
+  await waitFor(() => options().length === 2)
+})
+
+test('typing a query after the slash keeps the menu and the text', async () => {
+  const { block } = await mounted('Hello')
+  await waitFor(() => block.textContent === 'Hello')
+  await placeCaret(block)
+  await type(block, ' /')
+  await waitFor(() => options().length > 0)
+  await type(block, 'rec')
+  expect(text()).toBe('Hello /rec')
+  await waitFor(() => options().length === 1)
+})
+
+test('backspacing the query keeps the menu and the text', async () => {
+  const { block } = await mounted('Hello')
+  await waitFor(() => block.textContent === 'Hello')
+  await placeCaret(block)
+  await type(block, ' /rec')
+  await waitFor(() => options().length === 1)
+  for (let i = 0; i < 3; i += 1) {
+    const stroke = new KeyboardEvent('keydown', {
+      key: 'Backspace',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      block.dispatchEvent(stroke)
+      await Bun.sleep(5)
+    })
+    const before = new InputEvent('beforeinput', {
+      inputType: 'deleteContentBackward',
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      block.dispatchEvent(before)
+      await Bun.sleep(5)
+    })
+    // What the browser does after it: the character before the caret goes.
+    await act(async () => {
+      const range = window.getSelection()!.getRangeAt(0)
+      const node = range.startContainer as Text
+      node.deleteData(range.startOffset - 1, 1)
+      range.setStart(node, range.startOffset - 1)
+      range.collapse(true)
+      block.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }),
+      )
+      await Bun.sleep(30)
+    })
+  }
+  expect(text()).toBe('Hello /')
+  await waitFor(() => options().length === 2)
+})
+
+test('a paste-sized insert then a slash opens the menu at the right offset', async () => {
+  const { block } = await mounted('start')
+  await waitFor(() => block.textContent === 'start')
+  await placeCaret(block)
+  await type(block, ' and a long pasted tail')
+  expect(text()).toBe('start and a long pasted tail')
+  await type(block, ' /')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+  await pickFirst()
+  expect(text()).toBe('start and a long pasted tail :tool[recall] ')
+})
+
+test('a slash carried only by a link address still opens the menu', async () => {
+  const { container, block } = await mounted('[docs](https://x.com/a/b)')
+  await waitFor(() => container.querySelector('a, [data-mark="link"]'))
+  expect(block.textContent).toBe('docs')
+  expect(text().includes('/')).toBe(true)
+  await placeCaret(block)
+  // A second paragraph, so the caret is outside the link.
+  await type(block, ' ')
+  await type(block, '/')
+  await waitFor(() => options().length > 0)
+  expect(labels()).toEqual(['recall', 'remember'])
+})
+
+test('a slash typed in a code block stays literal and opens no menu', async () => {
+  const { container } = await mounted('```ts\nconst x = 1\n```', {
+    code: true,
+  })
+  const code = await waitFor(() =>
+    container.querySelector<HTMLElement>('.cm-content'),
+  )
+  await act(async () => {
+    code.focus()
+    await Bun.sleep(250)
+  })
+  const line = code.querySelector('.cm-line')!
+  await act(async () => {
+    line.textContent = 'const x = 1 /'
+    window
+      .getSelection()!
+      .collapse(line.firstChild ?? line, line.textContent.length)
+    code.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '/' }),
+    )
+    await Bun.sleep(50)
+  })
+  expect(text()).toBe('```ts\nconst x = 1 /\n```')
+  expect(options().length).toBe(0)
+})
+
+test('moving the caret renders no block and serializes no draft', async () => {
+  const { block } = await mounted('Hello world')
+  await waitFor(() => block.textContent === 'Hello world')
+  await placeCaret(block)
+  const cost = countProjections()
+  try {
+    await moveCaret(block, 3)
+    await moveCaret(block, 7)
+    await moveCaret(block, 11)
+    expect(cost.calls).toBe(0)
+    expect(text()).toBe('Hello world')
+  } finally {
+    cost.stop()
+  }
+})
+
+test('a keystroke renders the block it was typed in, once', async () => {
+  const { block } = await mounted('Hello world')
+  await waitFor(() => block.textContent === 'Hello world')
+  await placeCaret(block)
+  const cost = countProjections()
+  try {
+    await type(block, '!')
+    expect(text()).toBe('Hello world!')
+    expect(cost.calls).toBe(1)
+  } finally {
+    cost.stop()
+  }
 })
