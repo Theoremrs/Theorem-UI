@@ -634,6 +634,24 @@ describe('the provider projection', () => {
     expect(typed('snake_case   ')).toBe('snake_case   ')
   })
 
+  test('a mark over a character that would make its delimiters another block is written with that character escaped', () => {
+    const star = projectComposerBlock({
+      kind: 'paragraph',
+      text: '*',
+      marks: [{ start: 0, end: 1, mark: 'italic', value: true }],
+      attrs: {},
+    })
+    expect(star.text).toBe('*\\**')
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: '-',
+        marks: [{ start: 0, end: 1, mark: 'bold', value: true }],
+        attrs: {},
+      }).text,
+    ).toBe('**-**')
+  })
+
   test('a link with no target keeps its words and no syntax', () => {
     for (const value of [null, true, {}, { href: '  ' }, '']) {
       const projected = projectComposerBlock({

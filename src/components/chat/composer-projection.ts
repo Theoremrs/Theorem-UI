@@ -557,7 +557,9 @@ export function projectComposerBlock(typed: ProjectionBlock): ProjectedBlock {
     const written = escaping === 'none' ? none : render(block, escaped)
     const read = reading(block, written.text)
     if (read === 'same') return written
-    if (read === 'other-kind') return none
+    // A line the person typed that opens another block stands as typed. With marks the delimiters are ours:
+    // `***` (an italic `*`) reads as a rule, and is written `*\\**`.
+    if (read === 'other-kind' && block.marks.length === 0) return none
   }
   return render(block, candidates)
 }
