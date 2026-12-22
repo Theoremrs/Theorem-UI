@@ -365,7 +365,9 @@ describe('a kind tool that writes as the person types', () => {
     for (const value of ['A cat!', 'A cat!!']) {
       input.value = value
       input.setSelectionRange(value.length, value.length)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
+      // A browser reports typing as an InputEvent; Editor.js's block reads a plain Event as a list of DOM
+      // mutations and throws, after the test has ended, into whichever file runs next.
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 30))
     }
     expect(blockView(session.doc, 'img').attrs.caption).toBe('A cat!!')
@@ -405,7 +407,7 @@ describe('a kind tool that writes as the person types', () => {
     const built = TypingTool.built
     input.focus()
     input.value = 'A cat?'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(blockView(session.doc, 'img').attrs.caption).toBe('A cat?')
     expect(TypingTool.built).toBe(built)
