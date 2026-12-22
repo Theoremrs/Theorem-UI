@@ -194,6 +194,9 @@ export function rememberCaret(
   view?.addEventListener('keydown', quiet, true)
   doc.addEventListener('selectionchange', onSelection)
   holder.addEventListener('focusin', onFocusIn)
+  // The browser says a selection changed a moment after it did, which can be after the person has left: what
+  // they left is read as they leave.
+  holder.addEventListener('focusout', onSelection)
   holder.addEventListener('pointerdown', press, true)
   holder.addEventListener('mousedown', press, true)
   doc.addEventListener('pointerup', release, true)
@@ -206,6 +209,7 @@ export function rememberCaret(
     view?.removeEventListener('keydown', quiet, true)
     doc.removeEventListener('selectionchange', onSelection)
     holder.removeEventListener('focusin', onFocusIn)
+    holder.removeEventListener('focusout', onSelection)
     holder.removeEventListener('pointerdown', press, true)
     holder.removeEventListener('mousedown', press, true)
     doc.removeEventListener('pointerup', release, true)
