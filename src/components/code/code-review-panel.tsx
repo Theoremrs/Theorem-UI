@@ -57,7 +57,11 @@ import {
   useReviewFeedback,
 } from './review-comments'
 import type { ReviewFeedbackItem, ReviewSourceIdentity } from './review-comments'
-import { diffSnapshotTexts, parseUnifiedDiff } from './unified-diff-parser'
+import {
+  changedRange,
+  diffSnapshotTexts,
+  parseUnifiedDiff,
+} from './unified-diff-parser'
 import type { ParsedDiffFile } from './unified-diff-parser'
 import type { ComposerReference } from '@/components/chat/composer-references'
 
@@ -782,7 +786,9 @@ export function CodeReviewPanel({
     }
   }, [captureSelection, setTextSelection])
 
-  const referenceFromSelection = (sel: DiffTextSelection): ComposerReference => {
+  const referenceFromSelection = (
+    sel: Omit<DiffTextSelection, 'rect'>,
+  ): ComposerReference => {
     const item = buildReviewFeedbackItem({
       draftKey,
       source: currentSourceIdentity,
@@ -804,6 +810,19 @@ export function CodeReviewPanel({
     window.getSelection()?.removeAllRanges()
     setTextSelection(null)
   }
+
+  const quoteHunkToChat = (
+    file: ParsedDiffFile,
+    range: NonNullable<ReturnType<typeof changedRange>>,
+  ) =>
+    onAttachToDraft(
+      draftKey,
+      referenceFromSelection({
+        ...range,
+        filePath: file.path,
+        fileHash: snapshotDigest(file.rawPatch),
+      }),
+    )
 
   const askSelectionInSideChat = () => {
     if (!textSelection) return
@@ -1504,13 +1523,32 @@ export function CodeReviewPanel({
                           Binary file changed; diff preview unavailable.
                         </p>
                       ) : (
-                        file.hunks.map((hunk, hunkIdx) => (
+                        file.hunks.map((hunk, hunkIdx) => {
+                          const range = readOnly ? null : changedRange(hunk)
+                          return (
                           <div
                             key={`${file.key}-hunk-${hunkIdx}`}
                             className={cn(
+                              'group/hunk relative',
                               hunkIdx > 0 && 'border-t border-separator/40',
                             )}
                           >
+                            {/* Selecting text needs a pointer; this does not. */}
+                            {range && (
+                              <button
+                                type="button"
+                                aria-label={`Quote change at ${file.path} ${
+                                  range.startLine === range.endLine
+                                    ? `line ${range.startLine}`
+                                    : `lines ${range.startLine} to ${range.endLine}`
+                                }`}
+                                title="Quote this change in the chat"
+                                onClick={() => quoteHunkToChat(file, range)}
+                                className="absolute end-1 top-0.5 z-[1] flex size-6 items-center justify-center rounded-md border border-separator bg-sheet text-ink-muted opacity-0 outline-none transition-opacity group-hover/hunk:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus motion-reduce:transition-none pointer-coarse:opacity-100"
+                              >
+                                <Quote aria-hidden="true" className="size-3.5" />
+                              </button>
+                            )}
                             <div
                               role="list"
                               aria-label={`Diff lines for ${file.path}`}
@@ -1581,7 +1619,8 @@ export function CodeReviewPanel({
                               })}
                             </div>
                           </div>
-                        ))
+                          )
+                        })
                       )}
                     </div>
                   )}

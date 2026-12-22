@@ -164,8 +164,9 @@ const moduleView: ModuleViewProps = {
 const probe: {
   refreshed: number
   attached: string[]
+  excerpts: (string | undefined)[]
   refresh?: () => void
-} = { refreshed: 0, attached: [] }
+} = { refreshed: 0, attached: [], excerpts: [] }
 
 /** The stock module as the page mounts it: the one panel and its own actions. */
 function Stock({ scm }: { scm: Scm }) {
@@ -186,6 +187,7 @@ function Stock({ scm }: { scm: Scm }) {
       onEditFile={() => {}}
       onAttachToDraft={(_, reference) => {
         probe.attached.push(reference.label ?? '')
+        probe.excerpts.push(reference.excerpt)
       }}
     />
   )
@@ -194,6 +196,7 @@ function Stock({ scm }: { scm: Scm }) {
 async function mount(service: CustomizeClient, scm: Scm) {
   probe.refreshed = 0
   probe.attached = []
+  probe.excerpts = []
   setCustomizeClientOverride(service)
   return render(
     <PageRuntimeProvider>
@@ -264,6 +267,22 @@ describe('host-drawn grouping', () => {
     await act(async () => probe.refresh?.())
     expect(probe.refreshed).toBe(1)
     await waitFor(() => groups(view.container)[0] === 'pkg')
+  })
+
+  test('quotes one changed block into the draft without selecting text', async () => {
+    const { scm } = fakeScm(['src/a.ts', 'docs/b.md'])
+    const view = await mount(fakeService(await drawnBundle(BY_FOLDER)), scm)
+    await waitFor(() => groups(view.container).length === 2)
+    const quote = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Quote change at docs/b.md line 2"]',
+    )
+    // A real button in the tab order, so the keyboard reaches it.
+    expect(quote?.tabIndex).toBe(0)
+    await click(quote)
+    expect(probe.attached).toHaveLength(1)
+    expect(probe.attached[0]).toContain('b.md')
+    expect(probe.excerpts[0]).toContain('new docs/b.md')
+    expect(probe.excerpts[0]).not.toContain('keep')
   })
 
   test('shows files the groups leave out under "Not grouped"', async () => {

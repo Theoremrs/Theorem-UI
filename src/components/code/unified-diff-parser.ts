@@ -39,6 +39,38 @@ export interface ParsedDiffFile {
   readonly rawPatch: string
 }
 
+/** The lines a hunk changes, from its first to its last: what it added, or what
+ *  it removed when it added nothing. */
+export function changedRange(hunk: ParsedDiffHunk): {
+  readonly side: 'additions' | 'deletions'
+  readonly startLine: number
+  readonly endLine: number
+  readonly excerpt: string
+} | null {
+  const adds = hunk.lines.some((line) => line.kind === 'add')
+  const kind = adds ? 'add' : 'delete'
+  const number = (line: ParsedDiffLine | undefined) =>
+    (adds ? line?.newLineNumber : line?.oldLineNumber) ?? null
+  // One side of the diff, so the excerpt reads as that version of the file.
+  const lines = hunk.lines.filter(
+    (line) => line.kind === kind || line.kind === 'context',
+  )
+  const first = lines.findIndex((line) => line.kind === kind)
+  const last = lines.findLastIndex((line) => line.kind === kind)
+  const startLine = number(lines[first])
+  const endLine = number(lines[last])
+  if (startLine === null || endLine === null) return null
+  return {
+    side: adds ? 'additions' : 'deletions',
+    startLine,
+    endLine,
+    excerpt: lines
+      .slice(first, last + 1)
+      .map((line) => line.content)
+      .join('\n'),
+  }
+}
+
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/
 
 /** Parses a standard Git unified diff into structured per-file hunks and line stats. */
