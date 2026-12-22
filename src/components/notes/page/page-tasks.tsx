@@ -56,7 +56,7 @@ export interface TaskDeps {
 export function useTaskRelink(
   documentId: string,
   deps?: Pick<TaskDeps, 'tasks' | 'relinkTask'>,
-): (blockIds: readonly string[], toDocumentId: string) => Promise<void> {
+): (blocks: ReadonlyMap<string, string>, toDocumentId: string) => Promise<void> {
   const { type, tasks: liveTasks } = useTasks()
   const { mutateAsync } = useUpdateRecord(type ?? NO_TYPE)
   const tasks = deps?.tasks ?? liveTasks
@@ -64,15 +64,16 @@ export function useTaskRelink(
     deps?.relinkTask ??
     ((task: TaskView, source: string) =>
       mutateAsync({ id: task.id, patch: { source } }).then(() => undefined))
-  return async (blockIds, toDocumentId) => {
-    const moved = new Set(blockIds)
+  // `blocks` says which block each moved block's id names in the other note: a task follows the block it
+  // was really written as, not the id it had here.
+  return async (blocks, toDocumentId) => {
     const owned = tasks.filter(
       (task) =>
-        task.source?.documentId === documentId && moved.has(task.source.blockId),
+        task.source?.documentId === documentId && blocks.has(task.source.blockId),
     )
     await Promise.all(
       owned.map((task) =>
-        relink(task, sourceRef(toDocumentId, task.source!.blockId)),
+        relink(task, sourceRef(toDocumentId, blocks.get(task.source!.blockId)!)),
       ),
     )
   }

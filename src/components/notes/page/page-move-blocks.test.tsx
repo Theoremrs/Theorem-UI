@@ -182,11 +182,62 @@ describe('moving blocks to another note', () => {
   })
 })
 
+describe('moving a block again after it changed', () => {
+  const target = (text: string) =>
+    A.change(seedPage('t1', 'Existing'), (doc) => {
+      createBlock(doc, 'p3', { kind: 'paragraph', text }, null, { at: 'last' })
+    })
+  const source = (text: string, kind = 'paragraph') =>
+    pagesServer({
+      documentId: DOCUMENT,
+      page: A.change(seedPage('p1', 'Keep'), (doc) => {
+        createBlock(doc, 'p3', { kind, text }, null, { at: 'last' })
+      }),
+    })
+
+  test('a note that has the old text of the block takes the new text too, and loses neither', async () => {
+    // Moved once, undone in the source, edited there, moved again.
+    const server = source('Move me, now better')
+    const targetServer = pagesServer({ documentId: TARGET, page: target('Move me') })
+    const { editor, result } = await moveInto(server, targetServer, ['p3'])
+    expect(result.status).toBe('accepted')
+    expect(liveTexts(targetServer)).toEqual(['Existing', 'Move me', 'Move me, now better'])
+    expect(blockView(editor.page(), 'p3').trashed).toBe(true)
+  })
+
+  test('a task follows the id the block was really written under', async () => {
+    const server = source('Call Ada today', 'checklist')
+    const targetServer = pagesServer({ documentId: TARGET, page: target('Call Ada') })
+    const relinked: Array<[string, string]> = []
+    const task = {
+      id: 'task-1',
+      title: 'Call Ada',
+      status: 'To do',
+      category: 'not_started',
+      priority: 0,
+      context: [],
+      occurrences: [],
+      source: { documentId: DOCUMENT, blockId: 'p3' },
+    } as TaskView
+    await moveInto(server, targetServer, ['p3'], {
+      tasks: [task],
+      relinkTask: async (t: TaskView, address: string) => {
+        relinked.push([t.id, address])
+      },
+    })
+    const written = outline(targetServer.doc)
+      .ordered.map(([id]) => id)
+      .find((id) => blockView(targetServer.doc, id).text === 'Call Ada today')!
+    expect(written).not.toBe('p3')
+    expect(relinked).toEqual([['task-1', `doc:${TARGET}#^${written}`]])
+  })
+})
+
 describe('settling a move across two notes', () => {
   const steps = (linked: ExecuteResult, log: string[]): MoveSteps => ({
     writeTarget: async () => {
       log.push('write')
-      return { written: ['a', 'b'], title: 'Archive' }
+      return { written: ['a', 'b'], ids: new Map(), title: 'Archive' }
     },
     linkSource: () => {
       log.push('link')

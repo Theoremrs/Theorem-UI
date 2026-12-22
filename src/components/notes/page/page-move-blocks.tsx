@@ -258,12 +258,19 @@ function receivingPlace(
 }
 
 export interface MoveSteps {
-  /** Writes the blocks into the other note; the ids it created and the title to link by. */
-  readonly writeTarget: () => Promise<{ written: readonly string[]; title: string }>
+  /**
+   * Writes the blocks into the other note: the ids it created, the block each moved block's id now names
+   * there (the same id, unless the note already had a different block under it), and the title to link by.
+   */
+  readonly writeTarget: () => Promise<{
+    written: readonly string[]
+    ids: ReadonlyMap<string, string>
+    title: string
+  }>
   /** Replaces the blocks here with a link; refused when this note will not take the edit. */
   readonly linkSource: (title: string) => ExecuteResult
   readonly takeBack: (written: readonly string[]) => Promise<void>
-  readonly relink: () => Promise<void>
+  readonly relink: (ids: ReadonlyMap<string, string>) => Promise<void>
   readonly report: (message: string | undefined) => void
 }
 
@@ -275,14 +282,14 @@ export interface MoveSteps {
 export async function settleMove(steps: MoveSteps): Promise<ExecuteResult> {
   steps.report(undefined)
   try {
-    const { written, title } = await steps.writeTarget()
+    const { written, ids, title } = await steps.writeTarget()
     const linked = steps.linkSource(title)
     if (linked.status === 'refused') {
       await steps.takeBack(written).catch(() => undefined)
       steps.report(linked.message)
       return linked
     }
-    await steps.relink().catch((err) => steps.report(describeError(err)))
+    await steps.relink(ids).catch((err) => steps.report(describeError(err)))
     return linked
   } catch (err) {
     const message = describeError(err)
@@ -384,21 +391,21 @@ export function usePageMoveBlocks({
           'receive moved blocks',
           (session, capabilities) => {
             const { after, replace } = receivingPlace(session, capabilities)
-            const { written } = writeSpecs(
+            const { written, ids } = writeSpecs(
               sessionWriter(session),
               picked.specs,
               capabilities,
               { parent: null, after },
             )
             if (replace) session.trashBlock(replace)
-            return { written, title: into.title || pageTitle(session.doc) }
+            return { written, ids, title: into.title || pageTitle(session.doc) }
           },
           targetDeps,
         ),
       linkSource: (title) =>
         replaceBlocksWithLink(doc, picked.rootIds, into.documentId, title),
       takeBack: (written) => takeBack(into.documentId, written, targetDeps),
-      relink: () => relinkRef.current(picked.allIds, into.documentId),
+      relink: (ids) => relinkRef.current(ids, into.documentId),
       report: setMoveError,
     })
   }
@@ -438,12 +445,17 @@ export function usePageMoveBlocks({
               primeNote(queryClient, created)
               void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
               // A new note has nothing to take back: only the source can still refuse.
-              return { written: [], title: created.title || promoted.title }
+              return {
+                written: [],
+                // The new note is built from the specs with their ids, which it keeps.
+                ids: new Map(picked.allIds.map((id) => [id, id])),
+                title: created.title || promoted.title,
+              }
             },
             linkSource: (title) =>
               replaceBlocksWithLink(doc, picked.rootIds, created!.documentId, title),
             takeBack: async () => undefined,
-            relink: () => relinkRef.current(picked.allIds, created!.documentId),
+            relink: (ids) => relinkRef.current(ids, created!.documentId),
             report: setMoveError,
           })
           if (settled.status === 'accepted' && created) {

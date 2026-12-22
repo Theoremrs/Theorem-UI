@@ -1,10 +1,10 @@
 // SOURCING: ./write-specs, read through a recording writer and through buildPage's real page.
 import { describe, expect, test } from 'bun:test'
-import { blockView, marksOf, outline, pageCapabilities } from '@theorem/automerge-editorjs'
+import { PageSession, blockView, marksOf, outline, pageCapabilities } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import { buildPage } from './markdown-blocks'
 import type { BlockSpec } from './markdown-blocks'
-import { markValue, writeSpecs } from './write-specs'
+import { markValue, sameBlock, sessionWriter, writeSpecs } from './write-specs'
 import type { SpecWriter } from './write-specs'
 
 const capabilities = pageCapabilities(registrationJson)
@@ -14,6 +14,7 @@ function recorder(states: Record<string, 'live' | 'parked'> = {}) {
   const created: Array<{ id: string; parent: string | null; at: string }> = []
   const writer: SpecWriter = {
     state: (id) => states[id] ?? 'free',
+    holds: () => true,
     createBlock: (id, _block, parent, placement) =>
       created.push({ id, parent, at: 'block' in placement ? `${placement.at} ${placement.block}` : placement.at }),
     setMark: () => undefined,
@@ -66,5 +67,74 @@ describe('writing specs into a page', () => {
     expect(outline(page).ordered.map(([id]) => id)).toEqual(['p1'])
     expect(blockView(page, 'p1').text).toBe('See Ada')
     expect(marksOf(page, 'p1').find((mark) => mark.name === 'reference')?.value).toBe(REF)
+  })
+
+  test('a live block with the id that says something else is not "already there": the spec is written under a new id', () => {
+    const session = new PageSession(buildPage('t', [{ id: 'p', kind: 'paragraph', text: 'old' }], capabilities))
+    const result = writeSpecs(
+      sessionWriter(session),
+      [{ id: 'p', kind: 'paragraph', text: 'new' }],
+      capabilities,
+      { parent: null, after: 'p' },
+    )
+    expect(result.written).toHaveLength(1)
+    expect(result.written[0]).not.toBe('p')
+    expect(result.ids.get('p')).toBe(result.written[0])
+    expect(outline(session.doc).ordered.map(([id]) => blockView(session.doc, id).text)).toEqual(['old', 'new'])
+  })
+
+  test('the same block written again is skipped, and its id is the one the spec names', () => {
+    const spec: BlockSpec = {
+      id: 'p',
+      kind: 'paragraph',
+      text: 'See Ada',
+      marks: [{ start: 4, end: 7, mark: 'reference', value: REF }],
+    }
+    const session = new PageSession(buildPage('t', [spec], capabilities))
+    const result = writeSpecs(sessionWriter(session), [spec], capabilities, { parent: null, after: 'p' })
+    expect(result.written).toEqual([])
+    expect(result.ids.get('p')).toBe('p')
+    expect(outline(session.doc).ordered).toHaveLength(1)
+  })
+
+  test('what makes a block say something else: its kind, text, an attribute it is given, or a mark', () => {
+    const page = buildPage(
+      't',
+      [
+        {
+          id: 'h',
+          kind: 'heading',
+          text: 'Title here',
+          attrs: { level: 2 },
+          marks: [{ start: 0, end: 5, mark: 'bold', value: true }],
+        },
+      ],
+      capabilities,
+    )
+    const says = (spec: Partial<BlockSpec>) =>
+      sameBlock(blockView(page, 'h'), marksOf(page, 'h'), {
+        id: 'h',
+        kind: 'heading',
+        text: 'Title here',
+        attrs: { level: 2 },
+        marks: [{ start: 0, end: 5, mark: 'bold', value: true }],
+        ...spec,
+      })
+    expect(says({})).toBe(true)
+    // A mark split in two runs over the same characters is the same mark.
+    expect(
+      says({
+        marks: [
+          { start: 0, end: 2, mark: 'bold', value: true },
+          { start: 2, end: 5, mark: 'bold', value: true },
+        ],
+      }),
+    ).toBe(true)
+    expect(says({ kind: 'paragraph' })).toBe(false)
+    expect(says({ text: 'Title there' })).toBe(false)
+    expect(says({ attrs: { level: 3 } })).toBe(false)
+    expect(says({ marks: [{ start: 0, end: 4, mark: 'bold', value: true }] })).toBe(false)
+    expect(says({ marks: [] })).toBe(false)
+    expect(says({ marks: [{ start: 0, end: 5, mark: 'bold', value: true }, { start: 6, end: 9, mark: 'italic', value: true }] })).toBe(false)
   })
 })
