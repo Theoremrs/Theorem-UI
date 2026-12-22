@@ -14,7 +14,10 @@ try {
   await p.goto(`${base}/story/design-oracle-navigation`)
   await p.locator('.appearance-thread-header button[aria-label="More"]').waitFor()
   await p.locator('.aui-composer-send').waitFor()
-  const editor=p.getByRole('textbox',{name:'Message input'})
+  // The composer's textbox role sits on the holder of block editables; text is typed into the first block.
+  const editor=p.locator('.theorem-composer [data-block-id][contenteditable="true"]').filter({visible:true}).first()
+  // The editor is inert until its page has mounted; a fill before then lands nowhere.
+  await p.locator('.theorem-composer [data-composer-ready="true"]').waitFor()
   await editor.fill('Draft for density measurement')
   await p.waitForFunction(()=>document.querySelector('.aui-composer-send')?.disabled===false)
   await p.evaluate(async () => {

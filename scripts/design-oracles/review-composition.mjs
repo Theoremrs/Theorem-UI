@@ -21,10 +21,11 @@ const check = (name, pass, observed) => {
 page.on('pageerror', (e) => errors.push(e.message))
 try {
   await page.goto(`${base}/story/compare-pane-standalone`)
-  const editor = page.getByRole('textbox', {
-    name: 'Message input',
-    exact: true,
-  })
+  // The composer's textbox role sits on the holder of block editables; text is typed into the first block.
+  const editor = page
+    .locator('.theorem-composer [data-block-id][contenteditable="true"]')
+    .filter({ visible: true })
+    .first()
   await editor.waitFor()
   await page.evaluate(() => {
     const original = window.fetch

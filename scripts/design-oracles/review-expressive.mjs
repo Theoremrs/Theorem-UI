@@ -70,8 +70,9 @@ try {
   await page
     .locator('[data-story-ready]')
     .waitFor({ state: 'attached', timeout: 60_000 })
+  // The composer's textbox role sits on the holder of block editables; text is typed into the first block.
   const editor = page
-    .getByRole('textbox', { name: 'Message input', exact: true })
+    .locator('.theorem-composer [data-block-id][contenteditable="true"]')
     .filter({ visible: true })
     .first()
   await editor.fill('Keep this draft while switching presets.')
