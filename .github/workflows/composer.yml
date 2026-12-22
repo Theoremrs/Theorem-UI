@@ -165,6 +165,14 @@ jobs:
           bun run oracle:touch
           STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/responses" node scripts/story-oracle.mjs interact response-evidence
           STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/responses" node scripts/story-oracle.mjs interact settings-appearance
+      - name: Watch an app being written
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        timeout-minutes: 12
+        env:
+          E2E_DATA_DIR: ${{ runner.temp }}/appearance-review/live-draft-run
+          E2E_VITE_CACHE_DIR: ${{ runner.temp }}/live-draft-vite
+          E2E_BROWSER_DIR: ${{ runner.temp }}/live-draft-profile
+        run: node scripts/e2e/live-draft.mjs
       - name: Show appearance server diagnostics on failure
         if: ${{ failure() }}
         run: |
