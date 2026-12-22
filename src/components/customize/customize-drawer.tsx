@@ -3,28 +3,13 @@
 // exposes source/manifest inspection, real fixture evaluation, side-by-side compare
 // preview, inert install (`Save for later`), explicit `Use here` / `My project` scope
 // selection, and auto-generated typed settings controls.
-import {
-  Blocks,
-  Check,
-  Eye,
-  FileCode2,
-  Play,
-  Save,
-  X,
-} from 'lucide-react'
+import { Blocks, Check, Eye, FileCode2, Play, Save, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
-import {
-  activateCustomizeBinding,
-  authorCustomizeDraft,
-  evaluateCustomizeDraft,
-  installCustomizeVariant,
-} from '@/lib/customize/authoring'
-import { getCustomizeClient } from '@/lib/customize/client'
+import { customizeActions } from '@/lib/customize/actions'
 import {
   REVIEW_REQUIRED_OPERATIONS,
-  REVIEW_ROLE_ID,
   REVIEW_ROLE_VERSION,
   describeWinningRule,
 } from '@/lib/customize/contracts'
@@ -35,10 +20,6 @@ import type { StoredCustomizeDraft } from '@/lib/customize/store'
 export interface CustomizeDrawerProps {
   readonly open: boolean
   readonly onClose: () => void
-  readonly onSettingsApplied?: (
-    settingsRef: string,
-    values: Record<string, unknown>,
-  ) => void
 }
 
 type EditorFields = Record<
@@ -52,7 +33,12 @@ type EditorFields = Record<
 >
 
 const DEFAULT_SETTINGS_SCHEMA = [
-  { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+  {
+    name: 'otherLabel',
+    label: 'Ungrouped label',
+    kind: 'text',
+    default: 'Other',
+  },
 ]
 
 function editorFields(draft: StoredCustomizeDraft | undefined): EditorFields {
@@ -71,14 +57,13 @@ function editorFields(draft: StoredCustomizeDraft | undefined): EditorFields {
   }
 }
 
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err)
+
 const sameFields = (a: EditorFields, b: EditorFields) =>
   (Object.keys(a) as (keyof EditorFields)[]).every((key) => a[key] === b[key])
 
-export function CustomizeDrawer({
-  open,
-  onClose,
-  onSettingsApplied,
-}: CustomizeDrawerProps) {
+export function CustomizeDrawer({ open, onClose }: CustomizeDrawerProps) {
   const store = useCustomizeStore()
   const activeDraft = store.activeDraftId
     ? store.drafts[store.activeDraftId]
@@ -123,328 +108,126 @@ export function CustomizeDrawer({
 
   if (!open) return null
 
-  const client = getCustomizeClient()
+  const { activeInstanceId, activeRoleId, activeProjectId } = store
+  const actions = customizeActions({
+    instance: activeInstanceId,
+    roleId: activeRoleId,
+    projectId: activeProjectId,
+    workspaceId: store.activeWorkspaceId,
+  })
   const draftList = Object.values(store.drafts).sort(
     (a, b) => b.updatedAt - a.updatedAt,
   )
+  const settingsRef = `settings:${activeInstanceId}`
+  const currentSettings = store.settingsByRef[settingsRef] ?? {}
+  const edited = !activeDraft || !sameFields(fields, editorFields(activeDraft))
 
-  const saveScreen = async () => {
-      const parsedSchema = JSON.parse(settingsSchemaJson) as BundleSettingSpec[]
-      const existingForVariant = store.drafts[`draft-${moduleId}`]
-      const authored = await authorCustomizeDraft(client, {
-        owner: store.activeOwner,
-        instance: store.activeInstanceId,
-        projectId: store.activeProjectId,
-        roleId: store.activeRoleId || REVIEW_ROLE_ID,
-        name,
-        requestText: name,
-        variantId: moduleId,
-        existingDraftRevision: existingForVariant?.draft.draftRevision,
-        skipVariantFork: Boolean(existingForVariant),
-        expectedRoot: store.root,
-        bundleInput: {
-          moduleId,
-          version: '1.0.0',
-          roleId: store.activeRoleId || REVIEW_ROLE_ID,
-          roleVersion: REVIEW_ROLE_VERSION,
-          entryPoint: 'index.js',
-          exportFunction: exportFn,
-          files: {
-            'module.json': JSON.stringify({
-              id: moduleId,
-              version: '1.0.0',
-              roleId: store.activeRoleId || REVIEW_ROLE_ID,
-              roleVersion: REVIEW_ROLE_VERSION,
-              operations: [...REVIEW_REQUIRED_OPERATIONS],
-              settings: parsedSchema,
-            }),
-            ...(indexHtml.trim() ? { 'index.html': indexHtml } : {}),
-            'index.js': indexJs,
-          },
-          settingsSchema: parsedSchema,
-          requestedCapabilities: ['scm.read'],
-          declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+  const saveScreen = async (): Promise<StoredCustomizeDraft> => {
+    const settingsSchema = JSON.parse(settingsSchemaJson) as BundleSettingSpec[]
+    const operations = [...REVIEW_REQUIRED_OPERATIONS]
+    const version = '1.0.0'
+    const record = await actions.author({
+      variantId: moduleId,
+      name,
+      requestText: name,
+      bundle: {
+        moduleId,
+        version,
+        entryPoint: 'index.js',
+        exportFunction: exportFn,
+        files: {
+          'module.json': JSON.stringify({
+            id: moduleId,
+            version,
+            roleId: activeRoleId,
+            roleVersion: REVIEW_ROLE_VERSION,
+            operations,
+            settings: settingsSchema,
+          }),
+          ...(indexHtml.trim() ? { 'index.html': indexHtml } : {}),
+          'index.js': indexJs,
         },
-      })
-      store.setRoot(authored.root)
-      const record: StoredCustomizeDraft = {
-        draft: authored.draft,
-        bundle: authored.bundle,
-        revision: authored.revision,
-        updatedAt: Date.now(),
-      }
-      loaded.current = { id: record.draft.draftId, fields }
-      store.saveDraft(record)
-      return { record, root: authored.root }
+        settingsSchema,
+        declaredOperations: operations,
+      },
+    })
+    loaded.current = { id: record.draft.draftId, fields }
+    return record
   }
 
   /** The draft as the editor shows it, saved first when the two differ. */
-  const onScreen = async (): Promise<{
-    record: StoredCustomizeDraft
-    root: typeof store.root
-  }> =>
-    activeDraft && sameFields(fields, editorFields(activeDraft))
-      ? { record: activeDraft, root: store.root }
-      : saveScreen()
+  const onScreen = async () =>
+    activeDraft && !edited ? activeDraft : saveScreen()
 
-  const handleSaveDraft = async () => {
+  /** Runs one button's work and says how it went. */
+  const run = async (work: () => Promise<string>) => {
     setBusy(true)
     setFeedback(null)
     try {
-      const { record } = await saveScreen()
-      setFeedback({
-        tone: 'info',
-        text: `Draft saved (${record.bundle.artifactDigest.slice(0, 19)}…). Reopenable independently of chat.`,
-      })
+      setFeedback({ tone: 'info', text: await work() })
     } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
+      setFeedback({ tone: 'error', text: errorText(err) })
     } finally {
       setBusy(false)
     }
   }
 
-  const handleEvaluate = async () => {
-    if (!activeDraft) return
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const { record } = await onScreen()
-      const res = await evaluateCustomizeDraft(client, {
-        bundle: record.bundle,
-        revision: record.revision,
-      })
-      store.setRoot(res.root)
-      store.saveDraft({
-        ...record,
-        evaluation: res.report,
-        updatedAt: Date.now(),
-      })
-      setFeedback({
-        tone: res.installable ? 'info' : 'error',
-        text: res.installable
-          ? `Evaluation passed (${res.report.passed.length} checks). Ready to preview, save, or activate.`
-          : `Evaluation refused: ${res.localEvaluation.errors.join('; ')}`,
-      })
-    } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
+  const handleSaveDraft = () =>
+    run(async () => {
+      const { bundle } = await saveScreen()
+      return `Draft saved (${bundle.artifactDigest.slice(0, 19)}…). Reopenable independently of chat.`
+    })
 
-  const handleStartPreview = async () => {
-    if (!activeDraft) return
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const { record: draft, root } = await onScreen()
-      store.setRoot(root)
-      const sessionId = `preview-${draft.draft.draftId}-${Date.now()}`
-      const surfaceId = `compare-${store.activeInstanceId}`
-      const res = await client.previewStart({
-        draftId: draft.draft.draftId,
-        draftRevision: draft.draft.draftRevision,
-        mode: 'live_read',
-        inputRefs: draft.draft.inputRefs,
-        sessionId,
-        surfaceId,
-      })
-      store.setRoot(res.root)
-      store.startComparePreview({
-        sessionId: res.session.sessionId,
-        surfaceId: res.session.surfaceId,
-        mode: res.session.mode,
-        draftId: draft.draft.draftId,
-        bundle: draft.bundle,
-        revision: draft.revision,
-        journal: [],
-      })
-      setFeedback({
-        tone: 'info',
-        text: 'Compare preview started in isolated read-only mode.',
-      })
-    } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleInstallOnly = async () => {
-    if (
-      !activeDraft?.evaluation ||
-      !sameFields(fields, editorFields(activeDraft))
-    ) {
-      setFeedback({
-        tone: 'error',
-        text: 'Evaluate the draft before saving for later.',
-      })
-      return
-    }
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const res = await installCustomizeVariant(client, {
-        expectedRoot: store.root,
-        revision: activeDraft.revision,
-        evaluation: activeDraft.evaluation,
-        fromDraft: {
-          draftId: activeDraft.draft.draftId,
-          draftRevision: activeDraft.draft.draftRevision,
-        },
-      })
-      store.setRoot(res.root)
-      store.saveDraft({ ...activeDraft, installed: true, updatedAt: Date.now() })
-      setFeedback({
-        tone: 'info',
-        text: 'Saved for later (installed without activating or changing current view).',
-      })
-    } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handleBind = async (scopeChoice: 'use_here' | 'my_project') => {
-    if (!activeDraft) return
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const { record: draft, root } = await onScreen()
-      let currentRoot = root
-      if (!draft.installed) {
-        const evalRes = draft.evaluation
-          ? {
-              report: draft.evaluation,
-              installable: draft.evaluation.failed.length === 0,
-              root: currentRoot,
-              localEvaluation: { ok: true, errors: [] as string[] },
-            }
-          : await evaluateCustomizeDraft(client, {
-              bundle: draft.bundle,
-              revision: draft.revision,
-            })
-        if (!evalRes.installable) {
-          throw new Error(
-            evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.',
-          )
-        }
-        const installed = await installCustomizeVariant(client, {
-          expectedRoot: evalRes.root,
-          revision: draft.revision,
-          evaluation: evalRes.report,
-          fromDraft: {
-            draftId: draft.draft.draftId,
-            draftRevision: draft.draft.draftRevision,
-          },
-        })
-        currentRoot = installed.root
-        store.setRoot(installed.root)
-        store.saveDraft({
-          ...draft,
-          evaluation: evalRes.report,
-          installed: true,
-          updatedAt: Date.now(),
-        })
+  const handleEvaluate = () =>
+    run(async () => {
+      const result = await actions.evaluate(await onScreen())
+      if (!result.installable) {
+        throw new Error(`Evaluation refused: ${result.errors.join('; ')}`)
       }
-      const bound = await activateCustomizeBinding(client, {
-        expectedRoot: currentRoot,
-        owner: store.activeOwner,
-        instance: store.activeInstanceId,
-        roleId: store.activeRoleId || REVIEW_ROLE_ID,
-        projectId: store.activeProjectId,
-        scopeChoice,
-        revision: {
-          variant: draft.revision.variantId,
-          revision: draft.revision.revisionId,
-        },
-      })
-      store.setRoot(bound.root)
-      const revDelta = bound.reverse ?? bound.delta
-      if (revDelta) store.recordReverseDelta(store.activeInstanceId, revDelta)
-      store.noteProjectChoice(
-        store.activeInstanceId,
-        scopeChoice === 'my_project',
-      )
-      store.stopComparePreview()
-      store.triggerResolutionRefresh()
-      setFeedback({
-        tone: 'info',
-        text:
-          scopeChoice === 'my_project'
-            ? `Activated for My project (${store.activeProjectName ?? store.activeProjectId}).`
-            : `Activated for Use here (instance ${store.activeInstanceId}).`,
-      })
-    } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
+      return `Evaluation passed (${result.report.passed.length} checks). Ready to preview, save, or activate.`
+    })
 
-  const settingsRef = `settings:${store.activeInstanceId}`
-  const currentSettings = store.settingsByRef[settingsRef] ?? {}
+  const handleStartPreview = () =>
+    run(async () => {
+      await actions.startPreview(await onScreen())
+      return 'Compare preview started in isolated read-only mode.'
+    })
 
-  const handleUpdateSetting = async (key: string, value: unknown) => {
-    const nextValues = { ...currentSettings, [key]: value }
-    store.setSettingsValues(settingsRef, nextValues)
-    onSettingsApplied?.(settingsRef, nextValues)
-    try {
-      const saved = await client.putSettings(settingsRef, {
-        requestId: `settings-${settingsRef}-${Date.now()}`,
-        expectedRoot: store.root,
-        values: nextValues,
-      })
-      store.setRoot(saved.root)
-      store.setSettingsValues(settingsRef, saved.values)
-    } catch (err: unknown) {
+  const handleInstallOnly = () =>
+    run(async () => {
+      if (edited || !activeDraft.evaluation) {
+        throw new Error('Evaluate the draft before saving for later.')
+      }
+      await actions.install(activeDraft)
+      return 'Saved for later (installed without activating or changing current view).'
+    })
+
+  const handleBind = (scopeChoice: 'use_here' | 'my_project') =>
+    run(async () => {
+      await actions.select(await onScreen(), scopeChoice)
+      return scopeChoice === 'my_project'
+        ? `Activated for My project (${store.activeProjectName ?? activeProjectId}).`
+        : `Activated for Use here (instance ${activeInstanceId}).`
+    })
+
+  const handleUpdateSetting = (key: string, value: unknown) =>
+    actions.changeSetting(settingsRef, key, value).catch((err: unknown) =>
       setFeedback({
         tone: 'error',
-        text: `Setting not saved: ${err instanceof Error ? err.message : String(err)}`,
-      })
-    }
-  }
+        text: `Setting not saved: ${errorText(err)}`,
+      }),
+    )
 
-  const handleExtractAsBlock = async () => {
-    if (!activeDraft) return
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const extracted = await useBlockReuseStore
+  const handleExtractAsBlock = () =>
+    run(async () => {
+      const { definitionId, revisionId, operations } = await useBlockReuseStore
         .getState()
         .extractCustomizeBundle({
-          bundle: activeDraft.bundle,
+          bundle: (await onScreen()).bundle,
           settingsOverrides: currentSettings,
         })
-      setFeedback({
-        tone: 'info',
-        text: `Extracted reusable block ${extracted.definitionId}@${extracted.revisionId} (${extracted.operations.map((o) => o.name).join(', ')}).`,
-      })
-    } catch (err: unknown) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      })
-    } finally {
-      setBusy(false)
-    }
-  }
+      return `Extracted reusable block ${definitionId}@${revisionId} (${operations.map((o) => o.name).join(', ')}).`
+    })
 
   return (
     <aside
@@ -485,16 +268,27 @@ export function CustomizeDrawer({
           <h3 className="font-medium text-ink">Why this version</h3>
           <p className="mt-1 text-ink-muted">
             {resolution
-              ? describeWinningRule(resolution.winningRule, store.activeProjectName)
+              ? describeWinningRule(
+                  resolution.winningRule,
+                  store.activeProjectName,
+                )
               : 'Shipped default (original)'}
           </p>
           <p className="mt-1 text-[11px] text-ink-muted">
-            Contract: <span className="font-mono">{store.activeRoleId}@{REVIEW_ROLE_VERSION}</span> ·
-            Required ops:{' '}
-            <span className="font-mono">{REVIEW_REQUIRED_OPERATIONS.join(', ')}</span>
+            Contract:{' '}
+            <span className="font-mono">
+              {store.activeRoleId}@{REVIEW_ROLE_VERSION}
+            </span>{' '}
+            · Required ops:{' '}
+            <span className="font-mono">
+              {REVIEW_REQUIRED_OPERATIONS.join(', ')}
+            </span>
           </p>
           <p className="mt-0.5 text-[11px] text-ink-muted">
-            Requested reads: <span className="font-mono">scm.read (authorized checkout only)</span>
+            Requested reads:{' '}
+            <span className="font-mono">
+              scm.read (authorized checkout only)
+            </span>
           </p>
         </section>
 
@@ -532,8 +326,13 @@ export function CustomizeDrawer({
             Variant draft source
           </h3>
 
-          <label htmlFor={`${idPrefix}-module-id`} className="flex flex-col gap-1">
-            <span className="text-ink-muted">Module ID (must not start with theorem.)</span>
+          <label
+            htmlFor={`${idPrefix}-module-id`}
+            className="flex flex-col gap-1"
+          >
+            <span className="text-ink-muted">
+              Module ID (must not start with theorem.)
+            </span>
             <input
               id={`${idPrefix}-module-id`}
               type="text"
@@ -589,7 +388,10 @@ export function CustomizeDrawer({
             />
           </label>
 
-          <label htmlFor={`${idPrefix}-settings`} className="flex flex-col gap-1">
+          <label
+            htmlFor={`${idPrefix}-settings`}
+            className="flex flex-col gap-1"
+          >
             <span className="text-ink-muted">Typed settings schema (JSON)</span>
             <textarea
               id={`${idPrefix}-settings`}
@@ -612,7 +414,11 @@ export function CustomizeDrawer({
               const sid = `${idPrefix}-val-${spec.name}`
               const val = currentSettings[spec.name] ?? spec.default ?? ''
               return (
-                <label key={spec.name} htmlFor={sid} className="flex flex-col gap-1">
+                <label
+                  key={spec.name}
+                  htmlFor={sid}
+                  className="flex flex-col gap-1"
+                >
                   <span className="text-ink-muted">{spec.label}</span>
                   <input
                     id={sid}
@@ -724,7 +530,8 @@ export function CustomizeDrawer({
             data-slot="drawer-use-project"
             onClick={() => void handleBind('my_project')}
           >
-            My project{store.activeProjectName ? ` (${store.activeProjectName})` : ''}
+            My project
+            {store.activeProjectName ? ` (${store.activeProjectName})` : ''}
           </Button>
         )}
       </footer>

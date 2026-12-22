@@ -138,7 +138,8 @@ export function CustomizeHostBar({
           >
             {settingsSchema.map((spec) => {
               const inputId = `${barId}-setting-${spec.name}`
-              const currentValue = settingsValues[spec.name] ?? spec.default ?? ''
+              const currentValue =
+                settingsValues[spec.name] ?? spec.default ?? ''
               if (spec.kind === 'boolean') {
                 return (
                   <label
@@ -309,11 +310,13 @@ export function CustomizeHostBar({
           <p className="font-medium">{winningSummary}</p>
           {resolution?.desired && (
             <p className="text-ink-muted">
-              Desired: {resolution.desired.variant}@{resolution.desired.revision}
+              Desired: {resolution.desired.variant}@
+              {resolution.desired.revision}
             </p>
           )}
           <p className="text-ink-muted">
-            Effective: {activeModuleId} ({resolution?.effective.artifactDigest ?? 'shipped'})
+            Effective: {activeModuleId} (
+            {resolution?.effective.artifactDigest ?? 'shipped'})
           </p>
           {resolution && resolution.fallbacks.length > 0 && (
             <p className="text-ochre-ink">

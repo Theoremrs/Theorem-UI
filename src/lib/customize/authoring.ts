@@ -15,7 +15,10 @@ import {
   BUNDLE_EVAL_DEFAULT_DEADLINE_MS,
   runQuickJsBundleExport,
 } from './quickjs-sandbox'
-import type { PureBundleEvalResult, PureBundleEvalTask } from './quickjs-sandbox'
+import type {
+  PureBundleEvalResult,
+  PureBundleEvalTask,
+} from './quickjs-sandbox'
 import {
   BROWSER_TARGET_PROFILE,
   CUSTOMIZE_SCHEMA_VERSION,
@@ -91,7 +94,11 @@ export async function buildArtifactBundle(
     ...(compiled !== undefined ? { compiled: { [entryPoint]: compiled } } : {}),
     settingsSchema: [...(input.settingsSchema ?? [])],
     requestedCapabilities: [...(input.requestedCapabilities ?? ['scm.read'])],
-    declaredOperations: [...(input.declaredOperations ?? [])],
+    // Review itself provides these for a bundle it draws.
+    declaredOperations: [
+      ...(input.declaredOperations ??
+        (isHostDrawn({ files }) ? REVIEW_REQUIRED_OPERATIONS : [])),
+    ],
   }
   return {
     artifactDigest: await computeBundleArtifactDigest(record),
@@ -153,9 +160,7 @@ export function composeBundleDocumentHtml(
   const safeEntryCode = entryCode.replaceAll('</script', '<\\/script')
   const injected = [
     `<script>window.__THEOREM_CUSTOMIZE_BUNDLE__ = ${bootstrapJson};</script>`,
-    safeEntryCode
-      ? `<script type="module">\n${safeEntryCode}\n</script>`
-      : '',
+    safeEntryCode ? `<script type="module">\n${safeEntryCode}\n</script>` : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -244,10 +249,13 @@ async function runInBrowserWorker(
   const timeoutMs = task.timeoutMs ?? BUNDLE_EVAL_DEFAULT_DEADLINE_MS
   let worker: Worker
   try {
-    worker = new Worker(new URL('./customize-eval.worker.ts', import.meta.url), {
-      type: 'module',
-      name: 'theorem-customize-eval',
-    })
+    worker = new Worker(
+      new URL('./customize-eval.worker.ts', import.meta.url),
+      {
+        type: 'module',
+        name: 'theorem-customize-eval',
+      },
+    )
   } catch {
     return runQuickJsBundleExport(await getInProcessQuickJs(), task)
   }
@@ -259,7 +267,7 @@ async function runInBrowserWorker(
       rpc,
       'customize.evalPure',
       { task },
-    ) as Promise<PureBundleEvalResult>
+    )
     const timeoutGuard = new Promise<PureBundleEvalResult>((resolve) => {
       hardTimer = setTimeout(() => {
         resolve({
@@ -347,7 +355,8 @@ export async function evaluateBundleOperations(
   const contractCheck = await validateBundleAgainstRole(bundle, {
     expectedRoleId: options.expectedRoleId ?? REVIEW_ROLE_ID,
     expectedRoleVersion: options.expectedRoleVersion ?? REVIEW_ROLE_VERSION,
-    requiredOperations: options.requiredOperations ?? REVIEW_REQUIRED_OPERATIONS,
+    requiredOperations:
+      options.requiredOperations ?? REVIEW_REQUIRED_OPERATIONS,
     renderers: ['web'],
   })
   if (!contractCheck.ok) {
@@ -381,10 +390,11 @@ export async function evaluateBundleOperations(
 
   // A host-drawn bundle is judged by the grouping the Review would draw.
   const execResult = isHostDrawn(bundle)
-    ? await runBundleGrouping(bundle, fixture, mergedSettings).then((grouping) =>
-        grouping.ok
-          ? { ok: true as const, value: { groups: grouping.groups } }
-          : grouping,
+    ? await runBundleGrouping(bundle, fixture, mergedSettings).then(
+        (grouping) =>
+          grouping.ok
+            ? { ok: true as const, value: { groups: grouping.groups } }
+            : grouping,
       )
     : await executeBundleExportPure(bundle, fixture, mergedSettings)
   if (!execResult.ok) {
@@ -488,7 +498,8 @@ export async function authorCustomizeDraft(
   }
 
   const revisionId =
-    input.revisionId ?? `rev-${bundle.artifactDigest.slice('sha256:'.length, 'sha256:'.length + 12)}`
+    input.revisionId ??
+    `rev-${bundle.artifactDigest.slice('sha256:'.length, 'sha256:'.length + 12)}`
   const draftId = input.draftId ?? `draft-${input.variantId}`
   const expectedDraftRevision = input.existingDraftRevision ?? 0
   const scope: ScopeKey = input.scope ?? {
@@ -592,8 +603,7 @@ export async function evaluateCustomizeDraft(
     requestChecks: local.requestChecks,
   })
   const installable =
-    local.ok &&
-    (res.installable ?? res.report.failed.length === 0)
+    local.ok && (res.installable ?? res.report.failed.length === 0)
   return {
     report: res.report,
     installable,
@@ -617,7 +627,8 @@ export async function installCustomizeVariant(
   },
 ): Promise<{ root: SyncCursor; activated: false }> {
   const res = await client.variantInstall({
-    requestId: input.requestId ?? `install-${input.revision.revisionId}-${Date.now()}`,
+    requestId:
+      input.requestId ?? `install-${input.revision.revisionId}-${Date.now()}`,
     expectedRoot: input.expectedRoot,
     revision: input.revision,
     evaluation: input.evaluation,
@@ -666,7 +677,8 @@ export async function activateCustomizeBinding(
     selector = { kind: 'instance', instance: input.instance }
   }
   const attemptId =
-    input.attemptId ?? `attempt-${input.instance}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    input.attemptId ??
+    `attempt-${input.instance}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   const choice: BindingChoice = { kind: 'revision', revision: input.revision }
   const res = await client.bindingSet({
     requestId: input.requestId ?? `bind-${attemptId}`,
@@ -677,9 +689,8 @@ export async function activateCustomizeBinding(
     targets: [input.instance],
     attemptId,
   })
-  const reverse = (res.reverse ??
-    res.delta ??
-    res.attempt?.reverseDelta) as BindingDelta | undefined
+  const reverse = (res.reverse ?? res.delta ?? res.attempt?.reverseDelta) as
+    BindingDelta | undefined
   return {
     attemptId,
     scope,

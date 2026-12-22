@@ -22,12 +22,9 @@ import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
+import { customizeActions } from '@/lib/customize/actions'
 import {
-  activateCustomizeBinding,
-  evaluateCustomizeDraft,
   executeBundleExportPure,
-  installCustomizeVariant,
-  restoreCustomizeRole,
   runBundleGrouping,
 } from '@/lib/customize/authoring'
 import { getCustomizeClient } from '@/lib/customize/client'
@@ -39,11 +36,7 @@ import {
   reviewInstanceId,
   validateBundleAgainstRole,
 } from '@/lib/customize/contracts'
-import type {
-  CustomizeArtifactBundle,
-  ResolutionResult,
-  ScopeKey,
-} from '@/lib/customize/contracts'
+import type { CustomizeArtifactBundle } from '@/lib/customize/contracts'
 import { SafeBoundarySwapController } from '@/lib/customize/controller'
 import type { SafeBoundaryStatus } from '@/lib/customize/controller'
 import { isHostDrawn } from '@/lib/customize/grouping'
@@ -137,9 +130,7 @@ export function RoleModuleHost({
   const drawerOpenForMe =
     customizeState.drawerOpen && customizeState.activeInstanceId === instanceId
 
-  const [resolution, setResolution] = useState<ResolutionResult | null>(
-    () => customizeState.resolutions[instanceId] ?? null,
-  )
+  const resolution = customizeState.resolutions[instanceId] ?? null
   const [activeBundle, setActiveBundle] =
     useState<CustomizeArtifactBundle | null>(null)
   const [unknownRoleError, setUnknownRoleError] = useState<string | null>(null)
@@ -177,7 +168,8 @@ export function RoleModuleHost({
     instanceId: string
     controller: SafeBoundarySwapController
   } | null>(null)
-  const swapController = held?.instanceId === instanceId ? held.controller : null
+  const swapController =
+    held?.instanceId === instanceId ? held.controller : null
   useEffect(() => {
     if (!instanceId) return
     const controller = new SafeBoundarySwapController({
@@ -280,8 +272,9 @@ export function RoleModuleHost({
             })
         }
         useCustomizeStore.getState().setRoot(described.root)
-        setResolution(described.resolution)
-        useCustomizeStore.getState().setResolution(instanceId, described.resolution)
+        useCustomizeStore
+          .getState()
+          .setResolution(instanceId, described.resolution)
         if (described.hostReceipts) {
           useCustomizeStore
             .getState()
@@ -470,9 +463,7 @@ export function RoleModuleHost({
             viewEmit('added', reference)
             return
           }
-          useComposerReferences
-            .getState()
-            .addForDraft(targetDraftId, reference)
+          useComposerReferences.getState().addForDraft(targetDraftId, reference)
         },
         onVerifiedRefresh: () => {
           const controller = controllerRef.current
@@ -575,250 +566,81 @@ export function RoleModuleHost({
     [projectId, workspaceId, repoId, worktreeId],
   )
 
-  const buildResolutionContext = useCallback(
-    () => ({
-      workspaceId: workspaceId ?? 'workspace',
-      projectId: projectId ?? null,
-      arrangement: null,
-      followsSharedProject: false,
-      followsSharedWorkspace: false,
-      bindingRoot: useCustomizeStore.getState().root,
-    }),
-    [workspaceId, projectId],
-  )
+  const actions = () =>
+    customizeActions({ instance: instanceId, roleId, projectId, workspaceId })
 
-  const instanceScope: ScopeKey = {
-    kind: 'instance',
-    owner,
-    instance: instanceId,
+  /** Runs one command and says on the bar how it went. */
+  const run = async (work: () => Promise<string | null>, refusal: string) => {
+    try {
+      setStatusMessage(await work())
+    } catch (err: unknown) {
+      setStatusMessage(`${refusal}: ${errorText(err)}`)
+    }
   }
 
   const handleUseOriginal = async () => {
     try {
-      const res = await restoreCustomizeRole(getCustomizeClient(), {
-        expectedRoot: useCustomizeStore.getState().root,
-        kind: { kind: 'shipped_default_mask' },
-        scope: instanceScope,
-        selector: { kind: 'instance', instance: instanceId },
-        roleId,
-        instance: instanceId,
-        context: buildResolutionContext(),
-      })
-      useCustomizeStore.getState().setRoot(res.root)
-      if (res.resolution) {
-        setResolution(res.resolution)
-        useCustomizeStore.getState().setResolution(instanceId, res.resolution)
-      }
-      setActiveBundle(null)
-      setStatusMessage('Restored original Review view (masked lower overrides).')
-      useCustomizeStore.getState().triggerResolutionRefresh()
+      await actions().restore('shipped_default_mask')
+      setStatusMessage(
+        'Restored original Review view (masked lower overrides).',
+      )
     } catch (err: unknown) {
       // Even if customize backend/storage fails, host recovery still switches safely.
-      useCustomizeStore.getState().setSessionRecovery(true)
-      setActiveBundle(null)
-      setStatusMessage(
-        `Switched to original locally (${err instanceof Error ? err.message : String(err)}).`,
-      )
+      actions().recoverSession()
+      setStatusMessage(`Switched to original locally (${errorText(err)}).`)
     }
+    setActiveBundle(null)
   }
 
-  const handleInherit = async () => {
-    try {
-      const res = await restoreCustomizeRole(getCustomizeClient(), {
-        expectedRoot: useCustomizeStore.getState().root,
-        kind: { kind: 'use_inherited' },
-        scope: instanceScope,
-        selector: { kind: 'instance', instance: instanceId },
-        roleId,
-        instance: instanceId,
-        context: buildResolutionContext(),
-      })
-      useCustomizeStore.getState().setRoot(res.root)
-      if (res.resolution) {
-        setResolution(res.resolution)
-        useCustomizeStore.getState().setResolution(instanceId, res.resolution)
-      }
-      setStatusMessage('Cleared instance override; inheriting from broader scope.')
-      useCustomizeStore.getState().triggerResolutionRefresh()
-    } catch (err: unknown) {
-      setStatusMessage(
-        `Inherit failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-  }
+  const handleInherit = () =>
+    run(async () => {
+      await actions().restore('use_inherited')
+      return 'Cleared instance override; inheriting from broader scope.'
+    }, 'Inherit failed')
 
-  const handleUndo = async () => {
-    const reverse =
-      useCustomizeStore.getState().lastReverseDeltaByInstance[instanceId]
-    if (!reverse) return
-    try {
-      const res = await restoreCustomizeRole(getCustomizeClient(), {
-        expectedRoot: useCustomizeStore.getState().root,
-        kind: { kind: 'undo_last_customization', reverse },
-        scope: reverse.scope,
-        selector: reverse.selector,
-        roleId,
-        instance: instanceId,
-        context: buildResolutionContext(),
-      })
-      useCustomizeStore.getState().setRoot(res.root)
-      if (res.resolution) {
-        setResolution(res.resolution)
-        useCustomizeStore.getState().setResolution(instanceId, res.resolution)
-      }
-      setStatusMessage('Undid last customization (user files and drafts preserved).')
-      useCustomizeStore.getState().triggerResolutionRefresh()
-    } catch (err: unknown) {
-      setStatusMessage(
-        `Undo refused: ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-  }
+  const handleUndo = () =>
+    run(async () => {
+      await actions().restore('undo_last_customization')
+      return 'Undid last customization (user files and drafts preserved).'
+    }, 'Undo refused')
 
   const handleRecoverSession = () => {
-    // Pure host recovery: requires ZERO writes to customize store/storage (BS-011, V1-17).
-    useCustomizeStore.getState().setSessionRecovery(true)
-    useCustomizeStore.getState().stopComparePreview()
+    actions().recoverSession()
     setActiveBundle(null)
-    setStatusMessage('Session recovery active: showing shipped original Review.')
+    setStatusMessage(
+      'Session recovery active: showing shipped original Review.',
+    )
   }
 
-  const handleSettingChange = (key: string, value: unknown) => {
-    const next = { ...settingsValues, [key]: value }
-    useCustomizeStore.getState().setSettingsValues(settingsRef, next)
-    void getCustomizeClient()
-      .putSettings(settingsRef, {
-        requestId: `settings-${settingsRef}-${Date.now()}`,
-        expectedRoot: useCustomizeStore.getState().root,
-        values: next,
-      })
-      .then((saved) => {
-        useCustomizeStore.getState().setRoot(saved.root)
-        useCustomizeStore.getState().setSettingsValues(settingsRef, saved.values)
-      })
-      .catch((err: unknown) => {
-        setStatusMessage(`Setting not saved: ${errorText(err)}`)
-      })
-  }
-
-  const ensurePreviewVariantInstalled = async () => {
-    if (!activePreview) throw new Error('No active preview session.')
-    const client = getCustomizeClient()
-    const store = useCustomizeStore.getState()
-    let currentRoot = store.root
-    const draft = store.drafts[activePreview.draftId]
-    if (!draft?.installed) {
-      const targetBundle = draft?.bundle ?? activePreview.bundle
-      const targetRevision = draft?.revision ?? activePreview.revision
-      const evalRes = draft?.evaluation
-        ? {
-            report: draft.evaluation,
-            installable: draft.evaluation.failed.length === 0,
-            root: currentRoot,
-            localEvaluation: { ok: true, errors: [] as string[] },
-          }
-        : await evaluateCustomizeDraft(client, {
-            bundle: targetBundle,
-            revision: targetRevision,
-          })
-      if (!evalRes.installable) {
-        throw new Error(
-          evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.',
-        )
-      }
-      const installed = await installCustomizeVariant(client, {
-        expectedRoot: evalRes.root,
-        revision: targetRevision,
-        evaluation: evalRes.report,
-        fromDraft: draft
-          ? {
-              draftId: draft.draft.draftId,
-              draftRevision: draft.draft.draftRevision,
-            }
-          : null,
-      })
-      currentRoot = installed.root
-      useCustomizeStore.getState().setRoot(installed.root)
-      if (draft) {
-        useCustomizeStore.getState().saveDraft({
-          ...draft,
-          evaluation: evalRes.report,
-          installed: true,
-          updatedAt: Date.now(),
-        })
-      }
-    }
-    return { client, currentRoot }
-  }
-
-  const handleSaveForLaterFromPreview = async () => {
-    if (!activePreview) return
-    try {
-      await ensurePreviewVariantInstalled()
-      useCustomizeStore.getState().stopComparePreview()
-      setStatusMessage('Saved for later (installed without activating).')
-    } catch (err: unknown) {
-      setStatusMessage(
-        `Save for later refused: ${err instanceof Error ? err.message : String(err)}`,
+  const handleSettingChange = (key: string, value: unknown) =>
+    actions()
+      .changeSetting(settingsRef, key, value)
+      .catch((err: unknown) =>
+        setStatusMessage(`Setting not saved: ${errorText(err)}`),
       )
-    }
-  }
 
-  const handleActivateFromPreview = async (
-    scopeChoice: 'use_here' | 'my_project',
-  ) => {
-    if (!activePreview) return
-    if (scopeChoice === 'my_project' && !projectId) return
-    try {
-      const { client, currentRoot } = await ensurePreviewVariantInstalled()
+  const handleSaveForLaterFromPreview = () =>
+    run(async () => {
+      const act = actions()
+      await act.install(act.previewed())
+      await act.stopPreview()
+      return 'Saved for later (installed without activating).'
+    }, 'Save for later refused')
 
-      const res = await activateCustomizeBinding(client, {
-        expectedRoot: currentRoot,
-        owner,
-        instance: instanceId,
-        roleId,
-        projectId,
-        scopeChoice,
-        revision: {
-          variant: activePreview.revision.variantId,
-          revision: activePreview.revision.revisionId,
-        },
-      })
-      useCustomizeStore
+  const handleActivateFromPreview = (scopeChoice: 'use_here' | 'my_project') =>
+    run(async () => {
+      const act = actions()
+      await act.select(act.previewed(), scopeChoice)
+      return null
+    }, 'Activation refused')
+
+  const handleExtractAsBlock = (bundle: CustomizeArtifactBundle) =>
+    run(async () => {
+      const { definitionId, revisionId } = await useBlockReuseStore
         .getState()
-        .noteProjectChoice(instanceId, scopeChoice === 'my_project')
-      useCustomizeStore.getState().setRoot(res.root)
-      const revDelta = res.reverse ?? res.delta
-      if (revDelta) {
-        useCustomizeStore.getState().recordReverseDelta(instanceId, revDelta)
-      }
-      useCustomizeStore.getState().stopComparePreview()
-      useCustomizeStore.getState().triggerResolutionRefresh()
-    } catch (err: unknown) {
-      setStatusMessage(
-        `Activation refused: ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-  }
-
-  const handleExtractAsBlock = async () => {
-    if (!activeBundle) return
-    try {
-      const extracted = await useBlockReuseStore
-        .getState()
-        .extractCustomizeBundle({
-          bundle: activeBundle,
-          settingsOverrides: settingsValues,
-        })
-      setStatusMessage(
-        `Extracted block ${extracted.definitionId}@${extracted.revisionId}.`,
-      )
-    } catch (err: unknown) {
-      setStatusMessage(
-        `Extract failed: ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
-  }
+        .extractCustomizeBundle({ bundle, settingsOverrides: settingsValues })
+      return `Extracted block ${definitionId}@${revisionId}.`
+    }, 'Extract failed')
 
   const isCustomized = !sessionRecoveryActive && activeBundle !== null
   const activeModuleId = isCustomized ? activeBundle.moduleId : roleId
@@ -909,7 +731,9 @@ export function RoleModuleHost({
             useCustomizeStore.getState().setSessionRecovery(false)
           }
           onSettingChange={handleSettingChange}
-          onExtractAsBlock={() => void handleExtractAsBlock()}
+          onExtractAsBlock={() =>
+            activeBundle && void handleExtractAsBlock(activeBundle)
+          }
         />
       )}
 
@@ -1013,9 +837,9 @@ export function RoleModuleHost({
             projectId={projectId}
             installable={Boolean(
               activePreview &&
-                (customizeState.drafts[activePreview.draftId]?.evaluation
-                  ?.failed.length === 0 ||
-                  !customizeState.drafts[activePreview.draftId]?.evaluation),
+              (customizeState.drafts[activePreview.draftId]?.evaluation?.failed
+                .length === 0 ||
+                !customizeState.drafts[activePreview.draftId]?.evaluation),
             )}
             onSaveForLater={() => {
               void handleSaveForLaterFromPreview()
@@ -1027,16 +851,11 @@ export function RoleModuleHost({
               void handleActivateFromPreview('my_project')
             }}
             onCancel={() => {
-              if (!activePreview) return
-              void getCustomizeClient()
-                .previewStop({
-                  sessionId: activePreview.sessionId,
-                  released: [activePreview.surfaceId],
-                })
-                .catch((err: unknown) => {
-                  setStatusMessage(`Preview not closed: ${errorText(err)}`)
-                })
-              useCustomizeStore.getState().stopComparePreview()
+              void actions()
+                .stopPreview()
+                .catch((err: unknown) =>
+                  setStatusMessage(`Preview not closed: ${errorText(err)}`),
+                )
             }}
           />
         </div>

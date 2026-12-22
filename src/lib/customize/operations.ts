@@ -2,33 +2,20 @@
 // mirroring src/lib/blocks/app-operations.ts & src/lib/workbench/agent/operations.ts.
 // Callable BOTH by the Theorem agent during a chat turn AND directly through the
 // public Customize SDK without private imports or special-cased presets.
-import type { ThreadMessage } from '@assistant-ui/react'
-import { useEffect } from 'react'
-import { mutate, theorem } from '@/lib/theorem/client'
-import {
-  activateCustomizeBinding,
-  authorCustomizeDraft,
-  evaluateCustomizeDraft,
-  installCustomizeVariant,
-  restoreCustomizeRole,
-} from './authoring'
-import type { AuthorBundleInput } from './authoring'
+import { useClientOperation } from '@/lib/theorem/client-operations'
+import type {
+  ClientOperationAnswer,
+  ClientOperationRequest,
+  ThreadSource,
+} from '@/lib/theorem/client-operations'
+import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
+import { CustomizeNotReady, customizeActions } from './actions'
+import type { CustomizeTarget, RestoreName } from './actions'
 import { getCustomizeClient } from './client'
 import type { CustomizeClient } from './client'
-import {
-  BROWSER_TARGET_PROFILE,
-  REVIEW_ROLE_ID,
-  REVIEW_ROLE_VERSION,
-} from './contracts'
-import type {
-  BindingSelector,
-  BundleSettingSpec,
-  RestoreKind,
-  ScopeKey,
-  SyncCursor,
-} from './contracts'
+import type { BundleSettingSpec } from './contracts'
 import { pickReviewHandle, useCustomizeStore } from './store'
-import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
+import type { StoredCustomizeDraft } from './store'
 
 export const CUSTOMIZE_OPERATE = 'customize.operate'
 
@@ -114,541 +101,234 @@ export function customizeTurnOptions(): {
   return active ? { clientOperations: CUSTOMIZE_OPERATIONS } : {}
 }
 
-export interface CustomizeOperationRequest {
-  readonly runId: string
-  readonly requestRef: string
-  readonly operation: string
+interface ActionInput {
   readonly args: Record<string, unknown>
-  readonly expectedRevision: number
+  readonly target: CustomizeTarget
+  readonly actions: ReturnType<typeof customizeActions>
 }
 
-export interface CustomizeOperationAnswer {
-  readonly outcome: 'applied' | 'rejected' | 'failed'
-  readonly reason?: string
-  readonly result?: Record<string, unknown>
+type ActionResult = Record<string, unknown>
+
+/** The engine checks argument types; these read what a caller may leave out. */
+const text = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined
+
+const record = <T = unknown>(value: unknown): Record<string, T> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, T>)
+    : undefined
+
+/** The draft the caller names, else the one last worked on. */
+function namedDraft({
+  draftId,
+}: Record<string, unknown>): StoredCustomizeDraft {
+  const { drafts, activeDraftId } = useCustomizeStore.getState()
+  const id = text(draftId) ?? activeDraftId ?? ''
+  const stored = drafts[id]
+  if (!stored) throw new CustomizeNotReady(`Unknown customize draft "${id}".`)
+  return stored
+}
+
+const currentRoot = () => useCustomizeStore.getState().root
+
+type CustomizeAction =
+  (typeof CUSTOMIZE_OPERATIONS)[0]['inputSchema']['properties']['action']['enum'][number]
+
+const ACTIONS: Record<
+  CustomizeAction,
+  (input: ActionInput) => Promise<ActionResult>
+> = {
+  describe: async ({ actions }) => {
+    const { contract, resolution, requiredOperations, root } =
+      await actions.describe()
+    return {
+      role: contract.roleId,
+      version: contract.version,
+      effective: resolution.effective,
+      winningRule: resolution.winningRule,
+      requiredOperations: requiredOperations.map((o) => o.actionId),
+      root,
+    }
+  },
+
+  author_draft: async ({ args, target, actions }) => {
+    const moduleId = text(args.moduleId) ?? ''
+    const { draft, revision, bundle } = await actions.author({
+      variantId: text(args.variantId) ?? moduleId,
+      draftId: text(args.draftId),
+      name: text(args.name) ?? moduleId,
+      requestText: text(args.requestText) ?? `Customize ${target.roleId}`,
+      bundle: {
+        moduleId,
+        version: text(args.version),
+        entryPoint: text(args.entryPoint),
+        exportFunction: text(args.exportFunction) ?? 'groupChanges',
+        files: record<string>(args.files) ?? {},
+        settingsSchema: args.settingsSchema as BundleSettingSpec[] | undefined,
+        declaredOperations: args.declaredOperations as string[] | undefined,
+      },
+    })
+    return {
+      draftId: draft.draftId,
+      draftRevision: draft.draftRevision,
+      variantId: revision.variantId,
+      revisionId: revision.revisionId,
+      artifactDigest: bundle.artifactDigest,
+      sourceDigest: bundle.sourceDigest,
+      root: currentRoot(),
+    }
+  },
+
+  evaluate: async ({ args, actions }) => {
+    const { installable, report, errors } = await actions.evaluate(
+      namedDraft(args),
+    )
+    if (!installable) {
+      throw new CustomizeNotReady(errors.join('; ') || 'Evaluation failed.')
+    }
+    return { installable, report, errors, root: currentRoot() }
+  },
+
+  preview_start: async ({ args, actions }) => ({
+    session: await actions.startPreview(namedDraft(args)),
+    performsRealEffects: false,
+  }),
+
+  preview_stop: async ({ actions }) => {
+    await actions.stopPreview()
+    return { stopped: true }
+  },
+
+  install: async ({ args, actions }) => {
+    const stored = namedDraft(args)
+    if (!stored.evaluation) {
+      throw new CustomizeNotReady(
+        `Draft "${stored.draft.draftId}" must be evaluated before installation.`,
+      )
+    }
+    await actions.install(stored)
+    return {
+      installed: true,
+      activated: false,
+      revisionId: stored.revision.revisionId,
+      root: currentRoot(),
+    }
+  },
+
+  bind: async ({ args, actions }) => {
+    const { attemptId, scope, root } = await actions.select(
+      namedDraft(args),
+      args.scopeChoice === 'my_project' ? 'my_project' : 'use_here',
+    )
+    return { attemptId, scope, root }
+  },
+
+  set_settings: async ({ args, target, actions }) => {
+    const settingsRef = text(args.settingsRef) ?? `settings:${target.instance}`
+    const values = await actions.saveSettings(
+      settingsRef,
+      record(args.settings) ?? {},
+    )
+    return { settingsRef, values, root: currentRoot() }
+  },
+
+  restore: async ({ args, actions }) => {
+    const kind = (args.restoreKind ?? 'shipped_default_mask') as
+      RestoreName | 'recover_session'
+    if (kind === 'recover_session') {
+      actions.recoverSession()
+      return { recoveredSession: true }
+    }
+    await actions.restore(kind)
+    return { restored: kind, root: currentRoot() }
+  },
+
+  refresh_review: async ({ target: { instance } }) => {
+    const handle = useCustomizeStore.getState().mountedReviewHandles[instance]
+    if (!handle) {
+      throw new CustomizeNotReady(
+        `Review instance "${instance}" is not mounted.`,
+      )
+    }
+    const projection = await handle.refresh()
+    if (!projection) throw new Error('Review could not be refreshed.')
+    return {
+      instance,
+      activeModuleId: handle.getActiveModuleId(),
+      fileCount: projection.files.length,
+      files: projection.files.map((f) => f.path),
+      headOid: projection.headOid,
+    }
+  },
+
+  extract_block: async ({ args }) => {
+    const extracted = await useBlockReuseStore
+      .getState()
+      .extractCustomizeBundle({
+        bundle: namedDraft(args).bundle,
+        definitionId: text(args.moduleId),
+        settingsOverrides: record(args.settings),
+      })
+    return {
+      definitionId: extracted.definitionId,
+      revisionId: extracted.revisionId,
+      operations: extracted.operations.map((o) => o.name),
+      defaults: extracted.defaults,
+    }
+  },
+}
+
+/** The view named by the caller, else the one on screen a person is using. */
+function requestedTarget(args: Record<string, unknown>): CustomizeTarget {
+  const store = useCustomizeStore.getState()
+  const handles = store.mountedReviewHandles
+  const named = text(args.instance)
+  const handle = named
+    ? handles[named]
+    : pickReviewHandle(handles, document.activeElement, store.activeInstanceId)
+  return {
+    instance: named ?? handle?.instanceId ?? store.activeInstanceId,
+    roleId: text(args.roleId) ?? handle?.roleId ?? store.activeRoleId,
+    projectId: handle ? handle.projectId : store.activeProjectId,
+    workspaceId: handle ? handle.workspaceId : store.activeWorkspaceId,
+  }
 }
 
 export async function answerCustomizeRequest(
-  request: CustomizeOperationRequest,
+  request: ClientOperationRequest,
   client: CustomizeClient = getCustomizeClient(),
-): Promise<CustomizeOperationAnswer> {
-  if (request.operation !== CUSTOMIZE_OPERATE) {
+): Promise<ClientOperationAnswer> {
+  const { operation, args } = request
+  if (operation !== CUSTOMIZE_OPERATE) {
     return {
       outcome: 'rejected',
-      reason: `Unsupported customize operation "${request.operation}".`,
+      reason: `Unsupported customize operation "${operation}".`,
     }
   }
-  const args = request.args
-  const action = typeof args.action === 'string' ? args.action : ''
-  const store = useCustomizeStore.getState()
-  const instance =
-    typeof args.instance === 'string' && args.instance
-      ? args.instance
-      : (pickReviewHandle(
-          store.mountedReviewHandles,
-          document.activeElement,
-          store.activeInstanceId,
-        )?.instanceId ?? store.activeInstanceId)
-  const roleId =
-    typeof args.roleId === 'string' && args.roleId
-      ? args.roleId
-      : store.activeRoleId || REVIEW_ROLE_ID
-
-  try {
-    if (action === 'describe') {
-      const workspaceId = store.activeWorkspaceId ?? 'workspace'
-      const described = await client.targetDescribe({
-        role: roleId,
-        instance,
-        context: {
-          workspaceId,
-          projectId: store.activeProjectId ?? null,
-          arrangement: null,
-          followsSharedProject: false,
-          followsSharedWorkspace: false,
-          bindingRoot: store.root,
-        },
-        target: BROWSER_TARGET_PROFILE,
-      })
-      store.setRoot(described.root)
-      store.setResolution(instance, described.resolution)
-      return {
-        outcome: 'applied',
-        result: {
-          role: described.contract.roleId,
-          version: described.contract.version,
-          effective: described.resolution.effective,
-          winningRule: described.resolution.winningRule,
-          requiredOperations: described.requiredOperations.map((o) => o.actionId),
-          root: described.root,
-        },
-      }
-    }
-
-    if (action === 'author_draft') {
-      const moduleId = String(args.moduleId ?? '')
-      const variantId = String(args.variantId ?? moduleId)
-      const files =
-        args.files && typeof args.files === 'object'
-          ? (args.files as Record<string, string>)
-          : {}
-      const bundleInput: AuthorBundleInput = {
-        moduleId,
-        version: typeof args.version === 'string' ? args.version : '1.0.0',
-        roleId,
-        roleVersion: REVIEW_ROLE_VERSION,
-        entryPoint: typeof args.entryPoint === 'string' ? args.entryPoint : 'index.js',
-        exportFunction:
-          typeof args.exportFunction === 'string' ? args.exportFunction : 'groupChanges',
-        files,
-        settingsSchema: Array.isArray(args.settingsSchema)
-          ? (args.settingsSchema as BundleSettingSpec[])
-          : [],
-        declaredOperations: Array.isArray(args.declaredOperations)
-          ? args.declaredOperations.map(String)
-          : [],
-      }
-      const targetDraftId =
-        typeof args.draftId === 'string' && args.draftId
-          ? args.draftId
-          : `draft-${variantId}`
-      const existingDraft = store.drafts[targetDraftId]
-      const authored = await authorCustomizeDraft(client, {
-        owner: store.activeOwner,
-        instance,
-        projectId: store.activeProjectId,
-        roleId,
-        name: typeof args.name === 'string' ? args.name : moduleId,
-        requestText:
-          typeof args.requestText === 'string'
-            ? args.requestText
-            : `Customize ${roleId}`,
-        variantId,
-        draftId: targetDraftId,
-        existingDraftRevision: existingDraft?.draft.draftRevision,
-        skipVariantFork: Boolean(existingDraft),
-        expectedRoot: store.root,
-        bundleInput,
-      })
-      store.setRoot(authored.root)
-      store.saveDraft({
-        draft: authored.draft,
-        bundle: authored.bundle,
-        revision: authored.revision,
-        updatedAt: Date.now(),
-      })
-      return {
-        outcome: 'applied',
-        result: {
-          draftId: authored.draft.draftId,
-          draftRevision: authored.draft.draftRevision,
-          variantId: authored.variantId,
-          revisionId: authored.revisionId,
-          artifactDigest: authored.bundle.artifactDigest,
-          sourceDigest: authored.bundle.sourceDigest,
-          root: authored.root,
-        },
-      }
-    }
-
-    if (action === 'evaluate') {
-      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
-      const stored = store.drafts[draftId]
-      if (!stored) {
-        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
-      }
-      const evalRes = await evaluateCustomizeDraft(client, {
-        bundle: stored.bundle,
-        revision: stored.revision,
-      })
-      store.setRoot(evalRes.root)
-      store.saveDraft({
-        ...stored,
-        evaluation: evalRes.report,
-        updatedAt: Date.now(),
-      })
-      return {
-        outcome: evalRes.installable ? 'applied' : 'rejected',
-        ...(evalRes.installable
-          ? {}
-          : { reason: evalRes.localEvaluation.errors.join('; ') || 'Evaluation failed.' }),
-        result: {
-          installable: evalRes.installable,
-          report: evalRes.report,
-          errors: evalRes.localEvaluation.errors,
-          root: evalRes.root,
-        },
-      }
-    }
-
-    if (action === 'preview_start') {
-      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
-      const stored = store.drafts[draftId]
-      if (!stored) {
-        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
-      }
-      const sessionId = `preview-${draftId}-${Date.now()}`
-      const surfaceId = `compare-${instance}`
-      const res = await client.previewStart({
-        draftId: stored.draft.draftId,
-        draftRevision: stored.draft.draftRevision,
-        mode: 'live_read',
-        inputRefs: stored.draft.inputRefs,
-        sessionId,
-        surfaceId,
-      })
-      store.setRoot(res.root)
-      store.startComparePreview({
-        sessionId: res.session.sessionId,
-        surfaceId: res.session.surfaceId,
-        mode: res.session.mode,
-        draftId,
-        bundle: stored.bundle,
-        revision: stored.revision,
-        journal: [],
-      })
-      return {
-        outcome: 'applied',
-        result: { session: res.session, performsRealEffects: false },
-      }
-    }
-
-    if (action === 'preview_stop') {
-      const preview = store.preview
-      if (preview) {
-        await client.previewStop({
-          sessionId: preview.sessionId,
-          released: [preview.surfaceId],
-        })
-        store.stopComparePreview()
-      }
-      return { outcome: 'applied', result: { stopped: true } }
-    }
-
-    if (action === 'install') {
-      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
-      const stored = store.drafts[draftId]
-      if (!stored || !stored.evaluation) {
-        return {
-          outcome: 'rejected',
-          reason: `Draft "${draftId}" must be evaluated before installation.`,
-        }
-      }
-      const installed = await installCustomizeVariant(client, {
-        expectedRoot: store.root,
-        revision: stored.revision,
-        evaluation: stored.evaluation,
-        fromDraft: {
-          draftId: stored.draft.draftId,
-          draftRevision: stored.draft.draftRevision,
-        },
-      })
-      store.setRoot(installed.root)
-      store.saveDraft({ ...stored, installed: true, updatedAt: Date.now() })
-      return {
-        outcome: 'applied',
-        result: {
-          installed: true,
-          activated: false,
-          revisionId: stored.revision.revisionId,
-          root: installed.root,
-        },
-      }
-    }
-
-    if (action === 'bind') {
-      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
-      const stored = store.drafts[draftId]
-      if (!stored) {
-        return { outcome: 'rejected', reason: `Unknown customize draft "${draftId}".` }
-      }
-      let currentRoot = store.root
-      if (!stored.installed) {
-        const evalRes = stored.evaluation
-          ? {
-              report: stored.evaluation,
-              installable: stored.evaluation.failed.length === 0,
-              root: currentRoot,
-              localEvaluation: { ok: true, errors: [] as string[] },
-            }
-          : await evaluateCustomizeDraft(client, {
-              bundle: stored.bundle,
-              revision: stored.revision,
-            })
-        if (!evalRes.installable) {
-          return {
-            outcome: 'rejected',
-            reason:
-              evalRes.localEvaluation.errors.join('; ') ||
-              'Draft failed evaluation.',
-          }
-        }
-        const installed = await installCustomizeVariant(client, {
-          expectedRoot: evalRes.root,
-          revision: stored.revision,
-          evaluation: evalRes.report,
-          fromDraft: {
-            draftId: stored.draft.draftId,
-            draftRevision: stored.draft.draftRevision,
-          },
-        })
-        currentRoot = installed.root
-        store.setRoot(installed.root)
-        store.saveDraft({
-          ...stored,
-          evaluation: evalRes.report,
-          installed: true,
-          updatedAt: Date.now(),
-        })
-      }
-      const scopeChoice =
-        args.scopeChoice === 'my_project' ? 'my_project' : 'use_here'
-      const bound = await activateCustomizeBinding(client, {
-        expectedRoot: currentRoot,
-        owner: store.activeOwner,
-        instance,
-        roleId,
-        projectId: store.activeProjectId,
-        scopeChoice,
-        revision: {
-          variant: stored.revision.variantId,
-          revision: stored.revision.revisionId,
-        },
-      })
-      store.setRoot(bound.root)
-      const revDelta = bound.reverse ?? bound.delta
-      if (revDelta) store.recordReverseDelta(instance, revDelta)
-      store.triggerResolutionRefresh()
-      return {
-        outcome: 'applied',
-        result: {
-          attemptId: bound.attemptId,
-          scope: bound.scope,
-          root: bound.root,
-        },
-      }
-    }
-
-    if (action === 'set_settings') {
-      const settingsRef =
-        typeof args.settingsRef === 'string' && args.settingsRef
-          ? args.settingsRef
-          : `settings:${instance}`
-      const values =
-        args.settings && typeof args.settings === 'object'
-          ? (args.settings as Record<string, unknown>)
-          : {}
-      const saved = await client.putSettings(settingsRef, {
-        requestId: `settings-${settingsRef}-${Date.now()}`,
-        expectedRoot: store.root,
-        values,
-      })
-      store.setRoot(saved.root)
-      store.setSettingsValues(settingsRef, saved.values)
-      return {
-        outcome: 'applied',
-        result: { settingsRef, values: saved.values, root: saved.root },
-      }
-    }
-
-    if (action === 'restore') {
-      const kindName = String(args.restoreKind ?? 'shipped_default_mask')
-      if (kindName === 'recover_session') {
-        store.setSessionRecovery(true)
-        return { outcome: 'applied', result: { recoveredSession: true } }
-      }
-      const scope: ScopeKey = {
-        kind: 'instance',
-        owner: store.activeOwner,
-        instance,
-      }
-      let kind: RestoreKind
-      let restoreScope: ScopeKey = scope
-      let restoreSelector: BindingSelector = { kind: 'instance', instance }
-      if (kindName === 'use_inherited') {
-        kind = { kind: 'use_inherited' }
-      } else if (kindName === 'undo_last_customization') {
-        const reverse = store.lastReverseDeltaByInstance[instance]
-        if (!reverse) {
-          return {
-            outcome: 'rejected',
-            reason: 'No prior customization delta available to undo.',
-          }
-        }
-        kind = { kind: 'undo_last_customization', reverse }
-        restoreScope = reverse.scope
-        restoreSelector = reverse.selector
-      } else {
-        kind = { kind: 'shipped_default_mask' }
-      }
-      const res = await restoreCustomizeRole(client, {
-        expectedRoot: store.root as SyncCursor,
-        kind,
-        scope: restoreScope,
-        selector: restoreSelector,
-        roleId,
-        instance,
-        context: {
-          workspaceId: store.activeWorkspaceId ?? 'workspace',
-          projectId: store.activeProjectId ?? null,
-          arrangement: null,
-          followsSharedProject: false,
-          followsSharedWorkspace: false,
-          bindingRoot: store.root,
-        },
-      })
-      store.setRoot(res.root)
-      if (res.resolution) store.setResolution(instance, res.resolution)
-      store.triggerResolutionRefresh()
-      return {
-        outcome: 'applied',
-        result: { restored: kind.kind, root: res.root },
-      }
-    }
-
-    if (action === 'refresh_review') {
-      const handle = store.mountedReviewHandles[instance]
-      if (!handle) {
-        return {
-          outcome: 'rejected',
-          reason: `Review instance "${instance}" is not mounted.`,
-        }
-      }
-      const projection = await handle.refresh()
-      return {
-        outcome: 'applied',
-        result: {
-          instance,
-          activeModuleId: handle.getActiveModuleId(),
-          fileCount: projection?.files.length ?? 0,
-          files: projection?.files.map((f) => f.path) ?? [],
-          headOid: projection?.headOid ?? '',
-        },
-      }
-    }
-
-    if (action === 'extract_block') {
-      const draftId = String(args.draftId ?? store.activeDraftId ?? '')
-      const stored = store.drafts[draftId]
-      if (!stored) {
-        return {
-          outcome: 'rejected',
-          reason: `Unknown customize draft "${draftId}".`,
-        }
-      }
-      const extracted = await useBlockReuseStore
-        .getState()
-        .extractCustomizeBundle({
-          bundle: stored.bundle,
-          definitionId:
-            typeof args.moduleId === 'string' && args.moduleId
-              ? args.moduleId
-              : undefined,
-          settingsOverrides:
-            args.settings && typeof args.settings === 'object'
-              ? (args.settings as Record<string, unknown>)
-              : undefined,
-        })
-      return {
-        outcome: 'applied',
-        result: {
-          definitionId: extracted.definitionId,
-          revisionId: extracted.revisionId,
-          operations: extracted.operations.map((o) => o.name),
-          defaults: extracted.defaults,
-        },
-      }
-    }
-
+  const action = String(args.action)
+  if (!Object.hasOwn(ACTIONS, action)) {
     return {
       outcome: 'rejected',
       reason: `Unknown customize.operate action "${action}".`,
     }
+  }
+  try {
+    const target = requestedTarget(args)
+    const result = await ACTIONS[action as CustomizeAction]({
+      args,
+      target,
+      actions: customizeActions(target, client),
+    })
+    return { outcome: 'applied', result }
   } catch (err: unknown) {
     return {
-      outcome: 'failed',
+      outcome: err instanceof CustomizeNotReady ? 'rejected' : 'failed',
       reason: err instanceof Error ? err.message : String(err),
     }
   }
 }
 
-const servedCustomizeRefs = new Set<string>()
-
-function pendingCustomizeRequests(
-  runId: string,
-  content: ThreadMessage['content'],
-): CustomizeOperationRequest[] {
-  return content.flatMap((part) => {
-    if (part.type !== 'data' || part.name !== 'theorem-client_operation') {
-      return []
-    }
-    const data =
-      part.data && typeof part.data === 'object'
-        ? (part.data as Record<string, unknown>)
-        : {}
-    if (
-      (data.state ?? 'pending') !== 'pending' ||
-      typeof data.requestRef !== 'string' ||
-      data.operation !== CUSTOMIZE_OPERATE
-    ) {
-      return []
-    }
-    return [
-      {
-        runId,
-        requestRef: data.requestRef,
-        operation: data.operation,
-        args:
-          data.args && typeof data.args === 'object'
-            ? (data.args as Record<string, unknown>)
-            : {},
-        expectedRevision:
-          typeof data.expectedRevision === 'number' ? data.expectedRevision : 0,
-      },
-    ]
-  })
-}
-
-interface ThreadSource {
-  readonly thread: {
-    getState: () => {
-      readonly messages: readonly ThreadMessage[]
-      readonly isRunning: boolean
-    }
-    subscribe: (callback: () => void) => () => void
-  }
-}
-
 /** Serves `customize.operate` client operations during live chat turns. */
 export function useCustomizeRequests(runtime: ThreadSource) {
-  useEffect(() => {
-    const check = () => {
-      const { messages, isRunning } = runtime.thread.getState()
-      const last = messages.at(-1)
-      if (!isRunning || last?.role !== 'assistant') return
-      const custom =
-        last.metadata.custom && typeof last.metadata.custom === 'object'
-          ? (last.metadata.custom as Record<string, unknown>)
-          : {}
-      const runId = custom.theoremRunId
-      if (typeof runId !== 'string') return
-      for (const req of pendingCustomizeRequests(runId, last.content)) {
-        if (servedCustomizeRefs.has(req.requestRef)) continue
-        servedCustomizeRefs.add(req.requestRef)
-        void answerCustomizeRequest(req).then((answer) =>
-          mutate((headers) =>
-            theorem().chat.runs.command({
-              runId: req.runId,
-              command: 'client-operation-receipt',
-              requestRef: req.requestRef,
-              receipt: { ...answer, revision: req.expectedRevision },
-              ...headers,
-            }),
-          ).catch(() => {}),
-        )
-      }
-    }
-    check()
-    return runtime.thread.subscribe(check)
-  }, [runtime])
+  useClientOperation(runtime, CUSTOMIZE_OPERATE, answerCustomizeRequest)
 }

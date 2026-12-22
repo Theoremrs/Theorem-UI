@@ -18,7 +18,8 @@ export const REVIEW_REQUIRED_OPERATIONS = [
   'attach',
 ] as const
 
-export type ReviewRequiredOperation = (typeof REVIEW_REQUIRED_OPERATIONS)[number]
+export type ReviewRequiredOperation =
+  (typeof REVIEW_REQUIRED_OPERATIONS)[number]
 
 /**
  * Known renderers. Decodes historical `"gpui"` alongside `"web"` and fails
@@ -365,13 +366,18 @@ export type EvaluationReport = z.infer<typeof evaluationReportSchema>
 
 export const targetActivationStatusSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('pending') }),
-  z.object({ kind: z.literal('applied'), epoch: z.number().int().nonnegative() }),
+  z.object({
+    kind: z.literal('applied'),
+    epoch: z.number().int().nonnegative(),
+  }),
   z.object({ kind: z.literal('fellback'), reason: fallbackReasonSchema }),
   z.object({ kind: z.literal('failed'), message: z.string() }),
   /** A newer attempt for this target exists, so this one is never applied. */
   z.object({ kind: z.literal('superseded') }),
 ])
-export type TargetActivationStatus = z.infer<typeof targetActivationStatusSchema>
+export type TargetActivationStatus = z.infer<
+  typeof targetActivationStatusSchema
+>
 
 export const activationAttemptSchema = z.object({
   attemptId: z.string(),
@@ -412,7 +418,9 @@ export const bundleSettingSchema = z.object({
   label: z.string().min(1),
   kind: z.enum(['text', 'textarea', 'number', 'boolean', 'select']),
   default: z.json().optional(),
-  options: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+  options: z
+    .array(z.object({ label: z.string(), value: z.string() }))
+    .optional(),
   description: z.string().optional(),
 })
 export type BundleSettingSpec = z.infer<typeof bundleSettingSchema>
@@ -437,7 +445,9 @@ export const customizeArtifactBundleSchema = z.object({
   requestedCapabilities: z.array(z.string()).default([]),
   declaredOperations: z.array(z.string()).default([]),
 })
-export type CustomizeArtifactBundle = z.infer<typeof customizeArtifactBundleSchema>
+export type CustomizeArtifactBundle = z.infer<
+  typeof customizeArtifactBundleSchema
+>
 
 export const hostActivationReceiptSchema = z.object({
   owner: z.string().nullable().optional(),
@@ -470,7 +480,9 @@ export const observeActivationRequestSchema = z.object({
   resolvedArtifactDigest: z.string().nullable().optional(),
   hostBuild: z.string().nullable().optional(),
 })
-export type ObserveActivationRequest = z.infer<typeof observeActivationRequestSchema>
+export type ObserveActivationRequest = z.infer<
+  typeof observeActivationRequestSchema
+>
 
 export const withdrawTargetArtifactRequestSchema = z.object({
   requestId: z.string().min(1),
@@ -691,8 +703,7 @@ export async function validateBundleAgainstRole(
     renderers?: readonly string[]
   } = {},
 ): Promise<
-  | { ok: true }
-  | { ok: false; code: CustomizeErrorCode; reason: string }
+  { ok: true } | { ok: false; code: CustomizeErrorCode; reason: string }
 > {
   const roleId = options.expectedRoleId ?? REVIEW_ROLE_ID
   const roleVersion = options.expectedRoleVersion ?? REVIEW_ROLE_VERSION
@@ -714,7 +725,11 @@ export async function validateBundleAgainstRole(
   }
   const wantedMajor = semverMajor(roleVersion)
   const foundMajor = semverMajor(bundle.roleVersion)
-  if (wantedMajor === null || foundMajor === null || wantedMajor !== foundMajor) {
+  if (
+    wantedMajor === null ||
+    foundMajor === null ||
+    wantedMajor !== foundMajor
+  ) {
     return {
       ok: false,
       code: 'role_incompatible',

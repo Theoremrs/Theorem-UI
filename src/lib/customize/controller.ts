@@ -32,7 +32,9 @@ export interface SwapCandidate {
   readonly implementation: ImplementationRef
   readonly revision?: VariantRevisionRef | null
   /** Explicit non-blank readiness verification (rejects blank/hanging guests). */
-  readonly verifyReady: () => Promise<{ ok: true } | { ok: false; reason: string }>
+  readonly verifyReady: () => Promise<
+    { ok: true } | { ok: false; reason: string }
+  >
 }
 
 export interface SwapActivationResult {
@@ -109,7 +111,8 @@ export class SafeBoundarySwapController {
 
   constructor(private readonly options: SafeBoundaryControllerOptions) {
     this.activeImplementation = options.initialImplementation ?? null
-    this.activeArtifactDigest = options.initialImplementation?.artifactDigest ?? null
+    this.activeArtifactDigest =
+      options.initialImplementation?.artifactDigest ?? null
   }
 
   /** Starts from where the service says this host's epochs stand. */
@@ -479,7 +482,9 @@ export class SafeBoundarySwapController {
         await this.options.checkpointPriorState()
       } catch (err: unknown) {
         const message =
-          err instanceof Error ? err.message : `Checkpoint write failed: ${String(err)}`
+          err instanceof Error
+            ? err.message
+            : `Checkpoint write failed: ${String(err)}`
         if (this.pending === entry) this.pending = null
         this.lastError = message
         await this.reportObservation(entry.candidate, this.epoch, 'failed', {

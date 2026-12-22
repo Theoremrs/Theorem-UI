@@ -15,7 +15,10 @@ import {
   snapshotDigest,
   useReviewFeedback,
 } from '@/components/code/review-comments'
-import { parseUnifiedDiff, unquoteGitPath } from '@/components/code/unified-diff-parser'
+import {
+  parseUnifiedDiff,
+  unquoteGitPath,
+} from '@/components/code/unified-diff-parser'
 import type { DurableStorageAdapter } from '@/components/code/review-comments'
 import {
   activateCustomizeBinding,
@@ -46,10 +49,7 @@ import type {
   SyncCursor,
 } from './contracts'
 import { SafeBoundarySwapController } from './controller'
-import {
-  CUSTOMIZE_OPERATE,
-  answerCustomizeRequest,
-} from './operations'
+import { CUSTOMIZE_OPERATE, answerCustomizeRequest } from './operations'
 import {
   FORBIDDEN_GUEST_ACTIONS,
   createScopedReviewBridge,
@@ -104,8 +104,19 @@ function createFakeCustomizeServer() {
   const bundles = new Map<string, CustomizeArtifactBundle>()
   const settings = new Map<string, Record<string, unknown>>()
   const observedEpochs = new Map<string, number>()
-  const installedRevisions = new Map<string, { variantId: string; revisionId: string; artifactDigest: string; moduleId: string }>()
-  const bindings = new Map<string, { scope: unknown; selector: unknown; choice: unknown }>()
+  const installedRevisions = new Map<
+    string,
+    {
+      variantId: string
+      revisionId: string
+      artifactDigest: string
+      moduleId: string
+    }
+  >()
+  const bindings = new Map<
+    string,
+    { scope: unknown; selector: unknown; choice: unknown }
+  >()
   const seenRequests = new Map<string, { payload: string; response: unknown }>()
   const observedAttempts: Array<Record<string, unknown>> = []
   let lastWorking: { variant: string; revision: string } | null = null
@@ -118,7 +129,9 @@ function createFakeCustomizeServer() {
     const url = typeof input === 'string' ? input : input.toString()
     const method = (init?.method ?? 'GET').toUpperCase()
     const bodyText = typeof init?.body === 'string' ? init.body : ''
-    const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}
+    const body = bodyText
+      ? (JSON.parse(bodyText) as Record<string, unknown>)
+      : {}
 
     const json = (status: number, data: unknown) =>
       new Response(JSON.stringify(data), {
@@ -126,7 +139,10 @@ function createFakeCustomizeServer() {
         headers: { 'Content-Type': 'application/json' },
       })
 
-    if (url.endsWith('/api/customize/v1/instances/ensure') && method === 'POST') {
+    if (
+      url.endsWith('/api/customize/v1/instances/ensure') &&
+      method === 'POST'
+    ) {
       return json(200, {
         assignment: {
           instance: body.instance,
@@ -145,12 +161,18 @@ function createFakeCustomizeServer() {
 
     if (url.includes('/api/customize/v1/bundles/')) {
       const digest = decodeURIComponent(
-        url.slice(url.indexOf('/api/customize/v1/bundles/') + '/api/customize/v1/bundles/'.length),
+        url.slice(
+          url.indexOf('/api/customize/v1/bundles/') +
+            '/api/customize/v1/bundles/'.length,
+        ),
       )
       if (method === 'PUT') {
         const bundle = body as unknown as CustomizeArtifactBundle
         const expected = await computeBundleArtifactDigest(bundle)
-        if (bundle.artifactDigest !== expected || bundle.moduleId.startsWith('theorem.')) {
+        if (
+          bundle.artifactDigest !== expected ||
+          bundle.moduleId.startsWith('theorem.')
+        ) {
           return json(422, {
             error: 'customize_refused',
             code: 'role_incompatible',
@@ -162,14 +184,18 @@ function createFakeCustomizeServer() {
       }
       if (method === 'GET') {
         const found = bundles.get(digest)
-        if (!found) return json(404, { error: 'not_found', message: 'Bundle missing' })
+        if (!found)
+          return json(404, { error: 'not_found', message: 'Bundle missing' })
         return json(200, found)
       }
     }
 
     if (url.includes('/api/customize/v1/settings/')) {
       const ref = decodeURIComponent(
-        url.slice(url.indexOf('/api/customize/v1/settings/') + '/api/customize/v1/settings/'.length),
+        url.slice(
+          url.indexOf('/api/customize/v1/settings/') +
+            '/api/customize/v1/settings/'.length,
+        ),
       )
       if (method === 'GET') {
         return json(200, {
@@ -186,7 +212,10 @@ function createFakeCustomizeServer() {
       }
     }
 
-    if (url.endsWith('/api/customize/v1/activations/observe') && method === 'POST') {
+    if (
+      url.endsWith('/api/customize/v1/activations/observe') &&
+      method === 'POST'
+    ) {
       const key = `${String(body.targetInstance)}:${String(body.runtime)}`
       const epoch = Number(body.epoch)
       const highest = observedEpochs.get(key) ?? 0
@@ -228,7 +257,10 @@ function createFakeCustomizeServer() {
       })
     }
 
-    if (url.endsWith('/api/customize/v1/activations/reconcile') && method === 'POST') {
+    if (
+      url.endsWith('/api/customize/v1/activations/reconcile') &&
+      method === 'POST'
+    ) {
       return json(200, { reconciled: [], root: currentRoot })
     }
 
@@ -251,11 +283,15 @@ function createFakeCustomizeServer() {
               message: 'request_id_payload_mismatch',
               diagnostic: {
                 code: 'stale_root',
-                message: 'request_id_payload_mismatch: reused requestId with altered payload',
+                message:
+                  'request_id_payload_mismatch: reused requestId with altered payload',
               },
             })
           }
-          return json(200, { ...(prior.response as Record<string, unknown>), replayed: true })
+          return json(200, {
+            ...(prior.response as Record<string, unknown>),
+            replayed: true,
+          })
         }
         // Check full 32-byte + txnId expectedRoot concurrency guard for all Customize mutations
         const cursorsMatch = (a: SyncCursor, b: SyncCursor) =>
@@ -285,22 +321,31 @@ function createFakeCustomizeServer() {
       if (op === 'customize.target.describe') {
         const instance = String(args.instance)
         const instBinding = bindings.get(`instance:${instance}`)
-        const projId = (args.context as { projectId?: string | null })?.projectId
-        const projBinding = projId ? bindings.get(`project:${projId}`) : undefined
+        const projId = (args.context as { projectId?: string | null })
+          ?.projectId
+        const projBinding = projId
+          ? bindings.get(`project:${projId}`)
+          : undefined
         const chosen = instBinding ?? projBinding
         let effective = {
           moduleId: REVIEW_ROLE_ID,
           version: REVIEW_ROLE_VERSION,
           artifactDigest: 'sha256:theorem.code.review.shipped.v1',
         }
-        let winningRule: ResolutionResult['winningRule'] = { kind: 'shipped_fallback' }
+        let winningRule: ResolutionResult['winningRule'] = {
+          kind: 'shipped_fallback',
+        }
         let effectiveRevision = null
         if (chosen) {
-          const ch = chosen.choice as { kind: string; revision?: { variant: string; revision: string } }
+          const ch = chosen.choice as {
+            kind: string
+            revision?: { variant: string; revision: string }
+          }
           if (ch.kind === 'builtin') {
             winningRule = {
               kind: 'builtin_mask',
-              scope: chosen.scope as ResolutionResult['effectiveScope'] & object,
+              scope: chosen.scope as ResolutionResult['effectiveScope'] &
+                object,
             }
           } else if (ch.kind === 'revision' && ch.revision) {
             const inst = installedRevisions.get(ch.revision.revision)
@@ -316,7 +361,8 @@ function createFakeCustomizeServer() {
               effectiveRevision = ch.revision
               winningRule = {
                 kind: 'override',
-                scope: chosen.scope as ResolutionResult['effectiveScope'] & object,
+                scope: chosen.scope as ResolutionResult['effectiveScope'] &
+                  object,
                 revision: ch.revision,
               }
             }
@@ -333,7 +379,9 @@ function createFakeCustomizeServer() {
           effectiveRevision,
           roleVersion: REVIEW_ROLE_VERSION,
           requestedScope: null,
-          effectiveScope: chosen ? (chosen.scope as ResolutionResult['effectiveScope']) : null,
+          effectiveScope: chosen
+            ? (chosen.scope as ResolutionResult['effectiveScope'])
+            : null,
           // Matches real Rust `resolve.rs:439`: echoes `request.context.binding_root`!
           bindingRoot: echoedBindingRoot,
           target: BROWSER_TARGET_PROFILE,
@@ -360,10 +408,19 @@ function createFakeCustomizeServer() {
           resolution,
           unavailableServices: [],
           assignment: null,
-          source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+          source: {
+            kind: 'composition_recipe',
+            recipeId: 'theorem.code.review.recipe.v1',
+          },
           settings: [],
           withheldSettings: [],
-          fixtures: [{ fixtureId: 'review.git.unstaged.v1', label: 'Tracked unstaged changes', synthetic: true }],
+          fixtures: [
+            {
+              fixtureId: 'review.git.unstaged.v1',
+              label: 'Tracked unstaged changes',
+              synthetic: true,
+            },
+          ],
           requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({
             actionId: id,
             label: id,
@@ -386,11 +443,18 @@ function createFakeCustomizeServer() {
           root: currentRoot,
           variant: { variantId: args.variantId, name: args.name },
           lineage: [],
-          receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
+          receipt: {
+            requestId: args.requestId,
+            replayed: false,
+            root: currentRoot,
+          },
           activated: false,
         }
         seenRequests.set(String(args.requestId), {
-          payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
+          payload: JSON.stringify({
+            op,
+            rest: (({ expectedRoot: _, ...r }) => r)(args),
+          }),
           response,
         })
         return json(200, response)
@@ -401,12 +465,19 @@ function createFakeCustomizeServer() {
         const response = {
           operation: op,
           root: currentRoot,
-          receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
+          receipt: {
+            requestId: args.requestId,
+            replayed: false,
+            root: currentRoot,
+          },
           draftRevision: Number(args.expectedDraftRevision ?? 0) + 1,
           evaluationInvalidated: false,
         }
         seenRequests.set(String(args.requestId), {
-          payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
+          payload: JSON.stringify({
+            op,
+            rest: (({ expectedRoot: _, ...r }) => r)(args),
+          }),
           response,
         })
         return json(200, response)
@@ -438,12 +509,25 @@ function createFakeCustomizeServer() {
       }
 
       if (op === 'customize.evaluate') {
-        const rev = args.revision as { revisionId: string; operations?: string[]; roleVersion?: string }
-        const fixtureResults = (args.fixtureResults ?? {}) as Record<string, string>
-        const requestChecks = (args.requestChecks ?? {}) as Record<string, string>
+        const rev = args.revision as {
+          revisionId: string
+          operations?: string[]
+          roleVersion?: string
+        }
+        const fixtureResults = (args.fixtureResults ?? {}) as Record<
+          string,
+          string
+        >
+        const requestChecks = (args.requestChecks ?? {}) as Record<
+          string,
+          string
+        >
         const passed: string[] = []
         const failed: string[] = []
-        for (const [k, v] of [...Object.entries(fixtureResults), ...Object.entries(requestChecks)]) {
+        for (const [k, v] of [
+          ...Object.entries(fixtureResults),
+          ...Object.entries(requestChecks),
+        ]) {
           if (v === 'passed') passed.push(k)
           else failed.push(k)
         }
@@ -472,18 +556,29 @@ function createFakeCustomizeServer() {
         const response = {
           operation: op,
           root: currentRoot,
-          receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
+          receipt: {
+            requestId: args.requestId,
+            replayed: false,
+            root: currentRoot,
+          },
           selected: false,
         }
         seenRequests.set(String(args.requestId), {
-          payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
+          payload: JSON.stringify({
+            op,
+            rest: (({ expectedRoot: _, ...r }) => r)(args),
+          }),
           response,
         })
         return json(200, response)
       }
 
       if (op === 'customize.binding.set') {
-        const scope = args.scope as { kind: string; instance?: string; projectId?: string }
+        const scope = args.scope as {
+          kind: string
+          instance?: string
+          projectId?: string
+        }
         const key =
           scope.kind === 'project'
             ? `project:${scope.projectId}`
@@ -504,19 +599,30 @@ function createFakeCustomizeServer() {
         const response = {
           operation: op,
           root: currentRoot,
-          receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
+          receipt: {
+            requestId: args.requestId,
+            replayed: false,
+            root: currentRoot,
+          },
           sequence: 1,
           reverse,
         }
         seenRequests.set(String(args.requestId), {
-          payload: JSON.stringify({ op, rest: (({ expectedRoot: _, ...r }) => r)(args) }),
+          payload: JSON.stringify({
+            op,
+            rest: (({ expectedRoot: _, ...r }) => r)(args),
+          }),
           response,
         })
         return json(200, response)
       }
 
       if (op === 'customize.restore') {
-        const scope = args.scope as { kind: string; instance?: string; projectId?: string }
+        const scope = args.scope as {
+          kind: string
+          instance?: string
+          projectId?: string
+        }
         const key =
           scope.kind === 'project'
             ? `project:${scope.projectId}`
@@ -546,12 +652,19 @@ function createFakeCustomizeServer() {
         return json(200, {
           operation: op,
           root: currentRoot,
-          receipt: { requestId: args.requestId, replayed: false, root: currentRoot },
+          receipt: {
+            requestId: args.requestId,
+            replayed: false,
+            root: currentRoot,
+          },
         })
       }
     }
 
-    return json(404, { error: 'not_found', message: `Unhandled ${method} ${url}` })
+    return json(404, {
+      error: 'not_found',
+      message: `Unhandled ${method} ${url}`,
+    })
   }) as typeof fetch
 
   return {
@@ -568,7 +681,11 @@ function createFakeCustomizeServer() {
 beforeEach(() => {
   useCustomizeStore.getState().reset()
   useComposerReferences.setState({ references: [] })
-  useReviewFeedback.setState({ byDraft: {}, storageError: null, activeAccountId: 'default' })
+  useReviewFeedback.setState({
+    byDraft: {},
+    storageError: null,
+    activeAccountId: 'default',
+  })
   setReviewDraftStorage(null)
   setCustomizeClientOverride(undefined)
 })
@@ -623,7 +740,9 @@ describe('V1-01 & Wire Contract Parity: RendererTarget, TargetProfile & Role Val
     // Missing any required operation refused
     const missingAttach = await validateBundleAgainstRole({
       ...validBundle,
-      declaredOperations: REVIEW_REQUIRED_OPERATIONS.filter((o) => o !== 'attach'),
+      declaredOperations: REVIEW_REQUIRED_OPERATIONS.filter(
+        (o) => o !== 'attach',
+      ),
     })
     expect(missingAttach.ok).toBe(false)
     if (!missingAttach.ok) expect(missingAttach.reason).toContain('attach')
@@ -661,7 +780,8 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       instance: 'review',
       projectId: 'proj-a',
       name: 'Group unstaged files by top-level directory',
-      requestText: 'Group tracked unstaged files by top-level dir; root files under Other',
+      requestText:
+        'Group tracked unstaged files by top-level dir; root files under Other',
       variantId: 'review.grouped-db49b7d4',
       expectedRoot: server.getRoot(),
       bundleInput: {
@@ -695,9 +815,10 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
     })
     useCustomizeStore.setState({ drafts: {}, activeDraftId: null })
     useCustomizeStore.getState().reloadDraftsFromStorage()
-    expect(useCustomizeStore.getState().drafts[authored.draft.draftId]?.bundle.artifactDigest).toBe(
-      authored.bundle.artifactDigest,
-    )
+    expect(
+      useCustomizeStore.getState().drafts[authored.draft.draftId]?.bundle
+        .artifactDigest,
+    ).toBe(authored.bundle.artifactDigest)
 
     // Evaluate with real fixture execution
     const evaluated = await evaluateCustomizeDraft(server.client, {
@@ -711,7 +832,10 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       expectedRoot: evaluated.root,
       revision: authored.revision,
       evaluation: evaluated.report,
-      fromDraft: { draftId: authored.draft.draftId, draftRevision: authored.draft.draftRevision },
+      fromDraft: {
+        draftId: authored.draft.draftId,
+        draftRevision: authored.draft.draftRevision,
+      },
     })
     expect(installed.activated).toBe(false)
     const afterInstall = await server.client.targetDescribe({
@@ -789,12 +913,42 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       sourceKind: 'working',
       attribution: null,
       files: [
-        { path: 'README.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-        { path: 'src/core.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-        { path: 'src/two words.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-        { path: 'résumé/δ.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
+        {
+          path: 'README.md',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'src/core.rs',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'src/two words.rs',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'résumé/δ.md',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
         // Unseen post-freeze nested 5th file: MUST group under `src`, NOT `extra`!
-        { path: 'src/extra/hidden.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] },
+        {
+          path: 'src/extra/hidden.rs',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
       ],
     }
 
@@ -808,8 +962,13 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
     )
     expect(defaultGrouped.ok).toBe(true)
     if (defaultGrouped.ok) {
-      const groups = defaultGrouped.value as Array<{ group: string; files: Array<{ path: string }> }>
-      const byGroup = new Map(groups.map((g) => [g.group, g.files.map((f) => f.path)]))
+      const groups = defaultGrouped.value as Array<{
+        group: string
+        files: Array<{ path: string }>
+      }>
+      const byGroup = new Map(
+        groups.map((g) => [g.group, g.files.map((f) => f.path)]),
+      )
       expect(byGroup.get('Other')).toEqual(['README.md'])
       expect(byGroup.get('src')).toEqual([
         'src/core.rs',
@@ -833,10 +992,15 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
     )
     expect(customGrouped.ok).toBe(true)
     if (customGrouped.ok) {
-      const groups = customGrouped.value as Array<{ group: string; files: Array<{ path: string }> }>
-      expect(groups.find((g) => g.group === 'Root-db49b7d4')?.files.map((f) => f.path)).toEqual([
-        'README.md',
-      ])
+      const groups = customGrouped.value as Array<{
+        group: string
+        files: Array<{ path: string }>
+      }>
+      expect(
+        groups
+          .find((g) => g.group === 'Root-db49b7d4')
+          ?.files.map((f) => f.path),
+      ).toEqual(['README.md'])
     }
 
     // Probe 3-line fixture with Other-6c18cd02
@@ -844,9 +1008,27 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
       ...fiveLineUnseen,
       headOid: '4c1ca1079fd6d23c392037a944849fceed203cff',
       files: [
-        { path: 'README.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-        { path: 'src/core.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-        { path: 'docs/guide.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
+        {
+          path: 'README.md',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'src/core.rs',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'docs/guide.md',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
       ],
     }
     const probeRes = await executeBundleExportPure(fetchedBundle, probe3Line, {
@@ -854,10 +1036,15 @@ describe('BS-004, BS-006 & V1-02..V1-06: Post-Freeze Authoring, Unseen 3-line & 
     })
     expect(probeRes.ok).toBe(true)
     if (probeRes.ok) {
-      const groups = probeRes.value as Array<{ group: string; files: Array<{ path: string }> }>
-      expect(groups.find((g) => g.group === 'Other-6c18cd02')?.files.map((f) => f.path)).toEqual([
-        'README.md',
-      ])
+      const groups = probeRes.value as Array<{
+        group: string
+        files: Array<{ path: string }>
+      }>
+      expect(
+        groups
+          .find((g) => g.group === 'Other-6c18cd02')
+          ?.files.map((f) => f.path),
+      ).toEqual(['README.md'])
     }
 
     // Verify composed HTML carries strict inline bundle and no external script URLs
@@ -886,7 +1073,15 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
         headOid: 'abc123',
         sourceKind: 'working',
         attribution: null,
-        files: [{ path: 'src/core.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] }],
+        files: [
+          {
+            path: 'src/core.rs',
+            status: 'modified',
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
+        ],
       }),
       onAttachToDraft: () => {
         ownerEffectCount += 1
@@ -920,7 +1115,9 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
     }
 
     for (const action of FORBIDDEN_GUEST_ACTIONS) {
-      const res = await controller.host.forbidden(action, { path: 'src/core.rs' })
+      const res = await controller.host.forbidden(action, {
+        path: 'src/core.rs',
+      })
       expect(res.ok).toBe(false)
       if (!res.ok) expect(res.code).toBe('preview_isolated')
     }
@@ -932,8 +1129,17 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
   })
 
   test('V1-07, V1-08 & BS-007: exact line open, historical read-only, idempotent attach retry vs payload-mismatch refusal, and agent refresh operation', async () => {
-    const opened: Array<{ workspaceId: string; worktreeId: string; path: string; line: number }> = []
-    const historical: Array<{ path: string; revisionLabel: string; text: string }> = []
+    const opened: Array<{
+      workspaceId: string
+      worktreeId: string
+      path: string
+      line: number
+    }> = []
+    const historical: Array<{
+      path: string
+      revisionLabel: string
+      text: string
+    }> = []
     let verifiedRefreshCount = 0
 
     useComposerReferences.getState().activateDraft('thread:draft-1')
@@ -952,15 +1158,31 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
         sourceKind: 'working',
         attribution: null,
         files: [
-          { path: 'src/two words.rs', status: 'modified', additions: 1, deletions: 1, hunks: [] },
-          { path: 'résumé/δ.md', status: 'modified', additions: 1, deletions: 1, hunks: [] },
+          {
+            path: 'src/two words.rs',
+            status: 'modified',
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
+          {
+            path: 'résumé/δ.md',
+            status: 'modified',
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
         ],
       }),
       onOpenLine: (target) => opened.push(target),
       loadHistoricalBytes: async ({ path, revision }) =>
         revision === 'unattributed'
           ? { ok: false, reason: 'Run attribution unavailable' }
-          : { ok: true, revisionLabel: revision ?? 'HEAD', text: `immutable bytes of ${path}` },
+          : {
+              ok: true,
+              revisionLabel: revision ?? 'HEAD',
+              text: `immutable bytes of ${path}`,
+            },
       onInspectHistorical: (h) => historical.push(h),
       onAttachToDraft: (targetDraftId, ref) =>
         useComposerReferences.getState().addForDraft(targetDraftId, ref),
@@ -970,9 +1192,15 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
     })
 
     // Exact path with spaces & Unicode opens cleanly; path traversal is refused
-    const openUnicode = await bridge.host.openLine({ path: 'résumé/δ.md', line: 3 })
+    const openUnicode = await bridge.host.openLine({
+      path: 'résumé/δ.md',
+      line: 3,
+    })
     expect(openUnicode.ok).toBe(true)
-    const openSpaces = await bridge.host.openLine({ path: 'src/two words.rs', line: 3 })
+    const openSpaces = await bridge.host.openLine({
+      path: 'src/two words.rs',
+      line: 3,
+    })
     expect(openSpaces.ok).toBe(true)
     expect(opened).toHaveLength(2)
     expect(opened[0]).toEqual({
@@ -982,7 +1210,10 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
       line: 3,
     })
 
-    const traversal = await bridge.host.openLine({ path: '../secret.txt', line: 1 })
+    const traversal = await bridge.host.openLine({
+      path: '../secret.txt',
+      line: 1,
+    })
     expect(traversal.ok).toBe(false)
     if (!traversal.ok) expect(traversal.code).toBe('invalid_path')
 
@@ -1030,8 +1261,12 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
     })
     expect(attachRetry.ok).toBe(true)
     if (attachRetry.ok) expect(attachRetry.value.deduplicated).toBe(true)
-    expect(useComposerReferences.getState().forDraft('thread:draft-1')).toHaveLength(1)
-    expect(useComposerReferences.getState().forDraft('thread:draft-2')).toHaveLength(0)
+    expect(
+      useComposerReferences.getState().forDraft('thread:draft-1'),
+    ).toHaveLength(1)
+    expect(
+      useComposerReferences.getState().forDraft('thread:draft-2'),
+    ).toHaveLength(0)
 
     // Reused requestId with ALTERED payload -> REFUSED!
     const attachTampered = await bridge.host.attachReference({
@@ -1045,7 +1280,8 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
       headOid: '759842a4',
     })
     expect(attachTampered.ok).toBe(false)
-    if (!attachTampered.ok) expect(attachTampered.code).toBe('request_id_payload_mismatch')
+    if (!attachTampered.ok)
+      expect(attachTampered.code).toBe('request_id_payload_mismatch')
 
     // Agent operation `customize.operate` (`refresh_review`) triggers real refresh
     const unregister = useCustomizeStore.getState().registerMountedReview({
@@ -1070,6 +1306,236 @@ describe('V1-04, V1-07..V1-10 & BS-005, BS-007, BS-011: Scoped Review Bridge, Pr
     expect(agentRefresh.result?.fileCount).toBe(2)
     expect(verifiedRefreshCount).toBe(1)
     unregister()
+  })
+
+  describe('customize.operate, as an agent calls it', () => {
+    const operate = (
+      client: ReturnType<typeof createCustomizeClient>,
+      args: Record<string, unknown>,
+    ) =>
+      answerCustomizeRequest(
+        {
+          runId: 'run-ops',
+          requestRef: 'ref-ops',
+          operation: CUSTOMIZE_OPERATE,
+          args: { instance: 'review', ...args },
+          expectedRevision: 0,
+        },
+        client,
+      )
+    const draft = {
+      moduleId: 'review.by-folder',
+      draftId: 'draft-ops',
+      name: 'By folder',
+      files: { 'index.js': AUTHORED_GROUPING_INDEX_JS },
+    }
+    const VALID_GROUPING = `export function groupChanges(projection) {
+      return { groups: [{ label: 'All', files: projection.files.map((f) => f.path) }] }
+    }`
+
+    test('authors, checks, previews, installs, selects and undoes a Review grouping', async () => {
+      const server = createFakeCustomizeServer()
+      const act = (args: Record<string, unknown>) =>
+        operate(server.client, args)
+
+      expect(await act({ action: 'describe' })).toMatchObject({
+        outcome: 'applied',
+        result: {
+          role: REVIEW_ROLE_ID,
+          winningRule: { kind: 'shipped_fallback' },
+          requiredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+        },
+      })
+
+      const authored = await act({
+        action: 'author_draft',
+        ...draft,
+        files: { 'index.js': VALID_GROUPING },
+      })
+      expect(authored).toMatchObject({
+        outcome: 'applied',
+        result: { draftId: 'draft-ops', variantId: 'review.by-folder' },
+      })
+
+      // Authoring the same draft again is an edit of it, not a second one.
+      const edited = await act({
+        action: 'author_draft',
+        ...draft,
+        files: { 'index.js': `${VALID_GROUPING}\n// second try` },
+      })
+      expect(edited.outcome).toBe('applied')
+      expect(edited.result?.draftRevision).toBeGreaterThan(
+        authored.result?.draftRevision as number,
+      )
+      expect(Object.keys(useCustomizeStore.getState().drafts)).toEqual([
+        'draft-ops',
+      ])
+
+      // Nothing can be installed before it has been checked.
+      expect(await act({ action: 'install', draftId: 'draft-ops' })).toEqual({
+        outcome: 'rejected',
+        reason: 'Draft "draft-ops" must be evaluated before installation.',
+      })
+      expect(
+        await act({ action: 'evaluate', draftId: 'draft-ops' }),
+      ).toMatchObject({ outcome: 'applied', result: { installable: true } })
+
+      expect(
+        await act({ action: 'preview_start', draftId: 'draft-ops' }),
+      ).toMatchObject({
+        outcome: 'applied',
+        result: { performsRealEffects: false },
+      })
+      expect(useCustomizeStore.getState().preview?.draftId).toBe('draft-ops')
+      expect((await act({ action: 'preview_stop' })).outcome).toBe('applied')
+      expect(useCustomizeStore.getState().preview).toBeNull()
+
+      // Installing makes it available without putting it on screen.
+      expect(
+        await act({ action: 'install', draftId: 'draft-ops' }),
+      ).toMatchObject({
+        outcome: 'applied',
+        result: { installed: true, activated: false },
+      })
+      expect((await act({ action: 'describe' })).result?.winningRule).toEqual({
+        kind: 'shipped_fallback',
+      })
+
+      expect(await act({ action: 'bind', draftId: 'draft-ops' })).toMatchObject(
+        {
+          outcome: 'applied',
+          result: { scope: { kind: 'instance', instance: 'review' } },
+        },
+      )
+      expect(
+        (await act({ action: 'describe' })).result?.winningRule,
+      ).toMatchObject({
+        kind: 'override',
+        revision: { variant: 'review.by-folder' },
+      })
+
+      expect(
+        await act({
+          action: 'set_settings',
+          settings: { otherLabel: 'Loose files' },
+        }),
+      ).toMatchObject({
+        outcome: 'applied',
+        result: {
+          settingsRef: 'settings:review',
+          values: { otherLabel: 'Loose files' },
+        },
+      })
+
+      expect(
+        await act({
+          action: 'restore',
+          restoreKind: 'undo_last_customization',
+        }),
+      ).toMatchObject({
+        outcome: 'applied',
+        result: { restored: 'undo_last_customization' },
+      })
+      expect((await act({ action: 'describe' })).result?.winningRule).toEqual({
+        kind: 'shipped_fallback',
+      })
+      // Undo changes what is shown, never the draft.
+      expect(useCustomizeStore.getState().drafts['draft-ops']?.installed).toBe(
+        true,
+      )
+    })
+
+    test('bind checks and installs a draft that has not been installed yet', async () => {
+      const server = createFakeCustomizeServer()
+      await operate(server.client, { action: 'describe' })
+      await operate(server.client, {
+        action: 'author_draft',
+        ...draft,
+        files: { 'index.js': VALID_GROUPING },
+      })
+      expect(
+        await operate(server.client, { action: 'bind', draftId: 'draft-ops' }),
+      ).toMatchObject({ outcome: 'applied' })
+      const stored = useCustomizeStore.getState().drafts['draft-ops']
+      expect(stored?.installed).toBe(true)
+      expect(stored?.evaluation?.failed).toEqual([])
+    })
+
+    test('a draft that throws is reported as not installable and is never selected', async () => {
+      const server = createFakeCustomizeServer()
+      await operate(server.client, { action: 'describe' })
+      await operate(server.client, {
+        action: 'author_draft',
+        ...draft,
+        files: {
+          'index.js': `export function groupChanges() { throw new Error('broken rule') }`,
+        },
+      })
+      const checked = await operate(server.client, {
+        action: 'evaluate',
+        draftId: 'draft-ops',
+      })
+      expect(checked.outcome).toBe('rejected')
+      expect(checked.reason).toContain('broken rule')
+      expect(
+        (await operate(server.client, { action: 'bind', draftId: 'draft-ops' }))
+          .outcome,
+      ).toBe('rejected')
+      expect(server.bindings.size).toBe(0)
+    })
+
+    test('restore covers the shipped view, the inherited view and this session only', async () => {
+      const server = createFakeCustomizeServer()
+      const restore = (restoreKind?: string) =>
+        operate(server.client, {
+          action: 'restore',
+          ...(restoreKind ? { restoreKind } : {}),
+        })
+      expect(await restore('undo_last_customization')).toEqual({
+        outcome: 'rejected',
+        reason: 'There is no customization to undo here.',
+      })
+      await operate(server.client, { action: 'describe' })
+      expect((await restore()).result?.restored).toBe('shipped_default_mask')
+      expect(server.bindings.get('instance:review')?.choice).toEqual({
+        kind: 'builtin',
+      })
+      expect((await restore('use_inherited')).result?.restored).toBe(
+        'use_inherited',
+      )
+      expect(server.bindings.size).toBe(0)
+      expect((await restore('recover_session')).result).toEqual({
+        recoveredSession: true,
+      })
+      expect(useCustomizeStore.getState().sessionRecoveryActive).toBe(true)
+    })
+
+    test('a draft with its own page must say which Review operations it covers', async () => {
+      const { client } = createFakeCustomizeServer()
+      await operate(client, { action: 'describe' })
+      const answer = await operate(client, {
+        action: 'author_draft',
+        ...draft,
+        files: { ...draft.files, 'index.html': AUTHORED_GROUPING_HTML },
+      })
+      expect(answer.outcome).toBe('failed')
+      expect(answer.reason).toContain('omits required role operations')
+    })
+
+    test('every action that needs a draft names the one it could not find', async () => {
+      const { client } = createFakeCustomizeServer()
+      for (const action of [
+        'evaluate',
+        'preview_start',
+        'install',
+        'bind',
+        'extract_block',
+      ]) {
+        const answer = await operate(client, { action, draftId: 'nope' })
+        expect(answer.outcome).toBe('rejected')
+        expect(answer.reason).toContain('"nope"')
+      }
+    })
   })
 
   test('V1-09, V1-10 & BS-011: zero canary leakage, live in-flight read revocation, and hard-refused forbidden mutations', async () => {
@@ -1149,7 +1615,8 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
       targetInstance: 'review',
       client: server.client,
       checkpointPriorState: () => {
-        if (checkpointShouldFail) throw new Error('QuotaExceededError: checkpoint failed')
+        if (checkpointShouldFail)
+          throw new Error('QuotaExceededError: checkpoint failed')
       },
       onApplyImplementation: () => {
         appliedCount += 1
@@ -1194,14 +1661,20 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
 
     // Epoch fence: callback stamped with the retired epoch is dropped!
     let staleCalled = false
-    const fencedOld = controller.guardCallback(controller.currentEpoch - 1, () => {
-      staleCalled = true
-    })
+    const fencedOld = controller.guardCallback(
+      controller.currentEpoch - 1,
+      () => {
+        staleCalled = true
+      },
+    )
     fencedOld()
     expect(staleCalled).toBe(false)
 
     // Promote last_working AFTER real post-mount refresh succeeds on current epoch
-    const verified = await controller.markVerifiedOperation(controller.currentEpoch, 'refresh')
+    const verified = await controller.markVerifiedOperation(
+      controller.currentEpoch,
+      'refresh',
+    )
     expect(verified.promoted).toBe(true)
     expect(server.getLastWorking()).not.toBeNull()
 
@@ -1222,7 +1695,9 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
     while (rafQueue.length) rafQueue.shift()!(32)
     const failedResult = await failedSwapPromise
     expect(failedResult.status).toBe('aborted')
-    expect(controller.status.activeImplementation?.moduleId).toBe('review.grouped-db49b7d4')
+    expect(controller.status.activeImplementation?.moduleId).toBe(
+      'review.grouped-db49b7d4',
+    )
 
     // Cancellation while pointer held leaves active view untouched
     checkpointShouldFail = false
@@ -1261,7 +1736,10 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
         version: '1.0.0',
         artifactDigest: 'sha256:' + 'd'.repeat(64),
       },
-      verifyReady: async () => ({ ok: false, reason: 'Blank guest timed out before readiness handshake' }),
+      verifyReady: async () => ({
+        ok: false,
+        reason: 'Blank guest timed out before readiness handshake',
+      }),
     })
     expect(fbRes.status).toBe('fellback')
     expect(fellback).toBe(true)
@@ -1449,7 +1927,9 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
     })
     useReviewFeedback.getState().add(itemLater)
     expect(useReviewFeedback.getState().forDraft(keyWtA)).toHaveLength(2)
-    expect(useReviewFeedback.getState().storageError).toContain('QuotaExceededError')
+    expect(useReviewFeedback.getState().storageError).toContain(
+      'QuotaExceededError',
+    )
 
     // Presentation restore (`Use original` / `Recover session`) NEVER deletes drafts!
     failWrites = false
@@ -1547,7 +2027,8 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
         instanceId: 'review',
         roleId: REVIEW_ROLE_ID,
         workspaceId: 'perf-ws',
-        getActiveModuleId: () => (i % 2 === 0 ? 'review.perf-grouped' : REVIEW_ROLE_ID),
+        getActiveModuleId: () =>
+          i % 2 === 0 ? 'review.perf-grouped' : REVIEW_ROLE_ID,
         refresh: async () => null,
       })
 
@@ -1596,7 +2077,13 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
         sourceKind: 'working',
         attribution: null,
         files: [
-          { path: 'src/core.rs', status: 'modified', additions: 1, deletions: 0, hunks: [] },
+          {
+            path: 'src/core.rs',
+            status: 'modified',
+            additions: 1,
+            deletions: 0,
+            hunks: [],
+          },
         ],
       }),
       onOpenLine: (t) => opened.push({ path: t.path, line: t.line }),
@@ -1855,7 +2342,9 @@ describe('V1-12..V1-16, V1-19 & BS-008..BS-010: Safe-Boundary Swap, Checkpoint F
       } as unknown as Parameters<typeof createScopedReviewBridge>[0]['scm'],
       onAccessRevoked: (r) => revokedReasons.push(r),
     })
-    const refresh401 = await scm401Bridge.host.refresh({ sourceKind: 'working' })
+    const refresh401 = await scm401Bridge.host.refresh({
+      sourceKind: 'working',
+    })
     expect(refresh401.ok).toBe(false)
     if (!refresh401.ok) expect(refresh401.code).toBe('access_revoked')
     expect(scm401Bridge.isRevoked()).toBe(true)

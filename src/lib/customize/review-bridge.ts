@@ -108,28 +108,42 @@ export const FORBIDDEN_GUEST_ACTIONS = [
 export type ForbiddenGuestAction = (typeof FORBIDDEN_GUEST_ACTIONS)[number]
 
 export interface ReviewBridgeHost {
-  refresh(params?: {
+  refresh: (params?: {
     sourceKind?: ReviewSourceKindWire
     baseRef?: string
-  }): Promise<ReviewBridgeOutcome<ScopedReviewProjection>>
-  showDiff(params?: {
+  }) => Promise<ReviewBridgeOutcome<ScopedReviewProjection>>
+  showDiff: (params?: {
     sourceKind?: ReviewSourceKindWire
     baseRef?: string
     runId?: string
-  }): Promise<ReviewBridgeOutcome<ScopedReviewProjection>>
-  selectFile(params: {
+  }) => Promise<ReviewBridgeOutcome<ScopedReviewProjection>>
+  selectFile: (params: {
     path: string
     line?: number
-  }): Promise<ReviewBridgeOutcome<{ workspaceId: string; worktreeId: string; path: string; line?: number }>>
-  openLine(params: {
+  }) => Promise<
+    ReviewBridgeOutcome<{
+      workspaceId: string
+      worktreeId: string
+      path: string
+      line?: number
+    }>
+  >
+  openLine: (params: {
     path: string
     line: number
-  }): Promise<ReviewBridgeOutcome<{ workspaceId: string; worktreeId: string; path: string; line: number }>>
-  inspectHistorical(params: {
+  }) => Promise<
+    ReviewBridgeOutcome<{
+      workspaceId: string
+      worktreeId: string
+      path: string
+      line: number
+    }>
+  >
+  inspectHistorical: (params: {
     path: string
     line?: number
     revision?: string
-  }): Promise<
+  }) => Promise<
     ReviewBridgeOutcome<{
       path: string
       revisionLabel: string
@@ -137,18 +151,23 @@ export interface ReviewBridgeHost {
       line?: number
     }>
   >
-  attachReference(
+  attachReference: (
     params: AttachReferenceRequest,
-  ): Promise<ReviewBridgeOutcome<AttachReferenceReceipt>>
-  forbidden(
+  ) => Promise<ReviewBridgeOutcome<AttachReferenceReceipt>>
+  forbidden: (
     action: string,
     detail?: Record<string, unknown>,
-  ): Promise<ReviewBridgeOutcome<never>>
+  ) => Promise<ReviewBridgeOutcome<never>>
 }
 
 /** Validates a repository-relative path preserving spaces and Unicode while rejecting traversal. */
 export function isSafeRepoRelativePath(path: string): boolean {
-  if (!path || path.startsWith('/') || path.includes('\0') || path.includes('\\')) {
+  if (
+    !path ||
+    path.startsWith('/') ||
+    path.includes('\0') ||
+    path.includes('\\')
+  ) {
     return false
   }
   const segments = path.split('/')
@@ -247,7 +266,8 @@ export interface ScopedReviewBridgeConfig {
   }) => Promise<ScopedReviewProjection>
   /** Live authorization check invoked before AND after every read/delivery (V1-10, BS-011). */
   readonly checkReadAccess?: () => Promise<
-    { authorized: true } | { authorized: false; status?: 401 | 403; reason: string }
+    | { authorized: true }
+    | { authorized: false; status?: 401 | 403; reason: string }
   >
   readonly onAccessRevoked?: (reason: string) => void
   readonly onSelectFile?: (target: {
@@ -302,10 +322,10 @@ export interface ScopedReviewBridgeController {
   readonly previewJournal: readonly PreviewJournalEntry[]
   readonly auditLog: readonly PreviewJournalEntry[]
   /** Immediately fences all in-flight responses as revoked (V1-10 / BS-011). */
-  revokeAccess(reason?: string): void
-  isRevoked(): boolean
+  revokeAccess: (reason?: string) => void
+  isRevoked: () => boolean
   /** Clears session-local caches without touching durable owner stores. */
-  dispose(): void
+  dispose: () => void
 }
 
 function isAuthError(error: unknown): { revoked: boolean; reason: string } {
@@ -425,7 +445,8 @@ export function createScopedReviewBridge(
     if (revoked || gen !== authGeneration) {
       return {
         ok: false,
-        reason: revokedReason || 'Checkout read access was revoked while in flight.',
+        reason:
+          revokedReason || 'Checkout read access was revoked while in flight.',
       }
     }
     return { ok: true, generation: gen }
@@ -484,12 +505,18 @@ export function createScopedReviewBridge(
         }
       } else if (config.scm) {
         const reqId = `review-bridge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-        const statusRes = await config.scm.status({ requestId: `${reqId}:status` })
+        const statusRes = await config.scm.status({
+          requestId: `${reqId}:status`,
+        })
         if (statusRes.outcome !== 'accepted') {
           const authCheck = isAuthError(statusRes)
           if (authCheck.revoked) {
             triggerRevocation(authCheck.reason)
-            return { ok: false, code: 'access_revoked', message: authCheck.reason }
+            return {
+              ok: false,
+              code: 'access_revoked',
+              message: authCheck.reason,
+            }
           }
           return {
             ok: false,
@@ -508,7 +535,11 @@ export function createScopedReviewBridge(
           const authCheck = isAuthError(diffRes)
           if (authCheck.revoked) {
             triggerRevocation(authCheck.reason)
-            return { ok: false, code: 'access_revoked', message: authCheck.reason }
+            return {
+              ok: false,
+              code: 'access_revoked',
+              message: authCheck.reason,
+            }
           }
           return {
             ok: false,
@@ -526,7 +557,10 @@ export function createScopedReviewBridge(
           sourceKind: params.sourceKind,
           attribution:
             params.sourceKind === 'run'
-              ? { attributed: Boolean(params.runId), ...(params.runId ? { runId: params.runId } : {}) }
+              ? {
+                  attributed: Boolean(params.runId),
+                  ...(params.runId ? { runId: params.runId } : {}),
+                }
               : null,
           files: parsed,
         })
@@ -552,10 +586,9 @@ export function createScopedReviewBridge(
       return {
         ok: false,
         code: 'access_revoked',
-        message:
-          !postAuth.ok
-            ? postAuth.reason
-            : 'Read access revoked while response was in flight.',
+        message: !postAuth.ok
+          ? postAuth.reason
+          : 'Read access revoked while response was in flight.',
       }
     }
 
@@ -597,7 +630,9 @@ export function createScopedReviewBridge(
         workspaceId: config.workspaceId,
         worktreeId: config.worktreeId,
         path: params.path,
-        ...(params.line !== undefined ? { line: Math.max(1, Math.trunc(params.line)) } : {}),
+        ...(params.line !== undefined
+          ? { line: Math.max(1, Math.trunc(params.line)) }
+          : {}),
       }
       if (config.previewMode) {
         recordPreviewEntry({
@@ -646,7 +681,8 @@ export function createScopedReviewBridge(
           ok: false,
           code: 'preview_isolated',
           simulated: true,
-          message: 'Preview mode isolated openLine without mutating editor state.',
+          message:
+            'Preview mode isolated openLine without mutating editor state.',
         }
       }
       config.onOpenLine?.(target)
@@ -750,7 +786,8 @@ export function createScopedReviewBridge(
           action: 'inspectHistorical',
           blocked: true,
           simulated: true,
-          reason: 'Preview mode blocked opening historical revision in host editor.',
+          reason:
+            'Preview mode blocked opening historical revision in host editor.',
           detail: { path: params.path, revisionLabel: loaded.revisionLabel },
         })
         return {
@@ -764,7 +801,9 @@ export function createScopedReviewBridge(
         path: params.path,
         revisionLabel: loaded.revisionLabel,
         text: loaded.text,
-        ...(params.line !== undefined ? { line: Math.max(1, Math.trunc(params.line)) } : {}),
+        ...(params.line !== undefined
+          ? { line: Math.max(1, Math.trunc(params.line)) }
+          : {}),
       })
       return {
         ok: true,
@@ -772,7 +811,9 @@ export function createScopedReviewBridge(
           path: params.path,
           revisionLabel: loaded.revisionLabel,
           readOnly: true,
-          ...(params.line !== undefined ? { line: Math.max(1, Math.trunc(params.line)) } : {}),
+          ...(params.line !== undefined
+            ? { line: Math.max(1, Math.trunc(params.line)) }
+            : {}),
         },
       }
     },
@@ -825,7 +866,8 @@ export function createScopedReviewBridge(
           action: 'attachReference',
           blocked: true,
           simulated: true,
-          reason: 'Preview mode intercepted attachReference before mutating any composer draft.',
+          reason:
+            'Preview mode intercepted attachReference before mutating any composer draft.',
           detail: {
             requestId: params.requestId,
             targetDraftId: params.targetDraftId,
@@ -837,7 +879,8 @@ export function createScopedReviewBridge(
           ok: false,
           code: 'preview_isolated',
           simulated: true,
-          message: 'Preview mode simulated attachReference with zero owner effects.',
+          message:
+            'Preview mode simulated attachReference with zero owner effects.',
         }
       }
 
@@ -862,9 +905,16 @@ export function createScopedReviewBridge(
 
       const targetDraftId = config.attachDraft?.() ?? params.targetDraftId
       const startLine = Math.max(1, Math.min(params.startLine, params.endLine))
-      const endLine = Math.max(startLine, Math.max(params.startLine, params.endLine))
+      const endLine = Math.max(
+        startLine,
+        Math.max(params.startLine, params.endLine),
+      )
       const prefix =
-        params.side === 'additions' ? '+' : params.side === 'deletions' ? '-' : 'L'
+        params.side === 'additions'
+          ? '+'
+          : params.side === 'deletions'
+            ? '-'
+            : 'L'
       const rangeLabel =
         startLine === endLine
           ? `${prefix}${startLine}`

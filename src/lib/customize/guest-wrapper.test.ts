@@ -88,7 +88,8 @@ async function run(wrap: (page: string) => string, attack: string) {
   await page.goto(`${origin}/`)
   await page.addScriptTag({ content: hostScript })
   await page.evaluate(
-    (html) => (globalThis as unknown as { mount(h: string): void }).mount(html),
+    (html) =>
+      (globalThis as unknown as { mount: (h: string) => void }).mount(html),
     wrap(guest),
   )
   await page.waitForTimeout(1500)

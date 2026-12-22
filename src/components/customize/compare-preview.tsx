@@ -61,85 +61,88 @@ export function ComparePreview({
       className="flex h-full min-h-0 flex-1 flex-col bg-sheet text-ink"
     >
       {active && (
-      <header className="flex flex-wrap items-center gap-2 border-b border-separator bg-raised px-3 py-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 font-medium text-ink">
-          <Eye aria-hidden="true" className="size-3.5" />
-          Compare Preview (Read-only isolated — zero real effects)
-        </span>
-        <span
-          data-slot="preview-isolation-badge"
-          className="inline-flex items-center gap-1 rounded bg-sheet px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
-        >
-          <ShieldCheck aria-hidden="true" className="size-3" />
-          Blocked effects: {blockedCount} · Owner writes: 0
-        </span>
-        <div className="ms-auto flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-slot="preview-save-for-later"
-            disabled={!installable}
-            onClick={onSaveForLater}
+        <header className="flex flex-wrap items-center gap-2 border-b border-separator bg-raised px-3 py-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+            <Eye aria-hidden="true" className="size-3.5" />
+            Compare preview (read-only)
+          </span>
+          <span
+            data-slot="preview-isolation-badge"
+            className="inline-flex items-center gap-1 rounded bg-sheet px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
           >
-            Save for later
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-slot="preview-use-here"
-            disabled={!installable}
-            onClick={onUseHere}
-          >
-            <Check aria-hidden="true" className="size-3" />
-            Use here
-          </Button>
-          {projectId && (
+            <ShieldCheck aria-hidden="true" className="size-3" />
+            Blocked effects: {blockedCount}
+          </span>
+          <div className="ms-auto flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="xs"
-              data-slot="preview-use-project"
+              data-slot="preview-save-for-later"
               disabled={!installable}
-              onClick={onUseInProject}
+              onClick={onSaveForLater}
             >
-              My project{projectName ? ` (${projectName})` : ''}
+              Save for later
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            data-slot="preview-cancel"
-            onClick={onCancel}
-          >
-            <X aria-hidden="true" className="size-3" />
-            Cancel
-          </Button>
-        </div>
-      </header>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-slot="preview-use-here"
+              disabled={!installable}
+              onClick={onUseHere}
+            >
+              <Check aria-hidden="true" className="size-3" />
+              Use here
+            </Button>
+            {projectId && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-slot="preview-use-project"
+                disabled={!installable}
+                onClick={onUseInProject}
+              >
+                My project{projectName ? ` (${projectName})` : ''}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-slot="preview-cancel"
+              onClick={onCancel}
+            >
+              <X aria-hidden="true" className="size-3" />
+              Cancel
+            </Button>
+          </div>
+        </header>
       )}
 
       {/* Requested reads & contract disclosure */}
       {active && candidateBundle && (
-      <div className="flex flex-wrap items-center gap-3 border-b border-separator bg-sheet px-3 py-1 text-[11px] text-ink-muted">
-        <span>
-          Candidate: <strong className="font-mono text-ink">{candidateBundle.moduleId}</strong>
-        </span>
-        <span>
-          Requested reads:{' '}
-          <span className="font-mono">
-            {candidateBundle.requestedCapabilities.join(', ') || 'none'}
+        <div className="flex flex-wrap items-center gap-3 border-b border-separator bg-sheet px-3 py-1 text-[11px] text-ink-muted">
+          <span>
+            Candidate:{' '}
+            <strong className="font-mono text-ink">
+              {candidateBundle.moduleId}
+            </strong>
           </span>
-        </span>
-        <span>
-          Operations:{' '}
-          <span className="font-mono">
-            {candidateBundle.declaredOperations.join(', ')}
+          <span>
+            Requested reads:{' '}
+            <span className="font-mono">
+              {candidateBundle.requestedCapabilities.join(', ') || 'none'}
+            </span>
           </span>
-        </span>
-      </div>
+          <span>
+            Operations:{' '}
+            <span className="font-mono">
+              {candidateBundle.declaredOperations.join(', ')}
+            </span>
+          </span>
+        </div>
       )}
 
       {/* Side-by-side split: Stock vs Candidate on same authorized read-only projection */}

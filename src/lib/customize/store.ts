@@ -15,7 +15,10 @@ import type {
   VariantRevision,
 } from './contracts'
 import { GENESIS_CURSOR, REVIEW_ROLE_ID } from './contracts'
-import type { PreviewJournalEntry, ScopedReviewProjection } from './review-bridge'
+import type {
+  PreviewJournalEntry,
+  ScopedReviewProjection,
+} from './review-bridge'
 
 const DRAFTS_STORAGE_KEY = 'theorem:customize:drafts:v1'
 
@@ -56,8 +59,8 @@ export function pickReviewHandle(
   focused: Element | null | undefined,
   activeInstanceId: string,
 ): MountedReviewHandle | undefined {
-  const held = focused?.closest<HTMLElement>('[data-instance-id]')?.dataset
-    .instanceId
+  const held =
+    focused?.closest<HTMLElement>('[data-instance-id]')?.dataset.instanceId
   return (
     (held ? handles[held] : undefined) ??
     handles[activeInstanceId] ??
@@ -92,7 +95,9 @@ function persist(
     window.localStorage.setItem(`${key}:${account}`, JSON.stringify(value))
     return null
   } catch (err: unknown) {
-    return err instanceof Error ? err.message : 'Unable to persist customize state.'
+    return err instanceof Error
+      ? err.message
+      : 'Unable to persist customize state.'
   }
 }
 
@@ -143,8 +148,12 @@ interface CustomizeStoreState {
     receipts: readonly HostActivationReceipt[],
   ) => void
   cacheBundle: (bundle: CustomizeArtifactBundle) => void
-  setSettingsValues: (settingsRef: string, values: Record<string, unknown>) => void
-  recordReverseDelta: (instanceId: string, delta: BindingDelta) => void
+  setSettingsValues: (
+    settingsRef: string,
+    values: Record<string, unknown>,
+  ) => void
+  /** Keeps the one step that can be undone here; null once it has been. */
+  recordReverseDelta: (instanceId: string, delta: BindingDelta | null) => void
   saveDraft: (record: StoredCustomizeDraft) => void
   selectDraft: (draftId: string | null) => void
   reloadDraftsFromStorage: () => void
@@ -259,10 +268,8 @@ export const useCustomizeStore = create<CustomizeStoreState>()((set, get) => ({
 
   recordReverseDelta: (instanceId, delta) =>
     set((state) => {
-      const next = {
-        ...state.lastReverseDeltaByInstance,
-        [instanceId]: delta,
-      }
+      const { [instanceId]: _, ...others } = state.lastReverseDeltaByInstance
+      const next = delta ? { ...others, [instanceId]: delta } : others
       const warning = persist(UNDO_STORAGE_KEY, state.account, next)
       return { lastReverseDeltaByInstance: next, storageWarning: warning }
     }),

@@ -82,7 +82,9 @@ export function runQuickJsBundleExport(
   try {
     const evalRunner = context.evalCode(harnessScript, bundle.entryPoint)
     if (evalRunner.error) {
-      const errObj = context.dump(evalRunner.error) as { message?: string } | null
+      const errObj = context.dump(evalRunner.error) as {
+        message?: string
+      } | null
       evalRunner.error.dispose()
       const msg = errObj?.message ?? String(errObj)
       return {
@@ -102,7 +104,11 @@ export function runQuickJsBundleExport(
         settings,
       }),
     )
-    const callRes = context.callFunction(runnerFn, context.undefined, payloadStr)
+    const callRes = context.callFunction(
+      runnerFn,
+      context.undefined,
+      payloadStr,
+    )
     runnerFn.dispose()
     payloadStr.dispose()
 

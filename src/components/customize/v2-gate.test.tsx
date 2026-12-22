@@ -53,7 +53,10 @@ import {
   answerCustomizeRequest,
 } from '@/lib/customize/operations'
 import { SafeBoundarySwapController } from '@/lib/customize/controller'
-import { createScopedReviewBridge, projectAuthorizedReview } from '@/lib/customize/review-bridge'
+import {
+  createScopedReviewBridge,
+  projectAuthorizedReview,
+} from '@/lib/customize/review-bridge'
 import { useCustomizeStore } from '@/lib/customize/store'
 
 // ---------------------------------------------------------------------------
@@ -98,7 +101,10 @@ function createMultiTargetCustomizeServer() {
       owner: string
       attemptId: string
       requestId: string
-      candidate: { kind: string; revision?: { variant: string; revision: string } }
+      candidate: {
+        kind: string
+        revision?: { variant: string; revision: string }
+      }
       targets: string[]
       expectedRoot: SyncCursor
       stage: string
@@ -106,7 +112,10 @@ function createMultiTargetCustomizeServer() {
       perTarget: Record<string, Record<string, unknown>>
     }
   >()
-  const epochFences = new Map<string, { highestEpoch: number; latestAttemptId: string }>()
+  const epochFences = new Map<
+    string,
+    { highestEpoch: number; latestAttemptId: string }
+  >()
   const hostReceipts = new Map<string, HostActivationReceipt>()
   const lastWorking = new Map<string, string>() // `${variantId}:${runtime}` -> revisionId
   const seenMutations = new Map<string, { digest: string; response: unknown }>()
@@ -202,7 +211,9 @@ function createMultiTargetCustomizeServer() {
         target,
         winningRule: {
           kind: 'builtin_mask',
-          scope: chosen.scope as NonNullable<ResolutionResult['effectiveScope']>,
+          scope: chosen.scope as NonNullable<
+            ResolutionResult['effectiveScope']
+          >,
         },
         fallbacks: [],
       }
@@ -216,11 +227,17 @@ function createMultiTargetCustomizeServer() {
 
     const fallbacks: ResolutionResult['fallbacks'] = []
     if (!stored) {
-      fallbacks.push({ kind: 'artifact_missing', revision: desiredRef.revision })
+      fallbacks.push({
+        kind: 'artifact_missing',
+        revision: desiredRef.revision,
+      })
     } else if (!artifact) {
       fallbacks.push({ kind: 'target_unavailable', runtime: target.runtime })
     } else if (!stored.activeManifestRuntimes.has(target.runtime)) {
-      fallbacks.push({ kind: 'artifact_missing', revision: desiredRef.revision })
+      fallbacks.push({
+        kind: 'artifact_missing',
+        revision: desiredRef.revision,
+      })
     } else {
       return {
         role: REVIEW_ROLE_ID,
@@ -239,7 +256,9 @@ function createMultiTargetCustomizeServer() {
         target,
         winningRule: {
           kind: 'override',
-          scope: chosen.scope as NonNullable<ResolutionResult['effectiveScope']>,
+          scope: chosen.scope as NonNullable<
+            ResolutionResult['effectiveScope']
+          >,
           revision: desiredRef,
         },
         fallbacks: [],
@@ -253,7 +272,11 @@ function createMultiTargetCustomizeServer() {
       const lwArtifact = lwStored?.revision.artifacts.find(
         (a) => a.runtime === target.runtime && a.renderer === target.renderer,
       )
-      if (lwStored && lwArtifact && lwStored.activeManifestRuntimes.has(target.runtime)) {
+      if (
+        lwStored &&
+        lwArtifact &&
+        lwStored.activeManifestRuntimes.has(target.runtime)
+      ) {
         const lwRef = { variant: desiredRef.variant, revision: lwRevId }
         return {
           role: REVIEW_ROLE_ID,
@@ -272,7 +295,9 @@ function createMultiTargetCustomizeServer() {
           target,
           winningRule: {
             kind: 'last_working_revision',
-            scope: chosen.scope as NonNullable<ResolutionResult['effectiveScope']>,
+            scope: chosen.scope as NonNullable<
+              ResolutionResult['effectiveScope']
+            >,
             revision: lwRef,
           },
           fallbacks,
@@ -307,7 +332,9 @@ function createMultiTargetCustomizeServer() {
     const method = (init?.method ?? 'GET').toUpperCase()
     const callerOwner = resolveCallerOwner(init)
     const bodyText = typeof init?.body === 'string' ? init.body : ''
-    const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}
+    const body = bodyText
+      ? (JSON.parse(bodyText) as Record<string, unknown>)
+      : {}
     const json = (status: number, data: unknown) =>
       new Response(JSON.stringify(data), {
         status,
@@ -324,7 +351,10 @@ function createMultiTargetCustomizeServer() {
       if (method === 'PUT') {
         const bundle = body as unknown as CustomizeArtifactBundle
         const expected = await computeBundleArtifactDigest(bundle)
-        if (bundle.artifactDigest !== expected || bundle.moduleId.startsWith('theorem.')) {
+        if (
+          bundle.artifactDigest !== expected ||
+          bundle.moduleId.startsWith('theorem.')
+        ) {
           return json(422, {
             error: 'customize_refused',
             code: 'role_incompatible',
@@ -336,7 +366,11 @@ function createMultiTargetCustomizeServer() {
       }
       if (method === 'GET') {
         const found = bundles.get(digest)
-        if (!found) return json(404, { error: 'customize_bundle_not_found', code: 'artifact_missing' })
+        if (!found)
+          return json(404, {
+            error: 'customize_bundle_not_found',
+            code: 'artifact_missing',
+          })
         return json(200, found)
       }
     }
@@ -363,7 +397,10 @@ function createMultiTargetCustomizeServer() {
       }
     }
 
-    if (url.endsWith('/api/customize/v1/targets/withdraw') && method === 'POST') {
+    if (
+      url.endsWith('/api/customize/v1/targets/withdraw') &&
+      method === 'POST'
+    ) {
       const requestId = String(body.requestId ?? '')
       const revisionId = String(body.revisionId ?? '')
       const runtime = String(body.runtime ?? '') as TargetRuntime
@@ -377,10 +414,20 @@ function createMultiTargetCustomizeServer() {
             message: 'request_id_payload_mismatch',
           })
         }
-        return json(200, { ...(prior.response as Record<string, unknown>), replayed: true })
+        return json(200, {
+          ...(prior.response as Record<string, unknown>),
+          replayed: true,
+        })
       }
-      if (body.expectedRoot && !cursorsMatch(body.expectedRoot as SyncCursor, currentRoot)) {
-        return json(409, { error: 'customize_refused', code: 'stale_root', message: 'Stale root' })
+      if (
+        body.expectedRoot &&
+        !cursorsMatch(body.expectedRoot as SyncCursor, currentRoot)
+      ) {
+        return json(409, {
+          error: 'customize_refused',
+          code: 'stale_root',
+          message: 'Stale root',
+        })
       }
       const stored = revisions.get(revisionId)
       if (!stored || !stored.activeManifestRuntimes.has(runtime)) {
@@ -403,14 +450,18 @@ function createMultiTargetCustomizeServer() {
       return json(200, resp)
     }
 
-    if (url.endsWith('/api/customize/v1/activations/observe') && method === 'POST') {
+    if (
+      url.endsWith('/api/customize/v1/activations/observe') &&
+      method === 'POST'
+    ) {
       const attemptId = String(body.attemptId ?? '')
       const rawTarget = String(body.targetInstance ?? '')
       const base = baseInstance(rawTarget)
       const runtime = String(body.runtime ?? 'browser') as TargetRuntime
       const renderer = String(body.renderer ?? 'web') as 'web' | 'gpui'
       const epoch = Number(body.epoch ?? 0)
-      const status = String(body.status ?? 'applied') as 'applied' | 'fellback' | 'failed'
+      const status = String(body.status ?? 'applied') as
+        'applied' | 'fellback' | 'failed'
       const verifiedOperation = Boolean(body.verifiedOperation)
       const qualified = `${base}@${runtime}`
 
@@ -453,7 +504,10 @@ function createMultiTargetCustomizeServer() {
           : status === 'fellback'
             ? {
                 kind: 'fellback',
-                reason: body.fallbackReason ?? { kind: 'runtime_failure', detail: 'fellback' },
+                reason: body.fallbackReason ?? {
+                  kind: 'runtime_failure',
+                  detail: 'fellback',
+                },
               }
             : { kind: 'failed', message: String(body.message ?? 'failed') }
 
@@ -496,13 +550,18 @@ function createMultiTargetCustomizeServer() {
         renderer,
         epoch,
         status,
-        fallbackReason: (body.fallbackReason ?? null) as HostActivationReceipt['fallbackReason'],
-        resolvedArtifactDigest: (body.resolvedArtifactDigest ?? null) as string | null,
+        fallbackReason: (body.fallbackReason ??
+          null) as HostActivationReceipt['fallbackReason'],
+        resolvedArtifactDigest: (body.resolvedArtifactDigest ?? null) as
+          string | null,
         hostBuild: (body.hostBuild ?? null) as string | null,
         verifiedOperation,
         lastWorkingPromoted,
       }
-      hostReceipts.set(`${callerOwner}:${attemptId}:${base}:${runtime}`, receipt)
+      hostReceipts.set(
+        `${callerOwner}:${attemptId}:${base}:${runtime}`,
+        receipt,
+      )
       currentRoot = nextRoot()
 
       return json(200, {
@@ -565,8 +624,14 @@ function createMultiTargetCustomizeServer() {
       }
 
       if (op === 'customize.binding.set') {
-        const scope = args.scope as NonNullable<ResolutionResult['effectiveScope']>
-        const selector = args.selector as { kind: string; role?: string; instance?: string }
+        const scope = args.scope as NonNullable<
+          ResolutionResult['effectiveScope']
+        >
+        const selector = args.selector as {
+          kind: string
+          role?: string
+          instance?: string
+        }
         const choice = args.choice as {
           kind: string
           revision?: { variant: string; revision: string }
@@ -612,7 +677,10 @@ function createMultiTargetCustomizeServer() {
           const reverse = args.reverse as {
             scope: NonNullable<ResolutionResult['effectiveScope']>
             selector: { kind: string; role?: string; instance?: string }
-            next?: { kind: string; revision?: { variant: string; revision: string } } | null
+            next?: {
+              kind: string
+              revision?: { variant: string; revision: string }
+            } | null
           }
           const key =
             reverse.scope.kind === 'instance'
@@ -631,7 +699,10 @@ function createMultiTargetCustomizeServer() {
           }
           currentRoot = nextRoot()
           const target = args.target as TargetProfile
-          const context = args.context as { projectId?: string | null; bindingRoot: SyncCursor }
+          const context = args.context as {
+            projectId?: string | null
+            bindingRoot: SyncCursor
+          }
           return json(200, {
             operation: op,
             root: currentRoot,
@@ -649,7 +720,10 @@ function createMultiTargetCustomizeServer() {
       if (op === 'customize.target.describe') {
         const instance = String(args.instance)
         const target = args.target as TargetProfile
-        const context = args.context as { projectId?: string | null; bindingRoot: SyncCursor }
+        const context = args.context as {
+          projectId?: string | null
+          bindingRoot: SyncCursor
+        }
         const resolution = resolveForTarget(
           instance,
           context.projectId,
@@ -695,7 +769,10 @@ function createMultiTargetCustomizeServer() {
           resolution,
           unavailableServices: [],
           assignment: null,
-          source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+          source: {
+            kind: 'composition_recipe',
+            recipeId: 'theorem.code.review.recipe.v1',
+          },
           settings: [],
           withheldSettings: [],
           fixtures: [],
@@ -885,13 +962,23 @@ async function canonicalRepoId(worktreePath: string): Promise<string> {
 }
 
 function resolveProjectCheckout(
-  candidates: ReadonlyArray<{ readonly worktreePath: string; readonly basename: string; readonly headOid: string }>,
+  candidates: ReadonlyArray<{
+    readonly worktreePath: string
+    readonly basename: string
+    readonly headOid: string
+  }>,
   explicitWorktreePath?: string,
 ):
   | { readonly ok: true; readonly worktreePath: string }
-  | { readonly ok: false; readonly code: 'ambiguous_checkout_mapping'; readonly candidates: readonly string[] } {
+  | {
+      readonly ok: false
+      readonly code: 'ambiguous_checkout_mapping'
+      readonly candidates: readonly string[]
+    } {
   if (explicitWorktreePath) {
-    const exact = candidates.find((c) => c.worktreePath === explicitWorktreePath)
+    const exact = candidates.find(
+      (c) => c.worktreePath === explicitWorktreePath,
+    )
     if (exact) return { ok: true, worktreePath: exact.worktreePath }
   }
   if (candidates.length === 1 && candidates[0]) {
@@ -904,10 +991,9 @@ function resolveProjectCheckout(
   }
 }
 
-function toGroupMap(
-  groups: unknown,
-): Record<string, string[]> {
-  const entries = (groups as Array<{ group: string; paths: string[] }> | undefined) ?? []
+function toGroupMap(groups: unknown): Record<string, string[]> {
+  const entries =
+    (groups as Array<{ group: string; paths: string[] }> | undefined) ?? []
   return Object.fromEntries(
     entries.map((entry) => [entry.group, [...entry.paths].sort()]),
   )
@@ -936,22 +1022,36 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
     const webBundle = await buildArtifactBundle({
       moduleId: 'review.v2-dual-parity',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root">Web</div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root">Web</div></body></html>',
         'index.js': TOP_LEVEL_DIR_SCRIPT,
       },
       settingsSchema: [
-        { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+        {
+          name: 'otherLabel',
+          label: 'Ungrouped label',
+          kind: 'text',
+          default: 'Other',
+        },
       ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
     const nativeBundle = await buildArtifactBundle({
       moduleId: 'review.v2-dual-parity',
       files: {
-        'gpui-controls.json': JSON.stringify({ renderer: 'gpui', control: 'otherLabel' }),
+        'gpui-controls.json': JSON.stringify({
+          renderer: 'gpui',
+          control: 'otherLabel',
+        }),
         'index.js': TOP_LEVEL_DIR_SCRIPT,
       },
       settingsSchema: [
-        { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+        {
+          name: 'otherLabel',
+          label: 'Ungrouped label',
+          kind: 'text',
+          default: 'Other',
+        },
       ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
@@ -977,7 +1077,10 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
       },
       baseSourceDigest: 'sha256:base',
       visibility: 'private',
-      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
     })
 
     const installed = await client.variantInstall({
@@ -991,8 +1094,16 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
         sourceDigest: webBundle.sourceDigest,
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: webBundle.artifactDigest },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: nativeBundle.artifactDigest },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: webBundle.artifactDigest,
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: nativeBundle.artifactDigest,
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1002,7 +1113,12 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
         createdBy: { kind: 'human' },
         summary: 'Dual target grouped review',
       },
-      evaluation: { revision: 'rev-v2-01', passed: ['fixture-1'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-v2-01',
+        passed: ['fixture-1'],
+        failed: [],
+        unexercised: [],
+      },
     })
     expect(installed.selected).toBe(false)
 
@@ -1053,13 +1169,21 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
     expect(nativeDesc.resolution.effectiveRevision).toEqual(
       webDesc.resolution.effectiveRevision,
     )
-    expect(webDesc.resolution.effective.artifactDigest).toBe(webBundle.artifactDigest)
-    expect(nativeDesc.resolution.effective.artifactDigest).toBe(nativeBundle.artifactDigest)
+    expect(webDesc.resolution.effective.artifactDigest).toBe(
+      webBundle.artifactDigest,
+    )
+    expect(nativeDesc.resolution.effective.artifactDigest).toBe(
+      nativeBundle.artifactDigest,
+    )
 
     // Both hosts fetch their target bundle, read shared settings, and evaluate the portable JS in QuickJS WASM.
     const sharedSettings = (await client.getSettings('settings:review')).values
-    const fetchedWeb = await client.getBundle(webDesc.resolution.effective.artifactDigest)
-    const fetchedNative = await client.getBundle(nativeDesc.resolution.effective.artifactDigest)
+    const fetchedWeb = await client.getBundle(
+      webDesc.resolution.effective.artifactDigest,
+    )
+    const fetchedNative = await client.getBundle(
+      nativeDesc.resolution.effective.artifactDigest,
+    )
 
     const sampleProjection = {
       projectId: 'proj-alpha',
@@ -1070,17 +1194,45 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
       sourceKind: 'working' as const,
       attribution: null,
       files: [
-        { path: 'README.md', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
-        { path: 'src/extra/hidden.rs', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
-        { path: 'résumé/δ.md', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
+        {
+          path: 'README.md',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'src/extra/hidden.rs',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
+        {
+          path: 'résumé/δ.md',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 1,
+          hunks: [],
+        },
       ],
     }
 
-    const webEval = await executeBundleExportPure(fetchedWeb, sampleProjection, sharedSettings)
-    const nativeEval = await executeBundleExportPure(fetchedNative, sampleProjection, sharedSettings)
+    const webEval = await executeBundleExportPure(
+      fetchedWeb,
+      sampleProjection,
+      sharedSettings,
+    )
+    const nativeEval = await executeBundleExportPure(
+      fetchedNative,
+      sampleProjection,
+      sharedSettings,
+    )
     expect(webEval.ok).toBe(true)
     expect(nativeEval.ok).toBe(true)
-    expect(webEval.ok && webEval.value).toEqual(nativeEval.ok && nativeEval.value)
+    expect(webEval.ok && webEval.value).toEqual(
+      nativeEval.ok && nativeEval.value,
+    )
     expect(toGroupMap(webEval.ok && webEval.value)).toEqual({
       résumé: ['résumé/δ.md'],
       src: ['src/extra/hidden.rs'],
@@ -1104,7 +1256,10 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
     })
 
     expect((await webBridge.host.refresh()).ok).toBe(true)
-    expect((await webBridge.host.openLine({ path: 'src/extra/hidden.rs', line: 3 })).ok).toBe(true)
+    expect(
+      (await webBridge.host.openLine({ path: 'src/extra/hidden.rs', line: 3 }))
+        .ok,
+    ).toBe(true)
     expect(
       (
         await webBridge.host.attachReference({
@@ -1120,7 +1275,14 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
     ).toBe(true)
 
     expect((await nativeBridge.host.refresh()).ok).toBe(true)
-    expect((await nativeBridge.host.openLine({ path: 'src/extra/hidden.rs', line: 3 })).ok).toBe(true)
+    expect(
+      (
+        await nativeBridge.host.openLine({
+          path: 'src/extra/hidden.rs',
+          line: 3,
+        })
+      ).ok,
+    ).toBe(true)
     expect(
       (
         await nativeBridge.host.attachReference({
@@ -1161,9 +1323,15 @@ describe('V2-01 & BS-018: Dual-Target Web+GPUI Resolution, Grouping Parity & Dis
       hostBuild: 'platinum-desktop@gpui-1.0',
     })
 
-    expect(webObs.hostReceipt?.resolvedArtifactDigest).toBe(webBundle.artifactDigest)
-    expect(nativeObs.hostReceipt?.resolvedArtifactDigest).toBe(nativeBundle.artifactDigest)
-    expect(webObs.hostReceipt?.hostBuild).not.toBe(nativeObs.hostReceipt?.hostBuild)
+    expect(webObs.hostReceipt?.resolvedArtifactDigest).toBe(
+      webBundle.artifactDigest,
+    )
+    expect(nativeObs.hostReceipt?.resolvedArtifactDigest).toBe(
+      nativeBundle.artifactDigest,
+    )
+    expect(webObs.hostReceipt?.hostBuild).not.toBe(
+      nativeObs.hostReceipt?.hostBuild,
+    )
     expect(webObs.hostReceipt?.renderer).toBe('web')
     expect(nativeObs.hostReceipt?.renderer).toBe('gpui')
     expect(nativeObs.hostReceipts?.length).toBe(2)
@@ -1190,8 +1358,16 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
 
       // Reordered repo listing preserves canonical RepoId mapping, and ambiguous mapping requires explicit user selection.
       const candidatesReordered = [
-        { worktreePath: fixture.nativeRepo, basename: basename(fixture.nativeRepo), headOid: fixture.headOid },
-        { worktreePath: fixture.webRepo, basename: basename(fixture.webRepo), headOid: fixture.headOid },
+        {
+          worktreePath: fixture.nativeRepo,
+          basename: basename(fixture.nativeRepo),
+          headOid: fixture.headOid,
+        },
+        {
+          worktreePath: fixture.webRepo,
+          basename: basename(fixture.webRepo),
+          headOid: fixture.headOid,
+        },
       ]
       const ambiguous = resolveProjectCheckout(candidatesReordered)
       expect(ambiguous.ok).toBe(false)
@@ -1199,13 +1375,29 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
         expect(ambiguous.code).toBe('ambiguous_checkout_mapping')
         expect(ambiguous.candidates).toHaveLength(2)
       }
-      const explicitNative = resolveProjectCheckout(candidatesReordered, fixture.nativeRepo)
-      expect(explicitNative).toEqual({ ok: true, worktreePath: fixture.nativeRepo })
+      const explicitNative = resolveProjectCheckout(
+        candidatesReordered,
+        fixture.nativeRepo,
+      )
+      expect(explicitNative).toEqual({
+        ok: true,
+        worktreePath: fixture.nativeRepo,
+      })
 
       // Mutate ONLY native worktree: update src/core.rs and edit 5th nested file src/extra/hidden.rs (HEAD stays fixed!).
-      fixture.editLine3(fixture.nativeRepo, 'src/core.rs', 'native-core-updated-3')
-      fixture.editLine3(fixture.nativeRepo, 'src/extra/hidden.rs', 'native-nested-edit-3')
-      expect(git(fixture.nativeRepo, ['rev-parse', 'HEAD']).trim()).toBe(fixture.headOid)
+      fixture.editLine3(
+        fixture.nativeRepo,
+        'src/core.rs',
+        'native-core-updated-3',
+      )
+      fixture.editLine3(
+        fixture.nativeRepo,
+        'src/extra/hidden.rs',
+        'native-nested-edit-3',
+      )
+      expect(git(fixture.nativeRepo, ['rev-parse', 'HEAD']).trim()).toBe(
+        fixture.headOid,
+      )
 
       const webDiff = parseUnifiedDiff(git(fixture.webRepo, ['diff']))
       const nativeDiff = parseUnifiedDiff(git(fixture.nativeRepo, ['diff']))
@@ -1250,8 +1442,12 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
         files: { 'index.js': TOP_LEVEL_DIR_SCRIPT },
         declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
       })
-      const webGrouped = await executeBundleExportPure(bundle, webProj, { otherLabel: 'Other' })
-      const nativeGrouped = await executeBundleExportPure(bundle, nativeProj, { otherLabel: 'Other' })
+      const webGrouped = await executeBundleExportPure(bundle, webProj, {
+        otherLabel: 'Other',
+      })
+      const nativeGrouped = await executeBundleExportPure(bundle, nativeProj, {
+        otherLabel: 'Other',
+      })
       expect(webGrouped.ok && webGrouped.value).toEqual([
         { group: 'Other', paths: ['README.md'] },
         { group: 'résumé', paths: ['résumé/δ.md'] },
@@ -1260,7 +1456,10 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
       expect(nativeGrouped.ok && nativeGrouped.value).toEqual([
         { group: 'Other', paths: ['README.md'] },
         { group: 'résumé', paths: ['résumé/δ.md'] },
-        { group: 'src', paths: ['src/core.rs', 'src/extra/hidden.rs', 'src/two words.rs'] },
+        {
+          group: 'src',
+          paths: ['src/core.rs', 'src/extra/hidden.rs', 'src/two words.rs'],
+        },
       ])
 
       // Also verify the distinct 3-line probe.py fixture (edit on line 2 + random 5th path).
@@ -1273,14 +1472,36 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
         sourceKind: 'working' as const,
         attribution: null,
         files: [
-          { path: 'README.md', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
-          { path: 'src/core.rs', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
-          { path: 'pkg/rand_91a/mod.rs', status: 'modified' as const, additions: 1, deletions: 1, hunks: [] },
+          {
+            path: 'README.md',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
+          {
+            path: 'src/core.rs',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
+          {
+            path: 'pkg/rand_91a/mod.rs',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+          },
         ],
       }
-      const probe3Grouped = await executeBundleExportPure(bundle, probe3Projection, {
-        otherLabel: 'RootProbe',
-      })
+      const probe3Grouped = await executeBundleExportPure(
+        bundle,
+        probe3Projection,
+        {
+          otherLabel: 'RootProbe',
+        },
+      )
       expect(toGroupMap(probe3Grouped.ok && probe3Grouped.value)).toEqual({
         pkg: ['pkg/rand_91a/mod.rs'],
         RootProbe: ['README.md'],
@@ -1311,7 +1532,12 @@ describe('V2-02 & BS-018: Real Dual-Worktree Continuity, Reordering, Native-Only
         repoId: nativeRepoId,
         worktreeRoot: fixture.nativeRepo,
         headOid: fixture.headOid,
-        source: { kind: 'working', workspaceId: 'ws-native', worktreeRoot: fixture.nativeRepo, headOid: fixture.headOid },
+        source: {
+          kind: 'working',
+          workspaceId: 'ws-native',
+          worktreeRoot: fixture.nativeRepo,
+          headOid: fixture.headOid,
+        },
         filePath: 'src/core.rs',
         startLine: 3,
         endLine: 3,
@@ -1370,7 +1596,10 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
       },
       baseSourceDigest: 'sha256:base',
       visibility: 'private',
-      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
     })
 
     // 1. Start web-only (rev-1 has ONLY browser/web artifact).
@@ -1383,7 +1612,13 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         schemaVersion: 'theorem.customize.v1',
         sourceDigest: 'sha256:s1',
         buildProfile: {},
-        artifacts: [{ runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:web-1' }],
+        artifacts: [
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: 'sha256:web-1',
+          },
+        ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
         modes: ['replace_presentation'],
@@ -1392,7 +1627,12 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         createdBy: { kind: 'human' },
         summary: 'Web only rev',
       },
-      evaluation: { revision: 'rev-web-only', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-web-only',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
 
     const bind1 = await client.bindingSet({
@@ -1400,7 +1640,10 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
       expectedRoot: inst1.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-a' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-resilient', revision: 'rev-web-only' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-resilient', revision: 'rev-web-only' },
+      },
       attemptId: 'att-web-only',
       targets: ['review'],
     })
@@ -1441,8 +1684,16 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         sourceDigest: 'sha256:s2',
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:web-2' },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: 'sha256:native-2' },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: 'sha256:web-2',
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: 'sha256:native-2',
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1452,7 +1703,12 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         createdBy: { kind: 'human' },
         summary: 'Dual target rev 2',
       },
-      evaluation: { revision: 'rev-dual-2', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-dual-2',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
 
     const bind2 = await client.bindingSet({
@@ -1460,7 +1716,10 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
       expectedRoot: inst2.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-a' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-resilient', revision: 'rev-dual-2' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-resilient', revision: 'rev-dual-2' },
+      },
       attemptId: 'att-dual-2',
       targets: ['review'],
     })
@@ -1513,8 +1772,12 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
       target: NATIVE_TARGET_PROFILE,
     })
     expect(webAfterWithdraw.resolution.winningRule.kind).toBe('override')
-    expect(natAfterWithdraw.resolution.winningRule.kind).toBe('degraded_to_shipped')
-    expect(natAfterWithdraw.resolution.fallbacks[0]?.kind).toBe('artifact_missing')
+    expect(natAfterWithdraw.resolution.winningRule.kind).toBe(
+      'degraded_to_shipped',
+    )
+    expect(natAfterWithdraw.resolution.fallbacks[0]?.kind).toBe(
+      'artifact_missing',
+    )
     expect(natAfterWithdraw.resolution.desired?.revision).toBe('rev-dual-2')
 
     // Native reports Fellback -> MUST NOT erase web's Applied status or retired stage!
@@ -1532,8 +1795,12 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
     })
     expect(natFellback.attempt.stage).toBe('retired')
     expect(natFellback.attempt.perTarget.review?.kind).toBe('applied')
-    expect(natFellback.attempt.perTarget['review@browser']?.kind).toBe('applied')
-    expect(natFellback.attempt.perTarget['review@native']?.kind).toBe('fellback')
+    expect(natFellback.attempt.perTarget['review@browser']?.kind).toBe(
+      'applied',
+    )
+    expect(natFellback.attempt.perTarget['review@native']?.kind).toBe(
+      'fellback',
+    )
 
     // 4. Install compatible dual-target rev-3, bind, native reconnects at epoch 3, then stale epoch 2 ack is rejected!
     const inst3 = await client.variantInstall({
@@ -1546,8 +1813,16 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         sourceDigest: 'sha256:s3',
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:web-3' },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: 'sha256:native-3' },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: 'sha256:web-3',
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: 'sha256:native-3',
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1557,14 +1832,22 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
         createdBy: { kind: 'human' },
         summary: 'Compatible reconnect rev 3',
       },
-      evaluation: { revision: 'rev-dual-3', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-dual-3',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
     const bind3 = await client.bindingSet({
       requestId: 'v2-04-bind-3',
       expectedRoot: inst3.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-a' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-resilient', revision: 'rev-dual-3' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-resilient', revision: 'rev-dual-3' },
+      },
       attemptId: 'att-dual-3',
       targets: ['review'],
     })
@@ -1604,7 +1887,9 @@ describe('V2-04 & BS-020: Target Withdrawal, Offline Fallback, Reconnect & Stale
       context: ctx(bind3.root),
       target: NATIVE_TARGET_PROFILE,
     })
-    expect(finalNative.resolution.effectiveRevision?.revision).toBe('rev-dual-3')
+    expect(finalNative.resolution.effectiveRevision?.revision).toBe(
+      'rev-dual-3',
+    )
   })
 })
 
@@ -1660,7 +1945,10 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
       },
       baseSourceDigest: 'sha256:base',
       visibility: 'private',
-      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
     })
 
     // rev-1 installed & bound.
@@ -1674,8 +1962,16 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         sourceDigest: 'sha256:u1',
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:u1-web' },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: 'sha256:u1-nat' },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: 'sha256:u1-web',
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: 'sha256:u1-nat',
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1685,14 +1981,22 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         createdBy: { kind: 'human' },
         summary: 'Rev 1',
       },
-      evaluation: { revision: 'rev-up-1', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-up-1',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
     const bind1 = await client.bindingSet({
       requestId: 'v2-06-bind1',
       expectedRoot: inst1.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-a' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-upgrade', revision: 'rev-up-1' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-upgrade', revision: 'rev-up-1' },
+      },
       attemptId: 'att-up-1',
       targets: ['review'],
     })
@@ -1708,8 +2012,16 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         sourceDigest: 'sha256:u2',
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:u2-web' },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: 'sha256:u2-nat' },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: 'sha256:u2-web',
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: 'sha256:u2-nat',
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.1.0',
@@ -1719,18 +2031,28 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         createdBy: { kind: 'human' },
         summary: 'Compatible rev 2 with optional setting',
       },
-      evaluation: { revision: 'rev-up-2', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-up-2',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
     const bind2 = await client.bindingSet({
       requestId: 'v2-06-bind2',
       expectedRoot: inst2.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-a' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-upgrade', revision: 'rev-up-2' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-upgrade', revision: 'rev-up-2' },
+      },
       attemptId: 'att-up-2',
       targets: ['review'],
     })
-    expect((await client.getSettings('settings:review')).values.otherLabel).toBe('MyCustomRoot')
+    expect(
+      (await client.getSettings('settings:review')).values.otherLabel,
+    ).toBe('MyCustomRoot')
 
     // Incompatible rev-3 removes required `attach` operation -> REFUSED (`role_incompatible`), rev-up-2 stays active!
     await expect(
@@ -1744,17 +2066,28 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
           sourceDigest: 'sha256:u3',
           buildProfile: {},
           artifacts: [
-            { runtime: 'browser', renderer: 'web', artifactDigest: 'sha256:u3-web' },
+            {
+              runtime: 'browser',
+              renderer: 'web',
+              artifactDigest: 'sha256:u3-web',
+            },
           ],
           roleVersion: REVIEW_ROLE_VERSION,
           settingsSchemaVersion: '2.0.0',
           modes: ['replace_presentation'],
-          operations: REVIEW_REQUIRED_OPERATIONS.filter((op) => op !== 'attach'),
+          operations: REVIEW_REQUIRED_OPERATIONS.filter(
+            (op) => op !== 'attach',
+          ),
           fixtures: [],
           createdBy: { kind: 'human' },
           summary: 'Incompatible missing attach',
         },
-        evaluation: { revision: 'rev-up-3-bad', passed: ['ok'], failed: [], unexercised: [] },
+        evaluation: {
+          revision: 'rev-up-3-bad',
+          passed: ['ok'],
+          failed: [],
+          unexercised: [],
+        },
       }),
     ).rejects.toBeInstanceOf(CustomizeRefusalError)
 
@@ -1792,35 +2125,86 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
       sourceKind: 'working' as const,
       attribution: null,
       files: [
-        { path: 'README.md', status: 'modified' as const, additions: 1, deletions: 0, hunks: [] },
-        { path: 'Makefile', status: 'modified' as const, additions: 1, deletions: 0, hunks: [] },
-        { path: 'src/extra/hidden.rs', status: 'modified' as const, additions: 1, deletions: 0, hunks: [] },
-        { path: 'résumé/δ.md', status: 'modified' as const, additions: 1, deletions: 0, hunks: [] },
+        {
+          path: 'README.md',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 0,
+          hunks: [],
+        },
+        {
+          path: 'Makefile',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 0,
+          hunks: [],
+        },
+        {
+          path: 'src/extra/hidden.rs',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 0,
+          hunks: [],
+        },
+        {
+          path: 'résumé/δ.md',
+          status: 'modified' as const,
+          additions: 1,
+          deletions: 0,
+          hunks: [],
+        },
       ],
     }
 
     const rule1Bundle = await buildArtifactBundle({
       moduleId: 'review.v2-rule-1',
       files: { 'index.js': TOP_LEVEL_DIR_SCRIPT },
-      settingsSchema: [{ name: 'otherLabel', label: 'Root label', kind: 'text', default: 'Other' }],
+      settingsSchema: [
+        {
+          name: 'otherLabel',
+          label: 'Root label',
+          kind: 'text',
+          default: 'Other',
+        },
+      ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
     const rule2Bundle = await buildArtifactBundle({
       moduleId: 'review.v2-rule-2',
       files: { 'index.js': FILE_EXTENSION_SCRIPT },
-      settingsSchema: [{ name: 'bucketTitle', label: 'Extension fallback', kind: 'text', default: 'no-ext' }],
+      settingsSchema: [
+        {
+          name: 'bucketTitle',
+          label: 'Extension fallback',
+          kind: 'text',
+          default: 'no-ext',
+        },
+      ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
     const rule3Bundle = await buildArtifactBundle({
       moduleId: 'review.v2-rule-3',
       files: { 'index.js': PATH_DEPTH_UNICODE_SCRIPT },
-      settingsSchema: [{ name: 'bucketTitle', label: 'Depth tier prefix', kind: 'text', default: 'eval' }],
+      settingsSchema: [
+        {
+          name: 'bucketTitle',
+          label: 'Depth tier prefix',
+          kind: 'text',
+          default: 'eval',
+        },
+      ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
 
-    const out1 = await executeBundleExportPure(rule1Bundle, projection, { otherLabel: 'TopLevel' })
-    const out2 = await executeBundleExportPure(rule2Bundle, projection, { bucketTitle: 'bare-file' })
-    const out3 = await executeBundleExportPure(rule3Bundle, projection, { bucketTitle: 'custom' })
+    const out1 = await executeBundleExportPure(rule1Bundle, projection, {
+      otherLabel: 'TopLevel',
+    })
+    const out2 = await executeBundleExportPure(rule2Bundle, projection, {
+      bucketTitle: 'bare-file',
+    })
+    const out3 = await executeBundleExportPure(rule3Bundle, projection, {
+      bucketTitle: 'custom',
+    })
 
     expect(toGroupMap(out1.ok && out1.value)).toEqual({
       résumé: ['résumé/δ.md'],
@@ -1852,7 +2236,10 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
       },
       baseSourceDigest: 'sha256:base',
       visibility: 'private',
-      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
     })
     const instA = await client.variantInstall({
       requestId: 'v2-08-instA',
@@ -1864,8 +2251,16 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         sourceDigest: rule1Bundle.sourceDigest,
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: rule1Bundle.artifactDigest },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: rule1Bundle.artifactDigest },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: rule1Bundle.artifactDigest,
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: rule1Bundle.artifactDigest,
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1875,14 +2270,22 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         createdBy: { kind: 'human' },
         summary: 'Rule 1',
       },
-      evaluation: { revision: 'rev-p1', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-p1',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
     const bindA = await client.bindingSet({
       requestId: 'v2-08-bindA',
       expectedRoot: instA.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-unseen' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-portable', revision: 'rev-p1' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-portable', revision: 'rev-p1' },
+      },
       attemptId: 'att-p1',
       targets: ['review'],
     })
@@ -1907,8 +2310,16 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         sourceDigest: rule2Bundle.sourceDigest,
         buildProfile: {},
         artifacts: [
-          { runtime: 'browser', renderer: 'web', artifactDigest: rule2Bundle.artifactDigest },
-          { runtime: 'native', renderer: 'gpui', artifactDigest: rule2Bundle.artifactDigest },
+          {
+            runtime: 'browser',
+            renderer: 'web',
+            artifactDigest: rule2Bundle.artifactDigest,
+          },
+          {
+            runtime: 'native',
+            renderer: 'gpui',
+            artifactDigest: rule2Bundle.artifactDigest,
+          },
         ],
         roleVersion: REVIEW_ROLE_VERSION,
         settingsSchemaVersion: '1.0.0',
@@ -1918,14 +2329,22 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
         createdBy: { kind: 'human' },
         summary: 'Rule 2',
       },
-      evaluation: { revision: 'rev-p2', passed: ['ok'], failed: [], unexercised: [] },
+      evaluation: {
+        revision: 'rev-p2',
+        passed: ['ok'],
+        failed: [],
+        unexercised: [],
+      },
     })
     await client.bindingSet({
       requestId: 'v2-08-bindB',
       expectedRoot: instB.root,
       scope: { kind: 'project', owner: 'alice', projectId: 'proj-unseen' },
       selector: { kind: 'role', role: REVIEW_ROLE_ID },
-      choice: { kind: 'revision', revision: { variant: 'review.v2-portable', revision: 'rev-p2' } },
+      choice: {
+        kind: 'revision',
+        revision: { variant: 'review.v2-portable', revision: 'rev-p2' },
+      },
       attemptId: 'att-p2',
       targets: ['review'],
     })
@@ -1940,7 +2359,9 @@ describe('V2-05, V2-06 & V2-08: Declared Dispatch, Safe Revision Updates & 3 Pos
       verifiedOperation: true,
     })
 
-    expect(server.getLastWorking('review.v2-portable', 'browser')).toBe('rev-p2')
+    expect(server.getLastWorking('review.v2-portable', 'browser')).toBe(
+      'rev-p2',
+    )
     expect(server.getLastWorking('review.v2-portable', 'native')).toBe('rev-p1')
     expect(bindA.root).toBeDefined()
   })
@@ -1955,7 +2376,8 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
     const sharedBundle = await buildArtifactBundle({
       moduleId: 'review.portable-shared-ui',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root"></div></body></html>',
         'index.js': TOP_LEVEL_DIR_SCRIPT,
       },
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
@@ -1975,7 +2397,10 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
       },
       baseSourceDigest: 'sha256:att2-base',
       visibility: 'private',
-      source: { kind: 'composition_recipe', recipeId: 'theorem.code.review.recipe.v1' },
+      source: {
+        kind: 'composition_recipe',
+        recipeId: 'theorem.code.review.recipe.v1',
+      },
     })
 
     // Register BOTH Browser/Web and Native/Gpui with the EXACT SAME artifactDigest!
@@ -1987,8 +2412,16 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
       sourceDigest: sharedBundle.sourceDigest,
       buildProfile: {},
       artifacts: [
-        { renderer: 'web', runtime: 'browser', artifactDigest: sharedBundle.artifactDigest },
-        { renderer: 'gpui', runtime: 'native', artifactDigest: sharedBundle.artifactDigest },
+        {
+          renderer: 'web',
+          runtime: 'browser',
+          artifactDigest: sharedBundle.artifactDigest,
+        },
+        {
+          renderer: 'gpui',
+          runtime: 'native',
+          artifactDigest: sharedBundle.artifactDigest,
+        },
       ],
       roleVersion: REVIEW_ROLE_VERSION,
       settingsSchemaVersion: '1.0.0',
@@ -2067,7 +2500,10 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
     expect(describeAfterApply.hostReceipts?.[0]?.hostBuild).toBe(WEB_HOST_BUILD)
     expect(describeAfterApply.hostReceipts?.[0]?.verifiedOperation).toBe(false)
 
-    const verified = await swapCtrl.markVerifiedOperation(swapRes.epoch, 'refresh')
+    const verified = await swapCtrl.markVerifiedOperation(
+      swapRes.epoch,
+      'refresh',
+    )
     expect(verified.promoted).toBe(true)
 
     const describeAfterVerify = await alice.targetDescribe({
@@ -2085,7 +2521,9 @@ describe('Attempt 2 Fixes: Principal-Scoped Receipts, Same-Digest Withdrawal, Sw
     expect(describeAfterVerify.hostReceipts?.[0]?.resolvedArtifactDigest).toBe(
       sharedBundle.artifactDigest,
     )
-    expect(describeAfterVerify.hostReceipts?.[0]?.hostBuild).toBe(WEB_HOST_BUILD)
+    expect(describeAfterVerify.hostReceipts?.[0]?.hostBuild).toBe(
+      WEB_HOST_BUILD,
+    )
     expect(describeAfterVerify.hostReceipts?.[0]?.verifiedOperation).toBe(true)
     swapCtrl.dispose()
 

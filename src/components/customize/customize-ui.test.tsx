@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { act, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import * as hostedAppMod from '@/lib/blocks/hosted-app'
-import { READY_MESSAGE, call as rpcCall, rpcOver } from '@/lib/blocks/sandbox/protocol'
+import {
+  READY_MESSAGE,
+  call as rpcCall,
+  rpcOver,
+} from '@/lib/blocks/sandbox/protocol'
 import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
 import {
   buildReviewFeedbackItem,
@@ -175,11 +179,12 @@ describe('V1-02, V1-17 & BS-011: Trusted Out-of-Guest CustomizeHostBar & Keyboar
 })
 
 describe('V1-04 & BS-005: Side-by-Side ComparePreview Zero-Effect Isolation UI', () => {
-  test('renders stock alongside candidate, shows blocked-effects journal with Owner writes: 0, and Cancel closes cleanly', async () => {
+  test('renders stock alongside candidate, counts the effects it blocked, and Cancel closes cleanly', async () => {
     const bundle = await buildArtifactBundle({
       moduleId: 'review.grouped-compare',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root">Candidate</div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root">Candidate</div></body></html>',
         'index.js': 'export function groupChanges(p) { return p.files }',
       },
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
@@ -199,7 +204,9 @@ describe('V1-04 & BS-005: Side-by-Side ComparePreview Zero-Effect Isolation UI',
     let cancelled = false
     const view = await render(
       <ComparePreview
-        stockView={<div data-slot="stock-review-stub">Stock Review Content</div>}
+        stockView={
+          <div data-slot="stock-review-stub">Stock Review Content</div>
+        }
         candidateBundle={bundle}
         candidateBridge={bridge.host}
         candidateSettings={{ otherLabel: 'Other' }}
@@ -217,16 +224,20 @@ describe('V1-04 & BS-005: Side-by-Side ComparePreview Zero-Effect Isolation UI',
     )
 
     expect(
-      view.container.querySelector('[data-slot="compare-stock-pane"]')?.textContent,
+      view.container.querySelector('[data-slot="compare-stock-pane"]')
+        ?.textContent,
     ).toContain('Stock Review Content')
     expect(
-      view.container.querySelector('[data-slot="compare-candidate-pane"]')?.textContent,
+      view.container.querySelector('[data-slot="compare-candidate-pane"]')
+        ?.textContent,
     ).toContain('review.grouped-compare')
     expect(
-      view.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
-    ).toContain('Owner writes: 0')
+      view.container.querySelector('[data-slot="preview-isolation-badge"]')
+        ?.textContent,
+    ).toContain('Blocked effects: 1')
     expect(
-      view.container.querySelector('[data-slot="preview-journal"]')?.textContent,
+      view.container.querySelector('[data-slot="preview-journal"]')
+        ?.textContent,
     ).toContain('[BLOCKED] stage')
 
     const cancelBtn = view.container.querySelector<HTMLButtonElement>(
@@ -244,7 +255,8 @@ describe('V1-10 & BS-011: Access Revocation UI in BundleSandboxedView', () => {
     const bundle = await buildArtifactBundle({
       moduleId: 'review.grouped-revoked',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root"></div></body></html>',
         'index.js': 'export function groupChanges(p) { return p.files }',
       },
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
@@ -297,21 +309,23 @@ describe('V1-02 & BS-004: CustomizeDrawer Contract Display & Scope Controls', ()
       owner: 'alice',
     })
 
-    const view = await render(
-      <CustomizeDrawer open onClose={() => {}} />,
-    )
+    const view = await render(<CustomizeDrawer open onClose={() => {}} />)
 
-    const drawer = view.container.querySelector('[data-slot="customize-drawer"]')
+    const drawer = view.container.querySelector(
+      '[data-slot="customize-drawer"]',
+    )
     expect(drawer).not.toBeNull()
     expect(drawer?.textContent).toContain('theorem.code.review@1.0.0')
     expect(drawer?.textContent).toContain('showDiff')
     expect(drawer?.textContent).toContain('attach')
     expect(drawer?.textContent).toContain('scm.read')
     expect(
-      view.container.querySelector('[data-slot="drawer-use-here"]')?.textContent,
+      view.container.querySelector('[data-slot="drawer-use-here"]')
+        ?.textContent,
     ).toContain('Use here')
     expect(
-      view.container.querySelector('[data-slot="drawer-use-project"]')?.textContent,
+      view.container.querySelector('[data-slot="drawer-use-project"]')
+        ?.textContent,
     ).toContain('My project (Alpha Workspace)')
   })
 })
@@ -321,11 +335,17 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     const bundle: CustomizeArtifactBundle = await buildArtifactBundle({
       moduleId: 'review.author-mounted',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root">Mounted Custom</div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root">Mounted Custom</div></body></html>',
         'index.js': 'export function groupChanges(p) { return p.files }',
       },
       settingsSchema: [
-        { name: 'otherLabel', label: 'Ungrouped label', kind: 'text', default: 'Other' },
+        {
+          name: 'otherLabel',
+          label: 'Ungrouped label',
+          kind: 'text',
+          default: 'Other',
+        },
       ],
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
     })
@@ -352,7 +372,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           roleId: REVIEW_ROLE_ID,
           version: REVIEW_ROLE_VERSION,
           label: 'Review',
-          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({
+            actionId: id,
+            label: id,
+          })),
           fallback: {
             moduleId: REVIEW_ROLE_ID,
             version: REVIEW_ROLE_VERSION,
@@ -369,22 +392,36 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
             version: bundle.version,
             artifactDigest: bundle.artifactDigest,
           },
-          effectiveRevision: { variant: 'review.author-mounted', revision: 'rev-1' },
+          effectiveRevision: {
+            variant: 'review.author-mounted',
+            revision: 'rev-1',
+          },
           roleVersion: REVIEW_ROLE_VERSION,
           requestedScope: null,
-          effectiveScope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+          effectiveScope: {
+            kind: 'instance' as const,
+            owner: 'alice',
+            instance: 'review',
+          },
           bindingRoot: GENESIS_CURSOR,
           target: BROWSER_TARGET_PROFILE,
           winningRule: {
             kind: 'override' as const,
-            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            scope: {
+              kind: 'instance' as const,
+              owner: 'alice',
+              instance: 'review',
+            },
             revision: { variant: 'review.author-mounted', revision: 'rev-1' },
           },
           fallbacks: [],
         },
         unavailableServices: [],
         assignment: null,
-        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        source: {
+          kind: 'composition_recipe' as const,
+          recipeId: 'theorem.code.review.recipe.v1',
+        },
         settings: [],
         withheldSettings: [],
         fixtures: [],
@@ -400,7 +437,11 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           },
           winningRule: {
             kind: 'override' as const,
-            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            scope: {
+              kind: 'instance' as const,
+              owner: 'alice',
+              instance: 'review',
+            },
             revision: { variant: 'review.author-mounted', revision: 'rev-1' },
           },
           fallbacks: [],
@@ -412,7 +453,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         values: { otherLabel: 'Other' },
         root: GENESIS_CURSOR,
       }),
-      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+      reconcileActivations: async () => ({
+        reconciled: [],
+        root: GENESIS_CURSOR,
+      }),
       restore: async () => {
         if (failRestoreStorage) throw new Error('customize_store_unavailable')
         return { operation: 'customize.restore' as const, root: GENESIS_CURSOR }
@@ -441,16 +485,19 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         <RoleModuleHost
           definition={def}
           view={moduleView}
-          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+          renderStock={() => (
+            <div data-slot="stock-review-live">Stock Review Live</div>
+          )}
         />
       </PageRuntimeProvider>,
     )
 
     // Resolves to authored variant `review.author-mounted`
-    await waitFor(() =>
-      rendered.container
-        .querySelector('[data-slot="role-module-host"]')
-        ?.getAttribute('data-active-module-id') === 'review.author-mounted',
+    await waitFor(
+      () =>
+        rendered.container
+          .querySelector('[data-slot="role-module-host"]')
+          ?.getAttribute('data-active-module-id') === 'review.author-mounted',
     )
 
     // Inject backend storage failure and trigger out-of-guest Use original recovery!
@@ -470,7 +517,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
 
     // Host immediately recovers to shipped stock Review even though storage threw!
     await waitFor(
-      () => rendered.container.querySelector('[data-slot="stock-review-live"]') !== null,
+      () =>
+        rendered.container.querySelector('[data-slot="stock-review-live"]') !==
+        null,
     )
     expect(
       rendered.container
@@ -498,7 +547,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           message: 'no contract is published for role theorem.code.review',
         })
       },
-      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+      reconcileActivations: async () => ({
+        reconciled: [],
+        root: GENESIS_CURSOR,
+      }),
     } as unknown as CustomizeClient
 
     setCustomizeClientOverride(withheldClient)
@@ -523,22 +575,24 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         <RoleModuleHost
           definition={def}
           view={moduleView}
-          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+          renderStock={() => (
+            <div data-slot="stock-review-live">Stock Review Live</div>
+          )}
         />
       </PageRuntimeProvider>,
     )
 
     await waitFor(
       () =>
-        rendered.container.querySelector('[data-slot="customize-unknown-role"]') !==
-        null,
+        rendered.container.querySelector(
+          '[data-slot="customize-unknown-role"]',
+        ) !== null,
     )
     expect(
       rendered.container.querySelector('[data-slot="stock-review-live"]'),
     ).toBeNull()
     expect(
-      rendered.container
-        .querySelector('[data-slot="customize-unknown-role"]')
+      rendered.container.querySelector('[data-slot="customize-unknown-role"]')
         ?.textContent,
     ).toContain('no contract is published for role theorem.code.review')
   })
@@ -549,7 +603,8 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     const fakeStorage: DurableStorageAdapter = {
       getItem: (k) => backing.get(k) ?? null,
       setItem: (k, v) => {
-        if (failCheckpointWrites) throw new Error('QuotaExceededError: checkpoint disk full')
+        if (failCheckpointWrites)
+          throw new Error('QuotaExceededError: checkpoint disk full')
         backing.set(k, v)
       },
       removeItem: (k) => {
@@ -579,7 +634,8 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     const bundle: CustomizeArtifactBundle = await buildArtifactBundle({
       moduleId: 'review.ckpt-abort-test',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root">Should Abort</div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root">Should Abort</div></body></html>',
         'index.js': 'export function groupChanges(p) { return p.files }',
       },
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
@@ -606,7 +662,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           roleId: REVIEW_ROLE_ID,
           version: REVIEW_ROLE_VERSION,
           label: 'Review',
-          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({
+            actionId: id,
+            label: id,
+          })),
           fallback: {
             moduleId: REVIEW_ROLE_ID,
             version: REVIEW_ROLE_VERSION,
@@ -622,22 +681,36 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
             version: bundle.version,
             artifactDigest: bundle.artifactDigest,
           },
-          effectiveRevision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
+          effectiveRevision: {
+            variant: 'review.ckpt-abort-test',
+            revision: 'rev-1',
+          },
           roleVersion: REVIEW_ROLE_VERSION,
           requestedScope: null,
-          effectiveScope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+          effectiveScope: {
+            kind: 'instance' as const,
+            owner: 'alice',
+            instance: 'review',
+          },
           bindingRoot: GENESIS_CURSOR,
           target: BROWSER_TARGET_PROFILE,
           winningRule: {
             kind: 'override' as const,
-            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            scope: {
+              kind: 'instance' as const,
+              owner: 'alice',
+              instance: 'review',
+            },
             revision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
           },
           fallbacks: [],
         },
         unavailableServices: [],
         assignment: null,
-        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        source: {
+          kind: 'composition_recipe' as const,
+          recipeId: 'theorem.code.review.recipe.v1',
+        },
         settings: [],
         withheldSettings: [],
         fixtures: [],
@@ -653,15 +726,26 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           },
           winningRule: {
             kind: 'override' as const,
-            scope: { kind: 'instance' as const, owner: 'alice', instance: 'review' },
+            scope: {
+              kind: 'instance' as const,
+              owner: 'alice',
+              instance: 'review',
+            },
             revision: { variant: 'review.ckpt-abort-test', revision: 'rev-1' },
           },
           fallbacks: [],
         },
       }),
       getBundle: async () => bundle,
-      getSettings: async () => ({ settingsRef: 'settings:review', values: {}, root: GENESIS_CURSOR }),
-      reconcileActivations: async () => ({ reconciled: [], root: GENESIS_CURSOR }),
+      getSettings: async () => ({
+        settingsRef: 'settings:review',
+        values: {},
+        root: GENESIS_CURSOR,
+      }),
+      reconcileActivations: async () => ({
+        reconciled: [],
+        root: GENESIS_CURSOR,
+      }),
       observeActivation: async () => ({
         attempt: {
           attemptId: 'att-abort',
@@ -700,7 +784,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         <RoleModuleHost
           definition={def}
           view={moduleView}
-          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+          renderStock={() => (
+            <div data-slot="stock-review-live">Stock Review Live</div>
+          )}
         />
       </PageRuntimeProvider>,
     )
@@ -709,7 +795,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     await new Promise((r) => setTimeout(r, 80))
 
     // Swap aborted before replacing stock Review; stock remains live & draft survives!
-    expect(rendered.container.querySelector('[data-slot="stock-review-live"]')).not.toBeNull()
+    expect(
+      rendered.container.querySelector('[data-slot="stock-review-live"]'),
+    ).not.toBeNull()
     expect(
       rendered.container
         .querySelector('[data-slot="role-module-host"]')
@@ -737,7 +825,8 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
     const bundle = await buildArtifactBundle({
       moduleId: 'review.root-and-journal',
       files: {
-        'index.html': '<!doctype html><html><body><div id="root">Preview</div></body></html>',
+        'index.html':
+          '<!doctype html><html><body><div id="root">Preview</div></body></html>',
         'index.js': 'export function groupChanges(p) { return p.files }',
       },
       declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
@@ -757,14 +846,19 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         },
         root: serverRoot,
       }),
-      targetDescribe: async (input: { context: { bindingRoot: typeof GENESIS_CURSOR } }) => ({
+      targetDescribe: async (input: {
+        context: { bindingRoot: typeof GENESIS_CURSOR }
+      }) => ({
         operation: 'customize.target.describe' as const,
         root: serverRoot,
         contract: {
           roleId: REVIEW_ROLE_ID,
           version: REVIEW_ROLE_VERSION,
           label: 'Review',
-          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({ actionId: id, label: id })),
+          requiredOperations: REVIEW_REQUIRED_OPERATIONS.map((id) => ({
+            actionId: id,
+            label: id,
+          })),
           fallback: {
             moduleId: REVIEW_ROLE_ID,
             version: REVIEW_ROLE_VERSION,
@@ -792,7 +886,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         },
         unavailableServices: [],
         assignment: null,
-        source: { kind: 'composition_recipe' as const, recipeId: 'theorem.code.review.recipe.v1' },
+        source: {
+          kind: 'composition_recipe' as const,
+          recipeId: 'theorem.code.review.recipe.v1',
+        },
         settings: [],
         withheldSettings: [],
         fixtures: [],
@@ -870,7 +967,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         <RoleModuleHost
           definition={def}
           view={moduleView}
-          renderStock={() => <div data-slot="stock-review-live">Stock Review Live</div>}
+          renderStock={() => (
+            <div data-slot="stock-review-live">Stock Review Live</div>
+          )}
         />
       </PageRuntimeProvider>,
     )
@@ -931,7 +1030,8 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
       })
     })
     expect(
-      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
+      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')
+        ?.textContent,
     ).toContain('Blocked effects: 0')
     await act(async () => {
       useCustomizeStore.getState().appendPreviewJournal({
@@ -943,15 +1043,20 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
       })
     })
     expect(
-      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')?.textContent,
+      rendered.container.querySelector('[data-slot="preview-isolation-badge"]')
+        ?.textContent,
     ).toContain('Blocked effects: 1')
     expect(
-      rendered.container.querySelector('[data-slot="preview-journal"]')?.textContent,
+      rendered.container.querySelector('[data-slot="preview-journal"]')
+        ?.textContent,
     ).toContain('[BLOCKED] stage')
   })
 
   test('ComparePreview and live RoleModuleHost keep the exact <BlockFrame> <iframe> across preview journal updates and parent PlacedModule re-renders', async () => {
-    const hostedSpy = spyOn(hostedAppMod, 'hostedAppDocument').mockImplementation(
+    const hostedSpy = spyOn(
+      hostedAppMod,
+      'hostedAppDocument',
+    ).mockImplementation(
       // The real builder always writes the `net: []` policy the wrapper needs.
       async (html) =>
         `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">${html}`,
@@ -1078,7 +1183,10 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
           values: {},
           root: serverRoot,
         }),
-        reconcileActivations: async () => ({ reconciled: [], root: serverRoot }),
+        reconcileActivations: async () => ({
+          reconciled: [],
+          root: serverRoot,
+        }),
         observeActivation: async () => ({
           attempt: {
             attemptId: 'att-1',
@@ -1139,18 +1247,20 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
             '[data-slot="customize-bundle-sandbox"] iframe',
           ) !== null,
       )
-      const liveIframeBefore = rendered.container.querySelector<HTMLIFrameElement>(
-        '[data-slot="customize-bundle-sandbox"] iframe',
-      )!
+      const liveIframeBefore =
+        rendered.container.querySelector<HTMLIFrameElement>(
+          '[data-slot="customize-bundle-sandbox"] iframe',
+        )!
       expect(liveIframeBefore.isConnected).toBe(true)
 
       await act(async () => {
         triggerParentRender?.()
         triggerParentRender?.()
       })
-      const liveIframeAfter = rendered.container.querySelector<HTMLIFrameElement>(
-        '[data-slot="customize-bundle-sandbox"] iframe',
-      )!
+      const liveIframeAfter =
+        rendered.container.querySelector<HTMLIFrameElement>(
+          '[data-slot="customize-bundle-sandbox"] iframe',
+        )!
       expect(liveIframeBefore.isConnected).toBe(true)
       expect(liveIframeAfter).toBe(liveIframeBefore)
 
@@ -1159,8 +1269,8 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
         useCustomizeStore.getState().startComparePreview({
           sessionId: 'sess-stable-iframe',
           surfaceId: `compare-${rendered.container
-          .querySelector('[data-slot="role-module-host"]')
-          ?.getAttribute('data-instance-id')}`,
+            .querySelector('[data-slot="role-module-host"]')
+            ?.getAttribute('data-instance-id')}`,
           mode: 'live_read',
           draftId: 'draft-stable-iframe',
           bundle,
@@ -1247,8 +1357,9 @@ describe('V1-17 & BS-011: Mounted RoleModuleHost resolves stock & authored varia
       expect(previewIframeBefore.isConnected).toBe(true)
       expect(previewIframeAfter).toBe(previewIframeBefore)
       expect(
-        rendered.container.querySelector('[data-slot="preview-isolation-badge"]')
-          ?.textContent,
+        rendered.container.querySelector(
+          '[data-slot="preview-isolation-badge"]',
+        )?.textContent,
       ).toContain('Blocked effects: 2')
     } finally {
       hostedSpy.mockRestore()

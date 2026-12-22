@@ -8,7 +8,10 @@ import {
 } from 'quickjs-emscripten-core'
 import { rpcOver, serve } from '../blocks/sandbox/protocol'
 import { runQuickJsBundleExport } from './quickjs-sandbox'
-import type { PureBundleEvalResult, PureBundleEvalTask } from './quickjs-sandbox'
+import type {
+  PureBundleEvalResult,
+  PureBundleEvalTask,
+} from './quickjs-sandbox'
 
 export interface CustomizeEvalWorkerMethods {
   'customize.evalPure': {

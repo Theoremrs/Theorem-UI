@@ -45,7 +45,8 @@ import type {
 export interface CustomizeClientOptions {
   readonly baseUrl?: string
   readonly fetchImpl?: typeof fetch
-  readonly getHeaders?: () => Promise<Record<string, string>> | Record<string, string>
+  readonly getHeaders?: () =>
+    Promise<Record<string, string>> | Record<string, string>
 }
 
 export interface EnsureInstanceRequest {
@@ -96,27 +97,27 @@ export interface PutSettingsRequest {
 }
 
 export interface CustomizeClient {
-  dispatch<TResponse = Record<string, unknown>>(
+  dispatch: <TResponse = Record<string, unknown>>(
     operation: string,
     args: Record<string, unknown>,
-  ): Promise<TResponse>
+  ) => Promise<TResponse>
 
-  targetsList(input: {
+  targetsList: (input: {
     context: ResolutionContext
     target: TargetProfile
     instances: readonly RoleInstanceRef[]
-  }): Promise<TargetsListResponse>
+  }) => Promise<TargetsListResponse>
 
-  targetDescribe(input: {
+  targetDescribe: (input: {
     role: string
     instance: string
     context: ResolutionContext
     target: TargetProfile
     attempt?: string
     resources?: Record<string, unknown>
-  }): Promise<TargetDescribeResponse>
+  }) => Promise<TargetDescribeResponse>
 
-  variantFork(input: {
+  variantFork: (input: {
     requestId: string
     expectedRoot: SyncCursor
     variantId: string
@@ -127,7 +128,7 @@ export interface CustomizeClient {
     lineageParent?: VariantRevisionRef | null
     visibility: 'private' | 'workspace' | 'shared'
     source: SourceAvailability
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.variant.fork'
     root: SyncCursor
     variant: Record<string, unknown>
@@ -136,13 +137,13 @@ export interface CustomizeClient {
     activated: boolean
   }>
 
-  draftUpdate(input: {
+  draftUpdate: (input: {
     requestId: string
     expectedRoot: SyncCursor
     draftId: string
     expectedDraftRevision: number
     draft: CustomizationDraft
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.draft.update'
     root: SyncCursor
     receipt: MutationReceipt
@@ -150,14 +151,14 @@ export interface CustomizeClient {
     evaluationInvalidated: boolean
   }>
 
-  previewStart(input: {
+  previewStart: (input: {
     draftId: string
     draftRevision: number
     mode: PreviewMode
     inputRefs?: readonly string[]
     sessionId: string
     surfaceId: string
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.preview.start'
     root: SyncCursor
     session: {
@@ -171,35 +172,35 @@ export interface CustomizeClient {
     }
   }>
 
-  previewStop(input: {
+  previewStop: (input: {
     sessionId: string
     released?: readonly string[]
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.preview.stop'
     root: SyncCursor
     sessionId: string
     released: readonly string[]
   }>
 
-  evaluate(input: {
+  evaluate: (input: {
     revision: VariantRevision
     fixtureResults?: Readonly<Record<string, CaseOutcome>>
     requestChecks?: Readonly<Record<string, CaseOutcome>>
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.evaluate'
     root: SyncCursor
     report: EvaluationReport
     installable?: boolean
   }>
 
-  variantInstall(input: {
+  variantInstall: (input: {
     requestId: string
     expectedRoot: SyncCursor
     revision: VariantRevision
     evaluation: EvaluationReport
     fromDraft?: { draftId: string; draftRevision: number } | null
     grants?: readonly string[]
-  }): Promise<{
+  }) => Promise<{
     operation?: 'customize.variant.install'
     root: SyncCursor
     receipt: MutationReceipt
@@ -207,7 +208,7 @@ export interface CustomizeClient {
     activated?: boolean
   }>
 
-  bindingSet(input: {
+  bindingSet: (input: {
     requestId: string
     expectedRoot: SyncCursor
     scope: ScopeKey
@@ -215,7 +216,7 @@ export interface CustomizeClient {
     choice: BindingChoice
     targets: readonly string[]
     attemptId: string
-  }): Promise<{
+  }) => Promise<{
     operation?: 'customize.binding.set'
     root: SyncCursor
     receipt: MutationReceipt
@@ -225,7 +226,7 @@ export interface CustomizeClient {
     delta?: BindingDelta
   }>
 
-  bindingInherit(input: {
+  bindingInherit: (input: {
     requestId: string
     expectedRoot: SyncCursor
     scope: ScopeKey
@@ -234,21 +235,21 @@ export interface CustomizeClient {
     instance: string
     context: ResolutionContext
     target: TargetProfile
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.binding.inherit'
     root: SyncCursor
     receipt: MutationReceipt
     resolution: ResolutionResult
   }>
 
-  bindingExplain(input: {
+  bindingExplain: (input: {
     role: string
     instance: string
     context: ResolutionContext
     target: TargetProfile
-  }): Promise<BindingExplainResponse>
+  }) => Promise<BindingExplainResponse>
 
-  restore(input: {
+  restore: (input: {
     requestId: string
     expectedRoot: SyncCursor
     kind: RestoreKind
@@ -258,18 +259,18 @@ export interface CustomizeClient {
     instance: string
     context: ResolutionContext
     target: TargetProfile
-  }): Promise<{
+  }) => Promise<{
     operation: 'customize.restore'
     root: SyncCursor
     receipt?: MutationReceipt
     resolution?: ResolutionResult
   }>
 
-  eventsSubscribe(input: {
+  eventsSubscribe: (input: {
     cursor: SyncCursor
     scopes?: readonly ScopeKey[]
     attempts?: readonly string[]
-  }): Promise<{
+  }) => Promise<{
     operation?: 'customize.events.subscribe'
     root: SyncCursor
     changes?: readonly unknown[]
@@ -277,23 +278,27 @@ export interface CustomizeClient {
     resyncRequired?: boolean
   }>
 
-  ensureInstance(input: EnsureInstanceRequest): Promise<EnsureInstanceResponse>
-  putBundle(bundle: CustomizeArtifactBundle): Promise<CustomizeArtifactBundle>
-  getBundle(artifactDigest: string): Promise<CustomizeArtifactBundle>
-  observeActivation(
+  ensureInstance: (
+    input: EnsureInstanceRequest,
+  ) => Promise<EnsureInstanceResponse>
+  putBundle: (
+    bundle: CustomizeArtifactBundle,
+  ) => Promise<CustomizeArtifactBundle>
+  getBundle: (artifactDigest: string) => Promise<CustomizeArtifactBundle>
+  observeActivation: (
     input: ObserveActivationRequest,
-  ): Promise<ObserveActivationResponse>
-  reconcileActivations(
+  ) => Promise<ObserveActivationResponse>
+  reconcileActivations: (
     input: ReconcileActivationsRequest,
-  ): Promise<ReconcileActivationsResponse>
-  withdrawTargetArtifact(
+  ) => Promise<ReconcileActivationsResponse>
+  withdrawTargetArtifact: (
     input: WithdrawTargetArtifactRequest,
-  ): Promise<WithdrawTargetArtifactResponse>
-  getSettings(settingsRef: string): Promise<SettingsResponse>
-  putSettings(
+  ) => Promise<WithdrawTargetArtifactResponse>
+  getSettings: (settingsRef: string) => Promise<SettingsResponse>
+  putSettings: (
     settingsRef: string,
     input: PutSettingsRequest,
-  ): Promise<SettingsResponse>
+  ) => Promise<SettingsResponse>
 }
 
 async function defaultHeaders(method: string): Promise<Record<string, string>> {
@@ -343,7 +348,8 @@ export function createCustomizeClient(
   const base = (options.baseUrl ?? '').replace(/\/$/, '')
   const fetchFn =
     options.fetchImpl ??
-    ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
+    ((input: RequestInfo | URL, init?: RequestInit) =>
+      globalThis.fetch(input, init))
 
   const request = async <T>(
     path: string,

@@ -18,7 +18,9 @@ export type GroupingOutcome =
   | { readonly ok: false; readonly error: string }
 
 /** A bundle with its own `index.html` renders in a frame; one without is host-drawn. */
-export function isHostDrawn(bundle: CustomizeArtifactBundle): boolean {
+export function isHostDrawn(
+  bundle: Pick<CustomizeArtifactBundle, 'files'>,
+): boolean {
   return !bundle.files['index.html']?.trim()
 }
 

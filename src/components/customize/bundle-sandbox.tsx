@@ -25,21 +25,29 @@ import type { PortSpec } from '@/lib/modules/contract'
 const EMPTY_STATE: StateCollections = {
   snapshot: () => ({}),
   set: () => {
-    throw new Error('Customized review guest has no workspace state write permission.')
+    throw new Error(
+      'Customized review guest has no workspace state write permission.',
+    )
   },
   delete: () => {
-    throw new Error('Customized review guest has no workspace state write permission.')
+    throw new Error(
+      'Customized review guest has no workspace state write permission.',
+    )
   },
   subscribe: () => () => {},
 }
 
 const EMPTY_CLIENT = {
   read: async () => {
-    throw new Error('Customized review guest has no vault file read permission.')
+    throw new Error(
+      'Customized review guest has no vault file read permission.',
+    )
   },
   tree: async () => [],
   write: async () => {
-    throw new Error('Customized review guest has no vault file write permission.')
+    throw new Error(
+      'Customized review guest has no vault file write permission.',
+    )
   },
 }
 
@@ -123,7 +131,9 @@ export function BundleSandboxedView({
         if (!active) return
         // The wrapper stops the guest navigating its own frame to send data out.
         const framed = wrapGuestDocument(page)
-        objectUrl = URL.createObjectURL(new Blob([framed], { type: 'text/html' }))
+        objectUrl = URL.createObjectURL(
+          new Blob([framed], { type: 'text/html' }),
+        )
         setGuestCrash(null)
         setFrameDoc({ src: objectUrl })
       })
