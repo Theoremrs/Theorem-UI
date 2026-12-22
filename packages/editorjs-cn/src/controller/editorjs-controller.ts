@@ -461,7 +461,7 @@ export class EditorJsController implements EditorController {
 
   #capability(blockId: string): BlockCapability {
     if (this.#capabilities === undefined) return EDITABLE
-    const block = this.#editor.blocks.getById(blockId)
+    const block = this.#block(blockId)
     if (block === null) return lockedBlock('This block no longer exists')
     try {
       return this.#capabilities({ id: block.id, tool: block.name })
@@ -576,7 +576,7 @@ export class EditorJsController implements EditorController {
     if (selection === null) return
     const blockId = this.#focusedBlock(selection)
     if (blockId === null) return
-    const block = this.#editor.blocks.getById(blockId)
+    const block = this.#block(blockId)
     if (block === null) return
     void block.save().then((saved) => {
       const data =
@@ -621,6 +621,28 @@ export class EditorJsController implements EditorController {
     return null
   }
 
+  /**
+   * The block with this id, or null. Editor.js logs a warning for an id it does not have, and a menu or a
+   * handle describing a block that was just removed asks for one: the blocks are looked through instead.
+   */
+  #block(id: string): EditorJsBlock | null {
+    const { blocks } = this.#editor
+    for (let index = 0, count = blocks.getBlocksCount(); index < count; index += 1) {
+      const block = blocks.getBlockByIndex(index)
+      if (block?.id === id) return block
+    }
+    return null
+  }
+
+  /** The block's place among the editor's, or -1 (which Editor.js would also log a warning for). */
+  #indexOf(id: string): number {
+    const { blocks } = this.#editor
+    for (let index = 0, count = blocks.getBlocksCount(); index < count; index += 1) {
+      if (blocks.getBlockByIndex(index)?.id === id) return index
+    }
+    return -1
+  }
+
   #blockByHolder(holder: HTMLElement): EditorJsBlock | null {
     const count = this.#editor.blocks.getBlocksCount()
     for (let index = 0; index < count; index += 1) {
@@ -653,7 +675,7 @@ export class EditorJsController implements EditorController {
       }
     }
     const order = (point: TextPoint) => [
-      this.#editor.blocks.getBlockIndex(point.blockId),
+      this.#indexOf(point.blockId),
       point.offset,
     ]
     const [ai, ao] = order(anchor)
@@ -671,8 +693,8 @@ export class EditorJsController implements EditorController {
   }
 
   #blockSpan(first: string, last: string): string[] {
-    const from = this.#editor.blocks.getBlockIndex(first)
-    const to = this.#editor.blocks.getBlockIndex(last)
+    const from = this.#indexOf(first)
+    const to = this.#indexOf(last)
     const ids: string[] = []
     for (let index = from; index <= to; index += 1) {
       const block = this.#editor.blocks.getBlockByIndex(index)
@@ -684,7 +706,7 @@ export class EditorJsController implements EditorController {
   #basis(blockIds: readonly string[]): Record<string, string> {
     const basis: Record<string, string> = {}
     for (const id of blockIds) {
-      const block = this.#editor.blocks.getById(id)
+      const block = this.#block(id)
       if (block !== null) basis[id] = fingerprint(this.#blockText(block))
     }
     return basis
@@ -709,7 +731,7 @@ export class EditorJsController implements EditorController {
         ? [target.start.blockId, target.end.blockId]
         : this.#targetBlocks(target)
     for (const id of ids) {
-      if (this.#editor.blocks.getById(id) === null) {
+      if (this.#block(id) === null) {
         return {
           status: 'refused',
           reason: 'target-missing',
@@ -738,7 +760,7 @@ export class EditorJsController implements EditorController {
           ? [target.start, target.end]
           : []
     for (const point of points) {
-      const block = this.#editor.blocks.getById(point.blockId)!
+      const block = this.#block(point.blockId)!
       const check = checkOffset(this.#blockText(block), point.offset)
       if (!check.ok) {
         return {
@@ -756,14 +778,14 @@ export class EditorJsController implements EditorController {
 
   #slices(target: SelectionTarget): Slice[] {
     if (target.kind === 'caret') {
-      const block = this.#editor.blocks.getById(target.at.blockId)
+      const block = this.#block(target.at.blockId)
       return block === null
         ? []
         : [{ block, start: target.at.offset, end: target.at.offset }]
     }
     if (target.kind === 'block') {
       return target.blockIds.flatMap((id) => {
-        const block = this.#editor.blocks.getById(id)
+        const block = this.#block(id)
         return block === null
           ? []
           : [{ block, start: 0, end: this.#blockText(block).length }]
@@ -771,7 +793,7 @@ export class EditorJsController implements EditorController {
     }
     return this.#blockSpan(target.start.blockId, target.end.blockId).flatMap(
       (id) => {
-        const block = this.#editor.blocks.getById(id)
+        const block = this.#block(id)
         if (block === null) return []
         const length = this.#blockText(block).length
         const start = id === target.start.blockId ? target.start.offset : 0
@@ -835,7 +857,7 @@ export class EditorJsController implements EditorController {
     const hasRange = current?.kind === 'range' || current?.kind === 'block'
     const textBlock = (blockId: string | null) => {
       if (blockId === null) return false
-      const block = this.#editor.blocks.getById(blockId)
+      const block = this.#block(blockId)
       return block !== null && inputsOf(block).length > 0
     }
     const focused = current === null ? null : this.#focusedBlock(current)
@@ -960,7 +982,7 @@ export class EditorJsController implements EditorController {
     }
 
     if (focused !== null) {
-      const index = this.#editor.blocks.getBlockIndex(focused)
+      const index = this.#indexOf(focused)
       const count = this.#editor.blocks.getBlocksCount()
       const canUp = editable && index > 0
       const canDown = editable && index >= 0 && index < count - 1
@@ -1357,7 +1379,7 @@ export class EditorJsController implements EditorController {
     if (variant === undefined)
       return refuse('unknown-action', `No block type ${variantId}`)
     const blockId = this.#focusedBlock(target)
-    const block = blockId === null ? null : this.#editor.blocks.getById(blockId)
+    const block = blockId === null ? null : this.#block(blockId)
     if (block === null || blockId === null) {
       return refuse('target-missing', 'The block no longer exists')
     }
@@ -1366,7 +1388,7 @@ export class EditorJsController implements EditorController {
       const result = await this.#convertBlock(blockId, variant.kind, variant.data)
       if (result.status !== 'accepted') return result
       // The owner kept the id and redrew the block in place.
-      const redrawn = this.#editor.blocks.getById(blockId)
+      const redrawn = this.#block(blockId)
       if (redrawn !== null) {
         this.#variantOf.set(blockId, variant.id)
         this.#restoreCaret(redrawn, caret)
@@ -1430,11 +1452,11 @@ export class EditorJsController implements EditorController {
     if (variant === undefined)
       return refuse('unknown-action', `No block type ${variantId}`)
     const blockId = target === null ? null : this.#focusedBlock(target)
-    const block = blockId === null ? null : this.#editor.blocks.getById(blockId)
+    const block = blockId === null ? null : this.#block(blockId)
     let index = this.#editor.blocks.getBlocksCount()
     let replace = false
     if (block !== null && blockId !== null) {
-      index = this.#editor.blocks.getBlockIndex(blockId)
+      index = this.#indexOf(blockId)
       const trigger = args?.trigger as
         { start: number; end: number } | undefined
       if (trigger !== undefined) {
@@ -1486,7 +1508,7 @@ export class EditorJsController implements EditorController {
     const result = await this.#insertBlock!(variant.kind, variant.data, at)
     if (result.status !== 'accepted') return result
     // The owner drew the block before answering.
-    const inserted = this.#editor.blocks.getById(result.blockId)
+    const inserted = this.#block(result.blockId)
     if (inserted !== null) {
       this.#variantOf.set(result.blockId, variant.id)
       this.#editor.caret.setToBlock(inserted, 'start')
@@ -1502,7 +1524,7 @@ export class EditorJsController implements EditorController {
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
     return this.#moveTo(
-      this.#editor.blocks.getBlockIndex(blockId) + direction,
+      this.#indexOf(blockId) + direction,
       target,
     )
   }
@@ -1535,11 +1557,11 @@ export class EditorJsController implements EditorController {
     if (value === blockId) {
       return refuse('invalid-argument', 'A block cannot be placed next to itself')
     }
-    const anchor = this.#editor.blocks.getBlockIndex(value)
-    if (this.#editor.blocks.getById(value) === null || anchor < 0) {
+    const anchor = this.#indexOf(value)
+    if (this.#block(value) === null || anchor < 0) {
       return refuse('target-missing', 'The block to place it next to no longer exists')
     }
-    const from = blockId === null ? -1 : this.#editor.blocks.getBlockIndex(blockId)
+    const from = blockId === null ? -1 : this.#indexOf(blockId)
     // Removing the moved block first shifts every later index down by one.
     const shift = from >= 0 && from < anchor ? 1 : 0
     return key === 'before' ? anchor - shift : anchor + 1 - shift
@@ -1549,7 +1571,7 @@ export class EditorJsController implements EditorController {
     const blockId = this.#focusedBlock(target)
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
-    const from = this.#editor.blocks.getBlockIndex(blockId)
+    const from = this.#indexOf(blockId)
     if (from === to)
       return refuse('not-applicable', 'The block is already there')
     if (from < 0 || to < 0 || to >= this.#editor.blocks.getBlocksCount()) {
@@ -1565,7 +1587,7 @@ export class EditorJsController implements EditorController {
     const blockId = this.#focusedBlock(target)
     if (blockId === null)
       return refuse('target-missing', 'No block is selected')
-    const index = this.#editor.blocks.getBlockIndex(blockId)
+    const index = this.#indexOf(blockId)
     this.#editor.blocks.delete(index)
     return this.#accepted(this.captureSelection())
   }
@@ -1591,7 +1613,7 @@ export class EditorJsController implements EditorController {
   }
 
   #domPoint(point: TextPoint): { node: Node; offset: number } | null {
-    const block = this.#editor.blocks.getById(point.blockId)
+    const block = this.#block(point.blockId)
     if (block === null) return null
     let position = 0
     const inputs = inputsOf(block)
@@ -1656,11 +1678,24 @@ export class EditorJsController implements EditorController {
   }
 
   blockGeometry(blockId: string): DOMRect | null {
-    return (
-      this.#editor.blocks.getById(blockId)?.holder.getBoundingClientRect() ??
-      null
-    )
+    const holder = this.#block(blockId)?.holder
+    if (holder === undefined) return null
+    return textColumn(holder)
   }
+}
+
+/**
+ * Where a block's text is: Editor.js's holder spans the whole editor, but its content column (inside its
+ * own padding) is what a handle or toolbar sits beside.
+ */
+function textColumn(holder: HTMLElement): DOMRect {
+  const content = holder.querySelector<HTMLElement>('.ce-block__content')
+  if (content === null) return holder.getBoundingClientRect()
+  const rect = content.getBoundingClientRect()
+  const style = getComputedStyle(content)
+  const start = parseFloat(style.paddingLeft) || 0
+  const end = parseFloat(style.paddingRight) || 0
+  return new DOMRect(rect.left + start, rect.top, Math.max(0, rect.width - start - end), rect.height)
 }
 
 function deleteRange(

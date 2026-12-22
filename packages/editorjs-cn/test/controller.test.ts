@@ -12,6 +12,26 @@ afterEach(() => {
 const paragraph = (text: string) => ({ type: 'paragraph', data: { text } })
 
 describe('reference Editor.js controller', () => {
+  test('describing, placing and acting on a block that is gone logs nothing', async () => {
+    mounted = await mount([paragraph('One'), paragraph('Two'), paragraph('Three')])
+    const { controller, editor } = mounted
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(' '))
+    try {
+      editor.blocks.delete(1)
+      await settle()
+      const gone = { kind: 'block' as const, documentId: 'doc-1', revision: controller.getState().revision, unit: 'utf16' as const, blockIds: ['b1'] }
+      expect(() => controller.describeActions(gone)).not.toThrow()
+      expect(controller.blockGeometry('b1')).toBeNull()
+      const result = await controller.execute({ action: 'block:heading-2', target: gone })
+      expect(result.status).toBe('refused')
+    } finally {
+      console.warn = warn
+    }
+    expect(warned.filter((line) => line.includes('no block with id'))).toEqual([])
+  })
+
   test('captures a logical range, not DOM nodes', async () => {
     mounted = await mount([paragraph('Hello brave world')])
     mounted.select(0, 6, 11)
