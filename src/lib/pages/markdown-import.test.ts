@@ -25,6 +25,22 @@ describe('the blocks a Markdown text describes', () => {
     ])
   })
 
+  test('a link to an address the page will not open stays as it was written, not a link', () => {
+    for (const written of [
+      '[x](javascript:alert(1))',
+      '[x](JaVaScRiPt:alert(1))',
+      '[x](data:text/html,hi)',
+      '[x](vbscript:run)',
+      '[x](java&#10;script:alert(1))',
+    ]) {
+      const [block] = importMarkdownBlocks(`go ${written} now`)
+      expect(block!.marks ?? []).toEqual([])
+      expect(block!.text).toBe(`go ${written} now`)
+    }
+    const [safe] = importMarkdownBlocks('[a](mailto:a@b.co) [b](/notes/x) [c](tel:+1555)')
+    expect(safe!.marks).toHaveLength(3)
+  })
+
   test('a line break is a line break, soft or hard', () => {
     expect(importMarkdownBlocks('a\nb\\\nc')[0]!.text).toBe('a\nb\nc')
   })

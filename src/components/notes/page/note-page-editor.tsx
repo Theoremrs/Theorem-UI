@@ -29,7 +29,7 @@ import { KindSlots } from './kind-tools'
 import { KindPortals } from './kind-views'
 import { usePageAgentEdits } from './page-agent-edits'
 import { usePageAsks } from './page-asks'
-import { handleNoteClick } from './page-click'
+import { handleNoteAuxClick, handleNoteClick } from './page-click'
 import { usePageEmbedInserts } from './page-embed-actions'
 import { usePageHeadingFolds } from './page-folding'
 import type { PageSlice } from './page-headings'
@@ -182,6 +182,7 @@ export function NotePageEditor({
       onPasteCapture={pasteDrop.onPasteCapture}
       onDragOver={pasteDrop.onDragOver}
       onDropCapture={pasteDrop.onDropCapture}
+      onAuxClick={handleNoteAuxClick}
       onClick={(event) =>
         handleNoteClick(event, {
           linkApi,

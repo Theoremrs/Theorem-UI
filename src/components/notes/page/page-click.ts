@@ -4,6 +4,7 @@
 // What a click on a link or a reference mark in a note's page does: opens the note or the web address it
 // names, follows a `[[Note]]` (asking which when two notes answer to it), or makes the note it names.
 import type { MouseEvent } from 'react'
+import { safeHref } from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
 import { useAnchors } from '../commands/anchors'
 import { followLink, noteHrefForDocument } from './page-link-api'
@@ -59,6 +60,11 @@ function followTarget(
 /** A click on a link: the note or block it names, the note it would make, or the web address. */
 function clickLink(event: MouseEvent, anchor: HTMLAnchorElement, context: ClickContext): void {
   const href = anchor.getAttribute('href') ?? ''
+  // Pages come from other people and agents: an address the page does not draw as a link is not followed.
+  if (safeHref(href) === null) {
+    event.preventDefault()
+    return
+  }
   const special = openSpecialNoteHref(href, event.metaKey || event.ctrlKey)
   if (special?.kind === 'handled') event.preventDefault()
   else if (special?.kind === 'document') {
@@ -69,6 +75,12 @@ function clickLink(event: MouseEvent, anchor: HTMLAnchorElement, context: ClickC
     event.preventDefault()
     window.open(href, '_blank', 'noopener,noreferrer')
   }
+}
+
+/** A middle click would open the address in a new tab without a click event: an unsafe one does nothing. */
+export function handleNoteAuxClick(event: MouseEvent): void {
+  const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>('.note-page-holder a[href]')
+  if (anchor !== null && anchor !== undefined && safeHref(anchor.getAttribute('href')) === null) event.preventDefault()
 }
 
 export function handleNoteClick(event: MouseEvent, context: ClickContext): void {

@@ -3085,6 +3085,19 @@
   text-decoration-style: dashed;
 }
 
+/* A link to an address the page will not open (`javascript:`, `data:`): text, with the address shown after it. */
+.note-page-holder a[data-blocked-href],
+.page-kind__view [data-blocked-href] {
+  cursor: text;
+  text-decoration: none;
+}
+
+.note-page-holder a[data-blocked-href]::after {
+  content: " (" attr(data-blocked-href) ")";
+  color: var(--color-ink-muted, currentColor);
+  font-size: 0.85em;
+}
+
 /* Obsidian's callout colours, as its default theme sets them. */
 .theorem-callout {
   --callout: 8 109 221;

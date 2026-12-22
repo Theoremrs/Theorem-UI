@@ -63,6 +63,7 @@ export {
   type PageTextSurface,
   type SurfaceText,
 } from './surface.ts'
+export { safeHref } from './links.ts'
 export {
   fromElement,
   fromItems,

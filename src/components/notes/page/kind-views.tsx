@@ -10,6 +10,7 @@
 // drawn with: a view is redrawn after Editor.js resolves its update, so a click can land on the previous
 // drawing.
 
+import { safeHref } from '@theorem/automerge-editorjs'
 import mime from 'mime'
 import { useContext, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
@@ -202,6 +203,23 @@ function ImageView({
   )
 }
 
+/** An embed's address as a link when the page may open it, else as the text it is, address visible. */
+function EmbedAddress({ url, children }: { url: string; children: ReactNode }) {
+  const href = safeHref(url)
+  const className = 'flex items-center gap-2 text-sm'
+  if (href === null)
+    return (
+      <span className={className} title={url} data-blocked-href={url}>
+        {children}
+      </span>
+    )
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className={cn(className, 'hover:underline')}>
+      {children}
+    </a>
+  )
+}
+
 function EmbedView({
   slot,
   write,
@@ -219,15 +237,10 @@ function EmbedView({
   }
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2">
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex items-center gap-2 text-sm hover:underline"
-      >
+      <EmbedAddress url={url}>
         <Icon.Link className="size-4 shrink-0 text-ink-muted" aria-hidden />
         <span className="truncate">{provider === '' ? host : `${provider} · ${host}`}</span>
-      </a>
+      </EmbedAddress>
       {slot.readOnly ? null : (
         <FieldInput
           value={url}

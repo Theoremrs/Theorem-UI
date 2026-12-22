@@ -9,7 +9,7 @@
 // Nothing the person wrote is dropped. A node the draft has no block for (a table, HTML, a reference
 // definition, a list holding more than lines of text) is kept as a paragraph of its own source, and an
 // inline one stays the source it was written as. It parses the whole text once; no keystroke takes this path.
-import { CHECKED_ATTR } from '@theorem/automerge-editorjs'
+import { CHECKED_ATTR, safeHref } from '@theorem/automerge-editorjs'
 import type {
   List,
   ListItem,
@@ -231,7 +231,10 @@ function inlineOf(
         break
       case 'link':
         // An address written bare, or between angle brackets, is text: it is its own label.
-        if (written(source, node).startsWith('['))
+        if (safeHref(node.url) === null)
+          // An address the page will not draw as a link (`javascript:`, `data:`) stays as it was written.
+          text += written(source, node)
+        else if (written(source, node).startsWith('['))
           wrap(node.children, 'link', {
             href: node.url,
             ...(node.title ? { title: node.title } : {}),

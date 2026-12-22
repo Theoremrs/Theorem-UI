@@ -27,6 +27,13 @@ describe('writing specs into a page', () => {
     expect(markValue({ start: 0, end: 2, mark: 'bold', value: true })).toBe(true)
     expect(markValue({ start: 0, end: 2, mark: 'link', value: { href: ' /a ' } })).toBe('/a')
     expect(markValue({ start: 0, end: 2, mark: 'link', value: {} })).toBeNull()
+    // A link is written only to an address the page will draw and follow.
+    for (const href of ['javascript:alert(1)', ' java\nscript:alert(1)', 'data:text/html,x', 'vbscript:x']) {
+      expect(markValue({ start: 0, end: 2, mark: 'link', value: href })).toBeNull()
+      expect(markValue({ start: 0, end: 2, mark: 'link', value: { href } })).toBeNull()
+    }
+    for (const href of ['https://a.example', 'mailto:a@b.co', 'tel:+1555', '/notes/x#h', '#top'])
+      expect(markValue({ start: 0, end: 2, mark: 'link', value: href })).toBe(href)
     expect(markValue({ start: 2, end: 2, mark: 'bold', value: true })).toBeNull()
   })
 

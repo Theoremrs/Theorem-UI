@@ -4,7 +4,7 @@
 // The one place blocks described as `BlockSpec`s become blocks of a page, whether the page is being built
 // (a draft) or edited (a session). Pasting, moving, undoing an agent's edit and importing all write through
 // it, so a mark's value, a block's id and the order of the writes are decided here and nowhere else.
-import { blockView } from '@theorem/automerge-editorjs'
+import { blockView, safeHref } from '@theorem/automerge-editorjs'
 import type {
   MarkExpand,
   NewBlock,
@@ -22,7 +22,7 @@ export function newBlockId(): string {
   return `c${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
-/** A link mark's address, from the stored href or a `{ href }` value; undefined when it names none. */
+/** A link mark's address as written, from the stored href or a `{ href }` value; undefined when it names none. */
 export function linkHref(value: unknown): string | undefined {
   const href =
     typeof value === 'string'
@@ -62,7 +62,7 @@ export function defaultMarkExpand(mark: string): MarkExpand {
  */
 export function markValue(mark: MarkSpan): string | true | null {
   if (mark.end <= mark.start) return null
-  if (mark.mark === 'link') return linkHref(mark.value) ?? null
+  if (mark.mark === 'link') return safeHref(linkHref(mark.value)) ?? null
   return typeof mark.value === 'string' ? mark.value : true
 }
 

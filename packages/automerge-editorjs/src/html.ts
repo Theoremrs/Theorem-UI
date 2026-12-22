@@ -6,6 +6,7 @@
 // Text and marks are the page's; HTML is only how Editor.js shows them. Offsets are UTF-16 code units,
 // the same units Automerge's JS text and `marksOf` use.
 
+import { safeHref } from './links.ts'
 import type { MarkSpan } from './page.ts'
 
 type MarkValue = string | true
@@ -46,8 +47,20 @@ const escapeText = (text: string) =>
 const escapeAttr = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/**
+ * A link is drawn with an `href` only when `safeHref` allows its address. Otherwise it is an anchor with no
+ * `href`, so nothing can open it, and the address rides `data-blocked-href` (read back as the same mark, drawn
+ * after the text by the page's CSS and named in its title), so the text stays text and nothing is lost.
+ */
+function linkOpen(address: string): string {
+  const href = safeHref(address)
+  if (href !== null) return `<a href="${escapeAttr(address)}">`
+  const shown = escapeAttr(address)
+  return `<a data-blocked-href="${shown}" title="${shown}">`
+}
+
 function open(name: string, value: MarkValue): string {
-  if (name === 'link') return `<a href="${escapeAttr(String(value))}">`
+  if (name === 'link') return linkOpen(String(value))
   const tag = TAG_FOR[name]
   if (tag === 'code') return '<code class="inline-code">'
   if (tag !== undefined) return `<${tag}>`
@@ -113,6 +126,8 @@ export function fromElement(root: Node): ParsedText {
     if (byTag !== undefined) mark = [byTag, true]
     else if (element.tagName === 'A' && element.getAttribute('href') !== null) {
       mark = ['link', element.getAttribute('href') as string]
+    } else if (element.tagName === 'A' && element.getAttribute('data-blocked-href') !== null) {
+      mark = ['link', element.getAttribute('data-blocked-href') as string]
     } else if (element.getAttribute('data-mark') !== null) {
       const raw = element.getAttribute('data-value')
       let value: MarkValue = true

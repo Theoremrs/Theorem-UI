@@ -84,6 +84,18 @@ function filesPage() {
   })
 }
 
+/** Embeds another writer could have put any address in. */
+function embedsPage() {
+  return A.change(createPage('seed'), (doc) => {
+    createBlock(doc, 'ok', { kind: 'embed', attrs: { url: 'https://a.example/watch' } }, null, { at: 'last' })
+    createBlock(doc, 'js', { kind: 'embed', attrs: { url: 'javascript:alert(1)' } }, null, { at: 'last' })
+    createBlock(doc, 'data', { kind: 'embed', attrs: { url: 'data:text/html,<script>alert(1)</script>' } }, null, {
+      at: 'last',
+    })
+    createBlock(doc, 'tab', { kind: 'embed', attrs: { url: 'java\nscript:alert(1)' } }, null, { at: 'last' })
+  })
+}
+
 function noteOf(server: PagesServer, editable = true): Note {
   return {
     documentId: DOCUMENT,
@@ -211,6 +223,16 @@ describe("Notes' own kinds in the page editor", () => {
     })
     expect(blockView(server.doc, 'file').attrs).toMatchObject({ upload_id: 'u9', size: 2048, mime: 'application/pdf' })
     expect(blockView(server.doc, 'web').attrs).toMatchObject({ title: 'An article', description: 'What it says' })
+  })
+
+  test('an embed opens only an address the web opens; any other stays text with its address shown', async () => {
+    const { container } = await open(false, embedsPage(), 'tab')
+    expect(view(container, 'ok')!.querySelector('a')?.getAttribute('href')).toBe('https://a.example/watch')
+    for (const id of ['js', 'data', 'tab']) {
+      const drawn = view(container, id)!
+      expect(drawn.querySelector('a[href]')).toBeNull()
+      expect(drawn.querySelector('[data-blocked-href]')).not.toBeNull()
+    }
   })
 
   test('a note the person may not edit draws them without a single input', async () => {

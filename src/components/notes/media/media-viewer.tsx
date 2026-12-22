@@ -1,4 +1,5 @@
 // SOURCING: handlers/pdf (PdfReader, the PDF viewer with its annotation layer), file-sync's useFileBytes and useObjectUrl (the object's bytes, kept fresh by the workspace's events, as an embedded image reads them in note-embed), mime (the type an audio element needs from the file's name), and the HTML img and audio elements.
+import { safeHref } from '@theorem/automerge-editorjs'
 import mime from 'mime'
 import { useRef, useState } from 'react'
 import { PdfReader } from '@/components/handlers/pdf/pdf-handler'
@@ -106,7 +107,7 @@ function WeblinkCard({ record }: { record: MediaRecord }) {
       )}
       <div className="min-w-0">
         <a
-          href={record.url}
+          href={safeHref(record.url) ?? undefined}
           target="_blank"
           rel="noreferrer"
           className="block truncate font-medium"

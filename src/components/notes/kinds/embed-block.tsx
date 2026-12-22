@@ -1,4 +1,5 @@
 // SOURCING: the file handlers' MediaPanel and PdfPanel (React.lazy, as builtins.ts loads them) over upload-client, lib/theorem/organization for a conversation's live title, the artifact view and TanStack Router to open things, saved-artifact's document head through the artifact registry's ArtifactView for a saved App or artifact (as note-panel runs one), papaparse through csv-handler's parseDelimited for data fences, canvas/space-preview for a canvas. One block per thing a note can hold; the same views serve the editor, read-only notes and typed canvas nodes.
+import { safeHref } from '@theorem/automerge-editorjs'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Suspense, lazy, useMemo } from 'react'
 import type { ReactNode } from 'react'
@@ -135,10 +136,19 @@ function hostOf(url: string) {
 function LinkBlock({ embed, fill }: { embed: EmbedRef; fill?: boolean }) {
   const host = hostOf(embed.id)
   const title = embed.title && embed.title !== host ? embed.title : undefined
+  const href = safeHref(embed.id)
+  // An address the page does not open (`javascript:`, `data:`) is shown as the text it is, not a link.
+  if (href === null)
+    return (
+      <div {...controls} title={embed.id} className={cn(CARD, fill && 'h-full')}>
+        <Icon.Web className="size-4 shrink-0 text-ink-muted" />
+        <Details title={title ?? host} detail={title && host} />
+      </div>
+    )
   return (
     <a
       {...controls}
-      href={embed.id}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       className={cn(CARD, fill && 'h-full')}
