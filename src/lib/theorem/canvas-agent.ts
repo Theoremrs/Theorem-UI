@@ -248,7 +248,7 @@ export async function* askOnCanvas({
   try {
     for await (const step of tailRun(runId, signal)) {
       // A step without content leaves the parts as they were.
-      parts = (step.content as CanvasRunUpdate['parts'] | undefined) ?? parts
+      parts = step.content ?? parts
       const text = textOf(parts)
       settled = step.status !== undefined
       yield {
