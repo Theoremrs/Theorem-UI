@@ -79,8 +79,8 @@ export function useTaskRelink(
   }
 }
 
-function targetBlockAndOffset(
-  doc: PageDocument,
+/** The block and offset a selection names, with no read of the page; null when it names none. */
+function locationOf(
   target: SelectionTarget | null,
 ): { blockId: string; offset: number } | null {
   if (target?.kind === 'caret') {
@@ -92,6 +92,16 @@ function targetBlockAndOffset(
   if (target?.kind === 'block' && target.blockIds[0]) {
     return { blockId: target.blockIds[0], offset: 0 }
   }
+  return null
+}
+
+/** The place a task is made from: the selection's, else the start of the page (the one read of its outline). */
+function targetBlockAndOffset(
+  doc: PageDocument,
+  target: SelectionTarget | null,
+): { blockId: string; offset: number } | null {
+  const named = locationOf(target)
+  if (named) return named
   const first = outline(doc).ordered[0]?.[0]
   return first ? { blockId: first, offset: 0 } : null
 }
@@ -400,10 +410,10 @@ async function createTaskFor(
 function describeConvert(
   target: SelectionTarget | null,
   state: { editable: boolean; readOnlyReason?: string | null },
-  doc: NotePageDocument | null,
   latest: TaskLatest,
 ): ActionDescriptor {
-  const loc = doc ? targetBlockAndOffset(doc.session.doc, target) : null
+  // Described on every selection change: it reads the block the selection is in, never the page's outline.
+  const loc = locationOf(target)
   const alreadyTask = loc ? latest.byBlock.has(loc.blockId) : false
   const hasTaskClass = Boolean(latest.deps?.createTask ?? latest.type)
   const why = !state.editable
@@ -444,7 +454,7 @@ function useConvertToTask({
   return useMemo<ActionContribution>(
     () => ({
       describe: (target, { state }) =>
-        describeConvert(target, state, documentRef.current, latest.current),
+        describeConvert(target, state, latest.current),
       run: async (request: ExecuteRequest): Promise<ExecuteResult> => {
         const doc = documentRef.current
         if (!doc) {

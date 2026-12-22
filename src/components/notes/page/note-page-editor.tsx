@@ -9,7 +9,7 @@
 // that the page owner gates. A pane remembers its caret and scroll place (`paneOnScreen`), and a `#heading` /
 // `#^block` / slide slice resolves exclusively from CRDT block IDs without mount-local sets or silent
 // duplicate-heading retargeting.
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PageBinding } from '@theorem/automerge-editorjs'
 import { BlockHandle, BubbleMenu, Editorcn, InsertMenu, KeyboardShortcuts } from 'editorjs-cn/react'
@@ -155,12 +155,15 @@ export function NotePageEditor({
     deps: pasteDeps,
     pageDeps: deps,
   })
+  // One function for the life of the editor: a new one each render would redraw every fold chevron (and read
+  // the whole page's outline) on each render, a caret move among them.
+  const readPage = useCallback(() => documentRef.current?.session.doc ?? null, [])
   const folding = usePageHeadingFolds({
     documentId: note.documentId,
     holderRef: holder,
     bindingRef,
     controller,
-    page: () => documentRef.current?.session.doc ?? null,
+    page: readPage,
   })
   useLayoutEffect(() => {
     features.current = {
