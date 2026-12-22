@@ -35,7 +35,6 @@ import {
 import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { pickReviewHandle, useCustomizeStore } from '@/lib/customize/store'
-import { REVIEW_ROLE_ID } from '@/lib/customize/contracts'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
 import { useShell } from './shell-state'
@@ -145,6 +144,9 @@ function useGroups(
   // The canvases Spaces lists (components/patch); earlier program canvases are retired.
   const { data: canvases = [] } = usePatchList()
   const activityHosted = useActivityView((s) => s.hosts > 0)
+  const customizable = useCustomizeStore(
+    (s) => Object.keys(s.mountedReviewHandles).length > 0,
+  )
 
   return useMemo(() => {
     const go = (to: string) => () => {
@@ -321,33 +323,35 @@ function useGroups(
         label: 'Go to',
         items: [
           { id: 'new-chat', label: 'New chat', Mark: Icon.NewChat, run: go('/') },
-          {
-            id: 'customize-this-view',
-            label: 'Customize this view',
-            hint: 'Review',
-            keywords: 'customize view review variant grouping compare recovery original undo',
-            Mark: Icon.Plugin,
-            run: () => {
-              useCommandPalette.setState({
-                afterClose: () => {
-                  const store = useCustomizeStore.getState()
-                  // By now the dialog has handed focus back to where it was.
-                  const mounted = pickReviewHandle(
-                    store.mountedReviewHandles,
-                    useCommandPalette.getState().origin ?? document.activeElement,
-                    store.activeInstanceId,
-                  )
-                  store.openDrawer({
-                    roleId: mounted?.roleId ?? REVIEW_ROLE_ID,
-                    instanceId: mounted?.instanceId ?? store.activeInstanceId ?? 'review',
-                    projectId: mounted?.projectId ?? store.activeProjectId,
-                    workspaceId: mounted?.workspaceId ?? store.activeWorkspaceId,
-                  })
+          // Offered only where a Review is showing: it draws the drawer.
+          ...(customizable
+            ? [
+                {
+                  id: 'customize-this-view',
+                  label: 'Customize this view',
+                  hint: 'Review',
+                  keywords:
+                    'customize view review variant grouping compare recovery original undo',
+                  Mark: Icon.Plugin,
+                  run: () => {
+                    useCommandPalette.setState({
+                      afterClose: () => {
+                        const store = useCustomizeStore.getState()
+                        // By now the dialog has handed focus back to where it was.
+                        const mounted = pickReviewHandle(
+                          store.mountedReviewHandles,
+                          useCommandPalette.getState().origin ??
+                            document.activeElement,
+                          store.activeInstanceId,
+                        )
+                        if (mounted) store.openDrawer(mounted)
+                      },
+                    })
+                    close()
+                  },
                 },
-              })
-              close()
-            },
-          },
+              ]
+            : []),
           // Offered only where a view can show it: not in Settings, the Vault or a full workspace.
           ...(activityHosted
             ? [
@@ -466,6 +470,7 @@ function useGroups(
     organization,
     canvases,
     activityHosted,
+    customizable,
     navigate,
     close,
     hits,

@@ -25,6 +25,8 @@ import {
 import * as notes from '@/lib/theorem/notes'
 import * as realSearch from '@/lib/theorem/notes-index/search'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
+import { REVIEW_ROLE_ID } from '@/lib/customize/contracts'
+import { useCustomizeStore } from '@/lib/customize/store'
 
 const hits = [
   { documentId: 'doc-1', title: 'Garden plan', path: 'Garden plan.md' },
@@ -227,4 +229,25 @@ test('the Create row makes the note the name asks for, and opens it', async () =
   )
   expect(create).toHaveBeenCalledWith('# Brand new idea\n')
   create.mockRestore()
+})
+
+test('Customize this view is offered only while a Review is there to customize', async () => {
+  const { input } = await openPalette()
+  await type(input, 'Customize')
+  expect(options().some((o) => o.startsWith('Customize this view'))).toBe(false)
+
+  let unmount: () => void = () => {}
+  act(() => {
+    unmount = useCustomizeStore.getState().registerMountedReview({
+      instanceId: 'review.0123456789abcdef',
+      roleId: REVIEW_ROLE_ID,
+      workspaceId: 'w1',
+      refresh: async () => null,
+      getActiveModuleId: () => REVIEW_ROLE_ID,
+    })
+  })
+  await waitFor(() =>
+    options().some((o) => o.startsWith('Customize this view')),
+  )
+  act(() => unmount())
 })
