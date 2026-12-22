@@ -483,14 +483,15 @@ for (const line of [
     expect(payload.replaceAll('\\', '')).toBe(line)
   })
 
-for (const [typed, shown, sentAs] of [
+const PAIRS: Array<[typed: string, shown: string, sentAs?: string]> = [
   ['a *star*', 'a star'],
   ['a **bold**', 'a bold'],
   ['a ~~gone~~', 'a gone'],
   ['a `code`', 'a code'],
   // Emphasis is written with `*`: the same italic, read the same.
   ['a _under_', 'a under', 'a *under*'],
-])
+]
+for (const [typed, shown, sentAs] of PAIRS)
   test(`${typed} typed key by key is a mark, and is sent as Markdown that reads the same`, async () => {
     const { block, payload } = await typedAndSent(typed)
     expect(block.textContent).toBe(shown)

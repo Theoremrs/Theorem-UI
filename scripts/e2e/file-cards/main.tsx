@@ -26,7 +26,7 @@ import type {
 const encode = (text: string) => new TextEncoder().encode(text)
 
 async function hashOf(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
   return [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
@@ -65,6 +65,13 @@ const entry = (path: string): WorkspaceEntry => ({
   mtimeMs: 1,
 })
 
+async function read(path: string) {
+  if (failing) throw new Error('503: no workspace host')
+  const bytes = files.get(path)
+  if (!bytes) throw new Error(`${path} not found`)
+  return { bytes, hash: await hashOf(bytes) }
+}
+
 const client = {
   workspace: {
     id: 'ws_e2e',
@@ -73,14 +80,9 @@ const client = {
     trusted: false,
     policy: 'LocalOnly' as const,
   },
-  async read(path: string) {
-    if (failing) throw new Error('503: no workspace host')
-    const bytes = files.get(path)
-    if (!bytes) throw new Error(`${path} not found`)
-    return { bytes, hash: await hashOf(bytes) }
-  },
+  read,
   async readText(path: string) {
-    const { bytes, hash } = await this.read(path)
+    const { bytes, hash } = await read(path)
     return { text: new TextDecoder().decode(bytes), hash }
   },
   async write(
