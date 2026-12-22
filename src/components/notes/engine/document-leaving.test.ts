@@ -117,9 +117,18 @@ function slow(where: Device, ms: number): void {
   }
 }
 
-/** The device's worker never answers again: a write that is still under way when the page goes. */
-function hang(where: Device): void {
-  where.database.mutate = () => new Promise(() => {})
+/** The device's worker does not answer: a write that is still under way when the page goes. The return lets it finish. */
+function hang(where: Device): () => void {
+  const real = where.database.mutate.bind(where.database)
+  const waiting: Array<() => void> = []
+  where.database.mutate = (batch) =>
+    new Promise((resolve, reject) => {
+      waiting.push(() => void real(batch).then(resolve, reject))
+    })
+  return () => {
+    where.database.mutate = real
+    for (const run of waiting.splice(0)) run()
+  }
 }
 
 /** A reload: the memory goes, the device and what the page wrote to localStorage stay. */
@@ -319,11 +328,12 @@ describe('a page that goes before the device has answered', () => {
     const leaving = storage()
     const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
     const release = document.retain()
-    hang(where)
+    const unhang = hang(where)
     type(document, ' X')
     void release()
     keepOpenNotesForLeaving()
     expect(leaving.values.size).toBe(1)
+    unhang()
   })
 })
 
@@ -347,5 +357,56 @@ describe('a batch is a run of Automerge changes', () => {
     const there = A.loadIncremental(A.load<{ text: string }>(A.save(base)), joined)
     expect(there.text).toBe('abc')
     expect(fromBase64(toBase64(joined))).toEqual(joined)
+  })
+})
+
+describe('a change the page was never told of', () => {
+  /** The session writes `chars` and tells nobody: what a listener that threw before ours, or a path that never emitted, leaves. */
+  function untold(document: NoteEngineDocument, chars: string): void {
+    const session = document.session as unknown as { emit: (change: unknown) => void }
+    const emit = session.emit
+    session.emit = () => {}
+    try {
+      type(document, chars)
+    } finally {
+      session.emit = emit
+    }
+  }
+
+  test('is sent by the next flush: the page compares what it recorded with what it holds', async () => {
+    const here = authority()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, device(), storage()).deps)
+    document.retain()
+    untold(document, ' X')
+    expect(serverText(here)).toBe('Body')
+    await document.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(document.state().status).toBe('idle')
+  })
+
+  test('is kept when the page goes, before anything else is asked', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    hang(where)
+    untold(document, ' X')
+    expect(document.keepForLeaving()).toBe(true)
+    expect(leaving.values.size).toBe(1)
+  })
+
+  test('is not swallowed by another client\'s work arriving first', async () => {
+    const here = authority()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, device(), storage()).deps)
+    document.retain()
+    untold(document, ' X')
+    // Another client's change reaches the page before the note's own next change.
+    here.server.write(BLOCK, ' Y')
+    await document.refresh()
+    await document.flush()
+    expect(serverText(here)).toContain(' X')
+    expect(serverText(here)).toContain(' Y')
+    expect(text(document)).toBe(serverText(here))
   })
 })

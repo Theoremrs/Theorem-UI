@@ -205,6 +205,8 @@ export class NoteEngineDocument {
   private editing = false
   /** The last write of this page's memory-only batches is in localStorage. */
   private keptForLeaving = false
+  /** The session's heads as the batches stand for them: everything up to here is in `pending`, the outbox or the page's base. */
+  private covered: A.Heads | undefined
   /** This tab's own record of what it kept for leaving; two tabs of one note never share one. */
   private readonly tab = crypto.randomUUID()
   private chain: Promise<void> = Promise.resolve()
@@ -443,6 +445,7 @@ export class NoteEngineDocument {
 
   /** One sync cycle: pull where the head says it must, push what is held once. */
   flush(): Promise<void> {
+    this.catchUp()
     clearTimeout(this.timer)
     this.timer = undefined
     this.clearRetry()
@@ -480,6 +483,7 @@ export class NoteEngineDocument {
    */
   refresh(): Promise<void> {
     if (this.disposed) return Promise.resolve()
+    this.catchUp()
     return this.enqueue(async () => {
       if (this.pending.length > 0) await this.drainPending()
       if (this.disposed) return
@@ -640,6 +644,7 @@ export class NoteEngineDocument {
    * this tab's own, under the account, the tenant and the note, and goes once the store has the batches.
    */
   keepForLeaving(): boolean {
+    this.catchUp()
     if (this.disposed) return this.pending.length === 0
     if (this.pending.length === 0) {
       this.forgetLeaving()
@@ -862,31 +867,53 @@ export class NoteEngineDocument {
   /**
    * The local changes this session authored, as the bytes the outbox stores.
    *
-   * `PageSession` reports a change after it lands and names its origin. The heads
-   * before it are the ones this listener last saw, so a local/undo/redo change
-   * exports exactly its own bytes. A remote import moves the same heads but is not
-   * this device's work: it is skipped, never re-queued, and never pushed back.
+   * `PageSession` reports a change after it lands and names its origin. The page does not trust to be told:
+   * it keeps the heads its batches cover (`covered`) and, whenever it is told of a change, asked to flush,
+   * asked to keep what it holds for leaving, or about to take another client's bytes, it compares them with
+   * the session's own and exports the difference (`catchUp`). A change nobody was told of (a listener that
+   * threw, a path that never reported) is found by the next of those, and sent. A remote import moves the
+   * same heads but is not this device's work: it is not exported, and never pushed back.
    */
   private followLocalChanges(): () => void {
-    let heads = this.session.heads()
-    return this.session.onChange((change) => {
-      const before = heads
-      heads = this.session.heads()
-      if (change.origin === 'remote') return
-      let bytes: Uint8Array
-      try {
-        bytes = this.session.exportSince(before)
-      } catch {
-        // A replaced document (origin `reset`) has no history in common with the
-        // heads before it. Notes never replaces a page; if one ever is, its bytes
-        // are in this tab's memory and nowhere durable, which is an error, never
-        // a save.
-        this.unretained += 1
-        this.report('error')
+    this.covered = this.session.heads()
+    // What was written and never reported is found before another client's bytes are applied over it.
+    const stopBefore = this.session.onBeforeRemote(() => this.catchUp())
+    const stop = this.session.onChange((change) => {
+      if (change.origin === 'remote') {
+        this.covered = this.session.heads()
         return
       }
-      if (bytes.length > 0) this.authored(bytes)
+      this.catchUp()
     })
+    return () => {
+      stopBefore()
+      stop()
+    }
+  }
+
+  /**
+   * Whatever the session holds that no batch covers, as one batch: the page's own heads against the ones the
+   * batches stand for. Cheap when there is nothing (a comparison of heads); the difference only, never the page.
+   */
+  private catchUp(): void {
+    if (this.disposed || this.covered === undefined) return
+    const now = this.session.heads()
+    if (headsKey(now) === headsKey(this.covered)) return
+    const before = this.covered
+    this.covered = now
+    let bytes: Uint8Array
+    try {
+      bytes = this.session.exportSince(before)
+    } catch {
+      // A replaced document (origin `reset`) has no history in common with the
+      // heads before it. Notes never replaces a page; if one ever is, its bytes
+      // are in this tab's memory and nowhere durable, which is an error, never
+      // a save.
+      this.unretained += 1
+      this.report('error')
+      return
+    }
+    if (bytes.length > 0) this.authored(bytes)
   }
 }
 
