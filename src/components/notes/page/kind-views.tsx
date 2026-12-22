@@ -438,7 +438,7 @@ function TableView({
         </table>
       </div>
       {slot.readOnly ? null : (
-        <div className="flex flex-wrap gap-1">
+        <div role="toolbar" aria-label="Table tools" className="page-table-tools">
           <TableButton
             onClick={() =>
               change((grid) => [...grid, grid[0]!.map(() => '')])
@@ -497,7 +497,7 @@ function TableButton({
       type="button"
       variant="ghost"
       size="sm"
-      className="h-6 px-2 text-xs text-ink-muted"
+      className="h-6 px-2 text-xs"
       // The click is the table's, not a reason for Editor.js to move the caret.
       onMouseDown={(event) => event.preventDefault()}
       {...props}

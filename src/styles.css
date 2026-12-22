@@ -2648,8 +2648,9 @@
   padding: 0.05em 0.25em;
   color: var(--ink);
 }
-/* A kind this build does not declare: shown, and plainly not edited. */
-.theorem-note.note-engine [data-kind]:not([contenteditable='true']) {
+/* A kind this build does not declare: shown, and plainly not edited. (The kinds it does draw, a table or an
+   image, are controls and cards, not this.) */
+.theorem-note.note-engine .page-unknown-block[data-kind] {
   color: var(--ink-muted);
   font-style: italic;
 }
@@ -3087,6 +3088,13 @@
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
+}
+
+/* A badge is one line: it takes the width its words need, never a narrower box that cuts them. */
+.note-page-holder .note-task-chip,
+.note-page-holder .note-agent-badge {
+  inline-size: max-content;
+  white-space: nowrap;
 }
 
 .note-page-holder .note-task-chip:hover,
@@ -3705,4 +3713,76 @@
     [data-appearance-recipe='metadata']
   ) {
   letter-spacing: var(--sidebar-text-sm-tracking);
+}
+
+/* A table's row and column tools are for a table being used: a floating toolbar on the app's popover
+   surface while the pointer is over the table or the caret is in it, never a row of text under it. */
+.page-kind[data-kind='table'] {
+  position: relative;
+}
+.page-kind[data-kind='table'] .page-table-tools {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-end: 0;
+  z-index: 5;
+  display: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 4px 14px rgb(var(--shadow-tint) / 0.2);
+}
+.page-kind[data-kind='table']:is(:hover, :focus-within) .page-table-tools {
+  display: flex;
+}
+
+/* A diagram block with nothing in it asks for the diagram instead of showing an empty box. */
+.page-code[data-language='mermaid']:empty::before {
+  content: 'Write a diagram, for example  graph TD; A --> B';
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
+/* A presented slide: its Markdown as a column in the middle of the deck at a size a room can read, tables
+   with their cells apart (the browser's reset leaves them run together). */
+.reveal .slide-body {
+  max-inline-size: 52rem;
+  margin-inline: auto;
+  font-size: 1.6rem;
+  line-height: 1.45;
+  text-align: start;
+}
+.reveal .slide-body :is(h1, h2, h3) {
+  margin-block: 0 0.6em;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.reveal .slide-body h1 {
+  font-size: 2.4em;
+}
+.reveal .slide-body h2 {
+  font-size: 1.8em;
+}
+.reveal .slide-body h3 {
+  font-size: 1.35em;
+}
+.reveal .slide-body :is(ul, ol) {
+  padding-inline-start: 1.4em;
+  list-style: revert;
+}
+.reveal .slide-body table {
+  inline-size: 100%;
+  margin-block: 1em;
+  border-collapse: collapse;
+}
+.reveal .slide-body :is(th, td) {
+  padding: 0.35em 0.8em;
+  border: 1px solid var(--border);
+  text-align: start;
+}
+.reveal .slide-body th {
+  background: var(--muted);
+  font-weight: 600;
 }

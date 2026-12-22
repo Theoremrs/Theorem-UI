@@ -152,6 +152,9 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
           />
         </div>
       )
+    // A diagram with nothing in it is asked for, not drawn as an error.
+    if (held.type === 'diagram' && held.code.trim() === '')
+      return <Message>An empty diagram. Double-click to draw it.</Message>
     if (held.type === 'diagram')
       return (
         <div className={cn(NODE_BOX, 'overflow-auto p-2', live)}>

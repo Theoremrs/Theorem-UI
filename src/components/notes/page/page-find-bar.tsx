@@ -134,7 +134,7 @@ export function FindBar({ paneId }: { paneId: string }) {
       role="search"
       data-note-find-bar=""
       data-editorcn-chrome=""
-      className="absolute end-3 top-12 z-20 flex flex-col gap-1 rounded-lg border border-separator bg-popover p-1.5 shadow-lg"
+      className="absolute end-3 top-2 z-20 flex flex-col gap-1 rounded-lg border border-separator bg-popover p-1.5 shadow-lg"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
