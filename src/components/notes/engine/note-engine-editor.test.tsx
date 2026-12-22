@@ -93,15 +93,19 @@ interface Authority {
   readonly deps: EngineDocumentDeps
   readonly statuses: string[]
   readonly server: ReturnType<typeof pagesServer>
+  /** What the page wrote to localStorage as it went (the last write). */
+  readonly leaving: Map<string, string>
 }
 
 /** The note mounted over one authority and one device. */
 function authorityFor(source: Seed): Authority {
   const statuses: string[] = []
   const database = memoryDatabase()
+  const leaving = new Map<string, string>()
   return {
     server: source.server,
     statuses,
+    leaving,
     deps: {
       sync: {
         routes: source.server,
@@ -112,6 +116,15 @@ function authorityFor(source: Seed): Authority {
             open: async () => database,
           }),
         scope: async () => ({ account: 't1:p1', tenant: 't1' }),
+        leaving: {
+          get length() {
+            return leaving.size
+          },
+          key: (index: number) => [...leaving.keys()][index] ?? null,
+          getItem: (key: string) => leaving.get(key) ?? null,
+          setItem: (key: string, value: string) => void leaving.set(key, value),
+          removeItem: (key: string) => void leaving.delete(key),
+        },
       },
       csrfToken: async () => source.server.csrf,
       status: (_documentId, status) => {
@@ -352,6 +365,55 @@ describe('the Notes editor on the Automerge page', () => {
     })
     await waitFor(() => authority.server.applied.length === 1)
     expect(blockView(authority.server.doc, BODY).text).toBe('Body!')
+  })
+
+  test('the note says saving from the first key, and saved only once the authority has it', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    authority.statuses.length = 0
+    await act(async () => {
+      type(blockElement(container, BODY), '!')
+    })
+    // Editor.js has not reported the input and the binding has not written it: the page is not saved.
+    expect(authority.statuses.at(-1)).toBe('saving')
+    await waitFor(() => authority.server.applied.length === 1)
+    await waitFor(() => authority.statuses.at(-1) === 'saved')
+    expect(authority.statuses.slice(0, -1)).not.toContain('saved')
+  })
+
+  test('leaving the page keeps what the device has not answered for, and lets it go once it has', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    let kept = 0
+    await act(async () => {
+      type(blockElement(container, BODY), '!')
+      leavePage()
+      // Before the device's worker could answer for it: the text is in the page and nowhere durable.
+      kept = authority.leaving.size
+    })
+    expect(kept).toBe(1)
+    await waitFor(() => authority.server.applied.length === 1)
+    await waitFor(() => authority.leaving.size === 0)
   })
 
   test('settling before Trash waits for the last DOM edit at the authority', async () => {
