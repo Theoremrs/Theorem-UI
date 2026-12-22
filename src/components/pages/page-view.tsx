@@ -679,16 +679,17 @@ function PageEditor({
           >
             <div className="@container/arrange flex h-full min-h-0 flex-col">
               {header(<SaveAsModule client={client} />)}
-              {/* Too narrow for three columns, they stack and scroll as one. */}
+              {/* Too narrow for three columns, they stack and scroll as one, with
+                  the lists kept short so the page itself stays in view. */}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @4xl/arrange:flex-row @4xl/arrange:overflow-visible">
-                <aside className="flex shrink-0 flex-col gap-3 border-b border-separator p-2 text-sm @4xl/arrange:w-56 @4xl/arrange:overflow-y-auto @4xl/arrange:border-e @4xl/arrange:border-b-0">
-                  <section>
+                <aside className="flex shrink-0 gap-3 border-b border-separator p-2 text-sm @4xl/arrange:w-56 @4xl/arrange:flex-col @4xl/arrange:overflow-y-auto @4xl/arrange:border-e @4xl/arrange:border-b-0">
+                  <section className="max-h-48 min-w-0 flex-1 overflow-y-auto @4xl/arrange:max-h-none @4xl/arrange:flex-none @4xl/arrange:overflow-visible">
                     <h2 className="px-1 pb-1 text-xs font-medium text-ink-muted">
                       Add
                     </h2>
                     <Puck.Components />
                   </section>
-                  <section>
+                  <section className="max-h-48 min-w-0 flex-1 overflow-y-auto @4xl/arrange:max-h-none @4xl/arrange:flex-none @4xl/arrange:overflow-visible">
                     <h2 className="px-1 pb-1 text-xs font-medium text-ink-muted">
                       On this page
                     </h2>
