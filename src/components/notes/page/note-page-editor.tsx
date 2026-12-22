@@ -40,6 +40,7 @@ import { usePagePasteDrop } from './page-paste-drop'
 import type { PasteDropDeps } from './page-paste-drop'
 import { PageSuggestions } from './page-suggestions'
 import { usePageTasks } from './page-tasks'
+import { usePageTyping } from './page-typing'
 import type { TaskDeps } from './page-tasks'
 import { SliceNotice } from './slice-notice'
 import { useMountedPage } from './use-mounted-page'
@@ -158,6 +159,7 @@ export function NotePageEditor({
   // One function for the life of the editor: a new one each render would redraw every fold chevron (and read
   // the whole page's outline) on each render, a caret move among them.
   const readPage = useCallback(() => documentRef.current?.session.doc ?? null, [])
+  usePageTyping({ holderRef: holder, documentRef, bindingRef, controller })
   const folding = usePageHeadingFolds({
     documentId: note.documentId,
     holderRef: holder,
