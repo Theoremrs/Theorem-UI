@@ -138,22 +138,50 @@ export interface ParsedText {
   marks: MarkSpan[]
 }
 
+const isLine = (node: Node | null): boolean =>
+  node !== null && node.nodeType === 1 && ((node as Element).tagName === 'DIV' || (node as Element).tagName === 'P')
+
 /** Read a contenteditable back to text and marks. Unknown elements contribute their text and no mark. */
 export function fromElement(root: Node): ParsedText {
   let text = ''
   const runs: Array<{ name: string; value: MarkValue; start: number; end: number }> = []
+  // The lines a browser's Enter makes (a dictation, an autocorrect and an extension make the same): each
+  // `<div>` or `<p>` is a line, and so is whatever stands after one.
+  let sawLine = false
+  let afterLine = false
+  const startAfterLine = () => {
+    if (!afterLine) return
+    afterLine = false
+    text += '\n'
+  }
   const walk = (node: Node, active: Array<[string, MarkValue]>) => {
     if (node.nodeType === 3) {
-      text += (node.nodeValue ?? '').replace(/ /g, ' ')
+      const value = node.nodeValue ?? ''
+      if (value !== '') startAfterLine()
+      text += value.replace(/\u00a0/g, ' ')
       return
     }
     if (node.nodeType !== 1) return
     const element = node as Element
     if (element.tagName === 'BR') {
-      // Editor.js keeps a trailing <br> in an emptied paragraph; it is not a line the person wrote.
-      if (element.nextSibling !== null || element.parentNode !== root) text += '\n'
+      // Editor.js keeps a trailing <br> in an emptied paragraph, and a browser keeps one in a line it made
+      // (`<div><br></div>`): neither is a line the person wrote.
+      const placeholder = element.nextSibling === null && (element.parentNode === root || isLine(element.parentNode))
+      if (!placeholder) {
+        startAfterLine()
+        text += '\n'
+      }
       return
     }
+    if (isLine(element)) {
+      if (text.length > 0 || sawLine) text += '\n'
+      sawLine = true
+      afterLine = false
+      element.childNodes.forEach((child) => walk(child, active))
+      afterLine = true
+      return
+    }
+    if ((element.textContent ?? '') !== '') startAfterLine()
     let mark: [string, MarkValue] | undefined
     const byTag = MARK_FOR_TAG[element.tagName]
     if (byTag !== undefined) mark = [byTag, true]

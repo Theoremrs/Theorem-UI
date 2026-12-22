@@ -134,6 +134,47 @@ export const PAGE_KIND_TOOLS: readonly string[] = [
 const FIRST_KINDS = new Set(['paragraph', 'heading', 'quote', 'code', 'divider', 'list', 'checklist'])
 
 /** Editor.js settings the binding owns: `editorConfig` may not name them. */
+let promptIdleUsers = 0
+let promptIdleRestore: (() => void) | undefined
+let promptIdleHandle = 0
+/** Editors being started: what they leave for idle must wait for it, as Editor.js wrote it to. */
+let editorsStarting = 0
+
+/**
+ * Editor.js binds a new block's key listeners (Enter, Backspace, the arrow keys) from `requestIdleCallback`
+ * (`BlockManager.composeBlock`, 2.31.7), which the browser runs when it has nothing to do, or after two
+ * seconds. Typing never leaves it idle, so a block made by Enter has no Enter of its own until the person
+ * stops: the next Enter went to the browser, which put a line break inside the block. While a page is
+ * mounted, idle work runs as soon as the current task ends instead (Editor.js's own deadline would have run
+ * it by then anyway, and it never cancels one). Not while an editor is starting, though: its toolbars are
+ * left for idle because the editor is not yet built, and run too soon they fail. Returns the call that gives
+ * the original back once the last page is gone.
+ */
+export function promptIdle(win: Window): () => void {
+  if (promptIdleUsers === 0) {
+    const original = win.requestIdleCallback
+    win.requestIdleCallback = ((callback: IdleRequestCallback, options?: IdleRequestOptions) => {
+      if (editorsStarting > 0) return original.call(win, callback, options)
+      queueMicrotask(() => callback({ didTimeout: false, timeRemaining: () => 50 }))
+      promptIdleHandle += 1
+      return promptIdleHandle
+    }) as Window['requestIdleCallback']
+    promptIdleRestore = () => {
+      win.requestIdleCallback = original
+    }
+  }
+  promptIdleUsers += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    promptIdleUsers -= 1
+    if (promptIdleUsers === 0) promptIdleRestore?.()
+  }
+}
+
+/** The keys Editor.js answers for its current block (and so the ones that need it right). */
+const STRUCTURAL_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Delete', 'Tab'])
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
 
 export interface MountPageOptions {
@@ -441,19 +482,26 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   let unplaced = false
   const stats = { incremental: 0, full: 0 }
 
-  const editor: EditorLike = new EditorJS({
-    ...config,
-    holder,
-    data: { blocks: initial },
-    tools,
-    readOnly,
-    onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
-      if (destroyed) return
-      pending.push(...(Array.isArray(event) ? event : [event]))
-      if (ready) flush(false)
-    },
-  })
-  await editor.isReady
+  editorsStarting += 1
+  let editor: EditorLike
+  try {
+    editor = new EditorJS({
+      ...config,
+      holder,
+      data: { blocks: initial },
+      tools,
+      readOnly,
+      onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
+        if (destroyed) return
+        pending.push(...(Array.isArray(event) ? event : [event]))
+        if (ready) flush(false)
+      },
+    })
+    await editor.isReady
+  } finally {
+    editorsStarting -= 1
+  }
+  const releaseIdle = promptIdle(holder.ownerDocument.defaultView ?? window)
   ready = true
   const blocks = editor.blocks
 
@@ -905,11 +953,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         else if (block.name === 'pageToggle' && !open.has(id)) unfolded = true
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
         const at = editorOrder().indexOf(id)
-        const current = blocks.getCurrentBlockIndex()
         // Editor.js moves its current block along as if a block had been inserted, though a replacement shifts
-        // nothing: the current block would become the next one, or none, and Enter would be ignored.
-        blocks.insert(tool, data, undefined, at, current === at, true, id)
-        if (current > at) keepCurrentBlock(current)
+        // nothing. That is put right where it matters: before a structural key (`nameCurrentBlock`).
+        blocks.insert(tool, data, undefined, at, false, true, id)
         showing(id, tool, data)
         retire(block)
         continue
@@ -975,13 +1021,28 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * replaces blocks itself, so it calls the replaced instance's `destroy` (a tool releasing its editor or
    * listeners). Editor.js's own bookkeeping for that block is not reachable through its API.
    */
-  /** Makes the block at `index` Editor.js's current one again without moving the person's selection. */
-  function keepCurrentBlock(index: number): void {
-    if (editor.caret === undefined || blocks.getCurrentBlockIndex() === index) return
+  /**
+   * Editor.js answers Enter, Backspace, Delete and Tab for its "current block", and learns which that is from
+   * a selectionchange listener it debounces by 180 ms, which fast typing keeps from ever running. A key that
+   * finds none, or the wrong one, falls through to the browser, which makes its own paragraph or line break
+   * in the block where the page does not look. So before such a key is handled, the current block is made
+   * the one the live selection is in, here and nowhere else. A selection outside every block, or a
+   * composition in progress (moving the selection would end it), is left as it is.
+   */
+  function nameCurrentBlock(): void {
+    if (editor.caret === undefined) return
     const selection = holder.ownerDocument.getSelection()
-    const range = selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null
-    editor.caret.setToBlock(index)
-    if (selection !== null && range !== null) {
+    const anchor = selection?.anchorNode ?? null
+    const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
+    const row = element?.closest<HTMLElement>('.ce-block[data-id]')
+    if (selection === null || row === null || row === undefined || !redactor.contains(row)) return
+    let at = Array.prototype.indexOf.call(redactor.children, row) as number
+    if (at < 0) at = editorOrder().indexOf(row.dataset.id ?? '')
+    if (at < 0 || blocks.getCurrentBlockIndex() === at) return
+    // Editor.js's own way to name a block moves the caret to its start: the person's selection goes back.
+    const range = selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null
+    editor.caret.setToBlock(at)
+    if (range !== null) {
       selection.removeAllRanges()
       selection.addRange(range)
     }
@@ -1047,6 +1108,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
     if (readOnly) return
+    if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) nameCurrentBlock()
     const mod = event.metaKey || event.ctrlKey
     if (
       sliceSpec?.kind === 'block' &&
@@ -1106,6 +1168,20 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     else session.undo()
   }
   holder.addEventListener('keydown', onKey, true)
+  // A paragraph the browser is about to make by itself (a dictation, an autocorrect, an Android keyboard that
+  // sends no Enter key) is Enter after all: Editor.js is given the Enter it would have had, and when it takes
+  // it (splits the block) the browser's paragraph is not made. When nothing takes it, the browser's
+  // paragraph is left to be read: a `<div>` or `<br>` in a block is a line break on the page (`fromElement`).
+  const onBeforeInput = (event: InputEvent) => {
+    if (readOnly || event.defaultPrevented || event.inputType !== 'insertParagraph' || event.isComposing) return
+    const target = event.target instanceof Node ? event.target : null
+    if (blockOf(target) === null) return
+    const element = target instanceof Element ? target : (target?.parentElement ?? null)
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })
+    element?.dispatchEvent(enter)
+    if (enter.defaultPrevented) event.preventDefault()
+  }
+  holder.addEventListener('beforeinput', onBeforeInput, true)
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
@@ -1158,6 +1234,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     observer.disconnect()
     pending = []
     holder.removeEventListener('keydown', onKey, true)
+    holder.removeEventListener('beforeinput', onBeforeInput, true)
     holder.removeEventListener('page-check', onCheck)
     holder.removeEventListener('page-toggle', onToggleEvent)
     holder.removeEventListener('page-tone', onTone)
@@ -1166,6 +1243,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     unsubscribe()
     unsubscribeBeforeRemote()
     editor.destroy()
+    releaseIdle()
   }
 
   try {

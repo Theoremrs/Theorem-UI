@@ -32,6 +32,34 @@ describe('markup', () => {
   })
 })
 
+describe('a line the browser started in a block', () => {
+  // What Chromium makes of Enter in a contenteditable nobody took it in: the next line in a <div>. A
+  // dictation, an autocorrect, an Android keyboard and an extension make the same markup.
+  test('a <div> or <p> after text starts a line', () => {
+    expect(parse('Beta line<div>Gamma line</div>').text).toBe('Beta line\nGamma line')
+    expect(parse('Beta line<p>Gamma line</p>').text).toBe('Beta line\nGamma line')
+    expect(parse('<div>one</div><div>two</div><div>three</div>').text).toBe('one\ntwo\nthree')
+  })
+
+  test('a <div> that holds only a <br> is an empty line, not two', () => {
+    expect(parse('one<div><br></div><div>three</div>').text).toBe('one\n\nthree')
+    expect(parse('one<div><br></div>').text).toBe('one\n')
+    expect(parse('<div><br></div>').text).toBe('')
+  })
+
+  test('text after a <div> starts a line too, and marks inside it are kept', () => {
+    expect(parse('a<div>b</div>c').text).toBe('a\nb\nc')
+    const read = parse('a<div><b>bold</b></div>')
+    expect(read.text).toBe('a\nbold')
+    expect(read.marks).toEqual([{ name: 'bold', value: true, start: 2, end: 6 }])
+  })
+
+  test('a line break the page wrote reads back as it did', () => {
+    expect(parse(toHtml('a\nb', [])).text).toBe('a\nb')
+    expect(parse(toHtml('a\n', [])).text).toBe('a\n')
+  })
+})
+
 describe('spaces a browser would hide', () => {
   const html = (text: string, marks: Array<{ name: string; value: string | true; start: number; end: number }> = []) =>
     toHtml(text, marks)

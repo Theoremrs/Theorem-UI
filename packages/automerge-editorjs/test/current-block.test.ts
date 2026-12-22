@@ -1,6 +1,8 @@
-// Editor.js answers Enter, Backspace and the tool shortcuts for its "current block". A block redrawn under
-// its own id (a kind change) must stay the current one, or Enter is ignored until its (debounced) selection
-// listener catches up, which fast typing keeps from happening.
+// Editor.js answers Enter and Backspace for its "current block". A block redrawn under its own id (a kind
+// change: the "# " shortcut, Turn into, an agent's change) moves Editor.js's idea of the current block, and
+// its own (debounced) selection listener does not repair that while a person types fast. The binding names
+// the block the caret is in before such a key is handled (test/structural-keys.test.ts); this is the same
+// rule after a redraw.
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
 import { readFileSync } from 'node:fs'
@@ -41,25 +43,31 @@ const indexOf = (binding: PageBinding, id: string) => {
   return -1
 }
 
-describe('the current block of Editor.js', () => {
-  test('the block being typed in stays the current one when its kind changes', async () => {
-    const { session, binding } = await mount()
-    const at = indexOf(binding, 'c')
-    expect(at).toBeGreaterThanOrEqual(0)
-    binding.editor.caret.setToBlock(at)
-    expect(binding.editor.blocks.getCurrentBlockIndex()).toBe(at)
-    session.changeKind('c', 'checklist', caps)
-    await settle()
-    expect(indexOf(binding, 'c')).toBe(at)
-    expect(binding.editor.blocks.getCurrentBlockIndex()).toBe(at)
-  })
-
-  test('another block\'s kind change leaves the current block where it was', async () => {
-    const { session, binding } = await mount()
-    const at = indexOf(binding, 'a')
-    binding.editor.caret.setToBlock(at)
-    session.changeKind('c', 'checklist', caps)
-    await settle()
-    expect(binding.editor.blocks.getCurrentBlockIndex()).toBe(at)
-  })
+describe('the current block of Editor.js after a redraw', () => {
+  for (const [name, caretId, changed] of [
+    ['the block being typed in changes kind', 'c', 'c'],
+    ["a block above the caret's changes kind", 'c', 'a'],
+  ] as const) {
+    test(`Enter finds the caret's block when ${name}`, async () => {
+      const { session, binding } = await mount()
+      const at = indexOf(binding, caretId)
+      expect(at).toBeGreaterThanOrEqual(0)
+      binding.editor.caret?.setToBlock(at)
+      session.changeKind(changed, 'checklist', caps)
+      await settle()
+      const editable = document.querySelector<HTMLElement>(`.ce-block[data-id="${caretId}"] [contenteditable="true"]`)
+      if (editable === null) throw new Error('no editable')
+      const range = document.createRange()
+      range.selectNodeContents(editable)
+      range.collapse(false)
+      document.getSelection()?.removeAllRanges()
+      document.getSelection()?.addRange(range)
+      let seen = -2
+      editable.addEventListener('keydown', () => {
+        seen = binding.editor.blocks.getCurrentBlockIndex()
+      })
+      editable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
+      expect(seen).toBe(indexOf(binding, caretId))
+    })
+  }
 })
