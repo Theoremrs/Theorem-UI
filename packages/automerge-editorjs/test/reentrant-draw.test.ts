@@ -21,7 +21,7 @@ test('a draw that makes Editor.js flush the binding draws a new block once', asy
       const remove = editor.blocks.delete.bind(editor.blocks)
       editor.blocks.delete = (index?: number) => {
         remove(index)
-        binding?.flush(true)
+        binding?.flush()
       }
     })
     Object.defineProperty(editor, 'isReady', { value: ready })
