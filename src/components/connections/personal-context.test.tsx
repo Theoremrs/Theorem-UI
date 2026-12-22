@@ -311,9 +311,50 @@ test('an apply whose account check fails says that nothing was sent', async () =
   await click(buttonNamed(container, 'Apply reviewed changes')!)
   await waitFor(() => container.textContent.includes('nothing was sent'))
   expect(container.textContent).not.toContain('did not confirm')
+  // No attempt has gone unanswered, so no result is in doubt.
+  expect(container.textContent).not.toContain('still unknown')
   expect(operations.map((operation) => operation.path)).toEqual([
     `${ROOT}/reviews`,
   ])
+})
+
+test('a retry that sends nothing leaves the lost attempt unknown', async () => {
+  let down = false
+  let lost = false
+  const operations = serve(
+    selected,
+    ({ path }) => {
+      if (path === `${ROOT}/reviews`) return Response.json(reviewed)
+      if (lost) return Response.json(applied)
+      lost = true
+      throw new TypeError('socket hang up')
+    },
+    () =>
+      down
+        ? Response.json({}, { status: 503 })
+        : Response.json({ csrfToken: 'test-csrf' }),
+  )
+  const { container } = await settings()
+  await preview(container)
+  await click(offered(container)!)
+  await waitFor(() => container.textContent.includes('did not confirm'))
+  const sent = operations.length
+
+  down = true
+  await click(offered(container)!)
+  await waitFor(() => container.textContent.includes('nothing was sent'))
+  expect(container.textContent).toContain(
+    'The result of your earlier attempt is still unknown.',
+  )
+  expect(document.activeElement?.textContent).toContain('still unknown')
+  expect(operations).toHaveLength(sent)
+
+  down = false
+  await click(offered(container)!)
+  await waitFor(() =>
+    container.textContent.includes('Theorem applied the reviewed changes'),
+  )
+  expect(container.textContent).not.toContain('still unknown')
 })
 
 test('conflicting edits are held only after confirming, and the rest applied', async () => {

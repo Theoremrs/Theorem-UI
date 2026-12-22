@@ -21,7 +21,8 @@ import {
   Compare,
   ConfirmAction,
   CopyText,
-  useProposalCommand,
+  projectCommand,
+  useAttemptCommand,
 } from './personal-context-parts'
 
 // A newer server may name a reason this build does not know.
@@ -34,10 +35,20 @@ const REASONS: Partial<Record<string, string>> = {
   not_markdown: 'The file is not readable Markdown or is too large.',
 } satisfies Record<ConflictReason, string>
 
+/** What the steps for taking a held edit are written from. */
+type Retake = {
+  /** The saved selection's revision, which `project` is asked for. */
+  revision: number | undefined
+  /** Review keys that are used up. */
+  spent: ReadonlySet<string>
+  onSpent: (reviewKey: string) => void
+}
+
 export function HeldConflicts({
   conflicts,
   documentIds,
-}: {
+  ...retake
+}: Retake & {
   conflicts: UseQueryResult<ConflictList>
   documentIds: string[]
 }) {
@@ -85,6 +96,7 @@ export function HeldConflicts({
                 className="rounded-md border border-separator"
               >
                 <Conflict
+                  {...retake}
                   conflict={conflict}
                   inSelection={
                     !!conflict.documentId && selected.has(conflict.documentId)
@@ -106,7 +118,10 @@ function Conflict({
   inSelection,
   only,
   onSettled,
-}: {
+  revision,
+  spent,
+  onSpent,
+}: Retake & {
   conflict: HeldConflict
   inSelection: boolean
   only: boolean
@@ -118,7 +133,7 @@ function Conflict({
   const [open, setOpen] = useState(only)
   // This edit's own folder, key and file, so that previewing some other file
   // does not change the instructions while they are being followed.
-  const proposal = useProposalCommand()
+  const proposal = useAttemptCommand(spent)
   const current = useQuery({
     queryKey: keys.content(conflict.path),
     enabled: open,
@@ -177,23 +192,38 @@ function Conflict({
         )}
         {conflict.text !== undefined && !same && now !== undefined && (
           <>
-            <p className="text-sm">
-              {inSelection ? (
-                <>
+            {inSelection ? (
+              <div className="flex min-w-0 flex-col gap-1 text-sm">
+                <p>
                   To take the incoming text, write your selection into a new
-                  folder named <code>{proposal.folder}</code>, put this text in
-                  the note there, run{' '}
-                  <code className="wrap-anywhere">{proposal.command}</code> and
-                  preview that file under Review an edit. Then close this
-                  conflict.
-                </>
-              ) : (
-                <>
-                  This note is not in your selection. To take the incoming text,
-                  change the note in Files, then close this conflict.
-                </>
-              )}
-            </p>
+                  folder:
+                </p>
+                <code className="wrap-anywhere">
+                  {projectCommand(revision, proposal.folder)}
+                </code>
+                <p>Put this text in the note there, then save the proposal:</p>
+                <code className="wrap-anywhere">{proposal.command}</code>
+                <p>
+                  Preview that file under Review an edit, then close this
+                  conflict. These names are for one attempt and change once you
+                  preview the file.
+                </p>
+                <div>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => onSpent(proposal.reviewKey)}
+                  >
+                    Start over with new names
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm">
+                This note is not in your selection. To take the incoming text,
+                change the note in Files, then close this conflict.
+              </p>
+            )}
             <CopyText label="Copy incoming text" text={conflict.text} />
           </>
         )}
