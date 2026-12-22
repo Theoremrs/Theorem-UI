@@ -220,7 +220,8 @@ test('Format shows what the selection is, marks it, and changes its block', asyn
   const { press, select, button, editor, inputOf } = await mount()
   await select('one', 1)
   expect(button('format', 'Text').getAttribute('aria-pressed')).toBe('true')
-  expect(button('format', 'Bold').getAttribute('aria-disabled')).toBe('true')
+  // A caret in text can switch Bold on for what is typed next.
+  expect(button('format', 'Bold').getAttribute('aria-disabled')).toBeNull()
   await select('one', 0, 3)
   expect(button('format', 'Bold').getAttribute('aria-disabled')).toBeNull()
   await press('format', 'Bold')

@@ -44,7 +44,7 @@ function longPage(blocks: readonly BlockSpec[]): PageRoot {
       draft.blocks[String(block.id)] = {
         kind: new A.ImmutableString(block.kind),
         parentId: null,
-        orderKey: new A.ImmutableString(last),
+        orderKey: new A.ImmutableString(String(last)),
         trashedAt: null,
         richText: block.text,
         attrs: {},

@@ -153,7 +153,7 @@ describe('writing specs into a page', () => {
     // One it declares is what it declares, whatever the default would say.
     const declared = capabilities.kinds.get('paragraph')!.marks
     expect(declared.length).toBeGreaterThan(0)
-    for (const mark of declared) expect(markExpand(capabilities, 'paragraph', mark.key)).toBe(mark.expand)
+    for (const mark of declared) expect(markExpand(capabilities, 'paragraph', mark.key)).toBe(mark.expand as ReturnType<typeof markExpand>)
     const odd = pageCapabilities({
       blocks: registrationJson.blocks.map((block) =>
         block.kind === 'paragraph'
@@ -200,7 +200,7 @@ describe('writing specs into a page', () => {
     const page = buildPage('t', [{ id: 'm', kind: 'paragraph', text: 'abcdefghij' }], capabilities)
     const view = blockView(page, 'm')
     const bold = (start: number, end: number) => ({ name: 'bold', value: true as const, start, end })
-    const says = (marks: ReturnType<typeof bold>[], spec: BlockSpec['marks']) =>
+    const says = (marks: Parameters<typeof sameBlock>[1], spec: BlockSpec['marks']) =>
       sameBlock(view, marks, { id: 'm', kind: 'paragraph', text: 'abcdefghij', marks: spec })
     const asSpec = (start: number, end: number, mark = 'bold', value: string | true = true) => ({ start, end, mark, value })
     expect(says([bold(0, 6)], [asSpec(0, 3), asSpec(3, 6)])).toBe(true)
