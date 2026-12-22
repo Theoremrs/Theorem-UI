@@ -416,7 +416,7 @@ async function blockCards(size, scheme) {
     page.off('response', onWrite)
     // What the server holds now: the collection and its Gallery view, whatever the page shows.
     const held = await (await s.context.request.get(`${UI}/api/documents/v2/documents/${encodeURIComponent(id)}?schema=theorem-document/2`, READ)).json().then((body) => JSON.stringify(A.toJS(A.load(new Uint8Array(Buffer.from(body.canonical.bytesBase64, 'base64'))))), () => '')
-    const stored = { collections: (held.match(/collection/gi) ?? []).length, gallery: /gallery/i.test(held) }
+    const stored = { bytes: held.length, collections: (held.match(/collection/gi) ?? []).length, gallery: /gallery/i.test(held), embeds: (held.match(/embed/gi) ?? []).length, mermaid: (held.match(/mermaid/gi) ?? []).length }
     await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
     await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
     const after = page.locator('[data-note-engine]:visible [data-collection-block]')
