@@ -1,7 +1,7 @@
 // SOURCING: none — bun:test over the print editor's crop and slot edits, with
 // test/media-theorem's typed fixtures (contracts.md C8.7) answering the SDK. The engine does
 // not serve revision-checked slot edits or crops yet.
-import { afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { act } from 'react'
 import {
   ASSET,
@@ -25,6 +25,35 @@ const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
 ).happyDOM
 beforeAll(() => page.setURL('http://localhost:3000/'))
+
+/**
+ * Every element reports this box until `mockRestore`. The prototype is shared by every test file
+ * in the process, and bun's spyOn leaves a stand-in on it after `mockRestore`, which broke the
+ * layout tests that ran later: take the property off again by hand.
+ */
+function measureAs(rect: DOMRect) {
+  const own = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  )
+  Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => rect,
+  })
+  return {
+    mockRestore: () => {
+      if (own)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          'getBoundingClientRect',
+          own,
+        )
+      else
+        delete (HTMLElement.prototype as Partial<HTMLElement>)
+          .getBoundingClientRect
+    },
+  }
+}
 
 let fake: ReturnType<typeof installMediaFake> | undefined
 let measured: { mockRestore: () => void } | undefined
@@ -104,10 +133,7 @@ test('a crop drawn with the keyboard is saved, drawn on the print, and reset', a
   const backend = server()
   fake = installMediaFake({ routes: backend.routes })
   // happy-dom lays nothing out: the image being cropped is 200 by 100.
-  measured = spyOn(
-    HTMLElement.prototype,
-    'getBoundingClientRect',
-  ).mockReturnValue(new DOMRect(0, 0, 200, 100))
+  measured = measureAs(new DOMRect(0, 0, 200, 100))
   const { container } = await renderRouted(
     <MixedArtifactEditor artifactId="mixed:1" />,
   )
@@ -149,10 +175,7 @@ test('a server that saves the slot without the crop is reported, not shown as cr
       [ASSET_ROUTE]: png,
     },
   })
-  measured = spyOn(
-    HTMLElement.prototype,
-    'getBoundingClientRect',
-  ).mockReturnValue(new DOMRect(0, 0, 200, 100))
+  measured = measureAs(new DOMRect(0, 0, 200, 100))
   const { container } = await renderRouted(
     <MixedArtifactEditor artifactId="mixed:1" />,
   )
