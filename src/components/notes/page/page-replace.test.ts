@@ -44,7 +44,7 @@ function longPage(blocks: readonly BlockSpec[]): PageRoot {
         trashedAt: null,
         richText: block.text,
         attrs: {},
-      } as unknown as PageRoot['blocks'][string]
+      }
     }
   })
 }
