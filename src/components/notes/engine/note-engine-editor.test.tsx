@@ -391,6 +391,38 @@ describe('the Notes editor on the Automerge page', () => {
     expect(authority.statuses.slice(0, -1)).not.toContain('saved')
   })
 
+  test('half-composed text is not written while the person is still composing', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={authority.deps}
+      />,
+    )
+    await waitFor(
+      () => container.querySelectorAll('.ce-block[data-id]').length === 2,
+    )
+    const document = await openEngineDocument(DOCUMENT, authority.deps)
+    const body = blockElement(container, BODY)
+    await act(async () => {
+      body.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+      type(body, '!')
+    })
+    // Longer than the note waits before it asks the editor to write: a pause over the candidate list.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1400))
+    })
+    expect(blockView(document.session.doc, BODY).text).toBe('Body')
+    expect(authority.statuses.at(-1)).toBe('saving')
+    await act(async () => {
+      body.dispatchEvent(new Event('compositionend', { bubbles: true }))
+    })
+    await waitFor(() => blockView(document.session.doc, BODY).text === 'Body!')
+    await waitFor(() => authority.statuses.at(-1) === 'saved')
+  })
+
   test('leaving the page keeps what the device has not answered for, and lets it go once it has', async () => {
     const seedValue = await seed()
     const authority = authorityFor(seedValue)

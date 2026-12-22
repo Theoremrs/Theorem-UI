@@ -386,8 +386,11 @@ const TYPING_SETTLES_MS = 450
 function watchTyping(element: HTMLElement, binding: PageBinding, document: NoteEngineDocument): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let tries = 0
+  // An input method's candidate text is not the person's text yet: the binding does not write it, and neither does this.
+  let composing = false
   const settle = () => {
     timer = undefined
+    if (composing) return
     if (binding.hasPendingEdits() && tries < 2) {
       tries += 1
       timer = setTimeout(settle, TYPING_SETTLES_MS / 2)
@@ -402,9 +405,24 @@ function watchTyping(element: HTMLElement, binding: PageBinding, document: NoteE
     clearTimeout(timer)
     timer = setTimeout(settle, TYPING_SETTLES_MS)
   }
+  const startComposing = () => {
+    composing = true
+    clearTimeout(timer)
+    document.setEditing(true)
+  }
+  const endComposing = () => {
+    composing = false
+    tries = 0
+    clearTimeout(timer)
+    timer = setTimeout(settle, TYPING_SETTLES_MS)
+  }
   element.addEventListener('input', typed, true)
+  element.addEventListener('compositionstart', startComposing, true)
+  element.addEventListener('compositionend', endComposing, true)
   return () => {
     element.removeEventListener('input', typed, true)
+    element.removeEventListener('compositionstart', startComposing, true)
+    element.removeEventListener('compositionend', endComposing, true)
     clearTimeout(timer)
     document.setEditing(false)
   }
