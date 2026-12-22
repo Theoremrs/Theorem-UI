@@ -1,7 +1,13 @@
 // SOURCING: the client's own session bootstrap and owner subscription
 // (lib/theorem/client), which the canvas already re-reads on return.
-import { createContext, useCallback, useContext, useEffect } from 'react'
-import { useRef, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   bootstrap,
   isSignedOut,

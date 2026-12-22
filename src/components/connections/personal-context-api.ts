@@ -4,12 +4,8 @@
 // this module, for a regenerated SDK client to replace.
 import { TheoremError } from '@theoremharness/sdk'
 import { fromBase64 } from '@/lib/blocks/state'
-import {
-  bootstrap,
-  describeError,
-  Theorem,
-  theorem,
-} from '@/lib/theorem/client'
+import { bootstrap, describeError, theorem } from '@/lib/theorem/client'
+import type { Theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 
 export const PERSONAL_SCHEMA = 'theorem-personal-context/1'

@@ -201,8 +201,7 @@ test('a save made after an unnoticed switch is not sent', async () => {
 })
 
 test('the resend after a 403 is not made under another account', async () => {
-  let server: ReturnType<typeof serve>
-  server = serve(() => {
+  const server: ReturnType<typeof serve> = serve(() => {
     server.state.signedIn = 'bob'
   })
   const container = await settings()
