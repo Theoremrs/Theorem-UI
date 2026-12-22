@@ -75,7 +75,7 @@ const note: Note = {
 declare global {
   interface Window {
     __typing: {
-      blocks: () => Array<{ id: string; kind: string; text: string; depth: number }>
+      blocks: () => Array<{ id: string; kind: string; text: string; depth: number; checked?: boolean[] }>
       /** Each key and input event, as the page at large saw it last: whether anything took it. */
       log: string[]
     }
@@ -89,7 +89,8 @@ window.__typing = {
     if (scene === 'bare') return window.__bare ?? []
     return outline(server.doc).ordered.map(([id, depth]) => {
       const view = blockView(server.doc, id)
-      return { id, kind: view.kind, text: view.text, depth }
+      const checked = Array.isArray(view.attrs.checked) ? (view.attrs.checked as boolean[]) : undefined
+      return { id, kind: view.kind, text: view.text, depth, ...(checked === undefined ? {} : { checked }) }
     })
   },
 }

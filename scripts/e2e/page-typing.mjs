@@ -92,10 +92,21 @@ const SCENES = [
   { name: 'ime', scene: 'plain', keys: [T('Alpha'), IME('にほん', '日本'), K('Enter'), T('Gamma line')] },
   { name: 'held-enter', scene: 'plain', keys: [T('Alpha'), HOLD('Enter', 4), T('Omega')] },
   { name: 'held-backspace', scene: 'plain', keys: [T('Alpha'), K('Enter'), T('Beta'), HOLD('Backspace', 6), T('Z')] },
+  // A checklist item's check box is not text: what is typed before it, or around it, belongs to the item.
+  { name: 'checklist-lines', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), K('Enter'), T('c')], literal: ['a\nb\n\nc'] },
+  { name: 'checklist-home', scene: 'plain', keys: [T('[ ] abc'), K('Home'), T('X')], literal: ['Xabc'] },
+  { name: 'checklist-home-enter', scene: 'plain', keys: [T('[ ] abc'), K('Home'), K('Enter'), T('X')], literal: ['\nXabc'] },
+  { name: 'checklist-split', scene: 'plain', keys: [T('[ ] abcd'), K('ArrowLeft'), K('ArrowLeft'), K('Enter'), T('X')], literal: ['ab\nXcd'] },
+  { name: 'checklist-backspace-first', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp'), K('ArrowUp')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['Za\nb\nc'] },
+  { name: 'checklist-backspace-middle', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['aZb\nc'] },
+  { name: 'checklist-backspace-last', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['a\nbZc'] },
+  { name: 'checklist-dictation', scene: 'plain', keys: [T('[ ] '), IME('あ', 'abc'), K('Enter'), IME('い', 'de')], literal: ['abc\nde'] },
+  { name: 'checklist-tick-mouse', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { click: 'li:nth-child(2) .page-check' }, literal: ['a\nb\nc'], ticked: '-x-' },
+  { name: 'checklist-tick-keyboard', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp')], keys: [K('Enter', 2)], literal: ['a\nb\nc'], ticked: '-x-' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
-const VK = { Enter: 13, Backspace: 8, Delete: 46, Tab: 9 }
+const VK = { Enter: 13, Backspace: 8, Delete: 46, Tab: 9, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
 /** The keys of a US keyboard that the scenarios type: [code, windowsVirtualKeyCode]. A shifted character is typed as a real keyboard sends it. */
 const PUNCTUATION = {
   ' ': ['Space', 32], '#': ['Digit3', 51], '>': ['Period', 190], '-': ['Minus', 189], '[': ['BracketLeft', 219],
@@ -148,7 +159,8 @@ const report = []
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The blocks as `[kind, text]` rows, with the empty tail Editor.js keeps trimmed. */
-const rowsOf = (blocks) => blocks.map((block) => `${block.kind}:${block.text}`)
+const rowsOf = (blocks) =>
+  blocks.map((block) => `${block.kind}:${block.text}${block.checked?.some(Boolean) ? ` [ticked ${block.checked.map((flag) => (flag ? 'x' : '-')).join('')}]` : ''}`)
 
 async function open(context, scene, attempt = 0) {
   const page = await context.newPage()
@@ -203,6 +215,12 @@ async function settled(page) {
 async function run(context, spec, mode) {
   const { page, errors } = await open(context, spec.scene)
   const cdp = await context.newCDPSession(page)
+  // What only puts the caret where the keys start from (Editor.js's own arrow-key navigation takes time to
+  // settle, and is not what is under test) is sent slowly, in both runs.
+  for (const [method, params] of messages(spec.setup ?? [])) {
+    await cdp.send(method, params)
+    await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
+  }
   const sent = messages(spec.keys)
   if (mode === 'fast') {
     // One batch: all of it written to the browser before any answer is read.
@@ -213,10 +231,15 @@ async function run(context, spec, mode) {
       await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
     }
   }
+  if (spec.then?.click !== undefined) {
+    await settled(page)
+    await page.locator(`.ce-block ${spec.then.click}`).first().click()
+  }
   const blocks = await settled(page)
   const log = await page.evaluate(() => window.__typing.log)
+  const dom = await page.evaluate(() => [...document.querySelectorAll('.ce-block')].map((block) => block.querySelector('[contenteditable]')?.innerHTML.replace(/<span class="page-check"[^>]*><\/span>/g, '[]').replace(/ data-[a-z]+="[^"]*"/g, '') ?? '').join(' || '))
   await page.close()
-  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log }
+  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom }
 }
 
 try {
@@ -235,6 +258,11 @@ try {
         continue
       }
     }
+    if (spec.ticked !== undefined && !expected.some((row) => row.includes(`[ticked ${spec.ticked}]`))) {
+      failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not boxes ${spec.ticked}`)
+      console.log(`FAIL ${failures.at(-1)}`)
+      continue
+    }
     let bad = 0
     const seen = new Map()
     for (let from = 0; from < RUNS; from += PARALLEL) {
@@ -245,6 +273,7 @@ try {
         bad += 1
         const key = JSON.stringify(fast.rows) + fast.errors.join('|')
         seen.set(key, (seen.get(key) ?? 0) + 1)
+        if (process.argv.includes('--log')) console.log('      dom: ' + fast.dom)
         if (process.argv.includes('--log')) console.log(fast.log.filter((line) => !/keydown [A-Za-z0-9 #]$/.test(line) || line.includes('Enter')).join(' | '))
       }
     }
