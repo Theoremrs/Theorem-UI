@@ -74,6 +74,7 @@ interface BlockApiLike {
 interface BlocksApiLike {
   getBlocksCount(): number
   getBlockByIndex(index: number): BlockApiLike | undefined
+  getCurrentBlockIndex(): number
   getById(id: string): BlockApiLike | null
   insert(
     type?: string,
@@ -92,6 +93,7 @@ interface BlocksApiLike {
 export interface EditorLike {
   readonly isReady: Promise<unknown>
   readonly blocks: BlocksApiLike
+  readonly caret?: { setToBlock(index: number): boolean }
   /** Editor.js's read-only API; `setReadOnly` needs it. */
   readonly readOnly?: { toggle(state?: boolean): Promise<boolean>; readonly isEnabled: boolean }
   destroy(): void
@@ -902,7 +904,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         if (tool === 'pageToggle') open.add(id)
         else if (block.name === 'pageToggle' && !open.has(id)) unfolded = true
         // A kind change: `update` keeps a block's tool, so the block is replaced in place under its own id.
-        blocks.insert(tool, data, undefined, editorOrder().indexOf(id), false, true, id)
+        const at = editorOrder().indexOf(id)
+        const current = blocks.getCurrentBlockIndex()
+        // Editor.js moves its current block along as if a block had been inserted, though a replacement shifts
+        // nothing: the current block would become the next one, or none, and Enter would be ignored.
+        blocks.insert(tool, data, undefined, at, current === at, true, id)
+        if (current > at) keepCurrentBlock(current)
         showing(id, tool, data)
         retire(block)
         continue
@@ -968,6 +975,18 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * replaces blocks itself, so it calls the replaced instance's `destroy` (a tool releasing its editor or
    * listeners). Editor.js's own bookkeeping for that block is not reachable through its API.
    */
+  /** Makes the block at `index` Editor.js's current one again without moving the person's selection. */
+  function keepCurrentBlock(index: number): void {
+    if (editor.caret === undefined || blocks.getCurrentBlockIndex() === index) return
+    const selection = holder.ownerDocument.getSelection()
+    const range = selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null
+    editor.caret.setToBlock(index)
+    if (selection !== null && range !== null) {
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
+  }
+
   function retire(old: BlockApiLike): void {
     try {
       old.call?.('destroy')
