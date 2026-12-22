@@ -368,6 +368,8 @@ export const targetActivationStatusSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('applied'), epoch: z.number().int().nonnegative() }),
   z.object({ kind: z.literal('fellback'), reason: fallbackReasonSchema }),
   z.object({ kind: z.literal('failed'), message: z.string() }),
+  /** A newer attempt for this target exists, so this one is never applied. */
+  z.object({ kind: z.literal('superseded') }),
 ])
 export type TargetActivationStatus = z.infer<typeof targetActivationStatusSchema>
 
