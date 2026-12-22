@@ -72,9 +72,22 @@ export function splitInlineSyntax(text: string): Array<string | InlineLink> {
   return pieces
 }
 
+/** A size after the bar (`![[pic.png|300]]`, `|300x200`): Obsidian's, for a file shown at that width. */
+const SIZE = /^\d+(?:x\d+)?$/
+
+/** A file name, not a note's: it ends in a dot and an extension that is not `.md`. */
+const FILE_NAME = /\.(?!md$)[a-z0-9]{2,5}$/i
+
+/**
+ * The link `[[inner]]` makes, or none. A file embedded or linked by name (`![[pic.png|300]]`,
+ * `[[paper.pdf#page=3]]`) is not a note, and the page has no width or page to give it, so it stays as written.
+ */
 function wikiLink(inner: string): InlineLink | undefined {
   const { target, alias } = parseLinkAlias(inner)
-  return target === '' ? undefined : noteLink(target, alias)
+  if (target === '') return undefined
+  if (alias !== null && SIZE.test(alias)) return undefined
+  if (FILE_NAME.test(target.replace(/#.*$/, ''))) return undefined
+  return noteLink(target, alias)
 }
 
 function tagFrom(tag: string | undefined): InlineLink | undefined {

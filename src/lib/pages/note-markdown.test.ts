@@ -343,6 +343,15 @@ describe('wiki links and tags written out', () => {
     expect(rows('```\n[[Road]] #tag\n```\n')).toEqual([['code', '[[Road]] #tag', null]])
   })
 
+  test('a file by name, or a size after the bar, stays as written: the page has no width or page to give it', () => {
+    for (const written of ['![[pic.png|300]]', '![[pic.png]]', '![[Cabin|300x200]]', '[[paper.pdf#page=3]]']) {
+      const [block] = blocks(`see ${written} here`)
+      expect(block!.text).toBe(`see ${written} here`)
+      expect(block!.marks ?? []).toEqual([])
+    }
+    expect(links(only('[[Road.md]] [[v1.2 plan]]')).map(([display]) => display)).toEqual(['Road.md', 'v1.2 plan'])
+  })
+
   test('the words of a list item and a table cell are read the same', () => {
     const [list] = blocks('- see [[Road]]\n- #tag\n')
     expect(links(list!)).toEqual([
