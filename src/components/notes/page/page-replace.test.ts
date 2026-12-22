@@ -36,8 +36,8 @@ function longPage(blocks: readonly BlockSpec[]): PageRoot {
   return A.change(createPage('seed'), (draft) => {
     let last: string | undefined
     for (const block of blocks) {
-      last = orderKeyBetween(last, undefined)!
-      draft.blocks[block.id!] = {
+      last = orderKeyBetween(last, undefined)
+      draft.blocks[String(block.id)] = {
         kind: new A.ImmutableString(block.kind),
         parentId: null,
         orderKey: new A.ImmutableString(last),
