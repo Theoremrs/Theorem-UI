@@ -75,6 +75,7 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
   const { documentId, slice } = cardTarget(boundRef)
   const note = useNote(documentId)
   const editing = useCanvasView((s) => s.editing === id)
+  const editAt = useCanvasView((s) => (s.editing === id ? s.editAt : undefined))
   const zoomedOut = useStore((s) => s.transform[2] < EDIT_ZOOM)
   const markdown = note.data?.markdown
   const shape = useMemo(
@@ -109,7 +110,7 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
                   }
                 : undefined
             }
-            autoFocus
+            autoFocus={editAt ?? true}
             className="theorem-note-card"
           />
         </div>

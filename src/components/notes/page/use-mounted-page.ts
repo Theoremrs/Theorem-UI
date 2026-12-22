@@ -40,6 +40,8 @@ import { registerPageEditor } from './page-editors'
 import { blockBeforeSlice, pageSlides, recheckSlice, resolvePageSlice } from './page-headings'
 import type { PageSlice, SliceIssue } from './page-headings'
 import { noteValidateLink } from './page-link-api'
+import { focusPage } from './page-focus'
+import type { AutoFocus } from './page-focus'
 import { onScreen, placeOf, places, restore } from './pane-place'
 import { sliceIdentity, staysMounted } from './slice-mount'
 import type { MountedSection } from './slice-mount'
@@ -59,7 +61,7 @@ export interface MountedPageInput {
   readonly note: Note
   readonly slice: PageSlice | undefined
   readonly deps: EngineDocumentDeps | undefined
-  readonly autoFocus: boolean | undefined
+  readonly autoFocus: AutoFocus | undefined
   readonly paneKey: string | undefined
   readonly onBindSlice: ((next: PageSlice) => void) | undefined
   readonly holder: RefObject<HTMLDivElement | null>
@@ -348,7 +350,12 @@ async function openMount(env: MountEnv): Promise<void> {
   )
   inert(element, false)
   const place = places.get(placeKeyOf(latest.current))
-  if (place !== undefined && onScreen(element)) restore(binding, element, place)
+  if (onScreen(element)) {
+    // The place the person left, else the caret a page opened to be written in asks for.
+    const { autoFocus } = latest.current
+    if (place !== undefined) restore(binding, element, place)
+    else if (autoFocus !== undefined && note.editable) focusPage(binding, element, autoFocus)
+  }
   teardowns.push(
     document.onCommitted(() => {
       void env.queryClient.invalidateQueries({ queryKey: noteKey(note.documentId) })
@@ -362,7 +369,7 @@ const placeKeyOf = ({ paneKey, note, slice }: MountedPageInput): string =>
   paneKey ?? (slice === undefined ? note.documentId : `${note.documentId}:slice:${sliceIdentity(slice)}`)
 
 function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSliceSpec | undefined) {
-  const { note, autoFocus, slots, embeds } = env.latest.current
+  const { note, slots, embeds } = env.latest.current
   const readOnly = !note.editable
   return mountPage({
     session: document.session,
@@ -384,7 +391,6 @@ function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSli
     },
     editorConfig: {
       placeholder: readOnly ? '' : 'Type / for blocks',
-      autofocus: autoFocus === true,
       inlineToolbar: false,
     },
   })

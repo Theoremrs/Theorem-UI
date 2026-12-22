@@ -40,6 +40,7 @@ import { usePagePasteDrop } from './page-paste-drop'
 import type { PasteDropDeps } from './page-paste-drop'
 import { PageSuggestions } from './page-suggestions'
 import { usePageTasks } from './page-tasks'
+import type { AutoFocus } from './page-focus'
 import { usePageTyping } from './page-typing'
 import type { TaskDeps } from './page-tasks'
 import { SliceNotice } from './slice-notice'
@@ -57,7 +58,8 @@ export interface NotePageEditorProps {
   className?: string
   /** The workspace pane this editor answers to, for its caret/scroll place. */
   paneKey?: string
-  autoFocus?: boolean
+  /** Where the caret goes when the page opens: the first line (`true`), or the text under a point. */
+  autoFocus?: AutoFocus
   /** The document routes to open over; the app's own by default. */
   deps?: EngineDocumentDeps
   /** What is shown, with the failure, when the document cannot be opened. */

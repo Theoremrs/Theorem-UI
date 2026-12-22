@@ -7,6 +7,7 @@ import { hasOwnNotice, ReadOnlyNotice } from './note-actions'
 import { NoteExcerpt } from './note-excerpt'
 import { noteItem } from './note-sections'
 import { NotePageEditor } from './page/note-page-editor'
+import type { AutoFocus } from './page/page-focus'
 import type { PageSlice } from './page/page-headings'
 import { HostObjectContext } from './queries/query-block'
 
@@ -33,7 +34,7 @@ export function NoteEditor({
   note: Note
   slice?: PageSlice
   onBindSlice?: (next: PageSlice) => void
-  autoFocus?: boolean
+  autoFocus?: AutoFocus
   className?: string
   /** The workspace pane this editor is in, for its caret/scroll place. */
   toolsKey?: string

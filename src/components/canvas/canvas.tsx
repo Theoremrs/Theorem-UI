@@ -50,6 +50,7 @@ import {
 } from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
 import { BLOCK_CONTROLS } from '@/components/notes/kinds/embed-block'
+import type { FocusPoint } from '@/components/notes/page/page-focus'
 import { linkBlock, useBlockPickers } from '@/components/notes/kinds/pickers'
 import type { PickedBlock } from '@/components/notes/kinds/pickers'
 import { cardTarget } from '@/components/notes/blocks/card-target'
@@ -638,7 +639,7 @@ function Surface({
 
   const place = (documentId: string, at: Point, size: Size, type = false) => {
     const id = `p:${crypto.randomUUID()}`
-    useCanvasView.setState({ arriving: id, editing: type ? id : undefined })
+    useCanvasView.setState({ arriving: id, editing: type ? id : undefined, editAt: undefined })
     edit(
       placeCardOp({
         target: 'object',
@@ -838,7 +839,7 @@ function Surface({
    * Into a card: a canvas opens, a note the person may edit takes the caret (an image, embed or diagram
    * card too), and anything else (or anything too small on screen to type in) opens in the note panel.
    */
-  const activate = (id: string) => {
+  const activate = (id: string, at?: FocusPoint) => {
     const placement = space?.placements?.find((p) => p.id === id)
     if (placement?.target === 'space') {
       const inner = queryClient.getQueryData<Theorem.SpaceRecord>(
@@ -856,7 +857,7 @@ function Surface({
     // Any note the person may edit is edited in its card: an image, an embed or a diagram too, which show
     // as themselves at rest and as the page that holds them while edited.
     if (editsInCard(note, flow.getZoom()))
-      useCanvasView.setState({ editing: id })
+      useCanvasView.setState({ editing: id, editAt: at })
     else {
       const fragment = slice?.block ? `^${slice.block}` : slice?.heading
       if (fragment) useAnchors.getState().request(documentId, fragment)
@@ -998,7 +999,8 @@ function Surface({
           )
         )
           return
-        activate(node.id)
+        // The caret goes where the card was double-clicked.
+        activate(node.id, { x: event.clientX, y: event.clientY })
       }}
       onPaneClick={stopTyping}
       onNodeContextMenu={onNodeContextMenu}
