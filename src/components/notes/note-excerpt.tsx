@@ -1,6 +1,6 @@
 // SOURCING: react-markdown + remark-gfm (read-only rendering of a note's Markdown), remark-math + rehype-katex for math, the note kinds' blocks and MermaidDiagram for what a note holds
 import 'katex/dist/katex.min.css'
-import Markdown from 'react-markdown'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components, ExtraProps } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
@@ -10,12 +10,14 @@ import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagr
 import { Icon } from '@/components/icons'
 import { EMBED_LANGUAGE, parseEmbed } from '@/lib/theorem/embeds'
 import type { EmbedRef } from '@/lib/theorem/embeds'
-import { imageSource } from '@/lib/theorem/uploads'
+import { imageSource, isUploadId } from '@/lib/theorem/uploads'
 import { cn } from '@/lib/utils'
 import { DataTable, EmbedBlock, NoteImage } from './kinds/embed-block'
 import { isTitledBlock, remarkNoteBlocks } from './note-blocks-reader'
 
 const REMARK = [remarkGfm, remarkMath, remarkNoteBlocks]
+/** Every address as react-markdown reads it, and an upload's own id, which it would drop as an unknown scheme. */
+export const excerptUrl = (url: string) => (isUploadId(url) ? url : defaultUrlTransform(url))
 const REHYPE = [rehypeKatex]
 
 /** Embeds inside an excerpt collapse to a chip; a card inside a card would recurse. */
@@ -55,7 +57,7 @@ function titledEmbed(
 /** The server's Markdown names an uploaded image by its id alone. */
 const ExcerptImage: Components['img'] = ({ src, alt }) => (
   <NoteImage
-    src={typeof src === 'string' ? imageSource(src) : undefined}
+    src={typeof src === 'string' && src !== '' ? imageSource(src) : undefined}
     alt={alt}
     className="max-w-full rounded-md"
   />
@@ -150,6 +152,7 @@ export function NoteExcerpt({
       <Markdown
         remarkPlugins={REMARK}
         rehypePlugins={REHYPE}
+        urlTransform={excerptUrl}
         components={showLive ? live : flat}
       >
         {markdown}

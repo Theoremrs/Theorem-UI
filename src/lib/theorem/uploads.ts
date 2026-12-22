@@ -23,6 +23,13 @@ export const uploadIdOf = (url: string): string | undefined =>
     : undefined
 
 /**
+ * The server's own name for an upload (`chatupload_sha256:<hex>`): it looks like a link scheme, so a Markdown
+ * renderer would drop it as an unknown one.
+ */
+export const isUploadId = (url: string): boolean =>
+  /^chatupload_[a-z\d]+:[a-z\d]+$/i.test(url)
+
+/**
  * Where an image block's `upload_id` is read from. The server's Markdown names an upload by its id alone,
  * and an image written with an address keeps the address there.
  */

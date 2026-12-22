@@ -1,7 +1,7 @@
 // A note read outside its editor: what the server's Markdown says of each block is drawn as that block.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, render, waitFor } from '../../../test/workspace'
-import { NoteExcerpt } from './note-excerpt'
+import { excerptUrl, NoteExcerpt } from './note-excerpt'
 
 afterEach(() => cleanup())
 
@@ -55,5 +55,16 @@ describe('NoteExcerpt', () => {
   test('an image named by its upload is not fetched as a page beside this one', async () => {
     const container = await draw('![A cat](u1)\n')
     expect(container.querySelector('img[src="u1"]')).toBeNull()
+  })
+
+  test('an upload id the server writes with its hash scheme is read as an upload, not dropped as an unknown link scheme', async () => {
+    expect(excerptUrl('chatupload_sha256:ab12cd')).toBe('chatupload_sha256:ab12cd')
+    expect(excerptUrl('https://a.example/x.png')).toBe('https://a.example/x.png')
+    // Any other scheme stays unread: a script address is never an image.
+    expect(excerptUrl('javascript:alert(1)')).toBe('')
+    expect(excerptUrl('chatupload_sha256:ab12cd/../x')).toBe('')
+    // Drawn, the image is asked for (here nothing answers: a notice, never an empty gap).
+    const container = await draw('![A cat](chatupload_sha256:ab12cd)\n')
+    await waitFor(() => container.textContent.includes('This image is unavailable.'))
   })
 })
