@@ -5,6 +5,7 @@ import * as A from '@automerge/automerge'
 import {
   PageSession,
   blockView,
+  marksOf,
   createPage,
   orderKeyBetween,
   outline,
@@ -12,6 +13,7 @@ import {
 } from '@theorem/automerge-editorjs'
 import type { PageRoot } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
+import { buildPage } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { anchors, replaceBlocks } from './page-replace'
 
@@ -184,5 +186,132 @@ describe('which blocks stay', () => {
       [0, 0],
       [3, 3],
     ])
+  })
+})
+
+describe('what a page keeps when it is made to read as a list of blocks', () => {
+  const small = (blocks: BlockSpec[]) => new PageSession(buildPage('t', blocks, capabilities))
+  const view = (session: PageSession, id: string) => {
+    const block = blockView(session.doc, id)
+    return { kind: block.kind, text: block.text, attrs: block.attrs, trashed: block.trashed }
+  }
+  const live = (session: PageSession) => outline(session.doc).ordered.map(([id]) => id)
+  const bold = (start: number, end: number) => ({ start, end, mark: 'bold', value: true as const })
+
+  test('a block that says the same, marks split in runs or not, stays and nothing is written', () => {
+    const session = small([{ id: 'a', kind: 'paragraph', text: 'abcdef', marks: [bold(0, 6)] }])
+    const heads = session.heads()
+    const kept = replaceBlocks(session, capabilities, [
+      { kind: 'paragraph', text: 'abcdef', marks: [bold(0, 3), bold(3, 6)] },
+    ])
+    expect(kept).toEqual(['a'])
+    expect(session.heads()).toEqual(heads)
+  })
+
+  test('a block whose marks differ is rewritten where it stands, keeping its id and its place', () => {
+    const session = small([
+      { id: 'a', kind: 'paragraph', text: 'one' },
+      { id: 'b', kind: 'paragraph', text: 'abcdef', marks: [bold(0, 6)] },
+      { id: 'c', kind: 'paragraph', text: 'three' },
+    ])
+    const kept = replaceBlocks(session, capabilities, [
+      { kind: 'paragraph', text: 'one' },
+      { kind: 'paragraph', text: 'abcdef', marks: [bold(0, 2), { start: 3, end: 5, mark: 'italic', value: true }] },
+      { kind: 'paragraph', text: 'three' },
+    ])
+    expect(kept).toEqual(['a', 'b', 'c'])
+    expect(live(session)).toEqual(['a', 'b', 'c'])
+    expect(
+      marksOf(session.doc, 'b').map((mark) => [mark.name, mark.start, mark.end]).sort(),
+    ).toEqual([
+      ['bold', 0, 2],
+      ['italic', 3, 5],
+    ])
+  })
+
+  test('one block changed in kind and text between two that stay becomes the new block in place', () => {
+    const session = small([
+      { id: 'a', kind: 'paragraph', text: 'one' },
+      { id: 'b', kind: 'paragraph', text: 'old words' },
+      { id: 'c', kind: 'paragraph', text: 'three' },
+    ])
+    const kept = replaceBlocks(session, capabilities, [
+      { kind: 'paragraph', text: 'one' },
+      { kind: 'heading', text: 'New words', attrs: { level: 2 } },
+      { kind: 'paragraph', text: 'three' },
+    ])
+    expect(kept).toEqual(['a', 'b', 'c'])
+    expect(view(session, 'b')).toMatchObject({ kind: 'heading', text: 'New words', attrs: { level: 2 } })
+  })
+
+  test('an attribute the new block does not have is taken away, one it has is set', () => {
+    const session = small([
+      { id: 'a', kind: 'heading', text: 'T', attrs: { level: 2 } },
+      { id: 'z', kind: 'paragraph', text: 'z' },
+    ])
+    replaceBlocks(session, capabilities, [
+      { kind: 'paragraph', text: 'T' },
+      { kind: 'paragraph', text: 'z' },
+    ])
+    expect(view(session, 'a')).toMatchObject({ kind: 'paragraph', text: 'T' })
+    expect(view(session, 'a').attrs).not.toHaveProperty('level')
+  })
+
+  test('blocks that go are trashed and new ones written where they belong; nothing is erased', () => {
+    const session = small([
+      { id: 'a', kind: 'paragraph', text: 'keep' },
+      { id: 'b', kind: 'paragraph', text: 'goes one' },
+      { id: 'c', kind: 'paragraph', text: 'goes two' },
+      { id: 'd', kind: 'paragraph', text: 'keep too' },
+    ])
+    const kept = replaceBlocks(session, capabilities, [
+      { kind: 'paragraph', text: 'keep' },
+      { kind: 'paragraph', text: 'new one' },
+      { kind: 'paragraph', text: 'new two' },
+      { kind: 'paragraph', text: 'new three' },
+      { kind: 'paragraph', text: 'keep too' },
+    ])
+    expect(kept).toEqual(['a', 'd'])
+    expect(view(session, 'b').trashed).toBe(true)
+    expect(view(session, 'c').trashed).toBe(true)
+    const texts = live(session).map((id) => view(session, id).text)
+    expect(texts).toEqual(['keep', 'new one', 'new two', 'new three', 'keep too'])
+    // The ones kept are the same blocks, in their places.
+    expect(live(session)[0]).toBe('a')
+    expect(live(session)[4]).toBe('d')
+  })
+
+  test('a block with blocks under it is replaced whole when it changes, and stays whole when it does not', () => {
+    const toggle: BlockSpec = {
+      id: 't',
+      kind: 'toggle',
+      text: 'More',
+      children: [{ id: 't1', kind: 'paragraph', text: 'inside' }],
+    }
+    const same = small([toggle])
+    const heads = same.heads()
+    expect(replaceBlocks(same, capabilities, [{ ...toggle, id: undefined, children: [{ kind: 'paragraph', text: 'inside' }] }])).toEqual(['t'])
+    expect(same.heads()).toEqual(heads)
+
+    const changed = small([toggle])
+    replaceBlocks(changed, capabilities, [
+      { kind: 'toggle', text: 'More', children: [{ kind: 'paragraph', text: 'changed inside' }] },
+    ])
+    expect(view(changed, 't').trashed).toBe(true)
+    const [top] = outline(changed.doc).ordered
+    expect(view(changed, top![0])).toMatchObject({ kind: 'toggle', text: 'More' })
+    const nested = outline(changed.doc).ordered.find(([, depth]) => depth === 1)
+    expect(view(changed, nested![0]).text).toBe('changed inside')
+  })
+
+  test('an empty list of blocks trashes everything, and from an empty page writes them all', () => {
+    const session = small([
+      { id: 'a', kind: 'paragraph', text: 'a' },
+      { id: 'b', kind: 'paragraph', text: 'b' },
+    ])
+    expect(replaceBlocks(session, capabilities, [])).toEqual([])
+    expect(live(session)).toEqual([])
+    expect(replaceBlocks(session, capabilities, [{ kind: 'paragraph', text: 'again' }])).toEqual([])
+    expect(live(session).map((id) => view(session, id).text)).toEqual(['again'])
   })
 })
