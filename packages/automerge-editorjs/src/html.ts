@@ -42,8 +42,41 @@ const rank = (name: string) => {
   return at < 0 ? ORDER.length : at
 }
 
-const escapeText = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
+/**
+ * A space the editor must be told is there. A browser shows no space at the end of a line, at its start or after
+ * another space, and typing next to one removes it; a typed one is an `&nbsp;` for that reason. Markup that has
+ * a plain one there would lose it the moment the person typed beside it (`#tag ` redrawn as a link, then
+ * `beta`, was `#tagbeta`). `fromElement` reads the non-breaking space back as the space it is.
+ */
+const unseenSpace = (text: string, at: number): boolean =>
+  text[at] === ' ' &&
+  (at === 0 ||
+    at === text.length - 1 ||
+    text[at - 1] === ' ' ||
+    text[at - 1] === '\n' ||
+    text[at + 1] === ' ' ||
+    text[at + 1] === '\n')
+
+/** Markup for `whole.slice(from, to)`: escaped, line breaks as `<br>`, and the spaces a browser would hide kept. */
+function escapeText(whole: string, from: number, to: number): string {
+  let html = ''
+  for (let at = from; at < to; at += 1) {
+    const char = whole[at] as string
+    html +=
+      char === '&'
+        ? '&amp;'
+        : char === '<'
+          ? '&lt;'
+          : char === '>'
+            ? '&gt;'
+            : char === '\n'
+              ? '<br>'
+              : unseenSpace(whole, at)
+                ? '&nbsp;'
+                : char
+  }
+  return html
+}
 const escapeAttr = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -91,7 +124,7 @@ export function toHtml(text: string, marks: readonly MarkSpan[]): string {
       .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
     html +=
       active.map((mark) => open(mark.name, mark.value)).join('') +
-      escapeText(text.slice(start, end)) +
+      escapeText(text, start, end) +
       [...active].reverse().map((mark) => close(mark.name)).join('')
   }
   // A last line break needs one more <br> to show, and `fromElement` reads a trailing unmarked <br> as

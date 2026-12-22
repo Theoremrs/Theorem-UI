@@ -32,6 +32,35 @@ describe('markup', () => {
   })
 })
 
+describe('spaces a browser would hide', () => {
+  const html = (text: string, marks: Array<{ name: string; value: string | true; start: number; end: number }> = []) =>
+    toHtml(text, marks)
+
+  test('a space at either end of the text, beside another space or beside a line break is a non-breaking space', () => {
+    expect(html('a ')).toBe('a&nbsp;')
+    expect(html(' a')).toBe('&nbsp;a')
+    expect(html('a  b')).toBe('a&nbsp;&nbsp;b')
+    expect(html('a   b')).toBe('a&nbsp;&nbsp;&nbsp;b')
+    expect(html('a \nb')).toBe('a&nbsp;<br>b')
+    expect(html('a\n b')).toBe('a<br>&nbsp;b')
+    expect(html(' ')).toBe('&nbsp;')
+    // A space between words stays a space, and one inside a mark is judged by the whole text, not the mark.
+    expect(html('a b')).toBe('a b')
+    expect(html('a #t ', [{ name: 'link', value: '/notes?tag=t', start: 2, end: 4 }])).toBe(
+      'a <a href="/notes?tag=t">#t</a>&nbsp;',
+    )
+    expect(html('x y', [{ name: 'bold', value: true, start: 1, end: 2 }])).toBe('x<b> </b>y')
+  })
+
+  test('what is read back from the markup is the text that was drawn, spaces included', () => {
+    for (const text of ['a ', ' a', 'a  b', 'a \nb', 'a\n b', '  ', 'a #t b']) {
+      const root = document.createElement('div')
+      root.innerHTML = html(text)
+      expect(fromElement(root).text).toBe(text)
+    }
+  })
+})
+
 describe('diffs', () => {
   test('one splice, never splitting a surrogate pair', () => {
     expect(textEdit('a👍b', 'a👎b')).toEqual({ index: 1, remove: 2, insert: '👎' })
