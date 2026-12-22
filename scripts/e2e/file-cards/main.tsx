@@ -55,7 +55,7 @@ const files = new Map<string, Uint8Array>([
 const listeners = new Set<(event: WorkspaceEvent) => void>()
 const writes: Array<{ path: string; expectedHash: string | null | undefined }> =
   []
-let failing = query.get('fail') === '1'
+const failing = query.get('fail') === '1'
 
 const entry = (path: string): WorkspaceEntry => ({
   id: `vf_${path}`,
