@@ -720,6 +720,48 @@ export function ComposerEngine({
     )
   }
 
+  /**
+   * A fence line under other lines of the block, opened with Enter: the text up to the line break stays as it
+   * was and a code block with the fence word follows it. One transaction, as `openFence`.
+   */
+  const openFenceAfter = (block: string, keep: number, language: string) => {
+    const draft = draftRef.current
+    if (draft === null) return
+    bridgeRef.current?.flush()
+    const session = draft.session
+    const text = blockText(session, block)
+    const created = newBlockId()
+    const ops: DraftOperation[] = [
+      {
+        type: 'text',
+        block,
+        index: keep,
+        remove: text.length - keep,
+        insert: '',
+      },
+      {
+        type: 'add',
+        id: created,
+        parent: parentOf(session, block),
+        after: block,
+        kind: 'code',
+        text: '',
+        ...(language === '' ? {} : { attrs: { language } }),
+      },
+    ]
+    try {
+      applyDraftOperations(session, draft.capabilities, ops, `fence:${block}`)
+    } catch {
+      return
+    }
+    focusBlock(
+      holder.current?.querySelector<HTMLElement>(
+        `[data-block-id="${created}"]`,
+      ) ?? null,
+      'start',
+    )
+  }
+
   /** Shift+Enter: a line break in the block, or the end of it on an empty line. */
   const lineBreak = () => {
     const draft = draftRef.current
@@ -819,6 +861,16 @@ export function ComposerEngine({
         event.preventDefault()
         event.stopPropagation()
         openFence(block, fence.language)
+        return
+      }
+      // Or the last line of the block, after a line break: sending the half of a fence is never wanted.
+      const text = block === undefined ? '' : blockText(draft.session, block)
+      const lineStart = text.lastIndexOf('\n') + 1
+      const last = lineStart === 0 ? null : fenceLine(text.slice(lineStart))
+      if (block !== undefined && last !== null) {
+        event.preventDefault()
+        event.stopPropagation()
+        openFenceAfter(block, lineStart - 1, last.language)
         return
       }
     }

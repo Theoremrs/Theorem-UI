@@ -111,6 +111,8 @@ export type DraftOperation =
       readonly end: number
       readonly mark: string
       readonly value: string | true
+      /** How the mark grows at its edges; a typed pair's does not, what follows it is plain. */
+      readonly expand?: MarkExpand
     }
   | { readonly type: 'trash'; readonly block: BlockId }
   | { readonly type: 'join'; readonly block: BlockId; readonly into: BlockId }
@@ -168,7 +170,7 @@ export function applyDraftOperations(
               operation.end,
               operation.mark,
               operation.value,
-              expandForMark(operation.mark),
+              operation.expand ?? expandForMark(operation.mark),
             )
             break
           case 'trash':

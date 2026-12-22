@@ -265,6 +265,12 @@ function line(
   const pieces: Piece[] = []
   /** The address the writer has open an `[` for, if any. */
   let open: string | undefined
+  /** The marks written open and not yet closed, outermost first: a mark that goes on over the next run stays open. */
+  const held: string[] = []
+  const closeDownTo = (keep: number) => {
+    while (held.length > keep)
+      pieces.push({ text: WRITERS[held.pop()!]!.close })
+  }
   for (let index = 0; index < edges.length - 1; index += 1) {
     const from = edges[index]!
     const to = edges[index + 1]!
@@ -277,23 +283,34 @@ function line(
       .map((mark) => linkDestination(mark.value))
       .find((destination) => destination !== undefined)
     if (target !== open) {
+      // A mark inside a link does not run across its edge.
+      closeDownTo(0)
       if (open !== undefined) pieces.push({ text: `](${open})` })
       if (target !== undefined) pieces.push({ text: '[' })
       open = target
     }
-    const active = ORDER.filter((key) =>
-      covering.some((mark) => mark.mark === key),
+    // Marks nest in ORDER, and a run that keeps a mark of the one before it does not close and reopen it
+    // (`**a****b**` is not what a bold word is written as).
+    const marks = ORDER.filter(
+      (key) => key !== 'code' && covering.some((mark) => mark.mark === key),
     )
+    let keep = 0
+    while (keep < held.length && held[keep] === marks[keep]) keep += 1
+    closeDownTo(keep)
+    for (const key of marks.slice(keep)) {
+      pieces.push({ text: WRITERS[key]!.open })
+      held.push(key)
+    }
     const run = text.slice(from, to)
-    // A code span is read as it is written: a backslash in it is a backslash.
-    const coded = active.includes('code')
-    const delimiters = (key: (typeof ORDER)[number]) =>
-      key === 'code' ? codeDelimiters(run) : WRITERS[key]!
-    for (const key of active) pieces.push({ text: delimiters(key).open })
-    pieces.push(literal(run, at + from, coded ? new Set() : escaped))
-    for (const key of [...active].reverse())
-      pieces.push({ text: delimiters(key).close })
+    // A code span is read as it is written: a backslash in it is a backslash, and it is the innermost mark.
+    if (covering.some((mark) => mark.mark === 'code')) {
+      const code = codeDelimiters(run)
+      pieces.push({ text: code.open })
+      pieces.push(literal(run, at + from, new Set()))
+      pieces.push({ text: code.close })
+    } else pieces.push(literal(run, at + from, escaped))
   }
+  closeDownTo(0)
   if (open !== undefined) pieces.push({ text: `](${open})` })
   return pieces
 }
@@ -491,9 +508,11 @@ function reading(block: ProjectionBlock, written: string): Reading {
   // no escape of the characters above changes what kind of block it is.
   if (read === undefined || rest.length > 0 || !sameKind(block, read))
     return 'other-kind'
-  return read.text === block.text &&
+  // Markdown drops the spaces that end a line, so a draft that ends in one is read as the text without it.
+  const text = block.text.trimEnd()
+  return read.text === text &&
     writtenMarks(read.marks ?? [], read.text.length).join() ===
-      writtenMarks(block.marks, block.text.length).join()
+      writtenMarks(block.marks, text.length).join()
     ? 'same'
     : 'differs'
 }

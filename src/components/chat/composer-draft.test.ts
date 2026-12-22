@@ -361,13 +361,13 @@ describe('the provider projection', () => {
         [0, 1, 'bold', true],
         [1, 2, 'bold', true],
       ]),
-    ).toBe('**a****b**\\*')
+    ).toBe('**ab***')
     expect(
       run('abc*d*', [
         [0, 2, 'bold', true],
         [1, 3, 'bold', true],
       ]),
-    ).toBe('**a****b****c**\\*d\\*')
+    ).toBe('**abc**\\*d\\*')
     // The same address is one link; another address is another link.
     expect(
       run('ab*c*', [
@@ -518,6 +518,37 @@ describe('the provider projection', () => {
     )
   })
 
+  test('marks nest and are not closed and opened again where another begins inside them', () => {
+    const marked = (text: string, ...runs: Array<[number, number, string]>) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: runs.map(([start, end, mark]) => ({
+          start,
+          end,
+          mark,
+          value: mark === 'link' ? 'https://a.test' : true,
+        })),
+        attrs: {},
+      }).text
+    // One bold word with an italic one inside it is one bold run: `**a*b*c**`.
+    expect(marked('abc', [0, 3, 'bold'], [1, 2, 'italic'])).toBe('**a*b*c**')
+    expect(marked('a b c d', [0, 7, 'italic'], [2, 3, 'code'])).toBe(
+      '*a `b` c d*',
+    )
+    // Code is the innermost mark: what it holds is literal, so another mark is written around it.
+    expect(marked('abc', [0, 3, 'highlight'], [1, 2, 'code'])).toBe('==a`b`c==')
+    expect(marked('abc', [0, 3, 'bold'], [0, 3, 'italic'])).toBe('***abc***')
+    // A mark inside a link does not run across the link's edge: it is closed and opened again there.
+    expect(marked('abcdefgh', [0, 5, 'link'], [3, 8, 'bold'])).toBe(
+      '[abc**de**](https://a.test)**fgh**',
+    )
+    // What a person typed (`*#y (0]#`#`*`): an italic run with a code span at its end.
+    expect(marked('b(#y (0]##', [2, 10, 'italic'], [9, 10, 'code'])).toBe(
+      'b(*#y (0]#`#`*',
+    )
+  })
+
   test('a kind the profile does not offer is written as its words, and a line that would start another block stands as typed', () => {
     const kind = (name: string, text: string, marks: object[] = []) =>
       projectComposerBlock({
@@ -590,6 +621,17 @@ describe('the provider projection', () => {
     expect(
       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((offset) => modelOffset(end, offset)),
     ).toEqual([0, 1, 2, 2, 2, 3, 4, 4, 4, 4])
+  })
+
+  test('a draft that ends in a space is written as the text it is, with no escape for the space', () => {
+    const typed = (text: string) =>
+      projectComposerBlock({ kind: 'paragraph', text, marks: [], attrs: {} })
+        .text
+    expect(typed('use snake_case_name and my_var_2 and ')).toBe(
+      'use snake_case_name and my_var_2 and ',
+    )
+    expect(typed('a *b* ')).toBe('a \\*b\\* ')
+    expect(typed('snake_case   ')).toBe('snake_case   ')
   })
 
   test('a link with no target keeps its words and no syntax', () => {

@@ -88,7 +88,10 @@ try {
   )
   await page.evaluate(() => {
     const shell = document.querySelector('[data-slot="aui_composer-shell"]')
-    for (const [id, place] of [['tab-before', 'before'], ['tab-after', 'after']]) {
+    for (const [id, place] of [
+      ['tab-before', 'before'],
+      ['tab-after', 'after'],
+    ]) {
       const stop = document.createElement('input')
       stop.id = id
       shell[place](stop)
@@ -138,7 +141,8 @@ try {
   const firstBlock = page.locator('[data-note-engine] [data-block-id]').first()
   await firstBlock.click()
   await page.keyboard.press('Home')
-  for (let step = 0; step < 4; step += 1) await page.keyboard.press('Shift+ArrowRight')
+  for (let step = 0; step < 4; step += 1)
+    await page.keyboard.press('Shift+ArrowRight')
   const word = await focused()
   await page.locator('#tab-before').focus()
   await page.keyboard.press('Tab')
@@ -156,6 +160,62 @@ try {
   check(
     'a screen reader finds one textbox named Message input',
     (await page.getByRole('textbox', { name: 'Message input' }).count()) === 1,
+  )
+
+  // What is typed is what is sent: an underscore inside a word is an underscore, a typed pair closes into a
+  // mark that ends where it was closed, and one undo gives back the characters that were typed.
+  await load('Empty')
+  await caretIntoInput()
+  await page.keyboard.type('use snake_case_name here and my_var_2 and ', {
+    delay: 25,
+  })
+  await page.waitForTimeout(150)
+  const identifiers = await draft()
+  await page.keyboard.type('*star*', { delay: 25 })
+  await page.keyboard.type(' and more', { delay: 25 })
+  await page.waitForTimeout(150)
+  const star = await draft()
+  check(
+    'snake_case_name and my_var_2 typed key by key are sent as typed',
+    identifiers === 'use snake_case_name here and my_var_2 and ',
+    identifiers,
+  )
+  check(
+    'a typed *star* is italic over star only: what follows it is plain',
+    star === 'use snake_case_name here and my_var_2 and *star* and more',
+    star,
+  )
+  await load('Empty')
+  await caretIntoInput()
+  await page.keyboard.type('x *pair*', { delay: 25 })
+  await page.keyboard.press('Control+z')
+  await page.waitForTimeout(200)
+  check(
+    'one undo after a typed pair gives back the characters that were typed',
+    (await input.evaluate((el) => el.innerText.trim())) === 'x *pair*',
+    await input.evaluate((el) => el.innerText),
+  )
+
+  // A fence typed under a line of text (after Shift+Enter) is a fence: it opens a code block after the text, and
+  // Enter in it is the code's own, not a send of half a fence.
+  await load('Empty')
+  await caretIntoInput()
+  await page.keyboard.type('Before', { delay: 25 })
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('```ts', { delay: 40 })
+  await page.waitForTimeout(250)
+  // The word ends with a space; Enter then is a line of the code.
+  await page.keyboard.press('Space')
+  await page.keyboard.type('const a = 1', { delay: 20 })
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  check(
+    'a fence typed under a line of text opens a code block, and Enter in it sends nothing',
+    (await page.locator('[data-note-engine] [data-kind="code"]').count()) ===
+      1 &&
+      (await sent()) === '0' &&
+      (await draft()).startsWith('Before\n\n```ts\nconst a = 1'),
+    { draft: await draft(), sent: await sent() },
   )
 
   // Typing in the middle of a line goes in at the caret, a character at a time.
@@ -540,9 +600,7 @@ try {
   // the caret is where the paste would have left it: after the text.
   await page
     .waitForFunction(
-      () =>
-        document.activeElement?.closest('[data-block-id]') !==
-        null,
+      () => document.activeElement?.closest('[data-block-id]') !== null,
       undefined,
       { timeout: 3000 },
     )
@@ -592,11 +650,16 @@ try {
     .catch(() => undefined)
   check(
     'a short multi-line paste keeps its lines and its punctuation',
-    (await draft()) === 'cd app\nbun test\n\nsnake_case_fn C:\\temp 2*3 arr[0]' &&
-      (await input.locator('[data-block-id][contenteditable="true"]').count()) === 2,
+    (await draft()) ===
+      'cd app\nbun test\n\nsnake_case_fn C:\\temp 2*3 arr[0]' &&
+      (await input
+        .locator('[data-block-id][contenteditable="true"]')
+        .count()) === 2,
     {
       draft: await draft(),
-      blocks: await input.locator('[data-block-id][contenteditable="true"]').count(),
+      blocks: await input
+        .locator('[data-block-id][contenteditable="true"]')
+        .count(),
     },
   )
 

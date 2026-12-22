@@ -457,6 +457,96 @@ test('one undo takes the fence back', async () => {
   expect(restored.textContent).toBe('')
 })
 
+/** Type a line key by key and send it: what the model gets. */
+async function typedAndSent(line: string) {
+  const { container, sent, block } = await mounted()
+  await placeCaret(block)
+  for (const character of line) await typeKey(block, character)
+  const send = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Send message"]',
+  )!
+  await waitFor(() => !send.disabled)
+  await click(send)
+  await waitFor(() => sent.length)
+  return { container, block, payload: payloadOf(sent) }
+}
+
+for (const line of [
+  'use snake_case_name here and my_var_2 and __init__x',
+  '2 * 3 * 4 and a_b_c and x *a)*b',
+  'a ~~ b ~~ c, ` x ` and == y ==',
+])
+  test(`${line}, typed key by key, stays what was typed and is sent as typed`, async () => {
+    const { block, payload } = await typedAndSent(line)
+    expect(block.textContent).toBe(line)
+    // Sent as Markdown that reads back as the typed text: an escape appears only where a pair would read.
+    expect(payload.replaceAll('\\', '')).toBe(line)
+  })
+
+for (const [typed, shown, sentAs] of [
+  ['a *star*', 'a star'],
+  ['a **bold**', 'a bold'],
+  ['a ~~gone~~', 'a gone'],
+  ['a `code`', 'a code'],
+  // Emphasis is written with `*`: the same italic, read the same.
+  ['a _under_', 'a under', 'a *under*'],
+])
+  test(`${typed} typed key by key is a mark, and is sent as Markdown that reads the same`, async () => {
+    const { block, payload } = await typedAndSent(typed)
+    expect(block.textContent).toBe(shown)
+    expect(payload).toBe(sentAs ?? typed)
+  })
+
+test('one undo after a typed pair gives back the characters that were typed', async () => {
+  const { block } = await mounted()
+  await placeCaret(block)
+  for (const character of 'x *star*') await typeKey(block, character)
+  await waitFor(() => block.textContent === 'x star')
+  await act(async () => {
+    block.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'z',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    await Bun.sleep(30)
+  })
+  await waitFor(() => block.textContent === 'x *star*')
+})
+
+test('a fence typed under a line of text opens a code block after it', async () => {
+  const { container, block } = await mounted()
+  await placeCaret(block)
+  for (const character of 'Before') await typeKey(block, character)
+  await breakLine(block)
+  for (const character of '```') await typeKey(block, character)
+  const code = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="code"]'),
+  )
+  // The words stay a paragraph of their own; the fence is the code block after it.
+  expect(block.dataset.kind).toBe('paragraph')
+  expect(block.textContent).toBe('Before')
+  expect(code.dataset.blockId).not.toBe(block.dataset.blockId)
+})
+
+test('Enter on a fence line under other lines opens it, and sends nothing', async () => {
+  const { container, sent, block } = await mounted('Before')
+  await waitFor(() => block.textContent === 'Before')
+  await placeCaret(block)
+  await breakLine(block)
+  await type(block, 'Before\n```ts')
+  await placeCaret(block)
+  await press(block, 'Enter')
+  const code = await waitFor(() =>
+    container.querySelector<HTMLElement>('[data-kind="code"]'),
+  )
+  expect(code.querySelector('.language-button')?.textContent).toContain('ts')
+  expect(block.textContent).toBe('Before')
+  expect(sent).toHaveLength(0)
+})
+
 test('backticks inside a line are literal, not a fence', async () => {
   const { container, block } = await mounted('see')
   await waitFor(() => block.textContent === 'see')

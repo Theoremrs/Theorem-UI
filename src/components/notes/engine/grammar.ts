@@ -57,6 +57,21 @@ export interface GrammarPlan {
   readonly kind?: string
   /** Declared attributes to write beside the kind (`level`, `style`). */
   readonly attrs?: Readonly<Record<string, unknown>>
+  /**
+   * The typed character goes in first, as a step of its own, and `edits` are in the text with it in. One undo
+   * then takes the transform back and leaves what was typed (`*star*`), as it was before the shortcut.
+   */
+  readonly insertTyped?: true
+  /**
+   * The closer of a typed pair, for the next keystroke: the delimiter's run goes on if its character comes
+   * again, and a closer that is right-flanking only because nothing follows it (`_`, or a run that ends in
+   * punctuation: `*x))*c` is not emphasis) stops being one when a word character follows. The next character
+   * is not typed yet, so the caller asks {@link pairTakenBack} when it is, and takes the transform back.
+   */
+  readonly closer?: {
+    readonly delimiter: string
+    readonly wordFollowing: boolean
+  }
   /** A mark to apply to the resulting text, after the edits. */
   readonly mark?: {
     readonly key: string
@@ -107,6 +122,10 @@ export interface GrammarContext {
   readonly composing?: boolean
   /** True when a shortcut modifier was held. */
   readonly modified?: boolean
+  /** The ranges of the text that are literal (a code mark's): a delimiter inside one opens and closes nothing. */
+  readonly literal?: ReadonlyArray<readonly [number, number]>
+  /** The ranges any mark covers: a marker is the characters that were typed, not text a mark made. */
+  readonly marked?: ReadonlyArray<readonly [number, number]>
 }
 
 /**
@@ -198,6 +217,8 @@ function markerPlan(context: GrammarContext): GrammarPlan | null {
   if (context.typed !== ' ') return null
   if (context.caret !== context.text.length) return null
   if (escaped(context.text)) return null
+  // `*#*` is an italic `#`, not a marker typed at the start of the block.
+  if (context.marked?.some(([from, to]) => to > from)) return null
   for (const marker of MARKERS) {
     const match = marker.pattern.exec(context.text)
     if (match === null) continue
@@ -213,13 +234,25 @@ function markerPlan(context: GrammarContext): GrammarPlan | null {
   return null
 }
 
-/** The rule for three backticks: a code block, the caret inside it. */
+/**
+ * The rule for three backticks: a code block, the caret inside it. On the first line it makes the block a
+ * code block; on a line after a line break (Shift+Enter) it ends the text there and opens a code block after
+ * it, so a fence typed under a sentence is a fence and not half of one that is sent as it is.
+ */
 function fencePlan(context: GrammarContext): GrammarPlan | null {
   if (context.typed !== '`') return null
-  if (context.text !== '``' || context.caret !== 2) return null
+  if (context.caret !== context.text.length) return null
+  const lineStart = context.text.lastIndexOf('\n') + 1
+  if (context.text.slice(lineStart) !== '``') return null
   if (!context.marks.includes('code')) return null
   if (!context.kinds.has('code')) return null
-  return { edits: [{ at: 0, remove: 2, insert: '' }], kind: 'code', caret: 0 }
+  if (lineStart === 0)
+    return { edits: [{ at: 0, remove: 2, insert: '' }], kind: 'code', caret: 0 }
+  return {
+    edits: [{ at: lineStart - 1, remove: 3, insert: '' }],
+    after: { kind: 'code', text: '' },
+    caret: 'after',
+  }
 }
 
 /** The rule for three hyphens: a divider and a line to keep writing on. */
@@ -236,51 +269,130 @@ function dividerPlan(context: GrammarContext): GrammarPlan | null {
   }
 }
 
+const isSpace = (char: string | undefined) =>
+  char === undefined || /\s/u.test(char)
+const isPunctuation = (char: string | undefined) =>
+  char !== undefined && /[\p{P}\p{S}]/u.test(char)
+
+/**
+ * Whether a run of `delimiter` between `before` and `after` can open emphasis, as CommonMark reads it: the
+ * character after it is not a space, and not punctuation unless the one before is a space or punctuation
+ * (left-flanking); and for `_` it may not stand inside a word, so `snake_case` opens nothing.
+ */
+function canOpen(
+  delimiter: string,
+  before: string | undefined,
+  after: string | undefined,
+): boolean {
+  // A code span has no flanking rule: only the spaces at its edges, which Markdown strips.
+  if (delimiter === '`') return !isSpace(after)
+  const left =
+    !isSpace(after) &&
+    (!isPunctuation(after) || isSpace(before) || isPunctuation(before))
+  if (!left) return false
+  if (delimiter[0] !== '_') return true
+  const right =
+    !isSpace(before) &&
+    (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
+  return !right || isPunctuation(before)
+}
+
+/** Whether a run of `delimiter` can close emphasis: the mirror of {@link canOpen}. */
+function canClose(
+  delimiter: string,
+  before: string | undefined,
+  after: string | undefined,
+): boolean {
+  if (delimiter === '`') return !isSpace(before)
+  const right =
+    !isSpace(before) &&
+    (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
+  if (!right) return false
+  if (delimiter[0] !== '_') return true
+  const left =
+    !isSpace(after) &&
+    (!isPunctuation(after) || isSpace(before) || isPunctuation(before))
+  return !left || isPunctuation(after)
+}
+
 /**
  * The rule for a typed pair (`**bold**`): the delimiters leave the text and the
  * run between them takes the mark.
  *
  * Only a pair that closes at the caret is read, which is what a person types:
  * the run is between the last opening delimiter and the character just typed.
+ * And only a pair that Markdown reads as emphasis: the opener must be able to
+ * open and the closer to close by CommonMark's flanking rules, so `2 * 3 * 4`
+ * and `snake_case_name` stay the text that was typed and what is sent says
+ * what was typed.
  */
 function pairPlan(context: GrammarContext): GrammarPlan | null {
   if (context.caret !== context.text.length) return null
   const text = context.text
+  // What delimiters are looked for in: the text with a code mark's characters blanked.
+  const scan = [...text]
+    .map((char, index) =>
+      context.literal?.some(([from, to]) => index >= from && index < to)
+        ? ' '
+        : char,
+    )
+    .join('')
+  // A backtick that is not closed yet may close later, and then what is inside it is code, not emphasis.
+  const codeOpen = (scan.match(/`/gu)?.length ?? 0) % 2 === 1
   for (const [delimiter, mark] of markPairsFor(context.marks)) {
     const length = delimiter.length
     if (context.typed !== delimiter[length - 1]) continue
+    if (codeOpen && delimiter !== '`') continue
     // The closer is the typed character plus whatever of the delimiter's tail
-    // is already in the text, so only that tail has to be removed here.
+    // is already in the text.
     const closerStart = text.length - (length - 1)
     if (closerStart < 0) continue
-    if (length > 1 && !text.endsWith(delimiter.slice(0, length - 1))) continue
-    const opener = text.lastIndexOf(delimiter, closerStart - 1)
+    if (length > 1 && !scan.endsWith(delimiter.slice(0, length - 1))) continue
+    // A backslash before the closer makes it a character, not a closer (`*b\*`).
+    if (/(?<!\\)(?:\\\\)*\\$/u.test(text.slice(0, closerStart))) continue
+    const opener = scan.lastIndexOf(delimiter, closerStart - 1)
     if (opener < 0) continue
     // An escaped opener is a literal, not a mark.
     if (opener > 0 && text[opener - 1] === '\\') continue
     // A shorter delimiter inside a longer run is part of that run: the second
     // `*` of a `**` is not the opener of an italic run, so typing `**bold**`
     // never turns into an italic halfway through.
-    if (length === 1 && opener > 0 && text[opener - 1] === delimiter) continue
+    if (length === 1 && opener > 0 && scan[opener - 1] === delimiter) continue
     const contentStart = opener + length
     const run = text.slice(contentStart, closerStart)
     if (run.length === 0) continue
-    if (run.includes(delimiter)) continue
-    const edits: TextEdit[] = []
-    if (closerStart < text.length)
-      edits.push({
-        at: closerStart,
-        remove: text.length - closerStart,
-        insert: '',
-      })
-    edits.push({ at: opener, remove: length, insert: '' })
+    if (scan.slice(contentStart, closerStart).includes(delimiter)) continue
+    if (!canOpen(delimiter, text[opener - 1], run[0])) continue
+    if (!canClose(delimiter, run.at(-1), undefined)) continue
     return {
-      edits,
+      // In the text with the typed closer in, closer first so the opener's offset stays valid.
+      edits: [
+        { at: closerStart, remove: text.length + 1 - closerStart, insert: '' },
+        { at: opener, remove: length, insert: '' },
+      ],
+      insertTyped: true,
+      ...(delimiter === '`'
+        ? {}
+        : {
+            closer: {
+              delimiter,
+              wordFollowing: delimiter[0] === '_' || isPunctuation(run.at(-1)),
+            },
+          }),
       mark: { key: mark, start: opener, length: run.length },
       caret: opener + run.length,
     }
   }
   return null
+}
+
+/** Whether `next`, typed right after a pair, means that what closed was not a closer after all. */
+export function pairTakenBack(plan: GrammarPlan, next: string): boolean {
+  if (plan.closer === undefined) return false
+  return (
+    next === plan.closer.delimiter[0] ||
+    (plan.closer.wordFollowing && /^[\p{L}\p{N}]$/u.test(next))
+  )
 }
 
 /** The plan for one keystroke, or null when the keystroke is ordinary typing. */

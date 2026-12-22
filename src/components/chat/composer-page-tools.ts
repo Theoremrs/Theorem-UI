@@ -26,7 +26,7 @@ import type {
   SurfaceText,
   ToolSettings,
 } from '@theorem/automerge-editorjs'
-import { grammarFor } from '@/components/notes/engine/grammar'
+import { grammarFor, pairTakenBack } from '@/components/notes/engine/grammar'
 import type {
   GrammarKinds,
   GrammarPlan,
@@ -114,6 +114,8 @@ function operationsFor(block: BlockId, plan: GrammarPlan): DraftOperation[] {
       end: plan.mark.start + plan.mark.length,
       mark: plan.mark.key,
       value: true,
+      // A pair that was typed is closed: the words that follow it are plain.
+      expand: 'none',
     })
   }
   return ops
@@ -730,6 +732,12 @@ function composerTool(
       this.listeners.push(() => target.removeEventListener(type, handler))
     }
 
+    /**
+     * Where a typed pair just ended, until the next keystroke: the browser would type the next character inside
+     * the mark's element (the caret stands at its end), and the page would read that as the mark growing.
+     */
+    private afterPair: { caret: number; plan: GrammarPlan } | null = null
+
     private onKeyDown(event: globalThis.KeyboardEvent): void {
       if (!this.bound || this.composing || this.readOnly) return
       // The keystroke's rule reads the text the previous keystrokes wrote.
@@ -748,7 +756,10 @@ function composerTool(
           this.keystrokeCaret = offsets.start
         }
       }
+      const pair = this.afterPair
+      this.afterPair = null
       const currentKind = blockText(this.session, this.blockId)
+      const blockMarks = marksOf(this.session.doc, this.blockId)
       const descriptor = descriptorFor(this.registration, kind)
       const plan = grammarFor({
         text: currentKind,
@@ -761,13 +772,43 @@ function composerTool(
             : descriptor.inlineTools.map((tool) => tool.markKey),
         kinds: this.kinds,
         composing: this.composing,
+        literal: blockMarks
+          .filter((mark) => mark.name === 'code')
+          .map((mark) => [mark.start, mark.end] as const),
+        marked: blockMarks.map((mark) => [mark.start, mark.end] as const),
         modified:
           event.metaKey || event.ctrlKey || event.altKey || event.isComposing,
       })
       if (plan !== null) {
         event.preventDefault()
         this.keystrokeCaret = null
-        this.apply(plan)
+        this.apply(plan, event.key, offsets.start)
+        return
+      }
+      if (
+        pair !== null &&
+        pair.caret === offsets.start &&
+        event.key.length === 1 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        kind !== 'code'
+      ) {
+        // The character after a pair is plain text: it goes in through the page, so it takes no mark. After a
+        // pair closed with `_` a word character means it was no pair, and the typed characters come back.
+        event.preventDefault()
+        this.keystrokeCaret = null
+        const takenBack = pairTakenBack(pair.plan, event.key)
+        if (takenBack) this.context.history('undo')
+        const at = takenBack
+          ? blockText(this.session, this.blockId).length
+          : offsets.start
+        try {
+          this.session.insertText(this.blockId, at, event.key)
+        } catch {
+          return
+        }
+        setCaretOffset(this.element, at + 1)
         return
       }
       // One Backspace or Delete adjacent to or inside a directive chip deletes
@@ -865,8 +906,18 @@ function composerTool(
     }
 
     /** One transaction for the whole transform: one undo step. */
-    private apply(plan: GrammarPlan): void {
+    private apply(plan: GrammarPlan, typed: string, caret: number): void {
       if (!this.bound) return
+      if (plan.insertTyped === true) {
+        // The character goes in as typing, and the transform is a step after it: one undo gives back what was
+        // typed.
+        try {
+          this.session.insertText(this.blockId, caret, typed)
+        } catch {
+          return
+        }
+        this.session.closeGroup()
+      }
       const ops = operationsFor(this.blockId, plan)
       let afterId: BlockId | undefined
       if (plan.after !== undefined) {
@@ -881,18 +932,26 @@ function composerTool(
         })
       }
       if (plan.kind === 'code') fenceOpenings.add(this.blockId)
+      if (plan.after?.kind === 'code' && afterId !== undefined)
+        fenceOpenings.add(afterId)
       try {
         applyDraftOperations(
           this.session,
           this.capabilities,
           ops,
           `grammar:${this.blockId}`,
-          { joinPrevious: true, keepOpen: plan.kind === 'code' },
+          {
+            joinPrevious: plan.insertTyped !== true,
+            keepOpen: plan.kind === 'code',
+          },
         )
       } catch {
         fenceOpenings.delete(this.blockId)
+        if (afterId !== undefined) fenceOpenings.delete(afterId)
         return
       }
+      if (plan.mark !== undefined && typeof plan.caret === 'number')
+        this.afterPair = { caret: plan.caret, plan }
       const targetId =
         plan.caret === 'after' && afterId !== undefined ? afterId : this.blockId
       const element = blockElement(targetId)

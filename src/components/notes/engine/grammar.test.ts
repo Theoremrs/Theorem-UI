@@ -9,6 +9,7 @@ import {
   markPairsFor,
   opensReferenceMenu,
   opensSlashMenu,
+  pairTakenBack,
   referencePlan,
   referenceQuery,
   slashQuery,
@@ -85,6 +86,20 @@ describe('fence: the third backtick makes a code block', () => {
       kind: 'code',
       caret: 0,
     })
+  })
+
+  test('a fence typed on a line after a line break ends the text there and opens a code block after it', () => {
+    expect(plan('Before\n``', '`')).toEqual({
+      edits: [{ at: 6, remove: 3, insert: '' }],
+      after: { kind: 'code', text: '' },
+      caret: 'after',
+    })
+    expect(plan('a\nb\n``', '`')?.edits).toEqual([
+      { at: 3, remove: 3, insert: '' },
+    ])
+    // Not at the end of the text, and not three on a line with other words, it is typing.
+    expect(plan('Before\n``x', '`', 8)).toBeNull()
+    expect(plan('Before\nsee ``', '`')).toBeNull()
   })
 
   test('one backtick is not the trigger', () => {
@@ -195,6 +210,12 @@ describe('list and checklist markers', () => {
     expect(plan('[ ]', ' ')?.kind).toBe('checklist')
   })
 
+  test('a marker is characters that were typed: text a mark made is not one', () => {
+    expect(plan('#', ' ')?.kind).toBe('heading')
+    expect(plan('#', ' ', 1, { marked: [[0, 1]] })).toBeNull()
+    expect(plan('-', ' ', 1, { marked: [[0, 1]] })).toBeNull()
+  })
+
   test('a marker with text after it is not the trigger', () => {
     expect(plan('-x', ' ')).toBeNull()
   })
@@ -215,10 +236,13 @@ describe('list and checklist markers', () => {
 describe('formatting pairs', () => {
   test('a closing ** marks the run bold and drops the delimiters', () => {
     expect(plan('**bold*', '*')).toEqual({
+      // The edits are in the text with the typed closer in (`**bold**`).
       edits: [
-        { at: 6, remove: 1, insert: '' },
+        { at: 6, remove: 2, insert: '' },
         { at: 0, remove: 2, insert: '' },
       ],
+      insertTyped: true,
+      closer: { delimiter: '**', wordFollowing: false },
       mark: { key: 'bold', start: 0, length: 4 },
       caret: 4,
     })
@@ -229,16 +253,132 @@ describe('formatting pairs', () => {
     expect(result?.mark).toEqual({ key: 'bold', start: 2, length: 4 })
     expect(result?.caret).toBe(6)
     expect(result?.edits).toEqual([
-      { at: 8, remove: 1, insert: '' },
+      { at: 8, remove: 2, insert: '' },
       { at: 2, remove: 2, insert: '' },
     ])
   })
 
   test('a single backtick pair marks the run code', () => {
     expect(plan('`code', '`')).toEqual({
-      edits: [{ at: 0, remove: 1, insert: '' }],
+      edits: [
+        { at: 5, remove: 1, insert: '' },
+        { at: 0, remove: 1, insert: '' },
+      ],
+      insertTyped: true,
       mark: { key: 'code', start: 0, length: 4 },
       caret: 4,
+    })
+  })
+
+  test('a pair that Markdown does not read as emphasis stays the text that was typed', () => {
+    // `_` opens and closes nothing inside a word, so identifiers are not italic.
+    expect(plan('snake_case', '_')).toBeNull()
+    expect(plan('use snake_case', '_')).toBeNull()
+    expect(plan('my_var', '_')).toBeNull()
+    expect(plan('foo__bar_', '_')).toBeNull()
+    expect(plan('foo__bar', '_')).toBeNull()
+    // A delimiter beside a space does not open or close: arithmetic and lists of stars stay text.
+    expect(plan('2 * 3 ', '*')).toBeNull()
+    expect(plan('* a', '*')).toBeNull()
+    expect(plan('*a ', '*')).toBeNull()
+    expect(plan('~~ a~', '~')).toBeNull()
+    expect(plan('~~a ~', '~')).toBeNull()
+    expect(plan('~~a~', '~')?.mark?.key).toBe('strike')
+    expect(plan('`a ', '`')).toBeNull()
+    // The same delimiters at the edge of a word or after punctuation are emphasis.
+    expect(plan('_x', '_')?.mark).toEqual({
+      key: 'italic',
+      start: 0,
+      length: 1,
+    })
+    expect(plan('see _x', '_')?.mark).toEqual({
+      key: 'italic',
+      start: 4,
+      length: 1,
+    })
+    expect(plan('(_x', '_')?.mark).toEqual({
+      key: 'italic',
+      start: 1,
+      length: 1,
+    })
+    expect(plan('*star', '*')?.mark).toEqual({
+      key: 'italic',
+      start: 0,
+      length: 4,
+    })
+    // `*` may stand inside a word, as CommonMark says.
+    expect(plan('a*b', '*')?.mark).toEqual({
+      key: 'italic',
+      start: 1,
+      length: 1,
+    })
+    expect(plan('__init_', '_')?.mark).toEqual({
+      key: 'bold',
+      start: 0,
+      length: 4,
+    })
+  })
+
+  test('a closer that is one only because nothing follows it is taken back when the next character says so', () => {
+    // `_` and a run that ends in punctuation: whether Markdown reads them as closing depends on the next character.
+    const underscore = plan('_x', '_')!
+    expect(pairTakenBack(underscore, 'y')).toBe(true)
+    expect(pairTakenBack(underscore, '7')).toBe(true)
+    expect(pairTakenBack(underscore, '_')).toBe(true)
+    expect(pairTakenBack(underscore, ' ')).toBe(false)
+    expect(pairTakenBack(underscore, '.')).toBe(false)
+    const punctuated = plan('*x))', '*')!
+    expect(pairTakenBack(punctuated, 'c')).toBe(true)
+    expect(pairTakenBack(punctuated, '*')).toBe(true)
+    expect(pairTakenBack(punctuated, ' ')).toBe(false)
+    // A run that ends in a word character is a pair whatever word follows; only its own delimiter goes on.
+    const word = plan('*x', '*')!
+    expect(pairTakenBack(word, 'c')).toBe(false)
+    expect(pairTakenBack(word, '*')).toBe(true)
+    const bold = plan('**x*', '*')!
+    expect(pairTakenBack(bold, '*')).toBe(true)
+    expect(pairTakenBack(bold, 'c')).toBe(false)
+    // A code span has no flanking: nothing takes it back.
+    const code = plan('`(x)', '`')!
+    expect(pairTakenBack(code, 'c')).toBe(false)
+    expect(pairTakenBack(code, '`')).toBe(false)
+    expect(plan('**x)', '*')).toBeNull()
+    expect(plan('`(x)', '`')?.mark).toEqual({
+      key: 'code',
+      start: 0,
+      length: 3,
+    })
+  })
+
+  test('a delimiter inside a code span is its characters, and opens and closes nothing', () => {
+    // `)_-` is code: the `_` in it is not the opener of the italic that the next `_` would close.
+    const text = 'c )_-#(('
+    expect(plan(text, '_')?.mark?.key).toBe('italic')
+    expect(plan(text, '_', text.length, { literal: [[2, 5]] })).toBeNull()
+    expect(plan('c )_- a _b', '_', 10, { literal: [[2, 5]] })?.mark).toEqual({
+      key: 'italic',
+      start: 8,
+      length: 1,
+    })
+  })
+
+  test('emphasis typed inside a backtick that is not closed yet waits, because the backtick may make it code', () => {
+    expect(plan('a `b *c', '*')?.mark).toBeUndefined()
+    expect(plan('a `b _c d_', '_', 10)).toBeNull()
+    // Closed, the backtick is behind it.
+    expect(plan('a `b` *c', '*')?.mark?.key).toBe('italic')
+    // And the code pair itself still closes.
+    expect(plan('a `b *c', '`')?.mark?.key).toBe('code')
+  })
+
+  test('a closer after a backslash is an escaped character, not a closer', () => {
+    expect(plan('*b\\', '*')).toBeNull()
+    expect(plan('**b\\*', '*')).toBeNull()
+    // Two backslashes are one backslash, and the closer after them is a closer.
+    expect(plan('*b\\\\', '*')?.mark).toEqual({
+      key: 'italic',
+      start: 0,
+      length: 3,
     })
   })
 
