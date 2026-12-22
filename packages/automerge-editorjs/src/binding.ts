@@ -809,15 +809,33 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
+  // A draw's own deletes move Editor.js's focus, whose blur the host answers with a flush, which draws the page
+  // again from inside the draw: from the order the outer draw read before it inserted, so a block it was about
+  // to insert would be inserted twice. A draw asked for while one runs waits for it and runs after.
+  let drawing = false
+  let drawAgain: { changed: Set<string>; structure: boolean } | null = null
+
   /** Remote and undo changes: page -> DOM, touching only what changed. */
   function reconcile(changed: Set<string>, structure: boolean): void {
+    if (drawing) {
+      drawAgain = {
+        changed: new Set([...(drawAgain?.changed ?? []), ...changed]),
+        structure: structure || drawAgain?.structure === true,
+      }
+      return
+    }
+    drawing = true
     // What the person did before this change is theirs to flush; what this draws is not.
     absorb(observer.takeRecords())
     try {
       draw(changed, structure)
     } finally {
       observer.takeRecords()
+      drawing = false
     }
+    const next = drawAgain
+    drawAgain = null
+    if (next !== null) reconcile(next.changed, next.structure)
   }
 
   function draw(changed: Set<string>, structure: boolean): void {
