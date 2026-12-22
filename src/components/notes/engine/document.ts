@@ -203,6 +203,8 @@ export class NoteEngineDocument {
   private unretained = 0
   /** Text the editor holds that the page does not yet: the person is typing. */
   private editing = false
+  /** Records of this note that the last write left in localStorage and this page could not apply. */
+  private unapplied = 0
   /** The last write of this page's memory-only batches is in localStorage. */
   private keptForLeaving = false
   /** The session's heads as the batches stand for them: everything up to here is in `pending`, the outbox or the page's base. */
@@ -707,31 +709,43 @@ export class NoteEngineDocument {
     const found = leftBehind(storage, this.scope, this.documentId)
     if (found.length === 0) return
     const wanted: Array<{ id: string; bytes: Uint8Array }> = []
+    const applied: string[] = []
     for (const record of found) {
+      // One record that cannot be read holds back neither the batches before it nor any other record.
+      let readable = true
       for (const batch of record.batches) {
-        const bytes = fromBase64(batch.payload)
         const before = headsKey(this.session.heads())
         try {
-          this.session.importRemote(bytes)
+          // Bytes that carry no change at all are not a batch (Automerge reads them as nothing, which would
+          // look like a batch the page already holds): such a record is kept, not forgotten.
+          if (!carriesChanges(fromBase64(batch.payload))) throw new Error('not a batch')
+          this.session.importRemote(fromBase64(batch.payload))
         } catch {
-          this.report('error')
-          return
+          readable = false
+          break
         }
-        if (headsKey(this.session.heads()) !== before) wanted.push({ id: batch.id, bytes })
+        // A batch that waits for history this device does not hold is not applied.
+        if (A.getMissingDeps(this.session.doc, []).length > 0) {
+          readable = false
+          break
+        }
+        if (headsKey(this.session.heads()) !== before) {
+          wanted.push({ id: batch.id, bytes: fromBase64(batch.payload) })
+        }
       }
+      if (readable) applied.push(record.key)
     }
-    // A batch that waits for history this device does not hold is not applied, and is not forgotten.
-    if (A.getMissingDeps(this.session.doc, []).length > 0) {
-      this.report('error')
-      return
-    }
+    // What applied is on the page now, so it is made durable like any edit; a record that did not apply stays
+    // where it is, and the note does not say saved while it does.
+    this.unapplied = found.length - applied.length
     this.pending.push(...wanted)
+    if (this.unapplied > 0) this.report('error')
     await this.drainPending()
     // Forgotten only once the device has them (or they were already in the page).
     if (this.pending.length > 0) return
-    for (const record of found) {
+    for (const key of applied) {
       try {
-        storage.removeItem(record.key)
+        storage.removeItem(key)
       } catch {
         // Read again next time, and skipped.
       }
@@ -785,7 +799,7 @@ export class NoteEngineDocument {
     // or text the editor has not written.
     const unwritten = this.pending.length > 0 || this.editing
     const shown: SaveStatus =
-      this.unretained > 0 && status !== 'saving'
+      (this.unretained > 0 || this.unapplied > 0) && status !== 'saving'
         ? 'error'
         : unwritten && (status === 'saved' || status === 'pending')
           ? 'saving'
@@ -1041,6 +1055,12 @@ function leavingKey(scope: SyncScope, documentId: string, tab: string): string {
 
 function leavingPrefix(scope: SyncScope, documentId: string): string {
   return `theorem-note-leaving/${encodeURIComponent(scope.account)}/${encodeURIComponent(scope.tenant)}/${encodeURIComponent(documentId)}/`
+}
+
+/** Whether bytes hold at least one Automerge change, whatever they depend on. */
+function carriesChanges(bytes: Uint8Array): boolean {
+  const probe = A.loadIncremental(A.init<unknown>(), bytes)
+  return A.getAllChanges(probe).length > 0 || A.getMissingDeps(probe, []).length > 0
 }
 
 /** A page's heads as one comparable string. */

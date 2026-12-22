@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
 import * as A from '@automerge/automerge'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import type { SyncScope } from '@/lib/sync'
 import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
@@ -408,5 +409,69 @@ describe('a change the page was never told of', () => {
     expect(serverText(here)).toContain(' X')
     expect(serverText(here)).toContain(' Y')
     expect(text(document)).toBe(serverText(here))
+  })
+})
+
+describe('a record that cannot be read', () => {
+  /** A good record of one edit, and the key and value it lives under. */
+  async function leftOne(here: { server: PagesServer }, where: Device, leaving: Storage) {
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    first.keepForLeaving()
+    const [key, value] = [...leaving.values.entries()][0]!
+    await reload(where)
+    return { key, value }
+  }
+
+  test('does not hold back the good ones, is kept, and the note is not called saved', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const { key, value } = await leftOne(here, where, leaving)
+    // Another tab's record of the same note, of bytes this version cannot read.
+    const broken = key.replace(/[^/]+$/, 'other-tab')
+    leaving.values.set(
+      broken,
+      JSON.stringify({ ...JSON.parse(value), batches: [{ id: 'junk', payload: toBase64(new Uint8Array([1, 2, 3, 4, 5])) }] }),
+    )
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    expect(text(second)).toBe('Body X')
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    // The record that could not be read is still there, and says so.
+    expect(leaving.values.has(broken)).toBe(true)
+    expect(leaving.values.has(key)).toBe(false)
+    expect(note.statuses.at(-1)).toBe('error')
+  })
+
+  test('a good batch before a bad one in the same record is still applied', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const { key, value } = await leftOne(here, where, leaving)
+    const record = JSON.parse(value)
+    record.batches.push({ id: 'junk', payload: toBase64(new Uint8Array([1, 2, 3, 4, 5])) })
+    leaving.values.set(key, JSON.stringify(record))
+    const second = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(leaving.values.has(key)).toBe(true)
+  })
+})
+
+describe('a remote import that moves the heads and draws nothing', () => {
+  test('is not sent back as the note\'s own change', async () => {
+    const here = authority()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, device(), storage()).deps)
+    document.retain()
+    await document.flush()
+    const peer = A.clone(document.session.doc)
+    const quiet = A.emptyChange(peer, { message: 'nothing' })
+    document.session.importRemote(A.saveSince(quiet, A.getHeads(peer)))
+    await document.flush()
+    expect(transacts(here)).toBe(0)
   })
 })
