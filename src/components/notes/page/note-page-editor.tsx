@@ -147,7 +147,14 @@ export function NotePageEditor({
     revision,
     editsOverride: agentEditsOverride,
   })
-  const pasteDrop = usePagePasteDrop({ note, holderRef: holder, documentRef, controller, deps: pasteDeps })
+  const pasteDrop = usePagePasteDrop({
+    note,
+    holderRef: holder,
+    documentRef,
+    controller,
+    deps: pasteDeps,
+    pageDeps: deps,
+  })
   const folding = usePageHeadingFolds({
     documentId: note.documentId,
     holderRef: holder,

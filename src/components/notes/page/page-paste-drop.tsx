@@ -12,7 +12,11 @@ import type { Note } from '@/lib/theorem/notes'
 import { createWeblinkObject } from '@/lib/theorem/notes-index/media'
 import type { MediaObject } from '@/lib/theorem/notes-index/media'
 import { retainUpload } from '@/lib/theorem/uploads'
-import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
+import type {
+  EngineDocumentDeps,
+  NoteEngineDocument as NotePageDocument,
+} from '../engine/document'
+import { editPageNote } from './page-edit'
 import { decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
 import {
   pasteBlocks,
@@ -20,6 +24,7 @@ import {
   pasteLink,
   placeMarkdownFile,
   placeUploaded,
+  writeUploaded,
 } from './page-paste-write'
 import type { Placed } from './page-paste-write'
 import { usePasteUrlChoice } from './page-paste-url'
@@ -60,12 +65,15 @@ export function usePagePasteDrop({
   documentRef,
   controller,
   deps,
+  pageDeps,
 }: {
   note: Note
   holderRef: RefObject<HTMLDivElement | null>
   documentRef: RefObject<NotePageDocument | null>
   controller: EditorJsController | undefined
   deps?: PasteDropDeps
+  /** How the note's page is opened when it must be written to without an editor (`editPageNote`). */
+  pageDeps?: EngineDocumentDeps
 }) {
   const { project } = useActiveProject()
   const projectId = deps?.projectId ?? project?.projectId
@@ -96,6 +104,21 @@ export function usePagePasteDrop({
     return placed.anchor
   }
 
+  /** The upload of a note no editor shows now, written to the note itself; the person is told if it cannot be. */
+  const placeInClosedNote = async (file: File, uploadId: string, cursor: string | null) => {
+    try {
+      return await editPageNote(
+        note.documentId,
+        'insert uploaded file',
+        (session, capabilities) => writeUploaded(session, capabilities, file, uploadId, cursor),
+        pageDeps,
+      )
+    } catch (cause) {
+      setPasteError(`${file.name}: ${describeError(cause)}`)
+      return cursor
+    }
+  }
+
   const handleFiles = useCallback(
     async (files: readonly File[], anchorBlockId: string | null) => {
       const doc = documentRef.current
@@ -114,8 +137,12 @@ export function usePagePasteDrop({
         setUploading((names) => [...names, file.name])
         try {
           const uploadId = await runUpload(projectId, file)
-          // The page may have changed while the file travelled: it goes where the line now is.
-          cursor = settled(placeUploaded(doc, file, uploadId, cursor), cursor)
+          // The page may have changed while the file travelled: it goes where the line now is. When the note
+          // was closed meanwhile it is written to without the editor, so the file is never lost.
+          cursor =
+            documentRef.current === doc
+              ? settled(placeUploaded(doc, file, uploadId, cursor), cursor)
+              : await placeInClosedNote(file, uploadId, cursor)
         } catch (cause) {
           setPasteError(`${file.name}: ${describeError(cause)}`)
         } finally {

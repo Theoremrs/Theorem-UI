@@ -5,7 +5,7 @@
 // What a paste or a drop writes into the page. Every function answers with what happened, never throws for
 // a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
 import { blockView } from '@theorem/automerge-editorjs'
-import type { PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
+import type { PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
 import type { PasteDecision } from './page-paste-plan'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
@@ -90,6 +90,43 @@ export async function placeMarkdownFile(
   return pasteBlocks(doc, specs, anchor)
 }
 
+/** What an uploaded file becomes: an image or an attachment block with its fields, or the fence of a file embed. */
+function uploadedBlock(
+  file: File,
+  uploadId: string,
+  capabilities: PageCapabilities,
+):
+  | { readonly kind: 'image' | 'attachment'; readonly attrs: Record<string, unknown> }
+  | { readonly kind: 'embed'; readonly json: string } {
+  const kind = placementOf(file, capabilities)
+  if (kind === 'image') return { kind, attrs: { upload_id: uploadId } }
+  if (kind === 'attachment') return { kind, attrs: { upload_id: uploadId, name: file.name } }
+  return {
+    kind: 'embed',
+    json: JSON.stringify({
+      kind: 'file',
+      id: uploadId,
+      title: file.name,
+      ...(file.type ? { mime: file.type } : {}),
+    }),
+  }
+}
+
+/** Where an upload goes: after the live block nearest `anchor`, taking the place of an empty text line there. */
+function uploadPlace(
+  page: PageDocument,
+  capabilities: PageCapabilities,
+  anchor: string | null,
+) {
+  const at = nearestLiveBlock(page, anchor)
+  const view = at ? blockView(page, at) : undefined
+  return {
+    at,
+    parent: view?.parent ?? null,
+    replace: at && isEmptyTextLine(capabilities, view) ? at : null,
+  }
+}
+
 /** An uploaded file as an image, an attachment or a file embed, after `anchor` or the block nearest to it. */
 export function placeUploaded(
   doc: NotePageDocument,
@@ -97,41 +134,62 @@ export function placeUploaded(
   uploadId: string,
   anchor: string | null,
 ): Placed {
-  const kind = placementOf(file, doc.capabilities)
-  const at = nearestLiveBlock(doc.session.doc, anchor)
-  const view = at ? blockView(doc.session.doc, at) : undefined
-  const replace = at && isEmptyTextLine(doc.capabilities, view) ? at : null
-  if (kind === 'image' || kind === 'attachment') {
-    const inserted = doc.owner.insert(
-      kind,
-      kind === 'image'
-        ? { upload_id: uploadId }
-        : { upload_id: uploadId, name: file.name },
-      { after: at, replace },
-    )
+  const made = uploadedBlock(file, uploadId, doc.capabilities)
+  const { at, parent, replace } = uploadPlace(doc.session.doc, doc.capabilities, anchor)
+  if (made.kind !== 'embed') {
+    const inserted = doc.owner.insert(made.kind, made.attrs, { after: at, replace })
     return inserted.status === 'accepted'
       ? { anchor: inserted.blockId }
       : { error: inserted.message }
   }
   const embedId = newBlockId()
-  const embedJson = JSON.stringify({
-    kind: 'file',
-    id: uploadId,
-    title: file.name,
-    ...(file.type ? { mime: file.type } : {}),
-  })
   const result = doc.owner.edit('insert uploaded file', (session) => {
-    session.createBlock(
-      embedId,
-      { kind: 'code', text: embedJson, attrs: { language: EMBED_LANGUAGE } },
-      view?.parent ?? null,
-      at === null ? { at: 'first' } : { at: 'after', block: at },
-    )
-    if (replace) session.trashBlock(replace)
+    writeEmbedFence(session, embedId, made.json, parent, at, replace)
   })
   return result.status === 'refused'
     ? { error: result.message }
     : { anchor: embedId }
+}
+
+function writeEmbedFence(
+  session: PageSession,
+  id: string,
+  json: string,
+  parent: string | null,
+  at: string | null,
+  replace: string | null,
+): void {
+  session.createBlock(
+    id,
+    { kind: 'code', text: json, attrs: { language: EMBED_LANGUAGE } },
+    parent,
+    at === null ? { at: 'first' } : { at: 'after', block: at },
+  )
+  if (replace) session.trashBlock(replace)
+}
+
+/**
+ * The same, written into a page session the caller holds: for a file whose note is no longer open in an
+ * editor when its upload finishes (`editPageNote`). Returns the block it made.
+ */
+export function writeUploaded(
+  session: PageSession,
+  capabilities: PageCapabilities,
+  file: File,
+  uploadId: string,
+  anchor: string | null,
+): string {
+  const made = uploadedBlock(file, uploadId, capabilities)
+  const { at, parent, replace } = uploadPlace(session.doc, capabilities, anchor)
+  const id = newBlockId()
+  if (made.kind === 'embed') writeEmbedFence(session, id, made.json, parent, at, replace)
+  else
+    session.insertBlock(id, made.kind, capabilities, {
+      attrs: made.attrs,
+      after: at,
+      ...(replace !== null && { replace }),
+    })
+  return id
 }
 
 /** Link mark over `[start, end)` of a block, as one step; the owner's reason when it refuses. */

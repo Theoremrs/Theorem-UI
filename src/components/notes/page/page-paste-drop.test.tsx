@@ -329,6 +329,37 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     expect(kinds).toContain('paragraph')
   })
 
+  test('a file whose note was closed while it uploaded is still added to that note', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro') })
+    const deps = depsFor(server)
+    const { container } = await render(
+      <div data-note-pane="pane-paste-closed">
+        <NotePageEditor
+          note={noteOf(server)}
+          deps={deps}
+          pasteDeps={{ projectId: 'proj-1', upload: async () => (await gate, 'upl_late') }}
+        />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block[data-id="p1"] [contenteditable="true"]'),
+    )
+    placeCaretAtStart(content)
+    await pasteInto(content, {}, [new File(['png'], 'late.png', { type: 'image/png' })])
+    // The person closes the note while the file is still on its way.
+    cleanup()
+    await closePageDocuments()
+    await act(async () => {
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    })
+    const found = outline(server.doc).ordered.map(([id]) => blockView(server.doc, id))
+    expect(found.map((view) => view.kind)).toEqual(['paragraph', 'image'])
+    expect(found[1]!.attrs.upload_id).toBe('upl_late')
+  })
+
   test('a second paste while one uploads keeps the status of both until each finishes', async () => {
     const gates: Array<() => void> = []
     const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', '') })
