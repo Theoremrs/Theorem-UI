@@ -153,18 +153,22 @@ export function nearestLiveBlock(page: PageDocument, id: string | null): string 
     .filter((other) => live(other))
     .map((other) => blockView(page, other))
     .filter((view) => view.parent === gone.parent)
-    .sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+    .sort(byOrder)
   const before = siblings.filter((view) => view.orderKey < gone.orderKey).at(-1)
   const found = before ?? siblings.find((view) => view.orderKey > gone.orderKey)
   if (found) return found.id
   return gone.parent === null ? lastLiveBlock(page) : nearestLiveBlock(page, gone.parent)
 }
 
+/** Blocks in the order the page shows them: by their order key, not by when they were made. */
+const byOrder = (a: { orderKey: string }, b: { orderKey: string }) =>
+  a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0
+
 function lastLiveBlock(page: PageDocument): string | null {
   const ids = Object.keys(page.blocks).filter((id) => !blockView(page, id).trashed)
   const roots = ids
     .map((id) => blockView(page, id))
     .filter((view) => view.parent === null)
-    .sort((a, b) => (a.orderKey < b.orderKey ? -1 : a.orderKey > b.orderKey ? 1 : 0))
+    .sort(byOrder)
   return roots.at(-1)?.id ?? null
 }

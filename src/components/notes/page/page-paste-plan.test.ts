@@ -7,7 +7,15 @@ import registrationJson from '../../../../src/lib/pages/registry/blocks-registra
 import { seedPage } from '@/lib/sync/automerge/test-pages'
 import type { NoteEngineDocument } from '../engine/document'
 import { noteHrefForTag, noteHrefForTarget } from '@/lib/pages/inline-syntax'
-import { decidePaste, nearestLiveBlock, placementOf } from './page-paste-plan'
+import {
+  decidePaste,
+  focusedBlockOf,
+  isEmptyTextLine,
+  looksLikeStructuredMarkdown,
+  nearestLiveBlock,
+  placementOf,
+  selectedSpan,
+} from './page-paste-plan'
 import { placeUploaded } from './page-paste-write'
 
 const capabilities = pageCapabilities(registrationJson)
@@ -111,5 +119,117 @@ describe('where a file goes', () => {
     expect(
       placeUploaded(refusing, new File([''], 'a.png', { type: 'image/png' }), 'upl', 'p1'),
     ).toEqual({ error: 'This note is read-only.' })
+  })
+})
+
+describe('which line a paste is about', () => {
+  const at = (blockId: string, offset: number) => ({ blockId, offset })
+  const base = { documentId: 'd', revision: 'r', unit: 'utf16' as const }
+
+  test('the block of a caret, a range or nothing at all', () => {
+    expect(focusedBlockOf({ ...base, kind: 'caret', at: at('c', 1) })).toBe('c')
+    expect(focusedBlockOf({ ...base, kind: 'range', start: at('s', 0), end: at('e', 2) })).toBe('s')
+    expect(focusedBlockOf({ ...base, kind: 'block', blockIds: ['b'] })).toBeNull()
+    expect(focusedBlockOf(null)).toBeNull()
+    expect(focusedBlockOf(undefined)).toBeNull()
+  })
+
+  test('a selected span is one block, not empty; across blocks, empty or a caret it is none', () => {
+    expect(selectedSpan({ ...base, kind: 'range', start: at('a', 2), end: at('a', 5) })).toEqual({
+      blockId: 'a',
+      start: 2,
+      end: 5,
+    })
+    expect(selectedSpan({ ...base, kind: 'range', start: at('a', 2), end: at('b', 5) })).toBeNull()
+    expect(selectedSpan({ ...base, kind: 'range', start: at('a', 4), end: at('a', 4) })).toBeNull()
+    expect(selectedSpan({ ...base, kind: 'range', start: at('a', 5), end: at('a', 4) })).toBeNull()
+    expect(selectedSpan({ ...base, kind: 'caret', at: at('a', 1) })).toBeNull()
+    expect(selectedSpan(null)).toBeNull()
+  })
+
+  test('only a live text line with nothing but space in it gives way to a pasted block', () => {
+    const line = (kind: string, text: string, trashed = false) => ({ kind, text, trashed })
+    expect(isEmptyTextLine(capabilities, line('paragraph', ''))).toBe(true)
+    expect(isEmptyTextLine(capabilities, line('paragraph', '  \n '))).toBe(true)
+    expect(isEmptyTextLine(capabilities, line('paragraph', 'x'))).toBe(false)
+    expect(isEmptyTextLine(capabilities, line('paragraph', '', true))).toBe(false)
+    expect(isEmptyTextLine(capabilities, line('image', ''))).toBe(false)
+    expect(isEmptyTextLine(capabilities, line('no-such-kind', ''))).toBe(false)
+    expect(isEmptyTextLine(capabilities, undefined)).toBe(false)
+  })
+
+  test('what looks like Markdown of more than a line, and what does not', () => {
+    for (const text of ['a\n\nb', 'a\r\n\r\nb', '# T', '###### T', '```js', '~~~', '> q', '- a', '* a', '+ a', '1. a', '---', '| a | b |', '$$', 'x\n- y'])
+      expect(looksLikeStructuredMarkdown(text)).toBe(true)
+    for (const text of ['plain', '#nospace', '-no', '1.no', '>no', '--', 'a | b', 'one\ntwo', 'price $5'])
+      expect(looksLikeStructuredMarkdown(text)).toBe(false)
+  })
+
+  test('a paste is the editor\'s when nothing is focused or the text is a single plain paragraph', () => {
+    const none = decidePaste({ plain: 'https://example.com/a', selection: null, focusedId: null, page, capabilities })
+    expect(none.kind).toBe('native')
+    // One list item is a block of its own, though it is one line; one plain line is not.
+    expect(decide('- just one', caret(0)).kind).toBe('blocks')
+    expect(decide('1. just one', caret(0)).kind).toBe('blocks')
+    expect(decide('---', caret(0))).toMatchObject({ kind: 'blocks' })
+    // Two paragraphs, even plain, are more than a line.
+    expect(decide('one\n\ntwo', caret(0))).toMatchObject({ kind: 'blocks', after: 'p1' })
+    // Math and mermaid blocks, like code, take the paste as text.
+    for (const kind of ['math', 'mermaid']) {
+      const held = A.change(A.clone(page), (doc) => createBlock(doc, 'm', { kind, text: 'x' }, null, { at: 'last' }))
+      expect(decidePaste({ plain: '# T\n\nb', selection: null, focusedId: 'm', page: held, capabilities }).kind).toBe('native')
+    }
+  })
+
+  test('a line that is gone gives way to a sibling in order, then its parent, and the last root skips what is trashed', () => {
+    const nested = A.change(seedPage('r1', 'R1'), (doc) => {
+      createBlock(doc, 'r2', { kind: 'paragraph', text: 'R2' }, null, { at: 'last' })
+      createBlock(doc, 'r3', { kind: 'paragraph', text: 'R3' }, null, { at: 'last' })
+      createBlock(doc, 'k1', { kind: 'paragraph', text: 'K1' }, 'r2', { at: 'last' })
+      createBlock(doc, 'k2', { kind: 'paragraph', text: 'K2' }, 'r2', { at: 'last' })
+    })
+    const trash = (doc: typeof nested, ...ids: string[]) =>
+      A.change(A.clone(doc), (d) => ids.forEach((id) => trashBlock(d, id, '2026-01-01T00:00:00Z')))
+    // Between two siblings: the one before.
+    expect(nearestLiveBlock(trash(nested, 'k2'), 'k2')).toBe('k1')
+    // The first of its siblings: the one after.
+    expect(nearestLiveBlock(trash(nested, 'k1'), 'k1')).toBe('k2')
+    // The only child: the parent it was in.
+    expect(nearestLiveBlock(trash(nested, 'k1', 'k2'), 'k2')).toBe('r2')
+    // A root with nothing around it live: the last live root, trashed ones left out.
+    expect(nearestLiveBlock(trash(nested, 'r1', 'r2', 'k1', 'k2'), 'r2')).toBe('r3')
+    expect(nearestLiveBlock(trash(nested, 'r3', 'r2', 'k1', 'k2'), 'r2')).toBe('r1')
+    expect(nearestLiveBlock(trash(nested, 'r1', 'r2', 'r3', 'k1', 'k2'), 'r2')).toBeNull()
+    // A block that is live stays itself; an id the page never had is the last live root.
+    expect(nearestLiveBlock(nested, 'k2')).toBe('k2')
+    expect(nearestLiveBlock(nested, 'unknown')).toBe('r3')
+  })
+
+  test('siblings are ordered as the page shows them, not as they were made', () => {
+    // 'x' is made last and put first: object order is a, x; the page shows x, a.
+    const placed = A.change(seedPage('a', 'A'), (doc) => {
+      createBlock(doc, 'x', { kind: 'paragraph', text: 'X' }, null, { at: 'first' })
+      createBlock(doc, 'y', { kind: 'paragraph', text: 'Y' }, null, { at: 'last' })
+    })
+    const trash = (...ids: string[]) =>
+      A.change(A.clone(placed), (d) => ids.forEach((id) => trashBlock(d, id, '2026-01-01T00:00:00Z')))
+    // The page reads x, a, y. Taking out a: x is the one before it, though made after it.
+    expect(nearestLiveBlock(trash('a'), 'a')).toBe('x')
+    // Taking out x, the first: the one after it is a, though y was made after a.
+    expect(nearestLiveBlock(trash('x'), 'x')).toBe('a')
+    // The last block of the page is y, whatever was made last.
+    expect(nearestLiveBlock(trash('a', 'x', 'y'), 'ghost')).toBeNull()
+    expect(nearestLiveBlock(trash('x'), 'ghost')).toBe('y')
+    const lastMade = A.change(A.clone(placed), (doc) => createBlock(doc, 'z', { kind: 'paragraph', text: 'Z' }, null, { at: 'first' }))
+    expect(nearestLiveBlock(lastMade, 'ghost')).toBe('y')
+  })
+
+  test('a stale focus, a two-line paste with a link, and a lone paragraph with blank lines are the editor\'s', () => {
+    expect(
+      decidePaste({ plain: '# T\n\nb', selection: null, focusedId: 'ghost', page, capabilities }).kind,
+    ).toBe('blocks')
+    expect(decide('see [[Road]]\nnext line', caret(0)).kind).toBe('native')
+    expect(decide('hello\n\n', caret(0)).kind).toBe('native')
+    expect(decide('# One heading', caret(0))).toMatchObject({ kind: 'blocks' })
   })
 })
