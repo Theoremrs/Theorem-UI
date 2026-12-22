@@ -5,6 +5,7 @@
 // names them, so a change is shown by the same script run on either side of it.
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import * as A from '@automerge/automerge'
 import { UI } from './config.mjs'
 import { check, finish, open, READ, SHOTS } from './lib.mjs'
 
@@ -44,12 +45,14 @@ async function newNote() {
       await page.getByRole('menuitem', { name: 'Note', exact: true }).click()
     })(),
   ])
-  const made = await created.json()
+  // The browser may drop the body of a response once the page has moved on to the new note: then the address names it.
+  const made = await created.json().catch(() => null)
   const editable = page.locator(EDITABLE).first()
   await editable.waitFor({ timeout: 60_000 })
   // A page that has only just mounted drops the first keys; it is ready when a click puts the caret in it.
   await page.waitForTimeout(1200)
-  return { id: (made.document ?? made.summary ?? made).documentId, editable }
+  const id = made === null ? decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '') : (made.document ?? made.summary ?? made).documentId
+  return { id, editable }
 }
 
 const box = (locator, timeout) => locator.evaluate((el) => {
@@ -69,7 +72,13 @@ const inside = (inner, outer) =>
 /** Replace the first paragraph's text as a person types it; a page that is still mounting loses keys, so ask until it shows. */
 async function write(editable, text) {
   for (let attempt = 0; attempt < 5; attempt++) {
-    await editable.click()
+    await editable.click({ timeout: 15_000 }).catch(async (error) => {
+      // Say what stood in the way, not only that it timed out.
+      const covering = await editable.evaluate((el) => { const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 4, r.top + 4); return `${r.left | 0},${r.top | 0} ${r.width | 0}x${r.height | 0} under ${top?.tagName}.${String(top?.className).slice(0, 50)}` }).catch(() => 'no element')
+      const samples = await editable.evaluate(async (el) => { const out = []; for (let i = 0; i < 8; i += 1) { const r = el.getBoundingClientRect(); out.push(`${r.left | 0},${r.top | 0},${r.width | 0}x${r.height | 0}`); await new Promise((done) => setTimeout(done, 60)) } return out }).catch(() => [])
+      const frames = await page.evaluate(() => new Promise((done) => { let n = 0; const f = () => { n += 1; requestAnimationFrame(f) }; requestAnimationFrame(f); setTimeout(() => done(`${n} frames in 700ms, ${document.visibilityState}, focus ${document.hasFocus()}, scroller ${[...document.querySelectorAll('*')].filter((e) => e.scrollTop > 0).map((e) => e.className.toString().slice(0, 30) + ':' + e.scrollTop).join(';')}`), 700) }))
+      throw new Error(`${String(error.message).split('\n').slice(0, 14).join(' / ')} :: ${covering} :: ${samples.join(' ')} :: ${frames}`)
+    })
     await page.keyboard.press('Meta+A')
     await page.keyboard.type(text)
     if ((await editable.innerText()).includes(text)) return
@@ -268,6 +277,9 @@ async function phoneBlocks(size, scheme) {
     check(`4 a heading's fold chevron is on screen, in the pane (${tag})`, cb.left >= pane.left - 1 && cb.right <= Math.min(size.width, pane.right) + 1, `chevron ${cb.left.toFixed(0)}-${cb.right.toFixed(0)}, pane ${pane.left.toFixed(0)}-${pane.right.toFixed(0)}`)
     await shot('4-chevron', size, scheme)
   } else check(`4 the page has a heading to measure (${tag})`, false)
+  // The table is left as a person leaves it: focus out of it, so its tools go and the line above can be reached again.
+  await page.mouse.move(size.width / 2, size.height - 4)
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
 }
 
 async function blockCards(size, scheme) {
@@ -391,17 +403,27 @@ async function blockCards(size, scheme) {
   await shot('3-collection', size, scheme)
   const gallery = page.locator('[data-note-engine]:visible [data-collection-block]').getByRole('button', { name: 'Gallery', exact: true })
   if ((await gallery.count()) > 0) {
+    // A person who closes the tab once the page has stopped saving has the change: wait for the writes to settle, not for a fixed time.
+    let lastWrite = Date.now()
+    const onWrite = (r) => { if (r.request().method() === 'POST' && /\/documents\/[^/]+\/transactions/.test(r.url())) lastWrite = Date.now() }
+    page.on('response', onWrite)
     await gallery.click()
     await page.waitForTimeout(800)
     const pressed = await gallery.getAttribute('aria-pressed')
     check(`3 Gallery is pressed after it is pressed (${tag})`, pressed === 'true', String(pressed))
-    await page.waitForTimeout(5000)
+    const clicked = Date.now()
+    for (let waited = 0; waited < 40_000 && !(lastWrite > clicked && Date.now() - lastWrite > 3000); waited += 500) await page.waitForTimeout(500)
+    page.off('response', onWrite)
+    // What the server holds now: the collection and its Gallery view, whatever the page shows.
+    const held = await (await s.context.request.get(`${UI}/api/documents/v2/documents/${encodeURIComponent(id)}?schema=theorem-document/2`, READ)).json().then((body) => JSON.stringify(A.toJS(A.load(new Uint8Array(Buffer.from(body.canonical.bytesBase64, 'base64'))))), () => '')
+    const stored = { collections: (held.match(/collection/gi) ?? []).length, gallery: /gallery/i.test(held) }
     await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
     await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
     const after = page.locator('[data-note-engine]:visible [data-collection-block]')
     await after.first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {})
     await page.waitForTimeout(1500)
-    check(`3 after a reload there is still one card, in Gallery (${tag})`, (await after.count()) === 1 && (await after.getByRole('button', { name: 'Gallery', exact: true }).getAttribute('aria-pressed')) === 'true', `${await after.count()} cards`)
+    check(`3 after a reload there is still one card, in Gallery (${tag})`, (await after.count()) === 1 && (await after.getByRole('button', { name: 'Gallery', exact: true }).getAttribute('aria-pressed')) === 'true', `${await after.count()} cards; the server holds ${JSON.stringify(stored)}`)
+    if ((await after.count()) !== 1) console.log('RELOAD', page.url(), JSON.stringify(await page.evaluate(() => ({ busy: document.querySelector('[data-note-page]')?.getAttribute('aria-busy'), blocks: [...document.querySelectorAll('[data-note-engine] .ce-block')].map((b) => b.className.replace('ce-block', '').trim() + ' | ' + b.innerText.slice(0, 40).replace(/\n/g, ' ')), codes: [...document.querySelectorAll('.page-code-block')].map((b) => b.outerHTML.slice(0, 260)) }))))
   } else check(`3 the card has a Gallery button (${tag})`, false)
 
 
@@ -421,20 +443,6 @@ async function blockCards(size, scheme) {
 
 const wanted = (section) => ONLY('SURFACE_ONLY')?.includes(section) ?? true
 
-// A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
-await page.setViewportSize({ width: 1440, height: 900 })
-await newNote()
-
-// Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
-for (const size of SIZES) {
-  for (const scheme of SCHEMES) {
-    await look(size, scheme)
-    if (wanted('toolbar')) await selectionToolbar(size, scheme)
-    if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
-    if (wanted('handles')) await handles(size, scheme)
-    if (wanted('cards')) await blockCards(size, scheme)
-  }
-}
 
 // ── Item 5: cards on the canvas ───────────────────────────────────────────────────────────────────
 // A one-pixel red PNG: pasted into a note it is uploaded, as a person's picture would be.
@@ -495,14 +503,6 @@ async function canvasCards() {
   await page.goto(`${UI}/spaces?canvas=${encodeURIComponent(spaceId)}`, { waitUntil: 'domcontentloaded' })
   await page.locator('.react-flow__node').first().waitFor({ timeout: 120_000 })
   await page.waitForTimeout(7000)
-  for (const scheme of SCHEMES) {
-    for (const size of SIZES) {
-      await look(size, scheme)
-      await page.locator('.react-flow__node').first().waitFor()
-      await page.waitForTimeout(600)
-      await shot('5-canvas', size, scheme)
-    }
-  }
   await look({ name: '1440', width: 1440, height: 900 }, 'dark')
   // The canvas keeps the pan and zoom it had at phone width: bring every card into view, as a person would.
   await page.getByRole('button', { name: /fit view/i }).click().catch(() => {})
@@ -560,9 +560,38 @@ async function canvasCards() {
     await page.mouse.click(nb.left + 700, nb.top + 500)
     await page.waitForTimeout(600)
   }
+  // The pictures last: the shell keeps the phone layout once it has been given one.
+  for (const scheme of SCHEMES) {
+    for (const size of SIZES) {
+      await look(size, scheme)
+      await page.locator('.react-flow__node').first().waitFor()
+      await page.waitForTimeout(600)
+      await shot('5-canvas', size, scheme)
+    }
+  }
 }
 
 
+
+// Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
+async function widths() {
+  // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await newNote()
+  for (const size of SIZES) {
+    for (const scheme of SCHEMES) {
+      await look(size, scheme)
+      if (wanted('toolbar')) await selectionToolbar(size, scheme)
+      if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
+      if (wanted('handles')) await handles(size, scheme)
+      if (wanted('cards')) await blockCards(size, scheme)
+    }
+  }
+}
+
+// The canvas first (it keeps its own pans and zooms), the phone width last.
 if (wanted('canvas')) await canvasCards()
+if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()
 
 await finish(s)
