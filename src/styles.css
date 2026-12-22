@@ -2973,6 +2973,43 @@
   opacity: 0.55;
 }
 
+/* Editorcn draws the one handle pair and the one selection toolbar; Editor.js's own would be a second,
+   dim pair over the page. */
+.note-page-holder .ce-toolbar,
+.note-page-holder .ce-inline-toolbar,
+.note-page-holder .ce-conversion-toolbar {
+  display: none;
+}
+
+/* Text being written needs no ring (the caret is the indicator, as in the composer); a block chosen as an
+   object, and every control, keeps a visible one. */
+.theorem-note.note-engine [contenteditable='true']:focus-visible {
+  outline: none;
+}
+.theorem-note.note-engine .ce-block--selected .ce-block__content {
+  background: var(--redwood-container);
+  color: var(--redwood-ink);
+  border-radius: 6px;
+}
+
+/* The pair sits beside the first line of text, not the block's top edge (Editor.js pads a paragraph). */
+.theorem-note.note-engine .ec-block-handle {
+  margin-block-start: 6px;
+}
+
+/* Editorcn's popups and handles take the app's surfaces, not the system's light or dark. */
+.theorem-note.note-engine {
+  --editorcn-surface: var(--popover);
+  --editorcn-surface-raised: var(--popover);
+  --editorcn-foreground: var(--popover-foreground);
+  --editorcn-muted: var(--muted-foreground);
+  --editorcn-border: var(--border);
+  --editorcn-hover: var(--hover);
+  --editorcn-pressed: var(--accent);
+  --editorcn-accent: var(--focus);
+  --editorcn-ring: var(--focus);
+}
+
 /* Heading fold disclosure chevrons and non-mutating Find & Replace highlights. */
 .note-page-holder .ce-block__content {
   position: relative;

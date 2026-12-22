@@ -375,6 +375,9 @@ function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSli
     capabilities: document.capabilities,
     ...(spec !== undefined && { slice: spec }),
     tools: {
+      // Editor.js's own paragraph keeps its inline toolbar unless told otherwise: Editorcn's bubble is the
+      // one toolbar over a selection.
+      paragraph: { inlineToolbar: false },
       pageCode: { config: { preview: embeds.preview(mermaidPreview()) } },
       pageMermaid: { config: { preview: mermaidPreview() } },
       pageMath: { config: { preview: mathPreview() } },
