@@ -5,11 +5,10 @@
 // revision. It runs on the same open page the editor shows, through the same owner gate, so it is one
 // undo step, lands in the same outbox, and an open editor draws it at once. Nothing is written as Markdown.
 import type { PageCapabilities, PageSession } from '@theorem/automerge-editorjs'
-import { outline } from '@theorem/automerge-editorjs'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
-import { sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
 import { openEngineDocument } from '../engine/document'
 import type { EngineDocumentDeps } from '../engine/document'
+import { replaceBlocks } from './page-replace'
 
 /** Run `edit` on the page note `documentId` as one undo step; throws with the owner's reason when refused. */
 export async function editPageNote<T>(
@@ -50,9 +49,10 @@ export async function readPageNote<T>(
 }
 
 /**
- * Make the page note `documentId` read as `markdown`, as page operations on its live blocks: the blocks the
- * Markdown describes are written ahead of the blocks that were there, which are trashed, not erased. One
- * undo step, and nothing is written to the server as Markdown.
+ * Make the page note `documentId` read as `markdown`, as page operations on its live blocks. A block the
+ * Markdown says the same of stays, id and all (./page-replace); the others are written or trashed, not
+ * erased. One undo step, nothing is written when the page already reads so, and nothing is written to the
+ * server as Markdown.
  */
 export function replacePageMarkdown(
   documentId: string,
@@ -63,16 +63,7 @@ export function replacePageMarkdown(
     documentId,
     'replace',
     (session, capabilities) => {
-      const before = outline(session.doc)
-        .ordered.filter(([, depth]) => depth === 0)
-        .map(([id]) => id)
-      writeSpecs(
-        sessionWriter(session),
-        importNoteBlocks(markdown, capabilities),
-        capabilities,
-        { parent: null, after: null },
-      )
-      for (const id of before) session.trashBlock(id)
+      replaceBlocks(session, capabilities, importNoteBlocks(markdown, capabilities))
     },
     deps,
   )

@@ -171,6 +171,132 @@ describe('an edit from outside the editor', () => {
     holding()
   })
 
+  describe('a note rewritten from Markdown keeps the blocks it still says', () => {
+    /** Open the page, give it `markdown`, and return what a test reads and writes with. */
+    async function opened(markdown: string) {
+      const server = pagesServer({ documentId: DOCUMENT })
+      const wiring = deps(server)
+      const editor = await openPageDocument(DOCUMENT, wiring)
+      const holding = editor.retain()
+      await replacePageMarkdown(DOCUMENT, markdown, wiring)
+      const ids = () => read(editor.session.doc).map((block) => block.id)
+      return { server, wiring, editor, holding, ids }
+    }
+
+    test('a block the new Markdown says the same of keeps its id, so a reference into it still resolves', async () => {
+      const { wiring, editor, holding, ids } = await opened(
+        'First\n\nSecond\n\nThird',
+      )
+      const [first, second, third] = ids() as [string, string, string]
+      // What a reference, a task or a card slice from outside the note holds: the id of a block in it.
+      await replacePageMarkdown(
+        DOCUMENT,
+        'First\n\nSecond\n\nThird\n\nFourth',
+        wiring,
+      )
+      const after = ids()
+      expect(after.slice(0, 3)).toEqual([first, second, third])
+      expect(after).toHaveLength(4)
+      expect(
+        await readPageNote(
+          DOCUMENT,
+          (page) => blockView(page, third).trashed,
+          wiring,
+        ),
+      ).toBe(false)
+      expect(editor.session.doc.blocks[first]).toBeDefined()
+      holding()
+    })
+
+    test('one block changed between two that stayed is rewritten where it stands', async () => {
+      const { wiring, editor, holding, ids } = await opened(
+        'First\n\nSecond block\n\nThird',
+      )
+      const before = ids()
+      await replacePageMarkdown(
+        DOCUMENT,
+        'First\n\nSecond **block** now\n\nThird',
+        wiring,
+      )
+      expect(ids()).toEqual(before)
+      const [, second] = read(editor.session.doc)
+      expect(second?.text).toBe('Second block now')
+      expect(second?.marks).toEqual([
+        { name: 'bold', value: true, start: 7, end: 12 },
+      ])
+      // One undo step puts the old text and marks back, in the same block.
+      editor.session.undo()
+      const [, undone] = read(editor.session.doc)
+      expect(undone).toMatchObject({ id: before[1], text: 'Second block' })
+      expect(undone?.marks).toEqual([])
+      holding()
+    })
+
+    test('a block that becomes another kind is converted where it stands when the registry allows it', async () => {
+      const { wiring, editor, holding, ids } = await opened(
+        'First\n\nSecond\n\nThird',
+      )
+      const before = ids()
+      await replacePageMarkdown(
+        DOCUMENT,
+        'First\n\n## Second\n\nThird',
+        wiring,
+      )
+      expect(ids()).toEqual(before)
+      expect(read(editor.session.doc)[1]).toMatchObject({
+        kind: 'heading',
+        text: 'Second',
+      })
+      holding()
+    })
+
+    test('blocks with no counterpart are trashed and new ones written; the blocks that stayed keep their ids', async () => {
+      const { wiring, editor, holding, ids } = await opened(
+        'Keep one\n\nGone one\n\nGone two\n\nKeep two',
+      )
+      const [keepOne, goneOne, goneTwo, keepTwo] = ids() as [
+        string,
+        string,
+        string,
+        string,
+      ]
+      await replacePageMarkdown(
+        DOCUMENT,
+        'Keep one\n\nNew a\n\nNew b\n\nNew c\n\nKeep two',
+        wiring,
+      )
+      const after = ids()
+      expect(after[0]).toBe(keepOne)
+      expect(after.at(-1)).toBe(keepTwo)
+      expect(after).toHaveLength(5)
+      expect(after).not.toContain(goneOne)
+      expect(after).not.toContain(goneTwo)
+      // Trashed, not erased: they can come back.
+      expect(blockView(editor.session.doc, goneOne).trashed).toBe(true)
+      expect(
+        read(editor.session.doc).map((block) => block.text),
+      ).toEqual(['Keep one', 'New a', 'New b', 'New c', 'Keep two'])
+      holding()
+    })
+
+    test('writing the same Markdown again writes nothing', async () => {
+      const { server, wiring, editor, holding } = await opened(
+        'First\n\n## Second\n\n- one\n- two\n\n```ts\nconst a = 1\n```\n\nA **bold** and [link](https://example.com).',
+      )
+      await editor.flush()
+      const heads = A.getHeads(editor.session.doc)
+      const sent = server.doc
+      await replacePageMarkdown(
+        DOCUMENT,
+        'First\n\n## Second\n\n- one\n- two\n\n```ts\nconst a = 1\n```\n\nA **bold** and [link](https://example.com).',
+        wiring,
+      )
+      expect(A.getHeads(editor.session.doc)).toEqual(heads)
+      expect(A.getHeads(server.doc)).toEqual(A.getHeads(sent))
+      holding()
+    })
+  })
+
   test('a refused page refuses the edit with its reason, and writes nothing', async () => {
     const server = pagesServer({ documentId: DOCUMENT })
     const wiring = deps(server)
