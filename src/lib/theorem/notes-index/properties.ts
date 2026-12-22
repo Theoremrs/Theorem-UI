@@ -170,6 +170,12 @@ export function controlText(type: PropertyType, value: unknown): string {
  * Theorem has no place on a page to store a note's properties yet, so the YAML
  * head the controls read is shown but cannot be written back. Nothing is saved,
  * and the control returns to the value it showed.
+ *
+ * Writing the head as Markdown is not a way round it: the server keeps the
+ * note's text exactly, but the page made from that text reads front matter with
+ * no YAML option (theorem-doc-session/src/import.rs), so `---\nstatus: x\n---`
+ * becomes a divider and a heading in the note, and the next page edit loses the
+ * properties.
  */
 export const PROPERTIES_ON_A_PAGE =
   "Theorem can't save properties on a page yet."
