@@ -129,7 +129,11 @@ interface Row {
   trashed: boolean
 }
 
+/** Whole-page reads, counted so a test can say how many a run of writes cost (not the clock). */
+export const pageScans = { count: 0 }
+
 function rows(doc: PageRoot): Row[] {
+  pageScans.count += 1
   return Object.keys(doc.blocks).map((id) => {
     const block = doc.blocks[id] as PageBlockRecord
     return {
@@ -225,46 +229,118 @@ export function marksOf(doc: PageDocument, id: string): MarkSpan[] {
     }))
 }
 
-function siblingKey(
-  doc: PageRoot,
-  parent: string | null,
-  placement: Placement,
-  moving?: string,
-): string {
-  const siblings = rows(doc)
-    .filter((row) => row.parent === parent && row.id !== moving)
-    .sort(bySiblingOrder)
-  const at = (block: string) => {
-    const index = siblings.findIndex((row) => row.id === block)
-    if (index < 0) throw new Error(`placement names ${block}, not a sibling`)
-    return index
-  }
-  const keyOf = (index: number) => siblings[index]?.orderKey
-  let lower: string | undefined
-  let upper: string | undefined
-  switch (placement.at) {
-    case 'first':
-      upper = keyOf(0)
-      break
-    case 'last':
-      lower = keyOf(siblings.length - 1)
-      break
-    case 'before': {
-      const index = at(placement.block)
-      lower = index > 0 ? keyOf(index - 1) : undefined
-      upper = keyOf(index)
-      break
+/**
+ * Where every block stands among its siblings, read from the page once and then kept right by the writes
+ * made through it. It answers "which order key goes here" without reading the page again, so a run of
+ * creations or moves costs one read, not one per block.
+ *
+ * It is a view of one moment of the page: whoever holds it must drop it before anything else can change
+ * the page (a remote change, an undo). `PageSession` holds it only while its queued writes wait.
+ */
+export class SiblingIndex {
+  private readonly byId = new Map<string, Row>()
+  private readonly byParent = new Map<string | null, Row[]>()
+
+  constructor(doc: PageRoot) {
+    for (const row of rows(doc)) this.byId.set(row.id, row)
+    for (const row of this.byId.values()) {
+      const siblings = this.byParent.get(row.parent) ?? []
+      siblings.push(row)
+      this.byParent.set(row.parent, siblings)
     }
-    case 'after': {
-      const index = at(placement.block)
-      lower = keyOf(index)
-      upper = keyOf(index + 1)
-      break
-    }
+    for (const siblings of this.byParent.values()) siblings.sort(bySiblingOrder)
   }
-  const key = orderKeyBetween(lower, upper)
-  if (key === undefined) throw new Error('no order key fits between the neighbours')
-  return key
+
+  get size(): number {
+    return this.byId.size
+  }
+
+  has(id: string): boolean {
+    return this.byId.has(id)
+  }
+
+  row(id: string): Readonly<Row> | undefined {
+    return this.byId.get(id)
+  }
+
+  /** Where `row` is, or would go, in the sorted `siblings`: the first index not before it. */
+  private static search(siblings: Row[], row: Row): number {
+    let low = 0
+    let high = siblings.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (bySiblingOrder(siblings[middle] as Row, row) < 0) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+
+  /** The order key for a block placed under `parent` at `placement` (the one `moving` leaves is not counted). */
+  keyFor(parent: string | null, placement: Placement, moving?: string): string {
+    const all = this.byParent.get(parent) ?? []
+    const leaving = moving === undefined ? undefined : this.byId.get(moving)
+    // Where `moving` stands in `all`, if it stands there: the sibling list as the key sees it skips that one.
+    const skip = leaving !== undefined && leaving.parent === parent ? SiblingIndex.search(all, leaving) : -1
+    const count = skip < 0 ? all.length : all.length - 1
+    const keyOf = (index: number) => (all[index < skip || skip < 0 ? index : index + 1] as Row | undefined)?.orderKey
+    const at = (block: string) => {
+      const row = this.byId.get(block)
+      if (row === undefined || row.parent !== parent || block === moving) {
+        throw new Error(`placement names ${block}, not a sibling`)
+      }
+      const found = SiblingIndex.search(all, row)
+      return skip >= 0 && found > skip ? found - 1 : found
+    }
+    let lower: string | undefined
+    let upper: string | undefined
+    switch (placement.at) {
+      case 'first':
+        upper = keyOf(0)
+        break
+      case 'last':
+        lower = keyOf(count - 1)
+        break
+      case 'before': {
+        const index = at(placement.block)
+        lower = index > 0 ? keyOf(index - 1) : undefined
+        upper = keyOf(index)
+        break
+      }
+      case 'after': {
+        const index = at(placement.block)
+        lower = keyOf(index)
+        upper = keyOf(index + 1)
+        break
+      }
+    }
+    const key = orderKeyBetween(lower, upper)
+    if (key === undefined) throw new Error('no order key fits between the neighbours')
+    return key
+  }
+
+  /** A block was created (or moved, or trashed): the index now reads as the page will. */
+  set(id: string, parent: string | null, orderKey: string, trashed: boolean): void {
+    const old = this.byId.get(id)
+    if (old !== undefined) {
+      const siblings = this.byParent.get(old.parent) as Row[]
+      siblings.splice(SiblingIndex.search(siblings, old), 1)
+    }
+    const row: Row = { id, parent, orderKey, trashed }
+    this.byId.set(id, row)
+    const siblings = this.byParent.get(parent) ?? []
+    siblings.splice(SiblingIndex.search(siblings, row), 0, row)
+    this.byParent.set(parent, siblings)
+  }
+
+  /** Whether `parent` is `id` or inside it: the move that would make a block its own ancestor. */
+  inside(parent: string | null, id: string): boolean {
+    let cursor: string | null = parent
+    for (let hops = 0; cursor !== null; hops += 1) {
+      if (cursor === id || hops > this.byId.size) return true
+      cursor = this.byId.get(cursor)?.parent ?? null
+    }
+    return false
+  }
 }
 
 export interface NewBlock {
@@ -332,6 +408,9 @@ function pushValue(list: unknown[], value: unknown): void {
  * materialized document the change started on, the same scan is plain JS (TR-NC-015 probe). Pass that
  * document as `view` only when it is exactly the draft's state: the change was started on it and no write
  * before this one in the same change touched `blocks`. Otherwise omit it, and the draft is read.
+ *
+ * A run of writes does not read the page for each: hold a `SiblingIndex` and write with `writeNewBlock` /
+ * `writePlace` (what `PageSession` does while it queues a batch's structural writes).
  */
 
 export function createBlock(
@@ -346,7 +425,17 @@ export function createBlock(
   if (parent !== null && draft.blocks[parent] === undefined) {
     throw new Error(`parent ${parent} is not in the page`)
   }
-  const orderKey = siblingKey(view, parent, placement)
+  writeNewBlock(draft, id, block, parent, new SiblingIndex(view).keyFor(parent, placement))
+}
+
+/** Write a new block with the order key already chosen (`SiblingIndex.keyFor`). */
+export function writeNewBlock(
+  draft: PageRoot,
+  id: string,
+  block: NewBlock,
+  parent: string | null,
+  orderKey: string,
+): void {
   const record: Record<string, unknown> = {
     kind: str(block.kind),
     parentId: parent === null ? null : str(parent),
@@ -359,8 +448,11 @@ export function createBlock(
     record.unknownPayload = str(block.unknownPayload)
   }
   draft.blocks[id] = record as unknown as PageBlockRecord
+  // Reading the new map back costs a call into WASM: a block with no attributes does not need it.
+  const written = Object.entries(block.attrs ?? {})
+  if (written.length === 0) return
   const attrs = draft.blocks[id]?.attrs as Record<string, unknown>
-  for (const [name, value] of Object.entries(block.attrs ?? {})) put(attrs, name, value)
+  for (const [name, value] of written) put(attrs, name, value)
 }
 
 /** A move writes `parentId` and `orderKey` and nothing else. */
@@ -371,23 +463,27 @@ export function moveBlock(
   placement: Placement,
   view: PageRoot = draft,
 ): void {
-  const block = draft.blocks[id]
-  if (block === undefined) throw new Error(`block ${id} is not in the page`)
-  if (parent !== null) {
-    const bound = Object.keys(view.blocks).length
-    let cursor: string | null = parent
-    for (let hops = 0; cursor !== null; hops += 1) {
-      if (cursor === id || hops > bound) {
-        throw new Error(`cannot move ${id} into its own subtree`)
-      }
-      cursor = scalar(view.blocks[cursor]?.parentId)
-    }
+  if (draft.blocks[id] === undefined) throw new Error(`block ${id} is not in the page`)
+  const index = new SiblingIndex(view)
+  if (parent !== null && index.inside(parent, id)) {
+    throw new Error(`cannot move ${id} into its own subtree`)
   }
-  const orderKey = siblingKey(view, parent, placement, id)
-  if (scalar(block.parentId) !== parent) {
-    block.parentId = parent === null ? null : (str(parent) as unknown as string)
+  writePlace(draft, id, { parent, orderKey: index.keyFor(parent, placement, id) })
+}
+
+/** A block's parent and order key: all a move writes. */
+export interface Place {
+  parent: string | null
+  orderKey: string
+}
+
+/** Write a block's place: the parent only when it changes. */
+export function writePlace(draft: PageRoot, id: string, to: Place): void {
+  const block = draft.blocks[id] as PageBlockRecord
+  if (scalar(block.parentId) !== to.parent) {
+    block.parentId = to.parent === null ? null : (str(to.parent) as unknown as string)
   }
-  block.orderKey = str(orderKey) as unknown as string
+  block.orderKey = str(to.orderKey) as unknown as string
 }
 
 /** Replace `del` UTF-16 code units at `index` with `insert`, in place: the text object is never replaced. */

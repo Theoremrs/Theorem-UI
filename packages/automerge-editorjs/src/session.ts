@@ -25,9 +25,11 @@ import type {
   NewBlock,
   PageDocument,
   PageRoot,
+  Place,
   Placement,
 } from './page.ts'
 import {
+  SiblingIndex,
   blockView,
   checkedFlags,
   createBlock,
@@ -42,6 +44,8 @@ import {
   setMark,
   trashBlock,
   writeFlags,
+  writeNewBlock,
+  writePlace,
 } from './page.ts'
 import { textEdit } from './html.ts'
 import { scopePlace } from './slice.ts'
@@ -216,19 +220,6 @@ function runsDescending(positions: number[]): Array<[number, number]> {
   return runs
 }
 
-interface Place {
-  parent: string | null
-  orderKey: string
-}
-
-function writePlace(draft: PageRoot, id: string, to: Place): void {
-  const block = draft.blocks[id] as PageRoot['blocks'][string]
-  if (scalar(block.parentId) !== to.parent) {
-    block.parentId = (to.parent === null ? null : new A.ImmutableString(to.parent)) as unknown as string
-  }
-  block.orderKey = new A.ImmutableString(to.orderKey) as unknown as string
-}
-
 /** Heads as the Rust page encodes them: sorted 32-byte hashes, concatenated. Empty means "from the start". */
 export function encodeHeads(heads: A.Heads): Uint8Array {
   const sorted = [...heads].sort()
@@ -254,8 +245,20 @@ export function decodeHeads(bytes: Uint8Array): A.Heads {
   return heads
 }
 
+/** A structural write waiting in a batch: what to write, and how the sibling index reads after it. */
+interface Queued {
+  message: string
+  write: (draft: PageRoot) => void
+  effect: (index: SiblingIndex) => void
+}
+
 export class PageSession {
-  private current: PageDocument
+  /** The page as last written. Read it through `current`, which first writes what a batch has queued. */
+  private committed: PageDocument
+  /** Structural writes (create, move, trash, restore) a batch holds back to write as one change. */
+  private queue: Queued[] = []
+  /** Where blocks stand among their siblings once the queue is applied; made when a queued write needs it. */
+  private index: SiblingIndex | null = null
   private readonly undoStack: Inverse[][] = []
   private redoStack: Array<{ steps: Redo[]; writers: ReadonlySet<string | null> }> = []
   /** Which editor wrote each undo step (`as`): an editor that shows part of the page undoes only its own. */
@@ -299,12 +302,56 @@ export class PageSession {
   }
 
   constructor(doc: PageDocument, options: { now?: () => string } = {}) {
-    this.current = doc
+    this.committed = doc
     this.now = options.now ?? (() => new Date().toISOString())
   }
 
   get doc(): PageDocument {
     return this.current
+  }
+
+  /**
+   * The page, with a batch's queued writes made first. A run of creations or moves in a batch is one
+   * Automerge change and one read of the page's order (page.ts): each change costs more the larger the page
+   * is, so five thousand one-block changes took minutes. Anything that reads or replaces the page ends the
+   * wait, so nothing can see a page that lacks a queued block, and the index (a copy of the order made at
+   * one moment) is dropped at the same time, before a remote change or an undo could make it stale.
+   */
+  private get current(): PageDocument {
+    if (this.queue.length > 0) this.writeQueue()
+    return this.committed
+  }
+
+  private set current(doc: PageDocument) {
+    this.queue = []
+    this.index = null
+    this.committed = doc
+  }
+
+  private writeQueue(): void {
+    const writes = this.queue
+    this.queue = []
+    this.index = null
+    this.committed = A.change(this.committed, { message: this.label ?? (writes[0] as Queued).message }, (draft) => {
+      for (const { write } of writes) write(draft)
+    })
+  }
+
+  /** The index of the page as the queue will leave it; read from the page once, whoever asks first. */
+  private siblings(): SiblingIndex {
+    if (this.index === null) {
+      this.index = new SiblingIndex(this.committed)
+      for (const { effect } of this.queue) effect(this.index)
+    }
+    return this.index
+  }
+
+  /** Hold a structural write until something reads the page, and report the change as `local` would. */
+  private defer(entry: Queued, change: Omit<PageChange, 'origin'>): void {
+    this.queue.push(entry)
+    if (this.index !== null) entry.effect(this.index)
+    if (this.origin === 'local' && this.keepHistory) this.redoStack = []
+    this.emit({ origin: this.origin, ...change })
   }
 
   heads(): A.Heads {
@@ -557,12 +604,27 @@ export class PageSession {
   }
 
   createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
-    // The change starts on `this.current` and this is its only write, so the scan may read it (page.ts).
-    const base = this.current
-    this.local('create block', (d) => createBlock(d, id, block, parent, placement, base), {
-      blocks: new Set([id]),
-      structure: true,
-    })
+    if (this.depth > 0) {
+      const index = this.siblings()
+      if (index.has(id)) throw new Error(`block ${id} exists`)
+      if (parent !== null && !index.has(parent)) throw new Error(`parent ${parent} is not in the page`)
+      const orderKey = index.keyFor(parent, placement)
+      this.defer(
+        {
+          message: 'create block',
+          write: (draft) => writeNewBlock(draft, id, block, parent, orderKey),
+          effect: (read) => read.set(id, parent, orderKey, false),
+        },
+        { blocks: new Set([id]), structure: true },
+      )
+    } else {
+      // The change starts on `this.current` and this is its only write, so the scan may read it (page.ts).
+      const base = this.current
+      this.local('create block', (d) => createBlock(d, id, block, parent, placement, base), {
+        blocks: new Set([id]),
+        structure: true,
+      })
+    }
     // A block is never removed (admission refuses it): undoing its creation parks it, redo brings it back.
     this.record(() => ({
       apply: (draft) => trashBlock(draft, id, this.now()),
@@ -573,13 +635,33 @@ export class PageSession {
   }
 
   moveBlock(id: string, parent: string | null, placement: Placement): void {
-    const was = blockView(this.current, id)
-    const base = this.current
-    this.local('move block', (d) => moveBlock(d, id, parent, placement, base), {
-      blocks: new Set([id]),
-      structure: true,
-    })
-    this.recordPlacement(id, was, blockView(this.current, id))
+    let was: Place
+    let wrote: Place
+    if (this.depth > 0) {
+      const index = this.siblings()
+      const row = index.row(id)
+      if (row === undefined) throw new Error(`block ${id} is not in the page`)
+      if (parent !== null && index.inside(parent, id)) throw new Error(`cannot move ${id} into its own subtree`)
+      was = { parent: row.parent, orderKey: row.orderKey }
+      wrote = { parent, orderKey: index.keyFor(parent, placement, id) }
+      this.defer(
+        {
+          message: 'move block',
+          write: (draft) => writePlace(draft, id, wrote),
+          effect: (read) => read.set(id, wrote.parent, wrote.orderKey, row.trashed),
+        },
+        { blocks: new Set([id]), structure: true },
+      )
+    } else {
+      was = blockView(this.current, id)
+      const base = this.current
+      this.local('move block', (d) => moveBlock(d, id, parent, placement, base), {
+        blocks: new Set([id]),
+        structure: true,
+      })
+      wrote = blockView(this.current, id)
+    }
+    this.recordPlacement(id, was, wrote)
   }
 
   /** Undo of a placement puts `was` back unless someone moved the block since; redo puts `wrote` back. */
@@ -613,10 +695,7 @@ export class PageSession {
   }
 
   trashBlock(id: string): void {
-    this.local('trash block', (d) => trashBlock(d, id, this.now()), {
-      blocks: new Set([id]),
-      structure: true,
-    })
+    this.setTrashed(id, true)
     this.record(() => ({
       apply: (draft) => restoreBlock(draft, id),
       blocks: [id],
@@ -627,14 +706,46 @@ export class PageSession {
 
   /** Bring a trashed block (and the subtree under it) back into reading order. */
   restoreBlock(id: string): void {
-    if (!blockView(this.current, id).trashed) return
-    this.local('restore block', (d) => restoreBlock(d, id), { blocks: new Set([id]), structure: true })
+    if (!this.isTrashed(id)) return
+    this.setTrashed(id, false)
     this.record(() => ({
       apply: (draft) => trashBlock(draft, id, this.now()),
       blocks: [id],
       structure: true,
       redo: () => (session) => session.restoreBlock(id),
     }))
+  }
+
+  /** Whether the block is parked, as the queued writes leave it (a block that is not there is refused). */
+  private isTrashed(id: string): boolean {
+    if (this.queue.length === 0) return blockView(this.committed, id).trashed
+    const row = this.siblings().row(id)
+    if (row === undefined) throw new Error(`block ${id} is not in the page`)
+    return row.trashed
+  }
+
+  /** Park a block, or bring it back; in a batch the write waits with the others. */
+  private setTrashed(id: string, trashed: boolean): void {
+    const change = { blocks: new Set([id]), structure: true }
+    if (this.depth === 0) {
+      const message = trashed ? 'trash block' : 'restore block'
+      this.local(message, (d) => (trashed ? trashBlock(d, id, this.now()) : restoreBlock(d, id)), change)
+      return
+    }
+    const row = this.siblings().row(id)
+    if (row === undefined) throw new Error(`block ${id} is not in the page`)
+    const at = this.now()
+    this.defer(
+      {
+        message: trashed ? 'trash block' : 'restore block',
+        write: (draft) => (trashed ? trashBlock(draft, id, at) : restoreBlock(draft, id)),
+        effect: (read) => {
+          const now = read.row(id)
+          if (now !== undefined) read.set(id, now.parent, now.orderKey, trashed)
+        },
+      },
+      change,
+    )
   }
 
   /**
@@ -918,6 +1029,8 @@ export class PageSession {
         if (outer) this.redoStack = redoBefore
       }
       if (outer) {
+        // Written under this batch's label, before anything can read the page and write it under none.
+        if (this.queue.length > 0) this.writeQueue()
         const change = this.pending as PageChange
         this.pending = null
         this.label = null
