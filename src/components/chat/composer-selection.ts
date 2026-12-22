@@ -9,7 +9,7 @@
 // lost on the way out (./composer-projection writes every one of them, and
 // `linkHref` is the one reader of a link's address). A typed address is held to
 // the app's Markdown address policy
-// (`@/components/assistant-ui/utils/href` `safeHref`).
+// (`safeHref` of `@theorem/automerge-editorjs`, the one rule every page surface uses).
 //
 // The composer's selection controls: the toolbar a selected range raises, and
 // the address a link is given. They are a floating layer of their own rather
@@ -20,9 +20,8 @@
 // The layer lives in the document body, position: fixed, because the composer's
 // shell clips (rounded, translucent, scrollable) and a control that acts on what
 // is selected must sit outside the box it is selecting in.
-import { marksOf } from '@theorem/automerge-editorjs'
+import { marksOf, safeHref } from '@theorem/automerge-editorjs'
 import type { CursorAnchor, PageSession } from '@theorem/automerge-editorjs'
-import { safeHref } from '@/components/assistant-ui/utils/href'
 import { caretOffsets } from './composer-dom'
 import type { BlockId } from './composer-draft'
 import { linkHref } from '@/lib/pages/markdown-blocks'
@@ -75,6 +74,10 @@ const LINK_GLYPH =
 const GAP = 8
 const MARGIN = 8
 
+/** A space or control character, which an address has none of. */
+const isSpaceOrControl = (char: string) =>
+  char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f
+
 /**
  * The address a typed link states, when following it runs no script.
  *
@@ -86,15 +89,15 @@ const MARGIN = 8
  */
 export function linkAddress(typed: string): string | undefined {
   const trimmed = typed.trim()
-  if (trimmed === '') return undefined
+  // A space or control inside is no address: a browser drops the tab in `java<Tab>script:`, and the rest
+  // would be read as a host.
+  if (trimmed === '' || [...trimmed].some(isSpaceOrControl)) return undefined
   const absolute = /^[a-z][a-z0-9+.-]*:/iu.test(trimmed)
   // A form that is relative on purpose stays relative, and is refused below.
   const stated =
     absolute || /^[/#?.]/u.test(trimmed) ? trimmed : `https://${trimmed}`
   const href = safeHref(stated)
-  return href === undefined || !/^[a-z][a-z0-9+.-]*:/iu.test(href)
-    ? undefined
-    : href
+  return href === null || !/^[a-z][a-z0-9+.-]*:/iu.test(href) ? undefined : href
 }
 
 /** A range of one block's own text, as the draft holds it. */

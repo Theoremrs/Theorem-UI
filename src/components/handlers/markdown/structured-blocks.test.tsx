@@ -73,6 +73,29 @@ describe('a canvas text card', () => {
     expect(writes).toEqual([])
   })
 
+  test('a link to a script is text on the card: no href, and opening writes nothing', async () => {
+    // A vault file can come from anywhere. The card draws a link only to an address the page opens, and
+    // keeps the others as the words they were written as.
+    const body =
+      'See [run](javascript:alert(1)), [data](data:text/html,x), [vb](vbscript:x) and [ok](https://example.com/ok).\n\nSecond.\n\nThird.\n'
+    const writes: string[] = []
+    const { container } = await mount(body, (next) => writes.push(next))
+    await waitFor(() => container.querySelector('a') !== null)
+    const hrefs = [...container.querySelectorAll('a')].map((a) =>
+      a.getAttribute('href'),
+    )
+    expect(hrefs.filter((href) => href !== null)).toEqual([
+      'https://example.com/ok',
+    ])
+    const paragraph = editables(container).find((block) =>
+      block.textContent.startsWith('See '),
+    )!
+    expect(paragraph.textContent).toBe(
+      'See [run](javascript:alert(1)), [data](data:text/html,x), [vb](vbscript:x) and ok.',
+    )
+    expect(writes).toEqual([])
+  })
+
   test('typing in one block changes that block and no other byte', async () => {
     const writes: string[] = []
     const { container } = await mount(TEXT, (next) => writes.push(next))

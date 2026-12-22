@@ -15,6 +15,7 @@
 // what replaces serializing the draft with a caret stand-in: a caret is a typed
 // position, and its offset in the composer's text is read from here.
 import { importMarkdownBlocks } from '@/lib/pages/markdown-import'
+import { safeHref } from '@theorem/automerge-editorjs'
 import { linkHref } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
 import { CHECKED_ATTR } from '@/lib/pages/registry/registry'
@@ -154,7 +155,8 @@ const PAIRS: Readonly<
 }
 
 const hasAnother = (text: string, index: number): boolean =>
-  text.indexOf(text[index]!) !== index || text.indexOf(text[index]!, index + 1) >= 0
+  text.indexOf(text[index]!) !== index ||
+  text.indexOf(text[index]!, index + 1) >= 0
 
 const pairs = (text: string, index: number): boolean =>
   (PAIRS[text[index]!] ?? hasAnother)(text, index)
@@ -202,12 +204,14 @@ function linkTitle(value: unknown): string | undefined {
  *
  * The value is what this composer states -- `{ href, title? }` -- or the bare
  * address another client may have written; anything else is presence with no
- * target, and a link cannot be written without one. The address is
+ * target, and a link cannot be written without one; an address the page does
+ * not open (`safeHref`) is no target. The address is
  * percent-encoded where a Markdown destination cannot carry it, and a title
  * follows it in quotes.
  */
 function linkDestination(value: unknown): string | undefined {
-  const address = linkHref(value)
+  // The one rule for what a link may open (`safeHref`): a mark that names a script is its words.
+  const address = safeHref(linkHref(value)) ?? undefined
   if (address === undefined) return undefined
   const written = address.replace(
     /[\s()<>\\]/gu,
@@ -381,7 +385,11 @@ function render(
       const ticks = '`'.repeat(
         Math.max(
           3,
-          1 + Math.max(0, ...(block.text.match(/`+/gu) ?? []).map((r) => r.length)),
+          1 +
+            Math.max(
+              0,
+              ...(block.text.match(/`+/gu) ?? []).map((r) => r.length),
+            ),
         ),
       )
       return assemble([
@@ -422,7 +430,10 @@ const markKey = (mark: ProjectionMark): string =>
  * one that continues it as one, in an order that does not depend on how the
  * page stored them.
  */
-function writtenMarks(marks: readonly ProjectionMark[], size: number): string[] {
+function writtenMarks(
+  marks: readonly ProjectionMark[],
+  size: number,
+): string[] {
   const whole = writable(marks, 0, size)
     .map((mark) => ({
       ...mark,
@@ -442,7 +453,10 @@ function writtenMarks(marks: readonly ProjectionMark[], size: number): string[] 
     )
     if (last === undefined) merged.push(mark)
     else
-      merged[merged.indexOf(last)] = { ...last, end: Math.max(last.end, mark.end) }
+      merged[merged.indexOf(last)] = {
+        ...last,
+        end: Math.max(last.end, mark.end),
+      }
   }
   return merged.map(markKey).sort()
 }
@@ -484,7 +498,13 @@ function reading(block: ProjectionBlock, written: string): Reading {
     : 'differs'
 }
 
-const PROSE_KINDS = new Set(['paragraph', 'heading', 'quote', 'list', 'checklist'])
+const PROSE_KINDS = new Set([
+  'paragraph',
+  'heading',
+  'quote',
+  'list',
+  'checklist',
+])
 
 function sameKind(block: ProjectionBlock, read: BlockSpec): boolean {
   // A kind the profile does not offer is written as its own text, as a paragraph.

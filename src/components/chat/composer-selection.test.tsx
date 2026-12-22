@@ -221,13 +221,18 @@ test('an address is held to a protocol a message can carry', () => {
   expect(linkAddress('mailto:person@example.com')).toBe(
     'mailto:person@example.com',
   )
+  expect(linkAddress('tel:+15551234567')).toBe('tel:+15551234567')
   // A message's link is followed outside the app: nothing that runs, and no
   // address relative to whatever happens to read it.
   for (const refused of [
     '',
     '   ',
     'javascript:alert(1)',
+    ' JaVaScRiPt:alert(1)',
+    'java\tscript:alert(1)',
+    'vbscript:msgbox(1)',
     'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
     '/docs',
     '#heading',
   ])

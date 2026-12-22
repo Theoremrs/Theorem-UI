@@ -119,7 +119,9 @@ describe('the provider projection', () => {
       '2 * 3 is 6, a_b stays a_b',
     )
     expect(
-      project('run snake_case_fn on C:\\temp with 2*3 and arr[0] and ~/x and a_b'),
+      project(
+        'run snake_case_fn on C:\\temp with 2*3 and arr[0] and ~/x and a_b',
+      ),
     ).toBe('run snake_case_fn on C:\\temp with 2*3 and arr[0] and ~/x and a_b')
     expect(project('see https://example.com/a_b_c?x=1')).toBe(
       'see https://example.com/a_b_c?x=1',
@@ -254,6 +256,51 @@ describe('the provider projection', () => {
       attrs: {},
     })
     expect(projected.text).toBe('[odd](a%20b%28c%29)')
+  })
+
+  test('a link to a script, or to a scheme the page does not open, is written as its words', () => {
+    // A link mark can come from a page other people or agents wrote; what the model receives and what a
+    // file holds must not carry an address that runs. Every spelling a browser reads as the scheme is out.
+    for (const href of [
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      ' java\nscript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+    ]) {
+      const projected = projectComposerBlock({
+        kind: 'paragraph',
+        text: 'a bad link here',
+        marks: [{ start: 2, end: 10, mark: 'link', value: { href } }],
+        attrs: {},
+      })
+      expect(projected.text).toBe('a bad link here')
+    }
+    // A good one next to it is still written.
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'a bad link and a good one',
+        marks: [
+          { start: 2, end: 10, mark: 'link', value: 'javascript:alert(1)' },
+          { start: 17, end: 25, mark: 'link', value: 'https://example.com/ok' },
+        ],
+        attrs: {},
+      }).text,
+    ).toBe('a bad link and a [good one](https://example.com/ok)')
+  })
+
+  test('a pasted link to a script stays the words that were pasted, and is sent as typed', () => {
+    for (const written of [
+      '[run](javascript:alert(1))',
+      '[data](data:text/html,x)',
+      '[vb](vbscript:x)',
+    ]) {
+      const [block] = importMarkdownBlocks(`see ${written} now`)
+      expect(block!.marks.filter((mark) => mark.mark === 'link')).toEqual([])
+      expect(projectComposerBlock(block!).text).toBe(`see ${written} now`)
+    }
   })
 
   test('a link with no target keeps its words and no syntax', () => {
