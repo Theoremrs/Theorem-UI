@@ -1,0 +1,351 @@
+// SOURCING: ./document (`NoteEngineDocument`, over the shared sync core and the Automerge page adapter),
+// ./test-pages' authority and `@/lib/workbench/layout/test-storage`' device, as ./document.test.ts uses them.
+//
+// What these cases are for: an edit that is not yet on the device when the page goes. A reload (or a tab
+// closed) cannot wait for the device's worker, so what has not been written is kept by a synchronous last
+// write, and the next open of the note puts it back. The chip says `saving` for as long as anything is
+// only in memory, and a person's typing is not one write per key.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import type { Node } from '@rustyreddb/browser'
+import * as A from '@automerge/automerge'
+import type { SyncScope } from '@/lib/sync'
+import { fromBase64, toBase64 } from '@/lib/sync/base64'
+import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
+import { domError, memoryDatabase } from '@/lib/workbench/layout/test-storage'
+import type { MemoryDatabase } from '@/lib/workbench/layout/test-storage'
+import {
+  closeEngineDocuments,
+  keepOpenNotesForLeaving,
+  openEngineDocument,
+} from './document'
+import type { EngineDocumentDeps ,
+  NoteEngineDocument} from './document'
+import { blockText, pagesServer, pageWithParagraph } from './test-pages'
+import type { PagesServer } from './test-pages'
+
+const DOCUMENT = 'note-engine-1'
+const BLOCK = 'b'
+const SCOPE: SyncScope = { account: 't1:p1', tenant: 't1' }
+
+interface Device {
+  readonly nodes: Map<string, Node>
+  database: MemoryDatabase
+}
+
+/** One device: the account's database, which survives a reload. A reload gets a new handle on the same nodes. */
+function device(): Device {
+  const nodes = new Map<string, Node>()
+  return { nodes, database: memoryDatabase(nodes) }
+}
+
+/** localStorage, as far as the last write uses it. */
+function storage() {
+  const values = new Map<string, string>()
+  return {
+    values,
+    full: false,
+    get length() {
+      return values.size
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem(key: string, value: string) {
+      if (this.full) throw new DOMException('full', 'QuotaExceededError')
+      values.set(key, value)
+    },
+    removeItem: (key: string) => void values.delete(key),
+  }
+}
+type Storage = ReturnType<typeof storage>
+
+function authority(text = 'Body'): { server: PagesServer } {
+  const server = pagesServer({
+    documentId: DOCUMENT,
+    contentDigest: true,
+    page: pageWithParagraph(BLOCK, text),
+  })
+  server.position = 1n
+  return { server }
+}
+
+function mounted(
+  here: { server: PagesServer },
+  where: Device,
+  leaving: Storage | undefined,
+  scope: SyncScope = SCOPE,
+) {
+  const statuses: string[] = []
+  const deps: EngineDocumentDeps = {
+    sync: {
+      routes: here.server,
+      store: (account) =>
+        createLocalStore({
+          directory: account,
+          account,
+          open: async () => where.database,
+        }),
+      scope: async () => scope,
+      ...(leaving === undefined ? {} : { leaving }),
+    },
+    csrfToken: async () => here.server.csrf,
+    status: (_documentId, status) => {
+      statuses.push(status)
+    },
+  }
+  return { deps, statuses }
+}
+
+const text = (document: NoteEngineDocument) => blockText(document.session.doc, BLOCK)
+const type = (document: NoteEngineDocument, chars: string) =>
+  document.session.insertText(BLOCK, text(document).length, chars)
+const serverText = (here: { server: PagesServer }) => blockText(here.server.doc, BLOCK)
+const transacts = (here: { server: PagesServer }) =>
+  here.server.calls.filter((call) => call.method === 'transact').length
+
+/** The segments the device was asked to write: one per commit of the outbox. */
+const segmentWrites = (where: Device) =>
+  where.database.batches.filter((batch) =>
+    (batch.upsertNodes ?? []).some((node) => node.id.startsWith('theorem-sync:seg:')),
+  ).length
+
+/** The device's worker takes this long over a write, as a loaded machine's does. */
+function slow(where: Device, ms: number): void {
+  const mutate = where.database.mutate.bind(where.database)
+  where.database.mutate = async (batch) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return mutate(batch)
+  }
+}
+
+/** The device's worker never answers again: a write that is still under way when the page goes. */
+function hang(where: Device): void {
+  where.database.mutate = () => new Promise(() => {})
+}
+
+/** A reload: the memory goes, the device and what the page wrote to localStorage stay. */
+async function reload(where: Device): Promise<void> {
+  await closeEngineDocuments()
+  where.database = memoryDatabase(where.nodes)
+}
+
+beforeEach(async () => {
+  await closeEngineDocuments()
+})
+
+afterEach(async () => {
+  await closeEngineDocuments()
+})
+
+describe('typing is not one write per key', () => {
+  test('what is typed while a write is under way goes to the device as one write', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where, storage())
+    const document = await openEngineDocument(DOCUMENT, note.deps)
+    document.retain()
+    slow(where, 30)
+    const before = segmentWrites(where)
+
+    type(document, 'a')
+    // The device is busy with the first key while the rest are typed.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    for (const key of 'bcdefghijklmnopqrst') type(document, key)
+    await document.flush()
+
+    expect(segmentWrites(where) - before).toBeLessThanOrEqual(2)
+    expect(serverText(here)).toBe('Bodyabcdefghijklmnopqrst')
+    expect(document.state().status).toBe('idle')
+  })
+
+  test('the chip says saving for as long as a batch is only in memory, not edited', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where, storage())
+    const document = await openEngineDocument(DOCUMENT, note.deps)
+    document.retain()
+    slow(where, 20)
+    note.statuses.length = 0
+
+    type(document, 'a')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    type(document, 'b')
+    await document.flush()
+
+    // The first key reached the device while `b` still waited: that is not `pending` yet.
+    const firstPending = note.statuses.indexOf('pending')
+    const lastSaving = note.statuses.lastIndexOf('saving')
+    expect(note.statuses.slice(0, -1)).not.toContain('saved')
+    expect(firstPending === -1 || firstPending > lastSaving).toBe(true)
+    expect(note.statuses.at(-1)).toBe('saved')
+  })
+
+  test('text still in the editor is not called saved', async () => {
+    const here = authority()
+    const note = mounted(here, device(), storage())
+    const document = await openEngineDocument(DOCUMENT, note.deps)
+    document.retain()
+    note.statuses.length = 0
+
+    document.setEditing(true)
+    expect(note.statuses.at(-1)).toBe('saving')
+    document.setEditing(false)
+    expect(note.statuses.at(-1)).toBe('saved')
+  })
+})
+
+describe('a page that goes before the device has answered', () => {
+  test('keeps what only the page held, and the next open of the note puts it back', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const note = mounted(here, where, leaving)
+    const first = await openEngineDocument(DOCUMENT, note.deps)
+    first.retain()
+    hang(where)
+
+    type(first, ' X')
+    type(first, 'Y')
+    // The reload: the device's worker will never answer for these.
+    expect(first.keepForLeaving()).toBe(true)
+    expect(leaving.values.size).toBe(1)
+    const [key] = [...leaving.values.keys()]
+    expect(key).toContain(encodeURIComponent('t1:p1'))
+    expect(key).toContain(DOCUMENT)
+
+    await reload(where)
+    const second = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    expect(text(second)).toBe('Body XY')
+    // Gone from localStorage once the device has it.
+    expect(leaving.values.size).toBe(0)
+
+    await second.flush()
+    expect(serverText(here)).toBe('Body XY')
+    expect(transacts(here)).toBe(1)
+  })
+
+  test('is recovered once, however many times the record is read', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    first.keepForLeaving()
+    const record = [...leaving.values.entries()][0]!
+
+    await reload(where)
+    const second = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(transacts(here)).toBe(1)
+
+    // A page that died after the device had the batch (and after it went out) leaves the same record.
+    await reload(where)
+    leaving.values.set(record[0], record[1])
+    const third = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    await third.flush()
+    expect(text(third)).toBe('Body X')
+    expect(serverText(here)).toBe('Body X')
+    expect(transacts(here)).toBe(1)
+    expect(leaving.values.size).toBe(0)
+  })
+
+  test('is read only for the account and the note it was kept for', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    first.keepForLeaving()
+    const [key, value] = [...leaving.values.entries()][0]!
+
+    await reload(where)
+    // Another account on the same browser never reads it, whatever its key says.
+    const other: SyncScope = { account: 't2:p2', tenant: 't2' }
+    leaving.values.set(key.replace(encodeURIComponent('t1:p1'), encodeURIComponent('t2:p2')), value)
+    const stranger = await openEngineDocument(DOCUMENT, mounted(here, device(), leaving, other).deps)
+    expect(text(stranger)).toBe('Body')
+    expect(transacts(here)).toBe(0)
+    // Its own record is still there for its own account.
+    expect(leaving.values.has(key)).toBe(true)
+  })
+
+  test('does not say it is safe when the browser would not take it', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    hang(where)
+    type(document, ' X')
+    leaving.full = true
+    expect(document.keepForLeaving()).toBe(false)
+    expect(leaving.values.size).toBe(0)
+  })
+
+  test('work the device refused is exposed until the browser keeps it', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    type(document, ' X')
+    await document.flush()
+    // In this page's memory and nowhere else: leaving now would lose it.
+    expect(document.exposed).toBe(true)
+    expect(document.keepForLeaving()).toBe(true)
+    expect(document.exposed).toBe(false)
+  })
+
+  test('holds nothing back when the device already has everything', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    type(document, ' X')
+    await document.flush()
+    expect(document.keepForLeaving()).toBe(true)
+    expect(leaving.values.size).toBe(0)
+  })
+
+  test('every open note is kept when the page goes, whether or not a pane shows it', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    const release = document.retain()
+    hang(where)
+    type(document, ' X')
+    void release()
+    keepOpenNotesForLeaving()
+    expect(leaving.values.size).toBe(1)
+  })
+})
+
+describe('a batch is a run of Automerge changes', () => {
+  test('batches written one after another are one valid batch when joined', () => {
+    const base = A.change(A.init<{ text: string }>(), (draft) => {
+      draft.text = 'a'
+    })
+    const heads = A.getHeads(base)
+    const one = A.change(base, (draft) => {
+      draft.text += 'b'
+    })
+    const mid = A.getHeads(one)
+    const two = A.change(one, (draft) => {
+      draft.text += 'c'
+    })
+    const parts = [A.saveSince(one, heads), A.saveSince(two, mid)]
+    const joined = new Uint8Array(parts[0]!.length + parts[1]!.length)
+    joined.set(parts[0]!, 0)
+    joined.set(parts[1]!, parts[0]!.length)
+    const there = A.loadIncremental(A.load<{ text: string }>(A.save(base)), joined)
+    expect(there.text).toBe('abc')
+    expect(fromBase64(toBase64(joined))).toEqual(joined)
+  })
+})
