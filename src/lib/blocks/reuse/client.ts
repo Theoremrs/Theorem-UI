@@ -1,343 +1,337 @@
-// SOURCING: Typed native HTTP client for `/api/apps/v1/*` Gate Reuse endpoints
-// matching `carbon-reuse-contract.md` §2.5. Never routes through `/mcp` and
-// requires zero model/LLM access.
+// SOURCING: the typed client of Theorem's `/api/apps/v1/reuse/*` routes,
+// through this app's server proxy (routes/api/apps/v1/$.ts), with the session
+// CSRF token from lib/theorem/client. It decides nothing: authority, bases,
+// epochs and idempotency are the server's.
 import { bootstrap } from '@/lib/theorem/client'
 import { ReuseRefusalError } from './types'
 import type {
-  BlockDefinitionRevision,
-  BlockInstanceRecord,
-  BlockPlacementRecord,
-  CompositionMergeResult,
-  HeadlessExecutionResult,
-  MergeableCompositionDoc,
-  ProgramAdmissionInput,
-  ProgramAdmissionRecord,
-  PromotionAuthority,
-  PromotionImpact,
-  ReuseRefusalCode,
+  BlockInstance,
+  BlockPlacement,
+  BlockRevision,
+  DefinitionSummary,
+  FollowPolicy,
+  InvocationReceipt,
 } from './types'
 
 export interface BlockReuseClientOptions {
-  readonly baseUrl?: string
-  readonly fetchImpl?: typeof fetch
-  readonly getHeaders?: () =>
-    | Promise<Record<string, string>>
-    | Record<string, string>
+  readonly fetchImpl?: (
+    input: string,
+    init?: RequestInit,
+  ) => Promise<Response>
+  readonly csrfToken?: (force: boolean) => Promise<string | undefined>
 }
 
-export interface BlockReuseClient {
-  stageBlob(input: {
-    text?: string
-    bytesBase64?: string
-  }): Promise<{ digest: string; bytes: number }>
-  saveComposition(
-    composition: Record<string, unknown>,
-  ): Promise<Record<string, unknown>>
-  getComposition(compositionId: string): Promise<Record<string, unknown>>
-  runComposition(
-    request: Record<string, unknown>,
-  ): Promise<Record<string, unknown>>
-  getCompositionRun(
-    compositionId: string,
-    runKey: string,
-  ): Promise<Record<string, unknown>>
-
-  admitProgram(input: ProgramAdmissionInput): Promise<ProgramAdmissionRecord>
-  commitRevision(
-    revision: Record<string, unknown>,
-  ): Promise<{ revision: BlockDefinitionRevision; catalogRoot?: string }>
-  getRevision(params: {
-    definitionId: string
-    revisionId?: string
-  }): Promise<BlockDefinitionRevision>
-  forkRevision(input: {
-    sourceDefinitionId: string
-    sourceRevisionId: string
-    newDefinitionId: string
-    owner?: string
-  }): Promise<BlockDefinitionRevision>
-
-  upsertInstance(
-    input: Record<string, unknown>,
-  ): Promise<{ instance: BlockInstanceRecord }>
-  promoteOverrides(input: {
-    definitionId: string
-    instanceId: string
-    settingKeys: ReadonlyArray<string>
-    authority: PromotionAuthority
-    previewOnly?: boolean
-  }): Promise<{ impact: PromotionImpact; revision?: BlockDefinitionRevision }>
-  mutatePlacement(
-    input: Record<string, unknown>,
-  ): Promise<{ placement?: BlockPlacementRecord; removed?: boolean }>
-
-  executeHeadless(
-    input: Record<string, unknown>,
-  ): Promise<HeadlessExecutionResult>
-  rebuildProjections(): Promise<{
-    projectedAtRoot: string
-    projectedAtSeq: number
-  }>
-  mergeCompositions(input: {
-    base: MergeableCompositionDoc
-    left: MergeableCompositionDoc
-    right: MergeableCompositionDoc
-  }): Promise<CompositionMergeResult>
+export interface InvocationRecord {
+  readonly instanceId: string
+  readonly placementId?: string
+  readonly operation: string
+  readonly invocationKey: string
+  readonly expectedEpoch: number
+  readonly revisionId: string
+  readonly inputsDigest: string
+  readonly outputs: Readonly<Record<string, unknown>>
+  readonly stateSnapshot: Readonly<Record<string, unknown>>
+  readonly baseStateDigest: string
 }
 
-async function defaultHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    accept: 'application/json',
+const BASE = '/api/apps/v1/reuse'
+
+const changed = new Set<() => void>()
+
+/** Called after every write this page makes, so cached reads refresh. */
+export function onBlocksChanged(listener: () => void): () => void {
+  changed.add(listener)
+  return () => {
+    changed.delete(listener)
   }
-  try {
-    const info = await bootstrap()
-    if (info?.csrfToken) {
-      headers['x-csrf-token'] = info.csrfToken
+}
+
+const query = (params: Record<string, string | undefined>) => {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params))
+    if (value !== undefined) search.set(key, value)
+  const text = search.toString()
+  return text ? `?${text}` : ''
+}
+
+/** `effectiveRevisionId` is read inside the instance record or beside it. */
+function instanceOf(body: Record<string, unknown>): BlockInstance {
+  const record = (body.instance ?? body) as Omit<
+    BlockInstance,
+    'effectiveRevisionId'
+  > & { effectiveRevisionId?: string }
+  const effective =
+    record.effectiveRevisionId ??
+    (body.effectiveRevisionId as string | undefined) ??
+    record.revisionPin.revisionId
+  return { ...record, effectiveRevisionId: effective }
+}
+
+export function createBlockReuseClient(options: BlockReuseClientOptions = {}) {
+  const csrf =
+    options.csrfToken ??
+    (async (force: boolean) => (await bootstrap(force)).csrfToken)
+
+  async function send<T>(path: string, body?: unknown): Promise<T> {
+    const fetchImpl =
+      options.fetchImpl ??
+      ((input: string, init?: RequestInit) => fetch(input, init))
+    const key = body === undefined ? undefined : crypto.randomUUID()
+    const attempt = async (force: boolean) => {
+      const headers: Record<string, string> = { accept: 'application/json' }
+      if (key) {
+        headers['content-type'] = 'application/json'
+        headers['idempotency-key'] = key
+        const token = await csrf(force)
+        if (token) headers['x-csrf-token'] = token
+      }
+      const response = await fetchImpl(`${BASE}${path}`, {
+        method: key ? 'POST' : 'GET',
+        headers,
+        ...(key ? { body: JSON.stringify(body) } : {}),
+      })
+      const text = await response.text()
+      let parsed: Record<string, unknown> = {}
+      try {
+        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+      } catch {
+        // A proxy or gateway page is not the engine's answer.
+      }
+      return { response, parsed }
     }
-  } catch {
-    // Offline or test environments may run without bootstrap CSRF.
+    let { response, parsed } = await attempt(false)
+    // An expired CSRF token: once, with the same idempotency key. A refusal
+    // the engine named is an answer, not a session problem.
+    if (key && response.status === 403 && typeof parsed.code !== 'string')
+      ({ response, parsed } = await attempt(true))
+    if (!response.ok) {
+      const code =
+        typeof parsed.code === 'string'
+          ? parsed.code
+          : `http_${response.status}`
+      const message =
+        typeof parsed.message === 'string'
+          ? parsed.message
+          : `The server refused the request (${response.status}).`
+      throw new ReuseRefusalError(code, message, {
+        ...parsed,
+        status: response.status,
+      })
+    }
+    return parsed as T
   }
-  return headers
-}
 
-function makeIdempotencyKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID()
+  async function write<T>(path: string, body: unknown): Promise<T> {
+    const result = await send<T>(path, body)
+    for (const listener of changed) listener()
+    return result
   }
-  return `reuse-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-}
 
-async function requestJson<T>(
-  url: string,
-  init: RequestInit,
-  options: BlockReuseClientOptions,
-): Promise<T> {
-  const fetchFn = options.fetchImpl ?? globalThis.fetch
-  const extraHeaders = options.getHeaders
-    ? await options.getHeaders()
-    : await defaultHeaders()
-  const callerHeaders = (init.headers as Record<string, string> | undefined) ?? {}
-  const mergedHeaders: Record<string, string> = {
-    ...extraHeaders,
-    ...callerHeaders,
+  async function pages<T>(path: string, field: string): Promise<T[]> {
+    const all: T[] = []
+    let cursor: string | undefined
+    do {
+      const page = await send<Record<string, unknown>>(
+        `${path}${query({ cursor })}`,
+      )
+      all.push(...((page[field] as T[] | undefined) ?? []))
+      cursor = (page.nextCursor as string | undefined) || undefined
+    } while (cursor)
+    return all
   }
-  const method = (init.method ?? 'GET').toUpperCase()
-  const hasIdempotencyKey = Object.keys(mergedHeaders).some(
-    (k) => k.toLowerCase() === 'idempotency-key',
-  )
-  if (method !== 'GET' && method !== 'HEAD' && !hasIdempotencyKey) {
-    mergedHeaders['idempotency-key'] = makeIdempotencyKey()
-  }
-  const response = await fetchFn(url, {
-    ...init,
-    headers: mergedHeaders,
-  })
-  const text = await response.text()
-  const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-  if (!response.ok) {
-    const code = (
-      typeof parsed.code === 'string'
-        ? parsed.code
-        : response.status === 409
-          ? 'stale_basis_conflict'
-          : response.status === 403
-            ? 'permission_denied'
-            : 'invalid_composition'
-    ) as ReuseRefusalCode
-    const message =
-      typeof parsed.message === 'string'
-        ? parsed.message
-        : `HTTP ${response.status} calling ${url}`
-    throw new ReuseRefusalError(code, message, {
-      status: response.status,
-      ...parsed,
-    })
-  }
-  return parsed as T
-}
-
-export function createBlockReuseClient(
-  options: BlockReuseClientOptions = {},
-): BlockReuseClient {
-  const base = (options.baseUrl ?? '/api/apps/v1').replace(/\/$/, '')
 
   return {
-    stageBlob: async (input) => {
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/revisions`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ action: 'stage_blob', ...input }),
-        },
-        options,
-      )
-      return {
-        digest: String(res.digest ?? ''),
-        bytes: Number(res.bytes ?? res.byteLength ?? 0),
+    listDefinitions: () =>
+      pages<DefinitionSummary>('/revisions', 'definitions'),
+
+    /** The head and history of a definition; undefined when there is none. */
+    async findDefinition(definitionId: string) {
+      try {
+        return await send<{
+          head: BlockRevision
+          revisions: BlockRevision[]
+        }>(`/revisions${query({ definitionId })}`)
+      } catch (error) {
+        if (error instanceof ReuseRefusalError && error.details.status === 404)
+          return undefined
+        throw error
       }
     },
-    saveComposition: (composition) =>
-      requestJson(
-        `${base}/compositions`,
-        { method: 'POST', body: JSON.stringify(composition) },
-        options,
-      ),
-    getComposition: (compositionId) =>
-      requestJson(
-        `${base}/compositions?composition_id=${encodeURIComponent(compositionId)}`,
-        { method: 'GET' },
-        options,
-      ),
-    runComposition: (request) =>
-      requestJson(
-        `${base}/compositions/run`,
-        { method: 'POST', body: JSON.stringify(request) },
-        options,
-      ),
-    getCompositionRun: (compositionId, runKey) =>
-      requestJson(
-        `${base}/compositions/runs?composition_id=${encodeURIComponent(compositionId)}&run_key=${encodeURIComponent(runKey)}`,
-        { method: 'GET' },
-        options,
-      ),
-    admitProgram: (input) =>
-      requestJson(
-        `${base}/reuse/admit`,
-        { method: 'POST', body: JSON.stringify(input) },
-        options,
-      ),
-    commitRevision: (revision) => {
-      const payload =
-        typeof revision.action === 'string'
-          ? revision
-          : 'revision' in revision
-            ? { action: 'commit', ...revision }
-            : { action: 'commit', revision }
-      return requestJson(
-        `${base}/reuse/revisions`,
-        { method: 'POST', body: JSON.stringify(payload) },
-        options,
+
+    async getRevision(definitionId: string, revisionId: string) {
+      const body = await send<{ revision: BlockRevision }>(
+        `/revisions${query({ definitionId, revisionId })}`,
+      )
+      return body.revision
+    },
+
+    getBlob: (digest: string) =>
+      send<{ digest: string; text?: string }>(`/blobs${query({ digest })}`),
+
+    stageBlob: (text: string) =>
+      write<{ digest: string }>('/revisions', { action: 'stage_blob', text }),
+
+    /**
+     * `expectedBaseRevision` is the head this revision replaces; leave it out
+     * only for a definition that does not exist yet.
+     */
+    async commit(
+      revision: Record<string, unknown>,
+      expectedBaseRevision?: string,
+    ) {
+      const body = await write<{ revision: BlockRevision }>('/revisions', {
+        action: 'commit',
+        revision,
+        ...(expectedBaseRevision ? { expectedBaseRevision } : {}),
+      })
+      return body.revision
+    },
+
+    async fork(input: {
+      sourceDefinitionId: string
+      sourceRevisionId?: string
+      newDefinitionId: string
+    }) {
+      const body = await write<{ revision: BlockRevision }>('/revisions', {
+        action: 'fork',
+        ...input,
+      })
+      return body.revision
+    },
+
+    async listInstances() {
+      const records = await pages<Record<string, unknown>>(
+        '/instances',
+        'instances',
+      )
+      return records.map(instanceOf)
+    },
+
+    async getInstance(instanceId: string) {
+      return instanceOf(await send(`/instances${query({ instanceId })}`))
+    },
+
+    async createInstance(input: {
+      instanceId: string
+      definitionId: string
+      revisionId?: string
+      followPolicy?: FollowPolicy
+      settingsOverrides?: Record<string, unknown>
+    }) {
+      return instanceOf(
+        await write('/instances', {
+          action: 'create',
+          followPolicy: 'compatible',
+          settingsOverrides: {},
+          filledSlots: {},
+          initialState: {},
+          ...input,
+        }),
       )
     },
-    getRevision: async ({ definitionId, revisionId }) => {
-      const qs = new URLSearchParams({ definitionId })
-      if (revisionId) qs.set('revisionId', revisionId)
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/revisions?${qs.toString()}`,
-        { method: 'GET' },
-        options,
+
+    async updateInstance(input: {
+      instanceId: string
+      settingsOverrides?: Record<string, unknown>
+      filledSlots?: Record<string, { childInstanceId: string }>
+      advanceEpoch?: boolean
+    }) {
+      return instanceOf(
+        await write('/instances', { action: 'update', ...input }),
       )
-      return (res.revision ?? res.head ?? res) as BlockDefinitionRevision
     },
-    forkRevision: async (input) => {
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/revisions`,
-        { method: 'POST', body: JSON.stringify({ action: 'fork', ...input }) },
-        options,
+
+    previewPromotion: (input: {
+      definitionId: string
+      instanceId: string
+      settingKeys: ReadonlyArray<string>
+    }) =>
+      send<{ preview: unknown }>('/instances', {
+        action: 'preview_promotion',
+        ...input,
+      }),
+
+    promote: (input: {
+      definitionId: string
+      instanceId: string
+      settingKeys: ReadonlyArray<string>
+    }) =>
+      write<{ impact: unknown; revision?: BlockRevision }>('/instances', {
+        action: 'promote',
+        ...input,
+      }),
+
+    async listPlacements(instanceId: string) {
+      const body = await send<{ placements?: BlockPlacement[] }>(
+        `/placements${query({ instanceId })}`,
       )
-      return (res.revision ?? res) as BlockDefinitionRevision
+      return body.placements ?? []
     },
-    upsertInstance: async (input) => {
-      const payload =
-        typeof input.action === 'string'
-          ? input
-          : 'definitionId' in input || 'definition_id' in input
-            ? { action: 'create', ...input }
-            : { action: 'update', ...input }
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/instances`,
-        { method: 'POST', body: JSON.stringify(payload) },
-        options,
-      )
+
+    createPlacement: (input: {
+      placementId: string
+      instanceId: string
+      parentId: string
+      slotId: string
+      order?: number
+    }) =>
+      write<{ placement: BlockPlacement }>('/placements', {
+        action: 'create',
+        order: 0,
+        ...input,
+      }),
+
+    movePlacement: (input: {
+      placementId: string
+      parentId: string
+      slotId: string
+      order?: number
+    }) =>
+      write<{ placement: BlockPlacement }>('/placements', {
+        action: 'move',
+        order: 0,
+        ...input,
+      }),
+
+    removePlacement: (placementId: string) =>
+      write<{ removed: unknown }>('/placements', {
+        action: 'remove',
+        placementId,
+      }),
+
+    async recordInvocation(record: InvocationRecord) {
+      const body = await write<{
+        receipt: InvocationReceipt
+        instance: Record<string, unknown>
+      }>('/invocations', record)
       return {
-        instance: (res.instance ?? res) as BlockInstanceRecord,
+        receipt: body.receipt,
+        instance: instanceOf(body),
       }
     },
-    promoteOverrides: async (input) => {
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/instances`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ action: 'promote', ...input }),
-        },
-        options,
-      )
-      const promotion = res.promotion as
-        | { preview?: unknown; newRevision?: unknown }
-        | undefined
-      const impact = (res.impact ??
-        res.preview ??
-        promotion?.preview) as PromotionImpact
-      const revision = (res.revision ?? promotion?.newRevision) as
-        | BlockDefinitionRevision
-        | undefined
-      return revision ? { impact, revision } : { impact }
-    },
-    mutatePlacement: async (input) => {
-      const payload =
-        typeof input.action === 'string'
-          ? input
-          : { action: 'create', ...input }
-      const res = await requestJson<Record<string, unknown>>(
-        `${base}/reuse/placements`,
-        { method: 'POST', body: JSON.stringify(payload) },
-        options,
-      )
-      return {
-        ...(res.placement
-          ? { placement: res.placement as BlockPlacementRecord }
-          : {}),
-        ...(res.removed !== undefined
-          ? { removed: Boolean(res.removed) }
-          : {}),
-      }
-    },
-    executeHeadless: (input) => {
-      const payload =
-        'target' in input
-          ? input
-          : 'definitionId' in input && 'revisionId' in input
-            ? {
-                target: {
-                  targetKind: 'revision_pin',
-                  definitionId: input.definitionId,
-                  revisionId: input.revisionId,
-                },
-                operation:
-                  typeof input.operation === 'string' ? input.operation : 'run',
-                ...input,
-              }
-            : input
-      return requestJson(
-        `${base}/reuse/execute`,
-        { method: 'POST', body: JSON.stringify(payload) },
-        options,
-      )
-    },
+
+    admit: (program: Record<string, unknown>) =>
+      write<Record<string, unknown>>('/admit', program),
+
+    /** Server-run implementations only; a source bundle is refused there. */
+    execute: (request: Record<string, unknown>) =>
+      send<Record<string, unknown>>('/execute', request),
+
     rebuildProjections: () =>
-      requestJson(
-        `${base}/reuse/projections/rebuild`,
-        { method: 'POST', body: JSON.stringify({}) },
-        options,
-      ),
-    mergeCompositions: (input) =>
-      requestJson(
-        `${base}/reuse/merge`,
-        { method: 'POST', body: JSON.stringify(input) },
-        options,
-      ),
+      write<Record<string, unknown>>('/projections/rebuild', {}),
+
+    merge: (input: { base: unknown; left: unknown; right: unknown }) =>
+      send<Record<string, unknown>>('/merge', input),
   }
 }
 
-let reuseClientOverride: BlockReuseClient | undefined
+export type BlockReuseClient = ReturnType<typeof createBlockReuseClient>
 
-export function setBlockReuseClientOverride(
-  client: BlockReuseClient | undefined,
-): void {
-  reuseClientOverride = client
-}
+let shared: BlockReuseClient | undefined
 
-export function getBlockReuseClient(): BlockReuseClient {
-  return reuseClientOverride ?? createBlockReuseClient()
+export const getBlockReuseClient = (): BlockReuseClient =>
+  (shared ??= createBlockReuseClient())
+
+export function setBlockReuseClientOverride(client?: BlockReuseClient): void {
+  shared = client
 }

@@ -8,10 +8,10 @@
 //   preserving operation identity, cancellation (`AbortSignal` + `activationEpoch`),
 //   child failure containment (`child_step_failed`), resource limits, and exact
 //   subscription cleanup back to baseline 0.
-import { executeQuickJsFunction } from './quickjs-runner'
+import type { LeafRunner } from './sandbox'
 import { ReuseRefusalError } from './types'
 import type {
-  BlockDefinitionRevision,
+  LoadedBlock,
   BlockPortSpec,
   BlockWireEdge,
   CompositionGraphSpec,
@@ -22,11 +22,10 @@ import type {
 } from './types'
 
 export interface RevisionResolver {
-  getRevision(
+  readonly getRevision: (
     definitionId: string,
     revisionId: string,
-  ): BlockDefinitionRevision | undefined
-  getLatestRevision(definitionId: string): BlockDefinitionRevision | undefined
+  ) => LoadedBlock | undefined
 }
 
 export interface GraphValidationResult {
@@ -299,6 +298,10 @@ export function validateCompositionGraph(
 }
 
 export interface HeadlessExecuteOptions {
+  /** Where a leaf function runs: a sandbox, never this thread. */
+  readonly runLeaf: LeafRunner
+  /** The block's own state, handed to a leaf operation. */
+  readonly state?: unknown
   readonly operationName?: string
   readonly operationId?: string
   readonly settings?: Readonly<Record<string, unknown>>
@@ -353,7 +356,7 @@ function checkFence(options: HeadlessExecuteOptions, context: string): void {
 }
 
 /**
- * Executes a pinned `BlockDefinitionRevision` headlessly — whether it is a
+ * Executes a pinned `LoadedBlock` headlessly — whether it is a
  * `"value"`, `"headless_function"`, `"visual_component"` with pure export,
  * `"source_project"` with verified export, or an arbitrarily nested
  * `compositionGraph` (`C3 -> C2 -> extracted function`).
@@ -367,7 +370,7 @@ export async function executeRevisionHeadless(
   resolver: RevisionResolver,
   pin: { readonly definitionId: string; readonly revisionId: string },
   input: unknown,
-  options: HeadlessExecuteOptions = {},
+  options: HeadlessExecuteOptions,
   internalState: {
     readonly depth?: number
     readonly memberPath?: ReadonlyArray<string>
@@ -675,6 +678,7 @@ export async function executeRevisionHeadless(
                 operationName: node.operation ?? node.exportName,
                 operationId: `${operationId}/${node.nodeId}`,
                 settings: nodeSettings,
+                state: undefined,
                 steps: 1,
                 stepInputs: undefined,
               },
@@ -785,14 +789,14 @@ export async function executeRevisionHeadless(
         ? options.operationName
         : rev.exportFunction ?? opDecl?.name ?? 'default')
 
-    const runRes = await executeQuickJsFunction({
+    const runRes = await options.runLeaf({
       files: rev.files,
       entryPoint: rev.entryPoint,
       exportName,
       arg: input,
       settings: mergedSettings,
+      state: options.state,
       options: {
-        timeoutMs: options.limits?.timeoutMs,
         memoryLimitBytes: options.limits?.memoryLimitBytes,
         maxStackSizeBytes: options.limits?.maxStackSizeBytes,
       },

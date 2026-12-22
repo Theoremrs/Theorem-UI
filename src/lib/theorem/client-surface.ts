@@ -31,8 +31,7 @@ export function clientSurfaceTurnOptions() {
   const kit = kitTurnOptions()
   const customize = customizeTurnOptions()
   const blockReuse = blockReuseTurnOptions()
-  return {
-    clientOperations: [
+  const operations = [
       ...('clientOperations' in kit ? kit.clientOperations : []),
       ...appTurnOptions().clientOperations,
       ...pythonTurnOptions().clientOperations,
@@ -41,8 +40,14 @@ export function clientSurfaceTurnOptions() {
       ...workbenchTurnOptions().clientOperations,
       ...generativeTurnOptions().clientOperations,
       ...(customize.clientOperations ?? []),
-      ...(blockReuse.clientOperations ?? []),
-    ],
+  ]
+  // Blocks are offered whenever there is room under the cap.
+  const reuse = blockReuse.clientOperations ?? []
+  return {
+    clientOperations:
+      operations.length + reuse.length <= 20
+        ? [...operations, ...reuse]
+        : operations,
     clientSurface: {
       ...('clientSurface' in kit ? kit.clientSurface : { revision: 0 }),
       capabilities: [...DISPLAYED_CAPABILITIES],

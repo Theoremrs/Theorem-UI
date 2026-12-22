@@ -1,20 +1,28 @@
-// SOURCING: Mounted React DOM tests (`happy-dom`) for Gate Reuse
-// (`BS-012`, `BS-014`) and Customize extraction + reauth polish:
-// - Mounts instance `I` twice (`P_I1`, `P_I2`) and independent instance `J` once (`P_J`).
-// - Verifies single-owner invocation, live sync across `P_I1` & `P_I2`, full isolation of `J`.
-// - Verifies shutdown + fresh catalog hydration/reopen + repeat invocation.
-// - Verifies `movePlacement`, `removePlacement` subscription cleanup & slot survival.
-// - Verifies `"Extract as block"` in `CustomizeHostBar` and `CustomizeDrawer`.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { act } from 'react'
-import { cleanup, render, waitFor } from '../../../test/workspace'
+// Mounted: the "Reusable block" module on real vault pages and the offer after
+// an extraction, against fake-server.ts. Each run goes through a real worker.
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useParams,
+} from '@tanstack/react-router'
+import { act, useState } from 'react'
+import { cleanup, fakeWorkspace, render, waitFor } from '../../../test/workspace'
 import { CustomizeDrawer } from '@/components/customize/customize-drawer'
 import { CustomizeHostBar } from '@/components/customize/customize-host-bar'
-import {
-  BlockReuseCatalog,
-  createMemoryReuseStorage,
-  useBlockReuseStore,
-} from '@/lib/blocks/reuse'
+import { BlockExtractedOffer } from '@/components/blocks/reuse-placements-offer'
+import '@/components/pages/builtins'
+import { VaultPage } from '@/components/pages/page-view'
+import { useReleaseRemovedBlocks } from '@/components/pages/reusable-block-release'
+import { setBlockReuseClientOverride } from '@/lib/blocks/reuse/client'
+import { fakeReuseServer } from '@/lib/blocks/reuse/fake-server'
+import { ensurePlacement } from '@/lib/blocks/reuse/placements'
+import { GROUPER, bundleOf } from '@/lib/blocks/reuse/reuse-test-bundle'
+import { useBlockReuseStore } from '@/lib/blocks/reuse/store'
 import { buildArtifactBundle } from '@/lib/customize/authoring'
 import {
   GENESIS_CURSOR,
@@ -23,303 +31,340 @@ import {
   REVIEW_ROLE_VERSION,
 } from '@/lib/customize/contracts'
 import { useCustomizeStore } from '@/lib/customize/store'
-import { BlockPlacementView } from './block-placement-view'
+import { pageText } from '@/lib/modules/contract'
+import type { LayoutData } from '@/lib/modules/contract'
+import { usePageDrafts } from '@/lib/modules/drafts'
+import { newPage } from '@/lib/modules/layout'
+import * as modules from '@/lib/modules/store'
+import { bootstrap } from '@/lib/theorem/client'
 
-const GROUPER_JS = `
-export function groupChanges(input, settings) {
-  var otherLabel = (settings && settings.otherLabel) || 'Other';
-  var files = Array.isArray(input) ? input : [];
-  var groups = {};
-  for (var i = 0; i < files.length; i++) {
-    var p = files[i];
-    var parts = p.split('/');
-    var key = parts.length > 1 ? parts[0] : otherLabel;
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(p);
-  }
-  return { groups: groups, label: otherLabel };
-}
-`
+let server: ReturnType<typeof fakeReuseServer>
+let vault: { mockRestore: () => void } | undefined
 
 beforeEach(() => {
-  useCustomizeStore.getState().reset()
+  server = fakeReuseServer()
+  server.install()
   useBlockReuseStore.getState().reset()
+  useCustomizeStore.getState().reset()
+  usePageDrafts.setState({ drafts: {} })
 })
 
 afterEach(() => {
   cleanup()
-  useCustomizeStore.getState().reset()
-  useBlockReuseStore.getState().reset()
+  vault?.mockRestore()
+  setBlockReuseClientOverride()
 })
 
-describe('BS-012 Mounted React Multi-Placement: Instance I twice (P_I1, P_I2) vs Instance J once (P_J)', () => {
-  test('invoking & editing through P_I1 updates P_I2 identically, invokes owner once, isolates J, and survives shutdown/reopen', async () => {
-    const storage = createMemoryReuseStorage()
-    const catalog = new BlockReuseCatalog({ storage })
-    const bundle = await buildArtifactBundle({
-      moduleId: 'user.mounted-grouper',
-      version: '1.0.0',
-      roleId: REVIEW_ROLE_ID,
-      roleVersion: REVIEW_ROLE_VERSION,
-      entryPoint: 'index.js',
-      exportFunction: 'groupChanges',
-      files: {
-        'index.js': GROUPER_JS,
-        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
-      },
-      settingsSchema: [
-        { name: 'otherLabel', label: 'Root label', kind: 'text', default: 'Other' },
-      ],
-      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
+const PAGE = 'Pages/desk.page.json'
+
+const block = (id: string, blockInstance: string) => ({
+  type: 'theorem.block.reusable',
+  props: { id, blockInstance },
+})
+
+const layoutOf = (content: LayoutData['content']): LayoutData => ({
+  root: { props: {} },
+  content,
+})
+
+async function deskPage(content: LayoutData['content']) {
+  const { client } = fakeWorkspace({
+    [PAGE]: pageText({ ...newPage('Desk'), layout: layoutOf(content) }),
+  })
+  vault = spyOn(modules, 'useVaultClient').mockReturnValue({
+    client,
+    isPending: false,
+    missing: '',
+  })
+  const entry = (await client.tree()).find((one) => one.path === PAGE)!
+  return () => render(<VaultPage client={client} entryId={entry.id} />)
+}
+
+async function seeded(source?: string) {
+  await useBlockReuseStore.getState().extractCustomizeBundle({
+    bundle: await bundleOf('user.g', source),
+  })
+  for (const instanceId of ['i1', 'j1'])
+    await server.client.createInstance({
+      instanceId,
+      definitionId: 'block.user.g',
     })
+}
 
-    const extracted = await catalog.extractFromCustomizeBundle({
-      bundle,
-      definitionId: 'block.mounted-grouper',
+const views = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLElement>('[data-slot="block-placement"]'),
+]
+const output = (view: HTMLElement) =>
+  view.querySelector('[data-slot="placement-output"]')!.textContent
+/** Until the expectations in `check` hold. */
+const settle = (check: () => void) =>
+  waitFor(
+    () => {
+      check()
+      return true
+    },
+    { timeout: 8000 },
+  )
+
+async function type(element: HTMLElement, value: string) {
+  await act(async () => {
+    const prototype = Object.getPrototypeOf(element) as object
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value)
+    element.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function press(element: Element) {
+  await act(async () => {
+    ;(element as HTMLElement).click()
+  })
+}
+
+const refresh = (view: HTMLElement) =>
+  press(view.querySelector('[data-operation-name="refresh"]')!)
+
+describe('a block placed on a page', () => {
+  test('two places of one copy agree, a separate copy does not move, and a reload keeps both without duplicate placements', async () => {
+    await seeded()
+    const open = await deskPage([
+      block('one', 'i1'),
+      block('two', 'i1'),
+      block('three', 'j1'),
+    ])
+    const first = await open()
+    await settle(() => {
+      expect(views(first.container)).toHaveLength(3)
+      expect(server.placements.size).toBe(3)
+      expect(views(first.container).every((v) => v.dataset.placementId)).toBe(true)
     })
-    catalog.createInstance({ instanceId: 'I', definitionId: extracted.definitionId })
-    catalog.createInstance({ instanceId: 'J', definitionId: extracted.definitionId })
-    catalog.createPlacement({
-      placementId: 'P_I1',
-      instanceId: 'I',
-      parentId: 'panel-a',
-      slotId: 'top',
-    })
-    catalog.createPlacement({
-      placementId: 'P_I2',
-      instanceId: 'I',
-      parentId: 'panel-b',
-      slotId: 'bottom',
-    })
-    catalog.createPlacement({
-      placementId: 'P_J',
-      instanceId: 'J',
-      parentId: 'panel-c',
-      slotId: 'aside',
-    })
+    const [a, b, c] = views(first.container)
 
-    const recordsI = ['README.md', 'src/main.rs', 'src/util/fmt.rs']
-    const recordsJ = ['CHANGELOG.md', 'docs/intro.md']
-    let ownerReceiptsForI = 0
-
-    const view = await render(
-      <div>
-        <BlockPlacementView
-          catalog={catalog}
-          placementId="P_I1"
-          operationInput={recordsI}
-          onInvocation={() => {
-            ownerReceiptsForI += 1
-          }}
-        />
-        <BlockPlacementView
-          catalog={catalog}
-          placementId="P_I2"
-          operationInput={recordsI}
-        />
-        <BlockPlacementView
-          catalog={catalog}
-          placementId="P_J"
-          operationInput={recordsJ}
-        />
-      </div>,
-    )
-
-    const pI1 = () =>
-      view.container.querySelector('[data-placement-id="P_I1"]')!
-    const pI2 = () =>
-      view.container.querySelector('[data-placement-id="P_I2"]')!
-    const pJ = () =>
-      view.container.querySelector('[data-placement-id="P_J"]')!
-
-    // Distinct remapped member IDs in DOM
-    expect(
-      pI1().querySelector('[data-slot="placement-members"]')?.textContent,
-    ).toContain('I::grouper')
-    expect(
-      pJ().querySelector('[data-slot="placement-members"]')?.textContent,
-    ).toContain('J::grouper')
-
-    // Change otherLabel setting on P_I1 via real DOM input
-    const inputI1 = pI1().querySelector<HTMLInputElement>(
-      'input[data-setting-name="otherLabel"]',
-    )!
+    const label = a!.querySelector<HTMLInputElement>('[data-setting-name="otherLabel"]')!
+    await type(label, 'Top')
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value',
-      )?.set
-      setter?.call(inputI1, 'TopFiles')
-      inputI1.dispatchEvent(new Event('input', { bubbles: true }))
-      inputI1.dispatchEvent(new Event('change', { bubbles: true }))
+      label.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
-
-    // P_I2 reflects TopFiles immediately; J remains Other
-    const inputI2 = pI2().querySelector<HTMLInputElement>(
-      'input[data-setting-name="otherLabel"]',
-    )!
-    const inputJ = pJ().querySelector<HTMLInputElement>(
-      'input[data-setting-name="otherLabel"]',
-    )!
-    expect(inputI2.value).toBe('TopFiles')
-    expect(inputJ.value).toBe('Other')
-
-    // Click `refresh` button on P_I1
-    const refreshBtnI1 = pI1().querySelector<HTMLButtonElement>(
-      'button[data-operation-name="refresh"]',
-    )!
-    await act(async () => {
-      refreshBtnI1.click()
-    })
-    await waitFor(() =>
-      pI1()
-        .querySelector('[data-slot="invocation-count"]')
-        ?.textContent?.includes('invocations: 1'),
+    await settle(() =>
+      expect(
+        b!.querySelector<HTMLInputElement>('[data-setting-name="otherLabel"]')!.value,
+      ).toBe('Top'),
     )
+    await type(a!.querySelector('textarea')!, '{"files":["README.md","src/x.rs"]}')
+    await refresh(a!)
+    await settle(() => expect(output(b!)).toContain('"Top":["README.md"]'))
+    expect(output(a!)).toBe(output(b!))
+    expect(output(c!)).toBe('No result yet')
+    expect(server.receipts.size).toBe(1)
 
-    // Owner invoked EXACTLY ONCE; P_I1 and P_I2 agree identically; J untouched!
-    expect(ownerReceiptsForI).toBe(1)
-    expect(catalog.getInstance('I')?.invocationCount).toBe(1)
-    expect(catalog.getInstance('J')?.invocationCount).toBe(0)
-    const outI1 = pI1().querySelector('[data-slot="placement-output"]')?.textContent
-    const outI2 = pI2().querySelector('[data-slot="placement-output"]')?.textContent
-    const outJ = pJ().querySelector('[data-slot="placement-output"]')?.textContent
-    expect(outI1).toBe(outI2)
-    expect(outI1).toContain('"TopFiles":["README.md"]')
-    expect(outJ).toContain('No output yet')
-
-    // Full unmount (shutdown) releases all subscriptions back to 0
     cleanup()
-    expect(catalog.activeSubscriptionCount()).toBe(0)
+    const again = await open()
+    await settle(() => {
+      const [x, y, z] = views(again.container)
+      expect(output(x!)).toContain('"Top":["README.md"]')
+      expect(output(y!)).toBe(output(x!))
+      expect(output(z!)).toBe('No result yet')
+    })
+    expect(server.placements.size).toBe(3)
+  }, 30_000)
 
-    // Fresh catalog hydrated from durable storage (reopen)
-    const reopened = new BlockReuseCatalog({ storage })
-    const view2 = await render(
-      <div>
-        <BlockPlacementView
-          catalog={reopened}
-          placementId="P_I1"
-          operationInput={recordsI}
-        />
-        <BlockPlacementView
-          catalog={reopened}
-          placementId="P_I2"
-          operationInput={recordsI}
-        />
-        <BlockPlacementView
-          catalog={reopened}
-          placementId="P_J"
-          operationInput={recordsJ}
-        />
-      </div>,
+  test('an async failure is shown and nothing is recorded', async () => {
+    await seeded(
+      'export async function groupChanges(input) { if (input && input.fail) throw new Error("no such file"); return 1 }',
     )
+    const open = await deskPage([block('one', 'i1')])
+    const page = await open()
+    await settle(() => expect(views(page.container)).toHaveLength(1))
+    const [view] = views(page.container)
+    await type(view!.querySelector('textarea')!, '{"fail":true}')
+    await refresh(view!)
+    await settle(() =>
+      expect(view!.querySelector('[role="alert"]')?.textContent).toContain('no such file'),
+    )
+    expect(server.receipts.size).toBe(0)
+  }, 30_000)
 
-    const pI1b = view2.container.querySelector('[data-placement-id="P_I1"]')!
-    const pI2b = view2.container.querySelector('[data-placement-id="P_I2"]')!
-    const pJb = view2.container.querySelector('[data-placement-id="P_J"]')!
+  test('a refused recording says why and reloads the copy', async () => {
+    await seeded()
+    const open = await deskPage([block('one', 'i1')])
+    const page = await open()
+    await settle(() => expect(views(page.container)).toHaveLength(1))
+    const [view] = views(page.container)
+    server.state.beforeRecord = () => {
+      server.state.beforeRecord = undefined
+      const held = server.instances.get('i1')!
+      server.instances.set('i1', { ...held, activationEpoch: held.activationEpoch + 1 })
+    }
+    const reads = () => server.requests.filter((r) => r.includes('instanceId=i1')).length
+    const before = reads()
+    await refresh(view!)
+    await settle(() =>
+      expect(view!.querySelector('[role="alert"]')?.textContent).toContain('restarted'),
+    )
+    expect(reads()).toBeGreaterThan(before)
+    expect(output(view!)).toBe('No result yet')
+  }, 30_000)
 
-    // P_I1 & P_I2 still agree on persisted state and setting after reopen
-    expect(
-      pI1b.querySelector('[data-slot="placement-output"]')?.textContent,
-    ).toBe(pI2b.querySelector('[data-slot="placement-output"]')?.textContent)
-    expect(
-      pI1b.querySelector('[data-slot="placement-output"]')?.textContent,
-    ).toContain('"TopFiles":["README.md"]')
-    expect(
-      pJb.querySelector('[data-slot="placement-output"]')?.textContent,
-    ).toContain('No output yet')
+  test('leaving the page stops a run, and its placement stays', async () => {
+    // Slow, then done: left alone it records; only the abort stops that.
+    await seeded(
+      'export function groupChanges(input) { if (input && input.slow) { var end = Date.now() + 1500; while (Date.now() < end) {} } return 1 }',
+    )
+    const open = await deskPage([block('one', 'i1')])
+    const page = await open()
+    await settle(() => expect(server.placements.size).toBe(1))
+    const [view] = views(page.container)
+    await type(view!.querySelector('textarea')!, '{"slow":true}')
+    await refresh(view!)
+    await settle(() => expect(server.receipts.size).toBe(1))
+    await refresh(view!)
+    await settle(() => expect(view!.textContent).toContain('Running'))
+    cleanup()
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+    expect(server.receipts.size).toBe(1)
+    expect(server.placements.size).toBe(1)
+  }, 30_000)
 
-    // Invoke refresh through P_J independently after reopen
-    const refreshBtnJ = pJb.querySelector<HTMLButtonElement>(
-      'button[data-operation-name="refresh"]',
+  test('an empty module offers your blocks, and a new copy is placed', async () => {
+    await seeded()
+    const open = await deskPage([block('one', '')])
+    const page = await open()
+    await settle(() =>
+      expect(page.container.querySelector('[data-new-from="block.user.g"]')).not.toBeNull(),
+    )
+    await press(page.container.querySelector('[data-new-from="block.user.g"]')!)
+    await settle(() => expect(views(page.container)).toHaveLength(1))
+    await settle(() => expect(server.placements.size).toBe(1))
+    expect(server.instances.size).toBe(3)
+  }, 30_000)
+
+  test('choosing a different block frees the place once the page is saved', async () => {
+    await seeded()
+    const open = await deskPage([block('one', 'i1')])
+    const page = await open()
+    await settle(() => expect(server.placements.size).toBe(1))
+    const choose = [...page.container.querySelectorAll('button')].find((button) =>
+      button.textContent.includes('Choose a different block'),
     )!
-    await act(async () => {
-      refreshBtnJ.click()
-    })
-    await waitFor(() =>
-      pJb
-        .querySelector('[data-slot="invocation-count"]')
-        ?.textContent?.includes('invocations: 1'),
+    await press(choose)
+    await settle(() =>
+      expect(page.container.querySelector('[data-use-instance="j1"]')).not.toBeNull(),
     )
-    expect(
-      pJb.querySelector('[data-slot="placement-output"]')?.textContent,
-    ).toContain('"Other":["CHANGELOG.md"]')
-    // I still at 1 invocation and TopFiles
-    expect(reopened.getInstance('I')?.invocationCount).toBe(1)
-  })
+    // Not saved yet: discarding the change must find the place as it was.
+    expect(server.placements.size).toBe(1)
+    await press(
+      [...page.container.querySelectorAll('button')].find(
+        (button) => button.textContent.trim() === 'Save',
+      )!,
+    )
+    await settle(() => expect(server.placements.size).toBe(0))
+    await press(page.container.querySelector('[data-use-instance="j1"]')!)
+    await settle(() =>
+      expect([...server.placements.values()].map((p) => p.instanceId)).toEqual(['j1']),
+    )
+  }, 30_000)
+
+  test("the next person signed in on this page never sees the last one's block", async () => {
+    await seeded()
+    const { happyDOM } = window as unknown as { happyDOM: { setURL: (url: string) => void } }
+    happyDOM.setURL('https://blocks.test/')
+    const original = window.fetch
+    const signIn = async (principalId: string) => {
+      window.fetch = Object.assign(
+        async () =>
+          Response.json({
+            schema: 'theorem.chat.bootstrap.v1',
+            tenantId: 't',
+            principalId,
+            csrfToken: 'synthetic',
+            projects: { items: [] },
+          }),
+        { preconnect: original.preconnect },
+      )
+      try {
+        await act(async () => void (await bootstrap(true)))
+      } finally {
+        window.fetch = original
+      }
+    }
+    await signIn('a')
+    const open = await deskPage([block('one', 'i1')])
+    const page = await open()
+    await settle(() => expect(views(page.container)).toHaveLength(1))
+    useBlockReuseStore.setState({ lastExtracted: { definitionId: 'block.user.g' } as never })
+    server.instances.delete('i1') // the server has no such block for person b
+    await signIn('b')
+    expect(views(page.container)).toHaveLength(0)
+    await settle(() =>
+      expect(page.container.querySelector('[role="alert"]')).not.toBeNull(),
+    )
+    expect(useBlockReuseStore.getState().lastExtracted).toBeNull()
+  }, 30_000)
 })
 
-describe('BS-014 Mounted Placement Move/Remove & Optional Slot Preservation', () => {
-  test('moving P_I1 and removing P_I2 preserves shared instance I, state, and filled optional slot while cleaning subscriptions', async () => {
-    const catalog = new BlockReuseCatalog()
-    const bundle = await buildArtifactBundle({
-      moduleId: 'user.slotted-grouper',
-      version: '1.0.0',
-      roleId: REVIEW_ROLE_ID,
-      roleVersion: REVIEW_ROLE_VERSION,
-      entryPoint: 'index.js',
-      exportFunction: 'groupChanges',
-      files: {
-        'index.js': GROUPER_JS,
-        'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
-      },
-      settingsSchema: [
-        { name: 'otherLabel', label: 'Root label', kind: 'text', default: 'Other' },
-      ],
-      declaredOperations: [...REVIEW_REQUIRED_OPERATIONS],
-    })
-    const extracted = await catalog.extractFromCustomizeBundle({
-      bundle,
-      definitionId: 'block.slotted',
-    })
-    catalog.createInstance({ instanceId: 'I', definitionId: extracted.definitionId })
-    catalog.fillInstanceSlot('I', 'headerExtra', 'badge-child-99')
-    catalog.createPlacement({
-      placementId: 'P_I1',
-      instanceId: 'I',
-      parentId: 'pane-1',
-      slotId: 'left',
-    })
-    catalog.createPlacement({
-      placementId: 'P_I2',
-      instanceId: 'I',
-      parentId: 'pane-2',
-      slotId: 'right',
-    })
-
-    const view = await render(
-      <div>
-        <BlockPlacementView catalog={catalog} placementId="P_I1" />
-        <BlockPlacementView catalog={catalog} placementId="P_I2" />
-      </div>,
+test('saving a page without a module removes that placement only', async () => {
+  await seeded()
+  for (const module of ['one', 'two'])
+    await ensurePlacement(server.client, 'i1', PAGE, module)
+  // The layout changes by state, so the watcher stays mounted across the save.
+  let save = (_layout: LayoutData) => {}
+  function Saved() {
+    const [layout, setLayout] = useState(() =>
+      layoutOf([block('one', 'i1'), block('two', 'i1')]),
     )
-
-    expect(catalog.placementSubscriptionCount('P_I1')).toBe(1)
-    expect(catalog.placementSubscriptionCount('P_I2')).toBe(1)
-
-    // Move P_I1 and remove P_I2
-    await act(async () => {
-      catalog.movePlacement('P_I1', { parentId: 'pane-9', slotId: 'dock' })
-      catalog.removePlacement('P_I2')
-    })
-
-    const pI1 = view.container.querySelector('[data-placement-id="P_I1"]')!
-    expect(pI1.getAttribute('data-parent-id')).toBe('pane-9')
-    expect(pI1.getAttribute('data-slot-id')).toBe('dock')
-    expect(
-      pI1.querySelector('[data-filled-slot-id="headerExtra"]')?.getAttribute(
-        'data-child-instance-id',
-      ),
-    ).toBe('badge-child-99')
-    expect(catalog.placementSubscriptionCount('P_I2')).toBe(0)
-    expect(
-      view.container.querySelector('[data-slot="block-placement-missing"]'),
-    ).not.toBeNull()
-    expect(catalog.getInstance('I')?.filledSlots.headerExtra).toEqual({
-      childInstanceId: 'badge-child-99',
-    })
-  })
+    save = setLayout
+    useReleaseRemovedBlocks(PAGE, layout)
+    return null
+  }
+  await render(<Saved />)
+  expect(server.placements.size).toBe(2)
+  await act(async () => save(layoutOf([block('two', 'i1')])))
+  await settle(() => expect(server.placements.size).toBe(1))
+  expect(server.instances.has('i1')).toBe(true)
 })
+
+test('after Extract, "Place on a page" leads to the block on a new page', async () => {
+  const { client } = fakeWorkspace({})
+  vault = spyOn(modules, 'useVaultClient').mockReturnValue({
+    client,
+    isPending: false,
+    missing: '',
+  })
+  await useBlockReuseStore.getState().extractCustomizeBundle({
+    bundle: await bundleOf('user.review-grouper'),
+  })
+
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <Outlet />
+        <BlockExtractedOffer />
+      </>
+    ),
+  })
+  const home = createRoute({ getParentRoute: () => root, path: '/', component: () => null })
+  const pageRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/pages/$pageId',
+    component: function Opened() {
+      return <VaultPage client={client} entryId={String(useParams({ strict: false }).pageId)} />
+    },
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([home, pageRoute]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  const app = await render(<RouterProvider router={router as never} />)
+
+  await settle(() =>
+    expect(app.container.querySelector('[data-slot="place-on-page"]')).not.toBeNull(),
+  )
+  await press(app.container.querySelector('[data-slot="place-on-page"]')!)
+  await settle(() => expect(views(app.container)).toHaveLength(1))
+  await settle(() => expect(server.placements.size).toBe(1))
+  await refresh(views(app.container)[0]!)
+  await settle(() => expect(output(views(app.container)[0]!)).toBe('{}'))
+  expect(app.container.querySelector('[data-slot="block-offer"]')).toBeNull()
+}, 30_000)
 
 describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
   test('CustomizeHostBar exposes Extract as block button when customized and CustomizeDrawer extracts active draft into BlockReuseStore', async () => {
@@ -362,7 +407,7 @@ describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
       entryPoint: 'index.js',
       exportFunction: 'groupChanges',
       files: {
-        'index.js': GROUPER_JS,
+        'index.js': GROUPER,
         'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
       },
       settingsSchema: [
@@ -435,7 +480,10 @@ describe('UI Extraction Action in CustomizeHostBar & CustomizeDrawer', () => {
     await act(async () => {
       extractDrawerBtn?.click()
     })
-    await waitFor(() => useBlockReuseStore.getState().lastExtracted !== null)
+    await settle(() =>
+      expect(useBlockReuseStore.getState().lastExtracted).not.toBeNull(),
+    )
+    expect(server.definitions.has('block.user.drawer-extract-demo')).toBe(true)
     expect(useBlockReuseStore.getState().lastExtracted?.definitionId).toBe(
       'block.user.drawer-extract-demo',
     )

@@ -1,82 +1,30 @@
-// SOURCING: Zustand store exposing the live durable `BlockReuseCatalog` for UI
-// surfaces (`CustomizeHostBar`, `CustomizeDrawer`, `<BlockPlacementView>`) and
-// public agent operations (`blocks.reuse`).
+// SOURCING: Zustand, for the one piece of page state reuse has: the block just
+// extracted, which Customize reads and the "Place on a page" offer shows. The
+// catalog itself is the server's.
 import { create } from 'zustand'
-import type { CustomizeArtifactBundle } from '@/lib/customize/contracts'
-import {
-  BlockReuseCatalog,
-  createLocalStorageReuseAdapter,
-} from './catalog'
-import type { BlockReuseStorageAdapter } from './catalog'
-import type { BlockDefinitionRevision } from './types'
+import { getBlockReuseClient } from './client'
+import { extractBlock } from './extract'
+import type { ExtractInput } from './extract'
+import { onBlockOwnerChange } from './owner'
+import type { BlockRevision } from './types'
 
 interface BlockReuseStoreState {
-  catalog: BlockReuseCatalog
-  version: number
-  activeForTurn: boolean
-  lastExtracted: BlockDefinitionRevision | null
-
-  setActiveForTurn: (active: boolean) => void
-  extractCustomizeBundle: (input: {
-    readonly bundle: CustomizeArtifactBundle
-    readonly definitionId?: string
-    readonly settingsOverrides?: Readonly<Record<string, unknown>>
-    readonly exportedOperations?: ReadonlyArray<string>
-  }) => Promise<BlockDefinitionRevision>
-  replaceCatalog: (storage?: BlockReuseStorageAdapter) => BlockReuseCatalog
+  lastExtracted: BlockRevision | null
+  extractCustomizeBundle: (input: ExtractInput) => Promise<BlockRevision>
+  dismissExtracted: () => void
   reset: () => void
 }
 
-function createDefaultCatalog(): BlockReuseCatalog {
-  return new BlockReuseCatalog({
-    storage: createLocalStorageReuseAdapter(),
-  })
-}
+export const useBlockReuseStore = create<BlockReuseStoreState>()((set) => ({
+  lastExtracted: null,
+  extractCustomizeBundle: async (input) => {
+    const revision = await extractBlock(getBlockReuseClient(), input)
+    set({ lastExtracted: revision })
+    return revision
+  },
+  dismissExtracted: () => set({ lastExtracted: null }),
+  reset: () => set({ lastExtracted: null }),
+}))
 
-export const useBlockReuseStore = create<BlockReuseStoreState>()(
-  (set, get) => ({
-    catalog: createDefaultCatalog(),
-    version: 0,
-    activeForTurn: false,
-    lastExtracted: null,
-
-    setActiveForTurn: (active) => set({ activeForTurn: active }),
-
-    extractCustomizeBundle: async (input) => {
-      const catalog = get().catalog
-      const rev = await catalog.extractFromCustomizeBundle(input)
-      set((state) => ({
-        version: state.version + 1,
-        activeForTurn: true,
-        lastExtracted: rev,
-      }))
-      return rev
-    },
-
-    replaceCatalog: (storage) => {
-      const next = new BlockReuseCatalog(storage ? { storage } : {})
-      set((state) => ({
-        catalog: next,
-        version: state.version + 1,
-        lastExtracted: null,
-      }))
-      return next
-    },
-
-    reset: () => {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        try {
-          window.localStorage.removeItem('theorem:blocks:reuse:catalog:v1')
-        } catch {
-          // Ignore storage errors
-        }
-      }
-      set({
-        catalog: new BlockReuseCatalog(),
-        version: 0,
-        activeForTurn: false,
-        lastExtracted: null,
-      })
-    },
-  }),
-)
+// The offer belongs to the person who extracted the block.
+onBlockOwnerChange(() => useBlockReuseStore.getState().reset())

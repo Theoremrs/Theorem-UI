@@ -55,6 +55,7 @@ import './builtins'
 import { ContentRendererContext } from './module-instance'
 import { PageHistory, RevisionPreviewBar } from './page-history'
 import { PageFileContext } from './page-route'
+import { useReleaseRemovedBlocks } from './reusable-block-release'
 import { PageRuntimeProvider, PageScopeProvider } from './page-runtime'
 import { PageSettingsProvider, withInstanceProps } from './page-settings'
 import type { WriteInstanceProps } from './page-settings'
@@ -426,6 +427,7 @@ function PageEditor({
   const catalog = useModuleCatalog()
   const config = usePageConfig()
 
+  useReleaseRemovedBlocks(loaded.path, held.page.layout)
   const shown = draft ?? held.page
   const dirty = !!draft && !samePage(draft, held.page)
   const newer =

@@ -70,6 +70,7 @@ import { isItem, isReference } from '@/lib/modules/values'
 import { useNothingToShow } from './layout-parts'
 import { CAPABILITY_MODULES } from './capability-modules'
 import { CODE_MODULES } from './code-modules'
+import { REUSABLE_BLOCK } from './reusable-block-module'
 import { usePageId } from './page-route'
 import {
   useHasEventRoute,
@@ -708,6 +709,7 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
     events: [item('opened', 'Opened a record')],
     Component: RecordsModule,
   }),
+  REUSABLE_BLOCK,
   ...CAPABILITY_MODULES,
   builtin({
     id: 'theorem.conversation',

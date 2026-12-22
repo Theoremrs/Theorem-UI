@@ -6,9 +6,11 @@
 import releaseSync from '@jitl/quickjs-wasmfile-release-sync'
 import {
   newQuickJSWASMModuleFromVariant,
+  newVariant,
+  Scope,
   shouldInterruptAfterDeadline,
 } from 'quickjs-emscripten-core'
-import type { QuickJSWASMModule } from 'quickjs-emscripten-core'
+import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten-core'
 import { transform } from 'sucrase'
 import type { LimitKind } from './types'
 
@@ -18,8 +20,13 @@ export const REUSE_DEFAULT_STACK_LIMIT_BYTES = 512 * 1024
 
 let sharedQuickJsPromise: Promise<QuickJSWASMModule> | null = null
 
-export function getReuseQuickJs(): Promise<QuickJSWASMModule> {
-  sharedQuickJsPromise ??= newQuickJSWASMModuleFromVariant(releaseSync)
+/** `wasmLocation` is where a Vite build serves the .wasm; Bun finds its own. */
+export function getReuseQuickJs(
+  wasmLocation?: string,
+): Promise<QuickJSWASMModule> {
+  sharedQuickJsPromise ??= newQuickJSWASMModuleFromVariant(
+    wasmLocation ? newVariant(releaseSync, { wasmLocation }) : releaseSync,
+  )
   return sharedQuickJsPromise
 }
 
@@ -27,6 +34,7 @@ export interface QuickJsExecOptions {
   readonly timeoutMs?: number
   readonly memoryLimitBytes?: number
   readonly maxStackSizeBytes?: number
+  readonly wasmLocation?: string
 }
 
 export type QuickJsRunResult =
@@ -36,14 +44,6 @@ export type QuickJsRunResult =
       readonly error: string
       readonly limitKind?: LimitKind
     }
-
-export interface QuickJsInspectExportsResult {
-  readonly ok: boolean
-  readonly exports: ReadonlyArray<string>
-  readonly callableExports: ReadonlyArray<string>
-  readonly error?: string
-  readonly limitKind?: LimitKind
-}
 
 function classifyQuickJsError(
   rawMessage: string,
@@ -159,24 +159,6 @@ function buildQuickJsLoaderScript(compiledFiles: Record<string, string>): string
     }
 
     return {
-      inspect: function(entryPoint) {
-        var exported = __require(entryPoint, entryPoint);
-        var keys = [];
-        var callables = [];
-        if (typeof exported === "function") {
-          keys.push("default");
-          callables.push("default");
-        } else if (exported && typeof exported === "object") {
-          var ownKeys = Object.keys(exported);
-          for (var i = 0; i < ownKeys.length; i++) {
-            var k = ownKeys[i];
-            if (k === "__esModule") continue;
-            keys.push(k);
-            if (typeof exported[k] === "function") callables.push(k);
-          }
-        }
-        return JSON.stringify({ ok: true, exports: keys, callableExports: callables });
-      },
       invoke: function(rawPayload) {
         var payload = JSON.parse(rawPayload);
         var exported = __require(payload.entryPoint, payload.entryPoint);
@@ -191,106 +173,22 @@ function buildQuickJsLoaderScript(compiledFiles: Record<string, string>): string
           }
         }
         if (typeof fn !== "function") {
-          return JSON.stringify({
-            ok: false,
-            error: 'Entry "' + payload.entryPoint + '" does not export callable function "' + String(payload.exportName || "default") + '".'
-          });
+          throw new Error('Entry "' + payload.entryPoint + '" does not export callable function "' + String(payload.exportName || "default") + '".');
         }
-        var result = fn(payload.input, payload.settings, payload.state);
-        return JSON.stringify({ ok: true, value: result === undefined ? null : result });
+        return fn(payload.input, payload.settings, payload.state);
+      },
+      serialize: function(value) {
+        var text = JSON.stringify(value);
+        return text === undefined ? "null" : text;
       }
     };
   })()`
 }
 
 /**
- * Loads `files` at `entryPoint` inside a fresh QuickJS WASM sandbox and returns the
- * actual runtime exports and verified callable function names (never trusting metadata).
- */
-export async function inspectQuickJsModuleExports(
-  files: Readonly<Record<string, string>>,
-  entryPoint: string,
-  options: QuickJsExecOptions = {},
-): Promise<QuickJsInspectExportsResult> {
-  const compiled = compileModuleFiles(files, entryPoint)
-  if (!compiled.ok) {
-    return { ok: false, exports: [], callableExports: [], error: compiled.error }
-  }
-  const timeoutMs = options.timeoutMs ?? REUSE_DEFAULT_TIMEOUT_MS
-  const quickjs = await getReuseQuickJs()
-  const runtime = quickjs.newRuntime({
-    memoryLimitBytes: options.memoryLimitBytes ?? REUSE_DEFAULT_MEMORY_LIMIT_BYTES,
-    maxStackSizeBytes: options.maxStackSizeBytes ?? REUSE_DEFAULT_STACK_LIMIT_BYTES,
-    interruptHandler: shouldInterruptAfterDeadline(Date.now() + timeoutMs),
-  })
-  const context = runtime.newContext()
-  try {
-    const loader = context.evalCode(
-      buildQuickJsLoaderScript(compiled.compiledFiles),
-      entryPoint,
-    )
-    if (loader.error) {
-      const errObj = context.dump(loader.error) as { message?: string } | null
-      loader.error.dispose()
-      const classified = classifyQuickJsError(
-        errObj?.message ?? String(errObj),
-        timeoutMs,
-      )
-      return {
-        ok: false,
-        exports: [],
-        callableExports: [],
-        error: classified.message,
-        ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
-      }
-    }
-    const apiHandle = loader.value
-    const inspectHandle = context.getProp(apiHandle, 'inspect')
-    const entryArg = context.newString(entryPoint)
-    const callRes = context.callFunction(inspectHandle, apiHandle, entryArg)
-    entryArg.dispose()
-    inspectHandle.dispose()
-    apiHandle.dispose()
-
-    if (callRes.error) {
-      const errObj = context.dump(callRes.error) as { message?: string } | null
-      callRes.error.dispose()
-      const classified = classifyQuickJsError(
-        errObj?.message ?? String(errObj),
-        timeoutMs,
-      )
-      return {
-        ok: false,
-        exports: [],
-        callableExports: [],
-        error: classified.message,
-        ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
-      }
-    }
-    const rawJson = context.getString(callRes.value)
-    callRes.value.dispose()
-    return JSON.parse(rawJson) as QuickJsInspectExportsResult
-  } catch (err: unknown) {
-    const classified = classifyQuickJsError(
-      err instanceof Error ? err.message : String(err),
-      timeoutMs,
-    )
-    return {
-      ok: false,
-      exports: [],
-      callableExports: [],
-      error: classified.message,
-      ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
-    }
-  } finally {
-    context.dispose()
-    runtime.dispose()
-  }
-}
-
-/**
- * Executes a single exported JS/TS function headlessly inside QuickJS WASM.
- * Pure, deterministic, isolated, and completely independent of Review, DOM, or LLMs.
+ * Calls one exported function in a fresh QuickJS context with no host globals.
+ * An async export is awaited inside the sandbox: a rejection, or a promise
+ * nothing left in the sandbox can settle, is a failure.
  */
 export async function executeQuickJsFunction(input: {
   readonly files: Readonly<Record<string, string>>
@@ -306,7 +204,7 @@ export async function executeQuickJsFunction(input: {
     return { ok: false, error: compiled.error }
   }
   const timeoutMs = input.options?.timeoutMs ?? REUSE_DEFAULT_TIMEOUT_MS
-  const quickjs = await getReuseQuickJs()
+  const quickjs = await getReuseQuickJs(input.options?.wasmLocation)
   const runtime = quickjs.newRuntime({
     memoryLimitBytes:
       input.options?.memoryLimitBytes ?? REUSE_DEFAULT_MEMORY_LIMIT_BYTES,
@@ -315,56 +213,70 @@ export async function executeQuickJsFunction(input: {
     interruptHandler: shouldInterruptAfterDeadline(Date.now() + timeoutMs),
   })
   const context = runtime.newContext()
+  const scope = new Scope()
+  const failed = (handle: QuickJSHandle): QuickJsRunResult => {
+    const dumped = context.dump(handle) as { message?: string } | string | null
+    const classified = classifyQuickJsError(
+      typeof dumped === 'object' && dumped?.message
+        ? dumped.message
+        : String(dumped),
+      timeoutMs,
+    )
+    return {
+      ok: false,
+      error: classified.message,
+      ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
+    }
+  }
   try {
     const loader = context.evalCode(
       buildQuickJsLoaderScript(compiled.compiledFiles),
       input.entryPoint,
     )
-    if (loader.error) {
-      const errObj = context.dump(loader.error) as { message?: string } | null
-      loader.error.dispose()
-      const classified = classifyQuickJsError(
-        errObj?.message ?? String(errObj),
-        timeoutMs,
-      )
-      return {
-        ok: false,
-        error: classified.message,
-        ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
-      }
-    }
-    const apiHandle = loader.value
-    const invokeHandle = context.getProp(apiHandle, 'invoke')
-    const payloadStr = context.newString(
-      JSON.stringify({
-        entryPoint: input.entryPoint,
-        exportName: input.exportName,
-        input: input.arg,
-        settings: input.settings ?? {},
-        state: input.state ?? null,
-      }),
+    if (loader.error) return failed(scope.manage(loader.error))
+    const api = scope.manage(loader.value)
+    const payload = scope.manage(
+      context.newString(
+        JSON.stringify({
+          entryPoint: input.entryPoint,
+          exportName: input.exportName,
+          input: input.arg,
+          settings: input.settings ?? {},
+          state: input.state ?? null,
+        }),
+      ),
     )
-    const callRes = context.callFunction(invokeHandle, apiHandle, payloadStr)
-    payloadStr.dispose()
-    invokeHandle.dispose()
-    apiHandle.dispose()
-
-    if (callRes.error) {
-      const errObj = context.dump(callRes.error) as { message?: string } | null
-      callRes.error.dispose()
-      const classified = classifyQuickJsError(
-        errObj?.message ?? String(errObj),
-        timeoutMs,
-      )
-      return {
-        ok: false,
-        error: classified.message,
-        ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
-      }
+    const called = context.callFunction(
+      scope.manage(context.getProp(api, 'invoke')),
+      api,
+      payload,
+    )
+    if (called.error) return failed(scope.manage(called.error))
+    const returned = scope.manage(called.value)
+    let state = context.getPromiseState(returned)
+    while (state.type === 'pending') {
+      const jobs = runtime.executePendingJobs()
+      if (jobs.error) return failed(scope.manage(jobs.error))
+      state = context.getPromiseState(returned)
+      if (jobs.value === 0 && state.type === 'pending')
+        return {
+          ok: false,
+          error: 'The function returned a promise that never settles.',
+        }
     }
-    const rawJson = context.getString(callRes.value)
-    callRes.value.dispose()
-    return JSON.parse(rawJson) as QuickJsRunResult
+    if (state.type === 'rejected') return failed(scope.manage(state.error))
+    const value =
+      state.value === returned ? returned : scope.manage(state.value)
+    const text = context.callFunction(
+      scope.manage(context.getProp(api, 'serialize')),
+      api,
+      value,
+    )
+    if (text.error) return failed(scope.manage(text.error))
+    return {
+      ok: true,
+      value: JSON.parse(context.getString(scope.manage(text.value))) as unknown,
+    }
   } catch (err: unknown) {
     const classified = classifyQuickJsError(
       err instanceof Error ? err.message : String(err),
@@ -376,6 +288,7 @@ export async function executeQuickJsFunction(input: {
       ...(classified.limitKind ? { limitKind: classified.limitKind } : {}),
     }
   } finally {
+    scope.dispose()
     context.dispose()
     runtime.dispose()
   }

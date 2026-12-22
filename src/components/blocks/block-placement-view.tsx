@@ -1,293 +1,312 @@
-// SOURCING: Mounted React view for a first-class `BlockPlacementRecord` bound
-// to a live `BlockInstanceRecord` (`BS-012`, `BS-014`).
-// Two placements (`P_I1`, `P_I2`) mounting the same `instanceId` (`I`) subscribe
-// to the single shared instance, stay synchronously in agreement on settings
-// and invoked results, invoke `I`'s owner exactly once per event, and remain
-// completely isolated from any independent instance (`J`). Removing/unmounting
-// one placement detaches only its own subscriptions without touching `I`.
-import { useEffect, useId, useState } from 'react'
+// SOURCING: the app's Button and field styles; TanStack Query (lib/blocks/reuse
+// /queries) so two views of one instance read one record; lib/blocks/reuse/run
+// for the sandboxed run and its recording. State grammar (DESIGN.md): running,
+// refused and newer elsewhere each say so, with the way out.
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import type { BlockReuseCatalog, InvocationReceipt } from '@/lib/blocks/reuse/catalog'
-import type {
-  BlockDefinitionRevision,
-  BlockInstanceRecord,
-  BlockPlacementRecord,
-} from '@/lib/blocks/reuse/types'
+import { getBlockReuseClient } from '@/lib/blocks/reuse/client'
+import { blockName } from '@/lib/blocks/reuse/placements'
+import {
+  useBlockInstance,
+  useBlockKeys,
+  useBlockRevision,
+} from '@/lib/blocks/reuse/queries'
+import { runBlock } from '@/lib/blocks/reuse/run'
+import { ReuseRefusalError } from '@/lib/blocks/reuse/types'
+import type { InvocationReceipt } from '@/lib/blocks/reuse/types'
+import type { BundleSettingSpec } from '@/lib/customize/contracts'
 
 export interface BlockPlacementViewProps {
-  readonly catalog: BlockReuseCatalog
-  readonly placementId: string
-  /** Optional live input payload passed when an exposed operation button (e.g. `refresh`) is invoked. */
-  readonly operationInput?: unknown
-  /** Optional renderer for a filled optional slot child (`filledSlots[slotId]`). */
+  readonly instanceId: string
+  readonly placementId?: string
+  /** A wired input. Without one, the person types it here. */
+  readonly input?: unknown
   readonly renderSlotChild?: (
     slotId: string,
     childInstanceId: string,
   ) => React.ReactNode
-  /** Optional callback fired whenever an invocation completes through this placement. */
   readonly onInvocation?: (receipt: InvocationReceipt) => void
+  /** The last recorded result, whenever it changes. */
+  readonly onResult?: (result: unknown) => void
+  /** How deep this view sits inside another block's slots. */
+  readonly depth?: number
 }
 
-interface PlacementSnapshot {
-  readonly placement: BlockPlacementRecord | undefined
-  readonly instance: BlockInstanceRecord | undefined
-  readonly revision: BlockDefinitionRevision | undefined
-  readonly effectiveSettings: Record<string, unknown>
+const field =
+  'min-w-0 flex-1 rounded border border-separator bg-sheet px-2 py-1 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus'
+
+const reasonOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
+
+/** Blank is an empty object; text that is not JSON is passed as text. */
+function parseInput(text: string): unknown {
+  if (!text.trim()) return {}
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text
+  }
 }
 
-function readSnapshot(
-  catalog: BlockReuseCatalog,
-  placementId: string,
-): PlacementSnapshot {
-  const placement = catalog.getPlacement(placementId)
-  if (!placement) {
-    return {
-      placement: undefined,
-      instance: undefined,
-      revision: undefined,
-      effectiveSettings: {},
-    }
+function SettingControl({
+  setting,
+  value,
+  onCommit,
+}: {
+  setting: BundleSettingSpec
+  value: unknown
+  onCommit: (value: unknown) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  if (setting.kind === 'boolean')
+    return (
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          data-setting-name={setting.name}
+          checked={value === true}
+          onChange={(event) => onCommit(event.target.checked)}
+        />
+        {setting.label}
+      </label>
+    )
+  const shown = draft ?? String(value ?? '')
+  const commit = () => {
+    if (draft === undefined) return
+    setDraft(undefined)
+    if (draft === String(value ?? '')) return
+    onCommit(setting.kind === 'number' ? Number(draft) : draft)
   }
-  const instance = catalog.getInstance(placement.instanceId)
-  if (!instance) {
-    return {
-      placement,
-      instance: undefined,
-      revision: undefined,
-      effectiveSettings: {},
-    }
-  }
-  const revision = catalog.resolveEffectiveRevision(instance)
-  const effectiveSettings = catalog.getEffectiveSettings(instance.instanceId)
-  return { placement, instance, revision, effectiveSettings }
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <span className="shrink-0 text-ink-muted">{setting.label}</span>
+      <input
+        type={setting.kind === 'number' ? 'number' : 'text'}
+        data-setting-name={setting.name}
+        className={field}
+        value={shown}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') commit()
+        }}
+      />
+    </label>
+  )
 }
 
 export function BlockPlacementView({
-  catalog,
+  instanceId,
   placementId,
-  operationInput,
+  input,
   renderSlotChild,
   onInvocation,
+  onResult,
+  depth = 0,
 }: BlockPlacementViewProps) {
-  const controlPrefix = useId()
-  const [snap, setSnap] = useState<PlacementSnapshot>(() =>
-    readSnapshot(catalog, placementId),
+  const queryClient = useQueryClient()
+  const key = useBlockKeys().instance(instanceId)
+  const instance = useBlockInstance(instanceId)
+  const record = instance.data
+  const revision = useBlockRevision(
+    record?.definitionId ?? '',
+    record?.effectiveRevisionId ?? '',
   )
-  const [busyOp, setBusyOp] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [typed, setTyped] = useState<string>()
+  const [running, setRunning] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const current = useRef<AbortController>(undefined)
 
+  // A run belongs to one epoch and revision of the instance, and to this view.
+  useEffect(
+    () => () => current.current?.abort(),
+    [instanceId, record?.activationEpoch, record?.effectiveRevisionId],
+  )
+
+  const last = record?.stateSnapshot.last as
+    | { input?: unknown; outputs?: Record<string, unknown> }
+    | undefined
+  const result = last?.outputs?.result
+  const report = useRef(onResult)
   useEffect(() => {
-    const refresh = () => {
-      setSnap(readSnapshot(catalog, placementId))
-    }
-    refresh()
-    const unsubPlacement = catalog.subscribePlacement(placementId, refresh)
-    return () => {
-      unsubPlacement()
-    }
-  }, [catalog, placementId])
+    report.current = onResult
+  }, [onResult])
+  const resultKey = last ? JSON.stringify(result ?? null) : undefined
+  useEffect(() => {
+    if (resultKey !== undefined) report.current?.(JSON.parse(resultKey))
+  }, [resultKey])
 
-  if (!snap.placement || !snap.instance || !snap.revision) {
+  if (instance.error)
     return (
-      <section
-        data-slot="block-placement-missing"
-        data-placement-id={placementId}
-        className="rounded border border-separator bg-sheet p-3 text-xs text-ink-muted"
-      >
-        Placement <code className="font-mono">{placementId}</code> is no longer mounted.
-      </section>
+      <div className="flex flex-col items-start gap-2 p-3 text-sm">
+        <p role="alert" className="text-error-ink">
+          {reasonOf(instance.error)}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void instance.refetch()}>
+          Try again
+        </Button>
+      </div>
     )
-  }
+  if (!record || (!revision.data && !revision.error))
+    return <p className="p-3 text-sm text-ink-muted">Opening the block…</p>
+  if (!revision.data)
+    return (
+      <p role="alert" className="p-3 text-sm text-error-ink">
+        {reasonOf(revision.error)}
+      </p>
+    )
 
-  const { placement, instance, revision, effectiveSettings } = snap
-  if (placement.hidden) return null
+  const { revision: block, program } = revision.data
+  const settings: ReadonlyArray<BundleSettingSpec> =
+    program?.settingsSchema ?? []
+  const wired = input !== undefined
+  const text =
+    typed ??
+    (last?.input === undefined ? '' : JSON.stringify(last.input, null, 2))
 
-  const stateObj =
-    instance.stateSnapshot && typeof instance.stateSnapshot === 'object'
-      ? (instance.stateSnapshot as Record<string, unknown>)
-      : {}
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: key })
 
-  const handleSettingChange = (name: string, value: unknown) => {
-    setError(null)
+  const change = async (name: string, value: unknown) => {
+    setProblem(undefined)
     try {
-      catalog.setInstanceSettings(instance.instanceId, { [name]: value })
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err))
+      const next = await getBlockReuseClient().updateInstance({
+        instanceId,
+        settingsOverrides: { ...record.settingsOverrides, [name]: value },
+      })
+      queryClient.setQueryData(key, next)
+    } catch (error) {
+      setProblem(reasonOf(error))
+      await refresh()
     }
   }
 
-  const handleInvoke = async (operationName: string) => {
-    setBusyOp(operationName)
-    setError(null)
+  const run = async (operation: string) => {
+    current.current?.abort()
+    const controller = new AbortController()
+    current.current = controller
+    setRunning(true)
+    setProblem(undefined)
     try {
-      const receipt = await catalog.invokeInstanceOperation(
-        instance.instanceId,
-        operationName,
-        operationInput,
-        { placementId: placement.placementId },
-      )
-      onInvocation?.(receipt)
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err))
+      const done = await runBlock(getBlockReuseClient(), {
+        instance: record,
+        operation,
+        input: wired ? input : parseInput(text),
+        placementId,
+        signal: controller.signal,
+      })
+      queryClient.setQueryData(key, done.instance)
+      onInvocation?.(done.receipt)
+    } catch (error) {
+      // A run this view ended itself has nothing to tell the person.
+      if (!controller.signal.aborted) {
+        setProblem(reasonOf(error))
+        if (error instanceof ReuseRefusalError) await refresh()
+      }
     } finally {
-      setBusyOp(null)
+      if (current.current === controller) setRunning(false)
     }
   }
-
-  const remappedIds = Object.values(instance.memberInstances).map(
-    (m) => m.remappedId,
-  )
 
   return (
-    <section
-      data-slot="block-placement-view"
-      data-placement-id={placement.placementId}
-      data-instance-id={instance.instanceId}
-      data-parent-id={placement.parentId}
-      data-slot-id={placement.slotId}
-      data-definition-id={revision.definitionId}
-      data-revision-id={revision.revisionId}
-      aria-label={`Block placement ${placement.placementId} for instance ${instance.instanceId}`}
-      className="flex flex-col gap-2 rounded-md border border-separator bg-sheet p-3 text-xs text-ink"
+    <div
+      data-slot="block-placement"
+      data-instance-id={instanceId}
+      data-placement-id={placementId}
+      className="flex flex-col gap-3 p-3 text-ink"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-separator pb-1.5">
-        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
-          <span data-slot="placement-badge" className="rounded bg-raised px-1.5 py-0.5">
-            {placement.placementId} ({placement.parentId}/{placement.slotId})
-          </span>
-          <span data-slot="instance-badge" className="rounded bg-accent px-1.5 py-0.5">
-            {instance.instanceId} · {revision.definitionId}@{revision.revisionId}
-          </span>
-        </div>
-        <span data-slot="invocation-count" className="font-mono text-[11px] text-ink-muted">
-          invocations: {instance.invocationCount}
-        </span>
-      </header>
-
-      {/* Typed settings controls bound to shared BlockInstanceRecord */}
-      {revision.settingsSchema.length > 0 && (
-        <div
-          data-slot="placement-settings"
-          className="flex flex-wrap items-center gap-2"
-        >
-          {revision.settingsSchema.map((spec) => {
-            const inputId = `${controlPrefix}-${placement.placementId}-${spec.name}`
-            const value = effectiveSettings[spec.name] ?? spec.default ?? ''
-            if (spec.kind === 'boolean') {
-              return (
-                <label
-                  key={spec.name}
-                  htmlFor={inputId}
-                  className="flex items-center gap-1 text-[11px]"
-                >
-                  <input
-                    id={inputId}
-                    data-setting-name={spec.name}
-                    type="checkbox"
-                    checked={Boolean(value)}
-                    onChange={(e) =>
-                      handleSettingChange(spec.name, e.target.checked)
-                    }
-                  />
-                  {spec.label}
-                </label>
-              )
-            }
-            return (
-              <label
-                key={spec.name}
-                htmlFor={inputId}
-                className="flex items-center gap-1 text-[11px] text-ink-muted"
-              >
-                <span>{spec.label}</span>
-                <input
-                  id={inputId}
-                  data-setting-name={spec.name}
-                  type={spec.kind === 'number' ? 'number' : 'text'}
-                  value={String(value ?? '')}
-                  onChange={(e) =>
-                    handleSettingChange(
-                      spec.name,
-                      spec.kind === 'number'
-                        ? Number(e.target.value)
-                        : e.target.value,
-                    )
-                  }
-                  className="h-6 w-32 rounded border border-separator bg-raised px-1.5 text-[11px] text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
-                />
-              </label>
-            )
-          })}
-        </div>
-      )}
-
-      {/* Exposed block operations */}
-      {revision.operations.length > 0 && (
-        <div data-slot="placement-operations" className="flex flex-wrap gap-1.5">
-          {revision.operations.map((op) => (
-            <Button
-              key={op.name}
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={busyOp !== null}
-              data-operation-name={op.name}
-              onClick={() => void handleInvoke(op.name)}
-            >
-              {busyOp === op.name ? `${op.name}…` : op.name}
-            </Button>
-          ))}
-        </div>
-      )}
-
-      {/* Live state output */}
-      <div
-        data-slot="placement-output"
-        className="rounded border border-separator bg-raised/50 p-2 font-mono text-[11px]"
-      >
-        {stateObj.lastOutput !== undefined && stateObj.lastOutput !== null
-          ? JSON.stringify(stateObj.lastOutput)
-          : 'No output yet'}
-      </div>
-
-      {/* Remapped member identities */}
-      {remappedIds.length > 0 && (
-        <div
-          data-slot="placement-members"
-          className="font-mono text-[10px] text-ink-muted"
-        >
-          members: {remappedIds.join(', ')}
-        </div>
-      )}
-
-      {/* Filled optional slots */}
-      {revision.slotsSchema.length > 0 && (
-        <div data-slot="placement-slots" className="flex flex-col gap-1">
-          {revision.slotsSchema.map((slot) => {
-            const filled = instance.filledSlots[slot.slotId]
-            if (!filled) return null
-            return (
-              <div
-                key={slot.slotId}
-                data-slot="placement-filled-slot"
-                data-filled-slot-id={slot.slotId}
-                data-child-instance-id={filled.childInstanceId}
-                className="rounded border border-separator bg-raised px-2 py-1 text-[11px]"
-              >
-                {renderSlotChild
-                  ? renderSlotChild(slot.slotId, filled.childInstanceId)
-                  : `slot:${slot.slotId} -> ${filled.childInstanceId}`}
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {error && (
-        <p role="alert" data-slot="placement-error" className="text-error-ink">
-          {error}
+      <p className="text-sm font-medium capitalize">
+        {blockName(record.definitionId)}
+      </p>
+      {!block.executable && (
+        <p role="status" className="text-sm text-ink-muted">
+          This block is saved but cannot run here.{' '}
+          {block.unusableReason?.message}
         </p>
       )}
-    </section>
+      {settings.map((setting) => (
+        <SettingControl
+          key={setting.name}
+          setting={setting}
+          value={
+            record.settingsOverrides[setting.name] ??
+            block.defaults[setting.name]
+          }
+          onCommit={(value) => void change(setting.name, value)}
+        />
+      ))}
+      {!wired && block.executable && (
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-ink-muted">Input (JSON or text)</span>
+          <textarea
+            data-slot="block-input"
+            className={field}
+            rows={2}
+            value={text}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </label>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {block.operations.map((operation) => (
+          <Button
+            key={operation.name}
+            size="sm"
+            variant="outline"
+            data-operation-name={operation.name}
+            disabled={running || !block.executable}
+            onClick={() => void run(operation.name)}
+          >
+            {operation.name === 'refresh' ? 'Refresh' : operation.name}
+          </Button>
+        ))}
+        {running && (
+          <>
+            <span role="status" className="text-xs text-ink-muted">
+              Running…
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                current.current?.abort()
+                setRunning(false)
+              }}
+            >
+              Stop
+            </Button>
+          </>
+        )}
+      </div>
+      {problem && (
+        <p role="alert" data-slot="placement-problem" className="text-sm text-error-ink">
+          {problem}
+        </p>
+      )}
+      <pre
+        data-slot="placement-output"
+        className="max-h-48 overflow-auto whitespace-pre-wrap rounded border border-separator bg-raised p-2 text-xs"
+      >
+        {last ? JSON.stringify(result ?? null) : 'No result yet'}
+      </pre>
+      {depth < 4 &&
+        Object.entries(record.filledSlots).map(([slotId, slot]) => (
+          <div
+            key={slotId}
+            data-filled-slot-id={slotId}
+            className="rounded border border-separator"
+          >
+            {renderSlotChild ? (
+              renderSlotChild(slotId, slot.childInstanceId)
+            ) : (
+              <BlockPlacementView
+                instanceId={slot.childInstanceId}
+                depth={depth + 1}
+              />
+            )}
+          </div>
+        ))}
+    </div>
   )
 }

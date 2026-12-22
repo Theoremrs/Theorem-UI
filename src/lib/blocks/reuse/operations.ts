@@ -1,22 +1,20 @@
-// SOURCING: Discoverable native agent/SDK operation `blocks.reuse`
-// (SPEC-THEOREM-BLOCK-SYSTEM-1.0 §3, Gate Reuse BS-012..BS-017).
-// Never edits system prompts, never routes through /mcp, and never requires
-// a model call to execute extracted or admitted blocks.
+// SOURCING: the agent operation `blocks.reuse`, over the same client, run and
+// extract functions the page uses. Never /mcp, no model call to run a block,
+// and no authority argument: the server reads the signed-in principal.
 import type { ThreadMessage } from '@assistant-ui/react'
 import { useEffect } from 'react'
 import { useCustomizeStore } from '@/lib/customize/store'
 import { mutate, theorem } from '@/lib/theorem/client'
-import { admitProgram } from './admission'
-import type { BlockReuseCatalog } from './catalog'
-import { mergeCompositions } from './merge'
+import { getBlockReuseClient } from './client'
+import type { BlockReuseClient } from './client'
+import { executeRevisionHeadless } from './executor'
+import { composeBlock } from './extract'
+import { blockOwner } from './owner'
+import { loadBlocks, runBlock } from './run'
+import { createSandboxRun } from './sandbox'
 import { useBlockReuseStore } from './store'
 import { ReuseRefusalError } from './types'
-import type {
-  CompositionGraphSpec,
-  MergeableCompositionDoc,
-  ProgramAdmissionInput,
-  PromotionAuthority,
-} from './types'
+import type { CompositionGraphSpec } from './types'
 
 export const BLOCKS_REUSE_OPERATE = 'blocks.reuse'
 
@@ -24,7 +22,7 @@ export const BLOCKS_REUSE_OPERATIONS = [
   {
     name: BLOCKS_REUSE_OPERATE,
     description:
-      'Extracts, admits, instantiates, places, invokes, promotes, forks, executes headlessly, rebuilds projections, or structurally merges reusable blocks through the public Theorem block reuse catalog.',
+      'Extracts, admits, instantiates, places, invokes, promotes, forks, executes headlessly, rebuilds projections, or structurally merges reusable blocks in the signed-in person\'s Theorem catalog. The server decides what they may change.',
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -70,7 +68,6 @@ export const BLOCKS_REUSE_OPERATIONS = [
         steps: { type: 'integer', minimum: 1, maximum: 256 },
         program: { type: 'object' },
         graph: { type: 'object' },
-        authority: { type: 'object' },
         base: { type: 'object' },
         left: { type: 'object' },
         right: { type: 'object' },
@@ -79,20 +76,15 @@ export const BLOCKS_REUSE_OPERATIONS = [
   },
 ] as const
 
-/**
- * Included in `clientSurfaceTurnOptions()` when the block reuse surface has
- * extracted/admitted blocks or active placements, keeping default non-reuse
- * turns within Theorem's 20-operation cap.
- */
+let surfaces = 0
+
+/** Offered to a turn while the person is signed in on a surface that serves it. */
 export function blockReuseTurnOptions(): {
   clientOperations?: typeof BLOCKS_REUSE_OPERATIONS
 } {
-  const state = useBlockReuseStore.getState()
-  const active =
-    state.activeForTurn ||
-    state.catalog.listDefinitions().length > 0 ||
-    state.catalog.listPlacements().length > 0
-  return active ? { clientOperations: BLOCKS_REUSE_OPERATIONS } : {}
+  return blockOwner() && surfaces > 0
+    ? { clientOperations: BLOCKS_REUSE_OPERATIONS }
+    : {}
 }
 
 export interface BlockReuseOperationRequest {
@@ -110,282 +102,219 @@ export interface BlockReuseOperationAnswer {
   readonly result?: Record<string, unknown>
 }
 
+type Args = Record<string, unknown>
+
+const text = (args: Args, key: string) => String(args[key] ?? '')
+const optional = (args: Args, key: string) => {
+  const value = args[key]
+  return typeof value === 'string' ? value : undefined
+}
+const record = (args: Args, key: string) =>
+  args[key] && typeof args[key] === 'object'
+    ? (args[key] as Record<string, unknown>)
+    : {}
+const names = (value: unknown) =>
+  Array.isArray(value) ? value.map(String) : []
+
+const ACTIONS: Record<
+  string,
+  (client: BlockReuseClient, args: Args) => Promise<Record<string, unknown>>
+> = {
+  inspect: async (client, args) => {
+    const instances = await client.listInstances()
+    const instanceId = optional(args, 'instanceId')
+    return {
+      definitions: await client.listDefinitions(),
+      instances,
+      ...(instanceId
+        ? { placements: await client.listPlacements(instanceId) }
+        : {}),
+    }
+  },
+  extract_draft: async (_client, args) => {
+    const customize = useCustomizeStore.getState()
+    const draftId = String(args.draftId ?? customize.activeDraftId ?? '')
+    const stored = customize.drafts[draftId]
+    if (!stored)
+      throw new ReuseRefusalError(
+        'unknown_definition',
+        `Unknown customize draft "${draftId}".`,
+      )
+    const block = await useBlockReuseStore.getState().extractCustomizeBundle({
+      bundle: stored.bundle,
+      definitionId: optional(args, 'definitionId'),
+      settingsOverrides: record(args, 'settings'),
+    })
+    return {
+      definitionId: block.definitionId,
+      revisionId: block.revisionId,
+      executable: block.executable,
+      operations: block.operations.map((operation) => operation.name),
+      defaults: block.defaults,
+    }
+  },
+  admit: async (client, args) => ({
+    admission: await client.admit(record(args, 'program')),
+  }),
+  create_instance: async (client, args) => ({
+    instance: await client.createInstance({
+      instanceId: text(args, 'instanceId'),
+      definitionId: text(args, 'definitionId'),
+      revisionId: optional(args, 'revisionId'),
+      followPolicy: args.followPolicy === 'pinned' ? 'pinned' : 'compatible',
+      settingsOverrides: record(args, 'settings'),
+    }),
+  }),
+  create_placement: (client, args) =>
+    client.createPlacement({
+      placementId: text(args, 'placementId'),
+      instanceId: text(args, 'instanceId'),
+      parentId: optional(args, 'parentId') ?? 'root',
+      slotId: optional(args, 'slotId') ?? 'main',
+    }),
+  move_placement: (client, args) =>
+    client.movePlacement({
+      placementId: text(args, 'placementId'),
+      parentId: optional(args, 'parentId') ?? 'root',
+      slotId: optional(args, 'slotId') ?? 'main',
+    }),
+  remove_placement: (client, args) =>
+    client.removePlacement(text(args, 'placementId')),
+  set_settings: async (client, args) => {
+    const current = await client.getInstance(text(args, 'instanceId'))
+    return {
+      instance: await client.updateInstance({
+        instanceId: current.instanceId,
+        settingsOverrides: {
+          ...current.settingsOverrides,
+          ...record(args, 'settings'),
+        },
+      }),
+    }
+  },
+  fill_slot: async (client, args) => {
+    const current = await client.getInstance(text(args, 'instanceId'))
+    return {
+      instance: await client.updateInstance({
+        instanceId: current.instanceId,
+        filledSlots: {
+          ...current.filledSlots,
+          [text(args, 'slotId')]: {
+            childInstanceId: text(args, 'childInstanceId'),
+          },
+        },
+      }),
+    }
+  },
+  invoke: async (client, args) => {
+    const instance = await client.getInstance(text(args, 'instanceId'))
+    const done = await runBlock(client, {
+      instance,
+      operation: optional(args, 'operationName') ?? 'refresh',
+      input: args.input ?? {},
+      placementId: optional(args, 'placementId'),
+    })
+    return { receipt: done.receipt }
+  },
+  preview_promotion: (client, args) =>
+    client.previewPromotion({
+      definitionId: text(args, 'definitionId'),
+      instanceId: text(args, 'instanceId'),
+      settingKeys: names(args.settingKeys),
+    }),
+  promote: (client, args) =>
+    client.promote({
+      definitionId: text(args, 'definitionId'),
+      instanceId: text(args, 'instanceId'),
+      settingKeys: names(args.settingKeys),
+    }),
+  fork: async (client, args) => ({
+    revision: await client.fork({
+      sourceDefinitionId: text(args, 'definitionId'),
+      sourceRevisionId: optional(args, 'revisionId'),
+      newDefinitionId: text(args, 'newDefinitionId'),
+    }),
+  }),
+  register_composition: async (client, args) => {
+    const block = await composeBlock(
+      client,
+      text(args, 'definitionId'),
+      args.graph as CompositionGraphSpec,
+    )
+    return {
+      definitionId: block.definitionId,
+      revisionId: block.revisionId,
+    }
+  },
+  execute_pinned: async (client, args) => {
+    const definitionId = text(args, 'definitionId')
+    const revisionId = text(args, 'revisionId')
+    const blocks = await loadBlocks(client, definitionId, revisionId)
+    const sandbox = createSandboxRun()
+    try {
+      return {
+        execution: await executeRevisionHeadless(
+          { getRevision: (d, r) => blocks.get(`${d}@${r}`) },
+          { definitionId, revisionId },
+          args.input ?? {},
+          {
+            runLeaf: sandbox.run,
+            operationName: optional(args, 'operationName'),
+            steps: typeof args.steps === 'number' ? args.steps : undefined,
+            settings: record(args, 'settings'),
+          },
+        ),
+      }
+    } finally {
+      sandbox.dispose()
+    }
+  },
+  rebuild_projections: async (client) => ({
+    projection: await client.rebuildProjections(),
+  }),
+  merge: async (client, args) => {
+    const merge = await client.merge({
+      base: args.base,
+      left: args.left,
+      right: args.right,
+    })
+    if (merge.status === 'conflict')
+      throw new ReuseRefusalError(
+        'merge_conflict',
+        'The two edits conflict; nothing was changed.',
+        { merge },
+      )
+    return { merge }
+  },
+}
+
 export async function answerBlockReuseRequest(
   request: BlockReuseOperationRequest,
-  catalogOverride?: BlockReuseCatalog,
+  client: BlockReuseClient = getBlockReuseClient(),
 ): Promise<BlockReuseOperationAnswer> {
-  if (request.operation !== BLOCKS_REUSE_OPERATE) {
+  const action = text(request.args, 'action')
+  const perform =
+    request.operation === BLOCKS_REUSE_OPERATE && Object.hasOwn(ACTIONS, action)
+      ? ACTIONS[action]
+      : undefined
+  if (!perform)
     return {
       outcome: 'rejected',
-      reason: `Unsupported block reuse operation "${request.operation}".`,
+      reason: `Unsupported block operation "${request.operation} ${action}".`,
     }
-  }
-  const catalog = catalogOverride ?? useBlockReuseStore.getState().catalog
-  const args = request.args
-  const action = typeof args.action === 'string' ? args.action : ''
-
   try {
-    if (action === 'inspect') {
-      return {
-        outcome: 'applied',
-        result: {
-          catalogSeq: catalog.seq,
-          catalogRoot: catalog.root,
-          definitions: catalog.listDefinitions().map((d) => ({
-            definitionId: d.definitionId,
-            revisionId: d.revisionId,
-            kind: d.kind,
-            executable: d.executable,
-            operations: d.operations.map((o) => o.name),
-          })),
-          instances: catalog.listInstances().map((i) => ({
-            instanceId: i.instanceId,
-            definitionId: i.definitionId,
-            revisionPin: i.revisionPin,
-          })),
-          placements: catalog.listPlacements(),
-        },
-      }
-    }
-
-    if (action === 'extract_draft') {
-      const customizeStore = useCustomizeStore.getState()
-      const draftId = String(args.draftId ?? customizeStore.activeDraftId ?? '')
-      const stored = customizeStore.drafts[draftId]
-      if (!stored) {
-        return {
-          outcome: 'rejected',
-          code: 'unknown_definition',
-          reason: `Unknown customize draft "${draftId}".`,
-        }
-      }
-      const extracted = await catalog.extractFromCustomizeBundle({
-        bundle: stored.bundle,
-        definitionId:
-          typeof args.definitionId === 'string' ? args.definitionId : undefined,
-        settingsOverrides:
-          args.settings && typeof args.settings === 'object'
-            ? (args.settings as Record<string, unknown>)
-            : undefined,
-      })
-      useBlockReuseStore.getState().setActiveForTurn(true)
-      return {
-        outcome: 'applied',
-        result: {
-          definitionId: extracted.definitionId,
-          revisionId: extracted.revisionId,
-          operations: extracted.operations.map((o) => o.name),
-          defaults: extracted.defaults,
-        },
-      }
-    }
-
-    if (action === 'admit') {
-      const program = args.program as ProgramAdmissionInput | undefined
-      if (!program || typeof program !== 'object') {
-        return {
-          outcome: 'rejected',
-          code: 'invalid_composition',
-          reason: 'Missing "program" payload for admit.',
-        }
-      }
-      const { admission, revision } = await admitProgram(catalog, program)
-      return {
-        outcome: 'applied',
-        result: { admission, revisionId: revision.revisionId },
-      }
-    }
-
-    if (action === 'create_instance') {
-      const instance = catalog.createInstance({
-        instanceId: String(args.instanceId ?? ''),
-        definitionId: String(args.definitionId ?? ''),
-        revisionId:
-          typeof args.revisionId === 'string' ? args.revisionId : undefined,
-        followPolicy:
-          args.followPolicy === 'pinned' ? 'pinned' : 'compatible',
-        settingsOverrides:
-          args.settings && typeof args.settings === 'object'
-            ? (args.settings as Record<string, unknown>)
-            : undefined,
-      })
-      return { outcome: 'applied', result: { instance } }
-    }
-
-    if (action === 'create_placement') {
-      const placement = catalog.createPlacement({
-        placementId: String(args.placementId ?? ''),
-        instanceId: String(args.instanceId ?? ''),
-        parentId: String(args.parentId ?? 'root'),
-        slotId: String(args.slotId ?? 'main'),
-      })
-      return { outcome: 'applied', result: { placement } }
-    }
-
-    if (action === 'move_placement') {
-      const placement = catalog.movePlacement(String(args.placementId ?? ''), {
-        parentId: String(args.parentId ?? 'root'),
-        slotId: String(args.slotId ?? 'main'),
-      })
-      return { outcome: 'applied', result: { placement } }
-    }
-
-    if (action === 'remove_placement') {
-      const res = catalog.removePlacement(String(args.placementId ?? ''))
-      return { outcome: 'applied', result: { ...res } }
-    }
-
-    if (action === 'set_settings') {
-      const inst = catalog.setInstanceSettings(
-        String(args.instanceId ?? ''),
-        (args.settings ?? {}) as Record<string, unknown>,
-      )
-      return { outcome: 'applied', result: { instance: inst } }
-    }
-
-    if (action === 'fill_slot') {
-      const inst = catalog.fillInstanceSlot(
-        String(args.instanceId ?? ''),
-        String(args.slotId ?? ''),
-        String(args.childInstanceId ?? ''),
-      )
-      return { outcome: 'applied', result: { instance: inst } }
-    }
-
-    if (action === 'invoke') {
-      const receipt = await catalog.invokeInstanceOperation(
-        String(args.instanceId ?? ''),
-        String(args.operationName ?? 'refresh'),
-        args.input,
-        {
-          placementId:
-            typeof args.placementId === 'string' ? args.placementId : undefined,
-        },
-      )
-      return { outcome: 'applied', result: { receipt } }
-    }
-
-    if (action === 'preview_promotion') {
-      const impact = catalog.previewPromotion(
-        String(args.definitionId ?? ''),
-        String(args.instanceId ?? ''),
-        Array.isArray(args.settingKeys) ? args.settingKeys.map(String) : [],
-      )
-      return { outcome: 'applied', result: { impact } }
-    }
-
-    if (action === 'promote') {
-      const authority = args.authority as PromotionAuthority | undefined
-      if (!authority) {
-        return {
-          outcome: 'rejected',
-          code: 'permission_denied',
-          reason: 'Promotion requires explicit authority.',
-        }
-      }
-      const res = await catalog.promoteOverridesToDefinition({
-        definitionId: String(args.definitionId ?? ''),
-        instanceId: String(args.instanceId ?? ''),
-        settingKeys: Array.isArray(args.settingKeys)
-          ? args.settingKeys.map(String)
-          : [],
-        authority,
-      })
-      return {
-        outcome: 'applied',
-        result: {
-          impact: res.impact,
-          revisionId: res.revision.revisionId,
-          defaults: res.revision.defaults,
-        },
-      }
-    }
-
-    if (action === 'fork') {
-      const forked = await catalog.forkDefinition({
-        sourceDefinitionId: String(args.definitionId ?? ''),
-        sourceRevisionId:
-          typeof args.revisionId === 'string' ? args.revisionId : undefined,
-        newDefinitionId: String(args.newDefinitionId ?? ''),
-      })
-      return { outcome: 'applied', result: { revision: forked } }
-    }
-
-    if (action === 'register_composition') {
-      const rev = await catalog.registerComposition({
-        definitionId: String(args.definitionId ?? ''),
-        graph: args.graph as CompositionGraphSpec,
-      })
-      return {
-        outcome: 'applied',
-        result: {
-          definitionId: rev.definitionId,
-          revisionId: rev.revisionId,
-        },
-      }
-    }
-
-    if (action === 'execute_pinned') {
-      const res = await catalog.executePinned(
-        {
-          definitionId: String(args.definitionId ?? ''),
-          revisionId: String(args.revisionId ?? ''),
-        },
-        args.input,
-        {
-          operationName:
-            typeof args.operationName === 'string'
-              ? args.operationName
-              : undefined,
-          steps: typeof args.steps === 'number' ? args.steps : undefined,
-          settings:
-            args.settings && typeof args.settings === 'object'
-              ? (args.settings as Record<string, unknown>)
-              : undefined,
-        },
-      )
-      return { outcome: 'applied', result: { execution: res } }
-    }
-
-    if (action === 'rebuild_projections') {
-      const state = catalog.rebuildProjections()
-      return { outcome: 'applied', result: { projection: state } }
-    }
-
-    if (action === 'merge') {
-      const result = mergeCompositions(
-        args.base as MergeableCompositionDoc,
-        args.left as MergeableCompositionDoc,
-        args.right as MergeableCompositionDoc,
-      )
-      return {
-        outcome: result.status === 'merged' ? 'applied' : 'rejected',
-        ...(result.status === 'conflict'
-          ? {
-              code: 'merge_conflict',
-              reason: result.conflicts.map((c) => c.message).join('; '),
-            }
-          : {}),
-        result: { merge: result },
-      }
-    }
-
-    return {
-      outcome: 'rejected',
-      reason: `Unknown blocks.reuse action "${action}".`,
-    }
-  } catch (err: unknown) {
-    if (err instanceof ReuseRefusalError) {
+    return { outcome: 'applied', result: await perform(client, request.args) }
+  } catch (error) {
+    if (error instanceof ReuseRefusalError)
       return {
         outcome: 'rejected',
-        code: err.code,
-        reason: err.message,
-        result: { details: err.details },
+        code: error.code,
+        reason: error.message,
+        result: { details: error.details },
       }
-    }
     return {
       outcome: 'failed',
-      reason: err instanceof Error ? err.message : String(err),
+      reason: error instanceof Error ? error.message : String(error),
     }
   }
 }
@@ -440,15 +369,12 @@ interface ThreadSource {
 /** Serves `blocks.reuse` client operations during live chat turns. */
 export function useBlockReuseRequests(runtime: ThreadSource) {
   useEffect(() => {
+    surfaces += 1
     const check = () => {
       const { messages, isRunning } = runtime.thread.getState()
       const last = messages.at(-1)
       if (!isRunning || last?.role !== 'assistant') return
-      const custom =
-        last.metadata.custom && typeof last.metadata.custom === 'object'
-          ? (last.metadata.custom as Record<string, unknown>)
-          : {}
-      const runId = custom.theoremRunId
+      const runId = last.metadata.custom.theoremRunId
       if (typeof runId !== 'string') return
       for (const req of pendingBlockReuseRequests(runId, last.content)) {
         if (servedBlockReuseRefs.has(req.requestRef)) continue
@@ -467,6 +393,10 @@ export function useBlockReuseRequests(runtime: ThreadSource) {
       }
     }
     check()
-    return runtime.thread.subscribe(check)
+    const unsubscribe = runtime.thread.subscribe(check)
+    return () => {
+      surfaces -= 1
+      unsubscribe()
+    }
   }, [runtime])
 }
