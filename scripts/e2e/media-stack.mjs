@@ -184,6 +184,36 @@ proxy.on('connect', (request, socket) => {
   socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
 })
 
+const listening = (server) =>
+  new Promise((done) =>
+    server.listen(0, '127.0.0.1', () => done(server.address().port)),
+  )
+
+/**
+ * Only the stand-in image provider and the refusing proxy, for a script that runs its own
+ * engine: the addresses they listen on, and `stop`. `provider` and `turnedAway` tell what reached them.
+ */
+export async function startStandIns() {
+  const [providerPort, proxyPort] = await Promise.all(
+    [listener, proxy].map(listening),
+  )
+  return {
+    providerEndpoint: `http://127.0.0.1:${providerPort}/api/v1/chat/completions`,
+    proxy: `http://127.0.0.1:${proxyPort}`,
+    /** Stops both listeners, so the script can end. */
+    stop: () =>
+      Promise.all(
+        [listener, proxy].map(
+          (server) =>
+            new Promise((done) => {
+              server.close(done)
+              server.closeAllConnections()
+            }),
+        ),
+      ),
+  }
+}
+
 /**
  * Starts the provider, the engine and the UI, and sets UI_ORIGIN: import media-lib after
  * this. Every line the script prints from here on is labelled. All stop when it exits.
@@ -200,10 +230,6 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
     process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-8fd304e0',
   )
   process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
-  const listening = (server) =>
-    new Promise((done) =>
-      server.listen(0, '127.0.0.1', () => done(server.address().port)),
-    )
   const [providerPort, chatPort, proxyPort] = await Promise.all(
     [listener, chatListener, proxy].map(listening),
   )

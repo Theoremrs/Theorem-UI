@@ -2,17 +2,21 @@
 // for Live Computation 1.0 open gates: LC-AC-10, LC-AC-11, and LC-AC-14.
 //
 // Runs an isolated REAL stack:
-//   - real rustyred-thg-server-1.1 (with RUSTY_RED_REQUIRE_AUTH=true + OAuth issuer + durable store)
+//   - the lane's real engine (THEOREM_SERVER; RUSTY_RED_REQUIRE_AUTH=true + OAuth issuer + durable store)
 //   - real local OIDC provider (scripts/e2e/identity.mjs)
 //   - real Theorem-UI dev server (OAuth sign-in mode, zero THEOREM_API_TOKEN bypass)
 //   - real pinned scientific Python env (~/.theorem/python/envs/scientific)
-//   - real paid OpenAI Images API (strictly bounded to THEOREM_IMAGE_GEN_MAX_CALLS=1)
+//   - a STAND-IN image provider on loopback (scripts/e2e/media-stack.mjs): nothing here is paid or
+//     leaves this machine, and nothing it makes is evidence of real generation. An image is made
+//     only through the engine's graph path: save, quote, approve as the person, run, read back.
 //
 // Security invariant: NEVER logs, prints, or writes any API key, bearer token,
 // session cookie, or signing secret into stdout or report files.
 //
 // Usage:
 //   node scripts/e2e/live-computation-live-gates.mjs [--only=10,11,14]
+//   Evidence goes to LIVE_GATES_EVIDENCE_DIR, else a throwaway directory: the recorded
+//   evidence under docs/plans/evidence is never overwritten by a default run.
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -28,16 +32,13 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
+import { provider, startStandIns, turnedAway } from './media-stack.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../..')
-const EVIDENCE_DIR = join(
-  ROOT,
-  'docs/plans/evidence/live-computation-1.0/live-gates',
-)
-const APPS_DIR = join(
-  ROOT,
-  'docs/plans/evidence/live-computation-1.0/apps',
-)
+const EVIDENCE_DIR =
+  process.env.LIVE_GATES_EVIDENCE_DIR ??
+  mkdtempSync(join(tmpdir(), 'theorem-live-gates-evidence-'))
+const APPS_DIR = join(ROOT, 'docs/plans/evidence/live-computation-1.0/apps')
 mkdirSync(EVIDENCE_DIR, { recursive: true })
 
 const onlyArg = process.argv.find((a) => a.startsWith('--only='))
@@ -57,10 +58,13 @@ const API_URL = `http://127.0.0.1:${API_PORT}`
 const IDENTITY_URL = `http://127.0.0.1:${IDENTITY_PORT}`
 const CHROME =
   process.env.CHROME ??
+  process.env.E2E_CHROMIUM ??
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const SERVER_BIN =
-  process.env.E2E_SERVER_BIN ??
-  join(homedir(), '.theorem/e2e/bin/rustyred-thg-server-1.1')
+const SERVER_BIN = resolve(
+  process.env.THEOREM_SERVER ??
+    process.env.E2E_SERVER_BIN ??
+    '../demo/rustyred-thg-server-8fd304e0',
+)
 
 if (!existsSync(SERVER_BIN)) {
   console.error(`Missing server binary: ${SERVER_BIN}`)
@@ -87,6 +91,7 @@ const secrets = {
   roToken: `lg-ro-${hex(16)}`,
   tenantBToken: `lg-tb-${hex(16)}`,
   ownerToken: `lg-own-${hex(16)}`,
+  personToken: `lg-person-${hex(16)}`,
 }
 const searchManifest = join(DATA_DIR, 'offline-search.jsonl')
 writeFileSync(searchManifest, '')
@@ -181,9 +186,24 @@ async function waitClosed(url, timeoutMs = 15_000) {
   return false
 }
 
+/** What the engine and the UI may see of this machine: no provider key, nothing saved. */
+const KEYS = /KEY|TOKEN|SECRET|PASSWORD|OPENAI|OPENROUTER|ANTHROPIC/i
+const cleanEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !KEYS.test(name)),
+  )
+let standIns
+
 function serverEnv() {
   return {
-    ...process.env,
+    ...cleanEnv(),
+    // The image provider is the stand-in; the proxy refuses anything bound elsewhere.
+    THEOREM_IMAGE_ENDPOINT: standIns.providerEndpoint,
+    THEOREM_IMAGE_API_KEY: 'test-key',
+    THEOREM_DISABLE_KEYCHAIN: '1',
+    HTTPS_PROXY: standIns.proxy,
+    HTTP_PROXY: standIns.proxy,
+    NO_PROXY: '127.0.0.1,localhost',
     THEOREM_HOME: join(homedir(), '.theorem'),
     RUSTY_RED_PORT: String(API_PORT),
     RUSTY_RED_DATA_DIR: join(DATA_DIR, 'store'),
@@ -199,6 +219,9 @@ function serverEnv() {
       `${secrets.roToken}@${ACCOUNT}=tenant:read`,
       `${secrets.tenantBToken}@${TENANT_B}=tenant:read tenant:write`,
       `${secrets.ownerToken}@${ACCOUNT}=tenant:read tenant:write`,
+      // A person's credential, as the engine means it: no head. An OAuth session here carries
+      // its client's head, and the engine refuses a head the right to approve (person_required).
+      `${secrets.personToken}@${ACCOUNT}=tenant:read tenant:write graph:read graph:write models:invoke agency:approve`,
     ].join(','),
     RUSTY_RED_SESSION_SIGNING_KEY_HEX: secrets.sessionSigningKey,
     THEOREM_PUBLICATION_SIGNING_KEY_HEX: secrets.publicationSigningKey,
@@ -234,6 +257,9 @@ async function startBackend() {
 }
 
 async function startStack() {
+  standIns = await startStandIns()
+  // An answer that states no cost: a loopback route is not billed, and none is claimed.
+  provider.mode = 'nocost'
   spawnLogged('identity', process.execPath, ['scripts/e2e/identity.mjs'], {
     ...process.env,
     E2E_IDENTITY_PORT: String(IDENTITY_PORT),
@@ -242,13 +268,16 @@ async function startStack() {
     E2E_IDENTITY_COOKIE_KEY: secrets.identityCookieKey,
     E2E_ISSUER_CALLBACK: `${API_URL}/oauth/callback`,
   })
-  await waitReady('identity', `${IDENTITY_URL}/.well-known/openid-configuration`)
+  await waitReady(
+    'identity',
+    `${IDENTITY_URL}/.well-known/openid-configuration`,
+  )
   console.log(`identity ready: ${IDENTITY_URL}`)
 
   await startBackend()
   console.log(`server ready: ${API_URL}`)
 
-  const { THEOREM_API_TOKEN: _drop, ...cleanUiEnv } = process.env
+  const cleanUiEnv = cleanEnv()
   spawnLogged(
     'ui',
     process.execPath,
@@ -266,7 +295,6 @@ async function startStack() {
       THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
       THEOREM_SESSION_SECRET: secrets.uiSessionSecret,
       THEOREM_SESSION_COOKIE: `theorem_session_${UI_PORT}`,
-      THEOREM_IMAGE_GEN_MAX_CALLS: '1',
     },
   )
   await waitReady('ui', `${UI_URL}/login`)
@@ -298,9 +326,11 @@ async function signInViaOAuth(context, accountName) {
             url.searchParams.has('reason')),
         { timeout: 15_000 },
       ),
-      page.waitForURL((url) => url.href.startsWith(`${API_URL}/oauth/callback`), {
-        timeout: 15_000,
-      }).then(() => page.waitForTimeout(1500)),
+      page
+        .waitForURL((url) => url.href.startsWith(`${API_URL}/oauth/callback`), {
+          timeout: 15_000,
+        })
+        .then(() => page.waitForTimeout(1500)),
     ]).catch(() => {})
     const landed = page.url()
     const bootstrapRes = await context.request.get(
@@ -327,8 +357,96 @@ async function waitForAppFrame(page, markerFn, timeoutMs = 45_000) {
     }
     await new Promise((r) => setTimeout(r, 250))
   }
-  const bodySnippet = await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => '')
-  throw new Error(`Timed out waiting for App iframe to initialize. Page text: ${bodySnippet}`)
+  const bodySnippet = await page
+    .evaluate(() => document.body.innerText.slice(0, 600))
+    .catch(() => '')
+  throw new Error(
+    `Timed out waiting for App iframe to initialize. Page text: ${bodySnippet}`,
+  )
+}
+
+/** The signed-in person's CSRF token, from the session bootstrap. */
+const csrf = async () =>
+  (await (await ownerRequest().get(`${UI_URL}/api/chat/v1/bootstrap`)).json())
+    .csrfToken
+let ownerRequest = () => {
+  throw new Error('not signed in yet')
+}
+
+/** A tool of Theorem's, called through the person's session; a spilled answer is read whole. */
+async function graphTool(csrfToken, name, args) {
+  const call = async (tool, body) =>
+    (
+      await (
+        await ownerRequest().post(
+          `${UI_URL}/api/environment/v1/tools/${tool}/call`,
+          {
+            headers: {
+              'content-type': 'application/json',
+              'X-CSRF-Token': csrfToken,
+              'Idempotency-Key': hex(8),
+            },
+            data: body,
+          },
+        )
+      ).json()
+    ).result
+  let result = await call(name, args)
+  if (result?.spilled) {
+    let text = ''
+    for (let offset = 0; offset !== null && offset !== undefined;) {
+      const part = await call('tool_result_fetch', {
+        fetch_handle: result.fetch_handle,
+        offset,
+      })
+      text += part.content ?? part.text ?? part.body ?? ''
+      offset = part.next_offset
+    }
+    result = JSON.parse(text)
+  }
+  if (result?.ok === false)
+    throw new Error(
+      `${name} ${args.action ?? ''} refused: ${JSON.stringify(result).slice(0, 400)}`,
+    )
+  return result?.result ?? result
+}
+
+/** A person's mutation of a Theorem route: its status and what it answered. */
+async function jsonPost(csrfToken, path, data, key = hex(8)) {
+  const answer = await ownerRequest().post(`${UI_URL}${path}`, {
+    headers: {
+      'content-type': 'application/json',
+      'X-CSRF-Token': csrfToken,
+      'Idempotency-Key': key,
+    },
+    data,
+  })
+  return {
+    status: answer.status(),
+    body: await answer.json().catch(() => ({})),
+  }
+}
+
+/** The same mutation made by the person's own credential, straight to the engine. */
+async function personPost(path, data, key = hex(8)) {
+  const bearer = { authorization: `Bearer ${secrets.personToken}` }
+  const boot = await (
+    await fetch(`${API_URL}/api/chat/v1/bootstrap`, { headers: bearer })
+  ).json()
+  const answer = await fetch(`${API_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      ...bearer,
+      'content-type': 'application/json',
+      'x-csrf-token': boot.csrfToken,
+      'idempotency-key': key,
+    },
+    body: JSON.stringify(data),
+  })
+  return {
+    status: answer.status,
+    body: await answer.json().catch(() => ({})),
+  }
 }
 
 const report = {
@@ -347,7 +465,34 @@ const report = {
 let browser
 try {
   await startStack()
-  browser = await chromium.launch({ executablePath: CHROME })
+  // Nothing but this machine resolves; an attempt is recorded and counted.
+  browser = await chromium.launch({
+    executablePath: CHROME,
+    args: [
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+    ],
+  })
+  // A request to a host past this machine: `blocked` when the browser could not resolve it
+  // (a page's web font, say), `outside` only when an answer came back, which must never happen.
+  const outside = new Set()
+  const blocked = new Set()
+  const past = (request) => {
+    const { protocol, hostname } = new URL(request.url())
+    return /^https?:$/.test(protocol) &&
+      !['localhost', '127.0.0.1'].includes(hostname)
+      ? hostname
+      : null
+  }
+  const watch = (context) => {
+    context.on('requestfailed', (request) => {
+      const host = past(request)
+      if (host) blocked.add(host)
+    })
+    context.on('requestfinished', (request) => {
+      const host = past(request)
+      if (host) outside.add(host)
+    })
+  }
 
   // Real OAuth sign-in as allowed owner account (claude-e2e)
   const ownerContext = await browser.newContext({
@@ -355,6 +500,8 @@ try {
     deviceScaleFactor: 2,
     colorScheme: 'dark',
   })
+  watch(ownerContext)
+  ownerRequest = () => ownerContext.request
 
   // Pre-sign-in check: browser context without session cookie MUST get 401
   const preAuthBootstrap = await ownerContext.request.get(
@@ -523,15 +670,11 @@ try {
     )
     await appPage.evaluate(
       ([html]) =>
-        window.__LOAD_THEOREM_APP_HTML__(
-          html,
-          'Spectral Helmholtz & BFGS Lab',
-        ),
+        window.__LOAD_THEOREM_APP_HTML__(html, 'Spectral Helmholtz & BFGS Lab'),
       [sciHtml],
     )
-    const sciFrame = await waitForAppFrame(
-      appPage,
-      () => Boolean(window.__SCIENTIFIC_APP_STATE__),
+    const sciFrame = await waitForAppFrame(appPage, () =>
+      Boolean(window.__SCIENTIFIC_APP_STATE__),
     )
     await appPage.waitForTimeout(800)
 
@@ -571,7 +714,9 @@ try {
     )
 
     // Explicitly trigger scientific Python execution inside PinnedAppFrame
-    await sciFrame.getByRole('button', { name: /Compute in Scientific Python/ }).click()
+    await sciFrame
+      .getByRole('button', { name: /Compute in Scientific Python/ })
+      .click()
     await sciFrame.waitForFunction(
       () =>
         window.__SCIENTIFIC_APP_STATE__?.settled === true ||
@@ -579,7 +724,9 @@ try {
       { timeout: 180_000 },
     )
     await appPage.waitForTimeout(800)
-    const appState = await sciFrame.evaluate(() => window.__SCIENTIFIC_APP_STATE__)
+    const appState = await sciFrame.evaluate(
+      () => window.__SCIENTIFIC_APP_STATE__,
+    )
     if (appState?.error) {
       throw new Error(`Scientific Python App failed: ${appState.error}`)
     }
@@ -713,7 +860,8 @@ try {
       storyPythonAnalysis: {
         jobId: storyJobId,
         numbers: storyNumbers,
-        screenshot: 'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-story-python-analysis.png',
+        screenshot:
+          'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-story-python-analysis.png',
       },
       proceduralPythonApp: {
         jobId: lc10JobId,
@@ -724,7 +872,8 @@ try {
         nodeBfgsMinError: nodeMinErr,
         receiptEnvironment: appState.receipt?.environment ?? null,
         sourceDigest: appState.receipt?.source_digest ?? null,
-        screenshot: 'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-procedural-python-app.png',
+        screenshot:
+          'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-procedural-python-app.png',
       },
       remoteGpuNote: runpodProvider?.ready
         ? 'RunPod target configured and ready'
@@ -736,168 +885,217 @@ try {
   // PHASE 11: LC-AC-11 — Real Paid Image Provider + Durable Asset Lifecycle
   // =========================================================================
   if (PHASES.has('11')) {
-    console.log('\n--- Running LC-AC-11: Paid Image Provider + Durable Reuse + Restart ---')
-    // 1. Check initial server status (0 invocations, budgetMax=1)
-    const status0Res = await ownerContext.request.get(
+    console.log(
+      '\n--- Running LC-AC-11: Paid Image Provider + Durable Reuse + Restart ---',
+    )
+    // 1. The web's own image route is retired: the path now belongs to the engine, whose own
+    //    generate answers through a program run. Asked here with no approval, nothing is made.
+    const csrfFirst = await csrf()
+    const retiredGet = await ownerContext.request.get(
       `${UI_URL}/api/media/v1/generate`,
     )
-    const status0 = await status0Res.json()
-    check(
-      'LC-AC-11',
-      'signed-in GET /api/media/v1/generate reports configured OpenAI provider with 0 invocations and budgetMax=1',
-      status0Res.status() === 200 &&
-        status0.configured === true &&
-        status0.invocationCount === 0 &&
-        status0.budgetMax === 1,
-      JSON.stringify(status0),
-    )
-
-    // 2. Fetch fresh CSRF token from real session bootstrap
-    const bootRes = await ownerContext.request.get(
-      `${UI_URL}/api/chat/v1/bootstrap`,
-    )
-    const boot = await bootRes.json()
-    const csrfToken = boot.csrfToken
-
-    // 3. Execute strictly ONE real bounded paid OpenAI image generation call
-    const prompt =
-      'Minimalist cantilevered dark-timber and brushed-concrete architectural pavilion reflecting in a still twilight alpine pool, warm amber interior glow, crisp architectural photography, wide composition, no text'
-    const idempotencyKey = `lc-ac-11-bounded-${Date.now()}`
-    const genRes = await ownerContext.request.post(
-      `${UI_URL}/api/media/v1/generate`,
+    const retiredPost = await jsonPost(
+      csrfFirst,
+      '/api/media/v1/generate',
       {
-        headers: {
-          'content-type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-          'Idempotency-Key': idempotencyKey,
-        },
-        data: {
-          prompt,
-          model: 'gpt-image-2',
-          size: '1024x1024',
-          quality: 'medium',
-          outputFormat: 'webp',
-          outputCompression: 85,
-        },
-        timeout: 120_000,
+        modelId: 'black-forest-labs/flux-3-1-image',
+        prompt: 'A fictional retired route probe',
       },
     )
-    const genBody = await genRes.json()
-    if (genRes.status() !== 200) {
-      throw new Error(
-        `Paid image generation failed (${genRes.status()}): ${JSON.stringify(genBody)}`,
-      )
-    }
-    lc11ResultRef = genBody.resultRef
-    lc11ContentDigest = genBody.resultRef.content
     check(
       'LC-AC-11',
-      'bounded paid OpenAI generation succeeds (1 invocation) and stores immutable ResultRef durably',
-      genRes.status() === 200 &&
-        genBody.cached === false &&
-        genBody.providerReceipt.invocationNumber === 1 &&
-        genBody.providerReceipt.provider === 'openai' &&
-        Boolean(genBody.providerReceipt.requestId) &&
-        genBody.resultRef.id.startsWith('sha256:') &&
-        genBody.resultRef.content.startsWith('sha256:') &&
-        genBody.resultRef.provenance?.kind === 'captured' &&
-        genBody.resultRef.reproducibility === 'unknown',
-      `resultId=${lc11ResultRef.id.slice(0, 22)}… content=${lc11ContentDigest.slice(0, 22)}… bytes=${genBody.providerReceipt.bytes} reqId=${genBody.providerReceipt.requestId} latencyMs=${genBody.providerReceipt.latencyMs}`,
+      'the web has no image route of its own: /api/media/v1/generate is the engine\'s, and asked with no approval it makes nothing',
+      retiredGet.status() === 405 &&
+        retiredPost.status === 202 &&
+        retiredPost.body.state === 'awaiting_approval' &&
+        provider.requests === 0,
+      `GET ${retiredGet.status()} POST ${retiredPost.status} ${JSON.stringify(retiredPost.body).slice(0, 300)} providerRequests=${provider.requests}`,
     )
 
-    // Save exact native bytes returned from rustyred-thg-server for visual inspection + post-restart byte comparison
-    const blobBeforeRes = await ownerContext.request.get(
-      `${UI_URL}/api/apps/v1/artifacts/blobs?digest=${encodeURIComponent(lc11ContentDigest)}`,
+    // 2. The graph path, as the media scripts drive it: save the program, get its quote,
+    //    approve as the signed-in person, run it.
+    const csrfToken = await csrf()
+    const prompt = `A fictional cantilevered timber pavilion over a still alpine pool at dusk (${hex(3)})`
+    const starter = (
+      await graphTool(csrfToken, 'programmable_graph', { action: 'starters' })
+    ).programs.find((program) => program.name === 'Image to mixed artifact')
+    starter.name = `live-gates ${hex(3)}`
+    starter.nodes.find((node) => node.id === 'generate').parameters.prompt =
+      prompt
+    const saved = await graphTool(csrfToken, 'programmable_graph_apply', {
+      action: 'save',
+      program: starter,
+    })
+    const loaded = await graphTool(csrfToken, 'programmable_graph', {
+      action: 'load',
+      node_id: saved.node_id,
+    })
+    const wiring = loaded.program.edges.some(
+      (edge) =>
+        edge.from_node === 'generate' &&
+        edge.from_port === 'asset' &&
+        edge.to_node === 'artifact' &&
+        edge.to_port === 'media',
     )
-    const blobBeforeJson = await blobBeforeRes.json()
-    const nativeBytesBefore = Buffer.from(blobBeforeJson.base64, 'base64')
-    const nativeShaBefore = sha256Hex(nativeBytesBefore)
-    const savedImagePath = join(
-      EVIDENCE_DIR,
-      `lc-ac-11-generated-native.${genBody.providerReceipt.outputFormat}`,
-    )
-    writeFileSync(savedImagePath, nativeBytesBefore)
+    const filed = await graphTool(csrfToken, 'programmable_graph_apply', {
+      action: 'request_approval',
+      program: loaded.program,
+    })
+    const quote = (
+      await graphTool(csrfToken, 'agency_proposals', { limit: 100 })
+    ).proposals.find((row) => row.id === filed.proposal_id)?.effects?.[0]
     check(
       'LC-AC-11',
-      'native generated bytes read back from rustyred-thg-server match ResultRef SHA-256 digest exactly',
-      blobBeforeRes.status() === 200 &&
-        nativeShaBefore === lc11ContentDigest &&
-        nativeBytesBefore.length === genBody.providerReceipt.bytes,
+      'the saved graph is Generate Image.asset -> Compose Mixed.media, and its quote is for loopback, not billed, with nothing sent yet',
+      wiring &&
+        quote?.operation?.endsWith('image_generate') &&
+        quote.billable === false &&
+        quote.endpointHost.startsWith('127.0.0.1:') &&
+        provider.requests === 0,
+      `${quote?.endpointHost} billable=${quote?.billable} ceiling=${quote?.maxCostMicroUsd}`,
+    )
+    // The signed-in browser session is a head, and a head cannot approve; the person's own
+    // credential does, and starts the run.
+    const bySession = await jsonPost(
+      csrfToken,
+      '/api/environment/v1/program-approvals',
+      { proposal_id: filed.proposal_id },
+    )
+    check(
+      'LC-AC-11',
+      'a head cannot approve: the browser session is refused person_required, and nothing ran',
+      bySession.status === 403 &&
+        bySession.body.code === 'person_required' &&
+        provider.requests === 0,
+      `status=${bySession.status} code=${bySession.body.code}`,
+    )
+    const approved = await personPost('/api/environment/v1/program-approvals', {
+      proposal_id: filed.proposal_id,
+    })
+    const invocation = `lc-ac-11-${hex(4)}`
+    const startBody = {
+      program: loaded.program,
+      node_id: saved.node_id,
+      approval_receipt_id: approved.body.approval_receipt_id,
+      agency_proposal_id: filed.proposal_id,
+      options: { invocation_id: invocation },
+    }
+    const startKey = `lc-ac-11-start-${hex(4)}`
+    const started = await personPost(
+      '/api/environment/v1/program-runs',
+      startBody,
+      startKey,
+    )
+    let outputs
+    for (let tries = 0; tries < 240; tries++) {
+      const result = await graphTool(csrfToken, 'programmable_graph', {
+        action: 'run_result',
+        run_id: started.body.run_id,
+      })
+      if (result.status !== 'running') {
+        outputs = result
+        break
+      }
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    const imageOutput = outputs?.outputs?.find((out) => out.name === 'image')
+    const assetId = imageOutput?.value?.assetId
+    check(
+      'LC-AC-11',
+      'approved as the person, the run finishes with one image request to the stand-in provider and no billed effect',
+      approved.status === 200 &&
+        started.status === 202 &&
+        outputs?.status === 'finished' &&
+        Boolean(assetId) &&
+        provider.requests === 1 &&
+        outputs.effects.every(
+          (effect) =>
+            effect.reservedMicroUsd === 0 &&
+            (effect.actualCostMicroUsd ?? 0) === 0,
+        ),
+      `run=${started.body.run_id?.slice(0, 24)}… approval=${approved.status} start=${started.status} status=${outputs?.status} providerRequests=${provider.requests}${approved.status < 300 ? '' : ` ${JSON.stringify(approved.body).slice(0, 400)}`}${outputs?.status === 'finished' ? '' : ` ${JSON.stringify(outputs).slice(0, 700)}`}`,
+    )
+
+    // The bytes read back from the engine match the digest their id carries.
+    const bytesRes = await ownerContext.request.get(
+      `${UI_URL}/api/media/v1/assets/${encodeURIComponent(assetId)}`,
+    )
+    const nativeBytesBefore = Buffer.from(await bytesRes.body())
+    const nativeShaBefore = sha256Hex(nativeBytesBefore)
+    writeFileSync(
+      join(EVIDENCE_DIR, 'lc-ac-11-generated-native.png'),
+      nativeBytesBefore,
+    )
+    check(
+      'LC-AC-11',
+      'the image bytes read back from the engine match the SHA-256 digest in their asset id exactly',
+      bytesRes.status() === 200 &&
+        assetId === `asset:${nativeShaBefore}` &&
+        nativeBytesBefore.length > 0,
       `bytes=${nativeBytesBefore.length} sha256=${nativeShaBefore}`,
     )
 
-    // 4. Verify idempotent retry (0 extra calls), key conflict (409), and budget guard (429)
-    const retryRes = await ownerContext.request.post(
-      `${UI_URL}/api/media/v1/generate`,
-      {
-        headers: {
-          'content-type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-          'Idempotency-Key': idempotencyKey,
-        },
-        data: {
-          prompt,
-          model: 'gpt-image-2',
-          size: '1024x1024',
-          quality: 'medium',
-          outputFormat: 'webp',
-          outputCompression: 85,
-        },
-      },
+    // 3. The same start again is the same run; a spent approval does not buy another image.
+    const again = await personPost(
+      '/api/environment/v1/program-runs',
+      startBody,
+      `${startKey}-again`,
     )
-    const retryJson = await retryRes.json()
-    const conflictRes = await ownerContext.request.post(
-      `${UI_URL}/api/media/v1/generate`,
+    const second = await personPost(
+      '/api/environment/v1/program-runs',
       {
-        headers: {
-          'content-type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-          'Idempotency-Key': idempotencyKey,
-        },
-        data: {
-          prompt: 'Different prompt reusing same idempotency key',
-          model: 'gpt-image-2',
-          size: '1024x1024',
-          quality: 'medium',
-          outputFormat: 'webp',
-          outputCompression: 85,
-        },
+        ...startBody,
+        options: { invocation_id: `${invocation}-second` },
       },
+      `${startKey}-second`,
     )
-    const overBudgetRes = await ownerContext.request.post(
-      `${UI_URL}/api/media/v1/generate`,
+    const conflicting = await personPost(
+      '/api/environment/v1/program-runs',
       {
-        headers: {
-          'content-type': 'application/json',
-          'X-CSRF-Token': csrfToken,
-          'Idempotency-Key': `${idempotencyKey}-second`,
-        },
-        data: {
-          prompt: 'Second distinct prompt exceeding configured budget',
-          model: 'gpt-image-2',
-          size: '1024x1024',
-          quality: 'medium',
-          outputFormat: 'webp',
-          outputCompression: 85,
-        },
+        ...startBody,
+        options: { invocation_id: `${invocation}-other` },
       },
+      startKey,
     )
+    const settle = async (runId) => {
+      for (let tries = 0; tries < 60; tries++) {
+        const result = await graphTool(csrfToken, 'programmable_graph', {
+          action: 'run_result',
+          run_id: runId,
+        })
+        if (result.status !== 'running') return result
+        await new Promise((r) => setTimeout(r, 500))
+      }
+    }
+    const secondRun = second.body.run_id ? await settle(second.body.run_id) : null
+    const reusedRun = conflicting.body.run_id
+      ? await settle(conflicting.body.run_id)
+      : null
     check(
       'LC-AC-11',
-      'idempotent retry returns cached ResultRef (0 extra calls), conflicting key returns 409, budget overrun returns 429',
-      retryRes.status() === 200 &&
-        retryJson.cached === true &&
-        retryJson.resultRef.id === lc11ResultRef.id &&
-        conflictRes.status() === 409 &&
-        overBudgetRes.status() === 429,
-      `retry=${retryRes.status()}(cached=${retryJson.cached}) conflict=${conflictRes.status()} overBudget=${overBudgetRes.status()}`,
+      'the same invocation answers the same run; a second invocation, and a reused idempotency key with another start, each start a run the spent approval fails, and still one image request',
+      again.status === 202 &&
+        again.body.run_id === started.body.run_id &&
+        second.status === 202 &&
+        second.body.run_id !== started.body.run_id &&
+        secondRun?.status === 'failed' &&
+        /already consumed/.test(secondRun.settlement?.message ?? '') &&
+        conflicting.status === 202 &&
+        conflicting.body.run_id !== started.body.run_id &&
+        reusedRun?.status === 'failed' &&
+        /already consumed/.test(reusedRun.settlement?.message ?? '') &&
+        provider.requests === 1,
+      `again=${again.status}(same run=${again.body.run_id === started.body.run_id}) second=${second.status}:${secondRun?.status} reusedKey=${conflicting.status}:${reusedRun?.status} providerRequests=${provider.requests}`,
     )
 
     // 5. Cross-surface reuse WITHOUT regeneration: Surface A (Studio App) + Surface B (Inspector App) + Surface C (API Resolve)
     const mediaPage = await ownerContext.newPage()
     let mediaGenCallsFromUi = 0
     mediaPage.on('request', (req) => {
-      if (req.url().includes('/api/media/v1/generate') && req.method() === 'POST') {
+      if (
+        req.method() === 'POST' &&
+        /\/(program-runs|media\/v1\/(generate|edit))/.test(req.url())
+      ) {
         mediaGenCallsFromUi += 1
       }
     })
@@ -905,6 +1103,70 @@ try {
       waitUntil: 'networkidle',
       timeout: 120_000,
     })
+    // The graph's output, captured into the apps artifact store as a ResultRef (the same
+    // sha256 as the engine's bytes), so the surfaces below reuse it without another request.
+    const captured = await mediaPage.evaluate(
+      async ({ base64, csrf, assetId, runId, invocation }) => {
+        const { resultRef } =
+          await import('/src/lib/blocks/artifact-runtime/index.ts')
+        const post = async (path, body, key) => {
+          const answer = await fetch(`/api/apps/v1/artifacts/${path}`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'X-CSRF-Token': csrf,
+              'Idempotency-Key': key,
+            },
+            body: JSON.stringify(body),
+          })
+          return { status: answer.status, body: await answer.json() }
+        }
+        const blob = await post('blobs', { base64 }, `${invocation}:image`)
+        const ref = await resultRef({
+          content: blob.body.digest,
+          bytes: blob.body.bytes,
+          mediaType: 'image/png',
+          provenance: {
+            kind: 'captured',
+            capturedAt: new Date().toISOString(),
+            from: {
+              system: 'theorem-graph',
+              version: 'image_generate',
+              locator: assetId,
+            },
+            producer: { graphRun: runId, invocation },
+            unknowns: ['producer-build', 'provider-weights'],
+          },
+        })
+        const stored = await post('results', ref, `${invocation}:result`)
+        return { blob, stored }
+      },
+      {
+        base64: nativeBytesBefore.toString('base64'),
+        csrf: csrfToken,
+        assetId,
+        runId: started.body.run_id,
+        invocation,
+      },
+    )
+    lc11ResultRef = captured.stored.body
+    lc11ContentDigest = lc11ResultRef.content
+    const blobBeforeRes = await ownerContext.request.get(
+      `${UI_URL}/api/apps/v1/artifacts/blobs?digest=${encodeURIComponent(lc11ContentDigest)}`,
+    )
+    const blobBeforeJson = await blobBeforeRes.json()
+    check(
+      'LC-AC-11',
+      'the output is captured as an immutable ResultRef whose content digest is the engine bytes, and reads back byte for byte',
+      captured.stored.status === 200 &&
+        lc11ContentDigest === nativeShaBefore &&
+        Buffer.compare(
+          Buffer.from(blobBeforeJson.base64, 'base64'),
+          nativeBytesBefore,
+        ) === 0,
+      `resultId=${lc11ResultRef.id?.slice(0, 22)}… content=${lc11ContentDigest.slice(0, 22)}…`,
+    )
+
     const studioHtml = readFileSync(
       join(APPS_DIR, 'durable-plate-studio.app.html'),
       'utf8',
@@ -915,7 +1177,10 @@ try {
     )
     await mediaPage.evaluate(
       ([htmlA, htmlB]) => {
-        window.__LOAD_THEOREM_APP_HTML__(htmlA, 'Durable Plate Studio (Surface A)')
+        window.__LOAD_THEOREM_APP_HTML__(
+          htmlA,
+          'Durable Plate Studio (Surface A)',
+        )
         window.__LOAD_SECOND_THEOREM_APP_HTML__(
           htmlB,
           'Durable Provenance Inspector (Surface B)',
@@ -923,9 +1188,8 @@ try {
       },
       [studioHtml, inspectorHtml],
     )
-    const studioFrame = await waitForAppFrame(
-      mediaPage,
-      () => Boolean(window.__PLATE_STUDIO_STATE__),
+    const studioFrame = await waitForAppFrame(mediaPage, () =>
+      Boolean(window.__PLATE_STUDIO_STATE__),
     )
     // Open canonical ResultRef in Surface A via app.control
     await mediaPage.evaluate(async (rid) => {
@@ -972,9 +1236,8 @@ try {
 
     // Switch to Surface B (distinct App instance & source) and open exact same canonical ResultRef
     await mediaPage.evaluate(() => window.__SET_ACTIVE_APP_SLOT__('b'))
-    const inspectorFrame = await waitForAppFrame(
-      mediaPage,
-      () => Boolean(window.__PLATE_INSPECTOR_STATE__),
+    const inspectorFrame = await waitForAppFrame(mediaPage, () =>
+      Boolean(window.__PLATE_INSPECTOR_STATE__),
     )
     await mediaPage.waitForFunction(
       () =>
@@ -1025,12 +1288,15 @@ try {
         inspectorState.resolveStatus === 'available' &&
         resolveRes.status() === 200 &&
         resolveJson.status === 'available' &&
-        mediaGenCallsFromUi === 0,
+        mediaGenCallsFromUi === 0 &&
+        provider.requests === 1,
       `studioSha=${studioState.localSha256?.slice(0, 18)}… inspectorSha=${inspectorState.localSha256?.slice(0, 18)}… resolve=${resolveJson.status} uiGenCalls=${mediaGenCallsFromUi}`,
     )
 
     // 6. Hard server restart durability proof (SIGTERM -> confirmed down -> restart -> reopen -> byte-for-byte SHA-256 match)
-    console.log('Killing rustyred-thg-server-1.1 (SIGTERM) to verify durable restart...')
+    console.log(
+      'Killing rustyred-thg-server-1.1 (SIGTERM) to verify durable restart...',
+    )
     await stopProcess('server')
     const confirmedDown = await waitClosed(`${API_URL}/health`)
     await startBackend()
@@ -1049,9 +1315,8 @@ try {
         ),
       [inspectorHtml],
     )
-    const postRestartFrame = await waitForAppFrame(
-      mediaPage,
-      () => Boolean(window.__PLATE_INSPECTOR_STATE__),
+    const postRestartFrame = await waitForAppFrame(mediaPage, () =>
+      Boolean(window.__PLATE_INSPECTOR_STATE__),
     )
     await mediaPage.waitForFunction(
       () =>
@@ -1082,22 +1347,19 @@ try {
     )
     const blobAfterJson = await blobAfterRes.json()
     const nativeBytesAfter = Buffer.from(blobAfterJson.base64, 'base64')
-    const exactBytesEqual = Buffer.compare(nativeBytesBefore, nativeBytesAfter) === 0
-    const statusFinalRes = await ownerContext.request.get(
-      `${UI_URL}/api/media/v1/generate`,
-    )
-    const statusFinal = await statusFinalRes.json()
+    const exactBytesEqual =
+      Buffer.compare(nativeBytesBefore, nativeBytesAfter) === 0
 
     check(
       'LC-AC-11',
-      'hard server kill + restart preserves exact byte-for-byte image equality with zero duplicate paid provider calls',
+      'hard server kill + restart preserves exact byte-for-byte image equality with zero further image requests',
       confirmedDown &&
         exactBytesEqual &&
         postRestartState.loaded === true &&
         postRestartState.localSha256 === nativeShaBefore &&
         postRestartState.bytesLength === nativeBytesBefore.length &&
-        statusFinal.invocationCount === 1,
-      `serverStopped=${confirmedDown} byteEqual=${exactBytesEqual} postSha=${postRestartState.localSha256?.slice(0, 22)}… totalPaidInvocations=${statusFinal.invocationCount}`,
+        provider.requests === 1,
+      `serverStopped=${confirmedDown} byteEqual=${exactBytesEqual} postSha=${postRestartState.localSha256?.slice(0, 22)}… providerRequests=${provider.requests}`,
     )
 
     // Immutable artifact conflict check: re-POSTing identical ResultRef succeeds (200),
@@ -1118,7 +1380,7 @@ try {
     )
     const tamperedRef = {
       ...lc11ResultRef,
-      mediaType: 'image/png',
+      mediaType: 'image/jpeg',
     }
     const tamperedRes = await ownerContext.request.post(
       `${UI_URL}/api/apps/v1/artifacts/results`,
@@ -1134,22 +1396,25 @@ try {
     check(
       'LC-AC-11',
       'durable ResultRef store is idempotent on identical re-write and refuses tampered record',
-      idempResultRes.status() === 200 && tamperedRes.status() >= 400,
+      idempResultRes.status() === 200 && tamperedRes.status() === 400,
       `identical=${idempResultRes.status()} tampered=${tamperedRes.status()}`,
     )
 
     await mediaPage.close()
 
     report.lcAc11 = {
-      route: '/api/media/v1/generate -> /api/apps/v1/artifacts/{blobs,results,resolve}',
+      route:
+        'graph path: save, quote, approve as the person, run, read back -> /api/apps/v1/artifacts/{blobs,results,resolve}',
       authMode: 'real OAuth PKCE browser session (claude-e2e)',
-      providerReceipt: genBody.providerReceipt,
-      inputDigest: genBody.inputDigest,
+      standInProvider: true,
+      graphRun: started.body.run_id,
+      quote,
+      assetId,
       resultRef: lc11ResultRef,
-      totalPaidInvocations: statusFinal.invocationCount,
-      idempotentRetryCached: retryJson.cached,
-      conflictStatus: conflictRes.status(),
-      overBudgetStatus: overBudgetRes.status(),
+      imageRequests: provider.requests,
+      sameInvocationSameRun: again.body.run_id === started.body.run_id,
+      spentApprovalRun: secondRun?.status,
+      reusedKeyRun: reusedRun?.status,
       crossSurfaceReuse: {
         surfaceAStudioSha256: studioState.localSha256,
         surfaceBInspectorSha256: inspectorState.localSha256,
@@ -1160,14 +1425,21 @@ try {
         serverKilledAndConfirmedDown: confirmedDown,
         exactByteForByteEqualAfterRestart: exactBytesEqual,
         postRestartAppSha256: postRestartState.localSha256,
-        postRestartPaidInvocations: statusFinal.invocationCount,
+        postRestartImageRequests: provider.requests,
       },
       artifacts: {
-        nativeGeneratedImage: `docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-generated-native.${genBody.providerReceipt.outputFormat}`,
-        surfaceAStudioScreenshot:
-          'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-surface-a-studio.png',
-        surfaceBInspectorScreenshot:
-          'docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-surface-b-inspector.png',
+        nativeGeneratedImage: join(
+          EVIDENCE_DIR,
+          'lc-ac-11-generated-native.png',
+        ),
+        surfaceAStudioScreenshot: join(
+          EVIDENCE_DIR,
+          'lc-ac-11-surface-a-studio.png',
+        ),
+        surfaceBInspectorScreenshot: join(
+          EVIDENCE_DIR,
+          'lc-ac-11-surface-b-inspector.png',
+        ),
       },
     }
   }
@@ -1176,11 +1448,34 @@ try {
   // PHASE 14: LC-AC-14 — Real Multi-Principal Server Authority & Separation
   // =========================================================================
   if (PHASES.has('14')) {
-    console.log('\n--- Running LC-AC-14: Real Multi-Principal Server Authority ---')
+    console.log(
+      '\n--- Running LC-AC-14: Real Multi-Principal Server Authority ---',
+    )
     const matrix = []
-    const recordAuth = (caseName, principal, endpoint, expected, actualStatus, ok, note = '') => {
-      matrix.push({ caseName, principal, endpoint, expected, actualStatus, ok, note })
-      check('LC-AC-14', `${caseName} (${principal})`, ok, `${endpoint} -> HTTP ${actualStatus}${note ? ` (${note})` : ''}`)
+    const recordAuth = (
+      caseName,
+      principal,
+      endpoint,
+      expected,
+      actualStatus,
+      ok,
+      note = '',
+    ) => {
+      matrix.push({
+        caseName,
+        principal,
+        endpoint,
+        expected,
+        actualStatus,
+        ok,
+        note,
+      })
+      check(
+        'LC-AC-14',
+        `${caseName} (${principal})`,
+        ok,
+        `${endpoint} -> HTTP ${actualStatus}${note ? ` (${note})` : ''}`,
+      )
     }
 
     // Ensure we have a tenant-a durable blob & ResultRef even if Phase 11 was skipped
@@ -1264,19 +1559,22 @@ try {
       unauthBlob.status,
       unauthBlob.status === 401,
     )
-    const unauthMediaGen = await fetch(`${UI_URL}/api/media/v1/generate`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'X-CSRF-Token': 'forged',
-        'Idempotency-Key': 'anon-key',
+    const unauthMediaGen = await fetch(
+      `${UI_URL}/api/environment/v1/program-runs`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'X-CSRF-Token': 'forged',
+          'Idempotency-Key': 'anon-key',
+        },
+        body: JSON.stringify({ program: {} }),
       },
-      body: JSON.stringify({ prompt: 'should fail unauthenticated' }),
-    })
+    )
     recordAuth(
-      'unauthenticated paid media generation refused at UI server gate',
+      'unauthenticated graph run (the only image path) refused at UI server gate',
       'anonymous',
-      'POST /api/media/v1/generate',
+      'POST /api/environment/v1/program-runs',
       401,
       unauthMediaGen.status,
       unauthMediaGen.status === 401,
@@ -1485,25 +1783,22 @@ try {
       badCsrfWrite.status === 403,
     )
 
-    // 4b. Paid media route refuses invalid CSRF at backend preflight ($0 spend)
+    // 4b. The graph run route refuses invalid CSRF before anything can reach a provider
     const badCsrfMedia = await ownerContext.request.post(
-      `${UI_URL}/api/media/v1/generate`,
+      `${UI_URL}/api/environment/v1/program-runs`,
       {
         headers: {
           'content-type': 'application/json',
           'X-CSRF-Token': 'forged-invalid-csrf',
           'Idempotency-Key': `bad-csrf-media-${Date.now()}`,
         },
-        data: {
-          prompt: 'Invalid CSRF must be refused before paid provider call',
-          model: 'gpt-image-2',
-        },
+        data: { program: {} },
       },
     )
     recordAuth(
-      'paid media preflight refuses forged CSRF before provider invocation ($0 spend)',
+      'graph run preflight refuses forged CSRF before any provider request',
       'claude-e2e OAuth session (invalid CSRF)',
-      'POST /api/media/v1/generate (bad CSRF)',
+      'POST /api/environment/v1/program-runs (bad CSRF)',
       403,
       badCsrfMedia.status(),
       badCsrfMedia.status() === 403,
@@ -1515,6 +1810,7 @@ try {
       viewport: { width: 1280, height: 800 },
       colorScheme: 'dark',
     })
+    watch(strangerContext)
     const strangerAttempt = await signInViaOAuth(strangerContext, STRANGER)
     const strangerReadOwnerBlob = await strangerContext.request.get(
       `${UI_URL}/api/apps/v1/artifacts/blobs?digest=${encodeURIComponent(lc11ContentDigest)}`,
@@ -1672,10 +1968,19 @@ try {
     }
   }
 
+  // Nothing left this machine: not the browser, not the engine, and no effect was billable.
+  const billable = (report.lcAc11?.quote?.billable ?? false) === true
+  check(
+    'ISOLATION',
+    'nothing left this machine: the browser asked no outside host and no effect was billable',
+    outside.size === 0 && !billable,
+    `browserOutside=${[...outside].join(',')} billable=${billable} (for information: browser requests blocked=${[...blocked].join(',') || 'none'}, engine attempts turned away=${turnedAway.size})`,
+  )
   await ownerContext.close()
 } finally {
   if (browser) await browser.close().catch(() => {})
   await stopAll()
+  await standIns?.stop()
   rmSync(DATA_DIR, { recursive: true, force: true })
 }
 
@@ -1696,7 +2001,7 @@ if (MERGE_REPORT && existsSync(reportPath)) {
       if (PHASES.has('10') && c.gate === 'LC-AC-10') return false
       if (PHASES.has('11') && c.gate === 'LC-AC-11') return false
       if (PHASES.has('14') && c.gate === 'LC-AC-14') return false
-      if (c.gate === 'AUTH') return false
+      if (c.gate === 'AUTH' || c.gate === 'ISOLATION') return false
       return true
     }),
     ...checks,
@@ -1733,7 +2038,9 @@ console.log(
 if (failedChecks.length > 0) {
   console.error(
     'Failed checks:\n' +
-      failedChecks.map((f) => `  - [${f.gate}] ${f.name}: ${f.detail}`).join('\n'),
+      failedChecks
+        .map((f) => `  - [${f.gate}] ${f.name}: ${f.detail}`)
+        .join('\n'),
   )
   process.exit(1)
 }
