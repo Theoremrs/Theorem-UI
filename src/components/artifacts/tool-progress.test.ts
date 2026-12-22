@@ -5,6 +5,7 @@ import {
   currentWrite,
   progressState,
   readToolProgress,
+  recordStale,
 } from './tool-progress'
 import type { ContentPart, ToolProgress } from './tool-progress'
 
@@ -43,15 +44,14 @@ const artifact = (documentId: string): ContentPart => ({
     artifactId: 'app',
     revision: '1',
     kind: 'app',
-    title: 'App',
-    documentId,
+    payload: { title: 'App', documentId },
   },
 })
 
 const stateOf = (content: ReadonlyArray<ContentPart>, live = true) =>
   progressState(
     content,
-    readToolProgress(content[0].data) as ToolProgress,
+    readToolProgress(content[0]?.data) as ToolProgress,
     0,
     live,
   )
@@ -123,21 +123,49 @@ test('the source preview is held to 28 lines and 1800 characters', () => {
 })
 
 test('what became of a call is read from what follows it, never from "complete" alone', () => {
+  const done = { status: 'complete', streaming: false }
   expect(stateOf([data()])).toBe('writing')
   expect(stateOf([data({ status: 'complete', streaming: false })])).toBe(
     'checking',
   )
   expect(stateOf([data({ status: 'complete' }), call()])).toBe('checking')
-  expect(stateOf([data(), call({ result: {} })])).toBe('settled')
-  expect(stateOf([data(), call({ result: {}, isError: true })])).toBe('refused')
+  expect(stateOf([data(done), call({ result: {} })])).toBe('settled')
+  expect(stateOf([data(done), call({ result: {}, isError: true })])).toBe(
+    'refused',
+  )
+  // By id, a result says so even of a part that never stopped streaming.
+  expect(
+    stateOf([data({ callId: 'c1' }), call({ result: {}, isError: true })]),
+  ).toBe('refused')
+  // With no id, a call that has ended cannot be the one still being written.
+  expect(stateOf([data(), call({ result: {} })])).toBe('writing')
   expect(stateOf([data({ status: 'incomplete' })])).toBe('interrupted')
   // The run ended with nothing to show for the call.
-  expect(stateOf([data({ status: 'complete' })], false)).toBe('interrupted')
+  expect(stateOf([data({ status: 'complete' })], false)).toBe('unsaved')
+  // Cancelled: the last update still says it is streaming.
   expect(stateOf([data()], false)).toBe('interrupted')
-  expect(stateOf([data(), artifact('doc')], false)).toBe('settled')
-  expect(stateOf([data({ documentId: 'other' }), artifact('doc')])).toBe(
-    'writing',
-  )
+  // An accepted call with no revision once the reply ends saved nothing.
+  expect(stateOf([data(done), call({ result: {} })], false)).toBe('unsaved')
+  // A patch can replace its App's part where it already stands.
+  expect(
+    progressState(
+      [
+        artifact('doc'),
+        data({ ...done, documentId: 'doc' }),
+        call({ result: {} }),
+      ],
+      readToolProgress(part({ ...done, documentId: 'doc' }))!,
+      1,
+      false,
+    ),
+  ).toBe('settled')
+  const sent = { status: 'complete', streaming: false }
+  expect(stateOf([data(sent), artifact('doc')], false)).toBe('settled')
+  expect(
+    stateOf([data({ ...sent, documentId: 'other' }), artifact('doc')]),
+  ).toBe('checking')
+  // A part still being written has no revision yet, whatever follows it.
+  expect(stateOf([data(), artifact('doc')])).toBe('writing')
 })
 
 test('a call is matched by its id, or by the next call of its tool', () => {
@@ -147,9 +175,9 @@ test('a call is matched by its id, or by the next call of its tool', () => {
     'writing',
   )
   // The next write's call is not this one's.
-  expect(
-    stateOf([data(), data({ partId: 'p2' }), call({ result: {} })]),
-  ).toBe('writing')
+  expect(stateOf([data(), data({ partId: 'p2' }), call({ result: {} })])).toBe(
+    'writing',
+  )
 })
 
 test('one draft at a time: the newest open write of the latest step', () => {
@@ -160,7 +188,7 @@ test('one draft at a time: the newest open write of the latest step', () => {
   expect(currentWrite(two, true)?.progress.partId).toBe('b')
   expect(
     currentWrite(
-      [two[0], data({ partId: 'b', status: 'incomplete' })],
+      [data({ partId: 'a' }), data({ partId: 'b', status: 'incomplete' })],
       true,
     )?.progress.partId,
   ).toBe('a')
@@ -181,6 +209,111 @@ test('an update is matched to its document', () => {
     currentUpdate([data({ toolName: 'patch_app' })], 'doc', true)?.state,
   ).toBe('writing')
   expect(currentUpdate([data()], 'doc', true)).toBeUndefined()
+})
+
+/** The shape current servers send: no status, call id or line count. */
+const old = (extra: Record<string, unknown> = {}): ContentPart => ({
+  type: 'data',
+  name: 'theorem-tool_progress',
+  data: {
+    type: 'tool_progress',
+    partId: 'p1',
+    callIndex: 0,
+    toolName: 'write_app',
+    documentId: null,
+    title: null,
+    bytesStreamed: 512,
+    stage: 'receiving_source',
+    modules: [],
+    streaming: true,
+    ...extra,
+  },
+})
+const received = { stage: 'source_received', streaming: false }
+
+test('the older shape: what it names is shown, and nothing is made up', () => {
+  const progress = readToolProgress(
+    old({
+      modules: [
+        { path: 'main.js', bytes: 400, status: 'writing' },
+        { path: 'scene.js', bytes: 100, status: 'ready' },
+        { path: 'gone.js', bytes: 0, status: 'deleted' },
+        { path: 'odd.js', bytes: 1, status: 'something-new' },
+      ],
+    }).data,
+  )!
+  expect(progress).toMatchObject({
+    status: 'running',
+    streaming: true,
+    step: 0,
+    lines: 0,
+    milestones: [],
+    title: undefined,
+    documentId: undefined,
+    stack: undefined,
+    stageTone: undefined,
+    backgroundColor: undefined,
+    sourcePreview: undefined,
+  })
+  expect(progress.modules.map((one) => [one.path, one.status])).toEqual([
+    ['main.js', 'streaming'],
+    ['scene.js', 'ready'],
+    ['odd.js', 'streaming'],
+  ])
+  expect(stateOf([old()])).toBe('writing')
+  expect(stateOf([old(received)])).toBe('checking')
+  expect(stateOf([old(received), call()])).toBe('checking')
+  expect(stateOf([old(received), call({ result: {} })])).toBe('settled')
+  expect(stateOf([old()], false)).toBe('interrupted')
+  expect(stateOf([old(received)], false)).toBe('unsaved')
+})
+
+test('a partId used again is read as the later call, not the finished one', () => {
+  const first = call({ result: {}, isError: true })
+  const retry = [old(), first]
+  expect(stateOf(retry)).toBe('writing')
+  // Seen while being written, the finished call stays somebody else's, in the
+  // moment after the source arrives and before its own call shows.
+  const stale = recordStale(new Map(), retry)
+  expect([...stale.get('p1')!]).toEqual(['c1'])
+  expect(recordStale(stale, retry)).toBe(stale)
+  const sent = [old(received), first]
+  const at = (content: ReadonlyArray<ContentPart>) =>
+    progressState(
+      content,
+      readToolProgress(content[0]?.data) as ToolProgress,
+      0,
+      true,
+      stale,
+    )
+  expect(at(sent)).toBe('checking')
+  expect(at([...sent, artifact('doc')])).toBe('checking')
+  expect(at([...sent, call({ toolCallId: 'c2' })])).toBe('checking')
+  expect(
+    at([...sent, call({ toolCallId: 'c2', result: {} }), artifact('doc')]),
+  ).toBe('settled')
+  // Read from history, the later call is the one that counts.
+  expect(
+    stateOf([old(received), first, call({ toolCallId: 'c2', result: {} })]),
+  ).toBe('settled')
+})
+
+test('calls that name nothing answer the parts of their tool in order', () => {
+  const content = [
+    old({ ...received, partId: 'a' }),
+    old({ ...received, partId: 'b', callIndex: 1 }),
+    call({ toolCallId: 'a1', result: {}, isError: true }),
+    call({ toolCallId: 'b1', result: {} }),
+  ]
+  const at = (index: number) =>
+    progressState(
+      content,
+      readToolProgress(content[index]?.data) as ToolProgress,
+      index,
+      false,
+    )
+  expect(at(0)).toBe('refused')
+  expect(at(1)).toBe('unsaved')
 })
 
 test('byte counts', () => {

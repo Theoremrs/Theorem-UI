@@ -24,8 +24,14 @@ import {
   currentUpdate,
   currentWrite,
   progressParts,
+  useStaleCalls,
 } from './tool-progress'
-import type { ContentPart, Draft, ToolProgress } from './tool-progress'
+import type {
+  ContentPart,
+  Draft,
+  StaleCalls,
+  ToolProgress,
+} from './tool-progress'
 
 /** How long a settled draft waits for its runtime to take the workspace. */
 export const HANDOVER_MS = 1200
@@ -54,7 +60,12 @@ function useNewestReply() {
       typeof custom?.theoremRunId === 'string'
         ? custom.theoremRunId
         : message?.id,
-    live: message?.status?.type === 'running',
+    // Waiting on an approval, the run is not over, but the person has something
+    // to read in the conversation.
+    live:
+      message?.status?.type === 'running' ||
+      message?.status?.type === 'requires-action',
+    blocked: message?.status?.type === 'requires-action',
   }
 }
 
@@ -72,6 +83,8 @@ function announcementOf(draft: Draft | undefined, showing: boolean) {
       return `${title}: not accepted.`
     case 'interrupted':
       return `${title}: stopped before it finished.`
+    case 'unsaved':
+      return `${title}: not saved.`
     case 'settled':
       return ''
   }
@@ -88,16 +101,21 @@ export function ArtifactDraftStage({
   conversationShown: boolean
 }) {
   const workspace = useWorkspaceSurface()
-  const { content, run, live } = useNewestReply()
+  const { content, run, live, blocked } = useNewestReply()
+  const stale = useStaleCalls(run, content)
   const draft = useMemo(
-    () => (content ? currentWrite(content, live) : undefined),
-    [content, live],
+    () => (content ? currentWrite(content, live, stale) : undefined),
+    [content, live, stale],
   )
   const progressed = useMemo(
     () => (content ? progressParts(content).length > 0 : false),
     [content],
   )
-  const key = draft && `${run}:${draft.progress.partId}`
+  // A part used again for a later call is another draft, which an earlier one
+  // having been closed says nothing about.
+  const key =
+    draft &&
+    `${run}:${draft.progress.partId}:${stale.get(draft.progress.partId)?.size ?? 0}`
   const documentId = draft?.progress.documentId
 
   const following = useFollow((s) => s.following)
@@ -132,6 +150,7 @@ export function ArtifactDraftStage({
   const wanted =
     key !== undefined &&
     conversationShown &&
+    !blocked &&
     expanded === undefined &&
     !dismissed &&
     released !== key &&
@@ -151,14 +170,14 @@ export function ArtifactDraftStage({
       : undefined
 
   useLayoutEffect(() => {
-    useArtifactRuntimes.getState().holdDraft(wanted)
-  }, [wanted])
+    useArtifactRuntimes.getState().holdDraft(wanted, run)
+  }, [wanted, run])
   useLayoutEffect(
     () => () => useArtifactRuntimes.getState().holdDraft(undefined),
     [],
   )
 
-  useUpdateNotice(content, live)
+  useUpdateNotice(content, live, stale)
 
   const announcement = announcementOf(draft, holding)
   const region = useRef<HTMLSpanElement>(null)
@@ -203,6 +222,7 @@ export function ArtifactDraftStage({
 function useUpdateNotice(
   content: ReadonlyArray<ContentPart> | undefined,
   live: boolean,
+  stale: StaleCalls,
 ) {
   const runtime = useArtifactRuntimes((s) =>
     s.expanded ? s.runtimes[s.expanded] : undefined,
@@ -212,9 +232,9 @@ function useUpdateNotice(
   const update = useMemo(
     () =>
       content && documentId
-        ? currentUpdate(content, documentId, live)
+        ? currentUpdate(content, documentId, live, stale)
         : undefined,
-    [content, documentId, live],
+    [content, documentId, live, stale],
   )
   const here =
     runtime !== undefined &&
@@ -485,9 +505,7 @@ function useClearance(
         ? undefined
         : new ResizeObserver(queue)
     sizes?.observe(workspace)
-    for (const overlay of document.querySelectorAll(
-      '[data-runtime-exclusion]',
-    ))
+    for (const overlay of document.querySelectorAll('[data-runtime-exclusion]'))
       sizes?.observe(overlay)
     const moved =
       typeof MutationObserver === 'undefined'

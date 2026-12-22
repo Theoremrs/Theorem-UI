@@ -72,7 +72,7 @@ export type RuntimeRecord = {
 /** A change to a running App that is being written, or did not apply. */
 export type UpdateNotice = {
   documentId: string
-  state: 'writing' | 'checking' | 'refused' | 'interrupted'
+  state: 'writing' | 'checking' | 'refused' | 'interrupted' | 'unsaved'
   /** The call named this document, rather than only patching some App. */
   named: boolean
 }
@@ -138,7 +138,7 @@ type RuntimeActions = {
   /** Records the conversation a runtime belongs to, once it has an id. */
   adopt: (runtimeId: string, conversation: string) => void
   /** The one draft that holds the workspace, or none. */
-  holdDraft: (key: string | undefined) => void
+  holdDraft: (key: string | undefined, run?: string) => void
   /** The person closed a draft: it, and what its run brings, stays closed. */
   dismissDraft: (key: string, run: string) => void
   sayUpdate: (update: UpdateNotice | undefined) => void
@@ -555,8 +555,16 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
         },
       })
     },
-    holdDraft: (key) => {
-      if (get().drafting !== key) set({ drafting: key })
+    holdDraft: (key, run) => {
+      if (get().drafting === key) return
+      set((state) => ({
+        drafting: key,
+        // A later draft of a run that comes up is wanted again.
+        declinedRuns:
+          key === undefined
+            ? state.declinedRuns
+            : state.declinedRuns.filter((one) => one !== run),
+      }))
     },
     dismissDraft: (key, run) => {
       const state = get()

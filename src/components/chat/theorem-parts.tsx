@@ -54,6 +54,7 @@ import {
   progressState,
   readToolProgress,
   TOOL_PROGRESS_PART,
+  useStaleCalls,
 } from '@/components/artifacts/tool-progress'
 import type { ContentPart } from '@/components/artifacts/tool-progress'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
@@ -1389,6 +1390,11 @@ function DataRenderer({
  */
 function ToolProgressPart({ data }: { data: unknown }) {
   const progress = readToolProgress(data)
+  const id = useAuiState((s) => s.message.id)
+  const content = useAuiState(
+    (s) => s.message.content as ReadonlyArray<ContentPart>,
+  )
+  const stale = useStaleCalls(id, content)
   // Read from the message, as what became of the call is what follows it.
   const state = useAuiState((s) => {
     if (!progress) return undefined
@@ -1404,13 +1410,15 @@ function ToolProgressPart({ data }: { data: unknown }) {
       index,
       s.message.status?.type === 'running' ||
         s.message.status?.type === 'requires-action',
+      stale,
     )
   })
   if (!progress || !state) return null
   const { title, modules, bytes, lines } = progress
   const patch = progress.toolName === 'patch_app'
   const writing = state === 'writing'
-  const failed = state === 'refused' || state === 'interrupted'
+  const failed =
+    state === 'refused' || state === 'interrupted' || state === 'unsaved'
   if (!writing && !failed && modules.length === 0 && bytes === 0) return null
   const label = `${patch ? 'Updating' : 'Building'} ${title ?? 'interactive artifact'}`
   const name = title ?? 'Artifact'
@@ -1437,7 +1445,9 @@ function ToolProgressPart({ data }: { data: unknown }) {
               : `${name} wasn't accepted`
             : state === 'interrupted'
               ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} stopped before it finished`
-              : `${name} source received`}
+              : state === 'unsaved'
+                ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} wasn't saved`
+                : `${name} source received`}
       </span>
       {modules.length > 0 && (
         <span className="tabular-nums text-ink-muted">

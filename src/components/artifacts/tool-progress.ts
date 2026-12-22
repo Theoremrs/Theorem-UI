@@ -7,6 +7,11 @@
 // Its source is never run: `sourcePreview` is text. "complete" means only that
 // the arguments finished streaming, never that the app was accepted, so what
 // became of a call is read from what follows it in the message.
+//
+// Engines send two shapes. The older one has no `status`, call id, line count,
+// colour, stack or preview, ends with `streaming: false`, and can reuse a
+// `partId` for a later call. Nothing here reads `stage`.
+import { useState } from 'react'
 import { readArtifact } from './artifact-model'
 
 export type ProgressModule = {
@@ -39,16 +44,16 @@ export type ToolProgress = {
  * What became of a call, as far as its message shows.
  * - writing: the source is still arriving.
  * - checking: the source arrived; nothing says yet what came of it.
- * - settled: a result or a new revision followed.
+ * - settled: a new revision followed, or a result in a run still going.
  * - refused: the call failed.
  * - interrupted: it ended before it finished.
+ * - unsaved: the source was sent, the reply ended, and no revision came of it.
+ *
+ * The end of the run decides that a call is over: a part may say it is still
+ * streaming long after someone stopped the reply.
  */
 export type ProgressState =
-  | 'writing'
-  | 'checking'
-  | 'settled'
-  | 'refused'
-  | 'interrupted'
+  'writing' | 'checking' | 'settled' | 'refused' | 'interrupted' | 'unsaved'
 
 export const TOOL_PROGRESS_PART = 'theorem-tool_progress'
 
@@ -86,6 +91,8 @@ function preview(value: unknown): string | undefined {
 
 /**
  * The part as a live run sends it, or as history stores it (under `payload`).
+ * A missing `status` is "running": whether that means writing is then
+ * `streaming` and whether the run is live.
  * Anything that is not about writing or patching an App is not read.
  */
 export function readToolProgress(data: unknown): ToolProgress | undefined {
@@ -120,7 +127,8 @@ export function readToolProgress(data: unknown): ToolProgress | undefined {
     lines: count(part.linesStreamed),
     modules: (Array.isArray(part.modules) ? part.modules : [])
       .map(object)
-      .filter((one) => text(one.path))
+      // An older engine lists a removed file; a newer one leaves it out.
+      .filter((one) => text(one.path) && one.status !== 'deleted')
       .slice(0, MAX_LISTED)
       .map((one) => ({
         path: one.path as string,
@@ -165,35 +173,109 @@ export function progressParts(
   })
 }
 
+/** Calls, by id, that had ended while a part was still being written: not that part's. */
+export type StaleCalls = ReadonlyMap<string, ReadonlySet<string>>
+
+const NO_CALLS: StaleCalls = new Map()
+
+const finished = (content: ReadonlyArray<ContentPart>, toolName: string) =>
+  content.flatMap((part) =>
+    part.type === 'tool-call' &&
+    part.toolName === toolName &&
+    part.result !== undefined &&
+    part.toolCallId
+      ? [part.toolCallId]
+      : [],
+  )
+
 /**
- * The tool call a progress part reports: by id when it names one, else the
- * first call of its tool after it and before that tool's next progress part.
+ * A part that names no call can be used again: an engine that reuses one
+ * `partId` across steps sends a later call in the place of a finished one.
+ * While a part is being written, every call that has ended is an earlier one.
+ */
+export function recordStale(
+  before: StaleCalls,
+  content: ReadonlyArray<ContentPart>,
+): StaleCalls {
+  let next: Map<string, ReadonlySet<string>> | undefined
+  for (const { progress } of progressParts(content)) {
+    if (!progress.streaming || progress.callId) continue
+    const ids = finished(content, progress.toolName)
+    const had = before.get(progress.partId)
+    if (ids.length === (had?.size ?? 0) && ids.every((id) => had?.has(id)))
+      continue
+    next ??= new Map(before)
+    next.set(progress.partId, new Set(ids))
+  }
+  return next ?? before
+}
+
+/** recordStale, remembered for as long as `scope` is the message on screen. */
+export function useStaleCalls(
+  scope: string | undefined,
+  content: ReadonlyArray<ContentPart> | undefined,
+): StaleCalls {
+  const [memory, setMemory] = useState({ scope, stale: NO_CALLS })
+  const before = memory.scope === scope ? memory.stale : NO_CALLS
+  const stale = content ? recordStale(before, content) : before
+  if (memory.scope !== scope || memory.stale !== stale)
+    setMemory({ scope, stale })
+  return stale
+}
+
+/**
+ * The tool call a progress part reports: by id when it names one. Otherwise
+ * calls of its tool answer that tool's parts in order, and a call with no part
+ * of its own is a part used again.
  */
 function callOf(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
   index: number,
+  stale: ReadonlySet<string> | undefined,
 ): ContentPart | undefined {
   if (progress.callId)
     return content.find(
       (part) =>
         part.type === 'tool-call' && part.toolCallId === progress.callId,
     )
-  for (const part of content.slice(index + 1)) {
-    if (part.type === 'tool-call' && part.toolName === progress.toolName)
-      return part
-    if (progressOf(part)?.toolName === progress.toolName) return undefined
+  const waiting: number[] = []
+  let answered = -1
+  let found: ContentPart | undefined
+  for (const [at, part] of content.entries()) {
+    if (progressOf(part)?.toolName === progress.toolName) waiting.push(at)
+    else if (part.type === 'tool-call' && part.toolName === progress.toolName) {
+      answered = waiting.shift() ?? answered
+      if (answered !== index) continue
+      // Still being written: no call that has ended can be this one.
+      if (progress.streaming && part.result !== undefined) continue
+      if (part.toolCallId && stale?.has(part.toolCallId)) continue
+      found = part
+    }
   }
-  return undefined
+  return found
 }
 
-/** Whether a revision of the App this part writes follows it. */
+/** Whether the message holds a revision of the App in `documentId`. */
+const named = (
+  content: ReadonlyArray<ContentPart>,
+  documentId: string | undefined,
+) =>
+  documentId !== undefined &&
+  content.some(
+    (part) =>
+      part.type === 'data' &&
+      part.name === 'theorem-artifact' &&
+      readArtifact(part.data)?.documentId === documentId,
+  )
+
+/** Whether a revision of the App this part writes follows `from`. */
 function revised(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
-  index: number,
+  from: number,
 ): boolean {
-  return content.slice(index + 1).some((part) => {
+  return content.slice(from + 1).some((part) => {
     if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
     const artifact = readArtifact(part.data)
     return Boolean(
@@ -209,20 +291,45 @@ export function progressState(
   progress: ToolProgress,
   index: number,
   live: boolean,
+  stale: StaleCalls = NO_CALLS,
 ): ProgressState {
-  const call = callOf(content, progress, index)
+  const earlier = stale.get(progress.partId)
+  const call = callOf(content, progress, index, earlier)
   if (call?.isError) return 'refused'
   if (progress.status === 'incomplete') return 'interrupted'
-  if (revised(content, progress, index)) return 'settled'
-  if (call?.result !== undefined) return 'settled'
-  if (!live) return 'interrupted'
-  return progress.streaming ? 'writing' : 'checking'
+  // A revision already in the message when this part was still being written
+  // belongs to an earlier call.
+  if (
+    !progress.streaming &&
+    (call || !earlier?.size) &&
+    revised(content, progress, call ? content.indexOf(call) : index)
+  )
+    return 'settled'
+  if (call?.result !== undefined)
+    // A patch may replace its App's part where it already stands.
+    return live || named(content, progress.documentId) ? 'settled' : 'unsaved'
+  if (live) return progress.streaming ? 'writing' : 'checking'
+  return progress.streaming ? 'interrupted' : 'unsaved'
 }
 
 const open = (state: ProgressState) =>
   state === 'writing' || state === 'checking'
 
 export type Draft = { progress: ToolProgress; state: ProgressState }
+
+/** The newest of `parts` still open, else the newest. */
+function newest(
+  content: ReadonlyArray<ContentPart>,
+  parts: ReadonlyArray<{ progress: ToolProgress; index: number }>,
+  live: boolean,
+  stale: StaleCalls | undefined,
+): Draft | undefined {
+  const drafts = parts.map(({ progress, index }) => ({
+    progress,
+    state: progressState(content, progress, index, live, stale),
+  }))
+  return drafts.findLast((one) => open(one.state)) ?? drafts.at(-1)
+}
 
 /**
  * The one call whose draft may be shown: of the latest step that writes an App,
@@ -231,40 +338,41 @@ export type Draft = { progress: ToolProgress; state: ProgressState }
 export function currentWrite(
   content: ReadonlyArray<ContentPart>,
   live: boolean,
+  stale?: StaleCalls,
 ): Draft | undefined {
   const writes = progressParts(content).filter(
     (one) => one.progress.toolName === 'write_app',
   )
   if (writes.length === 0) return undefined
+  // An older engine names no step: all of its writes are in step 0.
   const step = Math.max(...writes.map((one) => one.progress.step))
-  const latest = writes
-    .filter((one) => one.progress.step === step)
-    .map((one) => ({
-      progress: one.progress,
-      state: progressState(content, one.progress, one.index, live),
-    }))
-  return latest.findLast((one) => open(one.state)) ?? latest.at(-1)
+  return newest(
+    content,
+    writes.filter((one) => one.progress.step === step),
+    live,
+    stale,
+  )
 }
 
 /**
- * The newest call that changes the App in `documentId`: a patch (which may not
- * name its document), or a write that names that document.
+ * The call that changes the App in `documentId`: a patch (which may not name its
+ * document), or a write that names that document.
  */
 export function currentUpdate(
   content: ReadonlyArray<ContentPart>,
   documentId: string,
   live: boolean,
+  stale?: StaleCalls,
 ): Draft | undefined {
-  const found = progressParts(content).findLast(({ progress }) =>
-    progress.documentId
-      ? progress.documentId === documentId
-      : progress.toolName === 'patch_app',
-  )
-  return (
-    found && {
-      progress: found.progress,
-      state: progressState(content, found.progress, found.index, live),
-    }
+  return newest(
+    content,
+    progressParts(content).filter(({ progress }) =>
+      progress.documentId
+        ? progress.documentId === documentId
+        : progress.toolName === 'patch_app',
+    ),
+    live,
+    stale,
   )
 }
 

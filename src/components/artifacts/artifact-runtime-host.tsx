@@ -844,6 +844,7 @@ const UPDATES: Record<UpdateNotice['state'], string> = {
   checking: 'Checking the update · you can keep using this',
   refused: 'Update not applied · still the previous version',
   interrupted: 'Update stopped · still the previous version',
+  unsaved: 'Update not saved · still the previous version',
 }
 
 /**
@@ -852,7 +853,7 @@ const UPDATES: Record<UpdateNotice['state'], string> = {
  * and takes no input. The draft stage announces the same to a screen reader.
  */
 function UpdatePill({ update }: { update: UpdateNotice }) {
-  const failed = update.state === 'refused' || update.state === 'interrupted'
+  const failed = update.state !== 'writing' && update.state !== 'checking'
   return (
     <div
       data-slot="artifact-update-notice"
