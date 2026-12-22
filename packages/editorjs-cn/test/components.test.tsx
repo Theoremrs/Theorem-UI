@@ -85,19 +85,40 @@ describe('components over a real Editor.js mount', () => {
     await render(
       <Editorcn controller={mounted.controller}>
         <Toolbar>
+          <LinkControl />
+        </Toolbar>
+      </Editorcn>,
+    )
+    await selectAndSettle(0, 2)
+    const link = button('Link')!
+    expect(link.getAttribute('aria-disabled') === 'true' || link.disabled).toBe(true)
+    expect(link.title).toContain('Select text to link it')
+    await act(async () => {
+      link.click()
+      await settle()
+    })
+    expect(mounted.input(0).innerHTML).toBe('Hello')
+  })
+
+  test('a mark control at a caret is available, for what is typed next', async () => {
+    mounted = await mount([paragraph('Hello')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <Toolbar>
           <BoldControl />
         </Toolbar>
       </Editorcn>,
     )
     await selectAndSettle(0, 2)
     const bold = button('Bold')!
-    expect(bold.getAttribute('aria-disabled')).toBe('true')
-    expect(bold.disabled).toBe(false)
-    expect(bold.title).toContain('Select text to format it')
+    expect(bold.getAttribute('aria-disabled')).not.toBe('true')
+    expect(bold.getAttribute('aria-pressed')).toBe('false')
     await act(async () => {
       bold.click()
       await settle()
     })
+    expect(button('Bold')!.getAttribute('aria-pressed')).toBe('true')
+    // Nothing in the text changed: the mark is for what is typed next.
     expect(mounted.input(0).innerHTML).toBe('Hello')
   })
 
