@@ -549,14 +549,23 @@ export function useMembership() {
   })
 }
 
-/** The folder a note's latest filing names, or undefined while no receipt says. */
+/**
+ * The folder the latest of a note's filing receipts names, or null when there is none: a query's data is never
+ * undefined, so "no receipt yet" is null here and undefined to whoever asks (`useFiledFolder`).
+ */
+export function latestFiledFolder(
+  receipts: readonly { destinationCollectionId: string }[],
+): string | null {
+  return receipts.at(-1)?.destinationCollectionId ?? null
+}
+
 async function filedFolder(documentId: string | undefined) {
-  if (documentId === undefined) return undefined
+  if (documentId === undefined) return null
   const { receipts } = await theorem().documents.filings.list({
     documentId,
     schema: SCHEMA,
   })
-  return receipts.at(-1)?.destinationCollectionId
+  return latestFiledFolder(receipts)
 }
 
 /**
@@ -568,6 +577,7 @@ export function useFiledFolder(documentId: string | undefined) {
   return useQuery({
     queryKey: [...filedKey, documentId ?? null],
     queryFn: () => filedFolder(documentId),
+    select: (folder) => folder ?? undefined,
     enabled: documentId !== undefined,
     staleTime: 10_000,
   })

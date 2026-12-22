@@ -16,6 +16,7 @@ import {
   deleteRequest,
   fileRequest,
   folderName,
+  latestFiledFolder,
   folderPath,
   folderRequest,
   membershipRequest,
@@ -502,5 +503,14 @@ describe('renamed', () => {
 
   test('a name taken only inside another folder is free', () => {
     expect(renamed(folders, recipes, 'Soups')).toBe('Soups')
+  })
+})
+
+describe('latestFiledFolder', () => {
+  test('is the shelf the last receipt names, and null (not undefined, which a query refuses) with none', () => {
+    expect(latestFiledFolder([])).toBeNull()
+    expect(
+      latestFiledFolder([{ destinationCollectionId: 'a' }, { destinationCollectionId: 'b' }]),
+    ).toBe('b')
   })
 })
