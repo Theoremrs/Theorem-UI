@@ -344,11 +344,15 @@ async function openMount(env: MountEnv): Promise<void> {
   if (spec !== undefined) teardowns.push(...watchSlice(env, document, spec, lockedRootId))
   teardowns.push(
     onLeavePage((reason) => {
-      binding.flush()
-      // What the editor held is the page's now, and what the device has not answered for is written down
-      // where a page that goes cannot lose it (the next open of the note puts it back).
-      document.setEditing(false)
-      if (reason === 'leave') document.keepForLeaving()
+      try {
+        binding.flush()
+      } finally {
+        // What the editor held is the page's now, and what the device has not answered for is written down
+        // where a page that goes cannot lose it (the next open of the note puts it back), even when the
+        // editor could not say what it held.
+        document.setEditing(false)
+        if (reason === 'leave') document.keepForLeaving()
+      }
       return reason === 'settle' ? document.settle() : document.flush()
     }, note.documentId),
   )
