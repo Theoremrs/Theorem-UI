@@ -7,10 +7,9 @@
 // that is the cue to bring the resize handle and the page back (a mounted test, keyboard accessible).
 import { describe, expect, test } from 'bun:test'
 import { checkAttrs, checkNewAttrs, pageCapabilities, PageEditError } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import registrationJson from './blocks-registration.json'
 
-const capabilities = pageCapabilities(registrationJson as unknown as RegistrationLike)
+const capabilities = pageCapabilities(registrationJson)
 const fieldsOf = (kind: string) => (capabilities.kinds.get(kind)?.fields ?? []).map((field) => `${field.name}:${field.class}`)
 
 describe('what the registration lets an image, a file and an embed hold', () => {
