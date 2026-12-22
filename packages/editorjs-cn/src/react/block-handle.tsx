@@ -155,10 +155,14 @@ export function BlockHandle() {
       const rect = controller.blockGeometry(blockId)
       if (rect === null) return setPlacement(null)
       const width = handle.current?.offsetWidth ?? 56
+      // Inside a container the layer is drawn in the container's own coordinates, so an ancestor that
+      // transforms or scrolls (a dock pane) cannot move it away from its block.
+      const origin = container?.getBoundingClientRect()
       setPlacement({
         blockId,
-        top: rect.top,
-        left: Math.max(4, rect.left - width - 4),
+        top: rect.top - (origin?.top ?? 0),
+        // Never left of the editor itself: a narrow gutter makes the handle overlap its text instead.
+        left: Math.max((origin?.left ?? 0) + 2, rect.left - width - 4) - (origin?.left ?? 0),
       })
     }
     place()
@@ -168,7 +172,7 @@ export function BlockHandle() {
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [controller, blockId, revision])
+  }, [controller, blockId, revision, container])
 
   const caretIn = useCallback(
     (id: string): CaretTarget | null => {
@@ -274,6 +278,7 @@ export function BlockHandle() {
       <div
         ref={handle}
         className="ec-block-handle"
+        {...(container !== null && { 'data-anchored': '' })}
         style={{ top: placement.top, left: placement.left }}
         data-editorcn-chrome=""
         onPointerLeave={(event) => {
@@ -295,6 +300,7 @@ export function BlockHandle() {
             />
             <Menu.Portal container={container ?? undefined}>
               <Menu.Positioner
+                className="ec-positioner"
                 side="bottom"
                 align="start"
                 sideOffset={4}
@@ -335,6 +341,7 @@ export function BlockHandle() {
           />
           <Menu.Portal container={container ?? undefined}>
             <Menu.Positioner
+              className="ec-positioner"
               side="bottom"
               align="start"
               sideOffset={4}
@@ -371,7 +378,8 @@ export function BlockHandle() {
       {drop !== null && (
         <div
           className="ec-drop-indicator"
-          style={{ top: drop.top }}
+          {...(container !== null && { 'data-anchored': '' })}
+          style={{ top: drop.top - (container?.getBoundingClientRect().top ?? 0) }}
           aria-hidden="true"
         />
       )}

@@ -207,9 +207,13 @@
 
 /* ── Floating layers ── */
 
+/* A positioner is fixed, so it is its own stacking layer: without a z-index it paints under a host's
+   stacked editor (Editor.js's wrapper is z-index 1) and its rows cannot be clicked where text lies under them. */
+.ec-positioner,
 .ec-bubble-positioner,
 [data-editorcn-chrome][data-side] {
-  z-index: var(--ec-layer);
+  /* The positioner sits above the elements that define --ec-layer, so it reads the host's token itself. */
+  z-index: var(--editorcn-layer, 50);
 }
 
 .ec-popover,
@@ -224,6 +228,8 @@
 }
 
 .ec-bubble .ec-bubble-toolbar {
+  /* A popup is as wide as its content; inline-size containment would make that content nothing. */
+  container-type: normal;
   border: 0;
   background: transparent;
   flex-wrap: nowrap;
@@ -403,6 +409,14 @@
 
 .ec-block-handle .ec-control {
   --ec-control-size: 1.5rem;
+  padding-inline: 0;
+}
+
+/* In a container the layers are placed in the container's own coordinates, so a transformed ancestor
+   (a dock pane) cannot move them off their block. */
+.ec-block-handle[data-anchored],
+.ec-drop-indicator[data-anchored] {
+  position: absolute;
 }
 
 .ec-grip {

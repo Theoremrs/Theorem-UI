@@ -475,6 +475,7 @@ export function InsertMenu({
     >
       <Popover.Portal container={container ?? undefined}>
         <Popover.Positioner
+          className="ec-positioner"
           anchor={anchor}
           side="bottom"
           align="start"

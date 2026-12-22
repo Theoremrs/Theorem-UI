@@ -87,6 +87,7 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
       />
       <Menu.Portal container={container ?? undefined}>
         <Menu.Positioner
+          className="ec-positioner"
           side="bottom"
           align="start"
           sideOffset={6}
@@ -145,6 +146,7 @@ export function OverflowMenu({
       />
       <Menu.Portal container={container ?? undefined}>
         <Menu.Positioner
+          className="ec-positioner"
           side="bottom"
           align="end"
           sideOffset={6}

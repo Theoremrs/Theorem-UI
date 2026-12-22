@@ -99,6 +99,7 @@ export function LinkControl({ className }: { readonly className?: string }) {
       />
       <Popover.Portal container={container ?? undefined}>
         <Popover.Positioner
+          className="ec-positioner"
           side="bottom"
           align="center"
           sideOffset={6}
