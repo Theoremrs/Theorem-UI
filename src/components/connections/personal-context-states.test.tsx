@@ -415,7 +415,7 @@ test('held edits attached to no person are counted, never listed', async () => {
   const container = await mount()
   await says(container, '2 held edits are not attached to any person')
   expect(container.textContent).toContain(
-    'An administrator is needed to recover them.',
+    'Settings cannot recover them; the text stays on the server.',
   )
   // The person's own edit is still the only one listed and counted as theirs.
   expect(container.textContent).toContain('1 edit is held for review')

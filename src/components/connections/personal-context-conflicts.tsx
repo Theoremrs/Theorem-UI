@@ -53,8 +53,8 @@ export function HeldConflicts({
           {unattached === 1
             ? 'One held edit is not attached to any person, so it is'
             : `${unattached} held edits are not attached to any person, so they are`}{' '}
-          not listed or shown here. An administrator is needed to recover{' '}
-          {unattached === 1 ? 'it' : 'them'}.
+          not listed or shown here. Settings cannot recover{' '}
+          {unattached === 1 ? 'it' : 'them'}; the text stays on the server.
         </p>
       )}
       {!held.length ? (
