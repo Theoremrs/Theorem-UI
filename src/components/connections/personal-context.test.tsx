@@ -203,6 +203,10 @@ test('a note changed after review says nothing was written', async () => {
   await click(buttonNamed(container, 'Apply reviewed changes')!)
   await waitFor(() => container.textContent.includes('nothing was written'))
   expect(operations).toHaveLength(2)
+  // The refused review is no longer offered; previewing again is next.
+  expect(buttonNamed(container, 'Apply reviewed changes')).toBeUndefined()
+  expect(container.textContent).not.toContain('Proposed selected note')
+  expect(document.activeElement?.textContent).toBe('Preview edit')
   // A refusal is an answer, not a lost reply.
   expect(container.textContent).not.toContain('did not confirm')
   expect(container.textContent).not.toContain('Theorem applied')

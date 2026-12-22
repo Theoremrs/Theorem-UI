@@ -133,10 +133,10 @@ function Journey({
     },
     onSuccess: (saved) => {
       justSavedRef.current = true
-      client.setQueryData<ProfileState>(personalKeys.profile, {
+      client.setQueryData(personalKeys.profile, {
         available: true,
         profile: saved,
-      })
+      } satisfies ProfileState)
     },
   })
   // Saving replaces this journey, which would drop keyboard focus on the page.
@@ -443,7 +443,14 @@ function ReviewFile({ profile }: { profile: Profile }) {
         ),
       ),
   })
-  const review = reviewed.data
+  // A refused apply leaves a review that no longer says what would be written,
+  // so it is not shown or offered again. A lost reply keeps it, to be retried.
+  const stale = [409, 412].includes(statusOf(approved.error) ?? 0)
+  const previewEdit = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (stale) previewEdit.current?.focus()
+  }, [stale])
+  const review = stale ? undefined : reviewed.data
   const plan = review?.answer.plan
   const changes = plan
     ? plan.edits.length +
@@ -489,6 +496,7 @@ function ReviewFile({ profile }: { profile: Profile }) {
           }}
         />
         <Button
+          ref={previewEdit}
           size="sm"
           variant="outline"
           disabled={!file || busy}
