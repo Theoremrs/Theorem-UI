@@ -5,6 +5,7 @@
 //   files.text(path)         the bytes stored for a file, as text
 //   files.writes             every write the client was asked for, in order
 //   ?fail=1                  answers every read with an error, as a host that is not there would
+//   ?open=markdown&runtime=yes&dir=<path>&plan=<text>   Plan.md in a folder, with a runtime that starts programs
 //   window.closePanel()      unmounts the panel (the person closes it), which must not lose what was typed
 import '@/styles.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -12,6 +13,9 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { registerHandler } from '@/lib/handlers/registry'
 import { CanvasPanel } from '@/components/handlers/canvas/canvas-handler'
+import { MarkdownPanel } from '@/components/handlers/markdown/markdown-handler'
+import { WorkspaceRuntimeContext } from '@/lib/workbench/workspace-runtime'
+import type { WorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type {
   WorkspaceClient,
@@ -43,13 +47,15 @@ const BOARD = {
   edges: [],
 }
 
+const query = new URLSearchParams(location.search)
 const files = new Map<string, Uint8Array>([
   ['Board.canvas', encode(JSON.stringify(BOARD, null, '\t'))],
+  ['Plan.md', encode(query.get('plan') ?? '# Plan\n')],
 ])
 const listeners = new Set<(event: WorkspaceEvent) => void>()
 const writes: Array<{ path: string; expectedHash: string | null | undefined }> =
   []
-let failing = new URLSearchParams(location.search).get('fail') === '1'
+let failing = query.get('fail') === '1'
 
 const entry = (path: string): WorkspaceEntry => ({
   id: `vf_${path}`,
@@ -63,7 +69,7 @@ const client = {
   workspace: {
     id: 'ws_e2e',
     name: 'Notes',
-    path: '/tmp/notes',
+    path: query.get('dir') ?? '/tmp/notes',
     trusted: false,
     policy: 'LocalOnly' as const,
   },
@@ -121,7 +127,6 @@ registerHandler({
   Card: ({ path }) => <div data-card={path}>{path}</div>,
 })
 
-const query = new URLSearchParams(location.search)
 document.documentElement.classList.toggle('dark', query.get('theme') === 'dark')
 document.documentElement.style.colorScheme =
   query.get('theme') === 'dark' ? 'dark' : 'light'
@@ -131,15 +136,64 @@ const queryClient = new QueryClient({
 })
 let root: Root | undefined
 
+// The host's terminals live in the script that drives the page, which starts the real launch script as a program
+// would be started: `window.hostOpen` answers an open, and `window.__emit` carries what the host says back.
+const hostListeners = new Set<(event: unknown) => void>()
+const screens: Record<string, string> = {}
+Object.assign(window, {
+  __screens: screens,
+  __emit: (event: unknown) => {
+    for (const listener of hostListeners) listener(event)
+  },
+  __screen: (session: string, text: string) => {
+    screens[session] = text
+  },
+})
+
+const continuity = new Map<string, object>()
+const runtime = {
+  workspaceId: 'ws_e2e',
+  terminalHost: {
+    canList: () => Promise.resolve(false),
+    list: () => Promise.resolve({ sessions: [] }),
+    open: (body: unknown) =>
+      (
+        window as unknown as { hostOpen: (body: unknown) => Promise<unknown> }
+      ).hostOpen(body),
+    kill: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+    onEvent: (listener: (event: unknown) => void) => {
+      hostListeners.add(listener)
+      return () => void hostListeners.delete(listener)
+    },
+  },
+  getPanelContinuity: (key: string) => continuity.get(key),
+  setPanelContinuity: (key: string, patch: object) =>
+    continuity.set(key, { ...continuity.get(key), ...patch }),
+  clearPanelContinuity: (key: string) => continuity.delete(key),
+} as unknown as WorkspaceRuntime
+
 function open() {
   root = createRoot(document.getElementById('root')!)
+  const markdown = query.get('open') === 'markdown'
+  const panel = markdown ? (
+    <MarkdownPanel client={client} path="Plan.md" entry={entry('Plan.md')} />
+  ) : (
+    <CanvasPanel
+      client={client}
+      path="Board.canvas"
+      entry={entry('Board.canvas')}
+    />
+  )
   root.render(
     <QueryClientProvider client={queryClient}>
-      <CanvasPanel
-        client={client}
-        path="Board.canvas"
-        entry={entry('Board.canvas')}
-      />
+      {markdown && query.get('runtime') === 'yes' ? (
+        <WorkspaceRuntimeContext.Provider value={runtime}>
+          {panel}
+        </WorkspaceRuntimeContext.Provider>
+      ) : (
+        panel
+      )}
     </QueryClientProvider>,
   )
 }
