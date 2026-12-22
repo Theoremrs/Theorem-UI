@@ -206,18 +206,18 @@ export function ConfirmAction({
 const proposalKey = () => crypto.randomUUID().slice(0, 8)
 
 /**
- * The command that writes the next proposal. The server keeps one proposal per
+ * The folder and command for one proposal. The server keeps one proposal per
  * review key and the CLI never overwrites a file, so each proposal gets its own
- * of both. They stay as they are until `next` is called.
+ * folder, key and file name. They stay as they are until `next` is called.
  */
 export type ProposalCommand = ReturnType<typeof useProposalCommand>
 
 export function useProposalCommand() {
   const [key, setKey] = useState(proposalKey)
+  const folder = `./personal-context-${key}`
   return {
-    folder: `./personal-context-${key}`,
-    command: (folder: string) =>
-      `theorem vault personal prepare ${folder} --review-key edit-${key} --candidate-out proposal-${key}.json`,
+    folder,
+    command: `theorem vault personal prepare ${folder} --review-key edit-${key} --candidate-out proposal-${key}.json`,
     next: () => setKey(proposalKey()),
   }
 }

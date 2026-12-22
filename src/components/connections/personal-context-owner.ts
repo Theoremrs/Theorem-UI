@@ -1,5 +1,6 @@
 // SOURCING: the client's own session bootstrap and owner subscription
 // (lib/theorem/client), which the canvas already re-reads on return.
+import { useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
   useCallback,
@@ -23,7 +24,8 @@ export const useOwner = () => useContext(OwnerContext)
 /**
  * Who is signed in, asked again when the window is returned to: another tab may
  * have signed someone else in. A check that fails for any reason but a sign-out
- * keeps the last answer, and every write asks again for itself.
+ * keeps the last answer; every read and write asks again for itself. What was
+ * cached for a person who is no longer signed in is dropped.
  */
 export function useSessionOwner() {
   const [owner, setOwner] = useState<string>()
@@ -36,6 +38,14 @@ export function useSessionOwner() {
     setOwner(next)
     setError(undefined)
   }, [])
+  // Runs after the earlier person's screen is gone, so nothing asks for it again.
+  const client = useQueryClient()
+  const held = useRef<string>(undefined)
+  useEffect(() => {
+    if (held.current !== undefined && held.current !== owner)
+      client.removeQueries({ queryKey: ['personal-context', held.current] })
+    held.current = owner
+  }, [client, owner])
   const check = useCallback(
     () =>
       bootstrap(true)

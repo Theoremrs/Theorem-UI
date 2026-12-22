@@ -33,12 +33,12 @@ export function History({
   active: boolean
   documentIds: string[]
 }) {
-  const keys = personalKeys(useOwner())
+  const owner = useOwner()
   const notes = useQuery({
-    queryKey: keys.notes,
+    queryKey: personalKeys(owner).notes,
     enabled: active && !!documentIds.length,
     retry: false,
-    queryFn: listNotes,
+    queryFn: () => listNotes(owner),
   })
   const [openNote, setOpenNote] = useState<string>()
   const paths = new Map(
@@ -99,11 +99,11 @@ export function History({
 function Revisions({ documentId, name }: { documentId: string; name: string }) {
   const [shown, setShown] = useState(PAGE)
   const [inspected, setInspected] = useState<number>()
-  const keys = personalKeys(useOwner())
+  const owner = useOwner()
   const revisions = useQuery({
-    queryKey: keys.revisions(documentId),
+    queryKey: personalKeys(owner).revisions(documentId),
     retry: false,
-    queryFn: () => listRevisions(documentId),
+    queryFn: () => listRevisions(owner, documentId),
   })
   if (revisions.isPending) return <p role="status">Loading history…</p>
   if (revisions.error && !revisions.data)
@@ -166,20 +166,21 @@ function Revision({
   open: boolean
   onToggle: () => void
 }) {
-  const keys = personalKeys(useOwner())
+  const owner = useOwner()
+  const keys = personalKeys(owner)
   const text = useQuery({
     queryKey: keys.revision(documentId, entry.revision),
     enabled: open,
     retry: false,
     staleTime: Infinity,
-    queryFn: () => readRevision(documentId, entry.revision),
+    queryFn: () => readRevision(owner, documentId, entry.revision),
   })
   const before = useQuery({
     queryKey: keys.revision(documentId, previous ?? 0),
     enabled: open && previous !== undefined,
     retry: false,
     staleTime: Infinity,
-    queryFn: () => readRevision(documentId, previous!),
+    queryFn: () => readRevision(owner, documentId, previous!),
   })
   const error = text.error ?? before.error
   return (

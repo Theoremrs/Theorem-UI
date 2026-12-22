@@ -30,9 +30,12 @@ export const ownerOf = (
   session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>>,
 ) => JSON.stringify([session.tenantId ?? '', session.principalId ?? ''])
 
-export class AccountChanged extends Error {
-  constructor() {
-    super('The signed-in account changed, so nothing was sent.')
+/** A write that never left this browser. */
+export class NotSent extends Error {}
+
+export class AccountChanged extends NotSent {
+  constructor(message = 'The signed-in account changed, so nothing was sent.') {
+    super(message)
   }
 }
 
@@ -56,6 +59,42 @@ export type NoteEntry = {
   readOnly?: boolean
 }
 
+const unchecked = (error: unknown) =>
+  new NotSent(
+    statusOf(error) === 401
+      ? 'You are signed out, so nothing was sent. Sign in again.'
+      : 'Theorem could not check who is signed in, so nothing was sent. Try again.',
+  )
+
+/**
+ * One read for the person the screen was built for. The server answers whoever
+ * the browser's cookie names, and no answer here says who that was, so who is
+ * signed in is asked once the answer is in. An answer that cannot be shown to be
+ * this person's is thrown away before it can be cached or shown. A switch and a
+ * switch back within one read would not be seen.
+ */
+async function readFor<T>(owner: string, read: () => Promise<T>): Promise<T> {
+  const confirm = async () => {
+    // Asked past the shared cache, which other work in the app relies on.
+    const session = await theorem().session.bootstrap(
+      {},
+      { timeoutInSeconds: 30, maxRetries: 0 },
+    )
+    if (ownerOf(session) === owner) return
+    // Tells the screen, which moves to whoever is signed in now.
+    void bootstrap(true).catch(() => undefined)
+    throw new AccountChanged(
+      'The signed-in account changed, so that answer was discarded.',
+    )
+  }
+  const answer = await read().catch(async (error: unknown) => {
+    await confirm()
+    throw error
+  })
+  await confirm()
+  return answer
+}
+
 /**
  * One write for the person the screen was built for. Who is signed in is asked
  * again before every attempt, so neither a switch made in another tab nor the
@@ -70,7 +109,9 @@ async function change<T>(
   key: string = crypto.randomUUID(),
 ): Promise<T> {
   const attempt = async () => {
-    const session = await bootstrap(true)
+    const session = await bootstrap(true).catch((error: unknown) => {
+      throw unchecked(error)
+    })
     if (ownerOf(session) !== owner) throw new AccountChanged()
     return theoremJson<T>(path, {
       method,
@@ -150,7 +191,9 @@ const isProfile = (value: unknown): value is Profile =>
  * routes and a sign-in the server will not serve are answers, not failures:
  * asking again would not change them.
  */
-export async function readProfile(): Promise<ProfileState> {
+export const readProfile = (owner: string) => readFor(owner, profileState)
+
+async function profileState(): Promise<ProfileState> {
   const unserved = { available: false, why: 'unserved' } as const
   try {
     const profile = await theoremJson<unknown>(PERSONAL_ROOT)
@@ -242,7 +285,9 @@ export const applyProposal = (
     reviewedDigest,
   })
 
-export async function listNotes(): Promise<NoteEntry[]> {
+export const listNotes = (owner: string) => readFor(owner, authoredNotes)
+
+async function authoredNotes(): Promise<NoteEntry[]> {
   const result = await theoremJson<{
     entries: Array<NoteEntry | { path: string; document?: undefined }>
   }>('/api/files/v1/entries?schema=theorem-files%2F1')
@@ -258,7 +303,10 @@ export async function listNotes(): Promise<NoteEntry[]> {
 export type NoteContent = { text: string; documentId?: string }
 
 /** The note as Theorem holds it now, or null when nothing is at the path. */
-export async function readNote(path: string): Promise<NoteContent | null> {
+export const readNote = (owner: string, path: string) =>
+  readFor(owner, () => noteAt(path))
+
+async function noteAt(path: string): Promise<NoteContent | null> {
   try {
     const content = await theorem().files.read({ schema: FILES_SCHEMA, path })
     return {
@@ -297,7 +345,9 @@ export type ConflictList = {
   heldWithoutPerson: number
 }
 
-export const listConflicts = async (): Promise<ConflictList> => {
+export const listConflicts = (owner: string) => readFor(owner, heldConflicts)
+
+async function heldConflicts(): Promise<ConflictList> {
   const result = await theoremJson<{
     conflicts: HeldConflict[]
     heldWithoutPerson?: number
@@ -326,16 +376,22 @@ export type RevisionEntry = {
 const documentRoute = (documentId: string) =>
   `/api/documents/v2/documents/${encodeURIComponent(documentId)}/revisions`
 
-export const listRevisions = async (documentId: string) =>
-  (
-    await theoremJson<{ revisions: RevisionEntry[] }>(
+export const listRevisions = (owner: string, documentId: string) =>
+  readFor(owner, async () => {
+    const result = await theoremJson<{ revisions: RevisionEntry[] }>(
       `${documentRoute(documentId)}?schema=theorem-document%2F2`,
     )
-  ).revisions
+    return result.revisions
+  })
 
-export const readRevision = async (documentId: string, position: number) =>
-  (
-    await theoremJson<{ markdown: string }>(
+export const readRevision = (
+  owner: string,
+  documentId: string,
+  position: number,
+) =>
+  readFor(owner, async () => {
+    const result = await theoremJson<{ markdown: string }>(
       `${documentRoute(documentId)}/${position}?schema=theorem-document%2F2`,
     )
-  ).markdown
+    return result.markdown
+  })

@@ -17,8 +17,12 @@ import type {
   HeldConflict,
 } from './personal-context-api'
 import { useOwner } from './personal-context-owner'
-import { Compare, ConfirmAction, CopyText } from './personal-context-parts'
-import type { ProposalCommand } from './personal-context-parts'
+import {
+  Compare,
+  ConfirmAction,
+  CopyText,
+  useProposalCommand,
+} from './personal-context-parts'
 
 // A newer server may name a reason this build does not know.
 const REASONS: Partial<Record<string, string>> = {
@@ -33,9 +37,7 @@ const REASONS: Partial<Record<string, string>> = {
 export function HeldConflicts({
   conflicts,
   documentIds,
-  proposal,
 }: {
-  proposal: ProposalCommand
   conflicts: UseQueryResult<ConflictList>
   documentIds: string[]
 }) {
@@ -51,8 +53,8 @@ export function HeldConflicts({
   )
   // A list read before stays on screen when reading it again fails.
   if (!conflicts.data) return failed || null
-  const held = conflicts.data?.conflicts ?? []
-  const unattached = conflicts.data?.heldWithoutPerson ?? 0
+  const held = conflicts.data.conflicts
+  const unattached = conflicts.data.heldWithoutPerson
   const selected = new Set(documentIds)
   return (
     <>
@@ -84,7 +86,6 @@ export function HeldConflicts({
               >
                 <Conflict
                   conflict={conflict}
-                  proposal={proposal}
                   inSelection={
                     !!conflict.documentId && selected.has(conflict.documentId)
                   }
@@ -102,13 +103,11 @@ export function HeldConflicts({
 
 function Conflict({
   conflict,
-  proposal,
   inSelection,
   only,
   onSettled,
 }: {
   conflict: HeldConflict
-  proposal: ProposalCommand
   inSelection: boolean
   only: boolean
   onSettled: (message: string | undefined) => void
@@ -117,11 +116,14 @@ function Conflict({
   const owner = useOwner()
   const keys = personalKeys(owner)
   const [open, setOpen] = useState(only)
+  // This edit's own folder, key and file, so that previewing some other file
+  // does not change the instructions while they are being followed.
+  const proposal = useProposalCommand()
   const current = useQuery({
     queryKey: keys.content(conflict.path),
     enabled: open,
     retry: false,
-    queryFn: () => readNote(conflict.path),
+    queryFn: () => readNote(owner, conflict.path),
   })
   const keep = useMutation({
     mutationFn: () => closeConflict(owner, conflict.id),
@@ -179,12 +181,10 @@ function Conflict({
               {inSelection ? (
                 <>
                   To take the incoming text, write your selection into a new
-                  folder such as <code>{proposal.folder}</code>, put this text
-                  in the note there, run{' '}
-                  <code className="wrap-anywhere">
-                    {proposal.command(proposal.folder)}
-                  </code>{' '}
-                  and preview that file under Review an edit. Then close this
+                  folder named <code>{proposal.folder}</code>, put this text in
+                  the note there, run{' '}
+                  <code className="wrap-anywhere">{proposal.command}</code> and
+                  preview that file under Review an edit. Then close this
                   conflict.
                 </>
               ) : (

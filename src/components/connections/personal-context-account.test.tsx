@@ -11,6 +11,16 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import { PersonalContextSection } from './personal-context'
+import {
+  AccountChanged,
+  listConflicts,
+  listNotes,
+  listRevisions,
+  ownerOf,
+  readNote,
+  readProfile,
+  readRevision,
+} from './personal-context-api'
 
 const ROOT = '/api/files/v1/personal-context/profiles/personal'
 type Person = 'alice' | 'bob'
@@ -222,4 +232,110 @@ test('the resend after a 403 is made for the same person', async () => {
   await click(buttonNamed(container, 'Save selection')!)
   await waitFor(() => writes.length === 2)
   expect(writes.map((write) => write.by)).toEqual(['alice', 'alice'])
+})
+
+/** Answers every read with the text of whoever is signed in as it arrives. */
+function serveReads() {
+  const state = { signedIn: 'alice' as Person, checkTakesMs: 0 }
+  const fetch = spyOn(window, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const { pathname } = new URL(new Request(input, init).url)
+    const person = state.signedIn
+    if (pathname.endsWith('/bootstrap')) {
+      await new Promise((resolve) => setTimeout(resolve, state.checkTakesMs))
+      return Response.json({
+        csrfToken: `csrf-${person}`,
+        tenantId: 'tenant',
+        principalId: person,
+      })
+    }
+    if (pathname === '/api/files/v1/archive/conflicts')
+      return Response.json({
+        conflicts: [
+          {
+            id: `${person}-held`,
+            path: `${person}/one.md`,
+            reason: 'canonical_changed',
+            detail: 'moved',
+            text: `${person} held text`,
+          },
+        ],
+      })
+    if (pathname === '/api/files/v1/content')
+      return Response.json({
+        entry: { path: `${person}/one.md` },
+        encoding: 'utf8',
+        data: `${person} current note`,
+      })
+    if (pathname === '/api/files/v1/entries')
+      return Response.json({ entries: [] })
+    if (pathname === ROOT)
+      return Response.json({ revision: 2, documentIds: [`${person}-one`] })
+    if (pathname.endsWith('/revisions')) return Response.json({ revisions: [] })
+    return Response.json({ markdown: `${person} revision` })
+  }) as typeof window.fetch)
+  restore = () => fetch.mockRestore()
+  return state
+}
+
+const alice = ownerOf({ tenantId: 'tenant', principalId: 'alice' })
+
+test('every read refuses an answer made for another account', async () => {
+  const state = serveReads()
+  const reads = () => [
+    readProfile(alice),
+    listNotes(alice),
+    readNote(alice, 'alice/one.md'),
+    listConflicts(alice),
+    listRevisions(alice, 'alice-one'),
+    readRevision(alice, 'alice-one', 1),
+  ]
+  expect(await Promise.all(reads())).toHaveLength(6)
+
+  state.signedIn = 'bob'
+  const answers = await Promise.allSettled(reads())
+  expect(
+    answers.map(
+      (answer) =>
+        answer.status === 'rejected' && answer.reason instanceof AccountChanged,
+    ),
+  ).toEqual([true, true, true, true, true, true])
+})
+
+test('a read answered for the next person is neither shown nor cached for the first', async () => {
+  const state = serveReads()
+  // The app's own query settings, which read again when the tab is returned to.
+  const client = new QueryClient()
+  clients.push(client)
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <PersonalContextSection />
+    </QueryClientProvider>,
+  )
+  const cached = () =>
+    JSON.stringify(
+      client.getQueriesData({ queryKey: ['personal-context', alice] }),
+    )
+  await waitFor(() => container.textContent.includes('alice held text'))
+  await waitFor(() => container.textContent.includes('alice current note'))
+
+  // Another tab signs Bob in, and the account check answers slowly.
+  state.signedIn = 'bob'
+  state.checkTakesMs = 150
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+  expect(container.textContent).not.toContain('bob')
+  expect(cached()).not.toContain('bob')
+
+  await waitFor(() =>
+    container.textContent.includes('The signed-in account changed.'),
+  )
+  await waitFor(() => container.textContent.includes('bob held text'))
+  expect(container.textContent).not.toContain('alice')
+  // Nothing read for the earlier person is kept.
+  await waitFor(() => cached() === '[]')
 })

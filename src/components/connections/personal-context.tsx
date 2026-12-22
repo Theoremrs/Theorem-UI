@@ -11,12 +11,12 @@ import {
 import { Button } from '@/components/ui/button'
 import { useOpenFolder } from '@/lib/workspace/workspaces'
 import {
-  AccountChanged,
   applyProposal,
   explain,
   isUnserved,
   listConflicts,
   listNotes,
+  NotSent,
   PERSONAL_SCHEMA as schema,
   personalKeys,
   previewSelection,
@@ -101,7 +101,7 @@ function Selection() {
   const profile = useQuery({
     queryKey: personalKeys(owner).profile,
     retry: false,
-    queryFn: readProfile,
+    queryFn: () => readProfile(owner),
     // An unavailable answer is not asked for again when the window regains focus.
     staleTime: (query) =>
       query.state.data?.available === false ? Infinity : 0,
@@ -158,12 +158,12 @@ function Journey({
     queryKey: keys.notes,
     enabled: showNotes,
     retry: false,
-    queryFn: listNotes,
+    queryFn: () => listNotes(owner),
   })
   const conflicts = useQuery({
     queryKey: keys.conflicts,
     retry: false,
-    queryFn: listConflicts,
+    queryFn: () => listConflicts(owner),
   })
   // One key and file for the next proposal, wherever its command is printed.
   const proposal = useProposalCommand()
@@ -375,7 +375,7 @@ function Journey({
             </p>
             <code className="wrap-anywhere">
               theorem vault personal project personal --revision{' '}
-              {profile?.revision} ./personal-context
+              {profile?.revision} {proposal.folder}
             </code>
           </div>
         )}
@@ -399,7 +399,6 @@ function Journey({
           <p>This Theorem server does not keep a list of held conflicts.</p>
         ) : (
           <HeldConflicts
-            proposal={proposal}
             conflicts={conflicts}
             documentIds={profile?.documentIds ?? []}
           />
@@ -528,7 +527,7 @@ function ReviewFile({
   // A lost reply: the result is unknown and the same apply can be sent again.
   const lost =
     !!approved.error &&
-    !(approved.error instanceof AccountChanged) &&
+    !(approved.error instanceof NotSent) &&
     !((statusOf(approved.error) ?? 500) < 500)
   // The buttons pressed are gone or were disabled, so focus is put on the answer.
   useEffect(() => {
@@ -561,18 +560,14 @@ function ReviewFile({
       <h3 className="font-medium">Review an edit</h3>
       <p className="text-sm text-ink-muted">
         Save a proposal from your folder. This works offline and needs no
-        sign-in:{' '}
-        <code className="wrap-anywhere">
-          {proposal.command('./personal-context')}
-        </code>
-        . Preview the file here to see the exact text before anything is
-        written.
+        sign-in: <code className="wrap-anywhere">{proposal.command}</code>.
+        Preview the file here to see the exact text before anything is written.
       </p>
       <p className="text-sm text-ink-muted">
-        Each proposal needs its own review key and file name. The command above
-        changes after you preview one; if you ran it and did not preview the
-        file, change both. After applying, write your selection into a new
-        folder before you edit again.
+        Each proposal needs its own folder, review key and file name. The names
+        above change after you preview a file; if you used them and did not
+        preview the file, choose new ones. After applying, write your selection
+        into a new folder before you edit again.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -604,7 +599,7 @@ function ReviewFile({
       {(reviewed.error || approved.error) && (
         <p role="alert">
           {statusOf(reviewed.error) === 409 &&
-            'Theorem would not accept this proposal, and nothing was written. If its review key was used before, prepare it again with the command above. '}
+            'Theorem would not accept this proposal, and nothing was written. If its review key was used before, run the command above again, keeping the name of the folder you edited. '}
           {statusOf(reviewed.error) === 412 &&
             'The selection changed after this file was prepared, so nothing was written. Prepare the file again from the current selection. '}
           {/* Only a change that alters the reviewed plan is refused. */}
@@ -759,11 +754,11 @@ const counted = (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`
 
 /** What Theorem holds at a conflicting path, before anything is held. */
 function CurrentNote({ path }: { path: string }) {
-  const keys = personalKeys(useOwner())
+  const owner = useOwner()
   const current = useQuery({
-    queryKey: keys.content(path),
+    queryKey: personalKeys(owner).content(path),
     retry: false,
-    queryFn: () => readNote(path),
+    queryFn: () => readNote(owner, path),
   })
   return (
     <details>

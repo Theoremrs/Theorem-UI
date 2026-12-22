@@ -268,18 +268,26 @@ test('incoming text can be copied and is never written into the note', async () 
   expect(copy).toHaveBeenCalledWith('incoming text')
   expect(buttonNamed(container, 'Use incoming text')).toBeUndefined()
 
-  // The guidance for this edit and the review step name one new key and file.
-  const commands = () =>
+  // Each command names one folder, key and file, and they belong together. The
+  // review step comes first, then the guidance for this held edit.
+  const named = () =>
     [...container.querySelectorAll('code')]
       .map((code) => code.textContent)
       .filter((text) => text.includes(' prepare '))
-  const keyed = /--review-key (edit-\S+) --candidate-out (proposal-\S+\.json)/
-  const named = () => commands().map((text) => keyed.exec(text)!.slice(1))
-  const before = named()
-  expect(before).toHaveLength(2)
-  expect(before[0]).toEqual(before[1]!)
+      .map((text) => {
+        const [, folder, key, out] =
+          /prepare \.\/personal-context-(\S+) --review-key edit-(\S+) --candidate-out proposal-(\S+)\.json/.exec(
+            text,
+          ) ?? []
+        expect([key, out]).toEqual([folder, folder])
+        return folder
+      })
+  const [review, guidance] = named()
+  expect(named()).toHaveLength(2)
+  expect(review).not.toBe(guidance)
 
-  // Both move on once a file has been previewed, whatever the answer.
+  // Previewing a file moves the review step on, whatever the answer. The
+  // guidance being followed for the held edit stays as it was.
   const input = container.querySelector<HTMLInputElement>('input[type=file]')!
   Object.defineProperty(input, 'files', {
     value: [new File(['{}'], 'proposal.json')],
@@ -290,8 +298,8 @@ test('incoming text can be copied and is never written into the note', async () 
   })
   await click(await button(container, 'Preview edit'))
   await says(container, 'does not match your current personal selection')
-  await waitFor(() => named()[0]![0] !== before[0]![0])
-  expect(named()[0]).toEqual(named()[1]!)
+  await waitFor(() => named()[0] !== review)
+  expect(named()[1]).toBe(guidance)
 
   await click(await button(container, 'Keep Theorem text'))
   // Focus is on the confirmation, and the conflict is still open.

@@ -36,6 +36,7 @@ function serve(
   saved: Saved,
   write: (operation: Operation, count: number) => Response = () =>
     Response.json({}, { status: 404 }),
+  account = () => Response.json({ csrfToken: 'test-csrf' }),
 ) {
   const operations: Operation[] = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
@@ -44,8 +45,7 @@ function serve(
   ) => {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
-    if (pathname.endsWith('/bootstrap'))
-      return Response.json({ csrfToken: 'test-csrf' })
+    if (pathname.endsWith('/bootstrap')) return account()
     if (pathname === '/api/files/v1/archive/conflicts')
       return Response.json({ conflicts: [] })
     if (pathname === ROOT && request.method === 'GET')
@@ -287,6 +287,33 @@ test('previewing the selection sends the saved revision and lists its notes', as
   expect(container.textContent).toContain(
     'theorem vault personal project personal --revision 3',
   )
+  // The folder written here is the folder the next command prepares.
+  const folder =
+    /project personal --revision 3 (\.\/personal-context-[\da-f]+)/.exec(
+      container.textContent,
+    )?.[1]
+  expect(container.textContent).toContain(`prepare ${folder} --review-key`)
+})
+
+test('an apply whose account check fails says that nothing was sent', async () => {
+  let down = false
+  const operations = serve(
+    selected,
+    () => Response.json(reviewed),
+    () =>
+      down
+        ? Response.json({}, { status: 503 })
+        : Response.json({ csrfToken: 'test-csrf' }),
+  )
+  const { container } = await settings()
+  await preview(container)
+  down = true
+  await click(buttonNamed(container, 'Apply reviewed changes')!)
+  await waitFor(() => container.textContent.includes('nothing was sent'))
+  expect(container.textContent).not.toContain('did not confirm')
+  expect(operations.map((operation) => operation.path)).toEqual([
+    `${ROOT}/reviews`,
+  ])
 })
 
 test('conflicting edits are held only after confirming, and the rest applied', async () => {
