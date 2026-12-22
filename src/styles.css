@@ -2965,12 +2965,26 @@
   overflow-x: auto;
 }
 
-/* A live object's reference is one quiet line until the cursor is in it. */
-.page-code-block:has(> .page-code-preview--embed):not(:focus-within)
-  > .page-code {
-  max-height: 2lh;
+/* A live object (a collection, a saved query, an embedded page) is its card, never the JSON that holds it.
+   The text stays the block's one editable element, out of sight; the block shows a ring while the caret is
+   in it, as a block chosen as an object does. */
+.page-code-block:has(> .page-code-preview--embed) > .page-code {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
   overflow: hidden;
-  opacity: 0.55;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.page-code-block:has(> .page-code-preview--embed) {
+  position: relative;
+  border-radius: 8px;
+}
+.page-code-block:has(> .page-code-preview--embed):focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* Editorcn draws the one handle pair and the one selection toolbar; Editor.js's own would be a second,
