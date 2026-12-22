@@ -130,6 +130,26 @@ describe('a run of structural writes', () => {
     expect(pageScans.count - before).toBeLessThanOrEqual(1)
   })
 
+  test('a trash in a batch reads the page only if something after it needs the order', () => {
+    const session = fresh()
+    session.batch('fill', (inside) => {
+      for (let i = 0; i < 20; i += 1) inside.createBlock(`b${i}`, { kind: 'paragraph' }, null, { at: 'last' })
+    })
+    const before = pageScans.count
+    session.batch('lone trash', (inside) => inside.trashBlock('b3'))
+    expect(pageScans.count - before).toBe(0)
+    expect(blockView(session.doc, 'b3').trashed).toBe(true)
+    // A block made in the same batch is there to be trashed, and a block that is nowhere is refused.
+    session.batch('made and trashed', (inside) => {
+      inside.createBlock('made', { kind: 'paragraph' }, null, { at: 'last' })
+      inside.trashBlock('made')
+      inside.createBlock('after', { kind: 'paragraph' }, null, { at: 'last' })
+      expect(() => inside.trashBlock('nowhere')).toThrow('block nowhere is not in the page')
+    })
+    expect(blockView(session.doc, 'made').trashed).toBe(true)
+    expect(blockView(session.doc, 'after').orderKey > blockView(session.doc, 'made').orderKey).toBe(true)
+  })
+
   for (const seed of [1, 2, 3, 7, 11, 42, 99, 123]) {
     test(`random tree ${seed}: a batch writes what the one-by-one run writes, and one-by-one picks the keys a plain read picks`, () => {
       const ops = script(seed, 120)

@@ -257,6 +257,8 @@ export class PageSession {
   private committed: PageDocument
   /** Structural writes (create, move, trash, restore) a batch holds back to write as one change. */
   private queue: Queued[] = []
+  /** The blocks the queue makes, for a write that needs to know only whether a block is there. */
+  private queuedIds = new Set<string>()
   /** Where blocks stand among their siblings once the queue is applied; made when a queued write needs it. */
   private index: SiblingIndex | null = null
   private readonly undoStack: Inverse[][] = []
@@ -324,6 +326,7 @@ export class PageSession {
 
   private set current(doc: PageDocument) {
     this.queue = []
+    this.queuedIds.clear()
     this.index = null
     this.committed = doc
   }
@@ -331,6 +334,7 @@ export class PageSession {
   private writeQueue(): void {
     const writes = this.queue
     this.queue = []
+    this.queuedIds.clear()
     this.index = null
     this.committed = A.change(this.committed, { message: this.label ?? (writes[0] as Queued).message }, (draft) => {
       for (const { write } of writes) write(draft)
@@ -609,6 +613,7 @@ export class PageSession {
       if (index.has(id)) throw new Error(`block ${id} exists`)
       if (parent !== null && !index.has(parent)) throw new Error(`parent ${parent} is not in the page`)
       const orderKey = index.keyFor(parent, placement)
+      this.queuedIds.add(id)
       this.defer(
         {
           message: 'create block',
@@ -732,8 +737,10 @@ export class PageSession {
       this.local(message, (d) => (trashed ? trashBlock(d, id, this.now()) : restoreBlock(d, id)), change)
       return
     }
-    const row = this.siblings().row(id)
-    if (row === undefined) throw new Error(`block ${id} is not in the page`)
+    // Whether the block is there is all a trash or restore asks of the page: the index (a read of the whole
+    // page) is made only if something else needs it, and replays this write when it is.
+    const there = this.index !== null ? this.index.has(id) : this.committed.blocks[id] !== undefined || this.queuedIds.has(id)
+    if (!there) throw new Error(`block ${id} is not in the page`)
     const at = this.now()
     this.defer(
       {
