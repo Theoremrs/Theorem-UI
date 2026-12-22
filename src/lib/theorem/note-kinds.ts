@@ -1,4 +1,4 @@
-// SOURCING: unified + remark-parse + remark-gfm + remark-math (the same Markdown grammar Crepe and NoteExcerpt read), mdast-util-to-string for a label's words, lib/theorem/embeds. A note stays Markdown: Crepe already models text, checklists, tables, code, math and images as blocks, so a kind here is a starter for those blocks, and a typed canvas node is a note whose body is one block.
+// SOURCING: unified + remark-parse + remark-gfm + remark-math (the same Markdown grammar NoteExcerpt reads), mdast-util-to-string for a label's words, lib/theorem/embeds. A note stays Markdown: the block editor already models text, checklists, tables, code, math and images as blocks, so a kind here is a starter for those blocks, and a typed canvas node is a note whose body is one block.
 import type { Heading, RootContent } from 'mdast'
 import { toString } from 'mdast-util-to-string'
 import remarkGfm from 'remark-gfm'

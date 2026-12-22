@@ -137,18 +137,13 @@ const scriptedPicked = async (label) => {
     )
 }
 
-/** What the input is: the profile's holder, or the Markdown editor's document. */
+/** What the input is: the engine's holder of block editables. */
 const mounted = async (scope) => ({
   engine: await scope.locator('[data-note-engine]').count(),
-  milkdown: await scope.locator('.milkdown').count(),
 })
 const profileMounted = async (scope = page, label = 'the input') => {
   const found = await mounted(scope)
-  check(
-    `${label} is the Document Engine profile`,
-    found.engine === 1 && found.milkdown === 0,
-    JSON.stringify(found),
-  )
+  check(`${label} is the composer engine`, found.engine === 1, JSON.stringify(found))
   return found
 }
 

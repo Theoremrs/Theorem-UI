@@ -1,5 +1,5 @@
 // SOURCING: assistant-ui form, dropzone, dictation and action primitives;
-// the same Milkdown editor, runtime commands and composer parts in each layout;
+// the same composer editor, runtime commands and composer parts in each layout;
 // the / tools list and the @ list of records and documents to cite.
 import {
   AuiIf,

@@ -1,4 +1,4 @@
-// SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render); assistant-ui's local runtime holds a response open, and the run-input queue (src/lib/theorem/run-input) is the real one with its sender mocked. Nothing is hand-rolled: this joins the Crepe composer's keys to the queue the busy form feeds.
+// SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render); assistant-ui's local runtime holds a response open, and the run-input queue (src/lib/theorem/run-input) is the real one with its sender mocked. Nothing is hand-rolled: this joins the composer's keys to the queue the busy form feeds.
 import { act, useEffect } from 'react'
 import { afterEach, expect, mock, test } from 'bun:test'
 import {

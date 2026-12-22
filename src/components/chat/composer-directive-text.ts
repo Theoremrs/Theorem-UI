@@ -5,7 +5,7 @@
 // The syntax alone, with no editor in it: the draft's provider projection
 // needs to know which runs of a block are a directive (their text is sent
 // verbatim, not escaped), and the composer plugin needs the same regex. Keeping
-// it here is what lets the projection run without a ProseMirror in the module
+// it here is what lets the projection run without an editor in the module
 // graph.
 
 /** The directives the composer writes: a / tool, a + skill, an @ record or document. */

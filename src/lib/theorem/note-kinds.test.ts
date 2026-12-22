@@ -73,7 +73,7 @@ describe('noteLabel', () => {
   })
 
   test('the first line as read: no escapes, entities or emphasis marks', () => {
-    // What Milkdown writes for a line typed with a leading space or a literal hash.
+    // A line typed with a leading space or a literal hash, as an older note stored it.
     expect(noteLabel('&#x20;Agent benchmark plan\n')).toBe(
       'Agent benchmark plan',
     )

@@ -1,4 +1,4 @@
-// Observe the real Milkdown DOM, browser composition events, settings form and
+// Observe the real composer DOM, browser composition events, settings form and
 // persisted document. Store actions are the existing commands, not a test runtime.
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'

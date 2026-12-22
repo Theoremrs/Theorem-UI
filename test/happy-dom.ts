@@ -1,4 +1,4 @@
-// Gives bun test a browser DOM, which Milkdown's editor view needs.
+// Gives bun test a browser DOM, which the editors need.
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { MotionGlobalConfig } from 'framer-motion'
 
@@ -41,7 +41,7 @@ KeyboardEvent.prototype.getModifierState = function (key: string) {
     ? false
     : modifierState.call(this, key)
 }
-// happy-dom has no document.compatMode, and KaTeX (Crepe's math) refuses to
+// happy-dom has no document.compatMode, and KaTeX refuses to
 // render unless it reads standards mode.
 Object.defineProperty(document, 'compatMode', { value: 'CSS1Compat' })
 // framer-motion's switch for tests: each animation jumps to its end. happy-dom

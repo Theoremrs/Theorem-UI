@@ -70,7 +70,7 @@ try {
       )
     }
     await page.keyboard.press('End')
-    // Let the paste's own work and Milkdown's debounced listener settle, so
+    // Let the paste's own work and the editor's own debounced work settle, so
     // the window under test holds only single keystrokes.
     await page.waitForTimeout(400)
 
@@ -92,7 +92,7 @@ try {
       // overwritten by the next key before this key's second frame callback
       // runs, which produced negative and collapsed intervals.
       let current
-      // Bubble phase on the window runs after ProseMirror's own handler.
+      // Bubble phase on the window runs after the editor's own handler.
       window.addEventListener('keydown', (event) => {
         if (event.key.length !== 1) return
         const sample = { started: performance.now(), handler: 0 }

@@ -697,22 +697,9 @@
 /* The block menu opens inside the page, and dockview sets a pane's page in an
    overlay. While the menu is open that page stands over the tab strips, so
    the menu is never cut by a tab. */
-.notes-dock .dv-render-overlay:has(.milkdown-slash-menu[data-show='true']) {
-  z-index: 3;
-}
 /* A page column can be narrower than the menu. The column scrolls, so it
    would cut the menu off; instead the menu fits the column (its scroller is
    the size container), the tabs scroll and the rows give up their width. */
-.notes-dock .milkdown .milkdown-slash-menu {
-  max-width: calc(100cqi - 2rem);
-}
-.notes-dock .milkdown .milkdown-slash-menu .tab-group ul {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.notes-dock .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
-  min-width: 0;
-}
 
 /* The sheet's split (chat-shell.tsx) draws no divider: the side panel is a
    card floating inside the sheet, edged by its own shadow, and with it
@@ -2494,136 +2481,6 @@
   }
 }
 
-/* Milkdown Crepe, re-pointed at the Stone tokens. Only Crepe's common sheet is
-   imported, so these are the whole theme; the tokens switch per theme. */
-.theorem-note .milkdown {
-  --crepe-color-background: transparent;
-  --crepe-color-on-background: var(--ink);
-  --crepe-color-surface: var(--surface-raised);
-  --crepe-color-surface-low: var(--surface-artifact);
-  --crepe-color-on-surface: var(--ink);
-  --crepe-color-on-surface-variant: var(--ink-muted);
-  --crepe-color-outline: var(--line-separator);
-  --crepe-color-primary: var(--redwood);
-  --crepe-color-secondary: var(--redwood-container);
-  --crepe-color-on-secondary: var(--redwood-ink);
-  --crepe-color-inverse: var(--ink);
-  --crepe-color-on-inverse: var(--surface-raised);
-  --crepe-color-inline-code: var(--redwood-ink);
-  --crepe-color-error: var(--error-ink);
-  --crepe-color-hover: var(--surface-hover);
-  --crepe-color-selected: var(--surface-selected);
-  --crepe-color-inline-area: var(--surface-frame);
-
-  --crepe-base-font-size: 16px;
-  --crepe-font-title: var(--font-heading);
-  --crepe-font-default: var(--font-sans);
-  --crepe-font-code: var(--font-mono);
-
-  --crepe-shadow-1: 0 1px 3px rgb(var(--shadow-tint) / 0.18);
-  --crepe-shadow-2: 0 4px 12px rgb(var(--shadow-tint) / 0.22);
-}
-
-/* Crepe draws toolbar icons in its outline colour, a separator's faintness
-   here; they take the muted ink, and the redwood once active. */
-.theorem-note .milkdown .milkdown-toolbar .toolbar-item:not(.active) svg {
-  color: var(--ink-muted);
-  fill: var(--ink-muted);
-}
-
-/* Crepe draws its slash menu, selection toolbar and block handle at its own
-   Material scale (52px rows, 24px marks, 44px buttons). They take the scale of
-   the app's own menus (coss Menu): 28px rows of 13px text, 16px marks, a 4px
-   inset, a 240px column. */
-.theorem-note .milkdown .milkdown-slash-menu {
-  border-radius: var(--radius-lg);
-  box-shadow: var(--crepe-shadow-2);
-}
-.theorem-note .milkdown .milkdown-slash-menu .tab-group {
-  padding: 4px 4px 0;
-}
-.theorem-note .milkdown .milkdown-slash-menu .tab-group ul {
-  gap: 2px;
-  padding: 0 0 4px;
-}
-.theorem-note .milkdown .milkdown-slash-menu .tab-group ul li {
-  padding: 4px 8px;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-}
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups {
-  max-height: 320px;
-  padding: 0 4px 4px;
-}
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
-  padding: 8px 8px 4px;
-  font-size: 11px;
-  line-height: 14px;
-  letter-spacing: 0.02em;
-}
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
-  min-height: 28px;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 5px;
-}
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
-  width: 16px;
-  height: 16px;
-}
-.theorem-note
-  .milkdown
-  .milkdown-slash-menu
-  .menu-groups
-  .menu-group
-  li
-  > span {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 16px;
-}
-.theorem-note
-  .milkdown
-  .milkdown-slash-menu
-  .menu-groups
-  .menu-group
-  + .menu-group::before {
-  margin: 4px 8px;
-}
-.theorem-note .milkdown .milkdown-toolbar {
-  padding: 3px;
-  gap: 1px;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--crepe-shadow-2);
-}
-.theorem-note .milkdown .milkdown-toolbar .toolbar-item {
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 6px;
-  border-radius: 5px;
-}
-.theorem-note .milkdown .milkdown-toolbar .toolbar-item svg {
-  width: 16px;
-  height: 16px;
-}
-.theorem-note .milkdown .milkdown-toolbar .divider {
-  height: 16px;
-  margin: 6px 4px;
-}
-.theorem-note .milkdown .milkdown-block-handle .operation-item {
-  width: 24px;
-  height: 24px;
-  padding: 4px;
-  border-radius: 5px;
-}
-.theorem-note .milkdown .milkdown-block-handle .operation-item svg {
-  width: 16px;
-  height: 16px;
-}
-
 /* The Document Engine's editor draws in the page the Markdown editor drew: one
    centred reading column with the same margins, the same faces and the same
    scale. Editor.js brings its own 650px column and 50px redactor margins; these
@@ -2860,25 +2717,6 @@
 
 /* In Notes they are paper, as everything raised there is (Paper reference):
    the palette's popover is a step of the app's frame, not of the page. */
-[data-notes-workspace] .theorem-note .milkdown {
-  --crepe-color-surface: var(--notes-paper);
-  --crepe-color-on-surface: var(--notes-ink);
-  --crepe-color-on-surface-variant: var(--notes-muted);
-  --crepe-color-outline: var(--notes-quiet);
-  --crepe-color-hover: var(--notes-row);
-  --crepe-color-selected: var(--notes-tile);
-  --crepe-shadow-1: var(--notes-shadow-two);
-  --crepe-shadow-2: 0 0 0 1px #302a210d, var(--notes-shadow-one);
-}
-[data-notes-workspace]
-  .theorem-note
-  .milkdown
-  .milkdown-toolbar
-  .toolbar-item:not(.active)
-  svg {
-  color: var(--notes-muted);
-  fill: var(--notes-muted);
-}
 /* Scrollers on the paper (a board's columns, the tools, the slash menu) draw
    a thin quiet bar; the app's own bar reads as a hard line on paper. */
 :is([data-notes-workspace], .notes-dock),
@@ -2897,43 +2735,11 @@
 
 /* A page of prose: one centred reading column at the panel's width, with
    room below the last line. Cards set their own padding below. */
-.theorem-note .milkdown .ProseMirror {
-  max-width: calc(var(--container-note) + 96px);
-  margin-inline: auto;
-  padding: 24px 48px 96px;
-  /* Prose keeps the font's own spacing, whatever the interface sets. */
-  letter-spacing: normal;
-}
 /* A note set as a page in a notes workspace pane: the margins grow with the
    pane, from a narrow pane's 20px to a wide one's 72px, so a half-width pane
    keeps a full reading line. The pane's scroller is the container. */
-.theorem-note.note-page .milkdown .ProseMirror {
-  padding: 12px clamp(20px, 8cqi, 72px) 120px;
-}
-/* An object's page (object-page.tsx) writes in the column its title and
-   properties already set, so its prose takes no margins of its own. */
-.theorem-note.note-page.record-page .milkdown .ProseMirror {
-  max-width: none;
-  padding: 0 0 96px;
-}
-/* The shelf's Style (notes-shelf.tsx, page-style.ts): how wide the page's
-   measure runs and the size of its text, on this device only. Prose is the
-   note's own measure; wide and full let the page use more of the pane. */
-[data-page-width='wide'] .theorem-note.note-page .milkdown .ProseMirror {
-  max-width: calc(56rem + 96px);
-}
-[data-page-width='full'] .theorem-note.note-page .milkdown .ProseMirror {
-  max-width: none;
-}
-/* On .milkdown itself, where `.theorem-note .milkdown` sets the default. */
-[data-text-size='small'] .theorem-note .milkdown {
-  --crepe-base-font-size: 15px;
-}
-[data-text-size='large'] .theorem-note .milkdown {
-  --crepe-base-font-size: 18px;
-}
 /* The rows around a page's prose (page-context.tsx) keep its column: the
-   same measure and lead as the ProseMirror beside them, and Paper's lead of
+   same measure and lead as the prose beside them, and Paper's lead of
    60px once the page shows its marginalia. */
 .notes-page-aside {
   box-sizing: border-box;
@@ -3026,218 +2832,14 @@
   pointer-events: none;
 }
 
-.theorem-note .milkdown .ProseMirror :is(p, li) {
-  line-height: 1.625;
-}
-
-/* Crepe's headings run 2.625em to 1.75em before h4, so a title shouts at the
-   body and the levels barely differ from one another. These keep each level a
-   clear step apart and the title close enough to read as the body's own. */
-.theorem-note .milkdown .ProseMirror h1 {
-  font-size: 1.875em;
-  line-height: 1.2;
-  margin-top: 40px;
-}
-
-.theorem-note .milkdown .ProseMirror h2 {
-  font-size: 1.4375em;
-  line-height: 1.3;
-  margin-top: 32px;
-}
-
-.theorem-note .milkdown .ProseMirror h3 {
-  font-size: 1.1875em;
-  line-height: 1.37;
-  margin-top: 24px;
-}
-
-.theorem-note .milkdown .ProseMirror :is(h4, h5, h6) {
-  font-size: 1.0625em;
-  line-height: 1.5;
-  margin-top: 20px;
-}
-
 /* A page in Notes' workspace sets its prose in the Paper reference's faces
    (artboards 01 and 02): Inter 16/26 body, Manrope titles, tight and heavy.
    Sizes are in em so the Style's text size scales them together. */
 [data-notes-workspace] .theorem-note.note-page {
-  --crepe-font-default: var(--font-notes-body);
-  --crepe-font-title: var(--font-notes-display);
-  --crepe-color-on-background: var(--notes-body);
 }
-[data-notes-workspace] .theorem-note.note-page .milkdown .ProseMirror {
-  color: var(--notes-body);
-  font-family: var(--font-notes-body);
-}
-[data-notes-workspace]
-  .theorem-note.note-page
-  .milkdown
-  .ProseMirror
-  h1:not(.theorem-block *) {
-  color: var(--notes-ink);
-  font-family: var(--font-notes-display);
-  font-size: 2.375em;
-  font-weight: 750;
-  line-height: 1.184;
-  letter-spacing: -0.04em;
-}
-/* Paper artboards 02 to 04: 32/38 beside a second group, where the page is too narrow for its margin. */
-[data-notes-workspace]
-  .theorem-markup-frame.is-notes[data-narrow]
-  .milkdown
-  .ProseMirror
-  h1:not(.theorem-block *) {
-  font-size: 2em;
-  line-height: 1.1875;
-}
-[data-notes-workspace]
-  .theorem-note.note-page
-  .milkdown
-  .ProseMirror
-  h2:not(.theorem-block *) {
-  padding-top: 8px;
-  color: var(--notes-strong);
-  font-family: var(--font-notes-display);
-  font-size: 1.5625em;
-  font-weight: 750;
-  line-height: 1.28;
-  letter-spacing: -0.025em;
-}
-[data-notes-workspace]
-  .theorem-note.note-page
-  .milkdown
-  .ProseMirror
-  :is(h3, h4, h5, h6):not(.theorem-block *) {
-  color: var(--notes-strong);
-  font-family: var(--font-notes-display);
-  font-weight: 700;
-  letter-spacing: -0.015em;
-}
-
-/* A heading that opens the note already has the editor's padding above it.
-   Crepe puts its widget and, once focused, its virtual cursor ahead of the
-   first block, so the first block is the first child that is neither. */
-.theorem-note
-  .milkdown
-  .ProseMirror
-  > :first-child:not(.ProseMirror-widget, .prosemirror-virtual-cursor),
-.theorem-note
-  .milkdown
-  .ProseMirror
-  > :is(.ProseMirror-widget, .prosemirror-virtual-cursor):first-child
-  + :not(.ProseMirror-widget, .prosemirror-virtual-cursor),
-.theorem-note
-  .milkdown
-  .ProseMirror
-  > :is(.ProseMirror-widget, .prosemirror-virtual-cursor):first-child
-  + :is(.ProseMirror-widget, .prosemirror-virtual-cursor)
-  + * {
-  margin-top: 0;
-}
-
-/* Hidden until first hovered, the block handle sits past the end of the note
-   and adds to the scroll height, which drops when it first moves. */
-.theorem-note .milkdown .milkdown-block-handle {
-  inset-block-start: 0;
-}
-
-/* Canvas cards: writing keeps the type and place of reading, so a double-click
-   doesn't move the text. A card is too narrow for the block handle's gutter;
-   the slash menu still adds blocks. Values follow prose-sm in NoteExcerpt. */
-.theorem-note-card .milkdown {
-  --crepe-base-font-size: 13px;
-}
-
-.theorem-note-card .milkdown .milkdown-block-handle {
-  display: none;
-}
-
-.theorem-note-card .milkdown .ProseMirror {
-  max-width: none;
-  padding: 12px;
-  letter-spacing: inherit;
-}
-
-.theorem-note-card .milkdown .ProseMirror :is(p, li) {
-  line-height: 20px;
-}
-
-.theorem-note-card .milkdown .ProseMirror p {
-  margin-block: 1.25em;
-}
-
-.theorem-note-card .milkdown .ProseMirror :is(h1, h2, h3) {
-  font-weight: 600;
-}
-
-.theorem-note-card .milkdown .ProseMirror h1 {
-  font-size: 2.25em;
-  line-height: 1.111;
-  margin-block: 0 0.889em;
-}
-
-.theorem-note-card .milkdown .ProseMirror h2 {
-  font-size: 1.5em;
-  line-height: 1.333;
-  margin-block: 2em 1em;
-}
-
-.theorem-note-card .milkdown .ProseMirror h3 {
-  font-size: 1.25em;
-  line-height: 1.4;
-  margin-block: 1.6em 0.6em;
-}
-
-/* The chat composer: the note theme at the composer's measure. The text sits
-   where the text area's did (Crepe's own 4px above and below a paragraph is
-   part of that inset). At rest it is one line tall, so the whole composer
-   stands 114px with its action row, as the text area did; it grows as the
-   person writes, to the text area's old limit, and then scrolls. The editor
-   scrolls rather than its wrapper, so the selection toolbar over the first
-   line is not clipped. */
-.theorem-composer .milkdown {
-  --crepe-base-font-size: 1rem;
-}
-
-.theorem-composer .milkdown .ProseMirror {
-  max-width: none;
-  min-height: 2.25rem;
-  max-height: 24rem;
-  overflow-y: auto;
-  padding: 0 0.5rem;
-  letter-spacing: inherit;
-  caret-color: var(--redwood);
-}
-
-.theorem-composer .milkdown .ProseMirror :is(p, li) {
-  line-height: 1.75rem;
-}
-
-.theorem-composer .milkdown .crepe-placeholder::before {
-  color: var(--ink-faint);
-}
-
 /* A directive the composer wrote (a / tool, a + skill, an @ record or
    document) reads as a chip of its label, as assistant-ui's directive-text
    chip reads in the sent message. Its text stays in the document, unseen. */
-.theorem-composer .milkdown .ProseMirror .theorem-composer-directive {
-  font-size: 0;
-}
-
-.theorem-composer .milkdown .ProseMirror .theorem-composer-directive::after {
-  content: attr(data-label);
-  display: inline-block;
-  margin-inline: 1px;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  vertical-align: baseline;
-  white-space: nowrap;
-}
 
 /* The composer's input is a block document (the Document Engine profile): the
    Notes sheet's own kinds at the composer's measure. The redactor's page
@@ -3327,55 +2929,6 @@
 }
 
 /* Editing an earlier message keeps that input's own measure, and no limit. */
-.aui-edit-composer-input.theorem-composer .milkdown .ProseMirror {
-  min-height: 3.5rem;
-  max-height: none;
-  padding: 0.5rem 1rem 0;
-}
-
-.aui-edit-composer-input.theorem-composer .milkdown .ProseMirror :is(p, li) {
-  line-height: 1.5rem;
-}
-
-/* An embed fence renders as a card; its language picker and copy bar would
-   only expose the JSON behind it. */
-.theorem-note .milkdown .milkdown-code-block:has(.theorem-embed) {
-  padding: 0;
-  background: transparent;
-}
-
-.theorem-note .milkdown-code-block:has(.theorem-embed) .tools {
-  display: none;
-}
-
-/* Crepe's unlayered reset strips button borders, backgrounds and padding,
-   which would outrank the card's utilities. */
-.theorem-note .milkdown .theorem-embed > [data-theorem-embed] {
-  padding: 12px;
-  border: 1px solid var(--line-separator);
-  border-radius: calc(var(--radius) + 2px);
-  background: var(--surface-raised);
-  transition: background-color 150ms;
-}
-
-.theorem-note .milkdown .theorem-embed > [data-theorem-embed]:hover {
-  background: var(--surface-hover);
-}
-
-/* The card's excerpt sits inside the editor, so Crepe's page typography would
-   reach it; an excerpt reads as one flat block. */
-.theorem-note .milkdown .theorem-embed :is(h1, h2, h3, h4, h5, h6, p, li) {
-  margin: 0;
-  padding: 0;
-  font-size: inherit;
-  line-height: inherit;
-}
-
-.theorem-note .milkdown .theorem-embed :is(h1, h2, h3, h4, h5, h6) {
-  font-family: var(--font-sans);
-  font-weight: 500;
-  color: var(--ink);
-}
 
 /* A callout, in the page editor and in a note read outside it. The tone is named
    in words above the text; the colour only repeats it. */
@@ -3492,9 +3045,8 @@
 }
 
 /* What a note holds: the same card in the editor, a read-only note and on the
-   canvas. Crepe's reset outranks utilities inside the editor. */
-.theorem-block-card,
-.theorem-note .milkdown .theorem-block-card {
+   canvas. */
+.theorem-block-card {
   padding: 10px 12px;
   border: 1px solid var(--line-separator);
   border-radius: calc(var(--radius) + 2px);
@@ -3502,47 +3054,8 @@
   transition: background-color 150ms;
 }
 
-:is(a, button).theorem-block-card:hover,
-.theorem-note .milkdown :is(a, button).theorem-block-card:hover {
+:is(a, button).theorem-block-card:hover {
   background: var(--surface-hover);
-}
-
-.theorem-note .milkdown .theorem-block a {
-  color: revert-layer;
-  text-decoration: none;
-}
-
-/* Crepe's reset zeroes every element's spacing and strips buttons and inputs.
-   It is unlayered, so inside the editor it beats a block's utilities; within a
-   block it gives way to them. Kept at two classes so the block rules here that
-   set their own spacing (cards, data tables) still win. */
-.milkdown .theorem-block :where(*) {
-  margin: revert-layer;
-  padding: revert-layer;
-}
-
-.milkdown .theorem-block :where(button, input, select, textarea) {
-  border: revert-layer;
-  background: revert-layer;
-  box-shadow: revert-layer;
-}
-
-.milkdown .theorem-block :where(button, input):focus,
-.milkdown .theorem-block :focus-visible {
-  outline: revert-layer;
-}
-
-/* A block's own interface (a board's columns, a gallery's cards) is not prose.
-   Crepe's reset and the heading rules above are unlayered, so inside the
-   editor they outrank its utilities; here they stop at the block's edge. */
-.theorem-note
-  .milkdown
-  .ProseMirror
-  .theorem-block
-  :is(h1, h2, h3, h4, h5, h6, p, li) {
-  all: revert-layer;
-  /* In the page's face, not the app's heading face. */
-  font-family: inherit;
 }
 
 .theorem-data-table table {
@@ -3552,8 +3065,7 @@
   line-height: 1.25rem;
 }
 
-.theorem-data-table :is(th, td),
-.milkdown .theorem-data-table :is(th, td) {
+.theorem-data-table :is(th, td) {
   padding: 4px 8px;
   border: 1px solid var(--line-separator);
   text-align: start;
@@ -3566,13 +3078,6 @@
 }
 
 /* Folder notes: wikilinks, ![[embeds]] and Obsidian callouts. */
-.theorem-note .milkdown .theorem-wikilink {
-  color: var(--link);
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
-  text-underline-offset: 2px;
-}
 
 .note-page-holder a[href^="/notes?target="] {
   /* A link to a note that is not there yet: dimmed and dashed until it is followed and made. */
@@ -3580,70 +3085,9 @@
   text-decoration-style: dashed;
 }
 
-.theorem-note .milkdown .note-tag {
-  color: var(--link);
-}
-
-.theorem-note .milkdown .note-tag[data-selected] {
-  border-radius: 3px;
-  background: var(--crepe-color-selected);
-}
-
-.theorem-note .milkdown .note-embed-body {
-  display: inline-block;
-  max-width: 100%;
-}
-
-.theorem-note .milkdown .theorem-wikilink[data-selected] {
-  border-radius: 3px;
-  background: var(--crepe-color-selected);
-}
-
-.theorem-note .milkdown .theorem-wiki-embed {
-  display: flex;
-  flex-direction: column;
-  max-height: 24rem;
-  margin: 4px 0;
-  overflow: hidden;
-  border: 1px solid var(--line-separator);
-  border-radius: calc(var(--radius) + 2px);
-  background: var(--surface-raised);
-}
-
-.theorem-note .milkdown .theorem-wiki-embed[data-selected] {
-  border-color: var(--focus);
-}
-
-.theorem-note .milkdown .theorem-wiki-embed-title {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--line-separator);
-  color: var(--ink-faint);
-  font-size: 12px;
-  text-align: start;
-  cursor: pointer;
-}
-
-.theorem-note .milkdown .theorem-wiki-embed-body {
-  min-height: 4rem;
-  font-size: 13px;
-}
-
-.theorem-note .milkdown .theorem-wiki-embed-missing {
-  padding: 8px 12px;
-  color: var(--ink-faint);
-  font-size: 13px;
-}
-
 /* Obsidian's callout colours, as its default theme sets them. */
 .theorem-callout {
   --callout: 8 109 221;
-}
-
-.theorem-note .milkdown .theorem-callout {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-radius: calc(var(--radius) + 2px);
-  background: rgb(var(--callout) / 0.1);
 }
 
 .theorem-callout:is(
@@ -3695,58 +3139,6 @@
   --callout: 158 158 158;
 }
 
-.theorem-note .milkdown .theorem-callout-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: rgb(var(--callout));
-  font-weight: 600;
-}
-
-.theorem-note .milkdown .theorem-callout-title select {
-  max-width: 7rem;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.theorem-note .milkdown .theorem-callout-title input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  outline: none;
-}
-
-.theorem-note .milkdown .theorem-callout-title input::placeholder {
-  color: rgb(var(--callout) / 0.7);
-}
-
-.theorem-note .milkdown .theorem-callout-title button {
-  cursor: pointer;
-}
-
-.theorem-note
-  .milkdown
-  .theorem-callout-title
-  button[aria-expanded='false']
-  svg {
-  transform: rotate(-90deg);
-}
-
-.theorem-note .milkdown .theorem-callout-content > :first-child {
-  margin-top: 4px;
-}
-
-.theorem-note .milkdown .theorem-callout-content > :last-child {
-  margin-bottom: 0;
-}
-
 /* The asks on a note page. The passage asked about is washed in ochre; the agent's comments take a teal
    underline, its highlights a stronger ochre wash, and an edit waiting for a decision a dotted teal
    underline on the text it would replace. Drawn with the CSS Custom Highlight API over the editor's text. */
@@ -3776,9 +3168,6 @@
    the space the frame keeps on its right. */
 .theorem-markup-frame {
   position: relative;
-}
-.theorem-markup-frame.has-margin .milkdown .ProseMirror {
-  padding-inline: 32px;
 }
 .theorem-margin {
   position: absolute;
@@ -3853,41 +3242,12 @@
 }
 
 /* Without room for a margin, a note sits under the block it is about. */
-.theorem-note .milkdown .theorem-inline-note {
-  margin-block: 8px 16px;
-}
-.theorem-note .milkdown .ProseMirror .theorem-margin-note :is(p, h3) {
-  margin: 0;
-  padding: 0;
-  font: inherit;
-  letter-spacing: normal;
-}
-.theorem-note .milkdown .ProseMirror .theorem-margin-note h3 {
-  font-weight: 600;
-}
 
 /* A Notes page's marginalia, to the Paper reference (artboard 01): the prose
    column keeps a 60px lead and 650px measure, and the Marginalia column sits
    36px past it. A person's notes are paper-gold, Theorem's lavender, each a
    tinted card with a rule down its leading edge; their passages take the same
    tints. Sizes are the ones margin-layout.ts PAPER_NOTE measures. */
-.theorem-markup-frame.is-notes.has-margin .milkdown .ProseMirror {
-  max-width: 710px;
-  margin-inline: 0;
-  padding-inline: 60px 0;
-}
-[data-page-width='wide']
-  .theorem-markup-frame.is-notes.has-margin
-  .milkdown
-  .ProseMirror {
-  max-width: calc(56rem + 60px);
-}
-[data-page-width='full']
-  .theorem-markup-frame.is-notes.has-margin
-  .milkdown
-  .ProseMirror {
-  max-width: none;
-}
 .theorem-markup-frame.is-notes .theorem-margin {
   right: auto;
 }
@@ -4023,9 +3383,6 @@
   outline: 2px solid var(--focus);
 }
 /* Under the block it is about, when the page has no room for its margin. */
-.theorem-note .milkdown .theorem-inline-note:has(.notes-margin-note) {
-  margin-block: 8px 20px;
-}
 /* The canvas draws its lines and dots to be read, as Obsidian Canvas does. */
 .theorem-canvas .react-flow {
   --xy-edge-stroke-width: 1.5;
@@ -4217,74 +3574,6 @@
 }
 .note-page-holder .note-block-count:hover {
   background: var(--surface-hover);
-}
-
-.theorem-note .milkdown .note-link-block {
-  position: relative;
-}
-
-.theorem-note
-  .milkdown
-  .note-link-block[data-view='card']
-  > [data-theorem-embed] {
-  max-width: 24rem;
-}
-
-.theorem-note
-  .milkdown
-  .note-link-block[data-view='wide']
-  > [data-theorem-embed] {
-  width: 100%;
-  padding-block: 20px;
-}
-
-.theorem-note .milkdown .note-link-views {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line-separator);
-  border-radius: calc(var(--radius) + 2px);
-  background: var(--surface-raised);
-}
-
-.theorem-note .milkdown .note-link-block > .note-link-views {
-  position: absolute;
-  inset-block-start: 6px;
-  inset-inline-end: 6px;
-  z-index: 1;
-  opacity: 0;
-}
-
-.theorem-note .milkdown .note-link-block:hover > .note-link-views,
-.theorem-note .milkdown .note-link-block:focus-within > .note-link-views {
-  opacity: 1;
-}
-
-.theorem-note .milkdown .note-link-views button {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-
-.theorem-note .milkdown .note-link-views button[aria-pressed='true'] {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-.theorem-note .milkdown .note-transclusion {
-  display: block;
-  padding-inline-start: 12px;
-  border-inline-start: 2px solid var(--line-separator);
-}
-
-.theorem-note .milkdown .note-transclusion-source {
-  color: var(--ink-faint);
-  font-size: 12px;
-  cursor: pointer;
 }
 
 /* Maximized composable panel fills the workspace sheet beside the docked rail

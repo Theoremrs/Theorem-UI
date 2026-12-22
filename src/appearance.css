@@ -707,68 +707,21 @@
   grid-area: actions;
   align-self: end;
 }
-
-.theorem-composer.theorem-note .milkdown .ProseMirror,
-.theorem-composer.theorem-note .milkdown .ProseMirror :is(p, li),
-.theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  font: var(--recipe-composer-content);
-  letter-spacing: normal;
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror {
-  color: var(--ink);
-  /* Two lines of room before anything is written, so the empty composer
-     stands about 110px with its action row and invites a longer message. */
-  min-block-size: 3em;
-  max-block-size: min(24rem, 40dvh);
-  padding: 0;
-  overflow-wrap: anywhere;
-  scrollbar-width: thin;
-  caret-color: var(--link);
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror p {
-  padding: 0;
-  margin: 0;
-}
-/* The placeholder is a hint, well behind what is typed: the faint ink let
-   through to the composer's ground, so it recedes on every palette and
-   surface (owner, 2026-11-25). */
-.theorem-composer.theorem-note .milkdown .crepe-placeholder::before {
-  color: color-mix(in oklab, var(--ink-faint) 65%, transparent);
-}
-.theorem-composer.theorem-note .milkdown {
-  --crepe-color-surface: var(--popover);
-  --crepe-color-inline-area: var(--popover);
-  --crepe-color-inline-code: var(--ink);
-}
-.theorem-composer.theorem-note .milkdown .ProseMirror code,
-.theorem-composer.theorem-note .milkdown .ProseMirror .cm-scroller,
-.theorem-composer.theorem-note .milkdown .ProseMirror .cm-content {
-  font: var(--recipe-code);
-  letter-spacing: normal;
-}
 /* The larger composer (--composer-scale above) gives its text more room to
    grow into before it scrolls; the text itself stays the recipe's size. */
 .appearance-composer-track
-  .theorem-composer.theorem-note
-  .milkdown
-  .ProseMirror {
+  .theorem-composer.theorem-note.note-engine
+  .theorem-composer-engine {
   max-block-size: min(calc(24rem * var(--composer-scale)), 40dvh);
 }
 /* A fence being typed wears the code block it will be sent as
    (ui/code-block): the palette's code ground at the field radius, a compact
    header in the gutter's tint holding the language word and, on hover, copy.
-   It stays the composer's width, so
-   it does not jump as a row grows. Translated from Crepe's code block.
-   Both composers' code blocks wear it: the Markdown editor's is Crepe's
-   `.milkdown-code-block`, and the Document Engine profile's is the block the
-   editor mounts its own CodeMirror in (`.composer-code-block`), which is where
-   the same header, picker and code stand -- so the rules below name the block,
-   not the editor that drew it. */
+   It stays the composer's width, so it does not jump as a row grows. The block
+   is the one the editor mounts its own CodeMirror in (`.composer-code-block`),
+   which is where the header, picker and code stand. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ) {
+  :is(.theorem-composer-engine .composer-code-block) {
   padding: 0;
   margin: 0.375em 0;
   overflow: hidden;
@@ -776,25 +729,16 @@
   background: var(--surface-code);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ):first-child {
+  :is(.theorem-composer-engine .composer-code-block):first-child {
   margin-block-start: 0;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ).selected {
+  :is(.theorem-composer-engine .composer-code-block).selected {
   outline: 1px solid var(--line-control);
   outline-offset: -1px;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools {
   display: flex;
   align-items: center;
@@ -804,10 +748,7 @@
   background: var(--surface-code-gutter);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .language-button {
   display: inline-flex;
   align-items: center;
@@ -822,29 +763,20 @@
   opacity: 1;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .language-button:hover {
   background: var(--surface-hover);
   color: var(--ink-muted);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .expand-icon {
   inline-size: 0.875rem;
   block-size: 0.875rem;
   color: currentColor;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .expand-icon
   svg {
   inline-size: 0.75rem;
@@ -852,10 +784,7 @@
   color: currentColor;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button {
   padding: 0.125rem 0.375rem;
@@ -866,20 +795,14 @@
   font: 400 0.75rem / 1rem var(--font-sans);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button:hover {
   background: var(--surface-hover);
   color: var(--ink-muted);
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .tools-button-group
   button
   svg {
@@ -888,65 +811,43 @@
   fill: currentColor;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  ):is(:hover, :focus-within)
+  :is(.theorem-composer-engine .composer-code-block):is(:hover, :focus-within)
   .tools-button-group
   button {
   opacity: 1;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-editor,
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-scroller {
   background: var(--surface-code);
 }
-/* A draft has no use for line numbers or fold markers (Crepe's basicSetup
-   brings both), so the code starts at the block's edge. */
+/* A draft has no use for line numbers or fold markers, so the code starts at
+   the block's edge. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-gutters {
   display: none;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-content {
   padding-block: 0.375rem;
 }
 /* The code starts under the language word in the header. */
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-line {
   padding-inline: 0.75rem;
 }
 .theorem-composer.theorem-note
-  :is(
-    .milkdown .milkdown-code-block,
-    .theorem-composer-engine .composer-code-block
-  )
+  :is(.theorem-composer-engine .composer-code-block)
   .cm-activeLine {
   box-shadow: none;
 }
-/* The profile's fence-word picker hangs under the header that opens it; Crepe
-   places its own with the same rules, in its own sheet. */
+/* The fence-word picker hangs under the header that opens it. */
 .theorem-composer-engine .composer-code-block {
   position: relative;
 }
@@ -1082,11 +983,6 @@
 .composer-link__error[hidden] {
   display: none;
 }
-.aui-edit-composer-input.theorem-composer.theorem-note .milkdown .ProseMirror {
-  min-block-size: 0;
-  max-block-size: none;
-  padding: 0.5rem 1rem;
-}
 
 /* Document rhythm, in fractions of the voice's own line (H): the reply's
    17/27 Plex, the person's 16/26 Manrope. Each block sits one gap after the
@@ -1197,13 +1093,11 @@
 }
 /* Paragraphs, list items, and quotations avoid lone trailing words; headings break into even lines. */
 .aui-md :is(.aui-md-p, .aui-md-li, .aui-md-blockquote),
-[data-appearance-recipe='prose'],
-.theorem-note .ProseMirror :is(p, li, blockquote) {
+[data-appearance-recipe='prose'] {
   text-wrap: pretty;
 }
 .aui-md :is(h1, h2, h3, h4, h5, h6),
-[data-appearance-recipe^='heading'],
-.theorem-note .ProseMirror :is(h1, h2, h3, h4) {
+[data-appearance-recipe^='heading'] {
   text-wrap: balance;
 }
 

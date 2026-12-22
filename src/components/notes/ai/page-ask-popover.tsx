@@ -3,8 +3,7 @@
 // ItemSearch over lib/objects useEveryObject for the object a person's margin
 // note links to; lib/documents/asks (askAbout, writeNote).
 //
-// Asking about a passage or writing a margin note on an Editor.js page, free of
-// ProseMirror/Milkdown state.
+// Asking about a passage or writing a margin note on an Editor.js page.
 import { Popover } from '@base-ui/react/popover'
 import { useDeferredValue, useState } from 'react'
 import { Icon } from '@/components/icons'

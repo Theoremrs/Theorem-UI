@@ -1,4 +1,4 @@
-// Actual Shiki and Crepe/CodeMirror paint in the Vite story routes.
+// Actual Shiki and CodeMirror paint in the Vite story routes.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { blend, formatHex8, wcagContrast } from 'culori'
@@ -310,7 +310,7 @@ try {
           'draft',
           '.theorem-composer .cm-content',
           '.cm-line > span',
-          '.ProseMirror p code',
+          '.theorem-composer [data-block-id] code',
         )
         const passed =
           errors.length === 0 &&

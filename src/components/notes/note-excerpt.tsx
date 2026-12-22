@@ -179,7 +179,7 @@ export function EmbedCard({
     <button
       type="button"
       {...{ [EMBED_ATTR]: documentId }}
-      // Box styles live in styles.css: Crepe's reset outranks utilities here.
+      // Box styles live in styles.css.
       className="flex w-full cursor-pointer flex-col gap-1 text-start"
     >
       <span className="flex items-center gap-1.5 text-xs text-ink-faint">

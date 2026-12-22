@@ -263,8 +263,6 @@ const npmNames = [
   '@codemirror/state',
   '@codemirror/view',
   '@uiw/react-codemirror',
-  '@milkdown/crepe',
-  '@milkdown/kit',
 ]
 const npm = npmNames.map((name) => {
   const c = npmClosure(name)
@@ -353,7 +351,7 @@ const out = {
   ],
   webEditors: {
     note:
-      "CodeMirror and Milkdown serve the page's own code and Markdown handlers and block editors " +
+      "CodeMirror serves the page's own code handlers and block editors " +
       '(src/components/handlers, src/components/blocks, src/components/program). The workbench ' +
       'IDE editor is the native workbench-editor crate, not these.',
     handlersImportDocumentsPort: handlerImportsDocumentsPort,

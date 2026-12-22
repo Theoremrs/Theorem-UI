@@ -1966,8 +1966,8 @@ async function interact(story) {
     index += 1
     // Each scenario starts on a fresh load of the story.
     const checks = await withPage(story, async (page) => {
-      // The workbench stories rest their textarea; the app-thread stories have a ProseMirror composer.
-      const field = page.locator('textarea, .aui-composer-input .ProseMirror').first()
+      // The workbench stories rest their textarea; the app-thread stories have a block-editable composer.
+      const field = page.locator('textarea, .aui-composer-input [data-block-id][contenteditable="true"]').first()
       if (await field.count()) await field.focus().catch(() => {})
       const result = await scenario(page)
       // The claim is checked against pixels too: a screenshot after the wait.

@@ -1,4 +1,4 @@
-// SOURCING: bun:test over the "@" list (./composer-mentions) mounted in the real Thread and its Milkdown composer with React into happy-dom, driven the way composer-tools.test drives the "/" list. window.fetch is the in-memory CRM fixture (data model, life context, records over /graphql) plus a stubbed Index query route that records each binding it is asked, as no Theorem is running. Synthetic records and documents only
+// SOURCING: bun:test over the "@" list (./composer-mentions) mounted in the real Thread and its composer with React into happy-dom, driven the way composer-tools.test drives the "/" list. window.fetch is the in-memory CRM fixture (data model, life context, records over /graphql) plus a stubbed Index query route that records each binding it is asked, as no Theorem is running. Synthetic records and documents only
 import { act, useEffect } from 'react'
 import {
   afterAll,

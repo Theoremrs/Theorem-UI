@@ -64,7 +64,7 @@ const DIAGRAM_COLORS = {
   transparent: true,
 };
 
-/** A diagram as SVG markup, for a view that only takes markup, such as Crepe's preview. */
+/** A diagram as SVG markup, for a view that only takes markup, such as a code block's preview. */
 export async function renderMermaidSvg(code: string): Promise<string> {
   const render = await loadRenderer();
   return render(code, DIAGRAM_COLORS);

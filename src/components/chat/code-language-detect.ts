@@ -4,10 +4,8 @@
 // @codemirror/language-data, the list a code block loads a language from by
 // alias.
 //
-// This is the detection RULE, with no editor in it: the Markdown composer's
-// ProseMirror plugin (./code-language) and the composer profile's CodeMirror
-// block (./composer-code-block) both read a bare fence through it, so a fence
-// gets the same language whichever composer is mounted.
+// This is the detection RULE, with no editor in it: the composer's CodeMirror
+// block (./composer-code-block) reads a bare fence through it.
 import { languages } from '@codemirror/language-data'
 import type { ModelOperations } from '@vscode/vscode-languagedetection'
 

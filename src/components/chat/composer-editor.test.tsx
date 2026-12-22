@@ -29,7 +29,7 @@ import {
 
 const DRAFT = `## Release notes
 
-Ship the **composer** with *Markdown* and \`inline code\`, as the [Milkdown docs](https://milkdown.dev) describe.
+Ship the **composer** with *Markdown* and \`inline code\`, as the [Editor.js docs](https://editorjs.io) describe.
 
 - Lists stay lists
 - with a second item
@@ -171,7 +171,7 @@ test('a Markdown draft shows formatted, and goes out as the Markdown it was', as
   )
   expect(
     editor.querySelector<HTMLElement>('[data-mark="link"]')!.dataset.value,
-  ).toContain('https://milkdown.dev')
+  ).toContain('https://editorjs.io')
   expect(editor.querySelectorAll('[data-kind="list"] .note-item')).toHaveLength(
     2,
   )
@@ -217,13 +217,13 @@ test('a typed address keeps its text without adding a link mark', async () => {
   const { container } = await render(<Harness text="" />)
   const editor = await editorOf(container)
   await typed(editor, () => {
-    blockOf(editor).textContent = 'Read https://milkdown.dev/docs first'
+    blockOf(editor).textContent = 'Read https://editorjs.io/docs first'
   })
   const paragraph = fromMarkdown(composer.getState().text).children[0]
   expect(paragraph?.type).toBe('paragraph')
   if (paragraph?.type !== 'paragraph') return
   expect(paragraph.children).toMatchObject([
-    { type: 'text', value: 'Read https://milkdown.dev/docs first' },
+    { type: 'text', value: 'Read https://editorjs.io/docs first' },
   ])
 })
 
@@ -234,10 +234,10 @@ test('the input has a name, a role and its placeholder for assistive technology'
   expect(editor.getAttribute('aria-multiline')).toBe('true')
   expect(blockOf(editor).getAttribute('contenteditable')).toBe('true')
   expect(editor.getAttribute('aria-placeholder')).toBe('Write a message…')
-  // No block gutter, slash menu or Milkdown chrome appears in the chat composer.
-  expect(container.querySelector('.milkdown-block-handle')).toBeNull()
-  expect(container.querySelector('.milkdown-slash-menu')).toBeNull()
-  expect(container.querySelector('.milkdown-top-bar')).toBeNull()
+  // No open block toolbar, popover or inline toolbar appears in the chat composer at rest.
+  expect(container.querySelector('.ce-toolbar--opened')).toBeNull()
+  expect(container.querySelector('.ce-popover--opened')).toBeNull()
+  expect(container.querySelector('.ce-inline-toolbar--showed')).toBeNull()
 })
 
 test('editing an earlier message opens it in the editor and resends the changed Markdown', async () => {
@@ -481,7 +481,7 @@ test('Enter in an auxiliary editor field cannot implicitly submit the document',
     <Harness text="Keep this document" sent={sent} bare />,
   )
   const editor = await editorOf(container)
-  // The wrapper must protect native fields supplied by Crepe (link URL and
+  // The wrapper must protect native fields the editor adds (link URL and
   // language search). Native implicit submission itself is checked in Chromium.
   const field = document.createElement('input')
   editor.closest('.theorem-composer')!.append(field)

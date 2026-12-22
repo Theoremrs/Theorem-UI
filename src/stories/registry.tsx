@@ -788,7 +788,7 @@ const ACTIVITY_STATUS: Record<ActivityState, ThreadMessageLike['status']> = {
 /** Every kind of formatting the composer takes, as the Markdown a draft holds. */
 const COMPOSER_DRAFT = `## Release notes
 
-Ship the **composer** with *Markdown* and \`inline code\`, as the [Milkdown docs](https://milkdown.dev) describe.
+Ship the **composer** with *Markdown* and \`inline code\`, as the [Editor.js docs](https://editorjs.io) describe.
 
 - Lists stay lists
 - with a second item

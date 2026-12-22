@@ -5,11 +5,10 @@
 // editor that touches the DOM at module load: a server render of the shell (the
 // /login route) has no `Element`, and Editor.js's bundle is evaluated on import.
 //
-// Neither editor is named here. What a control needs from "the input" is the
-// wrapper it is mounted in and the element its caret sits in, and both editors
-// state those in the same terms: the composer wrapper carries its own class,
-// and the caret's surface is the appearance part of an editor viewport (the
-// Markdown editor's ProseMirror element, the profile's block holder).
+// The editor is not named here. What a control needs from "the input" is the
+// wrapper it is mounted in and the element its caret sits in: the composer
+// wrapper carries its own class, and the caret's surface is the appearance
+// part of an editor viewport (the block holder).
 
 /** The event a control dispatches on the editor to write text at the end of the
  draft. */

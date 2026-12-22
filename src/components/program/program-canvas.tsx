@@ -123,7 +123,7 @@ function isEditableFocusTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
   return Boolean(
     target.closest(
-      'input, textarea, select, [contenteditable="true"], [contenteditable=""], .cm-editor, .milkdown, [role="textbox"]',
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""], .cm-editor, [role="textbox"]',
     ),
   )
 }

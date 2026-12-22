@@ -4,24 +4,15 @@
 //
 //   node scripts/e2e/composer.mjs
 //   node scripts/e2e/composer.mjs --built
-//   node scripts/e2e/composer.mjs --profile
 //
-// The default run is the composer the app ships: the Markdown (Crepe) editor.
-// `--profile` opens the same page through the profile's own gate
-// (`?composer=engine`), so the
-// Document Engine composer is checked by the same cases against the same
-// fixture, not by a second set of assertions. What differs between the two is
-// where the DOM says what it says -- the profile's input is a holder of block
-// editables rather than one ProseMirror element, and its code blocks are their
-// own CodeMirror views -- so the caret, the code block, the selected text and
-// the link's address field are read the way each composer actually states them.
+// The composer is ComposerEngine: Editor.js block editables over an Automerge
+// `theorem.page`. Its input is a holder of block editables, and its code blocks
+// are their own CodeMirror views, so the caret, the code block, the selected
+// text and the link's address field are read the way the engine states them.
 import { chromium, firefox } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const served = await servePage('composer')
-// ComposerEditor is permanently backed by ComposerEngine (block editables over
-// Automerge `theorem.page`); `--profile` remains accepted for CLI compatibility.
-const profile = true
 const checks = []
 const check = (name, pass, detail) => {
   checks.push(pass)
@@ -49,34 +40,23 @@ try {
       console.error(error.stack ?? error.message)
     pageErrors.push(error.message)
   })
-  await page.goto(profile ? `${served.url}?composer=engine` : served.url)
+  await page.goto(served.url)
   const input = page.getByRole('textbox', { name: 'Message input' })
   await input.waitFor()
-  if (profile) {
-    // The gate is a render-time choice: a run that silently fell back to the
-    // Markdown editor would pass these cases while measuring the other editor.
-    await page.locator('[data-note-engine]').waitFor({ state: 'visible' })
-    check(
-      'the profile is the mounted input',
-      (await page.locator('.milkdown').count()) === 0 &&
-        (await page.locator('[data-note-engine] [data-block-id]').count()) > 0,
-    )
-  }
-  // The profile's input is a holder of block editables; the Markdown editor's
-  // is one ProseMirror element. Putting the caret in the message text is a
-  // click on that element where there is one, and on the first block where the
-  // text is made of blocks.
+  await page.locator('[data-note-engine]').waitFor({ state: 'visible' })
+  check(
+    'the engine is the mounted input',
+    (await page.locator('[data-note-engine] [data-block-id]').count()) > 0,
+  )
+  // The input is a holder of block editables: putting the caret in the message
+  // text is a click on the first block.
   const caretIntoInput = async () => {
-    if (!profile) return input.click()
     await page.locator('[data-note-engine] [data-block-id]').first().click()
   }
-  // "The composer kept the caret": the Markdown editor's input IS the caret's
-  // element; the profile's holds it. Both are read strictly -- nothing here
-  // accepts a caret that left the message input.
+  // "The composer kept the caret": the input holds the caret's element. Read
+  // strictly -- nothing here accepts a caret that left the message input.
   const caretInInput = () =>
-    profile
-      ? input.evaluate((el) => el.contains(document.activeElement))
-      : input.evaluate((el) => document.activeElement === el)
+    input.evaluate((el) => el.contains(document.activeElement))
   const sent = () => page.getByTestId('sent-count').textContent()
   const submits = () => page.getByTestId('submit-count').textContent()
   const draft = () => page.getByTestId('draft').textContent()
@@ -308,40 +288,22 @@ try {
   )
 
   // The selection's own controls: the toolbar a selected range raises, and the
-  // address a link is given. Both composers have them -- the Markdown editor
-  // Crepe's, the profile its own (chat/composer-selection) -- and both raise
-  // them over the words that are selected, so the case is written once. The
-  // toolbar's items state their name the same way in both; the text is selected
-  // where each composer keeps it, and the address is typed into the field each
-  // one draws.
+  // address a link is given (chat/composer-selection). Both are raised over the
+  // words that are selected: the text is selected in the first block, and the
+  // address is typed into the field the link control draws.
   const selectMessageText = async () => {
     await load('Markdown')
-    if (profile) {
-      const block = page.locator('[data-note-engine] [data-block-id]').first()
-      await block.click()
-      await block.evaluate((el) => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        const selection = window.getSelection()
-        selection.removeAllRanges()
-        selection.addRange(range)
-      })
-      return
-    }
-    await input.click()
-    // Select a text range instead of ProseMirror's Select All.
-    await input.evaluate((el) => {
+    const block = page.locator('[data-note-engine] [data-block-id]').first()
+    await block.click()
+    await block.evaluate((el) => {
       const range = document.createRange()
-      range.selectNodeContents(el.querySelector('p'))
+      range.selectNodeContents(el)
       const selection = window.getSelection()
       selection.removeAllRanges()
       selection.addRange(range)
     })
   }
-  const addressField = () =>
-    page.locator(
-      profile ? '.composer-link__address' : '.milkdown-link-edit .input-area',
-    )
+  const addressField = () => page.locator('.composer-link__address')
 
   // A control a composer does not put on screen fails its case with that as
   // the reason; it does not end the run before the cases after it.
@@ -474,7 +436,7 @@ try {
   await page
     .waitForFunction(
       () =>
-        document.activeElement?.closest('.ProseMirror, [data-block-id]') !==
+        document.activeElement?.closest('[data-block-id]') !==
         null,
       undefined,
       { timeout: 3000 },

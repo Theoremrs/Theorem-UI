@@ -14,7 +14,7 @@
 // The composer's selection controls: the toolbar a selected range raises, and
 // the address a link is given. They are a floating layer of their own rather
 // than a second editor: nothing here reads or writes the block's DOM text, and
-// nothing here is ProseMirror -- a mark is one operation on the draft, applied
+// a mark is one operation on the draft, applied
 // over the anchored range, and the block is drawn again from the model.
 //
 // The layer lives in the document body, position: fixed, because the composer's
@@ -46,9 +46,7 @@ export interface ComposerSelectionOptions {
 /**
  * The marks the toolbar offers over a selection, in the roster's order.
  *
- * The set is the one the composer already had over a selection (Crepe's
- * toolbar: bold, italic, strikethrough, inline code, link), so switching
- * editors changes where the marks are written from, not which ones exist, and
+ * The set is bold, italic, strikethrough, inline code and link, so
  * nothing else in the composer grows a control. A mark the roster does not
  * declare is not offered.
  */

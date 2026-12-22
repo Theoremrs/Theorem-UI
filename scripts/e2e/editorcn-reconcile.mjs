@@ -2,7 +2,7 @@
 // 1. EditorCN BubbleMenu bold mark application and PR #239 mark offset persistence across cold reload.
 // 2. Durable CRDT block-ID live section slice: real browser Enter mid-paragraph split, heading rename,
 //    concurrent server duplicate heading addition, and cold reload without retargeting or losing blocks.
-// 3. MarkdownPanel explicit terminal recovery view (zero silent CodeMirror / Milkdown fallback) and
+// 3. MarkdownPanel explicit terminal recovery view (zero silent editor fallback) and
 //    optional Better Design `inspect-spacing` capture at 390, 1440, and 1728px (`BD_SPACING_SCRIPT`).
 import { readFileSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
@@ -231,7 +231,7 @@ try {
     sliceReloaded.texts,
   )
 
-  // 3. Check B: MarkdownPanel explicit terminal recovery UI (zero silent CodeMirror / Milkdown)
+  // 3. Check B: MarkdownPanel explicit terminal recovery UI (zero silent editor fallback)
   await page.locator('[data-switch-view="recovery"]').click()
   await page
     .locator('[data-markdown-surface="terminal-recovery"]')
@@ -242,7 +242,7 @@ try {
 
   const recoveryCheck = await page.evaluate(() => ({
     codeMirrorCount: document.querySelectorAll('.cm-editor, .cm-content').length,
-    proseMirrorCount: document.querySelectorAll('.ProseMirror').length,
+    pageEditorCount: document.querySelectorAll('.codex-editor').length,
     editableCount: document.querySelectorAll('[contenteditable="true"]').length,
     hasRetry: [...document.querySelectorAll('button')].some((b) =>
       b.textContent?.includes('Retry in terminal'),
@@ -256,9 +256,9 @@ try {
       ) ?? false,
   }))
   check(
-    'Check B: MarkdownPanel renders explicit terminal recovery + read-only preview with zero CodeMirror or Milkdown editors',
+    'Check B: MarkdownPanel renders explicit terminal recovery + read-only preview with zero CodeMirror or block editors',
     recoveryCheck.codeMirrorCount === 0 &&
-      recoveryCheck.proseMirrorCount === 0 &&
+      recoveryCheck.pageEditorCount === 0 &&
       recoveryCheck.editableCount === 0 &&
       recoveryCheck.hasRetry &&
       recoveryCheck.hasTerminalIde &&

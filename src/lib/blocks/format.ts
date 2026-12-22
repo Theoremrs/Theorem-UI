@@ -19,7 +19,7 @@ import { gfm } from 'micromark-extension-gfm'
 import type { Position } from 'unist'
 import { SKIP, visit } from 'unist-util-visit'
 
-/** The mdast node type `.live` fences become before Milkdown sees them. */
+/** The mdast node type `.live` fences become when the Markdown is read. */
 export const LIVE_BLOCK_MDAST_TYPE = 'theoremLiveBlock'
 
 /** What a live fence runs: code, a query over structured data, or an agent. */

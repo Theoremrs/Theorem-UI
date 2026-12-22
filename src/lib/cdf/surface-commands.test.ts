@@ -89,7 +89,7 @@ describe('CDF surface command registry', () => {
       '<input />',
       '<select></select>',
       '<div contenteditable="true"><p>text</p></div>',
-      '<div class="ProseMirror"><p>text</p></div>',
+      '<div class="cm-editor"><p>text</p></div>',
     ]) {
       document.body.innerHTML = markup
       const field = document.body.querySelector('p') ?? document.body.firstElementChild!

@@ -189,15 +189,17 @@ describe('SharedCanvasHost operational consolidation', () => {
     }
   })
 
-  test('isEditableFocusTarget yields canvas shortcuts to Milkdown, CodeMirror, and form inputs', () => {
+  test('isEditableFocusTarget yields canvas shortcuts to Editor.js, CodeMirror, and form inputs', () => {
     const input = document.createElement('input')
     expect(isEditableFocusTarget(input)).toBe(true)
 
-    const milkdown = document.createElement('div')
-    milkdown.className = 'milkdown'
-    const child = document.createElement('p')
-    milkdown.appendChild(child)
-    expect(isEditableFocusTarget(child)).toBe(true)
+    for (const className of ['codex-editor', 'cm-editor']) {
+      const editor = document.createElement('div')
+      editor.className = className
+      const child = document.createElement('p')
+      editor.appendChild(child)
+      expect(isEditableFocusTarget(child)).toBe(true)
+    }
 
     const plain = document.createElement('button')
     expect(isEditableFocusTarget(plain)).toBe(false)

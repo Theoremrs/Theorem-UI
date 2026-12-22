@@ -267,8 +267,9 @@ async function installTransport() {
   )
 }
 
+// The composer's textbox role sits on the holder of block editables; text is typed into the first block.
 const input = page
-  .getByRole('textbox', { name: 'Message input', exact: true })
+  .locator('.theorem-composer [data-block-id][contenteditable="true"]')
   .filter({ visible: true })
   .first()
 const control = (name) =>
@@ -415,7 +416,7 @@ try {
   // The dialog returns focus to its trigger as it closes; refocus after that.
   await dialog.waitFor({ state: 'hidden' })
   await input.focus()
-  // ProseMirror puts its selection back on a short timer after focus. Give it
+  // The editor puts its selection back on a short timer after focus. Give it
   // that time; a selection the change really lost still fails below.
   await page
     .waitForFunction(() => Boolean(window.getSelection()?.toString()), null, {
@@ -607,7 +608,7 @@ try {
   const code = await page.evaluate(async () => {
     await document.fonts.ready
     return Object.fromEntries(
-      ['.ProseMirror p', '.ProseMirror p code', '.cm-content', '.cm-line'].map(
+      ['.theorem-composer [data-block-id]', '.theorem-composer [data-block-id] code', '.cm-content', '.cm-line'].map(
         (selector) => {
           const node = document.querySelector(selector)
           const style = getComputedStyle(node)
@@ -628,10 +629,10 @@ try {
     'TYP-03 composer inline and fenced code honor the custom code family and independent scale',
     // The composer's frame grows by --composer-scale, but its prose stays the
     // reading recipe's size (16px / 24px), independently of the code scale.
-    code['.ProseMirror p'].size === '16px' &&
-      code['.ProseMirror p'].lineHeight === '24px' &&
+    code['.theorem-composer [data-block-id]'].size === '16px' &&
+      code['.theorem-composer [data-block-id]'].lineHeight === '24px' &&
       code['.cm-content'].recipe === 'code' &&
-      ['.ProseMirror p code', '.cm-content', '.cm-line'].every(
+      ['.theorem-composer [data-block-id] code', '.cm-content', '.cm-line'].every(
         (selector) =>
           code[selector].font
             .split(',')[0]
