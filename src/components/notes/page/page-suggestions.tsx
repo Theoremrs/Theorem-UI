@@ -9,12 +9,8 @@ import { InsertMenu } from 'editorjs-cn/react'
 import type { InsertMenuItem, InsertTriggerRange } from 'editorjs-cn/react'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useEveryObject } from '@/lib/objects/scoped'
-import {
-  linkQuery,
-  lookUp,
-  parseLinkAlias,
-  useNoteLinks,
-} from './page-link-api'
+import { TAG_TEXT, parseLinkAlias } from '@/lib/pages/inline-syntax'
+import { linkQuery, lookUp, useNoteLinks } from './page-link-api'
 import { narrowTo, suggestionItems } from './page-suggest-items'
 import type { PageSuggestion } from './page-suggest-items'
 import { PageBlockRefs } from './page-block-refs'
@@ -39,10 +35,6 @@ const withoutClose = (text: string, closeSequence: string | undefined) =>
   closeSequence !== undefined && text.endsWith(closeSequence)
     ? text.slice(0, -closeSequence.length)
     : text
-
-/** A tag as Obsidian reads it: letters, digits, `_`, `-` and `/` for nesting, with at least one non-digit. */
-const TAG_TEXT =
-  /^(?=[\p{L}\p{N}_/-]*[\p{L}_/-])[\p{L}\p{N}_][\p{L}\p{N}_/-]*$/u
 
 export function PageSuggestions({
   source,

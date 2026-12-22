@@ -8,12 +8,12 @@ import { blockView } from '@theorem/automerge-editorjs'
 import { useCallback, useEffect, useState } from 'react'
 import type { RefObject } from 'react'
 import { Button } from '@/components/ui/button'
+import { noteHrefForTarget } from '@/lib/pages/inline-syntax'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import { describeError } from '@/lib/theorem/client'
 import { embedPath } from '@/lib/theorem/notes-index/media'
 import type { MediaObject } from '@/lib/theorem/notes-index/media'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
-import { noteHrefForTarget } from './page-link-api'
 
 export interface PastedUrlChoice {
   readonly blockId: string

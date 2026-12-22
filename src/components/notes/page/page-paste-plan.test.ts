@@ -6,6 +6,7 @@ import type { SelectionTarget } from 'editorjs-cn/controller'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { seedPage } from '@/lib/sync/automerge/test-pages'
 import type { NoteEngineDocument } from '../engine/document'
+import { noteHrefForTag, noteHrefForTarget } from '@/lib/pages/inline-syntax'
 import { decidePaste, nearestLiveBlock, placementOf } from './page-paste-plan'
 import { placeUploaded } from './page-paste-write'
 
@@ -33,6 +34,20 @@ describe('what a paste means', () => {
   test('a line of prose is left to the editor', () => {
     expect(decide('just some words', caret(0)).kind).toBe('native')
     expect(decide('   ', caret(0)).kind).toBe('native')
+  })
+
+  test('a line with [[Note]] or #tag in it is written as the links typing them makes, at the caret or over the selection', () => {
+    const decision = decide('see [[Road|the road]] #trip', caret(3))
+    expect(decision).toMatchObject({ kind: 'inline', blockId: 'p1', over: null })
+    expect(decision.kind === 'inline' && decision.pieces).toEqual([
+      'see ',
+      { display: 'the road', href: noteHrefForTarget('Road') },
+      ' ',
+      { display: '#trip', href: noteHrefForTag('trip') },
+    ])
+    expect(decide('#trip', range(0, 5))).toMatchObject({ kind: 'inline', over: { start: 0, end: 5 } })
+    // Plain words, a number and a word with a hash in it stay the editor's.
+    for (const plain of ['no links here', '#2026', 'C#sharp', 'a # b']) expect(decide(plain, caret(0)).kind).toBe('native')
   })
 
   test('an address becomes a link at the caret, or over the selected text', () => {

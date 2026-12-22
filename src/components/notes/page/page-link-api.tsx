@@ -70,17 +70,6 @@ export function linkQuery(text: string): LinkQuery {
     : { kind: 'heading', note, search: fragment.trim() }
 }
 
-/** Splits `Target|Alias` into its target and optional display alias. */
-export function parseLinkAlias(text: string): {
-  target: string
-  alias: string | null
-} {
-  const bar = text.indexOf('|')
-  if (bar === -1) return { target: text.trim(), alias: null }
-  const alias = text.slice(bar + 1).trim()
-  return { target: text.slice(0, bar).trim(), alias: alias || null }
-}
-
 export type LinkView = 'inline' | 'card' | 'wide' | 'embed'
 
 const LINK_VIEW_NAMES = new Set<LinkView>(['inline', 'card', 'wide', 'embed'])
@@ -312,16 +301,8 @@ export function noteHrefForDocument(
   }`
 }
 
-export function noteHrefForTarget(targetValue: string): string {
-  return `/notes?target=${encodeURIComponent(targetValue)}`
-}
-
 export function noteHrefForRecord(recordRef: string): string {
   return `/notes?record=${encodeURIComponent(recordRef)}`
-}
-
-export function noteHrefForTag(tag: string): string {
-  return `/notes?tag=${encodeURIComponent(tag)}`
 }
 
 export function CandidatePicker({

@@ -9,6 +9,7 @@ import { uploadContentPath } from '@/lib/theorem/uploads'
 import registrationJson from '../../../src/lib/pages/registry/blocks-registration.json'
 import type { BlockSpec } from './markdown-blocks'
 import { importNoteBlocks, pageFromMarkdown } from './note-markdown'
+import { noteHrefForTag, noteHrefForTarget } from './inline-syntax'
 
 const registration = registrationJson as unknown as RegistrationLike
 const capabilities = pageCapabilities(registration)
@@ -240,5 +241,130 @@ describe('the page', () => {
       ['code', 'g', null],
       ['paragraph', 'Q', null],
     ])
+  })
+})
+
+describe('front matter', () => {
+  test('is one code block of yaml at the top, with every line of it, and the note follows', () => {
+    expect(rows('---\ntitle: A\ntags: [x, y]\n---\n\nBody text\n')).toEqual([
+      ['code', 'title: A\ntags: [x, y]', null],
+      ['paragraph', 'Body text', null],
+    ])
+    expect(blocks('---\ntitle: A\n---\nBody\n')[0]).toMatchObject({ kind: 'code', attrs: { language: 'yaml' } })
+  })
+
+  test('a Windows file and a leading byte-order mark read the same', () => {
+    expect(rows('\uFEFF---\r\ntitle: A\r\ntags: [x]\r\n---\r\nBody\r\n')).toEqual([
+      ['code', 'title: A\ntags: [x]', null],
+      ['paragraph', 'Body', null],
+    ])
+  })
+
+  test('only the very top is front matter: a rule later, or an unclosed one, stays what it was', () => {
+    expect(rows('Intro\n\n---\ntitle: A\n---\n').map(([kind]) => kind)).not.toContain('code')
+    expect(rows('---\ntitle: A\n').map(([kind]) => kind)).not.toContain('code')
+    expect(rows('---\n\nText\n')).toEqual([
+      ['divider', '', null],
+      ['paragraph', 'Text', null],
+    ])
+  })
+
+  test('a block of its own is made once and the text of its lines is never read as Markdown', () => {
+    expect(rows('---\ntitle: "[[Road]] #tag"\nlist:\n  - **a**\n---\n')).toEqual([
+      ['code', 'title: "[[Road]] #tag"\nlist:\n  - **a**', null],
+    ])
+    expect(blocks('---\nk: v\n---\n')[0]?.marks ?? []).toEqual([])
+  })
+
+  test('a server that has no code block keeps the text as a paragraph', () => {
+    const noCode = pageCapabilities({ blocks: registration.blocks.filter((block) => block.kind !== 'code') })
+    expect(rows('---\ntitle: A\n---\nBody', noCode)).toEqual([
+      ['paragraph', '---\ntitle: A\n---', null],
+      ['paragraph', 'Body', null],
+    ])
+  })
+})
+
+describe('wiki links and tags written out', () => {
+  const only = (markdown: string) => {
+    const found = blocks(markdown)
+    expect(found).toHaveLength(1)
+    return found[0]!
+  }
+  const links = (spec: BlockSpec) =>
+    (spec.marks ?? [])
+      .filter((mark) => mark.mark === 'link')
+      .map((mark) => [spec.text.slice(mark.start, mark.end), mark.value])
+
+  test('[[Note]], [[Note|alias]] and ![[Note]] are links to the note, as typing them makes them', () => {
+    const spec = only('See [[Road]], [[Road Map|the map]] and ![[Cabin]] now.')
+    expect(spec.text).toBe('See Road, the map and Cabin now.')
+    expect(links(spec)).toEqual([
+      ['Road', noteHrefForTarget('Road')],
+      ['the map', noteHrefForTarget('Road Map')],
+      ['Cabin', noteHrefForTarget('Cabin')],
+    ])
+  })
+
+  test('a heading or block of a note stays part of the target', () => {
+    expect(links(only('[[Road#Part two]] [[Road#^b1|that]]'))).toEqual([
+      ['Road#Part two', noteHrefForTarget('Road#Part two')],
+      ['that', noteHrefForTarget('Road#^b1')],
+    ])
+  })
+
+  test('#tag is a tag link, and a number, a heading mark or a word with a hash in it is not', () => {
+    const spec = only('Plan #road-trip and (#a/b), not #2026 or C#sharp or a # b.')
+    expect(links(spec)).toEqual([
+      ['#road-trip', noteHrefForTag('road-trip')],
+      ['#a/b', noteHrefForTag('a/b')],
+    ])
+    expect(spec.text).toBe('Plan #road-trip and (#a/b), not #2026 or C#sharp or a # b.')
+  })
+
+  test('a tag in a heading is a link there too, and "# Title" is still a heading', () => {
+    expect(rows('# Title\n\n## Trip #road\n')).toEqual([
+      ['heading', 'Title', null],
+      ['heading', 'Trip #road', null],
+    ])
+    expect(links(blocks('## Trip #road')[0]!)).toEqual([['#road', noteHrefForTag('road')]])
+  })
+
+  test('nothing inside code, a link, a code fence or an escape is changed', () => {
+    for (const written of [
+      'Use `[[Road]] #tag` here',
+      '[the [[Road]] page](https://a.example)',
+      '[#tag label](https://a.example)',
+      'Escaped \\[[Road]] and \\#tag',
+    ]) {
+      const [block] = blocks(written)
+      expect((block?.marks ?? []).filter((mark) => mark.mark === 'link' && String(mark.value).startsWith('/notes?'))).toEqual([])
+    }
+    expect(rows('```\n[[Road]] #tag\n```\n')).toEqual([['code', '[[Road]] #tag', null]])
+  })
+
+  test('the words of a list item and a table cell are read the same', () => {
+    const [list] = blocks('- see [[Road]]\n- #tag\n')
+    expect(links(list!)).toEqual([
+      ['Road', noteHrefForTarget('Road')],
+      ['#tag', noteHrefForTag('tag')],
+    ])
+  })
+})
+
+describe('a foldable callout with a title', () => {
+  test('> [!note]- Title is a callout with that title, holding what follows', () => {
+    expect(rows('> [!note]- Reading list\n> - one\n> - two\n')).toEqual([
+      ['callout', 'Reading list', null],
+      ['list', 'one\ntwo', 0],
+    ])
+    expect(blocks('> [!TIP]+ Open one\n> text\n')[0]).toMatchObject({
+      kind: 'callout',
+      attrs: { tone: 'tip' },
+    })
+  })
+
+  test('without the fold marker a title on the marker line is still a quote, as the server reads it', () => {
+    expect(rows('> [!note] Title\n> body\n')[0]?.[0]).toBe('quote')
   })
 })

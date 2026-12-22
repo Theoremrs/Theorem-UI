@@ -3,6 +3,7 @@ import * as A from '@automerge/automerge'
 import { blockView, createBlock, marksOf, outline } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
+import { noteHrefForTag, noteHrefForTarget } from '@/lib/pages/inline-syntax'
 import { pagesServer, seedPage } from '@/lib/sync/automerge/test-pages'
 import type { PagesServer } from '@/lib/sync/automerge/test-pages'
 import type { Note } from '@/lib/theorem/notes'
@@ -381,6 +382,31 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     expect(outline(server.doc).ordered.map(([id]) => blockView(server.doc, id).kind)).toEqual([
       'heading',
       'list',
+    ])
+  })
+
+  test('a pasted [[Note]] and #tag become the links typing them makes, between the words around the caret', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro DELETE ME tail') })
+    const { container } = await render(
+      <div data-note-pane="pane-paste-links">
+        <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />
+      </div>,
+    )
+    const content = await waitFor(() =>
+      container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'),
+    )
+    const text = content.firstChild!
+    content.focus()
+    const range = document.createRange()
+    range.setStart(text, 6)
+    range.setEnd(text, 15)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    await pasteInto(content, { 'text/plain': '[[Road]] #trip' })
+    await waitFor(() => blockView(server.doc, 'p1').text === 'Intro Road #trip tail')
+    expect(marksOf(server.doc, 'p1').map((mark) => [mark.name, mark.value, mark.start, mark.end])).toEqual([
+      ['link', noteHrefForTarget('Road'), 6, 10],
+      ['link', noteHrefForTag('trip'), 11, 16],
     ])
   })
 

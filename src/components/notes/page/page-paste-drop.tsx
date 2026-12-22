@@ -16,6 +16,7 @@ import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import { decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
 import {
   pasteBlocks,
+  pasteInline,
   pasteLink,
   placeMarkdownFile,
   placeUploaded,
@@ -173,6 +174,10 @@ export function usePagePasteDrop({
         return
       }
       const caretAt = selection?.kind === 'caret' ? selection.at.offset : null
+      if (decision.kind === 'inline') {
+        setPasteError(pasteInline(doc, decision, caretAt))
+        return
+      }
       const geom =
         decision.kind === 'link'
           ? ((selection ? controller?.geometry(selection) : null) ??

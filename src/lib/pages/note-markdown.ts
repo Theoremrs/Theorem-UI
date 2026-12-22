@@ -30,10 +30,17 @@ import { EMBED_LANGUAGE, parseEmbed } from '@/lib/theorem/embeds'
 import { quoteHolder } from '@/lib/theorem/note-holders'
 import { fileShape } from '@/lib/theorem/note-kinds'
 import { uploadIdOf } from '@/lib/theorem/uploads'
+import { splitInlineSyntax } from './inline-syntax'
 import { buildPage, linkHref } from './markdown-blocks'
 import type { BlockSpec, MarkSpan } from './markdown-blocks'
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath)
+
+/**
+ * A note's properties: `---` on the first line (after a byte-order mark), then lines to the next `---` alone
+ * on a line. What follows the closing line is the note.
+ */
+const FRONT_MATTER = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
 
 /** The fence a formula is written under when `$$` lines cannot hold it (the registry's `MATH_FENCE`). */
 const MATH_FENCE = 'math'
@@ -105,19 +112,39 @@ function withoutPrices(markdown: string): string {
 
 class Importer {
   private readonly source: string
+  private readonly properties: string | undefined
+  private insideLink = 0
   private readonly definitions = new Map<string, Definition>()
 
   constructor(
     markdown: string,
     private readonly capabilities: PageCapabilities,
   ) {
-    this.source = markdown.includes('$') ? withoutPrices(markdown) : markdown
+    // The properties are set aside before anything reads the rest: no rule of the rest applies to them.
+    const front = FRONT_MATTER.exec(markdown)
+    this.properties = front === null ? undefined : (front[1] ?? '')
+    const body = front === null ? markdown : markdown.slice(front[0].length)
+    this.source = body.includes('$') ? withoutPrices(body) : body
   }
 
   blocks(): BlockSpec[] {
     const root = parser.parse(this.source)
     this.define(root.children)
-    return this.read(root.children)
+    return [...this.frontMatter(this.properties), ...this.read(root.children)]
+  }
+
+  /**
+   * The properties at the top of a note, as one block of their own text. They are kept whole as yaml and
+   * never read as Markdown, so nothing in them is lost or made into a rule and a heading.
+   */
+  private frontMatter(yaml: string | undefined): BlockSpec[] {
+    if (yaml === undefined) return []
+    const text = yaml.replace(/\r\n?/g, '\n')
+    return [
+      this.declares('code')
+        ? { kind: 'code', text, attrs: { language: 'yaml' } }
+        : { kind: 'paragraph', text: `---\n${text}\n---` },
+    ]
   }
 
   private declares(kind: string): boolean {
@@ -443,6 +470,15 @@ class Importer {
       images.push(...inner.images)
       return inner
     }
+    // A link's words are its label: a wiki link or tag in them is not a link inside a link.
+    const withinLink = (children: readonly PhrasingContent[]): Text => {
+      this.insideLink += 1
+      try {
+        return within(children)
+      } finally {
+        this.insideLink -= 1
+      }
+    }
     const image = (url: string, alt: string | null | undefined) =>
       images.push({
         kind: 'image',
@@ -456,7 +492,7 @@ class Importer {
       switch (node.type) {
         case 'text':
           // A line ending inside a paragraph is a space; only a hard break is a new line.
-          text += node.value.replaceAll('\n', ' ')
+          for (const piece of this.syntax(node)) marked(...piece)
           break
         case 'break':
           text += '\n'
@@ -474,12 +510,12 @@ class Importer {
           marked(within(node.children), 'strike')
           break
         case 'link':
-          marked(within(node.children), 'link', { href: node.url })
+          marked(withinLink(node.children), 'link', { href: node.url })
           break
         case 'linkReference': {
           const href = this.definitions.get(node.identifier)?.url
           marked(
-            within(node.children),
+            withinLink(node.children),
             href === undefined ? undefined : 'link',
             { href },
           )
@@ -504,6 +540,21 @@ class Importer {
       }
     }
     return { text, marks, images }
+  }
+
+  /**
+   * A text's `[[Note]]`, `[[Note|alias]]`, `![[Note]]` and `#tag` as the links typing them makes (the rest of
+   * it as it is). Inside a link, and where the writer escaped the opening bracket or hash, they stay text.
+   */
+  private syntax(node: { value: string; position?: RootContent['position'] }): Array<[Text, string?, unknown?]> {
+    const text = node.value.replaceAll('\n', ' ')
+    const escaped = /\\[[#]/.test(this.written(node))
+    if (this.insideLink > 0 || escaped) return [[{ text, marks: [] }]]
+    return splitInlineSyntax(text).map((piece) =>
+      typeof piece === 'string'
+        ? [{ text: piece, marks: [] }]
+        : [{ text: piece.display, marks: [] }, 'link', piece.href],
+    )
   }
 
   /** Between dollar signs: a formula stays as written, and prose that only sits between two is prose. */

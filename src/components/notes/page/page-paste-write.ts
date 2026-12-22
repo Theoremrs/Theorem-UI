@@ -200,3 +200,30 @@ export function pasteLink(
     },
   }
 }
+
+/**
+ * A line with links in it written at the caret (the end of the block when there is none) or over the selected
+ * text, as one step: the words as text and each link over the words it shows. The owner's reason when it refuses.
+ */
+export function pasteInline(
+  doc: NotePageDocument,
+  decision: Extract<PasteDecision, { kind: 'inline' }>,
+  caret: number | null,
+): string | undefined {
+  const result = doc.owner.edit('paste links', (session) => {
+    const { blockId } = decision
+    const length = blockView(session.doc, blockId).text.length
+    let at = Math.min(decision.over?.start ?? caret ?? length, length)
+    if (decision.over !== null) {
+      const to = Math.min(decision.over.end, length)
+      if (to > at) session.deleteText(blockId, at, to - at)
+    }
+    for (const piece of decision.pieces) {
+      const text = typeof piece === 'string' ? piece : piece.display
+      session.insertText(blockId, at, text)
+      if (typeof piece !== 'string') session.setMark(blockId, at, at + text.length, 'link', piece.href, 'none')
+      at += text.length
+    }
+  })
+  return result.status === 'refused' ? result.message : undefined
+}

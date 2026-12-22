@@ -12,6 +12,8 @@ const ALERT = new RegExp(
   'i',
 )
 const TOGGLE = /^\[!toggle\][-+]? ?/
+/** An alert marker with a fold sign, Obsidian's foldable callout: its title is the rest of the line. */
+const FOLDED_ALERT = new RegExp(`^\\[!(${CALLOUT_TONES.join('|')})\\][-+][ \\t]*`, 'i')
 
 /** A quote's first paragraph without its marker, and which kind the marker named. */
 export type QuoteHolder =
@@ -30,6 +32,10 @@ export function quoteHolder(node: Blockquote): QuoteHolder | undefined {
   }
   const toggle = TOGGLE.exec(lead.value)
   if (toggle !== null) return { kind: 'toggle', text: without(toggle[0]) }
+  const folded = FOLDED_ALERT.exec(lead.value)
+  const foldedTone = folded?.[1]?.toLowerCase()
+  if (folded !== null && foldedTone !== undefined)
+    return { kind: 'callout', tone: foldedTone, text: without(folded[0]) }
   const alert = ALERT.exec(lead.value)
   const tone = alert?.[1]?.toLowerCase()
   if (alert === null || tone === undefined) return undefined

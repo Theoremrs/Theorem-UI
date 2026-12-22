@@ -12,6 +12,7 @@ import type { ExecuteResult } from 'editorjs-cn/controller'
 import type { InsertTriggerRange } from 'editorjs-cn/react'
 import { parseWikiTarget } from '#/server/desktop/workspace/markdown'
 import type { ObjectClass } from '@/lib/objects/classes'
+import { noteLink, parseLinkAlias, tagLink } from '@/lib/pages/inline-syntax'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import { EMBED_LANGUAGE } from '@/lib/theorem/embeds'
 import { noteKey } from '@/lib/theorem/notes'
@@ -22,9 +23,6 @@ import {
   lookUp,
   noteHrefForDocument,
   noteHrefForRecord,
-  noteHrefForTag,
-  noteHrefForTarget,
-  parseLinkAlias,
 } from './page-link-api'
 import type { LinkApi, LinkView } from './page-link-api'
 import type { PageSuggestion } from './page-suggest-items'
@@ -239,6 +237,13 @@ const link = (
   ...(reference ? { reference } : {}),
 })
 
+const fromLink = ({ display, href }: { display: string; href: string }): WritePlan =>
+  link(display, href)
+
+/** A note no lookup found yet: the same link a pasted `[[Note]]` is, followed to find or make the note. */
+const unresolved = (display: string, target: string): WritePlan =>
+  fromLink(noteLink(target, display))
+
 async function documentIdOfItem(
   item: PageSuggestion,
   api: LinkApi,
@@ -290,7 +295,7 @@ async function planFragment(
         noteHrefForDocument(docId, fragment),
         documentReferenceTarget(docId, fragment),
       )
-    : link(display, noteHrefForTarget(item.value))
+    : unresolved(display, item.value)
 }
 
 /**
@@ -327,7 +332,7 @@ async function planNote(
   const display = explicitAlias ?? item.alias ?? item.value
   return docId
     ? link(display, noteHrefForDocument(docId), documentReferenceTarget(docId))
-    : link(display, noteHrefForTarget(item.value))
+    : unresolved(display, item.value)
 }
 
 /** The lookups a pick needs (a document id, a block reference, a new object) and what to write for it. */
@@ -340,11 +345,11 @@ export async function planSelection(
     ctx.trigger === '[[' ? parseLinkAlias(ctx.typedQuery).alias : null
   switch (item.kind) {
     case 'tag':
-      return link(`#${item.value}`, noteHrefForTag(item.value))
+      return fromLink(tagLink(item.value))
     case 'create-object':
       if (item.createType !== undefined)
         await ctx.api.createObject(item.createType, item.value)
-      return link(item.value, noteHrefForTarget(item.value))
+      return fromLink(noteLink(item.value, item.value))
     case 'object': {
       const href = item.documentId
         ? noteHrefForDocument(item.documentId)

@@ -7,6 +7,8 @@ import { blockView } from '@theorem/automerge-editorjs'
 import type { PageCapabilities, PageDocument } from '@theorem/automerge-editorjs'
 import type { SelectionTarget } from 'editorjs-cn/controller'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
+import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
+import type { InlineLink } from '@/lib/pages/inline-syntax'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 
 const BARE_URL = /^https?:\/\/[^\s]+$/i
@@ -62,6 +64,13 @@ export type PasteDecision =
   | { readonly kind: 'link-selection'; readonly span: { blockId: string; start: number; end: number }; readonly url: string }
   /** A bare address pasted at the caret: a link, and the choice of what else it could be. */
   | { readonly kind: 'link'; readonly blockId: string; readonly url: string }
+  /** A line with `[[Note]]` or `#tag` in it: the words and the links typing them makes, at the caret or over the selection. */
+  | {
+      readonly kind: 'inline'
+      readonly blockId: string
+      readonly pieces: ReadonlyArray<string | InlineLink>
+      readonly over: { blockId: string; start: number; end: number } | null
+    }
   /** Markdown that is more than a line: blocks, taking the selected text's place when there is some. */
   | {
       readonly kind: 'blocks'
@@ -69,6 +78,14 @@ export type PasteDecision =
       readonly after: string | null
       readonly over: { blockId: string; start: number; end: number } | null
     }
+
+/** One line pasted with wiki links or tags in it, written the way typing them writes them. */
+function inlineLinks(input: PasteInput, focusedId: string | null): PasteDecision | undefined {
+  if (focusedId === null || /[\r\n]/.test(input.plain.trim())) return undefined
+  const pieces = splitInlineSyntax(input.plain.trim())
+  if (!pieces.some((piece) => typeof piece !== 'string')) return undefined
+  return { kind: 'inline', blockId: focusedId, pieces, over: selectedSpan(input.selection) }
+}
 
 export interface PasteInput {
   readonly plain: string
@@ -97,7 +114,7 @@ export function decidePaste(input: PasteInput): PasteDecision {
       ? { kind: 'link-selection', span, url: trimmed }
       : { kind: 'link', blockId: focusedId, url: trimmed }
   }
-  if (!looksLikeStructuredMarkdown(input.plain)) return { kind: 'native' }
+  if (!looksLikeStructuredMarkdown(input.plain)) return inlineLinks(input, focusedId) ?? { kind: 'native' }
   const specs = importNoteBlocks(input.plain, input.capabilities)
   const isMoreThanALine =
     specs.length > 1 || (specs.length === 1 && specs[0]!.kind !== 'paragraph')
