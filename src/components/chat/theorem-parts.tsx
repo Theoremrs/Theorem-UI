@@ -1446,7 +1446,7 @@ function ToolProgressPart({ data }: { data: unknown }) {
             : state === 'interrupted'
               ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} stopped before it finished`
               : state === 'unsaved'
-                ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} wasn't saved`
+                ? `${name}: no ${patch ? 'update' : 'app'} saved from this draft`
                 : `${name} source received`}
       </span>
       {modules.length > 0 && (

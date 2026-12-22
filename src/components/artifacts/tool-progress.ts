@@ -48,6 +48,7 @@ export type ToolProgress = {
  * - refused: the call failed.
  * - interrupted: it ended before it finished.
  * - unsaved: the source was sent, the reply ended, and no revision came of it.
+ *   Nothing says why, so nothing says it was refused.
  *
  * The end of the run decides that a call is over: a part may say it is still
  * streaming long after someone stopped the reply.
@@ -153,6 +154,8 @@ export type ContentPart = {
   name?: string
   data?: unknown
   toolCallId?: string
+  /** The model's own id for a call, which is what a progress part names. */
+  providerCallId?: string
   toolName?: string
   result?: unknown
   isError?: boolean
@@ -234,10 +237,16 @@ function callOf(
   index: number,
   stale: ReadonlySet<string> | undefined,
 ): ContentPart | undefined {
+  // A call follows the part that reports it, and is of its tool: a script that
+  // makes the call answers under the same id, and its result says nothing about
+  // the write or patch inside it.
   if (progress.callId)
     return content.find(
-      (part) =>
-        part.type === 'tool-call' && part.toolCallId === progress.callId,
+      (part, at) =>
+        at > index &&
+        part.type === 'tool-call' &&
+        part.toolName === progress.toolName &&
+        (part.providerCallId ?? part.toolCallId) === progress.callId,
     )
   const waiting: number[] = []
   let answered = -1
@@ -285,6 +294,11 @@ function revised(
   })
 }
 
+const notSaved = (result: unknown) =>
+  typeof result === 'object' &&
+  result !== null &&
+  (result as { saved?: unknown }).saved === false
+
 /** `live` is whether the message's run is still going. */
 export function progressState(
   content: ReadonlyArray<ContentPart>,
@@ -295,7 +309,8 @@ export function progressState(
 ): ProgressState {
   const earlier = stale.get(progress.partId)
   const call = callOf(content, progress, index, earlier)
-  if (call?.isError) return 'refused'
+  // A patch that did not pass keeps the last good revision, and says so.
+  if (call?.isError || notSaved(call?.result)) return 'refused'
   if (progress.status === 'incomplete') return 'interrupted'
   // A revision already in the message when this part was still being written
   // belongs to an earlier call.
@@ -309,6 +324,18 @@ export function progressState(
     // A patch may replace its App's part where it already stands.
     return live || named(content, progress.documentId) ? 'settled' : 'unsaved'
   if (live) return progress.streaming ? 'writing' : 'checking'
+  // The reply ended. A revision proves a save even if nothing else arrived: the
+  // part's last snapshot can be lost, and a script's patch may have replaced its
+  // App's part where it already stands.
+  if (
+    progress.callId &&
+    ((progress.documentId !== undefined && revised(content, progress, index)) ||
+      (!call &&
+        !progress.streaming &&
+        progress.toolName === 'patch_app' &&
+        named(content, progress.documentId)))
+  )
+    return 'settled'
   return progress.streaming ? 'interrupted' : 'unsaved'
 }
 

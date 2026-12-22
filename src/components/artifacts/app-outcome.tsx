@@ -15,11 +15,14 @@ const failed = (state: ProgressState): state is Failed =>
 
 function sentence({ toolName, title }: ToolProgress, state: Failed) {
   if (toolName === 'patch_app') {
+    if (state === 'unsaved')
+      return title
+        ? `No update to ${title} was saved from this draft.`
+        : 'No update was saved from this draft.'
     const update = `The update to ${title ?? 'the app'}`
     const what = {
       refused: 'was not applied',
       interrupted: 'stopped before it finished',
-      unsaved: 'was not saved',
     }[state]
     return `${update} ${what}. The previous version is unchanged.`
   }
@@ -27,7 +30,9 @@ function sentence({ toolName, title }: ToolProgress, state: Failed) {
   return {
     refused: `${app} was not accepted, so it was not saved.`,
     interrupted: `${app} stopped before it finished. It was not saved.`,
-    unsaved: `${app} was not saved.`,
+    unsaved: title
+      ? `No app was saved from the draft of ${title}.`
+      : 'No app was saved from this draft.',
   }[state]
 }
 

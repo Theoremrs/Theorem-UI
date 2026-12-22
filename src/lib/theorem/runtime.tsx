@@ -81,6 +81,8 @@ import { modelTurnOptions } from './models'
 import { bindRunInput } from './run-input-runtime'
 
 import { toHistoryMessages } from './message-history'
+import { noteProviderCall, withProviderCalls } from './provider-calls'
+import type { ProviderCalls } from './provider-calls'
 import { isUntitledTitle, recoveredTitle, rememberTitle, threadTitle } from './thread-title'
 
 import { Figures } from '@/components/face/figures'
@@ -172,13 +174,17 @@ function chatAdapterFor(
 ): ChatModelAdapter {
   let adapter = chatAdapters.get(threadId)
   if (!adapter) {
-    adapter = createTheoremChatAdapter({
+    const calls: ProviderCalls = new Map()
+    const projected = createTheoremChatAdapter({
       client: theorem(),
       threadId,
       emitAdmission: true,
       retryAdmission: recoverAdmission,
       retryAmbiguousWrites: false,
       onEvent(event) {
+        if (event.sourceEventType === 'CHAT.MESSAGE.PART') {
+          noteProviderCall(calls, event.payload.part)
+        }
         if (event.sourceEventType === 'RUN.FAILED') {
           runFailures.set(threadId, describeRunFailure(event.payload))
         }
@@ -190,9 +196,28 @@ function chatAdapterFor(
         )
       },
     })
+    adapter = {
+      run(options) {
+        const steps = projected.run(options)
+        return Symbol.asyncIterator in steps
+          ? joinedSteps(steps, calls)
+          : steps
+      },
+    }
     chatAdapters.set(threadId, adapter)
   }
   return adapter
+}
+
+async function* joinedSteps(
+  steps: AsyncGenerator<ChatModelRunResult, void>,
+  calls: ProviderCalls,
+): AsyncGenerator<ChatModelRunResult, void> {
+  for await (const step of steps) {
+    yield step.content
+      ? { ...step, content: withProviderCalls(step.content, calls) }
+      : step
+  }
 }
 
 /**
@@ -244,6 +269,8 @@ async function alignWithDurableBranch(
 }
 
 function contentOf(parts: Map<string, Theorem.StoredPart>) {
+  const calls: ProviderCalls = new Map()
+  for (const part of parts.values()) noteProviderCall(calls, part.payload)
   const [message] = toAssistantMessages([
     {
       schema: 'theorem.chat.message.v1',
@@ -256,7 +283,10 @@ function contentOf(parts: Map<string, Theorem.StoredPart>) {
       createdAtMs: Date.now(),
     },
   ])
-  return (message?.content ?? []) as ThreadAssistantMessagePart[]
+  return withProviderCalls(
+    (message?.content ?? []) as ThreadAssistantMessagePart[],
+    calls,
+  )
 }
 
 /**

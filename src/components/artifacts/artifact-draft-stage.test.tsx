@@ -291,6 +291,19 @@ test('a delta updates the same draft, and keeps the colour and tone it was given
   expect(draft.getAttribute('aria-label')).toBe('Draft of Dune field')
 })
 
+test('a draft that has no title or source yet is still a draft', async () => {
+  await render(
+    <App
+      reply={{
+        parts: [progress({ title: undefined, stack: undefined })],
+      }}
+    />,
+  )
+  const draft = await waitFor(stageNode)
+  expect(draft.textContent).toContain('Draft')
+  expect(draft.querySelector('pre')).toBeNull()
+})
+
 test('finished arguments are not an accepted app, and a refusal takes the draft away', async () => {
   const done = progress({ status: 'complete', streaming: false })
   const { rerender } = await render(<App reply={writing} />)
@@ -618,9 +631,9 @@ test('cancelled, rejected and unsaved apps are said in the reply itself', async 
   await waitFor(() => outcomes()[0]?.includes('not accepted'))
   // Accepted arguments and an ended reply are still not a saved app.
   await rerender(show([done], false))
-  await waitFor(() => outcomes()[0] === 'Dune field was not saved.')
+  await waitFor(() => outcomes()[0] === 'No app was saved from the draft of Dune field.')
   await rerender(show([done, call, result('complete')], false))
-  await waitFor(() => outcomes()[0] === 'Dune field was not saved.')
+  await waitFor(() => outcomes()[0] === 'No app was saved from the draft of Dune field.')
   await rerender(
     show(
       [

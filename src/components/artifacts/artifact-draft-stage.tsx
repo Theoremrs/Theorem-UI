@@ -84,7 +84,7 @@ function announcementOf(draft: Draft | undefined, showing: boolean) {
     case 'interrupted':
       return `${title}: stopped before it finished.`
     case 'unsaved':
-      return `${title}: not saved.`
+      return `${title}: no ${draft.progress.toolName === 'patch_app' ? 'update' : 'app'} was saved from this draft.`
     case 'settled':
       return ''
   }

@@ -844,7 +844,7 @@ const UPDATES: Record<UpdateNotice['state'], string> = {
   checking: 'Checking the update · you can keep using this',
   refused: 'Update not applied · still the previous version',
   interrupted: 'Update stopped · still the previous version',
-  unsaved: 'Update not saved · still the previous version',
+  unsaved: 'No update saved · still the previous version',
 }
 
 /**

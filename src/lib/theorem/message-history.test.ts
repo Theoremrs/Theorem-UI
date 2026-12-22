@@ -56,3 +56,12 @@ test('a stored user message brings back the references it was sent with, on its 
   expect(withReferences?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toEqual([reference])
   expect(without?.metadata?.custom?.[CONTEXT_REFERENCES_METADATA]).toBeUndefined()
 })
+
+test("a reloaded call keeps the model's id for it", () => {
+  const [message] = toHistoryMessages([assistant('called', [
+    { partId: 'call', type: 'tool_call', payload: { toolCallId: 'engine-1', providerCallId: 'model-1', toolName: 'write_app', safeArguments: {} } },
+  ])])
+  expect(message?.content).toEqual([
+    expect.objectContaining({ type: 'tool-call', toolCallId: 'engine-1', providerCallId: 'model-1' }),
+  ])
+})

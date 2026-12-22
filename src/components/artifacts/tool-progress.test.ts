@@ -316,6 +316,104 @@ test('calls that name nothing answer the parts of their tool in order', () => {
   expect(at(1)).toBe('unsaved')
 })
 
+// An engine gives a call its own id and keeps the model's beside it.
+const engineCall = (extra: Partial<ContentPart> = {}) =>
+  call({ toolCallId: 'engine-1', providerCallId: 'c1', ...extra })
+
+test("a call is found by the model's id for it", () => {
+  const sent = data({ callId: 'c1', status: 'complete', streaming: false })
+  expect(stateOf([sent, engineCall({ result: {}, isError: true })])).toBe(
+    'refused',
+  )
+  expect(stateOf([sent, engineCall({ result: { saved: false } })])).toBe(
+    'refused',
+  )
+  expect(stateOf([sent, engineCall({ result: { saved: true } })])).toBe(
+    'settled',
+  )
+  // A script that made the write answers under the same id: not the write's.
+  expect(
+    stateOf([
+      sent,
+      engineCall({ toolName: 'run_code', result: {}, isError: true }),
+    ]),
+  ).toBe('checking')
+})
+
+test('an id used again for a later step is not answered by the earlier call', () => {
+  const content = [
+    engineCall({ result: {}, isError: true }),
+    data({ callId: 'c1' }),
+  ]
+  expect(
+    progressState(
+      content,
+      readToolProgress(content[1]?.data) as ToolProgress,
+      1,
+      true,
+    ),
+  ).toBe('writing')
+})
+
+const script = (extra: Partial<ContentPart> = {}) =>
+  engineCall({ toolName: 'run_code', ...extra })
+const drafted = data({
+  callId: 'c1',
+  documentId: 'doc',
+  status: 'complete',
+  streaming: false,
+})
+
+test('a script that caught a refused write says nothing was refused', () => {
+  const content = [drafted, script({ result: {} })]
+  expect(stateOf(content)).toBe('checking')
+  expect(stateOf(content, false)).toBe('unsaved')
+})
+
+test('a script that saved an app and then failed still saved it', () => {
+  const failed = script({ result: {}, isError: true })
+  for (const live of [true, false])
+    expect(stateOf([drafted, failed, artifact('doc')], live)).toBe('settled')
+  // The same, when the last snapshot of the part never arrived.
+  expect(
+    stateOf(
+      [
+        data({ callId: 'c1', documentId: 'doc' }),
+        failed,
+        artifact('doc'),
+      ],
+      false,
+    ),
+  ).toBe('settled')
+  // A patch can replace its App's part where the reply already has it.
+  const patched = [
+    artifact('doc'),
+    data({
+      callId: 'c1',
+      toolName: 'patch_app',
+      documentId: 'doc',
+      status: 'complete',
+      streaming: false,
+    }),
+    failed,
+  ]
+  expect(
+    progressState(
+      patched,
+      readToolProgress(patched[1]?.data) as ToolProgress,
+      1,
+      false,
+    ),
+  ).toBe('settled')
+})
+
+test('a draft still running when its run has ended was stopped', () => {
+  expect(stateOf([data({ callId: 'c1' })], false)).toBe('interrupted')
+  expect(stateOf([data({ callId: 'c1' }), engineCall()], false)).toBe(
+    'interrupted',
+  )
+})
+
 test('byte counts', () => {
   expect(byteCount(1536)).toBe('1.5 KB')
 })

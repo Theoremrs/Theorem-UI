@@ -1011,6 +1011,44 @@ test('inside one conversation Plan stays on across a clarifying question, then t
   ).toBeUndefined()
 })
 
+test("a run's tool calls keep the model's id for them, live and tailed", async () => {
+  const stream = [
+    {
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: {
+        part: {
+          partId: 'call-1',
+          type: 'tool_call',
+          toolCallId: 'engine-1',
+          providerCallId: 'model-1',
+          toolName: 'write_app',
+          safeArguments: {},
+        },
+      },
+    },
+    { seq: 2, sourceEventType: 'RUN.CLOSED', payload: {} },
+  ]
+    .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+    .join('')
+  const joined = expect.objectContaining({
+    toolCallId: 'engine-1',
+    providerCallId: 'model-1',
+  })
+  runEvents.push(stream, stream)
+  const live: ChatModelRunResult[] = []
+  for await (const step of runTurn(
+    `thread-${crypto.randomUUID()}`,
+    options('Make it'),
+  ))
+    live.push(step)
+  expect(live.at(-1)?.content).toContainEqual(joined)
+  const tailed: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-joined', new AbortController().signal))
+    tailed.push(step)
+  expect(tailed.at(-1)?.content).toContainEqual(joined)
+})
+
 test('existing New Chat rows get meaningful projected titles without revision writes', async () => {
   titleThreads.set('title-old', {
     title: 'New Chat',
