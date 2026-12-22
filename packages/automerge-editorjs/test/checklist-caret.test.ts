@@ -102,11 +102,14 @@ describe('Backspace and Delete join two items', () => {
     expect(blockView(session.doc, 'list').text).toBe('ab\nc')
   })
 
-  test('Backspace at the start of the first item is left to Editor.js', async () => {
+  test('Backspace at the start of the first item does nothing, and does not put the caret into the box', async () => {
     const { items } = await mountChecklist('a\nb')
     caretAt((items()[0] as HTMLElement).lastChild as Node, 0)
-    press(items()[0] as HTMLElement, 'Backspace')
+    const event = press(items()[0] as HTMLElement, 'Backspace')
     expect(items().map(textOf)).toEqual(['a', 'b'])
+    expect(event.defaultPrevented).toBe(true)
+    const range = document.getSelection()?.getRangeAt(0)
+    expect(range?.startContainer.nodeType).toBe(3)
   })
 
   test('Delete at the end of an item joins the next one', async () => {

@@ -97,12 +97,12 @@ const SCENES = [
   { name: 'checklist-home', scene: 'plain', keys: [T('[ ] abc'), K('Home'), T('X')], literal: ['Xabc'] },
   { name: 'checklist-home-enter', scene: 'plain', keys: [T('[ ] abc'), K('Home'), K('Enter'), T('X')], literal: ['\nXabc'] },
   { name: 'checklist-split', scene: 'plain', keys: [T('[ ] abcd'), K('ArrowLeft'), K('ArrowLeft'), K('Enter'), T('X')], literal: ['ab\nXcd'] },
-  { name: 'checklist-backspace-first', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp'), K('ArrowUp')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['Za\nb\nc'] },
-  { name: 'checklist-backspace-middle', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['aZb\nc'] },
+  { name: 'checklist-backspace-first', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(1)' }], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['Za\nb\nc'] },
+  { name: 'checklist-backspace-middle', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(2)' }], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['aZb\nc'] },
   { name: 'checklist-backspace-last', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['a\nbZc'] },
   { name: 'checklist-dictation', scene: 'plain', keys: [T('[ ] '), IME('あ', 'abc'), K('Enter'), IME('い', 'de')], literal: ['abc\nde'] },
   { name: 'checklist-tick-mouse', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { click: 'li:nth-child(2) .page-check' }, literal: ['a\nb\nc'], ticked: '-x-' },
-  { name: 'checklist-tick-keyboard', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), K('ArrowUp')], keys: [K('Enter', 2)], literal: ['a\nb\nc'], ticked: '-x-' },
+  { name: 'checklist-tick-keyboard', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(2)' }], keys: [K('Enter', 2)], literal: ['a\nb\nc'], ticked: '-x-' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -164,7 +164,7 @@ const rowsOf = (blocks) =>
 
 async function open(context, scene, attempt = 0) {
   const page = await context.newPage()
-  page.setDefaultTimeout(60_000)
+  page.setDefaultTimeout(120_000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   if (process.argv.includes('--log')) page.on('console', (message) => message.text().startsWith('[dbg]') && console.log(message.text()))
@@ -174,7 +174,7 @@ async function open(context, scene, attempt = 0) {
   } catch (error) {
     // The machine is shared and a page can be slow to load: a page that never opened is tried once more, and says so.
     await page.close()
-    if (attempt > 0) throw error
+    if (attempt > 1) throw error
     console.log(`  (a ${scene} page did not open in time; opened again)`)
     return open(context, scene, attempt + 1)
   }
@@ -217,9 +217,17 @@ async function run(context, spec, mode) {
   const cdp = await context.newCDPSession(page)
   // What only puts the caret where the keys start from (Editor.js's own arrow-key navigation takes time to
   // settle, and is not what is under test) is sent slowly, in both runs.
-  for (const [method, params] of messages(spec.setup ?? [])) {
-    await cdp.send(method, params)
-    await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
+  for (const step of spec.setup ?? []) {
+    if (step.click !== undefined) {
+      // The caret goes where the person clicks: into a line's text, not by the editor's arrow-key navigation.
+      await page.locator(`.ce-block ${step.click}`).first().click()
+      await sleep(SLOW_MS)
+      continue
+    }
+    for (const [method, params] of messages([step])) {
+      await cdp.send(method, params)
+      await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
+    }
   }
   const sent = messages(spec.keys)
   if (mode === 'fast') {

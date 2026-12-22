@@ -1013,9 +1013,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   /**
    * Backspace at the start of a checklist item, or Delete at its end, joins it with its neighbour: the item
    * keeps the first one's box. The browser's own join runs into the box, which it treats as a character to delete.
-   * True when it joined (the key is then done).
+   * True when it joined, 'edge' at the first start or the last end: the key is then done either way.
    */
-  function joinItems(key: string): boolean {
+  function joinItems(key: string): boolean | 'edge' {
     const selection = holder.ownerDocument.getSelection()
     const anchor = selection?.anchorNode ?? null
     const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
@@ -1025,9 +1025,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const at = caretOffset(item, 'paragraph')
     if (at === null) return false
     const length = fromElement(item).text.length
-    const sibling = key === 'Backspace' ? item.previousElementSibling : item.nextElementSibling
-    if (!(sibling instanceof HTMLElement) || sibling.tagName !== 'LI') return false
     if (key === 'Backspace' ? at !== 0 : at !== length) return false
+    const sibling = key === 'Backspace' ? item.previousElementSibling : item.nextElementSibling
+    // Nothing to join at the first item's start or the last one's end. The key is neither the browser's (it
+    // would delete the box) nor Editor.js's: its input for the item is the `<li>`, its caret goes to the first
+    // leaf of that input, and in a checklist that leaf is the box.
+    if (!(sibling instanceof HTMLElement) || sibling.tagName !== 'LI') return 'edge'
     const [first, second] = key === 'Backspace' ? [sibling, item] : [item, sibling]
     const joinAt = fromElement(first).text.length
     const placeholder = (node: ChildNode | null) => node?.nodeType === 1 && (node as Element).tagName === 'BR'
@@ -1158,7 +1161,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) {
       boxFirst()
       nameCurrentBlock()
-      if ((event.key === 'Backspace' || event.key === 'Delete') && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && joinItems(event.key)) {
+      const joined =
+        (event.key === 'Backspace' || event.key === 'Delete') && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+          ? joinItems(event.key)
+          : false
+      if (joined !== false) {
         event.preventDefault()
         event.stopPropagation()
         return
