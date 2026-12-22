@@ -317,9 +317,10 @@ export function onLeavePage(run: Handover, documentId?: string): () => void {
  */
 export function leavePage(event?: Event) {
   for (const handover of handovers) void handover.run('leave')
-  const unsaved = Object.values(useNoteStatus.getState().status).some(
-    (status) => status === 'pending' || status === 'saving',
-  )
+  const unsaved =
+    Object.values(useNoteStatus.getState().status).some(
+      (status) => status === 'pending' || status === 'saving',
+    ) || [...exposures].some((exposed) => exposed())
   if (unsaved && event?.type === 'beforeunload') event.preventDefault()
 }
 
@@ -335,6 +336,18 @@ export async function settleNote(documentId: string) {
       .filter((h) => h.documentId === undefined || h.documentId === documentId)
       .map((h) => h.run('settle')),
   )
+}
+
+const exposures = new Set<() => boolean>()
+
+/**
+ * An open note says whether the page going away would lose work that exists nowhere else: an edit the
+ * device refused to keep and the browser's last write could not keep either. Unloading then asks first,
+ * whatever the note's chip says. The return lets go of it.
+ */
+export function whileExposed(exposed: () => boolean): () => void {
+  exposures.add(exposed)
+  return () => void exposures.delete(exposed)
 }
 
 let watching = false

@@ -14,7 +14,9 @@ import {
   fetchNote,
   isPageNote,
   isUnsaved,
+  leavePage,
   useNoteStatus,
+  whileExposed,
 } from './notes'
 
 beforeAll(() => {
@@ -118,4 +120,22 @@ test('a page note is unsaved while its edits are on their way, and not once they
   }
   status.set('u', 'saved')
   expect(isUnsaved('u')).toBe(false)
+})
+
+test('a page that would lose work held only in memory asks first, whatever the chip says', () => {
+  const status = useNoteStatus.getState()
+  status.set('x', 'saved')
+  const asked = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    leavePage(event)
+    return event.defaultPrevented
+  }
+  expect(asked()).toBe(false)
+  let exposed = false
+  const stop = whileExposed(() => exposed)
+  expect(asked()).toBe(false)
+  exposed = true
+  expect(asked()).toBe(true)
+  stop()
+  expect(asked()).toBe(false)
 })

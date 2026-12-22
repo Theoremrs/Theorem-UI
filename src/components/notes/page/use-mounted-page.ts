@@ -24,7 +24,7 @@ import { pageOwner } from '@/lib/pages/editorcn-owner'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { PageOwner } from '@/lib/pages/editorcn-owner'
 import { describeError } from '@/lib/theorem/client'
-import { noteKey, noteLibraryKey, onLeavePage, useNoteStatus } from '@/lib/theorem/notes'
+import { noteKey, noteLibraryKey, onLeavePage, useNoteStatus, whileExposed } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { openEngineDocument } from '../engine/document'
 import type { EngineDocumentDeps, NoteEngineDocument } from '../engine/document'
@@ -345,9 +345,15 @@ async function openMount(env: MountEnv): Promise<void> {
   teardowns.push(
     onLeavePage((reason) => {
       binding.flush()
+      // What the editor held is the page's now, and what the device has not answered for is written down
+      // where a page that goes cannot lose it (the next open of the note puts it back).
+      document.setEditing(false)
+      if (reason === 'leave') document.keepForLeaving()
       return reason === 'settle' ? document.settle() : document.flush()
     }, note.documentId),
   )
+  teardowns.push(whileExposed(() => document.exposed))
+  teardowns.push(watchTyping(element, binding, document))
   inert(element, false)
   const place = places.get(placeKeyOf(latest.current))
   if (onScreen(element)) {
@@ -363,6 +369,41 @@ async function openMount(env: MountEnv): Promise<void> {
     }),
   )
   setters.setOpening('ready')
+}
+
+/** How long after the last key the editor has written what it held (Editor.js reports typing up to 400 ms late). */
+const TYPING_SETTLES_MS = 450
+
+/**
+ * The note is not saved while Editor.js holds text the page does not: from the first key until the binding
+ * has written it, the chip says so. A binding that still has something unwritten after a moment is asked to
+ * write it, so the chip cannot stay on `Saving…` for a key that changed nothing.
+ */
+function watchTyping(element: HTMLElement, binding: PageBinding, document: NoteEngineDocument): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let tries = 0
+  const settle = () => {
+    timer = undefined
+    if (binding.hasPendingEdits() && tries < 2) {
+      tries += 1
+      timer = setTimeout(settle, TYPING_SETTLES_MS / 2)
+      return
+    }
+    if (binding.hasPendingEdits()) binding.flush()
+    document.setEditing(false)
+  }
+  const typed = () => {
+    tries = 0
+    document.setEditing(true)
+    clearTimeout(timer)
+    timer = setTimeout(settle, TYPING_SETTLES_MS)
+  }
+  element.addEventListener('input', typed, true)
+  return () => {
+    element.removeEventListener('input', typed, true)
+    clearTimeout(timer)
+    document.setEditing(false)
+  }
 }
 
 const placeKeyOf = ({ paneKey, note, slice }: MountedPageInput): string =>
