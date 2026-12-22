@@ -22,6 +22,7 @@ import { stageClearance } from './stage-clearance'
 import {
   byteCount,
   currentUpdate,
+  revisedAfter,
   currentWrite,
   lostContact,
   progressParts,
@@ -250,17 +251,23 @@ function useUpdateNotice(
   const here =
     runtime !== undefined &&
     (runtime.conversation === undefined || runtime.conversation === onScreen)
-  const state = here ? update?.state : undefined
   const named = update?.progress.documentId === documentId
+  // A patch that names no document may be another App's: only its being written
+  // is said over this one. The reply says how it ended.
+  const underWay = update?.state === 'writing' || update?.state === 'checking'
+  const state = here && (named || underWay) ? update?.state : undefined
+  const revised = Boolean(
+    content && update && revisedAfter(content, update.progress),
+  )
   useLayoutEffect(() => {
     useArtifactRuntimes
       .getState()
       .sayUpdate(
         state === undefined || state === 'settled'
           ? undefined
-          : { documentId: documentId as string, state, named },
+          : { documentId: documentId as string, state, named, revised },
       )
-  }, [state, documentId, named])
+  }, [state, documentId, named, revised])
   useLayoutEffect(
     () => () => useArtifactRuntimes.getState().sayUpdate(undefined),
     [],

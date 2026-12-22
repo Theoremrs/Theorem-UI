@@ -596,7 +596,11 @@ export async function* tailRun(
       }
     } catch (error) {
       if (abortSignal.aborted) return
-      if (!isRetryableTailError(error)) throw error
+      if (!isRetryableTailError(error)) {
+        // The read was refused, which says nothing about how the run ended.
+        yield { content: contentOf(parts), metadata: stepMetadata(true) }
+        throw error
+      }
       lastError = error
       const hinted = retryAfterMs(error)
       if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)
@@ -654,7 +658,11 @@ export async function* tailRun(
       }
     } catch (error) {
       if (abortSignal.aborted) return
-      if (!isRetryableTailError(error)) throw error
+      if (!isRetryableTailError(error)) {
+        // The read was refused, which says nothing about how the run ended.
+        yield { content: contentOf(parts), metadata: stepMetadata(true) }
+        throw error
+      }
       lastError = error
       const hinted = retryAfterMs(error)
       if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)

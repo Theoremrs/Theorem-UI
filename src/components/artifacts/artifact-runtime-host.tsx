@@ -855,6 +855,12 @@ const UPDATES: Record<UpdateNotice['state'], string> = {
   unknown: 'Connection lost · update not confirmed',
 }
 
+/** The notice's words. After another revision, the App is not the previous one. */
+const updateWords = ({ state, revised }: UpdateNotice) =>
+  revised
+    ? UPDATES[state].replace(' · still the previous version', '')
+    : UPDATES[state]
+
 /**
  * Says an update's changes of state to a screen reader: the conversation, and
  * whatever it announces, is inert while the App holds the workspace. Only an
@@ -865,12 +871,13 @@ function UpdateAnnouncer({ update }: { update: UpdateNotice | undefined }) {
   const watched = useRef<string | undefined>(undefined)
   const state = update?.state
   const documentId = update?.documentId
+  const words = update && updateWords(update)
   useEffect(() => {
     const open = state === 'writing' || state === 'checking'
     if (open) watched.current = documentId
     const say = state && (open || watched.current === documentId)
-    if (region.current) region.current.textContent = say ? UPDATES[state] : ''
-  }, [state, documentId])
+    if (region.current) region.current.textContent = say ? (words ?? '') : ''
+  }, [state, documentId, words])
   return (
     <span
       ref={region}
@@ -899,9 +906,7 @@ function UpdatePill({ update }: { update: UpdateNotice }) {
         failed && 'text-error-ink',
       )}
     >
-      {update.named || failed
-        ? UPDATES[update.state]
-        : 'An app update is being written'}
+      {update.named ? updateWords(update) : 'An app update is being written'}
     </div>
   )
 }

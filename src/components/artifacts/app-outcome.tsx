@@ -9,6 +9,7 @@ import {
   lostContact,
   progressParts,
   progressState,
+  revisedAfter,
   superseded,
   useStaleCalls,
 } from './tool-progress'
@@ -29,6 +30,7 @@ const failed = (state: ProgressState): state is Failed =>
 function sentence(
   { toolName, title, documentId }: ToolProgress,
   state: Failed,
+  revised: boolean,
 ) {
   if (toolName === 'patch_app') {
     if (state === 'unknown')
@@ -43,7 +45,10 @@ function sentence(
     }[state]
     const update = `One update to ${title ?? 'an app'} ${what}.`
     // Without a document there is no telling which App it would have changed.
-    return documentId ? `${update} The previous version is unchanged.` : update
+    // Nor how it stands if another update of this reply did go through.
+    return documentId && !revised
+      ? `${update} The previous version is unchanged.`
+      : update
   }
   const app = title ?? 'an app'
   return {
@@ -73,7 +78,17 @@ export function AppOutcome() {
       progressParts(content).flatMap(({ progress, index }) => {
         const state = progressState(content, progress, index, live, stale, lost)
         return failed(state) && !superseded(content, { progress, index })
-          ? [{ id: progress.partId, state, text: sentence(progress, state) }]
+          ? [
+              {
+                id: progress.partId,
+                state,
+                text: sentence(
+                  progress,
+                  state,
+                  revisedAfter(content, progress),
+                ),
+              },
+            ]
           : []
       }),
     [content, live, stale, lost],

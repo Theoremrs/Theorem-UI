@@ -787,7 +787,7 @@ test('a refused write made good by a retry is not reported as unsaved', async ()
   await rerender(
     ended([
       ...refused,
-      draftOf(2, { title: 'Kelp' }),
+      draftOf(2, { title: 'Kelp', step: 2 }),
       callOf(2),
       resultOf(2, 'complete'),
       appPart('kelp-doc', 'Kelp'),
@@ -798,7 +798,7 @@ test('a refused write made good by a retry is not reported as unsaved', async ()
   await rerender(
     ended([
       ...refused,
-      draftOf(2),
+      draftOf(2, { step: 2 }),
       callOf(2),
       resultOf(2, 'complete'),
       appPart('dune-doc', 'Dune field'),
@@ -809,7 +809,7 @@ test('a refused write made good by a retry is not reported as unsaved', async ()
 
 test('a failed patch followed by a good one in the same reply is not reported', async () => {
   const patched = (n: number) =>
-    draftOf(n, { toolName: 'patch_app', documentId: 'counter-doc' })
+    draftOf(n, { toolName: 'patch_app', documentId: 'counter-doc', step: n })
   const failed = [
     appPart('counter-doc', 'Counter'),
     patched(1),
@@ -818,16 +818,40 @@ test('a failed patch followed by a good one in the same reply is not reported', 
   ]
   const { rerender } = await render(ended(failed))
   await waitFor(() => outcomes().length === 1)
-  // The good patch replaces the App's part where it already stands.
+  // The good patch, a step later, shows its revision in a part of its own.
   await rerender(
     ended([
       ...failed,
       patched(2),
       callOf(2, 'patch_app'),
+      { ...appPart('counter-doc', 'Counter'), partId: 'artifact-counter-2' },
       resultOf(2, 'complete'),
     ]),
   )
   await waitFor(() => outcomes().length === 0)
+})
+
+test('one of two patches in a step refused is said, without calling the app unchanged', async () => {
+  const patched = (n: number) =>
+    draftOf(n, {
+      toolName: 'patch_app',
+      documentId: 'counter-doc',
+      title: 'Counter',
+    })
+  await render(
+    ended([
+      appPart('counter-doc', 'Counter'),
+      patched(1),
+      patched(2),
+      callOf(1, 'patch_app'),
+      { ...appPart('counter-doc', 'Counter'), partId: 'artifact-counter-2' },
+      resultOf(1, 'complete'),
+      callOf(2, 'patch_app'),
+      resultOf(2, 'failed'),
+    ]),
+  )
+  await waitFor(() => outcomes().length === 1)
+  expect(outcomes()).toEqual(['One update to Counter was not applied.'])
 })
 
 test('a patch that names no document claims nothing about a previous version', async () => {

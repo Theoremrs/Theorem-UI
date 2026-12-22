@@ -82,8 +82,10 @@ const text = (value: unknown): string | undefined =>
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 
-/** A colour the draft may be painted with: a literal, never a reference or a function that loads. */
-/** Opaque colours only: a see-through ground would not cover what is under it. */
+/**
+ * A colour the draft may be painted with: a literal, never a reference or a
+ * function that loads, and opaque, so that it covers what is under it.
+ */
 const COLOR =
   /^(#[0-9a-f]{3}|#[0-9a-f]{6}|(rgb|hsl|oklch|oklab)\([0-9a-z.%\s+-]{1,60}\)|(rgb|hsl)\([^,()/]{1,20},[^,()/]{1,20},[^,()/]{1,20}\))$/i
 
@@ -287,19 +289,43 @@ const named = (
   )
 
 /**
+ * Whether the App at `at` came of another direct call: calls run one at a time,
+ * so it belongs to the last one made before it.
+ */
+function claimed(
+  content: ReadonlyArray<ContentPart>,
+  at: number,
+  others: ReadonlyArray<ToolProgress>,
+  own: ContentPart | undefined,
+): boolean {
+  const call = content
+    .slice(0, at)
+    .findLast((part) => part.type === 'tool-call')
+  if (!call || call === own) return false
+  // A script's App follows the script's call, and says nothing of the others.
+  if (call.toolName !== 'write_app' && call.toolName !== 'patch_app')
+    return false
+  const id = call.providerCallId ?? call.toolCallId
+  return others.some((one) => one.callId === id)
+}
+
+/**
  * Whether an App of this part follows `from`. One that another part of the
- * message names, by document or by title, is that call's and not this one's.
+ * message names, by document or by title, or that another call made, is that
+ * call's and not this one's.
  */
 function revised(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
   from: number,
+  own: ContentPart | undefined,
 ): boolean {
   const others = progressParts(content)
     .map((one) => one.progress)
     .filter((one) => one.partId !== progress.partId)
-  return content.slice(from + 1).some((part) => {
+  return content.slice(from + 1).some((part, offset) => {
     if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
+    if (claimed(content, from + 1 + offset, others, own)) return false
     const artifact = readArtifact(part.data)
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId
@@ -329,10 +355,14 @@ const reused = (
         (one) => one.progress.toolName === progress.toolName,
       ).length)
 
-const notSaved = (result: unknown) =>
-  typeof result === 'object' &&
-  result !== null &&
-  (result as { saved?: unknown }).saved === false
+const saidSaved = (result: unknown): unknown =>
+  typeof result === 'object' && result !== null
+    ? (result as { saved?: unknown }).saved
+    : undefined
+
+const saved = (result: unknown) => saidSaved(result) === true
+
+const notSaved = (result: unknown) => saidSaved(result) === false
 
 /**
  * `live` is whether the message's run is still going. `lost` is whether the
@@ -354,6 +384,7 @@ export function progressState(
     content,
     progress,
     call ? content.indexOf(call) : index,
+    call,
   )
   // The run is over: an App that followed the call was saved, whatever the part
   // still says, since its last snapshot can be lost.
@@ -363,18 +394,11 @@ export function progressState(
   // belongs to an earlier call.
   if (!progress.streaming && (call || !earlier?.size) && produced)
     return 'settled'
-  // A patch may replace its App's part where it already stands.
-  const inPlace = named(content, progress.documentId)
-  if (call?.result !== undefined && (live || inPlace)) return 'settled'
+  if (call?.result !== undefined && live) return 'settled'
   if (live) return progress.streaming ? 'writing' : 'checking'
-  // So may a patch that a script made, which has no result of its own.
-  if (
-    !call &&
-    inPlace &&
-    progress.callId &&
-    !progress.streaming &&
-    progress.toolName === 'patch_app'
-  )
+  // A repeat of a call already saved is answered without showing its App again,
+  // so the call's own word, with that App in the reply, is what says so.
+  if (saved(call?.result) && named(content, progress.documentId))
     return 'settled'
   if (lost) return 'unknown'
   if (call?.result !== undefined) return 'unsaved'
@@ -395,15 +419,37 @@ export function lostContact(message: {
 }
 
 /**
- * Whether a later call made good on a failed one: an App of the same document,
- * or for a write that names none, of the same title, came after it.
+ * Where in a message a later step than a failed call's begins. Steps are
+ * numbered from 1 and each step's source arrives after the calls of the one
+ * before it have run. An older engine numbers none: then it is whatever follows
+ * the failed call.
+ */
+function retriedFrom(
+  content: ReadonlyArray<ContentPart>,
+  progress: ToolProgress,
+  index: number,
+): number | undefined {
+  if (progress.step > 0)
+    return progressParts(content).find(
+      (later) => later.index > index && later.progress.step > progress.step,
+    )?.index
+  const call = callOf(content, progress, index, undefined)
+  return call ? content.indexOf(call) : index
+}
+
+/**
+ * Whether a later step made good on a failed call: an App of the same document,
+ * or for a write that names none, of the same title, came of it. Another call
+ * of the same step is not a second attempt at this one.
  */
 export function superseded(
   content: ReadonlyArray<ContentPart>,
   failed: { progress: ToolProgress; index: number },
 ): boolean {
   const { progress, index } = failed
-  const follows = content.slice(index + 1).some((part) => {
+  const from = retriedFrom(content, progress, index)
+  if (from === undefined) return false
+  return content.slice(from + 1).some((part) => {
     if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
     const artifact = readArtifact(part.data)
     if (!artifact) return false
@@ -412,21 +458,20 @@ export function superseded(
       progress.toolName === 'write_app' && artifact.title === progress.title
     )
   })
-  if (follows) return true
-  // A patch replaces its App's part where it stands: ask the later calls.
-  return progressParts(content).some((later) => {
-    if (later.index <= index) return false
-    const same =
-      progress.documentId && later.progress.documentId
-        ? progress.documentId === later.progress.documentId
-        : progress.title !== undefined &&
-          progress.title === later.progress.title
-    return (
-      same &&
-      named(content, later.progress.documentId) &&
-      progressState(content, later.progress, later.index, false) === 'settled'
-    )
-  })
+}
+
+/**
+ * Whether another revision of its App arrived after the call a part reports:
+ * then its failing does not mean the App is as that call found it.
+ */
+export function revisedAfter(
+  content: ReadonlyArray<ContentPart>,
+  progress: ToolProgress,
+): boolean {
+  const at = progressParts(content).findLast(
+    (one) => one.progress.partId === progress.partId,
+  )?.index
+  return at !== undefined && named(content.slice(at + 1), progress.documentId)
 }
 
 const open = (state: ProgressState) =>

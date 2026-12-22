@@ -77,6 +77,8 @@ export type UpdateNotice = {
   state: Exclude<ProgressState, 'settled'>
   /** The call named this document, rather than only patching some App. */
   named: boolean
+  /** Another revision arrived after this call's source did. */
+  revised: boolean
 }
 
 type RuntimeState = {
@@ -581,7 +583,8 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
       if (
         before?.documentId === update?.documentId &&
         before?.state === update?.state &&
-        before?.named === update?.named
+        before?.named === update?.named &&
+        before?.revised === update?.revised
       )
         return
       set({ update })

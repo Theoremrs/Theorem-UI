@@ -1572,6 +1572,23 @@ test('tailRun resumes from the last applied sequence, signals reconnecting, and 
   })
 })
 
+test('a refused read of a run marks it lost, not stopped', async () => {
+  for (const status of [401, 403]) {
+    runEventHandlers = [() => Response.json({ code: 'refused' }, { status })]
+    const steps: ChatModelRunResult[] = []
+    await expect(
+      (async () => {
+        for await (const step of tailRun('run-refused', new AbortController().signal))
+          steps.push(step)
+      })(),
+    ).rejects.toThrow()
+    expect(steps.at(-1)?.metadata?.custom).toMatchObject({
+      theoremRunId: 'run-refused',
+      theoremReconnecting: true,
+    })
+  }
+})
+
 test('tailRun resets its disconnect budget whenever new durable events arrive', async () => {
   // Five separate drops across a long run; each wait (300ms) is under the
   // 500ms budget, while the total disconnected time (1500ms) exceeds it.

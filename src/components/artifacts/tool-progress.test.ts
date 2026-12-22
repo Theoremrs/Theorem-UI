@@ -6,6 +6,8 @@ import {
   progressState,
   readToolProgress,
   recordStale,
+  revisedAfter,
+  superseded,
 } from './tool-progress'
 import type { ContentPart, ToolProgress } from './tool-progress'
 
@@ -146,19 +148,24 @@ test('what became of a call is read from what follows it, never from "complete" 
   expect(stateOf([data()], false)).toBe('interrupted')
   // An accepted call with no revision once the reply ends saved nothing.
   expect(stateOf([data(done), call({ result: {} })], false)).toBe('unsaved')
-  // A patch can replace its App's part where it already stands.
-  expect(
-    progressState(
-      [
-        artifact('doc'),
-        data({ ...done, documentId: 'doc' }),
-        call({ result: {} }),
-      ],
-      readToolProgress(part({ ...done, documentId: 'doc' }))!,
-      1,
-      false,
-    ),
-  ).toBe('settled')
+  // An App already in the reply is not this call's, unless the call says it
+  // saved it: a repeat of a saved call shows no App again.
+  for (const [result, state] of [
+    [{}, 'unsaved'],
+    [{ saved: true }, 'settled'],
+  ] as const)
+    expect(
+      progressState(
+        [
+          artifact('doc'),
+          data({ ...done, documentId: 'doc' }),
+          call({ result }),
+        ],
+        readToolProgress(part({ ...done, documentId: 'doc' }))!,
+        1,
+        false,
+      ),
+    ).toBe(state)
   const sent = { status: 'complete', streaming: false }
   expect(stateOf([data(sent), artifact('doc')], false)).toBe('settled')
   expect(
@@ -381,26 +388,141 @@ test('a script that saved an app and then failed still saved it', () => {
       false,
     ),
   ).toBe('settled')
-  // A patch can replace its App's part where the reply already has it.
-  const patched = [
-    artifact('doc'),
-    data({
-      callId: 'c1',
-      toolName: 'patch_app',
-      documentId: 'doc',
-      status: 'complete',
-      streaming: false,
-    }),
-    failed,
-  ]
+  // A patch gets a part of its own, after the one the reply already has.
   expect(
-    progressState(
-      patched,
-      readToolProgress(patched[1]?.data) as ToolProgress,
+    stateAt(
+      [artifact('doc'), patchOf({ callId: 'c1' }), failed, artifact('doc')],
       1,
-      false,
     ),
   ).toBe('settled')
+})
+
+/** A patch whose source has fully arrived. */
+const patchOf = (extra: Record<string, unknown> = {}): ContentPart =>
+  data({
+    toolName: 'patch_app',
+    documentId: 'doc',
+    status: 'complete',
+    streaming: false,
+    ...extra,
+  })
+
+const patchCall = (id: string, extra: Partial<ContentPart> = {}): ContentPart =>
+  call({ toolName: 'patch_app', toolCallId: id, providerCallId: id, ...extra })
+
+const failedAt = (content: ReadonlyArray<ContentPart>, index: number) => ({
+  progress: readToolProgress(content[index]?.data) as ToolProgress,
+  index,
+})
+
+test('an earlier App of the document does not say a later patch of it saved', () => {
+  const stopped = [artifact('doc'), patchOf({ partId: 'p2', callId: 'm2' })]
+  expect(stateAt(stopped, 1)).toBe('unsaved')
+  expect(stateAt(stopped, 1, false, true)).toBe('unknown')
+  expect(stateAt(stopped, 1, true)).toBe('checking')
+  // The call was made and the run ended before it answered.
+  expect(stateAt([...stopped, patchCall('m2')], 1)).toBe('unsaved')
+  // A script made it, and what the script says is not about the patch.
+  const scripted = [
+    ...stopped,
+    script({
+      toolCallId: 'm2',
+      providerCallId: 'm2',
+      result: { saved: false },
+      isError: true,
+    }),
+  ]
+  expect(stateAt(scripted, 1)).toBe('unsaved')
+})
+
+test('a repeat of a saved call is settled by the call’s own word', () => {
+  const repeat = [
+    patchCall('m1', { result: { saved: true } }),
+    artifact('doc'),
+    patchOf({ partId: 'p2', callId: 'm2', step: 2 }),
+    patchCall('m2', { result: { saved: true } }),
+  ]
+  expect(stateAt(repeat, 2)).toBe('settled')
+  // With no App of it anywhere in the reply, nothing says it can be used.
+  expect(stateAt(repeat.slice(2), 0)).toBe('unsaved')
+})
+
+test('of two patches in a step, one’s App says nothing about the other', () => {
+  const drafts = [
+    patchOf({ partId: 'pa', callId: 'a', callIndex: 0 }),
+    patchOf({ partId: 'pb', callId: 'b', callIndex: 1 }),
+  ]
+  const first = [patchCall('a', { result: { saved: true } }), artifact('doc')]
+  const refused = [
+    ...drafts,
+    ...first,
+    patchCall('b', { result: {}, isError: true }),
+  ]
+  expect(stateAt(refused, 0)).toBe('settled')
+  expect(stateAt(refused, 1)).toBe('refused')
+  expect(superseded(refused, failedAt(refused, 1))).toBe(false)
+  // But the App did change after its source arrived, so it is not said to be
+  // as it was.
+  expect(revisedAfter(refused, failedAt(refused, 1).progress)).toBe(true)
+  expect(revisedAfter(refused.slice(0, 2), failedAt(refused, 1).progress)).toBe(
+    false,
+  )
+  // The run stopped before the second ran.
+  const stopped = [...drafts, ...first]
+  expect(stateAt(stopped, 1)).toBe('unsaved')
+  expect(stateAt(stopped, 1, true)).toBe('checking')
+  expect(superseded(stopped, failedAt(stopped, 1))).toBe(false)
+  // The first refused and the second saved: still not a second attempt at it.
+  const second = [
+    ...drafts,
+    patchCall('a', { result: {}, isError: true }),
+    patchCall('b', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect(superseded(second, failedAt(second, 0))).toBe(false)
+})
+
+test('a later step’s App makes good on a failed patch', () => {
+  const retried = [
+    patchOf({ partId: 'p1', callId: 'm1' }),
+    patchCall('m1', { result: { saved: false } }),
+    patchOf({ partId: 'p2', callId: 'm2', step: 2 }),
+    patchCall('m2', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect(stateAt(retried, 0)).toBe('refused')
+  expect(superseded(retried, failedAt(retried, 0))).toBe(true)
+})
+
+test('a retry cut off before it ran leaves the refusal in view', () => {
+  const content = [
+    artifact('doc'),
+    patchOf({ partId: 'p2', callId: 'm2' }),
+    patchCall('m2', { result: { saved: false } }),
+    patchOf({ partId: 'p3', callId: 'm3', step: 2 }),
+  ]
+  expect(stateAt(content, 1)).toBe('refused')
+  expect(stateAt(content, 3)).toBe('unsaved')
+  expect(superseded(content, failedAt(content, 1))).toBe(false)
+})
+
+test('an engine that numbers no step is judged from the failed call on', () => {
+  const unnumbered = { step: undefined, callId: undefined }
+  const sameStep = [
+    patchOf({ ...unnumbered, partId: 'pa' }),
+    patchOf({ ...unnumbered, partId: 'pb' }),
+    patchCall('a', { result: { saved: true } }),
+    artifact('doc'),
+    patchCall('b', { result: {}, isError: true }),
+  ]
+  expect(superseded(sameStep, failedAt(sameStep, 1))).toBe(false)
+  const retried = [
+    patchOf(unnumbered),
+    patchCall('a', { result: {}, isError: true }),
+    patchCall('b', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect(superseded(retried, failedAt(retried, 0))).toBe(true)
 })
 
 test('a draft still running when its run has ended was stopped', () => {
