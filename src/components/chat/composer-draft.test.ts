@@ -297,10 +297,299 @@ describe('the provider projection', () => {
       '[data](data:text/html,x)',
       '[vb](vbscript:x)',
     ]) {
-      const [block] = importMarkdownBlocks(`see ${written} now`)
-      expect(block!.marks.filter((mark) => mark.mark === 'link')).toEqual([])
-      expect(projectComposerBlock(block!).text).toBe(`see ${written} now`)
+      const [spec] = importMarkdownBlocks(`see ${written} now`)
+      const marks = spec!.marks ?? []
+      expect(marks.filter((mark) => mark.mark === 'link')).toEqual([])
+      expect(
+        projectComposerBlock({
+          kind: 'paragraph',
+          text: spec!.text,
+          marks,
+          attrs: {},
+        }).text,
+      ).toBe(`see ${written} now`)
     }
+  })
+
+  test('a code span keeps its own edge backticks apart from the ones that close it', () => {
+    const code = (text: string) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: [{ start: 0, end: text.length, mark: 'code', value: true }],
+        attrs: {},
+      }).text
+    expect(code('xy')).toBe('`xy`')
+    expect(code('x`')).toBe('`` x` ``')
+    expect(code('`x')).toBe('`` `x ``')
+  })
+
+  test('a mark is written on the lines it covers and on no other', () => {
+    const quote = (start: number, end: number, kind = 'quote') =>
+      projectComposerBlock({
+        kind,
+        text: 'ab\ncd',
+        marks: [{ start, end, mark: 'bold', value: true }],
+        attrs: {},
+      }).text
+    expect(quote(3, 5)).toBe('> ab\n> **cd**')
+    expect(quote(0, 2)).toBe('> **ab**\n> cd')
+    // The line break itself is covered by neither line.
+    expect(quote(2, 3)).toBe('> ab\n> cd')
+    expect(quote(0, 5)).toBe('> **ab**\n> **cd**')
+    expect(quote(0, 5, 'list')).toBe('- **ab**\n- **cd**')
+  })
+
+  test('runs of one mark that touch are read back as one, so nothing is escaped that need not be', () => {
+    const run = (
+      text: string,
+      marks: Array<[number, number, string, unknown]>,
+    ) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: marks.map(([start, end, mark, value]) => ({
+          start,
+          end,
+          mark,
+          value,
+        })),
+        attrs: {},
+      }).text
+    expect(
+      run('ab*', [
+        [0, 1, 'bold', true],
+        [1, 2, 'bold', true],
+      ]),
+    ).toBe('**a****b**\\*')
+    expect(
+      run('abc*d*', [
+        [0, 2, 'bold', true],
+        [1, 3, 'bold', true],
+      ]),
+    ).toBe('**a****b****c**\\*d\\*')
+    // The same address is one link; another address is another link.
+    expect(
+      run('ab*c*', [
+        [0, 1, 'link', 'https://a.test'],
+        [1, 2, 'link', 'https://a.test'],
+      ]),
+    ).toBe('[ab](https://a.test)\\*c\\*')
+    expect(
+      run('ab*c*', [
+        [0, 1, 'link', 'https://a.test'],
+        [1, 2, 'link', 'https://b.test'],
+      ]),
+    ).toBe('[a](https://a.test)[b](https://b.test)\\*c\\*')
+    expect(
+      run('ab*c*', [
+        [0, 1, 'bold', true],
+        [1, 2, 'italic', true],
+      ]),
+    ).toBe('**a***b*\\*c\\*')
+  })
+
+  test('only the characters that would be read as Markdown are escaped, and a directive keeps its own brackets', () => {
+    const typed = (text: string) =>
+      projectComposerBlock({ kind: 'paragraph', text, marks: [], attrs: {} })
+        .text
+    // A directive that starts the text or follows a space is the app's own, and is written as it is.
+    expect(typed(':tool[recall] a_b_ *x*')).toBe(':tool[recall] a_b\\_ \\*x\\*')
+    expect(typed('see :tool[recall] *x*')).toBe('see :tool[recall] \\*x\\*')
+    // Inside a word, or followed by an address, it is text that looks like syntax.
+    expect(typed('x:tool[recall] a_b_ *x*')).toBe(
+      'x:tool[recall] a_b\\_ \\*x\\*',
+    )
+    expect(typed('see :tool[recall](x) *x*')).toBe(
+      'see :tool\\[recall](x) \\*x\\*',
+    )
+    expect(typed('*a* and *b*')).toBe('\\*a\\* and \\*b\\*')
+    expect(typed('snake_case_word and _x_')).toBe('snake_case_word and \\_x\\_')
+    expect(typed('a [b] c [d](e) f')).toBe('a \\[b] c \\[d](e) f')
+    expect(typed('a [b]( c')).toBe('a [b]( c')
+    // A backslash is doubled where it would escape what follows it, and left alone before a space.
+    expect(typed('a \\* b \\ c \\')).toBe('a \\\\* b \\ c \\\\')
+    expect(typed('a *b* \\')).toBe('a \\*b\\* \\\\')
+  })
+
+  test('a heading is its level in hashes, bounded, and carries its marks', () => {
+    const heading = (level: unknown, text = 't', marks: object[] = []) =>
+      projectComposerBlock({
+        kind: 'heading',
+        text,
+        marks: marks as never,
+        attrs: { level },
+      }).text
+    expect(heading(3)).toBe('### t')
+    expect(heading(2.7)).toBe('## t')
+    expect(heading(0)).toBe('# t')
+    expect(heading(-4)).toBe('# t')
+    expect(heading(9)).toBe('###### t')
+    expect(heading('x')).toBe('# t')
+    expect(heading(undefined)).toBe('# t')
+    const bold = (start: number, end: number) => [
+      { start, end, mark: 'bold', value: true },
+    ]
+    expect(heading(2, 'ab cd', bold(0, 2))).toBe('## **ab** cd')
+    expect(heading(2, 'ab cd', bold(3, 5))).toBe('## ab **cd**')
+  })
+
+  test('a mark that reaches over spaces, or past the text, or covers nothing, is written over its words only', () => {
+    const marked = (text: string, mark: string, start: number, end: number) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text,
+        marks: [{ start, end, mark, value: true }],
+        attrs: {},
+      }).text
+    expect(marked('  ab ', 'bold', 0, 5)).toBe('  **ab** ')
+    expect(marked(' \t ab', 'italic', 0, 5)).toBe(' \t *ab*')
+    expect(marked('snake_case *x*', 'bold', 5, 5)).toBe('snake_case \\*x\\*')
+    expect(marked('snake_case *x*', 'bold', 0, 10)).toBe(
+      '**snake_case** \\*x\\*',
+    )
+    // Two marks that stand apart leave the words between them as they are, and nothing is escaped that need not be.
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'snake_case *x*',
+        marks: [
+          { start: 0, end: 4, mark: 'bold', value: true },
+          { start: 6, end: 10, mark: 'bold', value: true },
+        ],
+        attrs: {},
+      }).text,
+    ).toBe('**snak**e_**case** \\*x\\*')
+    // The same mark stated twice, or one link twice over, is written once.
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'snake_case *x*',
+        marks: [
+          { start: 0, end: 10, mark: 'bold', value: true },
+          { start: 0, end: 10, mark: 'bold', value: true },
+        ],
+        attrs: {},
+      }).text,
+    ).toBe('**snake_case** \\*x\\*')
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'snake_case *x*',
+        marks: [
+          { start: 0, end: 10, mark: 'link', value: 'https://a.test' },
+          { start: 3, end: 6, mark: 'link', value: 'https://a.test' },
+        ],
+        attrs: {},
+      }).text,
+    ).toBe('[snake_case](https://a.test) \\*x\\*')
+  })
+
+  test('links in runs that touch, overlap or stand apart are written as the links they are, and nothing is escaped that need not be', () => {
+    const link = (...runs: Array<[number, number, string]>) =>
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'snake_case *x*',
+        marks: runs.map(([start, end, mark]) => ({
+          start,
+          end,
+          mark: mark === 'bold' ? 'bold' : 'link',
+          value: mark === 'bold' ? true : mark,
+        })),
+        attrs: {},
+      }).text
+    const a = 'https://a.test'
+    const b = 'https://b.test'
+    expect(link([0, 2, a], [2, 4, a])).toBe(`[snak](${a})e_case \\*x\\*`)
+    expect(link([2, 4, a], [0, 2, a])).toBe(`[snak](${a})e_case \\*x\\*`)
+    expect(link([0, 2, a], [1, 4, a])).toBe(`[snak](${a})e_case \\*x\\*`)
+    expect(link([0, 2, a], [2, 5, a], [5, 6, a])).toBe(
+      `[snake_](${a})case \\*x\\*`,
+    )
+    expect(link([0, 4, a], [4, 6, a])).toBe(`[snake_](${a})case \\*x\\*`)
+    expect(link([0, 2, a], [2, 4, b])).toBe(
+      `[sn](${a})[ak](${b})e_case \\*x\\*`,
+    )
+    expect(link([0, 1, a], [2, 4, a])).toBe(
+      `[s](${a})n[ak](${a})e_case \\*x\\*`,
+    )
+    expect(link([0, 2, a], [2, 4, 'bold'])).toBe(
+      `[sn](${a})**ak**e_case \\*x\\*`,
+    )
+  })
+
+  test('a kind the profile does not offer is written as its words, and a line that would start another block stands as typed', () => {
+    const kind = (name: string, text: string, marks: object[] = []) =>
+      projectComposerBlock({
+        kind: name,
+        text,
+        marks: marks as never,
+        attrs: {},
+      }).text
+    expect(kind('callout', 'a_b_ *x*')).toBe('a_b\\_ \\*x\\*')
+    expect(kind('mystery', 'a_b_ *x*')).toBe('a_b\\_ \\*x\\*')
+    expect(
+      kind('toggle', 'a_b_ *x*', [
+        { start: 0, end: 1, mark: 'bold', value: true },
+      ]),
+    ).toBe('**a**_b\\_ \\*x\\*')
+    // A second line that Markdown would read as a list is the person's own line, not a reason to escape the first.
+    expect(kind('paragraph', 'a\n* b *c*')).toBe('a\n* b *c*')
+    expect(kind('paragraph', 'a\n\n* b')).toBe('a\n\n* b')
+    expect(kind('quote', 'a *b*\n- c _d_')).toBe('> a *b*\n> - c _d_')
+    expect(kind('code', '*x*\n_y_')).toBe('```\n*x*\n_y_\n```')
+  })
+
+  test('a caret in a code block, an empty block or a marked word is placed in its projection and read back', () => {
+    const code = projectComposerBlock({
+      kind: 'code',
+      text: 'ab\ncd',
+      marks: [],
+      attrs: { language: 'ts' },
+    })
+    expect(code.text).toBe('```ts\nab\ncd\n```')
+    expect(
+      [0, 2, 3, 5].map((offset) => projectionOffset(code, offset)),
+    ).toEqual([6, 8, 9, 11])
+    expect(
+      [6, 8, 9, 11, 14].map((offset) => modelOffset(code, offset)),
+    ).toEqual([0, 2, 3, 5, 5])
+    const empty = projectComposerBlock({
+      kind: 'paragraph',
+      text: '',
+      marks: [],
+      attrs: {},
+    })
+    expect(projectionOffset(empty, 0)).toBe(0)
+    expect(modelOffset(empty, 0)).toBe(0)
+    const start = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'ab cd',
+      marks: [{ start: 0, end: 2, mark: 'bold', value: true }],
+      attrs: {},
+    })
+    expect(start.text).toBe('**ab** cd')
+    expect(
+      [0, 1, 2, 3, 5].map((offset) => projectionOffset(start, offset)),
+    ).toEqual([2, 3, 6, 7, 9])
+    expect(
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((offset) =>
+        modelOffset(start, offset),
+      ),
+    ).toEqual([0, 0, 0, 1, 2, 2, 2, 3, 4, 5])
+    const end = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'x ab',
+      marks: [{ start: 2, end: 4, mark: 'bold', value: true }],
+      attrs: {},
+    })
+    expect(end.text).toBe('x **ab**')
+    expect(
+      [0, 1, 2, 3, 4].map((offset) => projectionOffset(end, offset)),
+    ).toEqual([0, 1, 4, 5, 6])
+    expect(
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((offset) => modelOffset(end, offset)),
+    ).toEqual([0, 1, 2, 2, 2, 3, 4, 4, 4, 4])
   })
 
   test('a link with no target keeps its words and no syntax', () => {
