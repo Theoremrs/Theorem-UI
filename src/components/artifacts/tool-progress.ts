@@ -421,20 +421,24 @@ export function lostContact(message: {
 /**
  * Where in a message a later step than a failed call's begins. Steps are
  * numbered from 1 and each step's source arrives after the calls of the one
- * before it have run. An older engine numbers none: then it is whatever follows
- * the failed call.
+ * before it have run. An older engine numbers none: then only a draft that
+ * began after the failed call is known to be a later attempt, since the drafts
+ * of one step all arrive before any of its calls run.
  */
 function retriedFrom(
   content: ReadonlyArray<ContentPart>,
   progress: ToolProgress,
   index: number,
 ): number | undefined {
+  const parts = progressParts(content)
   if (progress.step > 0)
-    return progressParts(content).find(
+    return parts.find(
       (later) => later.index > index && later.progress.step > progress.step,
     )?.index
   const call = callOf(content, progress, index, undefined)
-  return call ? content.indexOf(call) : index
+  if (!call) return undefined
+  const ran = content.indexOf(call)
+  return parts.find((later) => later.index > ran)?.index
 }
 
 /**

@@ -1572,20 +1572,97 @@ test('tailRun resumes from the last applied sequence, signals reconnecting, and 
   })
 })
 
-test('a refused read of a run marks it lost, not stopped', async () => {
-  for (const status of [401, 403]) {
-    runEventHandlers = [() => Response.json({ code: 'refused' }, { status })]
-    const steps: ChatModelRunResult[] = []
-    await expect(
-      (async () => {
-        for await (const step of tailRun('run-refused', new AbortController().signal))
-          steps.push(step)
-      })(),
-    ).rejects.toThrow()
-    expect(steps.at(-1)?.metadata?.custom).toMatchObject({
-      theoremRunId: 'run-refused',
-      theoremReconnecting: true,
-    })
+const sse = (events: object[]) => () =>
+  new Response(ssePayload(events as Parameters<typeof ssePayload>[0]), {
+    headers: { 'content-type': 'text/event-stream' },
+  })
+const textPart = (seq: number, partId: string, text: string) => ({
+  seq,
+  sourceEventType: 'CHAT.MESSAGE.PART',
+  payload: { part: { partId, type: 'text', text } },
+})
+const running = () =>
+  Response.json({
+    schema: 'theorem.chat.run-snapshot/v1',
+    runId: 'run-1',
+    threadId: 'thread-1',
+    status: 'running',
+    terminal: false,
+    actor: 'agent',
+    events: [],
+    nextAfterSeq: 1,
+    hasMore: false,
+    undeliveredMessages: [],
+  })
+const refusal = (status: number) => () =>
+  Response.json({ code: 'refused' }, { status })
+/** What assistant-ui holds after each step: one without content changes none. */
+function replies(steps: ChatModelRunResult[]) {
+  let content: unknown[] = []
+  return steps.map(
+    (step) =>
+      (content = (step.content as unknown[] | undefined) ?? content).map(
+        (part) => (part as { text?: string }).text,
+      ),
+  )
+}
+async function refused(turn: AsyncIterable<ChatModelRunResult>) {
+  const steps: ChatModelRunResult[] = []
+  await expect(
+    (async () => {
+      for await (const step of turn) steps.push(step)
+    })(),
+  ).rejects.toThrow()
+  expect(steps.at(-1)?.metadata?.custom).toMatchObject({
+    theoremReconnecting: true,
+  })
+  return steps
+}
+
+test('a refused read of a run marks it lost, not stopped, and keeps the reply', async () => {
+  const dropped = sse([textPart(1, 'p1', 'Part one')])
+  // The refusal answers the reopened stream, then the run's snapshot.
+  for (const status of [401, 403, 404]) {
+    for (const [events, snapshot] of [
+      [[dropped, refusal(status)], [running]],
+      [[dropped], [refusal(status)]],
+    ] as const) {
+      runEventHandlers = [...events]
+      runSnapshotHandlers = [...snapshot]
+      const steps = await refused(
+        tailRun('run-refused', new AbortController().signal, {
+          baseDelayMs: 0,
+          sleep: async () => {},
+        }),
+      )
+      expect(replies(steps).at(-1)).toEqual(['Part one'])
+      expect(steps.at(-1)).not.toHaveProperty('content')
+    }
+  }
+  // Refused before anything was read: nothing replaces what is on screen.
+  runEventHandlers = [refusal(401)]
+  const steps = await refused(
+    tailRun('run-refused', new AbortController().signal, { recovering: true }),
+  )
+  expect(steps.every((step) => !('content' in step))).toBe(true)
+})
+
+test('a replay after a dropped send shows nothing less than the reply already held', async () => {
+  const first = textPart(1, 'p1', 'Part one')
+  const second = textPart(2, 'p2', 'Part two')
+  const started = { seq: 0, sourceEventType: 'RUN.STARTED', payload: {} }
+  for (const replayed of [[started], [first]]) {
+    runEventHandlers = [sse([first, second]), sse(replayed), refusal(401)]
+    runSnapshotHandlers = [running]
+    const shown = replies(
+      await refused(
+        runTurn(`thread-${crypto.randomUUID()}`, options('Hello')),
+      ),
+    )
+    const whole = shown.findIndex((reply) => reply.length === 2)
+    expect(whole).toBeGreaterThanOrEqual(0)
+    for (const reply of shown.slice(whole))
+      expect(reply).toEqual(['Part one', 'Part two'])
   }
 })
 

@@ -516,9 +516,18 @@ test('an engine that numbers no step is judged from the failed call on', () => {
     patchCall('b', { result: {}, isError: true }),
   ]
   expect(superseded(sameStep, failedAt(sameStep, 1))).toBe(false)
-  const retried = [
-    patchOf(unnumbered),
+  const firstRefused = [
+    patchOf({ ...unnumbered, partId: 'pa' }),
+    patchOf({ ...unnumbered, partId: 'pb' }),
     patchCall('a', { result: {}, isError: true }),
+    patchCall('b', { result: { saved: true } }),
+    artifact('doc'),
+  ]
+  expect(superseded(firstRefused, failedAt(firstRefused, 0))).toBe(false)
+  const retried = [
+    patchOf({ ...unnumbered, partId: 'pa' }),
+    patchCall('a', { result: {}, isError: true }),
+    patchOf({ ...unnumbered, partId: 'pb' }),
     patchCall('b', { result: { saved: true } }),
     artifact('doc'),
   ]

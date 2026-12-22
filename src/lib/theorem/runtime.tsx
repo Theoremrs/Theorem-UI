@@ -325,6 +325,11 @@ export type TailRunOptions = {
   maxDelayMs?: number
   /** Starting durable sequence cursor; 0 replays from the start of the run. */
   afterSeq?: number
+  /**
+   * The event the reply on screen already reaches. A replay replaces nothing
+   * until it has read that far again.
+   */
+  shownSeq?: number
   /** The client is resuming a stream that failed before it could settle. */
   recovering?: boolean
   /** Clock override for deterministic tests. */
@@ -507,6 +512,14 @@ export async function* tailRun(
     },
   })
 
+  const shownSeq = options.shownSeq ?? 0
+  // A step without `content` leaves the reply on screen as it is; an empty or
+  // shorter one would replace it.
+  const held = () => {
+    const content = parts.size > 0 && lastSeq >= shownSeq ? contentOf(parts) : []
+    return content.length > 0 ? { content } : {}
+  }
+
   const applyEvent = (
     event: Theorem.RunEvent,
   ): { yieldStep?: ChatModelRunResult; terminalStatus?: RunStatus } => {
@@ -531,7 +544,7 @@ export async function* tailRun(
           payload: part,
         })
         yieldStep = {
-          content: contentOf(parts),
+          ...held(),
           metadata: stepMetadata(false),
         }
       }
@@ -544,7 +557,7 @@ export async function* tailRun(
         // message without touching the parts, so the reply gains its
         // durable name without reflow.
         yieldStep = {
-          content: contentOf(parts),
+          ...held(),
           metadata: stepMetadata(false),
         }
       }
@@ -570,7 +583,7 @@ export async function* tailRun(
     }
     if (!yieldStep && wasReconnecting) {
       yieldStep = {
-        content: contentOf(parts),
+        ...held(),
         metadata: stepMetadata(false),
       }
     }
@@ -598,7 +611,7 @@ export async function* tailRun(
       if (abortSignal.aborted) return
       if (!isRetryableTailError(error)) {
         // The read was refused, which says nothing about how the run ended.
-        yield { content: contentOf(parts), metadata: stepMetadata(true) }
+        yield { metadata: stepMetadata(true) }
         throw error
       }
       lastError = error
@@ -608,7 +621,7 @@ export async function* tailRun(
     if (abortSignal.aborted) return
     if (status) {
       yield {
-        content: contentOf(parts),
+        ...held(),
         metadata: stepMetadata(false),
         status,
       }
@@ -640,7 +653,7 @@ export async function* tailRun(
         }
         if (status) {
           yield {
-            content: contentOf(parts),
+            ...held(),
             metadata: stepMetadata(false),
             status,
           }
@@ -648,7 +661,7 @@ export async function* tailRun(
         }
         if (snapshot.terminal && !snapshot.hasMore) {
           yield {
-            content: contentOf(parts),
+            ...held(),
             metadata: stepMetadata(false),
             status: statusFromSnapshot(snapshot.status, interrupted),
           }
@@ -660,7 +673,7 @@ export async function* tailRun(
       if (abortSignal.aborted) return
       if (!isRetryableTailError(error)) {
         // The read was refused, which says nothing about how the run ended.
-        yield { content: contentOf(parts), metadata: stepMetadata(true) }
+        yield { metadata: stepMetadata(true) }
         throw error
       }
       lastError = error
@@ -682,7 +695,7 @@ export async function* tailRun(
     if (!reconnecting) {
       reconnecting = true
       yield {
-        content: contentOf(parts),
+        ...held(),
         metadata: stepMetadata(true),
       }
     }
@@ -710,11 +723,12 @@ async function* resumeLiveRun(
   abortSignal: AbortSignal,
   threadId: string,
   recovering = false,
+  shownSeq = 0,
 ): AsyncGenerator<ChatModelRunResult, void> {
   let settled = false
   noteLiveRun(threadId, runId)
   try {
-    for await (const result of tailRun(runId, abortSignal, { recovering })) {
+    for await (const result of tailRun(runId, abortSignal, { recovering, shownSeq })) {
       if (result.status) settled = true
       yield result
     }
@@ -1061,12 +1075,14 @@ export async function* runTurn(
     return
   }
   let runId: string | undefined
+  let shownSeq = 0
   let didAccept = false
   try {
     for await (const step of result) {
       const custom = step.metadata?.custom as
-        { theoremRunId?: string } | undefined
+        { theoremRunId?: string; theoremCursor?: number } | undefined
       runId = custom?.theoremRunId ?? runId
+      if (step.content?.length) shownSeq = custom?.theoremCursor ?? shownSeq
       if (!didAccept && runId) {
         noteLiveRun(threadId, runId)
         accepted?.()
@@ -1084,7 +1100,7 @@ export async function* runTurn(
     // An accepted run can always be tailed without sending its message again.
     if (signal.aborted) throw error
     if (runId) {
-      yield* resumeLiveRun(runId, signal, threadId, true)
+      yield* resumeLiveRun(runId, signal, threadId, true, shownSeq)
       return
     }
     const hasJournal = pendingSendKey(threadId) !== undefined
@@ -1126,7 +1142,7 @@ export async function* timed(turn: AsyncIterable<ChatModelRunResult>): AsyncGene
   let toolCallCount = 0
   for await (const step of turn) {
     totalChunks += 1
-    toolCallCount = (step.content ?? []).filter((part) => part.type === 'tool-call').length
+    if (step.content) toolCallCount = step.content.filter((part) => part.type === 'tool-call').length
     yield step
   }
   yield { metadata: { timing: { streamStartTime, totalStreamTime: Date.now() - streamStartTime, totalChunks, toolCallCount } } }
