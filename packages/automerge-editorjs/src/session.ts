@@ -391,7 +391,18 @@ export class PageSession {
       this.pending.structure ||= change.structure
       return
     }
-    for (const listener of this.listeners) listener(change)
+    // Every listener is told, whatever an earlier one does: a listener that threw would otherwise keep the
+    // ones registered after it (the one that sends the page) from ever hearing of a change already made.
+    // The first error is thrown once all have heard.
+    let failure: { error: unknown } | undefined
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(change)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+    if (failure !== undefined) throw failure.error
   }
 
   private refuseInBatch(what: string): void {
@@ -1031,19 +1042,29 @@ export class PageSession {
       return result
     } finally {
       this.depth -= 1
-      if (!done) {
-        this.rollback(from)
-        if (outer) this.redoStack = redoBefore
+      try {
+        if (!done) this.rollback(from)
+      } finally {
+        if (!done && outer) this.redoStack = redoBefore
+        if (outer) this.endOuter(done, keepOpen)
       }
-      if (outer) {
-        // Written under this batch's label, before anything can read the page and write it under none.
-        if (this.queue.length > 0) this.writeQueue()
-        const change = this.pending as PageChange
-        this.pending = null
-        this.label = null
-        if (!done || !keepOpen) this.closeGroup()
-        if (change.blocks.size > 0 || change.structure) this.emit(change)
-      }
+    }
+  }
+
+  /**
+   * The end of the outermost batch: what it queued is written (under its label, before anything can read the
+   * page and write it under none), and what it changed is announced. Each step runs whatever the one before
+   * it did, so a failure in one cannot leave the batch open or what was written unannounced.
+   */
+  private endOuter(done: boolean, keepOpen: boolean): void {
+    try {
+      if (this.queue.length > 0) this.writeQueue()
+    } finally {
+      const change = this.pending as PageChange
+      this.pending = null
+      this.label = null
+      if (!done || !keepOpen) this.closeGroup()
+      if (change.blocks.size > 0 || change.structure) this.emit(change)
     }
   }
 
