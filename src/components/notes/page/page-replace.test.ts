@@ -17,6 +17,8 @@ import { anchors, replaceBlocks } from './page-replace'
 
 const capabilities = pageCapabilities(registrationJson)
 const LONG = 5000
+/** Far above what these take (a few hundred ms), so a busy machine does not fail them; the cost is held by the reads counted below. */
+const LIMIT_MS = 20_000
 const spec = (index: number, text = `Block number ${index}`): BlockSpec => ({
   id: `b${index}`,
   kind: 'paragraph',
@@ -64,7 +66,7 @@ describe('replacing a long page by a changed copy of itself', () => {
     expect(texts(session)[2500]).toBe('Changed in the middle')
     expect(texts(session)).toHaveLength(LONG)
     expect(kept).toHaveLength(LONG)
-    expect(ms).toBeLessThan(2000)
+    expect(ms).toBeLessThan(LIMIT_MS)
   })
 
   test('5,000 blocks with a change near each end: the blocks between stay, and it is quick', () => {
@@ -79,7 +81,7 @@ describe('replacing a long page by a changed copy of itself', () => {
     // Only the two blocks changed were written again: every other block is the block it was.
     expect(kept).toHaveLength(LONG)
     expect(kept.slice(6, 4994).every((id, index) => id === `b${index + 6}`)).toBe(true)
-    expect(ms).toBeLessThan(2000)
+    expect(ms).toBeLessThan(LIMIT_MS)
   })
 
   test('5,000 blocks with a block taken out of the middle and another put in', () => {
@@ -89,7 +91,39 @@ describe('replacing a long page by a changed copy of itself', () => {
     const { session, kept, ms } = replaced(specs(), to)
     expect(texts(session)).toEqual(to.map((block) => block.text))
     expect(kept).toHaveLength(LONG - 1)
-    expect(ms).toBeLessThan(3000)
+    expect(ms).toBeLessThan(LIMIT_MS)
+  })
+})
+
+describe('what comparing a long page costs', () => {
+  /** `list` that counts every element read, so the work is measured, not the clock. */
+  const counted = (list: string[]) => {
+    const reads = { count: 0 }
+    const proxy = new Proxy(list, {
+      get(target, name, receiver) {
+        if (typeof name === 'string' && /^\d+$/.test(name)) reads.count += 1
+        return Reflect.get(target, name, receiver) as unknown
+      },
+    })
+    return { proxy, reads }
+  }
+  const blocks = (changes: Record<number, string> = {}) =>
+    Array.from({ length: LONG }, (_, index) => changes[index] ?? `block ${index}`)
+
+  test('one change in 5,000 blocks reads each block about once, not 25 million table cells', () => {
+    const old = counted(blocks())
+    const now = counted(blocks({ 2500: 'changed' }))
+    const pairs = anchors(old.proxy, now.proxy)
+    expect(pairs).toHaveLength(LONG - 1)
+    expect(old.reads.count + now.reads.count).toBeLessThan(LONG * 6)
+  })
+
+  test('a change near each end of 5,000 blocks costs in step with the page, and keeps the blocks between', () => {
+    const old = counted(blocks())
+    const now = counted(blocks({ 5: 'near the start', 4994: 'near the end' }))
+    const pairs = anchors(old.proxy, now.proxy)
+    expect(pairs).toHaveLength(LONG - 2)
+    expect(old.reads.count + now.reads.count).toBeLessThan(LONG * 40)
   })
 })
 
