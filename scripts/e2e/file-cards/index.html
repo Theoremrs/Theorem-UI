@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>File handlers over an in-memory file client</title>
+<style>
+  html, body, #root { height: 100%; margin: 0; }
+  body { background: var(--color-canvas, #fff); color: var(--color-ink, #111); }
+  #bar { position: fixed; top: 0; right: 0; z-index: 50; display: flex; gap: 6px; padding: 4px; }
+  #panel { position: fixed; inset: 36px 0 0 0; }
+</style>
+<div id="bar"></div>
+<div id="panel"><div id="root" style="height: 100%"></div></div>
+<script type="module" src="./main.tsx"></script>

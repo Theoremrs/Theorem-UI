@@ -10,7 +10,12 @@
 // is a block of its own source, edited as text. It writes only on the person's own edits (local, undo,
 // redo), never on opening, and a block they did not change is written as the source it was read from.
 import EditorJS from '@editorjs/editorjs'
-import { PageSession, blockView, mountPage, pageCapabilities } from '@theorem/automerge-editorjs'
+import {
+  PageSession,
+  blockView,
+  mountPage,
+  pageCapabilities,
+} from '@theorem/automerge-editorjs'
 import type { PageBinding } from '@theorem/automerge-editorjs'
 import { createEditorJsController } from 'editorjs-cn/controller'
 import type { EditorJsController, EditorJsLike } from 'editorjs-cn/controller'
@@ -72,6 +77,9 @@ function open(markdown: string): { session: PageSession; map: SourceMap } {
   return { session, map: sourceMap(markdown, spans, pageBlocks(session.doc)) }
 }
 
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
+
 export function StructuredBlocksEditor({
   body,
   readOnly = false,
@@ -94,6 +102,8 @@ export function StructuredBlocksEditor({
 
   const [externalEpoch, setExternalEpoch] = useState(0)
   const [controller, setController] = useState<EditorJsController>()
+  // Why the card could not be opened as blocks: said, with its text, rather than drawn as nothing.
+  const [failure, setFailure] = useState<string>()
 
   // Rebuild the in-memory page only when `body` changes externally (e.g. disk edit), never on our own echo.
   useEffect(() => {
@@ -112,7 +122,14 @@ export function StructuredBlocksEditor({
     let stopChange: (() => void) | null = null
     let stopLeaving: (() => void) | null = null
 
-    const { session, map } = open(lastBodyRef.current)
+    let opened: ReturnType<typeof open>
+    try {
+      opened = open(lastBodyRef.current)
+    } catch (error) {
+      queueMicrotask(() => setFailure(messageOf(error)))
+      return
+    }
+    const { session, map } = opened
     const localOwner = pageOwner({
       session,
       capabilities: CAPABILITIES,
@@ -137,6 +154,7 @@ export function StructuredBlocksEditor({
         localOwner.dispose()
         return
       }
+      setFailure(undefined)
       binding = mounted
       bindingRef.current = mounted
       localOwner.bind(mounted)
@@ -184,16 +202,15 @@ export function StructuredBlocksEditor({
           const after =
             at.replace !== null && replace === null ? at.replace : at.after
           return Promise.resolve(
-            localOwner.insert(
-              kind,
-              { ...(data ?? {}) },
-              { after, replace },
-            ),
+            localOwner.insert(kind, { ...(data ?? {}) }, { after, replace }),
           )
         },
       })
       setController(made)
-    })()
+    })().catch((error: unknown) => {
+      // Not opened: the person is told, and the card keeps its text as it is.
+      if (!abort.signal.aborted) setFailure(messageOf(error))
+    })
 
     return () => {
       abort.abort()
@@ -223,6 +240,15 @@ export function StructuredBlocksEditor({
       onBlurCapture={() => bindingRef.current?.flush()}
     >
       <div ref={holderRef} />
+      {failure !== undefined && (
+        <div role="alert" className="text-xs">
+          <p className="text-error-ink">
+            This card could not be opened as blocks: {failure}. Its text is kept
+            as it is.
+          </p>
+          <pre className="mt-2 whitespace-pre-wrap text-ink-muted">{body}</pre>
+        </div>
+      )}
       {controller && !readOnly && (
         <Editorcn controller={controller} icons={NOTE_ICONS}>
           <BubbleMenu />
