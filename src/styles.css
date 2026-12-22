@@ -2489,21 +2489,26 @@
   margin-inline: 0;
   padding-bottom: 96px;
 }
+.theorem-note.note-engine {
+  /* The page's margin beside its text: what the fold chevrons and handles sit in. */
+  --note-gutter: 48px;
+}
 .theorem-note.note-engine .ce-block__content,
 .theorem-note.note-engine .ce-toolbar__content {
   max-width: calc(var(--container-note) + 96px);
   margin-inline: auto;
-  padding-inline: 48px;
+  padding-inline: var(--note-gutter);
 }
 /* A page in a notes workspace pane: the margins grow with the pane, exactly as
    the prose column does, so a half-width pane keeps a full reading line. */
-.theorem-note.note-page.note-engine .ce-block__content,
-.theorem-note.note-page.note-engine .ce-toolbar__content {
-  padding-inline: clamp(20px, 8cqi, 72px);
+.theorem-note.note-page.note-engine {
+  --note-gutter: clamp(20px, 12cqi, 80px);
+}
+.theorem-note.note-page.record-page.note-engine {
+  --note-gutter: 0px;
 }
 .theorem-note.note-page.record-page.note-engine .ce-block__content {
   max-width: none;
-  padding-inline: 0;
 }
 [data-page-width='wide']
   .theorem-note.note-page.note-engine
@@ -3022,6 +3027,11 @@
   max-inline-size: calc(100cqi - 1rem);
 }
 
+/* A heading's fold chevron sits against its text: the handle pair steps left of it, so the mouse reaches both. */
+.theorem-note.note-engine:has(.ce-block.note-foldable:hover) .ec-block-handle {
+  translate: -20px 0;
+}
+
 /* Editorcn's popups and handles take the app's surfaces, not the system's light or dark. */
 .theorem-note.note-engine {
   --editorcn-surface: var(--popover);
@@ -3042,8 +3052,9 @@
 
 .note-page-holder .note-fold-chevron {
   position: absolute;
-  /* Inside the gutter even in a narrow pane, where the page's margin is 20px: it is never under a neighbour. */
-  inset-inline-start: -1.2rem;
+  /* In the gutter beside the text (positioned from the content's edge, which is the page's own edge): in a
+     narrow pane, where the margin is 20px, it fills the margin; it is never outside the pane. */
+  inset-inline-start: max(0px, calc(var(--note-gutter, 20px) - 1.3rem));
   inset-block-start: 0.25em;
   display: inline-flex;
   align-items: center;

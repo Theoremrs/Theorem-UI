@@ -402,12 +402,13 @@ async function blockCards(size, scheme) {
     await page.waitForTimeout(800)
     const pressed = await gallery.getAttribute('aria-pressed')
     check(`3 Gallery is pressed after it is pressed (${tag})`, pressed === 'true', String(pressed))
-    await page.waitForTimeout(3500)
+    await page.waitForTimeout(5000)
     await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
     await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
-    await page.waitForTimeout(3500)
     const after = page.locator('[data-note-engine]:visible [data-collection-block]')
-    check(`3 after a reload there is still one card, in Gallery (${tag})`, (await after.count()) === 1 && (await after.getByRole('button', { name: 'Gallery', exact: true }).getAttribute('aria-pressed')) === 'true')
+    await after.first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {})
+    await page.waitForTimeout(1500)
+    check(`3 after a reload there is still one card, in Gallery (${tag})`, (await after.count()) === 1 && (await after.getByRole('button', { name: 'Gallery', exact: true }).getAttribute('aria-pressed')) === 'true', `${await after.count()} cards`)
   } else check(`3 the card has a Gallery button (${tag})`, false)
 
 
@@ -427,16 +428,14 @@ async function blockCards(size, scheme) {
 
 const wanted = (section) => ONLY('SURFACE_ONLY')?.includes(section) ?? true
 
+// A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
+await page.setViewportSize({ width: 1440, height: 900 })
+await newNote()
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 for (const size of SIZES) {
   for (const scheme of SCHEMES) {
     await look(size, scheme)
-    if (!(await page.locator(EDITABLE).count())) {
-      // A phone's toolbar has no New on screen (the shell's part): make the note on a desktop, then come back.
-      await page.setViewportSize({ width: 1440, height: 900 })
-      await newNote()
-      await look(size, scheme)
-    }
     if (wanted('toolbar')) await selectionToolbar(size, scheme)
     if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
     if (wanted('handles')) await handles(size, scheme)
@@ -511,7 +510,10 @@ async function canvasCards() {
       await shot('5-canvas', size, scheme)
     }
   }
-  await look(SIZES[0], 'dark')
+  await look({ name: '1440', width: 1440, height: 900 }, 'dark')
+  // The canvas keeps the pan and zoom it had at phone width: bring every card into view, as a person would.
+  await page.getByRole('button', { name: /fit view/i }).click().catch(() => {})
+  await page.waitForTimeout(1500)
   const pictures = await page.evaluate(() => [...document.querySelectorAll('.react-flow__node')].map((n) => [...n.querySelectorAll('img')].map((i) => i.naturalWidth)))
   check('5 an image card draws its picture', (pictures[1] ?? []).some((w) => w > 0), JSON.stringify(pictures))
   check('5 a card with text and a picture draws the picture too', (pictures[2] ?? []).some((w) => w > 0), JSON.stringify(pictures))
