@@ -398,6 +398,9 @@ export function pointAt(
     }
     if (node.nodeType === 1 && node !== root && isAtom(node as Element)) {
       const length = node.textContent?.length ?? 0
+      // A box with no text (a checklist item's check box) is no place to put a caret: the point after it is
+      // the same offset, and the one before it is where text typed goes before the box.
+      if (length === 0 && (node as Element).getAttribute('contenteditable') === 'false') return null
       const parent = node.parentNode!
       const index = Array.from(parent.childNodes).indexOf(node as ChildNode)
       if (remaining === 0) return { node: parent, offset: index }
