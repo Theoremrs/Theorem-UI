@@ -8,7 +8,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
 import * as A from '@automerge/automerge'
-import type { PageRoot } from '@theorem/automerge-editorjs'
 import type { SyncScope } from '@/lib/sync'
 import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
