@@ -81,6 +81,8 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
     onRead: undefined as (() => Response | undefined) | undefined,
     /** Holds back the answer to "who is signed in". */
     slow: undefined as Promise<void> | undefined,
+    /** Runs as "who is signed in" arrives, before it is answered. */
+    onBootstrap: undefined as (() => void) | undefined,
     /** Why the server would refuse a turn on the active generation. */
     unavailable: undefined as string | undefined,
     /** A server that does not check who the request expected to be. */
@@ -162,6 +164,7 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
   ) => {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
+    if (pathname.endsWith('/bootstrap')) state.onBootstrap?.()
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       await state.slow
@@ -555,6 +558,23 @@ for (const ignoresExpected of [false, true])
     expect(client.getQueryData(ownerKey('alice'))).toBeUndefined()
     expect(server.writes).toEqual([])
   })
+
+test('a switch and back within one read never brings the other account’s words', async () => {
+  const server = serve({ alice: ['Alice private.'], bob: ['Bob private.'] })
+  const { container, client } = await settings()
+  server.state.signedIn = 'bob'
+  // Back before anyone asks who is signed in, so only the reads themselves
+  // were ever made under the other account.
+  server.state.onBootstrap = () => (server.state.signedIn = 'alice')
+  await act(async () => {
+    await client.refetchQueries()
+  })
+  await said(container, 'the request was refused')
+  expect(container.textContent).not.toContain('Bob')
+  expect(
+    JSON.stringify(client.getQueryData(ownerKey('alice')) ?? null),
+  ).not.toContain('Bob')
+})
 
 test('a save made after an unnoticed switch is not sent', async () => {
   const server = serve({ alice: [], bob: [] })
