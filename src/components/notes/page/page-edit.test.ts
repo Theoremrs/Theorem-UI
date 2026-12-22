@@ -272,7 +272,7 @@ describe('restoring a revision of a page', () => {
   test('brings back what it showed, every block under its own id, as one undo step', () => {
     const old = original()
     const session = new PageSession(
-      A.clone(old, { actor: '0101' }) as PageDocument,
+      A.clone<PageRoot>(old, { actor: '0101' }),
     )
     session.batch('later edits', (s) => {
       s.deleteText('h', 0, 4)
@@ -301,7 +301,7 @@ describe('restoring a revision of a page', () => {
   test('a block whose kind the registry cannot convert back returns under a new id', () => {
     const old = original()
     const later = A.change(
-      A.clone(old, { actor: '0202' }) as PageDocument,
+      A.clone<PageRoot>(old, { actor: '0202' }),
       (doc) => {
         setKind(doc, 'd', 'paragraph')
       },
@@ -322,7 +322,7 @@ describe('restoring a revision of a page', () => {
   test('an unchanged page is left alone: nothing is written', () => {
     const old = original()
     const session = new PageSession(
-      A.clone(old, { actor: '0303' }) as PageDocument,
+      A.clone<PageRoot>(old, { actor: '0303' }),
     )
     const heads = session.heads()
     session.batch('restore', (s) => restorePage(s, old, CAPABILITIES))
@@ -334,7 +334,7 @@ describe('restoring a revision of a page', () => {
 test('a restored page survives a save and load', () => {
   const old = original()
   const session = new PageSession(
-    A.clone(old, { actor: '0404' }) as PageDocument,
+    A.clone<PageRoot>(old, { actor: '0404' }),
   )
   session.batch('edit', (s) => s.trashBlock('h'))
   session.batch('restore', (s) => restorePage(s, old, CAPABILITIES))

@@ -7,7 +7,7 @@ import {
   createPage,
   pageCapabilities,
 } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import { capturedRegistration } from '@/lib/pages/registry/captured'
 import { noteKey, primeNote } from '@/lib/theorem/notes'
 import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
@@ -16,7 +16,6 @@ import type { FakeRoutes } from '@/stories/fake-theorem'
 import { render } from '../../../../test/blocks/render'
 import type { Highlight } from './highlights'
 import { appendHighlightBlock, pageHighlights } from './page-highlights'
-import type { PageRoot } from '@theorem/automerge-editorjs'
 
 export const SCHEMA = 'theorem-files/1'
 
@@ -103,9 +102,7 @@ export function seedPageNote(
   highlights: readonly Highlight[] = [],
 ) {
   const session = new PageSession(createPage('media-test'))
-  const capabilities = pageCapabilities(
-    capturedRegistration() as unknown as RegistrationLike,
-  )
+  const capabilities = pageCapabilities(capturedRegistration())
   session.createBlock('p0', { kind: 'paragraph', text: 'Notes' }, null, {
     at: 'last',
   })

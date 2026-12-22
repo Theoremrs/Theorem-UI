@@ -15,7 +15,6 @@ import registrationJson from '../../../../src/lib/pages/registry/blocks-registra
 import { NOTE_KINDS } from './kind-tools'
 import { referenceOf, tableRows } from './kind-views'
 import { NotePageEditor } from './note-page-editor'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import {
   closeEngineDocuments as closePageDocuments,
   openEngineDocument as openPageDocument,
@@ -33,7 +32,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         createLocalStore({ directory: account, account, open: async () => database }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }

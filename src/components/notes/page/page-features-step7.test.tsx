@@ -6,9 +6,8 @@ import {
   createBlock,
   createPage,
   marksOf,
-  outline,
+  outline, pageCapabilities 
 } from '@theorem/automerge-editorjs'
-import type { RegistrationLike } from '@theorem/automerge-editorjs'
 import { act, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { useDocumentAsks } from '@/lib/documents/ask-store'
@@ -21,7 +20,6 @@ import type { TaskView } from '@/lib/theorem/notes-index/tasks'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
-import { pageCapabilities } from '@theorem/automerge-editorjs'
 import { NotePageEditor } from './note-page-editor'
 import { pageAsksKey } from './page-asks'
 import { closeEngineDocuments as closePageDocuments } from '../engine/document'
@@ -32,7 +30,7 @@ const DOCUMENT = 'note-page-step7'
 const TARGET_DOC = 'note-page-target'
 const PANE = 'pane-step7'
 const capabilities = pageCapabilities(
-  registrationJson as unknown as RegistrationLike,
+  registrationJson,
 )
 
 function depsFor(server: PagesServer): PageDocumentDeps {
@@ -48,7 +46,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -58,7 +56,7 @@ function noteOf(server: PagesServer, id = DOCUMENT): Note {
     documentId: id,
     title: 'Source Note',
     markdown: '',
-    revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+    revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable: true,

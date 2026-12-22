@@ -30,7 +30,7 @@ function depsFor(server: PagesServer): PageDocumentDeps {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
 }
@@ -40,7 +40,7 @@ function noteOf(server: PagesServer, editable = true): Note {
     documentId: DOCUMENT,
     title: 'Note',
     markdown: 'Body',
-    revision: { position: 1n, contentDigest: 'sha256:x' } as Note['revision'],
+    revision: { position: 1n, contentDigest: 'sha256:x' },
     canonical: A.save(server.doc),
     documentKind: 'authored',
     editable,

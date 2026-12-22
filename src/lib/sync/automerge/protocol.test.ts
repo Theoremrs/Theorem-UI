@@ -323,7 +323,7 @@ describe('a cursor the server can no longer place bootstraps', () => {
           code: 'stale_update_cursor',
           status: 412,
           title: 'The cursor is not one this page holds',
-        } as Theorem.DocumentProblem,
+        },
       })
     }
     here.server.write(BLOCK, 'B')

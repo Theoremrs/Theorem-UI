@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import * as A from '@automerge/automerge'
 import { blockView, createBlock, outline } from '@theorem/automerge-editorjs'
-import type { PageDocument, RegistrationLike } from '@theorem/automerge-editorjs'
+import type { PageDocument } from '@theorem/automerge-editorjs'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { pagesServer, seedPage } from '@/lib/sync/automerge/test-pages'
@@ -74,7 +74,7 @@ async function mount(editable = true) {
         }),
       scope: async () => ({ account: 't1:p1', tenant: 't1' }),
     },
-    registration: async () => registrationJson as unknown as RegistrationLike,
+    registration: async () => registrationJson,
     csrfToken: async () => server.csrf,
   }
   const note: Note = {
