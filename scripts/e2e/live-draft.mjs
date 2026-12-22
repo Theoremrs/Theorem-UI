@@ -321,14 +321,22 @@ const toolCall = (callId, toolName) => ({
   safeArguments: { title: 'Dune field' },
 })
 
-const toolResult = (callId, toolName, status = 'completed') => ({
+// A result as the server sends it: the call completes, and the receipt's
+// `saved` says whether a revision was kept.
+const toolResult = (callId, toolName, receipt = { saved: true }) => ({
   type: 'tool_result',
   partId: `${callId}-result`,
   toolCallId: `tc-${callId}`,
   providerCallId: callId,
   toolName,
-  safeOutput: { status },
-  status,
+  safeOutput: receipt,
+  status: 'complete',
+})
+
+/** A call that came back as an error. */
+const toolError = (callId, toolName) => ({
+  ...toolResult(callId, toolName, { error: 'the edit did not apply' }),
+  status: 'failed',
 })
 
 // ---------------------------------------------------------------- the browser
@@ -423,6 +431,12 @@ const emit = async (threadId, ...parts) => {
 const end = (threadId, type) => control('end', { threadId, type })
 const save = (documentId, html) =>
   control('document', { documentId, title: 'Dune field', html })
+
+/** Every frame the page holds, whatever runs in it: an App runs in one. */
+const frames = () =>
+  page
+    .frames()
+    .filter((frame) => frame !== page.mainFrame() && !frame.isDetached()).length
 
 /** The app on screen: the frame a person is using, never a standby one. */
 async function running() {
@@ -561,10 +575,7 @@ scenarios.write = async () => {
     (await draft.locator('iframe, canvas, script, img').count()) === 0 &&
       /onerror/.test(await draft.innerText()),
   )
-  check(
-    'no app frame exists while it is written',
-    (await running()) === undefined,
-  )
+  check('no frame exists while it is written', frames() === 0, `${frames()}`)
   await shot('write-1-draft')
   for (const [bytes, lines, modules] of [
     [6200, 180, 1],
@@ -614,7 +625,7 @@ scenarios.write = async () => {
   await until('the complete draft', async () =>
     /not running until Theorem accepts it/.test(await words(DRAFT)),
   )
-  check('a complete draft is still not usable', (await running()) === undefined)
+  check('a complete draft is still not usable', frames() === 0, `${frames()}`)
   // By now the image in the preview would have failed to load and run.
   const marks = []
   for (const frame of page.frames())
@@ -636,6 +647,8 @@ scenarios.write = async () => {
   timings.firstUsableFromArtifactMs = app.session.readyAt - accepted
   timings.firstUsableFromPromptMs = app.session.readyAt - asked
   await gone(DRAFT)
+  // The control for the frame counts above: it does see a finished App.
+  check('control: the finished app runs in a frame', frames() > 0)
   check(
     'PlayCanvas drew the scene',
     app.session.drawn > 0,
@@ -808,7 +821,7 @@ scenarios.patchFails = async () => {
         'patch-fails',
         patching(documentId, { step: 2, status: 'complete', streaming: false }),
         toolCall(`patch-call-${documentId}-2`, 'patch_app'),
-        toolResult(`patch-call-${documentId}-2`, 'patch_app', 'failed'),
+        toolError(`patch-call-${documentId}-2`, 'patch_app'),
         text('That edit did not apply.'),
       )
       await until('the failure notice', async () =>
@@ -842,7 +855,7 @@ scenarios.patchRetry = async () => {
       'patch-retried',
       patching(documentId, { step: 2, status: 'complete', streaming: false }),
       toolCall(`patch-call-${documentId}-2`, 'patch_app'),
-      toolResult(`patch-call-${documentId}-2`, 'patch_app', 'failed'),
+      toolError(`patch-call-${documentId}-2`, 'patch_app'),
     )
     await until('the failure notice', async () =>
       /not applied/.test(await words(NOTICE)),
@@ -867,6 +880,47 @@ scenarios.patchRetry = async () => {
   )
   await touch()
   await shot('patch-retried-2-new-revision')
+}
+
+// The server's build check refused the edit: the call completes, unsaved.
+scenarios.patchCheckRefused = async () => {
+  const documentId = await written('patch-check')
+  const { before, clicks } = await patchRun(
+    'patch-check',
+    documentId,
+    async (use) => {
+      await emit(
+        'patch-check',
+        patching(documentId, { step: 2, status: 'complete', streaming: false }),
+        toolCall(`patch-call-${documentId}-2`, 'patch_app'),
+        toolResult(`patch-call-${documentId}-2`, 'patch_app', {
+          saved: false,
+          candidateFailed: true,
+        }),
+        text('That edit did not build.'),
+      )
+      await until('the failure notice', async () =>
+        /not applied/.test(await words(NOTICE)),
+      )
+      await use(2)
+      await end('patch-check')
+    },
+  )
+  const after = (await running()).session
+  check(
+    'a refused build check leaves the same session running and usable',
+    after.boot === before.boot &&
+      after.version === 'v1' &&
+      after.clicks === clicks,
+    `${after.clicks} of ${clicks}`,
+  )
+  await there(OUTCOME)
+  check(
+    'the reply says the refused edit did not apply',
+    /previous version is unchanged/.test(await words(OUTCOME)),
+    await words(OUTCOME),
+  )
+  await shot('patch-check-2-still-running')
 }
 
 scenarios.patchInterrupted = async () => {
@@ -958,7 +1012,7 @@ scenarios.patchOneOfTwo = async () => {
     patching(documentId, { ...draft, ...second }),
     ...acceptedEdit(documentId, 2),
     toolCall(second.callId, 'patch_app'),
-    toolResult(second.callId, 'patch_app', 'failed'),
+    toolError(second.callId, 'patch_app'),
   )
   await usable('v2')
   await end('patch-one-of-two')
@@ -977,6 +1031,53 @@ scenarios.patchOneOfTwo = async () => {
   await shot('patch-one-of-two')
 }
 
+// A call already saved is answered again with `saved: true` and no App of its
+// own, so nothing may read it as unsaved.
+scenarios.patchRepeated = async () => {
+  const documentId = await written('patch-repeated', {
+    handoff: true,
+    ends: false,
+  })
+  await save(documentId, appHtml('v2', { handoff: true }))
+  await emit(
+    'patch-repeated',
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+    ...acceptedEdit(documentId, 2),
+  )
+  await usable('v2')
+  await emit(
+    'patch-repeated',
+    patching(documentId, { step: 3, status: 'complete', streaming: false }),
+    toolCall(`patch-call-${documentId}-3`, 'patch_app'),
+    toolResult(`patch-call-${documentId}-3`, 'patch_app'),
+    text('Nothing else to change.'),
+  )
+  await hears('Nothing else to change.')
+  // Seen while the run is live, so that its going says the run has ended here.
+  const stop = page.getByRole('button', {
+    name: 'Stop generating',
+    includeHidden: true,
+  })
+  await until('the run to show', async () => (await stop.count()) > 0)
+  await end('patch-repeated')
+  await until('the run to end here', async () => (await stop.count()) === 0)
+  await painted()
+  const quiet = async (when) =>
+    check(
+      `a repeated saved call is not called unsaved ${when}`,
+      (await count(NOTICE)) === 0 && (await count(OUTCOME)) === 0,
+      `${await words(NOTICE)} ${await words(OUTCOME)}`,
+    )
+  await quiet('when the run ends')
+  await touch()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await composer().waitFor({ timeout: APP_PATIENCE })
+  await hears('Nothing else to change.')
+  await painted()
+  await quiet('after a reload')
+  await shot('patch-repeated')
+}
+
 /** A write that ends without an app: the draft leaves and the reply says why. */
 async function unfinished(threadId, finishRun, says) {
   await openThread(threadId)
@@ -991,7 +1092,7 @@ async function unfinished(threadId, finishRun, says) {
     says.test(await words(OUTCOME)),
     await words(OUTCOME),
   )
-  check(`${threadId}: nothing runs`, (await running()) === undefined)
+  check(`${threadId}: nothing runs`, frames() === 0, `${frames()}`)
   check(`${threadId}: the composer is usable`, await composer().isEditable())
   await shot(`${threadId}`)
 }
@@ -1018,7 +1119,7 @@ scenarios.rejected = async () => {
         'rejected',
         progress(documentId, { status: 'complete', streaming: false }),
         toolCall(`call-${documentId}`, 'write_app'),
-        toolResult(`call-${documentId}`, 'write_app', 'failed'),
+        toolError(`call-${documentId}`, 'write_app'),
       )
       await end('rejected')
     },
@@ -1108,10 +1209,7 @@ scenarios.switchAndReload = async () => {
     'after a reload mid-stream the draft is',
     timings.draftAfterReload ? 'up again' : 'not reopened',
   )
-  check(
-    'after a reload mid-draft nothing runs',
-    (await running()) === undefined,
-  )
+  check('after a reload mid-draft nothing runs', frames() === 0, `${frames()}`)
   check(
     'after a reload mid-draft any draft still says it is one',
     !timings.draftAfterReload ||
