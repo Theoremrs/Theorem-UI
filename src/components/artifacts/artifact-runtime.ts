@@ -12,6 +12,7 @@
 import { create } from 'zustand'
 import type { TheoremArtifact } from './artifact-model'
 import type { RuntimeRevisions } from './artifact-runtime-revisions'
+import type { ProgressState } from './tool-progress'
 
 /** Where a view of a runtime is drawn. */
 export type RuntimeSurface = 'inline' | 'docked' | 'expanded' | 'cabinet'
@@ -72,7 +73,8 @@ export type RuntimeRecord = {
 /** A change to a running App that is being written, or did not apply. */
 export type UpdateNotice = {
   documentId: string
-  state: 'writing' | 'checking' | 'refused' | 'interrupted' | 'unsaved'
+  /** Every way a call can stand, except settled: then there is nothing to say. */
+  state: Exclude<ProgressState, 'settled'>
   /** The call named this document, rather than only patching some App. */
   named: boolean
 }
