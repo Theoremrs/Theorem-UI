@@ -137,6 +137,30 @@ export function setCaretOffset(root: HTMLElement, offset: number): void {
   place(() => range.setStartAfter(last))
 }
 
+/**
+ * Select a UTF-16 range inside `root`, keeping the direction it was made in
+ * (`backward`: the caret end is at `start`, as after Shift+Left).
+ */
+export function setSelectionOffsets(
+  root: HTMLElement,
+  start: number,
+  end: number,
+  backward = false,
+): void {
+  const selection = root.ownerDocument.getSelection()
+  if (selection === null) return
+  const edge = (offset: number) => {
+    setCaretOffset(root, offset)
+    const range = selection.getRangeAt(0)
+    return { node: range.startContainer, offset: range.startOffset }
+  }
+  const to = edge(end)
+  const from = edge(start)
+  if (backward)
+    selection.setBaseAndExtent(to.node, to.offset, from.node, from.offset)
+  else selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
+}
+
 /** The one replaced range between two strings, in the code surface's terms. */
 export function minimalTextDelta(
   from: string,

@@ -5,7 +5,7 @@
 // (one character), and the browser's placeholder `<br>` at the very end of a
 // block is not a character.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { caretOffsets, setCaretOffset } from './composer-dom'
+import { caretOffsets, setCaretOffset, setSelectionOffsets } from './composer-dom'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -50,5 +50,28 @@ describe('a caret in a block', () => {
     const element = block('br')
     setCaretOffset(element, 5)
     expect(caretOffsets(element)).toEqual({ start: 0, end: 0 })
+  })
+})
+
+describe('setSelectionOffsets', () => {
+  test('selects the range, forward or backward', () => {
+    const element = block('Draft with a file')
+    document.body.append(element)
+    setSelectionOffsets(element, 6, 10)
+    expect(window.getSelection()?.toString()).toBe('with')
+    expect(window.getSelection()!.anchorOffset).toBe(6)
+    setSelectionOffsets(element, 6, 10, true)
+    const selection = window.getSelection()!
+    expect(selection.toString()).toBe('with')
+    // The caret end is the start: the direction Shift+Left leaves.
+    expect(selection.anchorOffset).toBe(10)
+    expect(selection.focusOffset).toBe(6)
+  })
+
+  test('over a <br> it selects the text on either side', () => {
+    const element = block('one', 'br', 'two')
+    document.body.append(element)
+    setSelectionOffsets(element, 2, 5)
+    expect(caretOffsets(element)).toEqual({ start: 2, end: 5 })
   })
 })

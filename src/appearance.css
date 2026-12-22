@@ -707,6 +707,12 @@
   grid-area: actions;
   align-self: end;
 }
+/* Inline code in a draft wears the code recipe: the chosen code family and the
+   code scale, as a fenced block's code does. */
+.theorem-composer.theorem-note.note-engine [data-mark~='code'] {
+  font: var(--recipe-code);
+  letter-spacing: normal;
+}
 /* The larger composer (--composer-scale above) gives its text more room to
    grow into before it scrolls; the text itself stays the recipe's size. */
 .appearance-composer-track

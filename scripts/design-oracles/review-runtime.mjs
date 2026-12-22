@@ -608,7 +608,7 @@ try {
   const code = await page.evaluate(async () => {
     await document.fonts.ready
     return Object.fromEntries(
-      ['.theorem-composer [data-block-id]', '.theorem-composer [data-block-id] code', '.cm-content', '.cm-line'].map(
+      ['.theorem-composer [data-kind="paragraph"]', '.theorem-composer [data-kind="paragraph"] [data-mark="code"]', '.cm-content', '.cm-line'].map(
         (selector) => {
           const node = document.querySelector(selector)
           const style = getComputedStyle(node)
@@ -629,10 +629,10 @@ try {
     'TYP-03 composer inline and fenced code honor the custom code family and independent scale',
     // The composer's frame grows by --composer-scale, but its prose stays the
     // reading recipe's size (16px / 24px), independently of the code scale.
-    code['.theorem-composer [data-block-id]'].size === '16px' &&
-      code['.theorem-composer [data-block-id]'].lineHeight === '24px' &&
+    code['.theorem-composer [data-kind="paragraph"]'].size === '16px' &&
+      code['.theorem-composer [data-kind="paragraph"]'].lineHeight === '24px' &&
       code['.cm-content'].recipe === 'code' &&
-      ['.theorem-composer [data-block-id] code', '.cm-content', '.cm-line'].every(
+      ['.theorem-composer [data-kind="paragraph"] [data-mark="code"]', '.cm-content', '.cm-line'].every(
         (selector) =>
           code[selector].font
             .split(',')[0]

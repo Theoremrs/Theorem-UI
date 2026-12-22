@@ -68,6 +68,7 @@ import { composerPageTools } from './composer-page-tools'
 import { capturedRegistration } from '@/lib/pages/registry/captured'
 import { markDefinitions } from '@/lib/pages/registry/registry'
 import type { BlockRegistration } from '@/lib/pages/registry/registry'
+import { rememberCaret } from './composer-caret-memory'
 import { installComposerSelection } from './composer-selection'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 
@@ -130,6 +131,8 @@ export function ComposerEngine({
   const draftRef = useRef<ComposerDraft | null>(null)
   const bridgeRef = useRef<PageBinding | null>(null)
   const sentFromHere = useRef(false)
+  // Each time the composer puts the caret somewhere itself (./composer-caret-memory).
+  const placements = useRef(0)
   const [failure, setFailure] = useState<string>()
   const live = useRef({ setText, isDisabled, value, placeholder, autoFocus })
   useLayoutEffect(() => {
@@ -168,6 +171,7 @@ export function ComposerEngine({
    */
   const focusBlock = (element: HTMLElement | null, at: 'start' | 'end') => {
     if (element === null) return
+    placements.current += 1
     const code = codeSurfaceOf(element)
     if (code !== null) {
       code.focus(at)
@@ -212,6 +216,7 @@ export function ComposerEngine({
     let stopDraft: (() => void) | null = null
     let stopSession: (() => void) | null = null
     let stopSelection: (() => void) | null = null
+    let stopMemory: (() => void) | null = null
 
     // The holder can outlive an effect (including StrictMode cleanup/replay).
     // Editor.js can leave its editable placeholder behind even when destroyed.
@@ -317,6 +322,9 @@ export function ComposerEngine({
         marks: markDefinitions(roster),
         open: () => !live.current.isDisabled,
       })
+      stopMemory = rememberCaret(where, {
+        placements: () => placements.current,
+      })
       mount.inert = false
       mount.dataset.composerReady = 'true'
       callbacks.current.focusEnd()
@@ -328,6 +336,7 @@ export function ComposerEngine({
       stopDraft?.()
       stopSession?.()
       stopSelection?.()
+      stopMemory?.()
       retire()
       bridgeRef.current = null
       draft?.dispose()

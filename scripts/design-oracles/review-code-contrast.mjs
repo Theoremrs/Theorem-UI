@@ -310,7 +310,7 @@ try {
           'draft',
           '.theorem-composer .cm-content',
           '.cm-line > span',
-          '.theorem-composer [data-block-id] code',
+          '.theorem-composer [data-kind="paragraph"] [data-mark="code"]',
         )
         const passed =
           errors.length === 0 &&

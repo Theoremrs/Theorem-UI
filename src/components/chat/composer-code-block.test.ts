@@ -97,6 +97,14 @@ describe('a code block’s editor', () => {
     expect(lines(element)).toEqual(['const first = 1'])
   })
 
+  test('draws its own selection and caret layers, so the theme colors them', () => {
+    const { element } = block('const first = 1')
+    // drawSelection: the view paints the selection and caret in its own layers,
+    // which the composer's code theme colors in every palette.
+    expect(element.querySelector('.cm-selectionLayer')).not.toBeNull()
+    expect(element.querySelector('.cm-cursorLayer')).not.toBeNull()
+  })
+
   test('follows the model, which is the text the message carries', () => {
     const { element, surface } = block('const first = 1')
     surface.setText('const first = 1\nconst second = 2')

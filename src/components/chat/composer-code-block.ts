@@ -17,7 +17,7 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { languages } from '@codemirror/language-data'
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
+import { EditorView, drawSelection, keymap } from '@codemirror/view'
 import { SETTLE_MS, detectCodeLanguage } from './code-language-detect'
 import { minimalTextDelta } from './composer-dom'
 import { fenceKey } from './composer-fence'
@@ -237,6 +237,10 @@ export function createCodeSurface(
     extensions: [
       EditorView.editable.of(!port.readOnly),
       EditorView.lineWrapping,
+      // The selection and the caret are drawn by the view, in the theme's own
+      // colors, so a selected range reads the same focused or not and in every
+      // palette, instead of the platform's.
+      drawSelection(),
       composerCodeTheme,
       composerCodeAttributes,
       EditorState.tabSize.of(2),
