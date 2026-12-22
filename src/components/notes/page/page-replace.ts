@@ -138,31 +138,68 @@ function shapeOf(doc: PageRoot, id: string, children: Shape[]): Shape {
   }
 }
 
-/** The pairs of equal blocks, in order, that the most blocks can stay as (longest common subsequence). */
-function anchors(
+type Pair = [oldIndex: number, newIndex: number]
+
+/** The most cells of the common-subsequence table that are worth filling; a bigger gap is split on what is unique. */
+const TABLE_CELLS = 250_000
+
+/**
+ * The pairs of equal blocks, in order, that the most blocks can stay as. What is equal at both ends is paired
+ * first and costs nothing; what is left between is a longest common subsequence when it is small enough to
+ * fill a table, and else is split at the blocks that occur once on each side (patience diff), so a long page with
+ * a few edits costs time in step with the page, not with its square.
+ */
+export function anchors(
   old: readonly string[],
   next: readonly string[],
-): Array<[number, number]> {
-  const rows = old.length
-  const columns = next.length
+  cells = TABLE_CELLS,
+  oldFrom = 0,
+  oldTo = old.length,
+  nextFrom = 0,
+  nextTo = next.length,
+): Pair[] {
+  const head: Pair[] = []
+  let [a, b, c, d] = [oldFrom, oldTo, nextFrom, nextTo]
+  while (a < b && c < d && old[a] === next[c]) head.push([a++, c++])
+  const tail: Pair[] = []
+  while (b > a && d > c && old[b - 1] === next[d - 1]) tail.push([--b, --d])
+  tail.reverse()
+  const middle =
+    (b - a) * (d - c) <= cells
+      ? commonSubsequence(old, next, a, b, c, d)
+      : byUniqueBlocks(old, next, cells, a, b, c, d)
+  return [...head, ...middle, ...tail]
+}
+
+/** Longest common subsequence of `old[a..b)` and `next[c..d)`, filling the table of their lengths. */
+function commonSubsequence(
+  old: readonly string[],
+  next: readonly string[],
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+): Pair[] {
+  const rows = b - a
+  const columns = d - c
   const length = Array.from({ length: rows + 1 }, () =>
     new Array<number>(columns + 1).fill(0),
   )
   for (let i = rows - 1; i >= 0; i--)
     for (let j = columns - 1; j >= 0; j--)
       (length[i] as number[])[j] =
-        old[i] === next[j]
+        old[a + i] === next[c + j]
           ? ((length[i + 1] as number[])[j + 1] as number) + 1
           : Math.max(
               (length[i + 1] as number[])[j] as number,
               (length[i] as number[])[j + 1] as number,
             )
-  const pairs: Array<[number, number]> = []
+  const pairs: Pair[] = []
   let i = 0
   let j = 0
   while (i < rows && j < columns) {
-    if (old[i] === next[j]) {
-      pairs.push([i, j])
+    if (old[a + i] === next[c + j]) {
+      pairs.push([a + i, c + j])
       i++
       j++
     } else if (
@@ -173,6 +210,69 @@ function anchors(
     else j++
   }
   return pairs
+}
+
+/**
+ * For a gap too big for a table: the blocks that occur exactly once on each side, in the longest order both
+ * sides share, stay; what lies between two of them is paired again by `anchors`. A gap with none has no pairs
+ * (all of it is written again).
+ */
+function byUniqueBlocks(
+  old: readonly string[],
+  next: readonly string[],
+  cells: number,
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+): Pair[] {
+  const seen = new Map<string, { old: number; next: number; count: number }>()
+  for (let i = a; i < b; i++) {
+    const row = seen.get(old[i] as string)
+    if (row === undefined) seen.set(old[i] as string, { old: i, next: -1, count: 1 })
+    else row.count += 1
+  }
+  const unique: Pair[] = []
+  const nextCount = new Map<string, number>()
+  for (let j = c; j < d; j++) nextCount.set(next[j] as string, (nextCount.get(next[j] as string) ?? 0) + 1)
+  for (let j = c; j < d; j++) {
+    const row = seen.get(next[j] as string)
+    if (row?.count === 1 && nextCount.get(next[j] as string) === 1) unique.push([row.old, j])
+  }
+  unique.sort((x, y) => x[0] - y[0])
+  const chain = longestIncreasing(unique)
+  if (chain.length === 0) return []
+  const pairs: Pair[] = []
+  let [oldAt, newAt] = [a, c]
+  for (const pair of chain) {
+    for (const between of anchors(old, next, cells, oldAt, pair[0], newAt, pair[1])) pairs.push(between)
+    pairs.push(pair)
+    oldAt = pair[0] + 1
+    newAt = pair[1] + 1
+  }
+  for (const rest of anchors(old, next, cells, oldAt, b, newAt, d)) pairs.push(rest)
+  return pairs
+}
+
+/** The longest run of `pairs` (already in old order) whose new indexes also increase. */
+function longestIncreasing(pairs: readonly Pair[]): Pair[] {
+  const tails: number[] = []
+  const before: number[] = new Array<number>(pairs.length).fill(-1)
+  for (let i = 0; i < pairs.length; i++) {
+    const value = (pairs[i] as Pair)[1]
+    let low = 0
+    let high = tails.length
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (((pairs[tails[mid] as number] as Pair)[1]) < value) low = mid + 1
+      else high = mid
+    }
+    if (low > 0) before[i] = tails[low - 1] as number
+    tails[low] = i
+  }
+  const chain: Pair[] = []
+  for (let at = tails.at(-1) ?? -1; at >= 0; at = before[at] as number) chain.push(pairs[at] as Pair)
+  return chain.reverse()
 }
 
 /**
