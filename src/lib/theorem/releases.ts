@@ -1,0 +1,174 @@
+// SOURCING: zod (the release service's `theorem.release-status/1` is parsed at the boundary), @tanstack/react-query (polling server state), @theoremharness/sdk TheoremError (so the shell's error helpers read these refusals too), as ./observe
+import { queryOptions, useQuery } from '@tanstack/react-query'
+import { TheoremError } from '@theoremharness/sdk'
+import { z } from 'zod'
+import { hasStatus } from './client'
+
+export const ENGINE = 'Theoremrs/Theorem'
+export const UI = 'Theoremrs/Theorem-UI'
+
+const text = z.string().nullish()
+/** An address the page may link to. */
+const web = z.string().regex(/^https?:\/\//)
+/** A commit for each repository. */
+const sourceShape = z.record(z.string(), z.string())
+
+const previewShape = z.object({
+  name: z.string(),
+  url: web,
+  sign_in: z.string(),
+  expires_at: z.string(),
+  tunnel: z.string(),
+})
+
+const environmentShape = z.object({
+  name: z.string(),
+  url: web.nullish(),
+  state: z.string(),
+  message: text,
+  deployed: z.object({ source: sourceShape, release: text }).nullish(),
+})
+
+const stepShape = z.object({
+  state: z.string(),
+  seconds: z.number().nullish(),
+  reused: z.boolean().nullish(),
+  message: text,
+  at: text,
+})
+
+const buildShape = z.object({
+  id: z.string(),
+  state: z.string(),
+  by: text,
+  at: text,
+  release: text,
+  message: text,
+  source: sourceShape,
+  reused: z.record(z.string(), z.unknown()),
+  steps: z.record(z.string(), stepShape),
+})
+
+const gateShape = z.object({
+  id: z.string(),
+  state: z.string(),
+  summary: z.string(),
+  at: text,
+})
+
+const linksShape = z.object({
+  sessions: z.array(z.string()),
+  pulls: z.array(z.string()),
+  previews: z.array(z.string()),
+  merged: z.object({
+    basis: z.string(),
+    count: z.number().nullish(),
+    items: z.array(
+      z.object({ number: z.number(), title: z.string(), url: web }),
+    ),
+  }),
+})
+
+const releaseShape = z.object({
+  id: z.string(),
+  state: z.string(),
+  created_at: z.string(),
+  origin: z.object({
+    run: z
+      .object({ id: z.union([z.string(), z.number()]), conclusion: text })
+      .nullish(),
+  }),
+  source: z.record(
+    z.string(),
+    z.object({
+      revision: z.string(),
+      subject: text,
+      main: z.object({ state: z.string(), behind: z.number().nullish() }),
+    }),
+  ),
+  gates: z.record(
+    z.string(),
+    z.object({
+      items: z.array(gateShape),
+      passed: z.number(),
+      total: z.number(),
+    }),
+  ),
+  links: z.record(z.string(), linksShape),
+  previews: z.array(previewShape),
+})
+
+/** A release whose record or parts could not be read. It says why. */
+const unreadableShape = z.object({
+  id: z.string(),
+  state: z.literal('unreadable'),
+  message: z.string(),
+})
+
+const statusShape = z.object({
+  schema: z.literal('theorem.release-status/1'),
+  generated_at: z.string(),
+  main: z.record(
+    z.string(),
+    z.object({
+      revision: text,
+      subject: text,
+      message: text,
+      fetched_at: text,
+    }),
+  ),
+  environments: z.record(z.string(), environmentShape),
+  holds: z.array(
+    z.object({
+      id: z.string(),
+      reason: z.string(),
+      environments: z.array(z.string()),
+      at: z.string(),
+    }),
+  ),
+  builds: z.object({
+    waiting: z
+      .object({ source: sourceShape, stalled: z.boolean().nullish() })
+      .nullish(),
+    items: z.array(buildShape),
+  }),
+  releases: z.array(z.union([unreadableShape, releaseShape])),
+})
+
+export type ReleaseStatus = z.infer<typeof statusShape>
+export type ReleaseEnvironment = z.infer<typeof environmentShape>
+export type ReleaseBuild = z.infer<typeof buildShape>
+export type Release = z.infer<typeof releaseShape>
+export type UnreadableRelease = z.infer<typeof unreadableShape>
+
+export async function readReleaseStatus(
+  signal?: AbortSignal,
+): Promise<ReleaseStatus> {
+  const response = await fetch('/api/releases/v1/status', {
+    headers: { accept: 'application/json' },
+    signal,
+  })
+  const body: unknown = await response.json().catch(() => undefined)
+  if (!response.ok)
+    throw new TheoremError({ statusCode: response.status, body })
+  const parsed = statusShape.safeParse(body)
+  if (!parsed.success)
+    throw new Error(
+      'The release service answered in a form this page does not read. The two may be different versions.',
+    )
+  return parsed.data
+}
+
+export const RELEASES_REFRESH_MS = 10_000
+
+export const releaseStatusQuery = () =>
+  queryOptions({
+    queryKey: ['theorem', 'releases'],
+    queryFn: ({ signal }) => readReleaseStatus(signal),
+    // A refusal that asking again will not change ends the reads.
+    refetchInterval: ({ state }) =>
+      hasStatus(state.error, 401, 403, 404) ? false : RELEASES_REFRESH_MS,
+    retry: false,
+  })
+
+export const useReleaseStatus = () => useQuery(releaseStatusQuery())

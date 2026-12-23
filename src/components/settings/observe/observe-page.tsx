@@ -21,6 +21,7 @@ import type {
   ObservedRun,
 } from '@/lib/theorem/observe'
 import { cn } from '@/lib/utils'
+import { ReleasesSummary } from '../releases/releases-page'
 import { SettingsBox, SettingsPage, SettingsSection } from '../settings-frame'
 import { Count, EmptyRow, Row, State } from './rows'
 import type { Tone } from './rows'
@@ -61,6 +62,8 @@ export function ObservePage() {
       ) : (
         !error && <p className="text-sm text-ink-muted">Reading the node…</p>
       )}
+      {/* Its own service, read apart from the node: neither hides the other. */}
+      <ReleasesSummary />
     </SettingsPage>
   )
 }
