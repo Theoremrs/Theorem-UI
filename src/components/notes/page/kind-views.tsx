@@ -13,7 +13,7 @@
 import { safeHref } from '@theorem/automerge-editorjs'
 import type { HeldEdit } from '@theorem/automerge-editorjs'
 import mime from 'mime'
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExecuteResult } from 'editorjs-cn/controller'
@@ -76,7 +76,14 @@ export function KindPortals({
   )
 }
 
-export function KindView({
+/**
+ * A block's view, drawn again only when its own slot is new (the slot is replaced by `slots.update` when the block's
+ * attributes change). The editor's state changes with every key; a page of a thousand blocks holds a hundred of these,
+ * and drawing them all again for each key wrote 480 attributes on their cells.
+ */
+export const KindView = memo(KindViewOf, (before, after) => before.slot === after.slot && before.writes === after.writes)
+
+function KindViewOf({
   slot,
   writes,
   onWritten,
