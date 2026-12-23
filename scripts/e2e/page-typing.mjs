@@ -101,7 +101,7 @@ const SCENES = [
   { name: 'checklist-backspace-middle', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(2)' }], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['aZb\nc'] },
   { name: 'checklist-backspace-last', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], keys: [K('Home'), K('Backspace'), T('Z')], literal: ['a\nbZc'] },
   { name: 'checklist-dictation', scene: 'plain', keys: [T('[ ] '), IME('あ', 'abc'), K('Enter'), IME('い', 'de')], literal: ['abc\nde'] },
-  { name: 'checklist-tick-mouse', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { click: 'li:nth-child(2) .page-check' }, literal: ['a\nb\nc'], ticked: '-x-' },
+  { name: 'checklist-tick-mouse', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { click: 'li:nth-child(2) .page-check' }, literal: ['a\nb\nc'], ticked: '-x-', paint: ['light', 'dark'] },
   { name: 'checklist-tick-keyboard', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(2)' }], keys: [K('Enter', 2)], literal: ['a\nb\nc'], ticked: '-x-' },
   // A mark on one word of a list's middle item leaves the items as they were, and marks that word.
   { name: 'list-bold-word', scene: 'plain', keys: [T('- alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'two', button: 'bold' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'bold 15-18' },
@@ -268,10 +268,29 @@ async function run(context, spec, mode) {
     await page.locator(`.ce-block ${spec.then.click}`).first().click()
   }
   const blocks = await settled(page)
+  // What is PAINTED, not what the attribute says: the mark of a ticked box (its ::after content) and its colour
+  // against what is behind it, in light and in dark.
+  const painted = spec.paint === undefined ? undefined : []
+  for (const scheme of spec.paint ?? []) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await sleep(300)
+    painted.push({ scheme, ...(await page.evaluate(() => {
+      const box = document.querySelector('.page-check[aria-checked="true"]')
+      if (box === null) return { content: null }
+      const style = getComputedStyle(box, '::after')
+      let behind = box
+      let background = 'rgba(0, 0, 0, 0)'
+      while (behind !== null && background === 'rgba(0, 0, 0, 0)') {
+        background = getComputedStyle(behind).backgroundColor
+        behind = behind.parentElement
+      }
+      return { content: style.content, color: style.color, background }
+    })) })
+  }
   const log = await page.evaluate(() => window.__typing.log)
   const dom = await page.evaluate(() => [...document.querySelectorAll('.ce-block')].map((block) => block.querySelector('[contenteditable]')?.innerHTML.replace(/<span class="page-check"[^>]*><\/span>/g, '[]').replace(/ data-[a-z]+="[^"]*"/g, '') ?? '').join(' || '))
   await page.close()
-  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom }
+  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted }
 }
 
 try {
@@ -280,6 +299,15 @@ try {
   for (const spec of SCENES) {
     if (ONLY.length > 0 && !ONLY.includes(spec.name)) continue
     const slow = await run(context, spec, 'slow')
+    for (const look of slow.painted ?? []) {
+      const shows = look.content !== null && /✓|\\2713|\u2713/u.test(look.content)
+      const visible = look.color !== undefined && look.color !== look.background
+      console.log(`  painted (${look.scheme}): ::after ${look.content}, colour ${look.color} on ${look.background}`)
+      if (!shows || !visible) {
+        failures.push(`${spec.name}: the ticked box does not show its mark in ${look.scheme}`)
+        console.log(`FAIL ${failures.at(-1)}`)
+      }
+    }
     const expected = slow.rows
     console.log(`${spec.name}: slow run stored ${JSON.stringify(expected)}`)
     if (spec.literal !== undefined) {
