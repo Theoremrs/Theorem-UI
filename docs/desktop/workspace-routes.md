@@ -95,9 +95,9 @@ page reaches them through `src/lib/blocks/`, never directly from a view.
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
 | `GET /desktop/blocks`                                    | The block listener's origin, which block frames load from                                                                      | `{ origin }`                                         |
 | `POST /desktop/blocks/app-token` `{ workspaceId, path }` | A signed address for an HTML app: an `.html` file, or a folder whose `index.html` is the app. The address is good for 12 hours | `{ url }`; `403 workspace_untrusted`                 |
-| `GET /desktop/workspace/$workspaceId/state`              | The folder's shared block state, a Loro snapshot                                                                               | bytes, `application/octet-stream`                    |
-| `POST /desktop/workspace/$workspaceId/state`             | Applies a Loro update to it                                                                                                    | `204`                                                |
-| `GET /desktop/workspace/$workspaceId/state-events`       | Server-Sent Events, one Loro update in base64 per `data:` line, `retry: 1000`, a comment every 15 seconds                      | `text/event-stream`                                  |
+| `GET /desktop/workspace/$workspaceId/state`              | The folder's shared block state, an Automerge document                                                                         | bytes, `application/octet-stream`                    |
+| `POST /desktop/workspace/$workspaceId/state`             | Applies an Automerge change to it                                                                                              | `204`                                                |
+| `GET /desktop/workspace/$workspaceId/state-events`       | Server-Sent Events, one Automerge change in base64 per `data:` line, `retry: 1000`, a comment every 15 seconds                 | `text/event-stream`                                  |
 | `GET /desktop/workspace/$workspaceId/last-run?hash=`     | The values a source gave the last time it ran                                                                                  | `LastRun`; `404 not_found`                           |
 | `PUT /desktop/workspace/$workspaceId/last-run?hash=`     | Records them. The body's `sourceHash` must be `hash`                                                                           | `204`; `400 invalid_body`                            |
 | `GET /desktop/workspace/$workspaceId/compiled?key=`      | A compiled block                                                                                                               | `CompiledCell`; `404 not_found`                      |
@@ -135,8 +135,8 @@ frontmatter appears in the same batch; the id follows the file.
   `settings.json` (trust).
 - Beside them, for live blocks: `compiled/<key>.json` (compiled blocks, a
   cache), `last-run/<hash>.json` (each source's last-run values) and
-  `state.loro` (the shared block state, saved as it changes and when the
-  workspace closes).
+  `state.automerge` (the shared block state, saved as it changes and when the
+  workspace closes). A `state.loro` left by an older build is not read.
 
 ## Link resolution
 
