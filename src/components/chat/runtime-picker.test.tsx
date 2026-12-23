@@ -181,6 +181,25 @@ test('an agent runtime takes a folder for its sessions, and saving it starts not
   expect(requests.some(({ method }) => method !== 'GET')).toBe(false)
 })
 
+test('two composers on screen give their folder fields different ids', async () => {
+  const ids: string[] = []
+  const { container } = await mount(
+    <>
+      <Harness sent={[]} runtime="codex" />
+      <Harness sent={[]} runtime="codex" />
+    </>,
+  )
+  await waitFor(() => container.querySelectorAll('[data-runtime-folder-trigger]').length === 2)
+  for (const trigger of container.querySelectorAll<HTMLElement>('[data-runtime-folder-trigger]')) {
+    await click(trigger)
+    await waitFor(() => folderInput())
+    ids.push(folderInput()!.id)
+    await click(trigger)
+    await waitFor(() => folderInput() === null)
+  }
+  expect(new Set(ids).size).toBe(2)
+})
+
 test('once the conversation has a session its folder is shown and cannot be changed', async () => {
   const { container } = await mount(<Harness sent={[]} runtime="codex" />)
   await waitFor(() => folderTrigger(container))
