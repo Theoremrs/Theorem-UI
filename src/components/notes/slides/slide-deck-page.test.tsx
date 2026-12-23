@@ -65,7 +65,7 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
     await key(deck, 'ArrowRight')
     await waitFor(() => deck.querySelector('section.present')?.textContent.includes('Second slide.'))
     await act(async () => useSlidesPrefs.getState().setEditable(true))
-    const editor = await waitFor(() => deck.querySelector<HTMLElement>('section.present [aria-label="Slide editor"]'))
+    const editor = await waitFor(() => deck.querySelector<HTMLElement>('[aria-label="Slide editor"]'))
     await waitFor(() => editor.querySelector('[contenteditable="true"]'))
     expect(editor.textContent).toContain('Second slide.')
     expect(editor.textContent).not.toContain('bold')
@@ -99,7 +99,7 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
     })
     await waitFor(() => deck.querySelectorAll(':scope > .slides > section').length === 4)
     await waitFor(() => deck.querySelector('section.present')?.textContent.includes('Second slide, edited.'))
-    expect(deck.querySelector('section.present [aria-label="Slide editor"]')).not.toBeNull()
+    expect(deck.querySelector('[aria-label="Slide editor"]')).not.toBeNull()
     expect(deck.querySelector('section.present')?.textContent).not.toContain('Fresh.')
   } finally {
     restore()

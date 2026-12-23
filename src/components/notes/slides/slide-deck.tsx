@@ -122,6 +122,8 @@ export function SlideDeck({
       role="dialog"
       aria-label="Presentation"
       className="reveal fixed inset-0 z-50 bg-background text-foreground outline-none"
+      // reveal.js's own sheet, which is not in a layer, sets its root `position: relative` over the class.
+      style={{ position: 'fixed' }}
       onKeyDownCapture={(event) => {
         if (event.key !== 'Escape') return
         event.preventDefault()
@@ -132,36 +134,38 @@ export function SlideDeck({
       <div className="slides">
         {slides.map((slide, index) => (
           <section key={index} data-slide={index}>
-            {index === hostIndex && pageNote !== null ? (
-              <div
-                aria-label="Slide editor"
-                className="h-full min-h-0 overflow-y-auto text-left"
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') event.stopPropagation()
-                }}
-              >
-                <NoteEditor
-                  note={pageNote}
-                  slice={
-                    anchors[index] === undefined
-                      ? { slide: index }
-                      : { slideBlock: anchors[index] }
-                  }
-                  autoFocus
-                  // A gutter for the block handle: it never goes left of the editor, so with none it sat on the text.
-                  className="pr-6 pl-16"
-                />
-              </div>
-            ) : (
-              <div className="slide-body text-left">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {slide.markdown}
-                </ReactMarkdown>
-              </div>
-            )}
+            <div className="slide-body text-left">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {slide.markdown}
+              </ReactMarkdown>
+            </div>
           </section>
         ))}
       </div>
+      {hostIndex >= 0 && pageNote !== null && (
+        // Over the deck, not in its slide: reveal.js scales the slides to the screen, and an editor inside
+        // that scale puts its block handle (placed from screen measures) on the text it belongs to.
+        <div
+          key={hostIndex}
+          aria-label="Slide editor"
+          className="absolute inset-0 z-[1] overflow-y-auto bg-background text-left"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') event.stopPropagation()
+          }}
+        >
+          <NoteEditor
+            note={pageNote}
+            slice={
+              anchors[hostIndex] === undefined
+                ? { slide: hostIndex }
+                : { slideBlock: anchors[hostIndex] }
+            }
+            autoFocus
+            // A gutter for the block handle: it never goes left of the editor, so with none it sat on the text.
+            className="pr-6 pl-16"
+          />
+        </div>
+      )}
       {pageNote !== null && (note.data?.editable ?? true) && (
         <Button
           variant="ghost"
