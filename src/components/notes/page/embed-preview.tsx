@@ -164,7 +164,7 @@ function EmbeddedDocumentView({
   if (cyclic || isPinned || view === 'card' || !note.data) {
     return (
       <div
-        className="my-2 flex flex-col gap-1 rounded-lg border border-border bg-card/40 p-2"
+        className="my-2 flex flex-col gap-1 rounded-lg border border-control bg-card/40 p-2"
         {...(isPinned
           ? { 'data-pinned-embed': pinnedRevision ?? 'pinned' }
           : {})}
@@ -215,7 +215,7 @@ function EmbeddedDocumentView({
   return (
     <div
       data-embedded-note={embed.id}
-      className="my-2 flex flex-col gap-1.5 rounded-lg border border-border bg-card/30 p-3"
+      className="my-2 flex flex-col gap-1.5 rounded-lg border border-control bg-card/30 p-3"
     >
       <div className="flex items-center gap-1.5 border-b border-border/60 pb-1.5">
         <Icon.Article

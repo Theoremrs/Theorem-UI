@@ -666,6 +666,9 @@ async function blockLooks(size, scheme) {
     ['mm', { kind: 'mermaid', text: 'graph TD\nA[Start] --> B{Choice}\nB --> C[End]' }],
     ['dv', { kind: 'divider' }],
     ['tx', { kind: 'transclusion', attrs: { source: JSON.stringify({ type: 'document', id: quotedId }) } }],
+    ['tb', { kind: 'table', attrs: { rows: [['Name', 'Role'], ['Ana', 'Lead']], with_headings: true } }],
+    ['bm', { kind: 'bookmark', attrs: { url: 'https://example.org/page' } }],
+    ['em', { kind: 'embed', attrs: { url: 'https://example.com/embed' } }],
     ['tail', { kind: 'paragraph', text: 'After the divider.' }],
   ])
   await page.goto(`${UI}/notes/${encodeURIComponent(looksId)}`, { waitUntil: 'domcontentloaded' })
@@ -711,6 +714,25 @@ async function blockLooks(size, scheme) {
       link: link && style(link).textDecorationLine,
       diagram: [...root.querySelectorAll('svg text, svg tspan')].map((t) => t.textContent.trim()).filter(Boolean),
       sourceLines: codes.map((el) => el.innerText.split('\n').length),
+      lines: (() => {
+        // The colour a line is painted in, over what is behind it, against the page it stands on.
+        const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/) ?? c.match(/color\(srgb ([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); const scale = c.startsWith('color(') ? 255 : 1; return [p[0] * scale, p[1] * scale, p[2] * scale, p[3] ?? 1] }
+        const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]))
+        const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+        const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+        const ground = (el) => { let n = el; while (n) { const c = parse(getComputedStyle(n).backgroundColor); if (c && c[3] > 0.99) return c.slice(0, 3); n = n.parentElement } return [255, 255, 255] }
+        const reach = (el, colour) => { if (!el) return null; const c = parse(colour); const g = ground(el); return c && Math.round(ratio(over(c, g), g) * 100) / 100 }
+        const cell = at('tb')?.querySelector('td')
+        const card = (id) => ({ bm: at('bm')?.querySelector('a'), em: at('em')?.querySelector('.page-kind__view > div'), tx: at('tx')?.querySelector('[data-transclusion-live]') })[id]
+        return {
+          table: reach(cell, style(cell).borderTopColor),
+          quote: reach(quote, style(quote).borderInlineStartColor),
+          divider: reach(divider, style(divider).borderTopColor),
+          bookmark: reach(card('bm'), style(card('bm')).borderTopColor),
+          embed: reach(card('em'), style(card('em')).borderTopColor),
+          quoted: reach(card('tx'), style(card('tx')).borderTopColor),
+        }
+      })(),
       quoted: (() => { const card = at('tx')?.querySelector('[data-transclusion-live]'); const line = card?.querySelector('[contenteditable]'); return card && line && { fromLeft: text(line).left - rect(card).left, height: rect(card).height } })(),
     }
   })
@@ -723,6 +745,8 @@ async function blockLooks(size, scheme) {
   check(`9 a divider draws a rule (${tag})`, painted.dividerRule >= 1, String(painted.dividerRule))
   check(`9 inline code has a ground, a highlight is not the browser's yellow, a link is underlined (${tag})`, painted.inlineCode && painted.highlight !== 'rgb(255, 255, 0)' && painted.link === 'underline', JSON.stringify([painted.inlineCode, painted.highlight, painted.link]))
   check(`9 a three-line diagram and a two-line formula keep their lines, and the diagram is drawn (${tag})`, painted.sourceLines[2] === 3 && painted.sourceLines[1] === 2 && ['Start', 'Choice', 'End'].every((word) => painted.diagram.includes(word)), JSON.stringify([painted.sourceLines, painted.diagram]))
+  const weak = Object.entries(painted.lines).filter(([, v]) => v === null || v < 3)
+  check(`9 the lines that carry meaning (table cells, a quote's bar, a divider, the bookmark, embed and quoted-note cards) reach 3:1 against the page (${tag})`, weak.length === 0, JSON.stringify(painted.lines))
   check(`9 a quoted note is a card that hugs its text, with no page margin or tail inside it (${tag})`, painted.quoted !== null && painted.quoted !== undefined && painted.quoted.fromLeft <= 24 && painted.quoted.height <= 100, JSON.stringify(painted.quoted))
   await shot('9-looks', size, scheme)
 }

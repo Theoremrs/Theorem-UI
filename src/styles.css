@@ -3053,6 +3053,18 @@
   /* Editor.js writes its tail as an inline style. */
   padding-bottom: 0 !important;
 }
+/* A line that carries meaning in a note (a quote's bar, a divider, a card's edge) is the app's control line,
+   the one that reaches 3:1 against its ground (the colour oracle's `boundary`); the hairline is for
+   separating, not for showing where something is. The composer, which shares the rules above, keeps its own. */
+.theorem-note.note-engine .note-page-holder .page-quote {
+  border-inline-start-color: var(--line-control);
+}
+.theorem-note.note-engine .note-page-holder .page-divider hr {
+  border-top-color: var(--line-control);
+}
+.note-page-holder .theorem-block-card {
+  border-color: var(--line-control);
+}
 /* A wide formula or diagram scrolls in its own box, never the note. */
 .page-code-preview {
   overflow-x: auto;

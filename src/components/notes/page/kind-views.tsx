@@ -432,7 +432,7 @@ function EmbedView({
     // Not an address the page could have admitted; shown as written.
   }
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2">
+    <div className="flex flex-col gap-1 rounded-md border border-control px-3 py-2">
       <EmbedAddress url={url}>
         <Icon.Link className="size-4 shrink-0 text-ink-muted" aria-hidden />
         <span className="truncate">{provider === '' ? host : `${provider} · ${host}`}</span>
@@ -608,7 +608,7 @@ function TableView({
                     <Cell
                       key={c}
                       className={cn(
-                        'border border-border px-2 py-1 text-left align-top',
+                        'border border-control px-2 py-1 text-left align-top',
                         Cell === 'th' && 'font-medium',
                       )}
                     >
@@ -783,7 +783,7 @@ function TransclusionLiveView({
   return (
     <div
       data-transclusion-live={reference.id}
-      className="rounded-lg border border-border bg-card/30 p-3"
+      className="rounded-lg border border-control bg-card/30 p-3"
     >
       <NoteEditor
         note={note.data}
@@ -819,7 +819,7 @@ function ProjectionView({ slot, writes }: { slot: KindSlot; writes: KindWrites }
       : `${reference.type} ${reference.id}`
   const fallback = (
     <div
-      className="rounded-md border border-dashed border-border px-3 py-2"
+      className="rounded-md border border-dashed border-control px-3 py-2"
       {...(pinnedRevision !== undefined
         ? { 'data-pinned-revision': pinnedRevision }
         : {})}
