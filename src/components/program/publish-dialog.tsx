@@ -3,6 +3,7 @@
 // whether the dialog is open, since the toolbar and a refused run both open it.
 // What is sent is the definition on screen, so what is published is what was read.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,9 +61,10 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
   return (
     <section aria-label="Steps that can reach the server" className="min-w-0">
       <h3 className="font-medium">Steps that can reach the server</h3>
-      <p className="text-muted-foreground">
-        Publishing vouches for these. When someone with host access runs this
-        version, they run with that person’s access. Read them first.
+      <p className="text-ink-muted">
+        If your sign-in has host access, publishing vouches for these: when
+        someone with host access runs this version, they run with that person’s
+        access. Read them first.
       </p>
       <ul className="mt-1 flex flex-col gap-1">
         {steps.map((step) => (
@@ -72,7 +74,7 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
             {step.address ? `: ${step.address}` : ''}
             {step.source && (
               <details>
-                <summary className="cursor-pointer text-muted-foreground">
+                <summary className="cursor-pointer text-ink-muted">
                   Show the code
                 </summary>
                 <pre
@@ -86,7 +88,7 @@ function Steps({ steps }: { steps: Array<HostStep> }) {
           </li>
         ))}
       </ul>
-      <p className="mt-1 text-muted-foreground">
+      <p className="mt-1 text-ink-muted">
         Theorem does not say who wrote or last changed a graph. Someone else, or
         an agent, may have.
       </p>
@@ -113,6 +115,17 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
       }
     },
   })
+  // isPending arrives a tick late, so a second click in the same one is stopped here.
+  const sending = useRef(false)
+  const send = () => {
+    if (sending.current) return
+    sending.current = true
+    publish.mutate(program, {
+      onSettled: () => {
+        sending.current = false
+      },
+    })
+  }
   // An edit makes another definition, which the last answer says nothing about.
   const justPublished = publish.isSuccess && publish.variables === program
   const steps = hostSteps(program)
@@ -124,7 +137,7 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
         <DialogDescription>
           Publishing records “{program.name}” exactly as it is on screen and
           adds it to this workspace’s tools, so people and agents here can call
-          it. After any edit, publish again.
+          it. After any edit, publish again. Versions published earlier stay.
         </DialogDescription>
       </DialogHeader>
       {steps.length > 0 && <Steps steps={steps} />}
@@ -136,7 +149,7 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
         </p>
       )}
       <ToolError error={publish.error} />
-      <p role="status" className="text-muted-foreground empty:hidden">
+      <p role="status" className="text-ink-muted empty:hidden">
         {unsaved
           ? 'Your latest edits are not saved yet. You can publish once they are.'
           : justPublished
@@ -150,7 +163,7 @@ function PublishBody({ program }: { program: ProgramDefinition }) {
         className="self-end data-disabled:opacity-50"
         focusableWhenDisabled
         disabled={unsaved || publish.isPending || justPublished}
-        onClick={() => publish.mutate(program)}
+        onClick={send}
       >
         {publish.isPending
           ? 'Publishing'
@@ -196,8 +209,9 @@ export function RunFailure({ failure }: { failure: string | undefined }) {
       {refusal === 'no-access' && (
         <p>
           A step here needs host access, which this run did not have. The owner
-          of this server has to publish this version and run it. Publishing it
-          yourself will not give you host access.
+          of this server has to publish this version and run it, with a sign-in
+          that has host access. Publishing it from here will not give this
+          sign-in host access.
         </p>
       )}
     </>

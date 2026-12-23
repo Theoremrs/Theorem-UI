@@ -67,9 +67,7 @@ function Page() {
   return (
     <main className="flex h-dvh flex-col bg-background text-foreground">
       <div className="p-2">
-        <RunFailure
-          failure={`host_access_refused: theorem.code.quickjs was refused. Program "${program.name}" (program:shown) was published by nobody, not by anyone holding host access, so it runs without yours.`}
-        />
+        <RunFailure failure="host_access_refused: running a code cell was refused. This program (program:shown) has no publication by anyone holding host access, so it runs without yours. Review it, have someone whose sign-in holds `execute` publish this revision with `programmable_graph_apply` (`action: publish`), then run it again. That also fixes a revision they published before." />
       </div>
       <div className="min-h-0 flex-1">
         <ReactFlowProvider>

@@ -85,7 +85,7 @@ export function hostRefusal(
   failure: string | undefined,
 ): 'unpublished' | 'no-access' | undefined {
   if (!failure?.includes('host_access_refused')) return undefined
-  return failure.includes('not by anyone holding host access')
+  return failure.includes('has no publication by anyone holding host access')
     ? 'unpublished'
     : 'no-access'
 }

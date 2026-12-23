@@ -145,10 +145,11 @@ test('the host steps of a graph are named, and plain ones are not', () => {
   expect(startsOnItsOwn(graph())).toBeUndefined()
 })
 
+// Theorem's own sentences: theorem-exec-sandbox `require` and api `withheld_reason`.
 const UNPUBLISHED =
-  'sum: host_access_refused: running a code cell was refused. Program "Digest" (program:shown) was published by nobody, not by anyone holding host access, so it runs without yours.'
+  'sum: host_access_refused: running a code cell was refused. This program (program:shown) has no publication by anyone holding host access, so it runs without yours. Review it, have someone whose sign-in holds `execute` publish this revision with `programmable_graph_apply` (`action: publish`), then run it again. That also fixes a revision they published before.'
 const NO_ACCESS =
-  'sum: host_access_refused: running a code cell is limited to the person who runs this server.'
+  'sum: host_access_refused: running a code cell is limited to the person who runs this server. Ask them to do it for you, or if that is you, sign in with the credential that has the `execute` scope.'
 
 test('a refusal says whether publishing would help', () => {
   expect(hostRefusal(UNPUBLISHED)).toBe('unpublished')
@@ -172,6 +173,8 @@ test('the dialog says what publishing covers before anything is sent', async () 
     'does not say who wrote',
     'forked from another',
     'on the schedule 0 9 * * *',
+    'If your sign-in has host access, publishing vouches for these',
+    'Versions published earlier stay',
   ])
     expect(shown()).toContain(words)
   expect(shown()).not.toContain('secret')
@@ -236,6 +239,48 @@ test('publishing sends the definition on screen and then says it is published', 
   expect(off(buttonNamed(inDialog(), 'Publish')!)).toBe(false)
 })
 
+test('two clicks before the screen catches up send one publish', async () => {
+  fake = installMediaFake({
+    tools: {
+      catalog: catalog([]),
+      publish: () => ({ program_id: 'program:shown' }),
+    },
+  })
+  open(graph())
+  await dialog()
+  await show()
+  const button = buttonNamed(inDialog(), 'Publish')!
+  await act(async () => {
+    button.click()
+    button.click()
+  })
+  await waitFor(() => shown().includes('Published. Run the graph'))
+  expect(publishes()).toHaveLength(1)
+})
+
+test('after a refused publish, Publish can be pressed again', async () => {
+  let refused = true
+  fake = installMediaFake({
+    tools: {
+      catalog: catalog([]),
+      publish: () => {
+        if (!refused) return { program_id: 'program:shown' }
+        refused = false
+        return new Response('{}', { status: 500 })
+      },
+    },
+  })
+  open(graph())
+  await dialog()
+  await show()
+  await click(buttonNamed(inDialog(), 'Publish')!)
+  await waitFor(() => publishes().length === 1)
+  await waitFor(() => !off(buttonNamed(inDialog(), 'Publish')!))
+  await click(buttonNamed(inDialog(), 'Publish')!)
+  await waitFor(() => shown().includes('Published. Run the graph'))
+  expect(publishes()).toHaveLength(2)
+})
+
 test('a version already listed as published says so', async () => {
   fake = installMediaFake({
     tools: { catalog: catalog(['program:shown']) },
@@ -285,7 +330,7 @@ test('a run refused for an unpublished version offers to publish it', async () =
   open(graph())
   useProgramDoc.getState().setRunFailure(UNPUBLISHED)
   await dialog({ failure: UNPUBLISHED })
-  expect(shown()).toContain('was published by nobody')
+  expect(shown()).toContain('has no publication by anyone')
   expect(shown()).toContain('Review it, publish it')
   await click(buttonNamed(document.body, 'Publish this version')!)
   await click(buttonNamed(inDialog(), 'Publish')!)
