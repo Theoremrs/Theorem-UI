@@ -705,6 +705,76 @@ async function typingReachesTheServer() {
     await page.emulateMedia({ colorScheme: 'light' })
   }
 
+  // The chip: an address half-typed is only in its field, so the note says saving until the field is left.
+  {
+    const { id, editable } = await newNote()
+    await editable.click()
+    await page.keyboard.type('/bookmark', { delay: 40 })
+    await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('https://a.example/one')
+    await page.keyboard.press('Enter')
+    const address = page.locator('.page-kind[data-kind="bookmark"] input[aria-label="Address"]').first()
+    await address.waitFor({ timeout: 20_000 })
+    const first = await serverHolds(id, (json) => json.includes('https://a.example/one'))
+    check('chip a bookmark made from an address holds it on the server', first.ok, first.ok ? '' : first.last.slice(0, 300))
+    const chip = page.getByText(/^(Saved|Saving…|Edited)$/).locator('visible=true').first()
+    await address.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('/tw', { delay: 40 })
+    await page.waitForTimeout(3000)
+    check('chip a half-typed address leaves the note saying Saving…, not Saved', (await chip.innerText()) === 'Saving…', await chip.innerText())
+    check('chip the half-typed address is not on the server', !(await held(id)).includes('a.example/one/tw'))
+    await page.keyboard.type('o')
+    await page.keyboard.press('Enter')
+    const done = await serverHolds(id, (json) => json.includes('https://a.example/one/two'))
+    check('chip the address is written when the field is left', done.ok, done.ok ? '' : done.last.slice(0, 300))
+    await page.waitForFunction(() => [...document.querySelectorAll('span')].some((el) => el.textContent === 'Saved' && el.getClientRects().length > 0), undefined, { timeout: 15_000 }).then(
+      () => check('chip the note says Saved once the field is left', true),
+      async () => check('chip the note says Saved once the field is left', false, await chip.innerText()),
+    )
+  }
+
+  // A click on the blank page and then another tab's change to the same cell: no key of this tab's goes into a cell.
+  {
+    const { id, editable } = await newNote()
+    await editable.click()
+    await page.keyboard.type('/table', { delay: 40 })
+    await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
+    await page.keyboard.press('Enter')
+    const cell = page.locator('.page-kind[data-kind="table"] input').first()
+    await cell.waitFor({ timeout: 15_000 })
+    await cell.click()
+    await page.keyboard.type('mine', { delay: 30 })
+    const mine = await serverHolds(id, (json) => json.includes('mine'))
+    check('caret a cell typed in reaches the server', mine.ok)
+    // A click where nothing takes the focus: the shell's pane takes it, so it is let go, as a click on bare page does.
+    await page.getByText(/^(Saved|Saving…|Edited)$/).locator('visible=true').first().click()
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
+    await page.waitForTimeout(500)
+    check('caret the click left the cell with nothing focused', await page.evaluate(() => document.activeElement === document.body))
+    // Another person's window (a context of its own, so this tab stays in front while it is written).
+    const elsewhere = await s.browser.newContext({ storageState: await s.context.storageState(), viewport: { width: 1280, height: 800 } })
+    const other = await elsewhere.newPage()
+    await other.goto(page.url(), { waitUntil: 'domcontentloaded' })
+    const theirs = other.locator('.page-kind[data-kind="table"] input').first()
+    await theirs.waitFor({ timeout: 60_000 })
+    await other.waitForTimeout(1500)
+    await theirs.click()
+    await other.keyboard.press('ControlOrMeta+A')
+    await other.keyboard.type('theirs', { delay: 30 })
+    const written = await serverHolds(id, (json) => json.includes('theirs'))
+    check('caret another tab writes the same cell', written.ok)
+    await elsewhere.close()
+    const shows = await page.waitForFunction(() => document.querySelector('.page-kind[data-kind="table"] input')?.value === 'theirs', undefined, { timeout: 30_000 }).then(() => true, () => false)
+    check('caret this tab shows the other tab\'s text', shows)
+    await page.waitForTimeout(1000)
+    check('caret no cell took the caret from the click on the blank page', await page.evaluate(() => document.activeElement?.tagName !== 'INPUT'))
+    await page.keyboard.type('Q', { delay: 30 })
+    await page.waitForTimeout(2500)
+    check('caret a key typed after that went into no cell', !(await held(id)).includes('theirsQ') && !(await held(id)).includes('Qtheirs'))
+  }
+
   // M1: a bare / opens the block menu at once.
   {
     const { editable } = await newNote()

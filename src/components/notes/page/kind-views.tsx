@@ -138,7 +138,34 @@ const text = (value: unknown): string =>
  * The field the person was typing in when the page redrew its block (an undo, another writer): Editor.js draws
  * the block again, which makes a new input, and the caret goes back to the one that stands for it.
  */
-let returning: string | null = null
+interface Returning {
+  readonly label: string
+  /** The page and the block the field stands in: the same field is the one in the same place of the same note. */
+  readonly page: Element | null
+  readonly block: string | null
+  readonly input: HTMLInputElement
+  start: number
+  end: number
+  /** When the person's focus went (null while the field still has it). */
+  lostAt: number | null
+}
+let returning: Returning | null = null
+/** How long after the focus went a redraw can still be the one that took it. */
+const REDRAW_MS = 3000
+const forgetReturning = () => {
+  returning = null
+}
+let watching = false
+/** A click anywhere, or another window, is the person's own leaving: nothing is given back after it. */
+function watchLeaving(): void {
+  if (watching || typeof document === 'undefined') return
+  watching = true
+  // (A click in the field itself is the person staying in it.)
+  document.addEventListener('pointerdown', (event) => event.target !== returning?.input && forgetReturning(), true)
+  window.addEventListener('blur', forgetReturning)
+}
+const pageOf = (field: Element) => field.closest('[data-note-page]')
+const blockOf = (field: Element) => field.closest<HTMLElement>('.ce-block')?.dataset.id ?? null
 
 function FieldInput({
   value,
@@ -176,26 +203,30 @@ function FieldInput({
       latest.current.onCommit(next)
     },
   })
-  // A field made while the person was in its twin (same label) takes their place and caret.
+  // A field made when the redraw of its block took the person's focus from its twin (same note, block and
+  // label) takes it and the caret.
   useEffect(() => {
     const field = input.current
-    if (returning !== label || field === null) return
-    const active = document.activeElement
-    if (active !== null && active !== document.body) return
+    const lost = returning
+    if (lost === null || lost.label !== label || field === null || field === lost.input) return
+    const since = lost.lostAt ?? Date.now()
     // Editor.js puts the redrawn block in the page a moment after it is made: ask until the field is there.
-    let tries = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     const place = () => {
       const now = document.activeElement
-      if (returning !== label || (now !== null && now !== document.body)) return
-      if (!field.isConnected) {
-        tries += 1
-        if (tries < 40) timer = setTimeout(place, 50)
+      if (returning !== lost || Date.now() - since > REDRAW_MS) return
+      if (now !== null && now !== document.body && now !== lost.input) return forgetReturning()
+      // Editor.js makes the new field before it takes the old one out: wait for both.
+      if (!field.isConnected || lost.input.isConnected) {
+        timer = setTimeout(place, 50)
         return
       }
-      returning = null
+      // Only the twin of the field the redraw removed: the old input is gone, and this one is in its place.
+      if (pageOf(field) !== lost.page || blockOf(field) !== lost.block) return forgetReturning()
+      forgetReturning()
       field.focus()
-      field.setSelectionRange(field.value.length, field.value.length)
+      const at = (n: number) => Math.min(n, field.value.length)
+      field.setSelectionRange(at(lost.start), at(lost.end))
     }
     timer = setTimeout(place, 0)
     return () => clearTimeout(timer)
@@ -217,22 +248,38 @@ function FieldInput({
       }
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
-          returning = null
+          forgetReturning()
           event.currentTarget.blur()
         }
         if (event.key === 'Escape') {
-          returning = null
+          forgetReturning()
           event.currentTarget.value = value
           event.currentTarget.blur()
         }
       }}
-      onFocus={() => {
-        returning = label
+      onFocus={(event) => {
+        watchLeaving()
+        const field = event.currentTarget
+        returning = {
+          label,
+          page: pageOf(field),
+          block: blockOf(field),
+          input: field,
+          start: field.selectionStart ?? field.value.length,
+          end: field.selectionEnd ?? field.value.length,
+          lostAt: null,
+        }
       }}
       onBlur={(event) => {
-        // Left for another field or control: not coming back. (A block redrawn under the person drops the focus
-        // with nothing taking it, as does a click on the page's blank.)
-        if (event.relatedTarget !== null) returning = null
+        const field = event.currentTarget
+        // Left for another field or control: not coming back. A block redrawn under the person drops the focus
+        // with nothing taking it; a click on the blank page or another window is forgotten by `watchLeaving`.
+        if (event.relatedTarget !== null) forgetReturning()
+        else if (returning?.input === field) {
+          returning.start = field.selectionStart ?? field.value.length
+          returning.end = field.selectionEnd ?? field.value.length
+          returning.lostAt = Date.now()
+        }
         source.current.flush()
       }}
     />

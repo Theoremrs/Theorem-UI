@@ -122,9 +122,9 @@ async function commit(input: HTMLInputElement, value: string) {
   })
 }
 
-async function open(editable = true, held = page(), ready = 'tx') {
+async function open(editable = true, held = page(), ready = 'tx', status?: (id: string, state: string) => void) {
   const server = pagesServer({ documentId: DOCUMENT, page: held })
-  const deps = depsFor(server)
+  const deps = { ...depsFor(server), ...(status === undefined ? {} : { status }) }
   const { container } = await render(<NotePageEditor note={noteOf(server, editable)} deps={deps} />)
   await waitFor(() => view(container, ready))
   return { server, container, deps }
@@ -232,6 +232,75 @@ describe("Notes' own kinds in the page editor", () => {
     expect(tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]).toEqual(['c', 'x'])
     expect(cells()[1]!.value).toBe('x')
   }, 20000)
+
+  test('the caret goes back into a redrawn cell only when the redraw took it, never after a click elsewhere or another window', async () => {
+    const { container, deps } = await open()
+    const opened = await openPageDocument(DOCUMENT, deps)
+    const cells = () => [...view(container, 'tbl')!.querySelectorAll<HTMLInputElement>('td input')]
+    const other = (text: string) =>
+      opened.owner.edit('another writer', (session) => {
+        const grid = tableRows(blockView(session.doc, 'tbl').attrs.rows).map((line) => [...line])
+        grid[1]![0] = text
+        session.setAttrs('tbl', { rows: grid }, opened.capabilities)
+      })
+    const settle = () => new Promise((done) => setTimeout(done, 600))
+    // A click on the blank page: the cell is left with nothing taking the focus.
+    await act(async () => cells()[0]!.focus())
+    await act(async () => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      cells()[0]!.blur()
+    })
+    act(() => void other('b'))
+    await waitFor(() => cells()[0]!.value === 'b', { timeout: 5000 })
+    await settle()
+    expect(document.activeElement === document.body || document.activeElement === null).toBe(true)
+    // Another window: the browser blurs the field and the window.
+    await act(async () => cells()[0]!.focus())
+    await act(async () => {
+      cells()[0]!.blur()
+      window.dispatchEvent(new Event('blur'))
+    })
+    act(() => void other('c'))
+    await waitFor(() => cells()[0]!.value === 'c', { timeout: 5000 })
+    await settle()
+    expect(document.activeElement === document.body || document.activeElement === null).toBe(true)
+  }, 30000)
+
+  test('the caret returns where it was, not to the end', async () => {
+    const { container, deps } = await open()
+    const opened = await openPageDocument(DOCUMENT, deps)
+    const cells = () => [...view(container, 'tbl')!.querySelectorAll<HTMLInputElement>('td input')]
+    await act(async () => {
+      cells()[0]!.focus()
+      cells()[0]!.setSelectionRange(1, 1)
+    })
+    await act(async () => cells()[0]!.blur())
+    act(() => {
+      opened.owner.edit('another writer', (session) => {
+        session.setAttrs('tbl', { rows: [['Name', 'Age'], ['Adam', '36']] }, opened.capabilities)
+      })
+    })
+    await waitFor(() => document.activeElement === cells()[0] && cells()[0]!.value === 'Adam', { timeout: 5000 })
+    expect(cells()[0]!.selectionStart).toBe(1)
+  }, 20000)
+
+  test('the chip says saving while an address is only in its field, and saved once it is left', async () => {
+    const states: string[] = []
+    const { server, container } = await open(true, filesPage(), 'bad', (_id, state) => states.push(state))
+    const field = view(container, 'web')!.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+    await act(async () => {
+      field.focus()
+      field.value = 'https://example.o'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await new Promise((done) => setTimeout(done, 2000))
+    expect(states.at(-1)).toBe('saving')
+    await act(async () => {
+      field.blur()
+    })
+    await waitFor(() => String(blockView(server.doc, 'web').attrs.url) === 'https://example.o/', { timeout: 5000 })
+    await waitFor(() => states.at(-1) === 'saved', { timeout: 8000 })
+  }, 30000)
 
   test('adding a row builds on the grid the page holds, not the one first drawn', async () => {
     const { server, container, deps } = await open()
