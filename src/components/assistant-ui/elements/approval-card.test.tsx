@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { act } from 'react'
+import type { ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { ApprovalCard } from './approval-card'
@@ -17,39 +18,76 @@ afterEach(() => {
   for (const restore of undo.splice(0)) restore()
 })
 
-function render(title: string) {
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-  act(() =>
-    root!.render(
-      <ApprovalCard
-        state="request"
-        title={title}
-        subtitle="Send message · high risk"
-        onDeny={() => {}}
-        onAlwaysAllow={() => {}}
-        onAllowOnce={() => {}}
-      />,
-    ),
+function approvalElement(title: string, extra: Partial<ComponentProps<typeof ApprovalCard>>) {
+  return (
+    <ApprovalCard
+      state="request"
+      title={title}
+      subtitle="Send message · high risk"
+      onDeny={() => {}}
+      onAlwaysAllow={() => {}}
+      onAllowOnce={() => {}}
+      {...extra}
+    />
   )
 }
 
-/** happy-dom lays nothing out: say how tall every element's content and box are. */
+function render(
+  title: string,
+  extra: Partial<ComponentProps<typeof ApprovalCard>> = {},
+) {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  act(() => root!.render(approvalElement(title, extra)))
+}
+
+const rerender = (title: string) => act(() => root!.render(approvalElement(title, {})))
+
+/**
+ * happy-dom lays nothing out: say how tall every element's content and box are.
+ * The returned sizes can be changed later.
+ */
 function heights(content: number, box: number) {
-  for (const [key, value] of [
-    ['scrollHeight', content],
-    ['clientHeight', box],
-  ] as const) {
+  const size = { scrollHeight: content, clientHeight: box }
+  for (const key of ['scrollHeight', 'clientHeight'] as const) {
     const saved = Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)
     Object.defineProperty(HTMLElement.prototype, key, {
       configurable: true,
-      get: () => value,
+      get: () => size[key],
     })
     undo.push(() => {
       if (saved) Object.defineProperty(HTMLElement.prototype, key, saved)
       else Reflect.deleteProperty(HTMLElement.prototype, key)
     })
+  }
+  return size
+}
+
+/** happy-dom never reports a resize: stand in for the observer and fire it. */
+function observers() {
+  const watching = new Map<Element, () => void>()
+  const saved = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    private readonly callback: () => void
+    constructor(callback: () => void) {
+      this.callback = callback
+    }
+    observe(element: Element) {
+      watching.set(element, this.callback)
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  undo.push(() => {
+    globalThis.ResizeObserver = saved
+  })
+  return {
+    resized(element: Element) {
+      const callback = watching.get(element)
+      expect(callback).toBeDefined()
+      act(() => callback!())
+    },
   }
 }
 
@@ -130,4 +168,95 @@ test('text that looks like markup stays text', () => {
   expect(request()!.textContent).toBe(text)
   expect(request()!.querySelectorAll('img, a, b, strong')).toHaveLength(0)
   expect(request()!.firstElementChild!.children).toHaveLength(0)
+})
+
+test('a resize or text that grows brings the cue back', () => {
+  const observer = observers()
+  const size = heights(100, 100)
+  render(`Run ${'word '.repeat(40)}`)
+  expect(more()).toBeNull()
+
+  // A narrower window: the box no longer holds it.
+  size.scrollHeight = 500
+  observer.resized(request()!)
+  expect(more()!.className).not.toContain('invisible')
+  size.scrollHeight = 100
+  observer.resized(request()!)
+  expect(more()).toBeNull()
+
+  // Late fonts change the text inside a box that keeps its size.
+  size.scrollHeight = 500
+  observer.resized(request()!.firstElementChild!)
+  expect(more()).not.toBeNull()
+
+  // The text itself grows.
+  size.scrollHeight = 100
+  observer.resized(request()!)
+  size.scrollHeight = 900
+  rerender(`Run ${'word '.repeat(400)}`)
+  expect(more()).not.toBeNull()
+})
+
+test('hidden and reordering characters are written out everywhere', () => {
+  render('Open \u202egnp.exe and a\u200bb', {
+    command: 'rm \u2066x\u2069',
+    subtitle: 'sh\u200dell · high risk',
+    allowOnceLabel: 'Allow\u202e once',
+    details: [{ label: 'pa\u00adth', value: 'a\rb' }],
+  })
+  expect(name()).toBe('Open \\u{202e}gnp.exe and a\\u{200b}b')
+  const said = card().textContent
+  for (const spelled of [
+    'rm \\u{2066}x\\u{2069}',
+    'sh\\u{200d}ell',
+    'Allow\\u{202e} once',
+    'pa\\u{ad}th',
+    'a\\u{d}b',
+  ])
+    expect(said).toContain(spelled)
+  expect(said).not.toMatch(/[\u00ad\u200b\u200d\u202e\u2066\u2069\r]/)
+})
+
+test('only a wrap point stays a zero-width space, and emoji stay whole', () => {
+  const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}'
+  const wrapped = `${'x'.repeat(40)}\u200b${'y'.repeat(40)}\u200bz ${family}\r\n`
+  render(`${wrapped}${'q'.repeat(39)}\u200bend`)
+  expect(request()!.textContent).toBe(
+    `${'x'.repeat(40)}\u200b${'y'.repeat(40)}\u200bz ${family}\n${'q'.repeat(39)}\\u{200b}end`,
+  )
+})
+
+test('a short title keeps its repeated spaces', () => {
+  render('Run  rm   -rf')
+  expect(name()).toBe('Run  rm   -rf')
+  expect(
+    document.getElementById(card().getAttribute('aria-labelledby')!)!.className,
+  ).toContain('whitespace-pre-wrap')
+})
+
+test('a very long request is announced briefly, a shorter one in full', () => {
+  render(`Run ${'word '.repeat(40)}`)
+  expect(card().getAttribute('role')).toBe('alert')
+  expect(card().querySelector('[role="alert"]')).toBeNull()
+  rerender(`Run ${'word '.repeat(400)}`)
+  expect(card().getAttribute('role')).toBe('group')
+  const announcement = card().querySelector('[role="alert"]')!
+  expect(announcement.textContent).toContain('waiting for your approval')
+  expect(announcement.textContent).not.toContain('word')
+  expect(announcement.className).toContain('sr-only')
+})
+
+test('long arguments scroll in place; short ones look as before', () => {
+  heights(500, 100)
+  render('Allow this command?', { command: `{"command":"${'x'.repeat(900)}"}` })
+  const box = container.querySelector('[data-slot="approval-card-command"]')!
+  expect(box.className).toContain('max-h-')
+  expect(box.getAttribute('aria-label')).toBe('Arguments')
+  expect(more()).not.toBeNull()
+  expect(focusOrder()).toEqual(['approval-card-command', ...buttons])
+  act(() => root!.render(approvalElement('Allow this command?', { command: 'ls -la' })))
+  expect(
+    container.querySelector('[data-slot="approval-card-command"]'),
+  ).toBeNull()
+  expect(card().textContent).toContain('ls -la')
 })

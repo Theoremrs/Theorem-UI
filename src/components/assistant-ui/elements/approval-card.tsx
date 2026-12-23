@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
 import { useReceiptFocus } from './receipt-focus'
+import { spelledOut } from './spelled-out'
 
 export type ApprovalState = 'request' | 'running' | 'done' | 'denied'
 
@@ -19,12 +20,26 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
 
 /** Past this length, or with a line break, a title is a text to read, not a heading. */
 const LONG_TITLE = 120
+/** Past this length, arguments scroll in place too. */
+const LONG_COMMAND = 400
+/** Past this length, a screen reader hears that a request waits, not all of it. */
+const ANNOUNCED = 600
 
 /**
  * A long request in full, as plain text, scrolling in place so the buttons stay
  * close, and saying when part of it is still out of sight.
  */
-function RequestText({ text }: { text: string }) {
+function RequestText({
+  text,
+  label,
+  slot,
+  textClassName,
+}: {
+  text: string
+  label: string
+  slot: string
+  textClassName: string
+}) {
   const boxRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLParagraphElement>(null)
   const [rest, setRest] = useState<'none' | 'below' | 'seen'>('none')
@@ -55,8 +70,8 @@ function RequestText({ text }: { text: string }) {
         ref={boxRef}
         tabIndex={0}
         role="region"
-        aria-label="Full request"
-        data-slot="approval-card-request"
+        aria-label={label}
+        data-slot={slot}
         onScroll={measure}
         className={cn(
           field,
@@ -65,7 +80,10 @@ function RequestText({ text }: { text: string }) {
       >
         <p
           ref={textRef}
-          className="text-foreground text-sm leading-normal [overflow-wrap:anywhere] whitespace-pre-wrap"
+          className={cn(
+            'leading-normal [overflow-wrap:anywhere] whitespace-pre-wrap',
+            textClassName,
+          )}
         >
           {text}
         </p>
@@ -142,7 +160,17 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
-  const long = title.length > LONG_TITLE || title.trim().includes('\n')
+  // The request and its names come from a model or a program: nothing in them
+  // may hide or reorder what a person is about to allow.
+  const said = spelledOut(title.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))
+  const long = said.length > LONG_TITLE || said.includes('\n')
+  const argued = command ? spelledOut(command) : undefined
+  const tall =
+    argued !== undefined &&
+    (argued.length > LONG_COMMAND || argued.includes('\n'))
+  const unannounced =
+    state === 'request' && said.length + (argued?.length ?? 0) > ANNOUNCED
+  const spelledSubtitle = spelledOut(subtitle)
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
 
   return (
@@ -150,7 +178,7 @@ export function ApprovalCard({
       {...props}
       {...focusHandlers}
       // Announced while it asks; a settled card is only a record.
-      role={state === 'request' ? 'alert' : 'group'}
+      role={state === 'request' && !unannounced ? 'alert' : 'group'}
       variant={variant}
       data-variant={variant}
       data-slot="approval-card"
@@ -160,30 +188,53 @@ export function ApprovalCard({
     >
       {/* The Alert places a direct <svg> or painted mark child; every mark passed here is one. */}
       {icon ?? <Icon.Key aria-hidden />}
-      <AlertTitle id={titleId} className="text-sm font-medium">
-        {long ? 'Review this request' : title}
+      <AlertTitle
+        id={titleId}
+        className="text-sm font-medium whitespace-pre-wrap"
+      >
+        {long ? 'Review this request' : said}
       </AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
-        <p className="text-ink-muted text-xs">{subtitle}</p>
+        <p className="text-ink-muted text-xs">{spelledSubtitle}</p>
 
-        {long ? <RequestText text={title} /> : null}
-
-        {description ? (
-          <p id={descriptionId} className="text-foreground/60 text-sm">
-            {description}
+        {unannounced ? (
+          <p role="alert" className="sr-only">
+            A long request is waiting for your approval. {spelledSubtitle}
           </p>
         ) : null}
 
-        {command ? (
+        {long ? (
+          <RequestText
+            text={said}
+            label="Full request"
+            slot="approval-card-request"
+            textClassName="text-foreground text-sm"
+          />
+        ) : null}
+
+        {description ? (
+          <p id={descriptionId} className="text-foreground/60 text-sm">
+            {spelledOut(description)}
+          </p>
+        ) : null}
+
+        {argued === undefined ? null : tall ? (
+          <RequestText
+            text={argued}
+            label="Arguments"
+            slot="approval-card-command"
+            textClassName="text-foreground/70 font-mono text-xs"
+          />
+        ) : (
           <div
             className={cn(
               field,
               'text-foreground/70 rounded-xl px-3.5 py-2.5 font-mono text-xs',
             )}
           >
-            {command}
+            {argued}
           </div>
-        ) : null}
+        )}
 
         {details?.length ? (
           <dl
@@ -198,10 +249,10 @@ export function ApprovalCard({
                 className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 text-xs"
               >
                 <dt className={cn(mono, 'text-muted-foreground')}>
-                  {detail.label}
+                  {spelledOut(detail.label)}
                 </dt>
                 <dd className="text-foreground/80 break-words">
-                  {detail.value}
+                  {spelledOut(detail.value)}
                 </dd>
               </div>
             ))}
@@ -221,7 +272,7 @@ export function ApprovalCard({
                     'h-8 px-3.5 text-xs font-medium whitespace-nowrap',
                   )}
                 >
-                  {denyLabel}
+                  {spelledOut(denyLabel)}
                 </button>
               )}
               {onAlwaysAllow && (
@@ -234,7 +285,7 @@ export function ApprovalCard({
                     'h-8 px-3.5 text-xs font-medium whitespace-nowrap',
                   )}
                 >
-                  {alwaysAllowLabel}
+                  {spelledOut(alwaysAllowLabel)}
                 </button>
               )}
               {onAllowOnce && (
@@ -249,7 +300,7 @@ export function ApprovalCard({
                     'flex h-8 items-center rounded-full px-3.5 text-xs font-medium whitespace-nowrap',
                   )}
                 >
-                  {allowOnceLabel}
+                  {spelledOut(allowOnceLabel)}
                 </button>
               )}
             </>
@@ -264,17 +315,17 @@ export function ApprovalCard({
               {state === 'running' ? (
                 <>
                   <Icon.Refresh className="text-muted-foreground size-3.5 animate-spin motion-reduce:animate-none" />
-                  {statusLabel ?? receiptText.running}
+                  {spelledOut(statusLabel ?? receiptText.running)}
                 </>
               ) : state === 'denied' ? (
                 <>
                   <Icon.Close className="text-muted-foreground size-3.5" />
-                  {statusLabel ?? receiptText.denied}
+                  {spelledOut(statusLabel ?? receiptText.denied)}
                 </>
               ) : (
                 <>
                   <Icon.Approved className="size-3.5" />
-                  {statusLabel ?? receiptText.done}
+                  {spelledOut(statusLabel ?? receiptText.done)}
                 </>
               )}
             </div>
