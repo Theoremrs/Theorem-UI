@@ -353,3 +353,35 @@ test('a waiting approval reaches the terminal with its id', () => {
     summary: 'Search the code',
   })
 })
+
+test('a request the terminal cannot allow says it can only be denied', () => {
+  const sent = (kinds: string[]) => {
+    const asked = {
+      ...tool,
+      artifact: {
+        theoremApproval: {
+          approvalId: 'approval-3',
+          toolCallId: 'call-1',
+          toolName: 'search_code',
+          summary: 'Search the code',
+          status: 'pending',
+          options: kinds.map((kind) => ({
+            optionId: kind,
+            label: kind,
+            kind,
+          })),
+        },
+      },
+    }
+    const { json } = snapshotOf(
+      [message('assistant', [asked])],
+      true,
+      'theorem',
+      [],
+    )
+    return JSON.parse(json).approval
+  }
+  expect(sent(['reject_once'])).toHaveProperty('denyOnly', true)
+  expect(sent(['allow_always', 'reject_once'])).toHaveProperty('denyOnly', true)
+  expect(sent(['allow_once', 'reject_once'])).not.toHaveProperty('denyOnly')
+})
