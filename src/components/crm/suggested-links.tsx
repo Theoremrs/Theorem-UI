@@ -102,7 +102,6 @@ function SuggestedLinksInside() {
       </p>
       {refused.length > 0 && (
         <section
-          role="alert"
           aria-label="Changes that are not saved"
           className="mt-2 border-y border-separator bg-error-container/40 px-3 py-1"
         >
