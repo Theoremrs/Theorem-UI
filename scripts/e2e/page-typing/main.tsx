@@ -75,7 +75,7 @@ const note: Note = {
 declare global {
   interface Window {
     __typing: {
-      blocks: () => Array<{ id: string; kind: string; text: string; depth: number; checked?: boolean[]; marks?: Array<{ name: string; start: number; end: number }> }>
+      blocks: () => Array<{ id: string; kind: string; text: string; depth: number; checked?: boolean[]; marks?: Array<{ name: string; start: number; end: number }>; fields?: Record<string, unknown> }>
       /** Each key and input event, as the page at large saw it last: whether anything took it. */
       log: string[]
     }
@@ -91,7 +91,7 @@ window.__typing = {
       const view = blockView(server.doc, id)
       const checked = Array.isArray(view.attrs.checked) ? (view.attrs.checked as boolean[]) : undefined
       const marks = marksOf(server.doc, id).map(({ name, start, end }) => ({ name, start, end }))
-      return { id, kind: view.kind, text: view.text, depth, ...(checked === undefined ? {} : { checked }), ...(marks.length === 0 ? {} : { marks }) }
+      return { id, kind: view.kind, text: view.text, depth, ...(checked === undefined ? {} : { checked }), ...(marks.length === 0 ? {} : { marks }), ...(['table', 'image', 'attachment'].includes(view.kind) ? { fields: view.attrs } : {}) }
     })
   },
 }

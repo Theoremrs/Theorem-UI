@@ -106,6 +106,8 @@ const SCENES = [
   // A mark on one word of a list's middle item leaves the items as they were, and marks that word.
   { name: 'list-bold-word', scene: 'plain', keys: [T('- alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'two', button: 'bold' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'bold 15-18' },
   { name: 'checklist-italic-word', scene: 'plain', keys: [T('[ ] alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'beta', button: 'italic' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'italic 10-14' },
+  // A table cell holds its own text: typed with real keys, it is written after the pause, with no blur.
+  { name: 'table-cell', scene: 'plain', setup: [T('/table'), K('Enter'), { click: 'table input' }], keys: [T('cell text')], fields: '"rows":[["cell text"' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -163,7 +165,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The blocks as `[kind, text]` rows, with the empty tail Editor.js keeps trimmed. */
 const rowsOf = (blocks) =>
-  blocks.map((block) => `${block.kind}:${block.text}${block.marks === undefined ? '' : ` [${block.marks.map((mark) => `${mark.name} ${mark.start}-${mark.end}`).join(', ')}]`}${block.checked?.some(Boolean) ? ` [ticked ${block.checked.map((flag) => (flag ? 'x' : '-')).join('')}]` : ''}`)
+  blocks.map((block) => `${block.kind}:${block.text}${block.fields === undefined ? '' : ` ${JSON.stringify(block.fields)}`}${block.marks === undefined ? '' : ` [${block.marks.map((mark) => `${mark.name} ${mark.start}-${mark.end}`).join(', ')}]`}${block.checked?.some(Boolean) ? ` [ticked ${block.checked.map((flag) => (flag ? 'x' : '-')).join('')}]` : ''}`)
 
 async function open(context, scene, attempt = 0) {
   const page = await context.newPage()
@@ -287,6 +289,11 @@ try {
         console.log(`FAIL ${failures.at(-1)}`)
         continue
       }
+    }
+    if (spec.fields !== undefined && !expected.some((row) => row.includes(spec.fields))) {
+      failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not ${spec.fields}`)
+      console.log(`FAIL ${failures.at(-1)}`)
+      continue
     }
     if (spec.marked !== undefined && !expected.some((row) => row.includes(`[${spec.marked}]`))) {
       failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not the mark ${spec.marked}`)
