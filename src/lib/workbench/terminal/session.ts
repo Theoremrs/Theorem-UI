@@ -309,6 +309,14 @@ export class TerminalSession {
   private readonly superseded = new Map<string, number | undefined>()
   private catchingUp: Promise<Outcome<Bound>> | undefined
   private catchUpAgain = false
+  /** How far live output reached that joined a read in flight, and under which epoch: that read may have been answered before it existed. It belongs to that request alone, so no later read inherits it and each extra read answers only output that arrived after the one before it began. */
+  private missed:
+    | {
+        request: Promise<Outcome<Bound>>
+        epoch: number | undefined
+        end: number
+      }
+    | undefined
   private linkWasDown = false
 
   constructor(private readonly host: TerminalHost) {}
@@ -1093,11 +1101,44 @@ export class TerminalSession {
         result = await this.readFrom(0)
       }
       return result
-    })().finally(() => {
-      if (this.catchingUp === request) this.catchingUp = undefined
-    })
+    })()
+      .finally(() => {
+        if (this.catchingUp === request) this.catchingUp = undefined
+      })
+      .then((result) => {
+        if (result.outcome === 'accepted') this.readAgainIfBehind(request)
+        return result
+      })
     this.catchingUp = request
     return request
+  }
+
+  /** Remember live output that joined the read in flight, which that read's reply may predate. A read this output starts is newer than it, so with none in flight there is nothing to remember. */
+  private noteMissed(end: number): void {
+    const request = this.catchingUp
+    if (!request) return
+    const { bindingEpoch: epoch } = this.current
+    const known =
+      this.missed?.request === request && this.missed.epoch === epoch
+        ? this.missed.end
+        : 0
+    this.missed = { request, epoch, end: Math.max(end, known) }
+  }
+
+  /**
+   * A read has settled. If the session is still short of output that joined it, read again in the
+   * background: the caller of `open()` or `attach()` is answered by its own reply, and a program that
+   * prints without pause must not keep it waiting. The mark is this request's own, so the extra read
+   * starts with none and a host that has gone quiet is read no more than once more. Only an
+   * attached session reads: lost, exited and detached ones do not.
+   */
+  private readAgainIfBehind(request: Promise<Outcome<Bound>>): void {
+    const { missed } = this
+    if (missed?.request !== request) return
+    const { phase, offset, bindingEpoch } = this.current
+    if (phase !== 'attached') return
+    if (missed.epoch !== bindingEpoch || offset >= missed.end) return
+    void this.catchUp()
   }
 
   private async readFrom(from: number): Promise<Outcome<Bound>> {
@@ -1244,17 +1285,19 @@ export class TerminalSession {
     }
   }
 
-  /** Bytes in order, each once: drop what is already applied, and catch up when there is a gap. */
+  /** Bytes in order, each once: drop what is already applied, and catch up when there is a gap. `live` is true for a live frame, which a read in flight may predate; the bytes of a reply are what that read returned. */
   private output(
     offset: number,
     bytes: Uint8Array,
     epoch: number | undefined,
+    live = false,
   ): void {
     const end = offset + bytes.length
     if (end <= this.current.offset) {
       return
     }
     if (offset > this.current.offset) {
+      if (live) this.noteMissed(end)
       void this.catchUp()
       return
     }
@@ -1412,7 +1455,8 @@ export class TerminalSession {
         {
           const bytes = frameBytes(event.data.data)
           // A frame that is not base64 is dropped, not guessed at; the gap it leaves is caught up by an attach.
-          if (bytes) this.output(event.data.offset, bytes, state.bindingEpoch)
+          if (bytes)
+            this.output(event.data.offset, bytes, state.bindingEpoch, true)
         }
         return
       case 'terminal.resized':
