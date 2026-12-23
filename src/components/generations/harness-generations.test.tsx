@@ -23,6 +23,8 @@ import { HarnessGenerationsSection } from './harness-generations'
 
 const ROOT = '/api/generations/v1'
 type Person = 'alice' | 'bob'
+/** What returned text says when its save never left. */
+const KEPT = 'Nothing was saved. Press Save again to keep it.'
 type Kind =
   | { kind: 'genesis_enrollment' | 'owner_activation' }
   | { kind: 'restoration'; restored_from_ordinal: number }
@@ -88,6 +90,8 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
     signedIn: 'alice' as Person,
     /** Renewing a sign-in gives the same person another identifier. */
     renewal: '',
+    /** A server that says nothing about who the person is. */
+    unnamed: false,
     /** The check of who is signed in fails. */
     bootstrapFails: false,
     harnesses,
@@ -195,7 +199,7 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
       return Response.json({
         csrfToken: `csrf-${person}`,
         tenantId: 'tenant',
-        principalId: person + state.renewal,
+        principalId: state.unnamed ? undefined : person + state.renewal,
       })
     }
     const expected = state.ignoresExpected
@@ -595,7 +599,7 @@ test('another account never sees unsaved text, which returns to its owner', asyn
   server.state.renewal = '-again'
   await focusWindow()
   await waitFor(() => written(container) === 'Alice private draft')
-  await said(container, 'Nothing was sent: press Save again')
+  await said(container, KEPT)
   expect(everythingShown(container)).not.toContain('Bob')
   expect(server.writes).toEqual([])
 })
@@ -754,7 +758,7 @@ for (const [how, notice] of Object.entries(renewals))
     await type(container, 'An hour of careful writing')
     server.state.renewal = '-renewed'
     await notice(page)
-    await said(container, 'Nothing was sent: press Save again')
+    await said(container, KEPT)
     expect(written(container)).toBe('An hour of careful writing')
     expect(server.writes).toEqual([])
     await confirm(container, 'Save', 'Save as Generation 3')
@@ -808,7 +812,7 @@ test('a renewal before it is turned on has no text to keep', async () => {
   await focusWindow()
   await said(container, 'Your sign-in changed')
   await said(container, 'Turning this on changes nothing')
-  expect(container.textContent).not.toContain('Nothing was sent')
+  expect(container.textContent).not.toContain('Nothing was saved')
   await click(buttonNamed(container, 'Turn on')!)
   await said(container, 'Harness generations are on.')
   expect(server.writes.at(-1)!.expected).toEqual(['tenant', 'alice-renewed'])
@@ -826,7 +830,7 @@ test('a renewal while a save is on its way does not say nothing was sent', async
   await focusWindow()
   await said(container, 'it may not have happened')
   expect(written(container)).toBe('Sent before the renewal')
-  expect(container.textContent).not.toContain('Nothing was sent')
+  expect(container.textContent).not.toContain('Nothing was saved')
   await act(async () => pending.answer(problem(503, 'theorem_unreachable')))
 })
 
@@ -851,11 +855,20 @@ test('a save that was applied is not offered again after a renewal', async () =>
   await act(async () => pending.answer(applied!))
 })
 
-for (const [refusal, reply] of [
-  ['refused', () => problem(409, 'harness_generation_stale')],
-  ['refused for its token', () => problem(403, 'csrf_token_refused')],
+for (const [refusal, reply, says] of [
+  [
+    'refused',
+    () => problem(409, 'harness_generation_stale'),
+    'Nothing was saved. The active generation had changed. Press Save again to keep it.',
+  ],
+  [
+    'refused with a reason',
+    () => problem(409, 'harness_generation_history_full'),
+    'Nothing was saved. This history has no room for new instructions',
+  ],
+  ['refused for its token', () => problem(403, 'csrf_token_refused'), KEPT],
 ] as const)
-  test(`text whose save was ${refusal} is described as not sent`, async () => {
+  test(`text whose save was ${refusal} is described as not saved`, async () => {
     const server = serve({ alice: ['First.'] })
     const { container } = await settings()
     await type(container, 'Refused once')
@@ -864,7 +877,7 @@ for (const [refusal, reply] of [
       return reply()
     }
     await confirm(container, 'Save', 'Save as Generation 3')
-    await said(container, 'Nothing was sent: press Save again')
+    await said(container, says)
     expect(written(container)).toBe('Refused once')
     expect(server.writes).toHaveLength(1)
   })
@@ -1160,7 +1173,8 @@ test('a full history is explained, and instructions can still be cleared', async
   server.state.onWrite = () =>
     problem(409, 'harness_generation_history_full', 'internal wording')
   await confirm(container, 'Save', 'Save as Generation 3')
-  await said(container, 'cannot keep any more versions')
+  await said(container, 'no room for new instructions')
+  expect(container.textContent).toContain('may still be able to restore')
   expect(container.textContent).not.toContain('internal wording')
   expect(written(container)).toBe('One more.')
   expect(container.textContent).toContain(
@@ -1415,4 +1429,136 @@ test('leaving asks while unsaved text is waiting to be shown again', async () =>
     ),
   )
   await waitFor(() => written(container) === 'Half a thought')
+})
+
+test('a full history offers only what is still possible', async () => {
+  const server = serve({ alice: ['First.', ''] })
+  const { container } = await settings()
+  const full = () => problem(409, 'harness_generation_history_full')
+  await type(container, 'One more.')
+  server.state.onWrite = full
+  await confirm(container, 'Save', 'Save as Generation 4')
+  await said(container, 'no room for new instructions')
+  // They are off already.
+  expect(container.textContent).not.toContain('turn your instructions off')
+  server.state.onWrite = full
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Restore Generation 2"]',
+    )!,
+  )
+  await waitFor(openDialog)
+  await click(buttonNamed(openDialog() as HTMLElement, 'Restore Generation 2')!)
+  await said(container, 'no room to restore an earlier generation')
+  expect(container.textContent).not.toContain('may still be able to restore')
+})
+
+test('the page says where instructions reach and what keeps them', async () => {
+  serve({ alice: ['First.'] })
+  const { container } = await settings()
+  const reach = 'also apply when Theorem works without you'
+  const secrets = 'no passwords or other secrets'
+  const underWay = 'Work already under way keeps the instructions it has.'
+  expect(container.textContent).toContain(reach)
+  expect(container.textContent).toContain('can end up in web searches')
+  expect(container.textContent).toContain(secrets)
+  /** Opens a confirmation, takes its words and closes it. */
+  const asked = async (button: HTMLElement) => {
+    await click(button)
+    await waitFor(openDialog)
+    const words = openDialog()!.textContent
+    await click(buttonNamed(openDialog() as HTMLElement, 'Cancel')!)
+    await waitFor(() => !openDialog())
+    return words
+  }
+  await type(container, 'Mine.')
+  const saving = await asked(buttonNamed(container, 'Save')!)
+  expect(saving).toContain(reach)
+  expect(saving).toContain(secrets)
+  expect(saving).not.toContain(underWay)
+  expect(await asked(offButton(container)!)).toContain(underWay)
+  await type(container, ' ')
+  expect(await asked(buttonNamed(container, 'Save')!)).toContain(underWay)
+  // Restoring a generation that has none is turning them off.
+  expect(
+    await asked(
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Restore Generation 1"]',
+      )!,
+    ),
+  ).toContain(underWay)
+})
+
+test('a change drops what an earlier closed confirmation said', async () => {
+  const server = serve({ alice: ['First.', 'Second.'] })
+  const { container, client } = await settings()
+  const offered = (ordinal: number) =>
+    container.querySelector<HTMLButtonElement>(
+      `[aria-label="Restore Generation ${ordinal}"]`,
+    )!
+  const yes = (label: string) =>
+    click(buttonNamed(openDialog() as HTMLElement, label)!)
+
+  // A save's confirmation is closed by a newer generation, then one is restored.
+  await type(container, 'Mine.')
+  await click(buttonNamed(container, 'Save')!)
+  await waitFor(openDialog)
+  server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+  await reread(client)
+  await said(container, 'while you were deciding, so nothing was sent')
+  await waitFor(() => !openDialog())
+  await click(offered(2))
+  await waitFor(openDialog)
+  await yes('Restore Generation 2')
+  await said(container, 'Restored as Generation 5.')
+  expect(container.textContent).not.toContain('while you were deciding')
+
+  // A restore's confirmation is closed that way, then a save, then turning off.
+  await click(offered(3))
+  await waitFor(openDialog)
+  server.state.harnesses.alice!.push(theirs('Theirs again.', 6))
+  await reread(client)
+  await said(container, 'nothing was restored')
+  await waitFor(() => !openDialog())
+  await confirm(container, 'Save over Generation 6', 'Save as Generation 7')
+  await said(container, 'Saved as Generation 7.')
+  expect(container.textContent).not.toContain('while you were deciding')
+  await turnOff(container)
+  await said(container, 'Your instructions are off. Saved as Generation 8.')
+  expect(container.textContent).not.toContain('while you were deciding')
+})
+
+test('turning off does not make unsaved text look overtaken', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await type(container, 'Still writing this.')
+  await turnOff(container)
+  await said(container, 'Your instructions are off.')
+  expect(container.textContent).not.toContain('became active after you began')
+  expect(buttonNamed(container, 'Save')).toBeDefined()
+  // The control: a change made elsewhere afterwards is still said.
+  server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+  await reread(client)
+  await said(container, 'Generation 4 became active after you began')
+})
+
+test('a sign-in that names nobody shows nothing until it is read again', async () => {
+  const server = serve({ alice: ['Alice private.'], bob: ['Bob private.'] })
+  server.state.unnamed = true
+  const { container } = await settings()
+  await type(container, 'Alice private draft')
+  let answer = () => {}
+  server.state.slow = new Promise<void>((resolve) => (answer = resolve))
+  server.state.signedIn = 'bob'
+  await focusWindow()
+  await pause()
+  expect(everythingShown(container)).not.toContain('Alice')
+  server.state.slow = undefined
+  await act(async () => answer())
+  await waitFor(() => written(container) === 'Bob private.')
+  expect(everythingShown(container)).not.toContain('Alice')
+  // The control: their own harness read again brings the text back.
+  server.state.signedIn = 'alice'
+  await focusWindow()
+  await waitFor(() => written(container) === 'Alice private draft')
 })

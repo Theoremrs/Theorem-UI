@@ -71,9 +71,18 @@ export const ownerOf = (
  */
 export const heldUnder = (identity: Identity) => identity.harness_id
 
-/** Every read is cached for one sign-in, so another never sees it. */
+/** Every read is cached for one view of one sign-in, so another never sees it. */
 export const HARNESS_QUERIES = 'harness-generations'
-export const harnessKey = (owner: string) => [HARNESS_QUERIES, owner] as const
+export const harnessKey = (view: string) => [HARNESS_QUERIES, view] as const
+
+/**
+ * What one screen of this page may show. A sign-in that names no person cannot
+ * show that it is still the same one, so each return to the window starts anew.
+ */
+export function viewOf(owner: string, returns: number) {
+  const [, principal] = JSON.parse(owner) as [string, string]
+  return principal ? owner : `${owner}#${returns}`
+}
 
 /**
  * The server refuses a request that names one person and arrives signed in as
@@ -90,7 +99,9 @@ function expecting(owner: string): Record<string, string> {
 }
 
 export class AccountChanged extends Error {
-  constructor(message = 'The signed-in account changed, so nothing was sent.') {
+  constructor(
+    message = 'The signed-in account changed, so nothing was saved.',
+  ) {
     super(message)
   }
 }
@@ -121,12 +132,25 @@ export const unconfirmed = (error: unknown) => {
   return status === undefined || status < 400 || status >= 500
 }
 
+/** The change that was asked, and whether instructions were on. */
+export type Refused = { kind: Change['kind']; on: boolean }
+
+/** Room for new instructions runs out before room to restore does. */
+function noRoom(refused: Refused | undefined) {
+  return [
+    refused?.kind === 'restore'
+      ? 'This history has no room to restore an earlier generation, so nothing was changed.'
+      : 'This history has no room for new instructions, so nothing was changed. You may still be able to restore an earlier generation.',
+    ...(refused?.on ? ['You can still turn your instructions off.'] : []),
+  ].join(' ')
+}
+
 /**
  * What to tell a person about a failure. The server's own words are shown only
  * for a refusal (4xx); anything else gets fixed wording, with the reference
  * number when the server sent one.
  */
-export function explain(error: unknown): string {
+export function explain(error: unknown, refused?: Refused): string {
   if (error instanceof AccountChanged) return error.message
   switch (codeOf(error)) {
     case 'harness_person_required':
@@ -136,7 +160,7 @@ export function explain(error: unknown): string {
     case 'harness_generation_not_found':
       return 'Theorem no longer has that record. Reload this page.'
     case 'harness_generation_history_full':
-      return 'Theorem cannot keep any more versions of this harness, so nothing was changed. You can still turn your instructions off.'
+      return noRoom(refused)
   }
   const status = statusOf(error)
   if (status === 401) return 'Sign in to continue.'
