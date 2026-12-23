@@ -493,6 +493,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     wrapper.append(frame)
 
     let content = { height: 0, fills: false }
@@ -594,6 +595,9 @@ export function BlockFrame({
     const authoritativeHost = createAuthoritativeHost(
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onError: (error: FrameError) => {
           const abortedStandby = controller.reportError(slotId, error)
           if (!abortedStandby) host.onError?.(error)
@@ -720,6 +724,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     let undo: (() => void) | undefined
     let activated = false
     let content = { height: 0, fills: false }
@@ -794,6 +799,9 @@ export function BlockFrame({
       frame,
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onResize: (height, fills) => {
           content = { height, fills: Boolean(fills) }
           size()

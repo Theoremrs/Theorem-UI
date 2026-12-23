@@ -133,6 +133,8 @@ export interface BridgeHost {
   /** `fills`: the page is laid out by its viewport, so the page chooses its height. */
   onResize?: (height: number, fills?: boolean) => void
   onSelection?: (selection: AppSelection) => void
+  /** The App asked where it is shown (`theorem.presentation`). */
+  onPresentationRead?: () => void
   /** The frame's code threw and nothing caught it. */
   onError?: (error: FrameError) => void
   /** A notebook cell first showed its value or its failure. */
@@ -455,6 +457,10 @@ async function capabilityOutcome(
 export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
   serve<PageMethods, 'frame.selection'>(rpc, 'frame.selection', (raw) => {
     host.onSelection?.(params.selection.parse(raw))
+    return null
+  })
+  serve<PageMethods, 'presentation.read'>(rpc, 'presentation.read', () => {
+    host.onPresentationRead?.()
     return null
   })
   const { capabilities } = host

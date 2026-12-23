@@ -373,3 +373,26 @@ test('where no backend writes recordings, a trace is refused in words', async ()
     expect(refused).toContain('no Theorem backend writes recordings')
   } finally { stop(); channel.port1.close(); channel.port2.close() }
 })
+
+test('the page hears that an App asked where it is shown', async () => {
+  const channel = new MessageChannel()
+  let heard = 0
+  const host = {
+    client,
+    state: memoryState(),
+    run: async () => {
+      throw new Error('unused')
+    },
+    onPresentationRead: () => heard++,
+  } as BridgeHost
+  const stop = serveBridge(rpcOver(channel.port1), host)
+  await call<PageMethods, 'presentation.read'>(
+    rpcOver(channel.port2),
+    'presentation.read',
+    {},
+  )
+  expect(heard).toBe(1)
+  stop()
+  channel.port1.close()
+  channel.port2.close()
+})

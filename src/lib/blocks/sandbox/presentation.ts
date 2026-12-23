@@ -11,6 +11,24 @@ export const PRESENTATION_EVENT = 'theorem:presentation'
 
 let current: Presentation | undefined
 const listeners = new Set<(presentation: Presentation) => void>()
+let asked = false
+let report: (() => void) | undefined
+
+/**
+ * Calls `tell` once this App has asked where it is shown. The page keeps an App
+ * that never asks out from under what it lays over the stage, since that App
+ * cannot keep its own controls clear of it.
+ */
+export function whenPresentationRead(tell: () => void): void {
+  report = tell
+  if (asked) tell()
+}
+
+function read(): void {
+  if (asked) return
+  asked = true
+  report?.()
+}
 
 export function applyPresentation(presentation: Presentation): void {
   current = presentation
@@ -38,10 +56,14 @@ export function applyPresentation(presentation: Presentation): void {
 }
 
 /** The presentation now, once the page has sent one. */
-export const presentationNow = (): Presentation | undefined => current
+export const presentationNow = (): Presentation | undefined => {
+  read()
+  return current
+}
 
 /** Calls `listener` with the presentation now, if there is one, and after each change. */
 export function onPresentation(listener: (presentation: Presentation) => void): () => void {
+  read()
   listeners.add(listener)
   if (current) listener(current)
   return () => listeners.delete(listener)

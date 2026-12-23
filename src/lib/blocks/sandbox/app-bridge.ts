@@ -39,7 +39,12 @@ import type {
   PageMethods,
   SandboxMethods,
 } from './protocol'
-import { applyPresentation, onPresentation, presentationNow } from './presentation'
+import {
+  applyPresentation,
+  onPresentation,
+  presentationNow,
+  whenPresentationRead,
+} from './presentation'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
 
 type ModuleListener = (values: ModuleValues) => void
@@ -343,6 +348,13 @@ const context = connectToPage().then((port) => {
   }
   document.addEventListener('pointerdown', used, true)
   document.addEventListener('keydown', used, true)
+  whenPresentationRead(() => {
+    void call<PageMethods, 'presentation.read'>(
+      rpc,
+      'presentation.read',
+      {},
+    ).catch(() => {})
+  })
 
   // Relay in-iframe pointer drag and IME composition lifecycle to the host so
   // standby swaps safely defer across the iframe boundary (events inside an

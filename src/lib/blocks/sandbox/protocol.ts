@@ -281,6 +281,8 @@ export const MAX_CELL_STATUSES = 200
 
 /** Methods the page serves; the sandbox calls them, and the page checks each call. */
 export interface PageMethods {
+  /** The App asked where it is shown, so it keeps clear of the page's overlays itself. */
+  'presentation.read': { params: Record<string, never>; result: null }
   'files.read': {
     params: { path: string; as: FileFormat }
     result: unknown

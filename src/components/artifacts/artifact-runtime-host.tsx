@@ -373,6 +373,54 @@ type Placed = {
   style: string
 }
 
+const CHROME_INLINE_SIZE = '--artifact-host-chrome-inline-size'
+
+/**
+ * The workspace's stage is full bleed, and an App that asks where the host's
+ * overlays are keeps its own controls clear of them (N-07). One that has never
+ * asked cannot, so it is given what they leave uncovered: beside a floating
+ * sidebar, below the control that shows the conversation, above the composer.
+ * A change of size only: the frame is never moved or made again.
+ */
+function holdClear(
+  view: HTMLElement | null,
+  runtime: HTMLElement,
+  stage: HTMLElement | null,
+) {
+  const unread =
+    view &&
+    [...runtime.querySelectorAll('iframe[data-host-geometry="unread"]')].some(
+      // A revision still loading behind the one in use does not speak for it.
+      (frame) =>
+        !frame.closest(
+          '[data-slot-state="standby"], [data-slot-state="retiring"]',
+        ),
+    )
+  let padding = ''
+  if (unread) {
+    const area = view.getBoundingClientRect()
+    const { start, bottom } = stageClearance(area, runtime)
+    // The control's own row: an update's notice wrapping under it resizes nothing.
+    const control = stage?.querySelector(
+      '[data-slot="artifact-runtime-chrome"] > [data-runtime-exclusion]',
+    )
+    const top = control
+      ? Math.max(
+          0,
+          Math.round(control.getBoundingClientRect().bottom - area.top),
+        )
+      : 0
+    padding = `${top}px 0px ${bottom}px ${start}px`
+  }
+  if (view && view.style.padding !== padding) view.style.padding = padding
+  // An App stood clear of the host's control leaves no room for it a second time.
+  if (unread) {
+    if (runtime.style.getPropertyValue(CHROME_INLINE_SIZE) !== '0px')
+      runtime.style.setProperty(CHROME_INLINE_SIZE, '0px')
+  } else if (runtime.style.getPropertyValue(CHROME_INLINE_SIZE))
+    runtime.style.removeProperty(CHROME_INLINE_SIZE)
+}
+
 /** Lays each runtime's element over its holder's slot, every frame while any runs. */
 function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
   const count = useArtifactRuntimes((s) => Object.keys(s.runtimes).length)
@@ -387,6 +435,11 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
         if (!element) continue
         const holder = record.shared ? undefined : record.holder
         const slot = holder ? slots.get(holder) : undefined
+        holdClear(
+          expanded === record.id ? (slot?.element.parentElement ?? null) : null,
+          element,
+          stage.current,
+        )
         // What the holder shows the runtime as (D1): its surface's wire mode
         // and the slot whose rectangle the frame fills.
         const surface = holder ? surfaceOf(record, holder) : undefined
