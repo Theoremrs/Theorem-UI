@@ -101,6 +101,7 @@ const SCENES = [
   { name: 'list-leave-middle', scene: 'plain', setup: [T('- aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter'), T('Z')], rows: ['list:aa', 'paragraph:Z', 'list:cc'] },
   { name: 'list-leave-first-of-many', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), K('ArrowUp'), K('Home'), K('Enter'), K('ArrowUp')], keys: [K('Enter'), T('Z')], rows: ['paragraph:Z', 'list:aa\nbb'] },
   { name: 'list-leave-undo', scene: 'plain', setup: [T('- aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter')], then: { steps: ['ControlOrMeta+Z'] }, rows: ['list:aa\n\ncc'] },
+  { name: 'list-shift-down', scene: 'plain', keys: [T('- alpha beta gamma'), K('Enter'), T('delta epsilon zeta'), K('Enter'), T('eta theta iota')], then: { word: 'epsilon', button: 'bold', afterClick: 'li:nth-child(1)', after: [K('Home'), K('ArrowRight', 1), K('ArrowRight', 1), K('ArrowRight', 9), K('ArrowDown', 8)] }, keepsSelection: true, marked: 'bold 23-30' },
   { name: 'checklist-leave-middle', scene: 'plain', setup: [T('[ ] aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter'), T('Z')], rows: ['checklist:aa', 'paragraph:Z', 'checklist:cc'] },
   { name: 'checklist-home', scene: 'plain', keys: [T('[ ] abc'), K('Home'), T('X')], literal: ['Xabc'] },
   { name: 'checklist-home-enter', scene: 'plain', keys: [T('[ ] abc'), K('Home'), K('Enter'), T('X')], literal: ['\nXabc'] },
@@ -288,6 +289,17 @@ async function run(context, spec, mode) {
     }
     if (spec.then.type !== undefined) await page.keyboard.type(spec.then.type, { delay: 30 })
   }
+  if (spec.then?.after !== undefined) {
+    // More keys once the mark is on: first a click in a line, then each key given time to act.
+    await settled(page)
+    if (spec.then.afterClick !== undefined) await page.locator(`.ce-block ${spec.then.afterClick}`).first().click({ position: { x: 5, y: 5 } })
+    for (const [method, params] of messages(spec.then.after)) {
+      await cdp.send(method, params)
+      await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
+    }
+    await sleep(500)
+  }
+  const selected = spec.keepsSelection === true ? await page.evaluate(() => getSelection().toString()) : undefined
   if (spec.then?.paste !== undefined) {
     // What a copy from a web page puts on the clipboard (the page's own markup and the plain words), pasted by key.
     await settled(page)
@@ -325,7 +337,7 @@ async function run(context, spec, mode) {
   const log = await page.evaluate(() => window.__typing.log)
   const dom = await page.evaluate(() => [...document.querySelectorAll('.ce-block')].map((block) => block.querySelector('[contenteditable]')?.innerHTML.replace(/<span class="page-check"[^>]*><\/span>/g, '[]').replace(/ data-[a-z]+="[^"]*"/g, '') ?? '').join(' || '))
   await page.close()
-  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted, options }
+  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted, options, selected }
 }
 
 try {
@@ -361,6 +373,10 @@ try {
       failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not ${JSON.stringify(spec.rows)}`)
       console.log(`FAIL ${failures.at(-1)}`)
       continue
+    }
+    if (spec.keepsSelection === true && !(slow.selected?.length > 0)) {
+      failures.push(`${spec.name}: the selection was collapsed by the key (it holds ${JSON.stringify(slow.selected)})`)
+      console.log(`FAIL ${failures.at(-1)}`)
     }
     if (spec.first !== undefined && !expected[0]?.startsWith(`${spec.first}:`)) {
       failures.push(`${spec.name}: the new block should take the empty line's place, but the page starts ${JSON.stringify(expected)}`)

@@ -1299,6 +1299,24 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       }
     }
     const mod = event.metaKey || event.ctrlKey
+    // Shift with Up or Down extends the selection, in the text of one block, as the browser does; Editor.js takes it to
+    // select the whole block when it thinks the caret is at the block's edge, which it does for a selection in a list
+    // item that holds a mark. It is left to the browser unless the selection's end really is at the edge.
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.shiftKey && !mod && !event.altKey && !event.isComposing) {
+      const selection = holder.ownerDocument.getSelection()
+      const focus = selection?.focusNode ?? null
+      const id = blockOf(focus)
+      if (selection !== null && focus !== null && id !== null && known(id)) {
+        const tool = toolOf(blockView(session.doc, id), hosted)
+        const holderOf = blocks.getById(id)?.holder
+        const site = holderOf === undefined || kindTool(tool) ? null : siteOf(holderOf, tool)
+        if (site !== null && site.surface === null && site.element.contains(focus)) {
+          const at = offsetAtPoint(site.element, tool, focus, selection.focusOffset)
+          const edge = event.key === 'ArrowDown' ? readText(tool, site.element).text.length : 0
+          if (event.key === 'ArrowDown' ? at < edge : at > edge) event.stopPropagation()
+        }
+      }
+    }
     if (
       sliceSpec?.kind === 'block' &&
       !isToggle(sliceSpec.blockId) &&
