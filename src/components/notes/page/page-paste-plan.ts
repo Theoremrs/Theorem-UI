@@ -3,13 +3,15 @@
 //
 // What a paste or a drop means, decided from what the clipboard carries and where the caret is, with no
 // page written and no event touched: the hook in ./page-paste-drop does what this says.
-import { blockView, fromElement, safeHref } from '@theorem/automerge-editorjs'
+import { blockView, fromElement } from '@theorem/automerge-editorjs'
 import type { MarkSpan, PageCapabilities, PageDocument } from '@theorem/automerge-editorjs'
 import type { SelectionTarget } from 'editorjs-cn/controller'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
 import type { InlineLink } from '@/lib/pages/inline-syntax'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
+import { PASTED_MARKS, pastedAddress, tagStyles, withoutLinkUnderline } from './page-paste-markup'
+import { htmlBlocks } from './page-paste-html'
 
 const BARE_URL = /^https?:\/\/[^\s]+$/i
 /** Blocks whose text is code or source: a paste there is theirs, whatever it looks like. */
@@ -95,110 +97,6 @@ function inlineLinks(input: PasteInput, focusedId: string | null): PasteDecision
   return { kind: 'inline', blockId: focusedId, pieces, over: selectedSpan(input.selection) }
 }
 
-/** The marks a copied page's markup may bring in: the ones every text block of this page can hold. */
-const PASTED_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link'])
-
-/** One property of an element's `style` attribute (the last given), lower-cased, or undefined. */
-function styled(element: Element, property: string): string | undefined {
-  const style = element.getAttribute('style')
-  if (style === null) return undefined
-  let found: string | undefined
-  for (const declaration of style.split(';')) {
-    const colon = declaration.indexOf(':')
-    if (colon > 0 && declaration.slice(0, colon).trim().toLowerCase() === property) {
-      found = declaration.slice(colon + 1).trim().toLowerCase()
-    }
-  }
-  return found
-}
-
-const weightSays = (weight: string | undefined): boolean | undefined => {
-  if (weight === undefined) return undefined
-  if (weight === 'bold' || weight === 'bolder' || Number(weight) >= 600) return true
-  if (weight === 'normal' || weight === 'lighter' || Number(weight) < 600) return false
-  return undefined
-}
-const slantSays = (slant: string | undefined): boolean | undefined =>
-  slant === 'italic' || slant === 'oblique' ? true : slant === 'normal' ? false : undefined
-const lineSays = (element: Element, line: string): boolean | undefined => {
-  const lines = `${styled(element, 'text-decoration-line') ?? ''} ${styled(element, 'text-decoration') ?? ''}`
-  return lines.includes(line) ? true : /\bnone\b/.test(lines) ? false : undefined
-}
-
-/** Tags a style may speak for as a mark, and the ones that are replaced by the marks it asks for (the rest keep their element). */
-const MARK_TAGS: Record<string, string> = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's' }
-const REPLACED = new Set([...Object.keys(MARK_TAGS), 'SPAN', 'FONT'])
-
-/**
- * Bold, italic, underline and strike as the copy's own styles say them, as the tags `fromElement` reads. Docs,
- * Word and web pages mark them with `font-weight`, `font-style` and `text-decoration` on a span, and Docs wraps
- * every copy in a `<b>` that a style makes normal. Only those three properties are read, and only where an
- * element has one: where a style says nothing, its tag stands.
- */
-function tagStyles(root: Element): void {
-  for (const element of [...root.querySelectorAll('*')]) {
-    const weight = weightSays(styled(element, 'font-weight'))
-    const slant = slantSays(styled(element, 'font-style'))
-    const under = lineSays(element, 'underline')
-    const strike = lineSays(element, 'line-through')
-    if (weight === undefined && slant === undefined && under === undefined && strike === undefined) continue
-    const own = MARK_TAGS[element.tagName]
-    const wants = [
-      (weight ?? own === 'b') ? 'b' : '',
-      (slant ?? own === 'i') ? 'i' : '',
-      (under ?? own === 'u') ? 'u' : '',
-      (strike ?? own === 's') ? 's' : '',
-    ].filter((tag) => tag !== '')
-    const replaced = REPLACED.has(element.tagName)
-    if (!replaced && element.tagName !== 'A' && element.tagName !== 'P' && element.tagName !== 'DIV') continue
-    // The element's children go into the marks its style asks for, outermost first.
-    const doc = element.ownerDocument
-    let outer: Element | null = null
-    let inner: Element | null = null
-    for (const tag of wants) {
-      const wrapper = doc.createElement(tag)
-      if (inner === null) outer = wrapper
-      else inner.appendChild(wrapper)
-      inner = wrapper
-    }
-    if (outer === null) {
-      // Nothing is asked for: a mark's own tag that a style undoes (`<b style="font-weight:normal">`) is just its content.
-      if (replaced) {
-        const content = doc.createDocumentFragment()
-        while (element.firstChild !== null) content.appendChild(element.firstChild)
-        element.replaceWith(content)
-      }
-      continue
-    }
-    while (element.firstChild !== null) inner!.appendChild(element.firstChild)
-    if (replaced) element.replaceWith(outer)
-    else element.appendChild(outer)
-  }
-}
-
-/** An address a pasted link may keep: whole, with a host (or the address of a mail or a phone), and no space in it. */
-function pastedAddress(href: string): string | null {
-  const address = safeHref(href)
-  if (address === null || /\s/.test(address)) return null
-  let url: URL
-  try {
-    url = new URL(address)
-  } catch {
-    return null
-  }
-  if (url.protocol === 'http:' || url.protocol === 'https:') return url.hostname === '' ? null : address
-  if (url.protocol === 'mailto:') {
-    try {
-      return /[^\s@]+@[^\s@]+/.test(decodeURIComponent(url.pathname)) ? address : null
-    } catch {
-      // An escape that is not one (`a%@b.co`): not an address to keep, and not a reason to lose the paste.
-      return null
-    }
-  }
-  if (url.protocol === 'tel:') return /\d/.test(url.pathname) ? address : null
-  return null
-}
-
 /**
  * One line copied with its formatting (the clipboard carries `text/html` beside the plain text): its words and the marks
  * it carried that this block can hold: from its tags and from the `font-weight`, `font-style` and
@@ -225,11 +123,32 @@ function richLine(input: PasteInput, focusedId: string | null, kind: string): Pa
     const end = Math.min(text.length, mark.end - lead)
     if (end > start) marks.push({ ...mark, value, start, end })
   }
-  if (marks.length === 0) return undefined
-  return { kind: 'rich', blockId: focusedId, text, marks, over: selectedSpan(input.selection) }
+  const kept = withoutLinkUnderline(marks)
+  if (kept.length === 0) return undefined
+  return { kind: 'rich', blockId: focusedId, text, marks: kept, over: selectedSpan(input.selection) }
+}
+
+/** The text kinds a single copied line may carry: such a copy is a part of a line, pasted as words. */
+const LINE_KINDS = new Set(['paragraph', 'heading', 'quote', 'list', 'checklist'])
+
+/**
+ * Several lines copied with their formatting (Docs, Word, a web page, Notion, a rendered Markdown file, a spreadsheet
+ * range): the blocks the markup shows. Not for the editor's own copy, and not for one line of text, which is a part of a
+ * line and is pasted as words (with the marks `richLine` reads).
+ */
+function richBlocks(input: PasteInput, focusedId: string | null): PasteDecision | undefined {
+  const html = input.html
+  if (input.own === true || html === undefined || html === '' || focusedId === null) return undefined
+  const specs = htmlBlocks(html, input.capabilities)
+  if (specs === null) return undefined
+  const only = specs.length === 1 ? specs[0] : undefined
+  if (only !== undefined && LINE_KINDS.has(only.kind) && !(only.kind === 'paragraph' && /\n/.test(only.text))) return undefined
+  return { kind: 'blocks', specs, after: focusedId, over: selectedSpan(input.selection) }
 }
 
 export interface PasteInput {
+  /** The clipboard is the editor's own (Editor.js's format): its own paste handles it. */
+  readonly own?: boolean
   /** `text/html` of the clipboard, when it carries some. */
   readonly html?: string
   readonly plain: string
@@ -259,7 +178,7 @@ export function decidePaste(input: PasteInput): PasteDecision {
       : { kind: 'link', blockId: focusedId, url: trimmed }
   }
   if (!looksLikeStructuredMarkdown(input.plain)) {
-    return inlineLinks(input, focusedId) ?? richLine(input, focusedId, focusedKind) ?? { kind: 'native' }
+    return inlineLinks(input, focusedId) ?? richLine(input, focusedId, focusedKind) ?? richBlocks(input, focusedId) ?? { kind: 'native' }
   }
   const specs = importNoteBlocks(input.plain, input.capabilities)
   const isMoreThanALine =

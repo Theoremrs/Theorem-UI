@@ -187,6 +187,7 @@ export function usePagePasteDrop({
       const decision = decidePaste({
         plain: event.clipboardData.getData('text/plain'),
         html: event.clipboardData.getData('text/html'),
+        own: Array.from(event.clipboardData.types as readonly string[] | undefined ?? []).includes('application/x-editor-js'),
         selection,
         focusedId,
         page: doc.session.doc,
