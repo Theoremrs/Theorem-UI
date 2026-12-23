@@ -14,6 +14,8 @@ type Session = {
   refreshToken?: string
   /** The scopes this session was granted, space separated. */
   scope?: string
+  /** Set when this session came from a sign-in with a code. */
+  fromCode?: boolean
   /** Seconds since the epoch. */
   expiresAt?: number
   /** The sign-in in progress, between the redirect out and the callback. */
@@ -74,6 +76,16 @@ export type CodeSignInStatus =
  */
 const THEOREM_SCOPE =
   'run:read run:write models:invoke graph:read graph:write agency:approve'
+
+/** Only the browser sign-in can be granted this scope. */
+const BROWSER_ONLY_SCOPE = 'execute'
+
+/** What a sign-in with a code asks for, and what its session must hold. */
+const codeScope = (scope: string) =>
+  scope
+    .split(' ')
+    .filter((name) => name !== BROWSER_ONLY_SCOPE)
+    .join(' ')
 
 /** Refresh this long before the access token expires. */
 const REFRESH_MARGIN_SECONDS = 60
@@ -304,6 +316,18 @@ function keep(
     : undefined
 }
 
+/** A new sign-in: nothing an earlier one was granted carries over. */
+function begin(
+  target: Session,
+  tokens: oauth.TokenEndpointResponse,
+  asked: string,
+  fromCode?: true,
+) {
+  target.scope = undefined
+  target.fromCode = fromCode
+  keep(target, tokens, asked)
+}
+
 const redirect = (location: string) =>
   new Response(null, {
     status: 302,
@@ -419,7 +443,7 @@ export async function signInCallback(request: Request) {
         ...httpOptions(new URL(as.token_endpoint!)),
       },
     )
-    keep(
+    begin(
       current,
       await oauth.processAuthorizationCodeResponse(
         as,
@@ -482,7 +506,7 @@ export async function startCodeSignIn(
       as,
       settings.client,
       settings.clientAuth,
-      { scope: settings.scope, resource: resourceOf(settings, as) },
+      { scope: codeScope(settings.scope), resource: resourceOf(settings, as) },
       httpOptions(new URL(as.device_authorization_endpoint)),
     ),
   )
@@ -561,7 +585,7 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
     }
   }
   current.device = undefined
-  keep(current, tokens, settings.scope)
+  begin(current, tokens, codeScope(settings.scope), true)
   await current.save()
   return { status: 'signed_in', returnTo: device.returnTo }
 }
@@ -607,7 +631,8 @@ function refresh(settings: Config, refreshToken: string) {
  */
 function hasRequiredScopes(current: Session, settings: Config): boolean {
   const granted = current.scope?.split(' ') ?? []
-  return settings.scope.split(' ').every((scope) => granted.includes(scope))
+  const required = current.fromCode ? codeScope(settings.scope) : settings.scope
+  return required.split(' ').every((scope) => granted.includes(scope))
 }
 
 export async function personBearer(

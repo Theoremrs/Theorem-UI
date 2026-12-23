@@ -16,6 +16,10 @@ const priorEnv = { ...process.env }
 let exchanges = 0
 let lastGrant
 let lastDeviceRequest
+// The scope the fake issuer's token names; none means "what was asked".
+let grantedScope
+// A refresh is shared by refresh token for a minute, so no two are alike.
+let issued = 0
 // What the fake issuer answers a device code poll with.
 let deviceAnswer = 'authorization_pending'
 // Theorem's own issuer, answering where production does: its OpenID provider
@@ -66,9 +70,10 @@ const issuer = Bun.serve({
         return Response.json({ error: 'invalid_grant' }, { status: 400 })
       return Response.json({
         access_token: 'test-access',
-        refresh_token: 'test-refresh',
+        refresh_token: `test-refresh-${++issued}`,
         token_type: 'Bearer',
         expires_in: 3600,
+        scope: grantedScope,
       })
     }
     return new Response(null, { status: 404 })
@@ -114,6 +119,7 @@ beforeEach(() => {
   exchanges = 0
   lastGrant = undefined
   lastDeviceRequest = undefined
+  grantedScope = undefined
   deviceAnswer = 'authorization_pending'
   process.env.THEOREM_API_URL = issuer.url.origin
   process.env.THEOREM_OAUTH_ISSUER = issuer.url.origin
@@ -390,6 +396,82 @@ test('a code sign-in keeps its device code sealed and signs in once approved', a
   expect(await personBearer()).toBe('test-access')
   // The code is spent; another poll has nothing to wait for.
   expect(await pollCodeSignIn()).toEqual({ status: 'expired' })
+})
+
+const signInWithCode = async () => {
+  await startCodeSignIn('/')
+  deviceAnswer = 'approved'
+  expect((await pollCodeSignIn()).status).toBe('signed_in')
+}
+
+/** Ages the sealed session so the next request refreshes it. */
+const expireAccess = async () => {
+  const data = await unsealData(cookies.get('theorem_session'), { password })
+  data.expiresAt = 1
+  cookies.set('theorem_session', await sealData(data, { password }))
+}
+
+for (const [name, configured] of [
+  ['without execute', 'run:read graph:read'],
+  ['with execute', 'run:read execute graph:read'],
+]) {
+  test(`${name} configured, a code sign-in never asks for or needs it`, async () => {
+    process.env.THEOREM_OAUTH_SCOPE = configured
+    // Both an issuer that names what it granted and one that does not.
+    for (const named of ['run:read graph:read', undefined]) {
+      cookies.clear()
+      grantedScope = named
+      await signInWithCode()
+      expect(lastDeviceRequest.get('scope')).toBe('run:read graph:read')
+      const held = await unsealData(cookies.get('theorem_session'), {
+        password,
+      })
+      expect(held.scope).toBe('run:read graph:read')
+      expect(await personBearer()).toBe('test-access')
+      await expireAccess()
+      expect(await personBearer()).toBe('test-access')
+      expect(lastGrant.get('grant_type')).toBe('refresh_token')
+      expect(await personBearer()).toBe('test-access')
+    }
+  })
+
+  test(`${name} configured, a browser sign-in asks for and needs all of it`, async () => {
+    process.env.THEOREM_OAUTH_SCOPE = configured
+    const { authorization } = await begin()
+    expect(authorization.searchParams.get('scope')).toBe(configured)
+    grantedScope = configured
+    await signInCallback(callback(authorization))
+    expect(await personBearer()).toBe('test-access')
+
+    cookies.clear()
+    grantedScope = 'run:read graph:read'
+    const narrower = await begin()
+    await signInCallback(callback(narrower.authorization))
+    expect(await personBearer()).toBe(
+      configured.includes('execute') ? undefined : 'test-access',
+    )
+  })
+}
+
+test('a browser session from before execute was configured signs in again', async () => {
+  process.env.THEOREM_OAUTH_SCOPE = 'run:read'
+  const { authorization } = await begin()
+  await signInCallback(callback(authorization))
+  process.env.THEOREM_OAUTH_SCOPE = 'run:read execute'
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('a browser sign-in over a code session is held to all of the scope', async () => {
+  process.env.THEOREM_OAUTH_SCOPE = 'run:read execute'
+  await signInWithCode()
+  // The issuer names no scope, so this grant is for what it asked for, not for
+  // what the code session held.
+  const { authorization } = await begin()
+  await signInCallback(callback(authorization))
+  expect(await personBearer()).toBe('test-access')
+  const data = await unsealData(cookies.get('theorem_session'), { password })
+  expect(data.scope).toBe('run:read execute')
+  expect(data.fromCode).toBeUndefined()
 })
 
 test('a code outlives a Theorem that cannot be reached', async () => {
