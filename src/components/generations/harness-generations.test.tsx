@@ -101,11 +101,18 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
     onBootstrap: undefined as (() => void) | undefined,
     /** Why the server would refuse a turn on the active generation. */
     unavailable: undefined as string | undefined,
+    /** Instructions this page cannot read back, as another client's would be. */
+    unreadable: undefined as string | undefined,
     /** A server that does not check who the request expected to be. */
     ignoresExpected: false,
   }
   const writes: Write[] = []
   const replays = new Map<string, { intent: string; ordinal: number }>()
+
+  const served = (text: string) =>
+    text && text === state.unreadable
+      ? { ...composition(text), components: { 'another-component': {} } }
+      : composition(text)
 
   const identity = (person: Person) => {
     const newest = state.harnesses[person]!.at(-1)!
@@ -214,15 +221,12 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
         return Response.json({
           generations: lineage!.map(generation),
           compositions_by_digest: Object.fromEntries(
-            lineage!.map((entry) => [
-              digest(entry.text),
-              composition(entry.text),
-            ]),
+            lineage!.map((entry) => [digest(entry.text), served(entry.text)]),
           ),
         })
       return Response.json({
         identity: identity(person),
-        active_composition: composition(lineage!.at(-1)!.text),
+        active_composition: served(lineage!.at(-1)!.text),
         unavailable: state.unavailable,
       })
     }
@@ -1101,6 +1105,7 @@ test('nothing can be changed while a change is on its way', async () => {
   expect(box(container).readOnly).toBe(true)
   expect(buttonNamed(container, 'Save')!.disabled).toBe(true)
   expect(buttonNamed(container, 'Discard my changes')!.disabled).toBe(true)
+  expect(offButton(container)!.disabled).toBe(true)
   const restores = [
     ...container.querySelectorAll<HTMLButtonElement>('li button'),
   ]
@@ -1158,10 +1163,13 @@ test('a full history is explained, and instructions can still be cleared', async
   await said(container, 'cannot keep any more versions')
   expect(container.textContent).not.toContain('internal wording')
   expect(written(container)).toBe('One more.')
-  await type(container, '')
-  await confirm(container, 'Save', 'Save as Generation 3')
+  expect(container.textContent).toContain(
+    'can still turn your instructions off',
+  )
+  await turnOff(container)
   await said(container, 'Saved as Generation 3.')
   expect(server.state.harnesses.alice!.at(-1)!.text).toBe('')
+  expect(written(container)).toBe('One more.')
 })
 
 test('the stale notice announces a sentence, and each history entry is named', async () => {
@@ -1187,4 +1195,224 @@ test('the stale notice announces a sentence, and each history entry is named', a
     'Instructions in Generation 2',
     'Instructions in Generation 1',
   ])
+})
+
+const offButton = (container: HTMLElement) =>
+  buttonNamed(container, 'Turn instructions off')
+
+const turnOff = (container: HTMLElement) =>
+  confirm(container, 'Turn instructions off', 'Turn off')
+
+const closing = () => {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+const reread = (client: QueryClient) =>
+  act(async () => {
+    await client.refetchQueries()
+  })
+
+test('instructions can be turned off, and unsaved text is left alone', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Still writing this.')
+  await turnOff(container)
+  await said(container, 'Your instructions are off. Saved as Generation 3.')
+  expect(server.writes).toHaveLength(1)
+  expect(server.writes[0]!.path).toBe('/harnesses/hrn_alice/activate')
+  expect(server.writes[0]!.body!.instructions).toBe('')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(2)
+  expect(server.writes[0]!.expected).toEqual(['tenant', 'alice'])
+  expect(server.state.harnesses.alice!.at(-1)!.text).toBe('')
+  expect(written(container)).toBe('Still writing this.')
+  expect(container.textContent).toContain('Not saved')
+  // Nothing is on, so there is nothing to turn off.
+  expect(offButton(container)).toBeUndefined()
+})
+
+test('text that was not unsaved does not come back after turning off', async () => {
+  serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Changed my mind')
+  await type(container, 'First.')
+  await turnOff(container)
+  await said(container, 'Your instructions are off.')
+  expect(written(container)).toBe('')
+  expect(container.textContent).not.toContain('Not saved')
+})
+
+test('instructions this page cannot read can still be turned off', async () => {
+  const server = serve({ alice: ['Another client wrote this.'] })
+  server.state.unreadable = 'Another client wrote this.'
+  const { container } = await settings()
+  await turnOff(container)
+  await said(container, 'Your instructions are off.')
+  expect(server.state.harnesses.alice!.at(-1)!.text).toBe('')
+})
+
+test('a generation this page cannot read is not offered for restoring', async () => {
+  const server = serve({ alice: ['Another client wrote this.', 'Second.'] })
+  server.state.unreadable = 'Another client wrote this.'
+  const { container } = await settings()
+  const offered = () =>
+    [...container.querySelectorAll('button[aria-label]')].map((button) =>
+      button.getAttribute('aria-label'),
+    )
+  expect(offered()).toEqual(['Restore Generation 1'])
+  expect(container.textContent).toContain(
+    'Instructions in Generation 2 could not be read.',
+  )
+})
+
+test('turning off replaces only what was active when it was confirmed', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await click(offButton(container)!)
+  await waitFor(openDialog)
+  server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+  await reread(client)
+  await waitFor(() => !openDialog())
+  await said(container, 'became active while you were')
+  expect(server.writes).toEqual([])
+  await turnOff(container)
+  await said(container, 'Saved as Generation 4.')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(3)
+})
+
+test('a lost reply to turning off is found by reading again', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  server.state.onWrite = (apply) => {
+    apply()
+    return problem(503, 'theorem_unreachable')
+  }
+  await turnOff(container)
+  await said(container, 'Your instructions are off. Saved as Generation 3.')
+})
+
+test('turning off is not reported while a newer generation has instructions', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  server.state.onWrite = () => {
+    server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+    return problem(503, 'theorem_unreachable')
+  }
+  await turnOff(container)
+  await said(container, 'did not confirm the change')
+  expect(container.textContent).not.toContain('Your instructions are off')
+  expect(offButton(container)).toBeDefined()
+})
+
+test('a save overtaken before it is read back says so', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Mine.')
+  server.state.onWrite = (apply) => {
+    const answer = apply()
+    server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+    return answer
+  }
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'Generation 4 has since become active.')
+})
+
+test('typing on does not forget that the text is older than what is active', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await type(container, 'Mine.')
+  server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+  await reread(client)
+  await said(container, 'became active after you began')
+  await type(container, 'Mine, and more.')
+  expect(container.textContent).toContain('became active after you began')
+  expect(buttonNamed(container, 'Save over Generation 3')).toBeDefined()
+})
+
+test('text with a null byte cannot be saved', async () => {
+  serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'a\0b')
+  await said(container, 'must be plain text')
+  expect(buttonNamed(container, 'Save')!.disabled).toBe(true)
+})
+
+test('what one account was told is not shown to the next', async () => {
+  const server = serve({ alice: ['First.'], bob: ['Bob private.'] })
+  const { container } = await settings()
+  await type(container, 'Second.')
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'Saved as Generation 3.')
+  server.state.signedIn = 'bob'
+  await focusWindow()
+  await waitFor(() => written(container) === 'Bob private.')
+  expect(container.textContent).not.toContain('Saved as Generation 3.')
+})
+
+test('a read refused for the sign-in hides what was read', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  server.state.onRead = () => problem(401, 'theorem_signed_out')
+  await reread(client)
+  await said(container, 'Sign in to continue')
+  expect(box(container)).toBeNull()
+  expect(everythingShown(container)).not.toContain('First.')
+})
+
+test('an unavailable answer is not asked for again on return to the tab', async () => {
+  const server = serve({ alice: ['First.'] })
+  let reads = 0
+  let missing = true
+  server.state.onRead = () => {
+    reads += 1
+    return missing ? new Response(null, { status: 404 }) : undefined
+  }
+  const { container } = await settings()
+  await said(container, 'not available')
+  const returnToTab = () =>
+    act(async () => {
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+  const asked = reads
+  await returnToTab()
+  expect(reads).toBe(asked)
+  // The control: the same return reads a harness again.
+  missing = false
+  await click(buttonNamed(container, 'Check again')!)
+  await said(container, 'Generation 2 is active.')
+  const read = reads
+  await returnToTab()
+  expect(reads).toBeGreaterThan(read)
+})
+
+test('leaving asks while unsaved text is waiting to be shown again', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Half a thought')
+  const pending = held()
+  server.state.onRead = () => {
+    server.state.onRead = undefined
+    return pending.reply
+  }
+  server.state.renewal = '-renewed'
+  await focusWindow()
+  await said(container, 'Checking your harness')
+  expect(box(container)).toBeNull()
+  expect(closing()).toBe(true)
+  await act(async () =>
+    pending.answer(
+      Response.json({
+        harnesses: [
+          {
+            harness_id: 'hrn_alice',
+            current_generation_ordinal: 2,
+            current_adopted_composition_digest: digest('First.'),
+          },
+        ],
+      }),
+    ),
+  )
+  await waitFor(() => written(container) === 'Half a thought')
 })

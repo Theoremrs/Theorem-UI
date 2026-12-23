@@ -145,6 +145,7 @@ function shows(state: HarnessState, change: Change) {
   if (state.kind !== 'enrolled') return false
   if (change.kind === 'enroll') return true
   if (activeOrdinal(state) <= change.base.ordinal) return false
+  if (change.kind === 'off') return state.active === ''
   if (change.kind === 'save')
     return state.active === normalized(change.instructions)
   const newest = state.history[0]?.adoption_kind
@@ -242,8 +243,12 @@ function Harness({
       // Kept until a read shows the saved text, so the box never goes back.
       if (change.kind === 'save' && current >= ordinal)
         hold(id, () => undefined)
+      // Turning off keeps unsaved text, and only unsaved text.
+      if (change.kind === 'off')
+        hold(id, (held) => (held?.dirty ? held : undefined))
       const what = {
         enroll: 'Harness generations are on.',
+        off: `Your instructions are off. Saved as Generation ${ordinal}. Your next message runs without any.`,
         save: `Saved as Generation ${ordinal}. Your next message uses it.`,
         restore: `Restored as Generation ${ordinal}. Your next message uses it. What earlier turns did is not undone.`,
       }[change.kind]
@@ -314,8 +319,8 @@ function Harness({
                 can add your own.
               </p>
               <p className="text-sm text-ink-muted">
-                It cannot be turned off yet. Saving empty instructions puts chat
-                turns back to how they are now.
+                The history cannot be removed yet. Turning your instructions off
+                puts chat turns back to how they are now.
               </p>
               <Button
                 size="sm"
@@ -401,10 +406,18 @@ function Instructions({
     ordinal: state.identity.current_generation_ordinal,
     digest: state.identity.current_adopted_composition_digest,
   }
-  /** What was active when the confirmation was opened. */
-  const [asked, setAsked] = useState<Incumbent>()
+  /** The change being confirmed, and what was active when it was asked. */
+  const [asked, setAsked] = useState<{
+    how: 'save' | 'off'
+    base: Incumbent
+  }>()
   // A newer generation closes it: what would be replaced was never shown.
-  const moved = !!asked && asked.ordinal !== current.ordinal
+  const moved = !!asked && asked.base.ordinal !== current.ordinal
+  const asking = (how: 'save' | 'off') => ({
+    open: asked?.how === how && !moved,
+    onOpenChange: (open: boolean) =>
+      setAsked(open ? { how, base: current } : undefined),
+  })
   const text = draft?.text ?? state.active ?? ''
   const changed = !!draft && normalized(draft.text) !== state.active
   // Someone saved or restored since this text was begun.
@@ -503,17 +516,30 @@ function Instructions({
               }
               confirmLabel={`Save as Generation ${next}`}
               disabled={locked || !changed || !!problem}
-              open={!!asked && !moved}
-              onOpenChange={(open) => setAsked(open ? current : undefined)}
+              {...asking('save')}
               onConfirm={() =>
                 asked &&
                 void onSubmit({
                   kind: 'save',
-                  base: asked,
+                  base: asked.base,
                   instructions: text,
                 })
               }
             />
+            {/* Offered for anything that is active, readable or not. */}
+            {state.active !== '' && (
+              <ConfirmAction
+                label="Turn instructions off"
+                title="Turn your instructions off?"
+                description={`This saves Generation ${next} with no instructions. Your next message runs without any. Earlier generations are kept.`}
+                confirmLabel="Turn off"
+                disabled={locked}
+                {...asking('off')}
+                onConfirm={() =>
+                  asked && void onSubmit({ kind: 'off', base: asked.base })
+                }
+              />
+            )}
             {draft && (
               <Button
                 size="xs"

@@ -136,7 +136,7 @@ export function explain(error: unknown): string {
     case 'harness_generation_not_found':
       return 'Theorem no longer has that record. Reload this page.'
     case 'harness_generation_history_full':
-      return 'Theorem cannot keep any more versions of this harness, so nothing was changed. You can still turn your instructions off by saving an empty box.'
+      return 'Theorem cannot keep any more versions of this harness, so nothing was changed. You can still turn your instructions off.'
   }
   const status = statusOf(error)
   if (status === 401) return 'Sign in to continue.'
@@ -238,6 +238,8 @@ export type Incumbent = { ordinal: number; digest: string }
 
 export type Change =
   | { kind: 'enroll' }
+  /** Saves a generation with no instructions. Never refused for space. */
+  | { kind: 'off'; base: Incumbent }
   | { kind: 'save'; base: Incumbent; instructions: string }
   | { kind: 'restore'; base: Incumbent; from: number; digest: string }
 
@@ -248,17 +250,20 @@ function request(change: Change, id: string) {
     expected_incumbent_digest: change.base.digest,
   }
   const harness = `/harnesses/${encodeURIComponent(id)}`
-  return change.kind === 'save'
+  return change.kind === 'restore'
     ? {
-        path: `${harness}/activate`,
-        body: { ...incumbent, instructions: change.instructions },
-      }
-    : {
         path: `${harness}/restore`,
         body: {
           ...incumbent,
           restored_from_ordinal: change.from,
           target_composition_digest: change.digest,
+        },
+      }
+    : {
+        path: `${harness}/activate`,
+        body: {
+          ...incumbent,
+          instructions: change.kind === 'off' ? '' : change.instructions,
         },
       }
 }
