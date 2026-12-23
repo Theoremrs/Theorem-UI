@@ -335,6 +335,12 @@ function revised(
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId
     if (progress.title === artifact.title) return true
+    // Under another title, only the App that follows this draft's own call is
+    // its: one a later script made is that script's.
+    const call = content
+      .slice(0, from + 1 + offset)
+      .findLast((one) => one.type === 'tool-call')
+    if (progress.title && own && call !== own) return false
     return !others.some(
       (one) =>
         (one.documentId !== undefined &&

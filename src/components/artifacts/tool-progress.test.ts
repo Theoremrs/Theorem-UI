@@ -37,7 +37,7 @@ const call = (extra: Partial<ContentPart> = {}): ContentPart => ({
   ...extra,
 })
 
-const artifact = (documentId: string): ContentPart => ({
+const artifact = (documentId: string, title = 'App'): ContentPart => ({
   type: 'data',
   name: 'theorem-artifact',
   data: {
@@ -46,7 +46,7 @@ const artifact = (documentId: string): ContentPart => ({
     artifactId: 'app',
     revision: '1',
     kind: 'app',
-    payload: { title: 'App', documentId },
+    payload: { title, documentId },
   },
 })
 
@@ -616,6 +616,22 @@ test('a run the page lost has no verdict', () => {
       true,
     ),
   ).toBe('refused')
+})
+
+test('a later App under another title is the draft’s only if its own call made it', () => {
+  const draft = data({ title: 'Dune field', streaming: false })
+  const made = [call(), script({ result: {} })]
+  // The write never answered; a script then made a different App.
+  expect(
+    stateOf([draft, ...made, artifact('other', 'Tide table')], false),
+  ).toBe('unsaved')
+  // Under the draft's own title it is still the draft's.
+  expect(stateOf([draft, ...made, artifact('doc', 'Dune field')], false)).toBe(
+    'settled',
+  )
+  // So is the App that follows its call, whatever the server named it.
+  const renamed = [draft, call({ result: {} }), artifact('doc', 'Dune field 2')]
+  expect(stateOf(renamed, false)).toBe('settled')
 })
 
 test('byte counts', () => {
