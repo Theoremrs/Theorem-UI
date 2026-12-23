@@ -63,7 +63,15 @@ export const ownerOf = (
   session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>>,
 ) => JSON.stringify([session.tenantId ?? '', session.principalId ?? ''])
 
-/** Every read is cached for one person, so another never sees it. */
+/**
+ * The key unsaved text is held under. `ownerOf` names one sign-in and changes
+ * when that sign-in is renewed; a harness id stays the same for one person in
+ * one tenant and deployment. A session that carries a stable person key would
+ * be used here.
+ */
+export const heldUnder = (identity: Identity) => identity.harness_id
+
+/** Every read is cached for one sign-in, so another never sees it. */
 export const HARNESS_QUERIES = 'harness-generations'
 export const harnessKey = (owner: string) => [HARNESS_QUERIES, owner] as const
 
@@ -127,6 +135,8 @@ export function explain(error: unknown): string {
       return 'The signed-in account changed, so the request was refused.'
     case 'harness_generation_not_found':
       return 'Theorem no longer has that record. Reload this page.'
+    case 'harness_generation_history_full':
+      return 'Theorem cannot keep any more versions of this harness, so nothing was changed. You can still turn your instructions off by saving an empty box.'
   }
   const status = statusOf(error)
   if (status === 401) return 'Sign in to continue.'
@@ -258,13 +268,15 @@ function request(change: Change, id: string) {
  * the ordinal of the generation the server recorded. `keys` remembers each
  * request's idempotency key, so asking for the same change again after a lost
  * reply is answered from the first time and is not applied twice. Who is signed
- * in is asked again before every attempt.
+ * in is asked again before every attempt. `sent` is told when a request leaves,
+ * and told again when it was refused without being acted on.
  */
 export async function sendChange(
   owner: string,
   change: Change,
   harnessId: string,
   keys: Map<string, string>,
+  sent: (left: boolean) => void,
 ): Promise<number> {
   const { path, body } = request(change, harnessId)
   const signature = JSON.stringify([path, body])
@@ -272,6 +284,7 @@ export async function sendChange(
   keys.set(signature, key)
   const attempt = async () => {
     const session = await sessionOf(owner)
+    sent(true)
     return theoremJson<{ generation?: { ordinal?: unknown } } | undefined>(
       ROOT + path,
       {
@@ -290,6 +303,7 @@ export async function sendChange(
     const code = codeOf(error)
     if (code !== 'csrf_token_refused' && code !== 'csrf_token_required')
       throw error
+    sent(false)
     return attempt()
   })
   const ordinal = result?.generation?.ordinal

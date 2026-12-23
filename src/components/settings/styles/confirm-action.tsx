@@ -23,6 +23,9 @@ type ConfirmActionProps = {
   destructive?: boolean
   disabled?: boolean
   triggerVariant?: ComponentProps<typeof Button>['variant']
+  /** Given with `onOpenChange`, the caller decides whether the dialog is open. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onConfirm: () => void
 }
 
@@ -36,9 +39,13 @@ export function ConfirmAction({
   destructive,
   disabled,
   triggerVariant = 'outline',
+  open: given,
+  onOpenChange,
   onConfirm,
 }: ConfirmActionProps) {
-  const [open, setOpen] = useState(false)
+  const [own, setOwn] = useState(false)
+  const open = given ?? own
+  const setOpen = onOpenChange ?? setOwn
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
       <AlertDialogTrigger

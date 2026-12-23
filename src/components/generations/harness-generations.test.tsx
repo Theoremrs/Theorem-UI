@@ -5,6 +5,14 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  Outlet,
+  RouterProvider,
+  createBrowserHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router'
+import {
   buttonNamed,
   cleanup,
   click,
@@ -29,10 +37,13 @@ type Write = {
   csrf: string | null
   key: string
   body: Record<string, unknown> | undefined
+  /** Who the request said it expected to be. */
+  expected: [string | null, string | null]
 }
 
 let restore: (() => void) | undefined
 const clients: QueryClient[] = []
+const histories: Array<ReturnType<typeof createBrowserHistory>> = []
 const originalUrl = window.location.href
 
 beforeEach(() => {
@@ -41,6 +52,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await cleanup()
+  histories.splice(0).forEach((history) => history.destroy())
   clients.splice(0).forEach((client) => client.clear())
   restore?.()
   restore = undefined
@@ -74,6 +86,10 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
     ]
   const state = {
     signedIn: 'alice' as Person,
+    /** Renewing a sign-in gives the same person another identifier. */
+    renewal: '',
+    /** The check of who is signed in fails. */
+    bootstrapFails: false,
     harnesses,
     /** Runs in place of the next write; `apply` is what the server would do. */
     onWrite: undefined as
@@ -168,10 +184,11 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
     const person = state.signedIn
     if (pathname.endsWith('/bootstrap')) {
       await state.slow
+      if (state.bootstrapFails) return problem(500, 'bootstrap_failed')
       return Response.json({
         csrfToken: `csrf-${person}`,
         tenantId: 'tenant',
-        principalId: person,
+        principalId: person + state.renewal,
       })
     }
     const expected = state.ignoresExpected
@@ -179,7 +196,7 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
       : request.headers.get('x-theorem-expected-principal')
     // As the server does, ahead of everything else it checks.
     const refused = () =>
-      expected && expected !== person
+      expected && expected !== person + state.renewal
         ? problem(403, 'product_identity_changed')
         : undefined
     const path = pathname.slice(ROOT.length)
@@ -216,6 +233,10 @@ function serve(seed: Partial<Record<Person, string[]>> = {}) {
       csrf: request.headers.get('x-csrf-token'),
       key: request.headers.get('idempotency-key')!,
       body: text ? JSON.parse(text) : undefined,
+      expected: [
+        request.headers.get('x-theorem-expected-tenant'),
+        request.headers.get('x-theorem-expected-principal'),
+      ],
     }
     // Recorded on arrival: a write that was sent counts even when refused.
     writes.push(made)
@@ -234,13 +255,35 @@ async function settings() {
   // As the app makes it (integrations/tanstack-query/root-provider).
   const client = new QueryClient()
   clients.push(client)
+  const root = createRootRoute({ component: Outlet })
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/generations',
+    component: HarnessGenerationsSection,
+  })
+  const other = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/other',
+    component: () => <p>Another page</p>,
+  })
+  window.history.replaceState(null, '', '/settings/generations')
+  const history = createBrowserHistory()
+  histories.push(history)
+  const router = createRouter({
+    routeTree: root.addChildren([page, other]),
+    history,
+  })
   const { container } = await render(
     <QueryClientProvider client={client}>
-      <HarnessGenerationsSection />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  await waitFor(() => !container.textContent.includes('Checking your harness'))
-  return { container, client }
+  await waitFor(
+    () =>
+      !!container.textContent &&
+      !container.textContent.includes('Checking your harness'),
+  )
+  return { container, client, router }
 }
 
 const box = (container: HTMLElement) => container.querySelector('textarea')!
@@ -283,6 +326,34 @@ const focusWindow = () =>
 
 const said = (container: HTMLElement, text: string) =>
   waitFor(() => container.textContent.includes(text))
+
+/** The page's words and whatever is in its boxes. */
+const everythingShown = (container: HTMLElement) =>
+  [
+    container.textContent,
+    ...[...container.querySelectorAll('textarea')].map((area) => area.value),
+  ].join('\n')
+
+/** A reply the test sends when it is ready. */
+function held() {
+  let answer = (_: Response) => {}
+  const reply = new Promise<Response>((resolve) => (answer = resolve))
+  // The stand-in's fetch is async, so it can hand back a promised reply.
+  return { reply: reply as unknown as Response, answer }
+}
+
+const pause = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  })
+
+const openDialog = () => document.body.querySelector('[role="alertdialog"]')
+
+const theirs = (text: string, ordinal: number) => ({
+  ordinal,
+  text,
+  kind: { kind: 'owner_activation' } as const,
+})
 
 test('a server without the routes says so and offers nothing to change', async () => {
   const server = serve()
@@ -351,6 +422,7 @@ test('turning it on starts at Generation 1', async () => {
       csrf: 'csrf-alice',
       key: expect.any(String),
       body: undefined,
+      expected: ['tenant', 'alice'],
     },
   ])
 })
@@ -375,6 +447,7 @@ test('the first save is confirmed, sent exactly, and announced', async () => {
     by: 'alice',
     csrf: 'csrf-alice',
     key: sent!.key,
+    expected: ['tenant', 'alice'],
     body: {
       authorization_id: sent!.key,
       expected_incumbent_ordinal: 1,
@@ -501,22 +574,26 @@ test('unsaved text stays through a failed background read', async () => {
   await waitFor(() => written(container) === 'Half a thought')
 })
 
-test('another account clears everything and sees only its own', async () => {
+test('another account never sees unsaved text, which returns to its owner', async () => {
   const server = serve({ alice: ['Alice private.'], bob: ['Bob private.'] })
   const { container } = await settings()
   await type(container, 'Alice private draft')
 
   server.state.signedIn = 'bob'
   await focusWindow()
-  await said(container, 'The signed-in account changed.')
+  await said(container, 'Your sign-in changed')
   await waitFor(() => written(container) === 'Bob private.')
-  expect(container.textContent).not.toContain('Alice')
+  expect(everythingShown(container)).not.toContain('Alice')
   expect(server.writes).toEqual([])
 
+  // The control: the same harness read again brings the text back.
   server.state.signedIn = 'alice'
+  server.state.renewal = '-again'
   await focusWindow()
-  await waitFor(() => written(container) === 'Alice private.')
-  expect(container.textContent).not.toContain('Bob')
+  await waitFor(() => written(container) === 'Alice private draft')
+  await said(container, 'Nothing was sent: press Save again')
+  expect(everythingShown(container)).not.toContain('Bob')
+  expect(server.writes).toEqual([])
 })
 
 const ownerKey = (person: Person) => [
@@ -547,7 +624,7 @@ for (const ignoresExpected of [false, true])
       JSON.stringify(client.getQueryData(ownerKey('alice')) ?? null),
     ).not.toContain('Bob')
     await act(async () => answer())
-    await said(container, 'The signed-in account changed.')
+    await said(container, 'Your sign-in changed')
     await waitFor(() => written(container) === 'Bob private.')
     watch.disconnect()
     // Never one screen holding both people's words, and nothing kept.
@@ -582,7 +659,7 @@ test('a save made after an unnoticed switch is not sent', async () => {
   await type(container, 'Alice private draft')
   server.state.signedIn = 'bob'
   await confirm(container, 'Save', 'Save as Generation 2')
-  await said(container, 'The signed-in account changed.')
+  await said(container, 'Your sign-in changed')
   await waitFor(() => written(container) === '')
   expect(server.writes).toEqual([])
   expect(container.textContent).not.toContain('Alice')
@@ -597,7 +674,7 @@ test('the resend after a refused token is not made under another account', async
     return problem(403, 'csrf_token_refused')
   }
   await confirm(container, 'Save', 'Save as Generation 2')
-  await said(container, 'The signed-in account changed.')
+  await said(container, 'Your sign-in changed')
   expect(server.writes.map((write) => write.by)).toEqual(['alice'])
   expect(server.state.harnesses.bob).toHaveLength(1)
 })
@@ -649,4 +726,465 @@ test('text the server would refuse cannot be saved', async () => {
   expect(buttonNamed(container, 'Save')!.disabled).toBe(true)
   await type(container, 'é'.repeat(8 * 1024))
   expect(buttonNamed(container, 'Save')!.disabled).toBe(false)
+})
+
+const renewals = {
+  'the window is returned to': async () => {
+    await focusWindow()
+  },
+  'Save is pressed': async ({ container }: { container: HTMLElement }) => {
+    await confirm(container, 'Save', 'Save as Generation 3')
+  },
+  'the page reads again': async ({ client }: { client: QueryClient }) => {
+    await act(async () => {
+      await client.refetchQueries()
+    })
+  },
+}
+
+for (const [how, notice] of Object.entries(renewals))
+  test(`a renewed sign-in keeps unsaved text when ${how}`, async () => {
+    const server = serve({ alice: ['First.'] })
+    const page = await settings()
+    const { container } = page
+    await type(container, 'An hour of careful writing')
+    server.state.renewal = '-renewed'
+    await notice(page)
+    await said(container, 'Nothing was sent: press Save again')
+    expect(written(container)).toBe('An hour of careful writing')
+    expect(server.writes).toEqual([])
+    await confirm(container, 'Save', 'Save as Generation 3')
+    await said(container, 'Saved as Generation 3.')
+    expect(server.writes[0]!.expected).toEqual(['tenant', 'alice-renewed'])
+    expect(server.state.harnesses.alice!.at(-1)!.text).toBe(
+      'An hour of careful writing',
+    )
+  })
+
+test('a sign-out and back in brings unsaved text back', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Unsaved words')
+  const answered = window.fetch
+  window.fetch = (async () =>
+    problem(401, 'theorem_signed_out')) as unknown as typeof window.fetch
+  await focusWindow()
+  await said(container, 'Sign in to continue')
+  expect(everythingShown(container)).not.toContain('Unsaved words')
+  window.fetch = answered
+  server.state.renewal = '-again'
+  await focusWindow()
+  await waitFor(() => written(container) === 'Unsaved words')
+})
+
+test('someone who has not turned it on never sees another’s unsaved text', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Alice private draft')
+  server.state.signedIn = 'bob'
+  await focusWindow()
+  await said(container, 'Turning this on changes nothing')
+  expect(everythingShown(container)).not.toContain('Alice')
+  // Their own harness is another one, so it starts empty.
+  await click(buttonNamed(container, 'Turn on')!)
+  await said(container, 'Generation 1 is active.')
+  expect(written(container)).toBe('')
+  expect(everythingShown(container)).not.toContain('Alice')
+  server.state.signedIn = 'alice'
+  server.state.renewal = '-again'
+  await focusWindow()
+  await waitFor(() => written(container) === 'Alice private draft')
+})
+
+test('a renewal before it is turned on has no text to keep', async () => {
+  const server = serve()
+  const { container } = await settings()
+  expect(box(container)).toBeNull()
+  server.state.renewal = '-renewed'
+  await focusWindow()
+  await said(container, 'Your sign-in changed')
+  await said(container, 'Turning this on changes nothing')
+  expect(container.textContent).not.toContain('Nothing was sent')
+  await click(buttonNamed(container, 'Turn on')!)
+  await said(container, 'Harness generations are on.')
+  expect(server.writes.at(-1)!.expected).toEqual(['tenant', 'alice-renewed'])
+})
+
+test('a renewal while a save is on its way does not say nothing was sent', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Sent before the renewal')
+  const pending = held()
+  server.state.onWrite = () => pending.reply
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await pause()
+  server.state.renewal = '-renewed'
+  await focusWindow()
+  await said(container, 'it may not have happened')
+  expect(written(container)).toBe('Sent before the renewal')
+  expect(container.textContent).not.toContain('Nothing was sent')
+  await act(async () => pending.answer(problem(503, 'theorem_unreachable')))
+})
+
+test('a save that was applied is not offered again after a renewal', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Applied before the renewal')
+  const pending = held()
+  let applied: Response | undefined
+  server.state.onWrite = (apply) => {
+    applied = apply()
+    return pending.reply
+  }
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await pause()
+  server.state.renewal = '-renewed'
+  await focusWindow()
+  await said(container, 'Generation 3 is active.')
+  expect(written(container)).toBe('Applied before the renewal')
+  expect(container.textContent).not.toContain('Not saved')
+  expect(container.textContent).not.toContain('Your sign-in changed.')
+  await act(async () => pending.answer(applied!))
+})
+
+for (const [refusal, reply] of [
+  ['refused', () => problem(409, 'harness_generation_stale')],
+  ['refused for its token', () => problem(403, 'csrf_token_refused')],
+] as const)
+  test(`text whose save was ${refusal} is described as not sent`, async () => {
+    const server = serve({ alice: ['First.'] })
+    const { container } = await settings()
+    await type(container, 'Refused once')
+    server.state.onWrite = () => {
+      server.state.renewal = '-renewed'
+      return reply()
+    }
+    await confirm(container, 'Save', 'Save as Generation 3')
+    await said(container, 'Nothing was sent: press Save again')
+    expect(written(container)).toBe('Refused once')
+    expect(server.writes).toHaveLength(1)
+  })
+
+test('leaving with unsaved text asks first', async () => {
+  serve({ alice: ['First.'] })
+  const { container, router } = await settings()
+  const closing = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(closing()).toBe(false)
+  await type(container, 'Half a thought')
+  expect(closing()).toBe(true)
+  await act(async () => {
+    void router.navigate({ href: '/settings/other' })
+  })
+  await waitFor(() => openDialog()?.textContent.includes('without saving'))
+  await click(buttonNamed(openDialog() as HTMLElement, 'Stay on this page')!)
+  expect(written(container)).toBe('Half a thought')
+  await type(container, 'First.')
+  expect(closing()).toBe(false)
+  await act(async () => {
+    await router.navigate({ href: '/settings/other' })
+  })
+  await said(container, 'Another page')
+})
+
+test('another account is not asked about text it cannot see', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, router } = await settings()
+  await type(container, 'Alice private draft')
+  server.state.signedIn = 'bob'
+  await focusWindow()
+  await said(container, 'Turning this on changes nothing')
+  await act(async () => {
+    await router.navigate({ href: '/settings/other' })
+  })
+  await said(container, 'Another page')
+  expect(openDialog()).toBeNull()
+})
+
+test('a newer generation closes an open save confirmation', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await type(container, 'Mine.')
+  await click(buttonNamed(container, 'Save')!)
+  await waitFor(() => openDialog()?.textContent.includes('Generation 3'))
+  server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+  await act(async () => {
+    await client.refetchQueries()
+  })
+  await said(container, 'became active while you were deciding')
+  await waitFor(() => !openDialog())
+  expect(server.writes).toEqual([])
+  expect(container.querySelector('pre')!.textContent).toBe('Theirs.')
+  await confirm(container, 'Save over Generation 3', 'Save as Generation 4')
+  await said(container, 'Saved as Generation 4.')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(3)
+})
+
+test('a save replaces only what was active when it was confirmed', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Mine.')
+  await click(buttonNamed(container, 'Save')!)
+  await waitFor(() => openDialog())
+  // Saved elsewhere, and not read by this page before it is confirmed.
+  server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+  await click(buttonNamed(openDialog() as HTMLElement, 'Save as Generation 3')!)
+  await said(container, 'nothing was changed')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(2)
+  expect(server.state.harnesses.alice!.at(-1)!.text).toBe('Theirs.')
+})
+
+test('a newer generation closes an open restore confirmation', async () => {
+  const server = serve({ alice: ['First.', 'Second.'] })
+  const { container, client } = await settings()
+  const restoreTwo = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Restore Generation 2"]',
+    )!
+  await click(restoreTwo())
+  await waitFor(() => openDialog())
+  server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+  await act(async () => {
+    await client.refetchQueries()
+  })
+  await said(container, 'nothing was restored')
+  await waitFor(() => !openDialog())
+  expect(server.writes).toEqual([])
+  await click(restoreTwo())
+  await waitFor(() => openDialog())
+  await click(buttonNamed(openDialog() as HTMLElement, 'Restore Generation 2')!)
+  await said(container, 'Restored as Generation 5.')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(4)
+})
+
+test('a restore replaces only what was active when it was confirmed', async () => {
+  const server = serve({ alice: ['First.', 'Second.'] })
+  const { container } = await settings()
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Restore Generation 2"]',
+    )!,
+  )
+  await waitFor(() => openDialog())
+  server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+  await click(buttonNamed(openDialog() as HTMLElement, 'Restore Generation 2')!)
+  await said(container, 'nothing was changed')
+  expect(server.writes[0]!.body!.expected_incumbent_ordinal).toBe(3)
+})
+
+test('a lost save is not reported from a generation holding other text', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Mine.')
+  const lose = () => {
+    server.state.onWrite = lose
+    if (server.state.harnesses.alice!.length === 2)
+      server.state.harnesses.alice!.push(theirs('Theirs.', 3))
+    throw new TypeError('Failed to fetch')
+  }
+  server.state.onWrite = lose
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'Theorem did not confirm the change')
+  expect(container.textContent).not.toContain('Saved as')
+})
+
+test('a lost save is not reported when no newer generation shows', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Mine.')
+  const lose = () => {
+    server.state.onWrite = lose
+    // A read that shows the text without showing a generation that holds it.
+    server.state.onRead = () =>
+      Response.json({
+        harnesses: [
+          {
+            harness_id: 'hrn_alice',
+            current_generation_ordinal: 2,
+            current_adopted_composition_digest: digest('First.'),
+          },
+        ],
+        identity: {
+          harness_id: 'hrn_alice',
+          current_generation_ordinal: 2,
+          current_adopted_composition_digest: digest('First.'),
+        },
+        active_composition: composition('Mine.'),
+        generations: [],
+        compositions_by_digest: {},
+      })
+    throw new TypeError('Failed to fetch')
+  }
+  server.state.onWrite = lose
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'Theorem did not confirm the change')
+  expect(container.textContent).not.toContain('Saved as')
+})
+
+test('a lost restore is not reported from someone’s later save', async () => {
+  const server = serve({ alice: ['First.', 'Second.'] })
+  const { container } = await settings()
+  const lose = () => {
+    server.state.onWrite = lose
+    if (server.state.harnesses.alice!.length === 3)
+      server.state.harnesses.alice!.push(theirs('Theirs.', 4))
+    throw new TypeError('Failed to fetch')
+  }
+  server.state.onWrite = lose
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Restore Generation 2"]',
+    )!,
+  )
+  await waitFor(() => openDialog())
+  await click(buttonNamed(openDialog() as HTMLElement, 'Restore Generation 2')!)
+  await said(container, 'Theorem did not confirm the change')
+  expect(container.textContent).not.toContain('Restored as')
+})
+
+test('a failed read after a lost reply is not taken from an earlier one', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await type(container, 'Mine.')
+  const pending = held()
+  server.state.onWrite = (apply) => {
+    apply()
+    return pending.reply
+  }
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await pause()
+  // Another read lands while the reply is still out, then reading stops working.
+  await act(async () => {
+    await client.refetchQueries()
+  })
+  server.state.onRead = () => problem(503, 'theorem_unreachable')
+  await act(async () => pending.answer(problem(503, 'theorem_unreachable')))
+  await said(container, 'Theorem did not confirm the change')
+  expect(container.textContent).not.toContain('Saved as')
+})
+
+test('a server fault after saving is checked by reading', async () => {
+  const server = serve({ alice: [] })
+  const { container } = await settings()
+  await type(container, 'Answer briefly.')
+  const fail = (apply: () => Response) => {
+    server.state.onWrite = fail
+    apply()
+    return problem(503, 'theorem_unreachable')
+  }
+  server.state.onWrite = fail
+  await confirm(container, 'Save', 'Save as Generation 2')
+  await said(container, 'Saved as Generation 2.')
+})
+
+test('only a refused token is sent again', async () => {
+  const server = serve({ alice: [] })
+  const { container } = await settings()
+  await type(container, 'Answer briefly.')
+  server.state.onWrite = () => problem(403, 'tenant_write_required')
+  await confirm(container, 'Save', 'Save as Generation 2')
+  await said(container, 'tenant_write_required')
+  expect(server.writes).toHaveLength(1)
+})
+
+test('nothing can be changed while a change is on its way', async () => {
+  const server = serve({ alice: ['First.', 'Second.'] })
+  const { container } = await settings()
+  await type(container, 'Mine.')
+  const pending = held()
+  server.state.onWrite = () => pending.reply
+  await confirm(container, 'Save', 'Save as Generation 4')
+  await said(container, 'Waiting for Theorem')
+  expect(box(container).readOnly).toBe(true)
+  expect(buttonNamed(container, 'Save')!.disabled).toBe(true)
+  expect(buttonNamed(container, 'Discard my changes')!.disabled).toBe(true)
+  const restores = [
+    ...container.querySelectorAll<HTMLButtonElement>('li button'),
+  ]
+  expect(restores.length).toBeGreaterThan(0)
+  expect(restores.every((button) => button.disabled)).toBe(true)
+  await act(async () =>
+    pending.answer(problem(409, 'harness_generation_stale')),
+  )
+})
+
+test('turning it on cannot be pressed twice', async () => {
+  const server = serve()
+  const { container } = await settings()
+  const pending = held()
+  server.state.onWrite = () => pending.reply
+  await click(buttonNamed(container, 'Turn on')!)
+  await said(container, 'Waiting for Theorem')
+  expect(buttonNamed(container, 'Turn on')!.disabled).toBe(true)
+  await act(async () =>
+    pending.answer(problem(409, 'harness_generation_conflict')),
+  )
+})
+
+test('returning to a tab is noticed when nothing is being re-read', async () => {
+  const server = serve()
+  server.state.onRead = () => new Response(null, { status: 404 })
+  const { container } = await settings()
+  await said(container, 'not available from this Theorem server yet')
+  server.state.signedIn = 'bob'
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  })
+  await said(container, 'Your sign-in changed')
+})
+
+test('a failed check of who is signed in leaves the page as it was', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Half a thought')
+  server.state.bootstrapFails = true
+  await focusWindow()
+  await pause()
+  expect(written(container)).toBe('Half a thought')
+  expect(container.textContent).not.toContain('Retry')
+})
+
+test('a full history is explained, and instructions can still be cleared', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'One more.')
+  server.state.onWrite = () =>
+    problem(409, 'harness_generation_history_full', 'internal wording')
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'cannot keep any more versions')
+  expect(container.textContent).not.toContain('internal wording')
+  expect(written(container)).toBe('One more.')
+  await type(container, '')
+  await confirm(container, 'Save', 'Save as Generation 3')
+  await said(container, 'Saved as Generation 3.')
+  expect(server.state.harnesses.alice!.at(-1)!.text).toBe('')
+})
+
+test('the stale notice announces a sentence, and each history entry is named', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container, client } = await settings()
+  await type(container, 'Mine.')
+  server.state.harnesses.alice!.push(theirs('THEIRS '.repeat(50), 3))
+  await act(async () => {
+    await client.refetchQueries()
+  })
+  await said(container, 'became active after you began')
+  const announced = [...container.querySelectorAll('[role="status"]')]
+  expect(announced.some((node) => node.textContent.includes('THEIRS'))).toBe(
+    false,
+  )
+  expect(
+    container.querySelector('pre[role="region"]')!.getAttribute('aria-label'),
+  ).toBe('Instructions in Generation 3')
+  expect(
+    [...container.querySelectorAll('summary')].map((node) => node.textContent),
+  ).toEqual([
+    'Instructions in Generation 3',
+    'Instructions in Generation 2',
+    'Instructions in Generation 1',
+  ])
 })

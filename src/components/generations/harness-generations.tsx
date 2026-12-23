@@ -1,9 +1,10 @@
-// SOURCING: the settings frame's SettingsSection, SettingsBox and SettingsRow,
-// the response styles' ConfirmAction (a coss AlertDialog), ui/textarea and
+// SOURCING: the settings frame's SettingsSection and SettingsBox, the response
+// styles' ConfirmAction (a coss AlertDialog) and LeaveGuard, ui/textarea and
 // ui/button. Every state shown is one the server supplied.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -15,6 +16,7 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { ConfirmAction } from '@/components/settings/styles/confirm-action'
+import { LeaveGuard } from '@/components/settings/styles/editor-parts'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -23,6 +25,7 @@ import {
   explain,
   HARNESS_QUERIES,
   harnessKey,
+  heldUnder,
   INSTRUCTIONS_MAX_BYTES,
   readHarness,
   sendChange,
@@ -34,8 +37,23 @@ import { useSessionOwner } from './harness-generations-owner'
 
 type Enrolled = Extract<HarnessState, { kind: 'enrolled' }>
 type Entry = Enrolled['history'][number]
-/** Text being written, and the generation that was active when it was begun. */
-type Draft = { text: string; base: Incumbent }
+/** Text being written. */
+type Draft = {
+  text: string
+  /** The generation that was active when it was begun. */
+  base: Incumbent
+  /** The sign-in it was last written under. */
+  owner: string
+  /** It differed from the active instructions when last written. */
+  dirty: boolean
+  /** A save of it left and was not seen to be refused. */
+  sent: boolean
+}
+/** Changes the text held for one harness. */
+type Hold = (
+  id: string,
+  next: (draft: Draft | undefined) => Draft | undefined,
+) => void
 type Notice = { tone: 'ok' | 'error'; text: string }
 
 const OwnerContext = createContext('')
@@ -53,6 +71,26 @@ const NOT_EVALUATED =
 export function HarnessGenerationsSection() {
   const session = useSessionOwner()
   const client = useQueryClient()
+  // Held by harness, above everything that is cleared when the sign-in changes,
+  // and shown only once a fresh read returns that harness again.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(
+    () => new Map(),
+  )
+  const hold = useCallback<Hold>(
+    (id, next) =>
+      setDrafts((held) => {
+        const draft = next(held.get(id))
+        if (draft === held.get(id)) return held
+        const after = new Map(held)
+        if (draft) after.set(id, draft)
+        else after.delete(id)
+        return after
+      }),
+    [],
+  )
+  /** Whether what is on screen is unsaved; undefined while nothing is. */
+  const [onScreen, setOnScreen] = useState<boolean>()
+  const unsaved = onScreen ?? [...drafts.values()].some((draft) => draft.dirty)
   // What was read for anyone else is dropped, not only hidden.
   useEffect(() => {
     client.removeQueries({
@@ -64,13 +102,14 @@ export function HarnessGenerationsSection() {
     <>
       <p role="status" className={session.switched ? 'text-sm' : 'sr-only'}>
         {session.switched
-          ? 'The signed-in account changed. What was on screen for the earlier account has been cleared.'
+          ? 'Your sign-in changed, so this page was cleared and read again.'
           : ''}
       </p>
+      <LeaveGuard dirty={unsaved} />
       {session.owner !== undefined ? (
         // Nothing on screen outlives the person it was read for.
         <OwnerContext.Provider key={session.owner} value={session.owner}>
-          <Harness />
+          <Harness drafts={drafts} hold={hold} onUnsaved={setOnScreen} />
         </OwnerContext.Provider>
       ) : session.error ? (
         <Failed error={session.error} onRetry={session.retry} />
@@ -124,7 +163,15 @@ function invalid(text: string) {
   if (text.includes('\0')) return 'Instructions must be plain text.'
 }
 
-function Harness() {
+function Harness({
+  drafts,
+  hold,
+  onUnsaved,
+}: {
+  drafts: ReadonlyMap<string, Draft>
+  hold: Hold
+  onUnsaved: (unsaved: boolean | undefined) => void
+}) {
   const owner = useContext(OwnerContext)
   const query = useQuery({
     queryKey: harnessKey(owner),
@@ -137,8 +184,6 @@ function Harness() {
         ? Infinity
         : 0,
   })
-  // Held above the screens below, so reading again never drops unsaved text.
-  const [draft, setDraft] = useState<Draft>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>()
   /** The newest generation the server said it recorded. */
@@ -160,6 +205,20 @@ function Harness() {
     codeOf(query.error) === 'product_identity_changed' ||
     query.error instanceof AccountChanged
   const data = lapsed ? undefined : query.data
+  const harnessId =
+    data?.kind === 'enrolled' ? heldUnder(data.identity) : undefined
+  const draft = harnessId === undefined ? undefined : drafts.get(harnessId)
+  // Only a read says whose text this is. Without a harness there is none.
+  const unsaved =
+    data?.kind === 'enrolled'
+      ? !!draft && normalized(draft.text) !== data.active
+      : data?.kind === 'absent'
+        ? false
+        : undefined
+  useEffect(() => {
+    onUnsaved(unsaved)
+    return () => onUnsaved(undefined)
+  }, [onUnsaved, unsaved])
 
   /** Reads again, and answers only with what this read returned. */
   const reread = async () => {
@@ -170,14 +229,19 @@ function Harness() {
   async function submit(change: Change) {
     setBusy(true)
     setNotice(undefined)
-    const harnessId = data?.kind === 'enrolled' ? data.identity.harness_id : ''
+    const id = harnessId ?? ''
+    /** Marks the held text as sent, or as not. */
+    const mark = (sent: boolean) => {
+      if (change.kind === 'save') hold(id, (held) => held && { ...held, sent })
+    }
     const say = (tone: Notice['tone'], text: string) =>
       setNotice({ tone, text })
     const done = (ordinal: number, fresh: HarnessState | undefined) => {
       setRecorded(ordinal)
       const current = fresh ? activeOrdinal(fresh) : 0
       // Kept until a read shows the saved text, so the box never goes back.
-      if (change.kind === 'save' && current >= ordinal) setDraft(undefined)
+      if (change.kind === 'save' && current >= ordinal)
+        hold(id, () => undefined)
       const what = {
         enroll: 'Harness generations are on.',
         save: `Saved as Generation ${ordinal}. Your next message uses it.`,
@@ -191,11 +255,12 @@ function Harness() {
       )
     }
     try {
-      const ordinal = await sendChange(owner, change, harnessId, keys.current)
+      const ordinal = await sendChange(owner, change, id, keys.current, mark)
       done(ordinal, await reread())
     } catch (error) {
       // The new owner is already published; this screen is about to go.
       if (error instanceof AccountChanged) return
+      if (!unconfirmed(error)) mark(false)
       if (unconfirmed(error)) {
         const fresh = await reread()
         if (fresh && shows(fresh, change)) {
@@ -282,7 +347,7 @@ function Harness() {
         <Instructions
           state={data}
           draft={draft}
-          onDraft={setDraft}
+          onDraft={(next) => hold(heldUnder(data.identity), () => next)}
           locked={busy || behind}
           onSubmit={submit}
         />
@@ -331,10 +396,15 @@ function Instructions({
   onSubmit: (change: Change) => Promise<void>
 }) {
   const id = useId()
+  const owner = useContext(OwnerContext)
   const current: Incumbent = {
     ordinal: state.identity.current_generation_ordinal,
     digest: state.identity.current_adopted_composition_digest,
   }
+  /** What was active when the confirmation was opened. */
+  const [asked, setAsked] = useState<Incumbent>()
+  // A newer generation closes it: what would be replaced was never shown.
+  const moved = !!asked && asked.ordinal !== current.ordinal
   const text = draft?.text ?? state.active ?? ''
   const changed = !!draft && normalized(draft.text) !== state.active
   // Someone saved or restored since this text was begun.
@@ -342,6 +412,8 @@ function Instructions({
   const problem = draft && invalid(draft.text)
   const next = current.ordinal + 1
   const removes = !normalized(text)
+  // Written under an earlier sign-in, and shown again for the same harness.
+  const returned = changed && draft.owner !== owner
   return (
     <SettingsSection
       title="Your instructions"
@@ -380,6 +452,9 @@ function Instructions({
                 text: event.target.value,
                 // Begun again once nothing differs from what is active.
                 base: changed ? draft.base : current,
+                owner,
+                dirty: normalized(event.target.value) !== state.active,
+                sent: false,
               })
             }
           />
@@ -388,9 +463,22 @@ function Instructions({
               {problem}
             </p>
           )}
+          {returned && (
+            <p role="status" className="text-sm">
+              {draft.sent
+                ? 'Your sign-in changed while a save of this text was on its way, so it may not have happened. Check what is active, then save again if you still want it.'
+                : 'Your sign-in changed. This is your unsaved text. Nothing was sent: press Save again to keep it.'}
+            </p>
+          )}
+          {moved && (
+            <p role="alert" className="text-sm">
+              Generation {current.ordinal} became active while you were
+              deciding, so nothing was sent.
+            </p>
+          )}
           {stale && (
-            <div role="status" className="flex flex-col gap-1 text-sm">
-              <p>
+            <div className="flex flex-col gap-1 text-sm">
+              <p role="status">
                 Generation {current.ordinal} became active after you began this
                 text. Saving replaces its instructions with yours.
               </p>
@@ -415,10 +503,13 @@ function Instructions({
               }
               confirmLabel={`Save as Generation ${next}`}
               disabled={locked || !changed || !!problem}
+              open={!!asked && !moved}
+              onOpenChange={(open) => setAsked(open ? current : undefined)}
               onConfirm={() =>
+                asked &&
                 void onSubmit({
                   kind: 'save',
-                  base: stale || !draft ? current : draft.base,
+                  base: asked,
                   instructions: text,
                 })
               }
@@ -449,6 +540,7 @@ function Exact({ label, text }: { label: string; text: string | null }) {
   return (
     <pre
       tabIndex={0}
+      role="region"
       aria-label={label}
       className="max-h-48 overflow-auto rounded-md border border-separator p-2 text-xs wrap-break-word whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-focus"
     >
@@ -476,11 +568,21 @@ function History({
     ordinal: state.identity.current_generation_ordinal,
     digest: state.identity.current_adopted_composition_digest,
   }
+  /** The restore being confirmed, and what was active when it was asked. */
+  const [asked, setAsked] = useState<{ from: number; base: Incumbent }>()
+  const moved = !!asked && asked.base.ordinal !== current.ordinal
   return (
     <SettingsSection
       title="History"
       description="Every save and restore is kept as its own generation."
     >
+      {moved && (
+        <p role="alert" className="text-sm">
+          Generation {current.ordinal} became active while you were deciding, so
+          nothing was restored. Check what is active, then restore again if you
+          still want Generation {asked.from}.
+        </p>
+      )}
       <SettingsBox>
         <ol className="divide-y divide-separator">
           {state.history.map((entry) => (
@@ -510,10 +612,19 @@ function History({
                         description={`Its instructions become active again as Generation ${current.ordinal + 1}, replacing Generation ${current.ordinal} from your next message. This does not undo anything earlier turns did, and Theorem has not evaluated them.`}
                         confirmLabel={`Restore Generation ${entry.ordinal}`}
                         disabled={locked}
+                        open={asked?.from === entry.ordinal && !moved}
+                        onOpenChange={(open) =>
+                          setAsked(
+                            open
+                              ? { from: entry.ordinal, base: current }
+                              : undefined,
+                          )
+                        }
                         onConfirm={() =>
+                          asked &&
                           void onSubmit({
                             kind: 'restore',
-                            base: current,
+                            base: asked.base,
                             from: entry.ordinal,
                             digest: entry.adopted_composition_digest,
                           })
@@ -525,6 +636,10 @@ function History({
               <details>
                 <summary className="cursor-pointer text-sm text-ink-muted focus-visible:outline-2 focus-visible:outline-focus">
                   Instructions
+                  <span className="sr-only">
+                    {' '}
+                    in Generation {entry.ordinal}
+                  </span>
                 </summary>
                 <Exact
                   label={`Instructions in Generation ${entry.ordinal}`}
