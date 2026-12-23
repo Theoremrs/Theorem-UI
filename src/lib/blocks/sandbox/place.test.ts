@@ -58,7 +58,7 @@ test('the focused field keeps its text, caret and the keyboard', () => {
   expect([next.selectionStart, next.selectionEnd]).toEqual([5, 9])
 })
 
-test('a field is known by its id, else its name, else its place in the form', () => {
+test('a field is known by its id, else its name, else a label no other has', () => {
   const old = revision(
     '<form id="f"><input id="a"><input name="b"><input placeholder="third"></form>',
   )
@@ -90,7 +90,7 @@ test('nothing is restored into a match that is not the only one', () => {
     expect(element.value).toBe('')
 })
 
-test('a field of another kind, or a missing position, takes nothing', () => {
+test('a field of another kind, or with no id, name or label, takes nothing', () => {
   const old = revision('<input id="a"><input><input>')
   type('#a', '12')
   type('input:not([id])', 'first of two')
@@ -260,19 +260,40 @@ const render = (html: string) => {
   return noticed()
 }
 
-test('a field rendered after the swap still gets the text and the keyboard', async () => {
+test('a field rendered late is restored before the restore resolves', async () => {
   const old = revision('<input id="note">')
   type('#note', 'kept for later')
   field('#note').focus()
   field('#note').setSelectionRange(1, 4)
+  const place = old.read()
+  const next = revision('<p>loading</p>')
 
-  patch(old, '<p>loading</p>')
+  const restored = next.restore(place)
   await render('<input id="note">')
+  await restored
+  next.focus()
 
-  const next = field('#note')
-  expect(next.value).toBe('kept for later')
-  expect(document.activeElement).toBe(next)
-  expect([next.selectionStart, next.selectionEnd]).toEqual([1, 4])
+  const note = field('#note')
+  expect(note.value).toBe('kept for later')
+  expect(document.activeElement).toBe(note)
+  expect([note.selectionStart, note.selectionEnd]).toEqual([1, 4])
+})
+
+test('nothing is set once the time to restore is over', async () => {
+  const old = revision('<input id="note"><input id="c" type="checkbox">')
+  type('#note', 'too late')
+  field('#c').click()
+  const place = old.read()
+  const next = revision('<p>loading</p>')
+
+  await next.restore(place, undefined, 40)
+  let changes = 0
+  document.body.addEventListener('change', () => changes++)
+  await render('<input id="note"><input id="c" type="checkbox">')
+
+  expect(field('#note').value).toBe('')
+  expect(field('#c').checked).toBe(false)
+  expect(changes).toBe(0)
 })
 
 test('a late field is not written over what the person typed in it', async () => {
@@ -317,4 +338,147 @@ test('a choice is made once the list has loaded it', async () => {
   await noticed()
 
   expect(field<HTMLSelectElement>('#pick').value).toBe('two')
+})
+
+// `revision` treats every event as the person's, so these also hold what a
+// browser's trusted events from `click()` would do.
+test.each(['checkbox', 'radio'])(
+  'restoring a %s twice keeps what the person last chose',
+  (kind) => {
+    const html = `<input type="${kind}" name="r" id="a" value="a"><input type="${kind}" name="r" id="b" value="b">`
+    const old = revision(html)
+    field('#a').click()
+    const first = old.read()
+    if (kind === 'checkbox') field('#a').click()
+    field('#b').click()
+    const second = old.read()
+    const next = revision(html)
+
+    next.restore(first)
+    expect([field('#a').checked, field('#b').checked]).toEqual([true, false])
+    next.restore(second)
+
+    expect([field('#a').checked, field('#b').checked]).toEqual([false, true])
+  },
+)
+
+test('unnamed fields are not matched by position without a label', () => {
+  const old = revision('<div>Width <input></div><div>Height <input></div>')
+  type('input', '640')
+
+  patch(old, '<div>Height <input></div><div>Width <input></div>')
+
+  for (const element of document.querySelectorAll('input'))
+    expect(element.value).toBe('')
+})
+
+test.each([
+  [
+    'a list item',
+    (i: number, text: string) =>
+      `<li>${text}<input type="checkbox" id="task-${i}"></li>`,
+  ],
+  [
+    'a plain row',
+    (i: number, text: string) =>
+      `<div>${text} <input type="checkbox" id="task-${i}" aria-label="Done"></div>`,
+  ],
+  [
+    'a label beside it',
+    (i: number, text: string) =>
+      `<div><input type="checkbox" id="task-${i}"><label for="task-${i}">${text}</label></div>`,
+  ],
+  [
+    'a text field in a row',
+    (i: number, text: string) => `<li>${text}<input id="task-${i}"></li>`,
+  ],
+  [
+    'a numbered text field',
+    (i: number, text: string) =>
+      `<div><span>${text}</span><input id="task-${i}"></div>`,
+  ],
+])(
+  'an index id in %s does not take the next row once the first is gone',
+  (_, row) => {
+    const old = revision(row(0, 'buy milk') + row(1, 'pay rent'))
+    const first = field('#task-0')
+    if (first.type === 'checkbox') first.click()
+    else type('#task-0', '2 litres')
+
+    patch(old, row(0, 'pay rent'))
+
+    expect(field('#task-0').checked).toBe(false)
+    expect(field('#task-0').value).not.toBe('2 litres')
+  },
+)
+
+test('a row reworded in answer to the tick is still the same row', () => {
+  const html =
+    '<ul><li><input type="checkbox" id="t"> <span>buy milk</span></li></ul>'
+  const old = revision(html)
+  document.addEventListener('change', reword)
+  function reword() {
+    document.querySelector('span')!.textContent = 'buy milk (done)'
+  }
+  field('#t').click()
+  document.removeEventListener('change', reword)
+
+  patch(old, html)
+
+  expect(field('#t').checked).toBe(true)
+})
+
+test('restoring a tick does not set off the row around it', () => {
+  const html = '<div id="row"><input type="checkbox" id="pick"> invoice 7</div>'
+  const old = revision(html)
+  field('#pick').click()
+  const log: Array<string> = []
+
+  patch(old, html, undefined, () => {
+    field('#row').addEventListener('click', () => log.push('row action'))
+    field('#pick').addEventListener('click', () => log.push('click'))
+    field('#row').addEventListener('change', () => log.push('change'))
+  })
+
+  expect(field('#pick').checked).toBe(true)
+  expect(log).toEqual(['click', 'change'])
+})
+
+test('the App is answering a restore from its first field until a moment after', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'typed')
+  const place = old.read()
+  document.body.innerHTML = '<input id="q">'
+  const next = keepPlace(document, () => false)
+  let during = false
+  field('#q').addEventListener('change', () => (during = next.restoring()))
+  expect(next.restoring()).toBe(false)
+
+  await next.restore(place)
+
+  expect(during).toBe(true)
+  expect(next.restoring()).toBe(true)
+  next.release()
+  expect(next.restoring()).toBe(false)
+})
+
+test('a restore that sets nothing holds nothing back', async () => {
+  const next = revision('<input id="q">')
+
+  await next.restore({ fields: [] })
+
+  expect(next.restoring()).toBe(false)
+})
+
+test('the person acting ends the answer to a restore', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'typed')
+  const place = old.read()
+  const next = revision('<input id="q">')
+  await next.restore(place)
+  expect(next.restoring()).toBe(true)
+
+  field('#q').dispatchEvent(new Event('pointerdown', { bubbles: true }))
+
+  expect(next.restoring()).toBe(false)
 })

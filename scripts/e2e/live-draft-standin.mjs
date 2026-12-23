@@ -6,11 +6,14 @@
 // document routes the browser calls, keeps everything in memory, runs no model,
 // and streams exactly the run events the driver hands it, so every frame of a
 // run is deterministic. Run with bun.
-import { toBase64 } from '../../src/lib/sync/base64'
+import * as A from '@automerge/automerge'
+import { appStateCodec } from '../../src/lib/blocks/state-codec'
+import { fromBase64, toBase64 } from '../../src/lib/sync/base64'
 import {
   appMarkdown,
   contentDigest,
   encodeAppPage,
+  reviseAppSource,
 } from '../../src/lib/theorem/note-canonical'
 
 const port = Number(process.env.E2E_STANDIN_PORT ?? 8399)
@@ -86,7 +89,7 @@ function message(thread, role, parts, runId) {
 
 async function snapshot(documentId) {
   const held = documents.get(documentId)
-  const canonical = encodeAppPage(held.html, 'html-app')
+  const { canonical } = held
   const digest = await contentDigest(canonical)
   return {
     schema: 'theorem-document/2',
@@ -231,13 +234,25 @@ async function control(path, body) {
     return { ok: true }
   }
   if (path === 'document') {
-    const position = (documents.get(body.documentId)?.position ?? 0) + 1
+    const before = documents.get(body.documentId)
+    const position = (before?.position ?? 0) + 1
+    // A new source keeps what the page holds beside it, its App's state.
     documents.set(body.documentId, {
       title: body.title,
       html: body.html,
       position,
+      canonical: before
+        ? reviseAppSource(before.canonical, body.html)
+        : encodeAppPage(body.html, 'html-app'),
     })
     return { ok: true, position }
+  }
+  // What a document's App state holds as saved.
+  if (path === 'saved') {
+    const held = documents.get(body.documentId)
+    return {
+      saved: held ? appStateCodec.readAll(A.load(held.canonical)) : null,
+    }
   }
   if (path === 'state') {
     return {
@@ -352,8 +367,21 @@ async function answer(request) {
     }
   }
   found = match(/^\/api\/documents\/v2\/documents\/([^/]+)$/)
-  if (found && documents.has(decodeURIComponent(found[1])))
-    return snapshot(decodeURIComponent(found[1]))
+  if (found && documents.has(decodeURIComponent(found[1]))) {
+    const documentId = decodeURIComponent(found[1])
+    if (method !== 'PUT') return snapshot(documentId)
+    // A save, as of an App's state: the next revision, on the one it read.
+    const { body } = await request.json()
+    const held = documents.get(documentId)
+    if (request.headers.get('if-match') !== String(held.position))
+      return Response.json({ title: 'Not the newest' }, { status: 412 })
+    documents.set(documentId, {
+      ...held,
+      position: held.position + 1,
+      canonical: fromBase64(body.canonical.bytesBase64),
+    })
+    return { document: (await snapshot(documentId)).summary }
+  }
   unknown.push(`${method} ${pathname}`)
   return Response.json({ title: 'Not in this stand-in' }, { status: 404 })
 }

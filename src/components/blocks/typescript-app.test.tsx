@@ -184,7 +184,7 @@ test('a revision that never reports ready says so and opens only when asked', as
   const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
     ...args: Parameters<typeof setTimeout>
   ) => {
-    if (args[1] === STANDBY_STALL_MS) stalls.push(args[0] as () => void)
+    if (args[1] === STANDBY_STALL_MS) stalls.push(args[0])
     return real(...args)
   }) as typeof setTimeout)
   try {

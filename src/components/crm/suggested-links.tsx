@@ -8,8 +8,12 @@ import { describeError, isSignedOut, withoutCode } from '@/lib/theorem/client'
 import { RecordChip } from './cells'
 import { CrmBoundary, useCrmScope } from './context'
 import { useCrmNavigate } from './navigation'
-import { SuggestedLink, suggestedTitle } from './suggested-link'
-import { useDecideSuggestion, useSuggestions } from './suggestions'
+import { RefusedDecisionLine, SuggestedLink } from './suggested-link'
+import {
+  useDecideSuggestion,
+  useRefusedDecisions,
+  useSuggestions,
+} from './suggestions'
 import type { Decision, RelationSuggestion } from './suggestions'
 
 const detail = 'max-w-sm text-xs leading-5 text-ink-muted'
@@ -28,12 +32,12 @@ export function SuggestedLinks() {
 }
 
 function SuggestedLinksInside() {
-  const { types, recordById } = useCrmScope()
+  const { types } = useCrmScope()
   const read = useSuggestions()
   const decide = useDecideSuggestion()
   const { openRecord } = useCrmNavigate()
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
-  const [outcome, setOutcome] = useState<string>()
+  const refused = useRefusedDecisions()
   const [working, setWorking] = useState(false)
   const typeOf = useMemo(() => {
     const byId = new Map(types.map((type) => [type.object_type_id, type]))
@@ -46,34 +50,17 @@ function SuggestedLinksInside() {
   const selected = suggestions.filter((s) => chosen.has(s.requestId))
   const all = suggestions.length > 0 && selected.length === suggestions.length
 
-  const titleOf = (suggestion: RelationSuggestion) =>
-    suggestedTitle(suggestion, (id) => {
-      const target = typeOf(suggestion.suggested.objectTypeId)
-      const record = recordById(id)
-      return target && record ? recordTitle(target, record) : undefined
-    })
-
   const decideSelected = async (decision: Decision) => {
     setWorking(true)
-    setOutcome(undefined)
-    const refused: string[] = []
     // One at a time, so each is decided against what the last one left.
     for (const suggestion of selected)
       try {
         await decide.mutateAsync({ suggestion, decision })
-      } catch (error) {
-        refused.push(
-          `${titleOf(suggestion)}: ${withoutCode(describeError(error))}`,
-        )
+      } catch {
+        // Listed below with its reason; the rest are still decided.
       }
     setChosen(new Set())
     setWorking(false)
-    const verb = decision === 'accept' ? 'confirmed' : 'rejected'
-    setOutcome(
-      refused.length
-        ? `Some links were not ${verb}. ${refused.join(' ')}`
-        : undefined,
-    )
   }
 
   return (
@@ -113,10 +100,21 @@ function SuggestedLinksInside() {
         filed. A link is not made until you confirm it, and a rejected guess
         does not come back.
       </p>
-      {outcome && (
-        <p role="alert" className="px-3 pt-2 text-xs leading-5 text-error-ink">
-          {outcome}
-        </p>
+      {refused.length > 0 && (
+        <section
+          aria-label="Changes that are not saved"
+          className="mt-2 border-y border-separator bg-error-container/40 px-3 py-1"
+        >
+          <ul className="divide-y divide-separator">
+            {refused.map((one) => (
+              <RefusedDecisionLine
+                key={one.suggestion.requestId}
+                refused={one}
+                named
+              />
+            ))}
+          </ul>
+        </section>
       )}
       {read.error ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-3 py-4">

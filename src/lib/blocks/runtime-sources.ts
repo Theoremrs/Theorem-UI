@@ -14,6 +14,7 @@ import outline from './sandbox/outline.ts?raw'
 import place from './sandbox/place.ts?raw'
 import presentation from './sandbox/presentation.ts?raw'
 import protocol from './sandbox/protocol.ts?raw'
+import restoreWrites from './sandbox/restore-writes.ts?raw'
 import standalone from './sandbox/standalone.ts?raw'
 import theme from './sandbox/theme.ts?raw'
 import values from './sandbox/values.ts?raw'
@@ -34,6 +35,7 @@ export const runtimeSources: Record<string, string> = {
   place,
   presentation,
   protocol,
+  'restore-writes': restoreWrites,
   standalone,
   theme,
   values,

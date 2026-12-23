@@ -15,6 +15,7 @@ import {
   MAX_OUTLINE,
   MAX_SNAPSHOT,
   call,
+  isComputeReadOnly,
   serve,
 } from './sandbox/protocol'
 import type {
@@ -758,22 +759,6 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 export interface AuthorityGate {
   isAuthoritative: () => boolean
   reason?: () => string
-}
-
-const READ_ONLY_COMPUTE_ACTIONS = new Set([
-  'list',
-  'status',
-  'inspect',
-  'targets',
-  'capabilities',
-  'get',
-  'read',
-])
-
-function isComputeReadOnly(request: unknown): boolean {
-  if (!request || typeof request !== 'object') return false
-  const action = (request as { action?: unknown }).action
-  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
 }
 
 export function createAuthoritativeHost(

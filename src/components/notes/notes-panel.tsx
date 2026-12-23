@@ -1526,8 +1526,8 @@ function NoteList({
   // Trash is listed. It keeps its place whatever the list shows.
   const whole =
     !query.trim() && !library.isError && !library.hasNextPage
-      ? (library.data?.length ?? 0)
-      : 0
+      ? library.data?.length
+      : undefined
   return (
     <>
       {rows()}
