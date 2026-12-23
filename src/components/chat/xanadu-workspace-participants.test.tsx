@@ -814,7 +814,7 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
           container.querySelector('[data-slot="xanadu-direct-request"]') ===
           null,
       )
-      await waitFor(() => chip().textContent?.includes('(muted)'))
+      await waitFor(() => chip().textContent.includes('(muted)'))
       expect(chip().getAttribute('aria-pressed')).toBe('false')
 
       // Unmute via the inspect popover: must stay unselected until explicitly clicked again.
@@ -824,7 +824,7 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
         ),
       )
       await click(unmuteBtn)
-      await waitFor(() => !chip().textContent?.includes('(muted)'))
+      await waitFor(() => !chip().textContent.includes('(muted)'))
       expect(chip().getAttribute('aria-pressed')).toBe('false')
       expect(
         container.querySelector('[data-slot="xanadu-direct-request"]'),
