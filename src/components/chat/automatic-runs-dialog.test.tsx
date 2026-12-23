@@ -70,6 +70,15 @@ const run = (patch: Partial<Run> = {}): Run => ({
 /** A stand-in engine: what it holds, and what it was sent. */
 function engine(initial: Run[] = []) {
   const state = {
+    /** Who the tab's cookie is signed in as, now. */
+    session: session as Record<string, string>,
+    /** Runs when a start arrives, before it is answered. */
+    onStart: undefined as (() => void) | undefined,
+    lists: 0,
+    reads: 0,
+    /** What a read of a run answers instead of the run. */
+    refuseRead: undefined as number | undefined,
+    refuseList: undefined as number | undefined,
     runs: initial,
     starts: [] as Array<{
       key: string | null
@@ -84,10 +93,18 @@ function engine(initial: Run[] = []) {
   }
   const one = (found: Run) => ({ automaticRun: found, replayed: false })
   const routes: FakeRoutes = {
-    'GET /api/chat/v1/bootstrap': () => session,
+    'GET /api/chat/v1/bootstrap': () => state.session,
     'GET /api/chat/v1/models': () => ({ models: [] }),
-    'GET /api/chat/v1/automatic-runs': () => ({ automaticRuns: state.runs }),
+    'GET /api/chat/v1/automatic-runs': () => {
+      state.lists++
+      if (state.refuseList)
+        return new Response('{}', { status: state.refuseList })
+      return { automaticRuns: state.runs }
+    },
     'GET /api/chat/v1/automatic-runs/:id': ({ id }) => {
+      state.reads++
+      if (state.refuseRead)
+        return new Response('{}', { status: state.refuseRead })
       const found = state.runs.find((r) => r.id === decodeURIComponent(id!))
       return found ? one(found) : new Response('{}', { status: 404 })
     },
@@ -97,6 +114,10 @@ function engine(initial: Run[] = []) {
         csrf: request.headers.get('x-csrf-token'),
         body: await request.json(),
       })
+      state.onStart?.()
+      // As the engine: a token of another sign-in does not pass.
+      if (request.headers.get('x-csrf-token') !== state.session.csrfToken)
+        return new Response('{}', { status: 403 })
       if (state.refuse === 'lost') {
         state.refuse = undefined
         throw new TypeError('connection lost')
@@ -169,6 +190,7 @@ beforeEach(() => {
   useAutomaticRunsDialog.setState({
     open: false,
     runId: undefined,
+    returnedFrom: undefined,
     goal: '',
     limits: { ...DEFAULT_LIMITS },
     owner: undefined,
@@ -210,6 +232,7 @@ test('only a done state with an answer reads as finished', () => {
     stateLabel({ state, stopRequested: false, ...patch })
   expect(at('done', { answer: 'Four.' })).toBe('Finished')
   expect(at('done', { answer: null })).toBe('Finished without an answer')
+  expect(at('done', { answer: null, conversationGone: true })).toBe('Finished')
   expect(at('accepted')).toBe('Waiting to start')
   expect(at('running')).toBe('Working')
   expect(at('out_of_budget')).toBe('Reached its limit')
@@ -234,6 +257,13 @@ test('the + menu offers automatic runs only where Theorem serves them', async ()
   expect(await menu({})).toBe(false)
   await cleanup()
   restore()
+  client?.clear()
+  const broken = engine()
+  broken.state.refuseList = 500
+  expect(await menu(broken.routes)).toBe(false)
+  await cleanup()
+  restore()
+  client?.clear()
   expect(await menu(engine().routes)).toBe(true)
 })
 
@@ -295,7 +325,7 @@ test('a refusal says why, and the next press is a new request', async () => {
     goal: 'Count the files',
     limits: { maxSteps: 20, maxOutputTokens: 50_000, maxSeconds: 600 },
   }
-  await act(() => startAutomaticRun(request))
+  await act(() => startAutomaticRun(request, 'tenant/person'))
   expect(theorem.state.starts.at(-1)!.key).not.toBe(refused)
 })
 
@@ -439,17 +469,314 @@ test('a run Theorem cannot verify says so, with nothing to stop or read', async 
   await waitFor(() => button('Stop run'))
 })
 
-test('another person in this tab starts without the last one’s goal', async () => {
-  useAutomaticRunsDialog.setState({
-    owner: 'tenant/someone-else',
-    goal: 'Their goal',
-    runId: 'automatic-run:9',
-  })
-  await mount(engine().routes)
+const other = {
+  tenantId: 'tenant',
+  principalId: 'other',
+  csrfToken: 'csrf-other',
+}
+const request = {
+  goal: 'Count the files',
+  limits: { maxSteps: 20, maxOutputTokens: 50_000, maxSeconds: 600 },
+}
+const account = 'tenant/person'
+const closeDialog = () =>
+  act(async () => useAutomaticRunsDialog.getState().setOpen(false))
+const settle = (ms: number) =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+const row = (id = 'automatic-run:1') =>
+  waitFor(() => document.querySelector<HTMLElement>(`[data-run-id="${id}"]`))
+const show = (id = 'automatic-run:1') =>
+  act(async () => useAutomaticRunsDialog.getState().show(id))
+const stored = () => useAutomaticRunsDialog.getState()
+
+test('another person in this tab starts without the last one’s goal or list', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
   await openDialog()
-  await waitFor(
-    () => useAutomaticRunsDialog.getState().owner === 'tenant/person',
-  )
-  expect(useAutomaticRunsDialog.getState().goal).toBe('')
-  expect(useAutomaticRunsDialog.getState().runId).toBeUndefined()
+  await typeGoal('My private goal')
+  await row()
+  await closeDialog()
+  theorem.state.session = other
+  // Theirs is slow to arrive: nothing of the last person shows meanwhile.
+  restore()
+  restore = installFakeTheorem({
+    ...theorem.routes,
+    'GET /api/chat/v1/automatic-runs': () => new Promise(() => {}),
+  })
+  await openDialog()
+  await waitFor(() => text().includes('Loading your runs…'))
+  expect(stored().owner).toBe('tenant/other')
+  expect(stored().goal).toBe('')
+  expect(text()).not.toContain('Count the files')
+  expect(document.querySelector('textarea')!.value).toBe('')
 })
+
+test('a press after another tab changed accounts sends nothing', async () => {
+  const theorem = engine()
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('My private goal')
+  theorem.state.session = other
+  await submit()
+  await waitFor(() => text().includes('The account signed in here changed'))
+  expect(theorem.state.starts).toHaveLength(0)
+  expect(stored().goal).toBe('')
+  expect(document.querySelector('textarea')!.value).toBe('')
+})
+
+test('an account that changes while the start is on its way is not retried as', async () => {
+  const theorem = engine()
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('My private goal')
+  theorem.state.onStart = () => {
+    theorem.state.session = other
+  }
+  await submit()
+  await waitFor(() => text().includes('The account signed in here changed'))
+  // The one request that left carried the first person's token, and was refused.
+  expect(theorem.state.starts.map((start) => start.csrf)).toEqual(['csrf'])
+  expect(theorem.state.runs).toHaveLength(0)
+})
+
+test('a stop after another tab changed accounts sends nothing', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
+  await openDialog()
+  await click(await row())
+  const stop = await waitFor(() => button('Stop run'))
+  theorem.state.session = other
+  theorem.state.runs = []
+  await click(stop)
+  await waitFor(() => stored().owner === 'tenant/other')
+  await settle(50)
+  expect(theorem.state.stops).toBe(0)
+  expect(stored().runId).toBeUndefined()
+})
+
+test('a refreshed sign-in of the same person keeps the goal and starts', async () => {
+  const theorem = engine()
+  theorem.state.session = { ...session, personKey: 'me' }
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('Count the files')
+  theorem.state.session = {
+    tenantId: 'tenant',
+    principalId: 'person-again',
+    personKey: 'me',
+    csrfToken: 'csrf-again',
+  }
+  await submit()
+  await waitFor(() => runState() === 'Waiting to start')
+  expect(theorem.state.starts.map((start) => start.csrf)).toEqual([
+    'csrf-again',
+  ])
+})
+
+test('a run that is gone after a good read shows none of it', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
+  await openDialog()
+  await click(await row())
+  await waitFor(() => runState() === 'Working')
+  theorem.state.runs = []
+  await waitFor(
+    () => text().includes('This run is not available to you'),
+    4_000,
+  )
+  expect(runState()).toBeUndefined()
+  expect(button('Stop run')).toBeUndefined()
+  expect(text()).not.toContain('Count the files')
+  const reads = theorem.state.reads
+  await settle(3_200)
+  expect(theorem.state.reads).toBe(reads)
+}, 15_000)
+
+test.each([401, 403])(
+  'a read refused with %i stops the clock, hides Stop and stops asking',
+  async (status) => {
+    const theorem = engine([run()])
+    await mount(theorem.routes)
+    await openDialog()
+    await click(await row())
+    await waitFor(() => button('Stop run'))
+    theorem.state.refuseRead = status
+    await waitFor(
+      () => text().includes('This is the last state Theorem reported'),
+      4_000,
+    )
+    expect(button('Stop run')).toBeUndefined()
+    const shown = document.querySelector('dl')!.textContent
+    const reads = theorem.state.reads
+    await settle(3_200)
+    expect(document.querySelector('dl')!.textContent).toBe(shown)
+    expect(theorem.state.reads).toBe(reads)
+  },
+  15_000,
+)
+
+test('a read that keeps failing is asked less often', async () => {
+  const theorem = engine([run({ id: 'automatic-run:failing' })])
+  theorem.state.refuseRead = 500
+  await mount(theorem.routes)
+  await openDialog()
+  await show('automatic-run:failing')
+  await settle(4_600)
+  // Every 1.5 s would be four reads by now.
+  expect(theorem.state.reads).toBe(2)
+}, 15_000)
+
+test('a finished run is not read again', async () => {
+  const theorem = engine([
+    run({ state: 'done', answer: 'Four.', finishedAtMs: Date.now() }),
+  ])
+  await mount(theorem.routes)
+  await openDialog()
+  await show()
+  await waitFor(() => runState() === 'Finished')
+  await settle(2_000)
+  expect(theorem.state.reads).toBe(1)
+}, 10_000)
+
+test('a hidden tab does not ask, and asks again once seen', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
+  await openDialog()
+  await show()
+  await waitFor(() => runState() === 'Working')
+  const see = (state: 'hidden' | 'visible') =>
+    act(async () => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      })
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+  try {
+    await see('hidden')
+    const reads = theorem.state.reads
+    await settle(3_200)
+    expect(theorem.state.reads).toBe(reads)
+    await see('visible')
+    await waitFor(() => theorem.state.reads > reads, 4_000)
+  } finally {
+    delete (document as unknown as { visibilityState?: string }).visibilityState
+  }
+}, 15_000)
+
+test('a start that succeeded is not sent again under its key', async () => {
+  const theorem = engine()
+  await mount(theorem.routes)
+  await act(() => startAutomaticRun(request, account))
+  await act(() => startAutomaticRun(request, account))
+  const [first, second] = theorem.state.starts.map((start) => start.key)
+  expect(first).toBeTruthy()
+  expect(second).not.toBe(first)
+})
+
+test('one person’s unanswered start does not lend its key to another', async () => {
+  const theorem = engine()
+  theorem.state.refuse = 'lost'
+  await mount(theorem.routes)
+  await act(() => startAutomaticRun(request, account).catch(() => {}))
+  theorem.state.session = other
+  await act(() => startAutomaticRun(request, 'tenant/other'))
+  const [mine, theirs] = theorem.state.starts.map((start) => start.key)
+  expect(mine).toBeTruthy()
+  expect(theirs).not.toBe(mine)
+})
+
+test('a start that timed out may have started, so it keeps its key', async () => {
+  const theorem = engine()
+  theorem.state.refuse = new Response('{}', { status: 408 })
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('Count the files')
+  await submit()
+  await waitFor(() => text().includes('did not confirm that the run started'))
+  theorem.state.refuse = undefined
+  await submit()
+  await waitFor(() => runState() === 'Waiting to start')
+  expect(new Set(theorem.state.starts.map((start) => start.key)).size).toBe(1)
+})
+
+test('the limit is explained by the open runs’ titles, not their ids', async () => {
+  const theorem = engine()
+  theorem.state.refuse = new Response(
+    JSON.stringify({
+      code: 'automatic_run_limit',
+      openRuns: [{ id: 'automatic-run:0123456789abcdef', title: 'Count' }],
+    }),
+    { status: 429 },
+  )
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('Count the files')
+  await submit()
+  await waitFor(() => text().includes('Open now: “Count”.'))
+  expect(text()).not.toContain('automatic-run:0123456789abcdef')
+})
+
+test('a finished run whose conversation was deleted says so only by what is missing', async () => {
+  const done = {
+    state: 'done',
+    possiblyPartial: false,
+    finishedAtMs: Date.now(),
+  }
+  const theorem = engine([
+    run({ ...done, conversationGone: true }),
+    run({ ...done, id: 'automatic-run:2', answer: 'Four.' }),
+  ])
+  await mount(theorem.routes)
+  await openDialog()
+  await show()
+  await waitFor(() => runState() === 'Finished')
+  expect(button('Open conversation')).toBeUndefined()
+  // Positive control: a conversation that is still there can be opened.
+  await show('automatic-run:2')
+  await waitFor(() => button('Open conversation'))
+})
+
+test('a link in an answer opens away from this page', async () => {
+  const theorem = engine([
+    run({
+      state: 'done',
+      answer: '[source](https://elsewhere.invalid/page)',
+      finishedAtMs: Date.now(),
+    }),
+  ])
+  await mount(theorem.routes)
+  await openDialog()
+  await show()
+  const link = await waitFor(() =>
+    document.querySelector<HTMLAnchorElement>('.prose-theorem a'),
+  )
+  expect(link.target).toBe('_blank')
+  expect(link.rel).toBe('noreferrer noopener')
+})
+
+test('focus on Stop goes to the run’s title when the run ends by itself', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
+  await openDialog()
+  await click(await row())
+  const stop = await waitFor(() => button('Stop run'))
+  await act(async () => stop.focus())
+  expect(document.activeElement).toBe(stop)
+  theorem.state.runs[0]!.state = 'done'
+  await waitFor(() => !button('Stop run'), 4_000)
+  expect(document.activeElement?.textContent).toBe('Count the files')
+}, 10_000)
+
+test('a run that ends by itself leaves focus where it was', async () => {
+  const theorem = engine([run()])
+  await mount(theorem.routes)
+  await openDialog()
+  await click(await row())
+  await waitFor(() => button('Stop run'))
+  const back = button('All runs')!
+  await act(async () => back.focus())
+  theorem.state.runs[0]!.state = 'done'
+  await waitFor(() => !button('Stop run'), 4_000)
+  expect(document.activeElement).toBe(back)
+}, 10_000)

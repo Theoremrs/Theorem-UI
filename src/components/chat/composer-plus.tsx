@@ -64,9 +64,7 @@ export function ComposerPlus() {
   // What a chosen item does once the menu has closed, handing focus on.
   const next = useRef<(() => void) | undefined>(undefined)
   const [connections, setConnections] = useState(false)
-  // Theorem is asked about automatic runs only once the menu has been opened.
-  const [opened, setOpened] = useState(false)
-  const automatic = useAutomaticRunsOffered(opened)
+  const automatic = useAutomaticRunsOffered()
   const web = useWebSearch((state) => state.on)
   const toggleWeb = useWebSearch((state) => state.toggle)
   const threadKey = useThreadKey()
@@ -166,10 +164,7 @@ export function ComposerPlus() {
     <>
       {/* Its popups are panes of the composer's glass (glass/menu-glass). */}
       <MenuGlass surface="composer">
-        <Menu
-          onOpenChange={(open) => open && setOpened(true)}
-          onOpenChangeComplete={afterClose}
-        >
+        <Menu onOpenChangeComplete={afterClose}>
           <MenuTrigger
             ref={anchor}
             aria-label="More options"

@@ -1,8 +1,8 @@
 // SOURCING: ui/dialog over Base UI Dialog, coss input and textarea, react-markdown + remark-gfm with the prose-theorem typography (as MarkdownDocument reads), lib/theorem/automatic-runs over Theorem's automatic-run routes; the start and the run's status are Theorem's, this only shows them
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode, RefObject } from 'react'
 import Markdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -16,8 +16,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Icon } from '@/components/icons'
 import {
   LIMIT_BOUNDS,
+  accountOf,
   automaticRunQuery,
   automaticRunsMissing,
   automaticRunsQuery,
@@ -37,7 +39,12 @@ import type {
   LimitDraft,
   UnverifiedRun,
 } from '@/lib/theorem/automatic-runs'
-import { bootstrap, describeError, hasStatus } from '@/lib/theorem/client'
+import {
+  bootstrap,
+  describeError,
+  hasStatus,
+  subscribeSessionOwner,
+} from '@/lib/theorem/client'
 import {
   resolvedModel,
   useModelCatalog,
@@ -46,48 +53,95 @@ import {
 import { useAutomaticRunsDialog } from './automatic-runs-store'
 
 export function AutomaticRunsDialog() {
-  const { open, setOpen, runId, claim } = useAutomaticRunsDialog()
-  useEffect(() => {
-    if (!open) return
-    let current = true
-    bootstrap().then(
-      (session) => {
-        const { personKey } = session as { personKey?: string }
-        if (current)
-          claim(`${session.tenantId}/${personKey ?? session.principalId}`)
-      },
-      // Signed out or unreachable: the reads below say so.
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [open, claim])
-
+  const open = useAutomaticRunsDialog((state) => state.open)
+  const setOpen = useAutomaticRunsDialog((state) => state.setOpen)
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         data-cdf-surface="automatic-runs"
         className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto overscroll-contain break-words sm:max-w-xl"
       >
-        {runId ? <RunDetail key={runId} id={runId} /> : <RunsHome />}
+        <SignedIn />
       </DialogContent>
     </Dialog>
   )
 }
 
-function RunsHome() {
-  const list = useQuery(automaticRunsQuery)
+/**
+ * Whose dialog this is, read afresh each time it opens and followed while it is
+ * open. Nothing of a run or a goal is shown until it is known.
+ */
+function useAccount() {
+  const claim = useAutomaticRunsDialog((state) => state.claim)
+  const [known, setKnown] = useState<{ account?: string; error?: unknown }>({})
+  useEffect(() => {
+    let current = true
+    let unsubscribe = () => {}
+    const signedIn = (session: { tenantId?: string; principalId?: string }) => {
+      const account = accountOf(session)
+      claim(account)
+      setKnown({ account })
+    }
+    bootstrap(true).then(
+      (session) => {
+        if (!current) return
+        signedIn(session)
+        unsubscribe = subscribeSessionOwner((owner) => {
+          if (owner) signedIn(owner)
+        })
+      },
+      (error: unknown) => {
+        if (current) setKnown({ error })
+      },
+    )
+    return () => {
+      current = false
+      unsubscribe()
+    }
+  }, [claim])
+  return known
+}
+
+const INTRO =
+  'Give Theorem a goal and limits. It works on its own until it answers or reaches a limit.'
+
+function SignedIn() {
+  const runId = useAutomaticRunsDialog((state) => state.runId)
+  const { account, error } = useAccount()
+  if (!account)
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>Automatic runs</DialogTitle>
+          <DialogDescription>{INTRO}</DialogDescription>
+        </DialogHeader>
+        {error ? (
+          <p role="alert">{describeError(error)}</p>
+        ) : (
+          <p role="status">Checking your sign-in…</p>
+        )}
+      </>
+    )
+  return runId ? (
+    <RunDetail key={`${account} ${runId}`} account={account} id={runId} />
+  ) : (
+    <RunsHome account={account} />
+  )
+}
+
+/** False once the dialog has passed to someone else. */
+const stillOf = (account: string) => () =>
+  useAutomaticRunsDialog.getState().owner === account
+
+function RunsHome({ account }: { account: string }) {
+  const list = useQuery(automaticRunsQuery(account))
   const missing = list.error !== null && automaticRunsMissing(list.error)
   const refused = list.error !== null && hasStatus(list.error, 401, 403)
   return (
     <>
       <DialogHeader>
         <DialogTitle>Automatic runs</DialogTitle>
-        <DialogDescription>
-          Give Theorem a goal and limits. It works on its own until it answers
-          or reaches a limit.
-        </DialogDescription>
+        <DialogDescription>{INTRO}</DialogDescription>
       </DialogHeader>
       {missing ? (
         <p role="alert">This Theorem server does not offer automatic runs.</p>
@@ -95,7 +149,7 @@ function RunsHome() {
         <p role="alert">{describeError(list.error)}</p>
       ) : (
         <>
-          <StartForm />
+          <StartForm account={account} />
           <section aria-labelledby="automatic-runs-list" className="min-w-0">
             <h3 id="automatic-runs-list" className="mb-1 font-medium">
               Your runs
@@ -140,9 +194,13 @@ function useRunModel() {
   }
 }
 
-function StartForm() {
+function StartForm({ account }: { account: string }) {
   const { goal, setGoal, limits, setLimit, show } = useAutomaticRunsDialog()
-  const start = useStartAutomaticRun()
+  const start = useStartAutomaticRun(account, stillOf(account))
+  // The form arrives after the dialog has placed focus, so it asks for it. A
+  // row being returned to takes it from here.
+  const goalField = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => goalField.current?.focus(), [])
   const { model, name } = useRunModel()
   // `isPending` is a render behind a second press in the same frame.
   const sending = useRef(false)
@@ -164,7 +222,8 @@ function StartForm() {
       })
       setGoal('')
       // Closed or elsewhere by now: the run is in the list, and nothing moves.
-      if (useAutomaticRunsDialog.getState().open) show(run.id)
+      const now = useAutomaticRunsDialog.getState()
+      if (now.open && now.owner === account) show(run.id)
     } catch {
       // Shown below from the mutation.
     } finally {
@@ -177,6 +236,7 @@ function StartForm() {
       <label className="flex flex-col gap-1">
         <span className="font-medium">Goal</span>
         <Textarea
+          ref={goalField}
           required
           value={goal}
           onChange={(event) => setGoal(event.target.value)}
@@ -206,6 +266,10 @@ function StartForm() {
         <li>
           Read only: it cannot change your files, run commands or a terminal, or
           make images or other paid media.
+        </li>
+        <li>
+          It can read pages, and search the web when your Theorem offers search.
+          Each search uses a step.
         </li>
         <li>It does not stop to ask you for approval.</li>
         <li>The limits count steps, output tokens and time, not money.</li>
@@ -271,10 +335,12 @@ function useNow(running: boolean) {
   return now
 }
 
-function RunDetail({ id }: { id: string }) {
+function RunDetail({ account, id }: { account: string; id: string }) {
   const back = useAutomaticRunsDialog((state) => state.back)
-  const read = useQuery(automaticRunQuery(id))
+  const read = useQuery(automaticRunQuery(account, id))
+  // Null once Theorem answers that there is no such run for this person.
   const run = read.data
+  const signedOut = read.error !== null && hasStatus(read.error, 401, 403)
   const heading = useRef<HTMLHeadingElement>(null)
   // The control that opened this view is gone, so focus moves to its title.
   useEffect(() => heading.current?.focus(), [])
@@ -287,33 +353,81 @@ function RunDetail({ id }: { id: string }) {
         className="self-start justify-self-start"
         onClick={back}
       >
-        ← All runs
+        <Icon.ChevronLeft />
+        All runs
       </Button>
       <DialogHeader className="min-w-0">
         <DialogTitle ref={heading} tabIndex={-1} className="leading-snug">
           {run?.title || 'Automatic run'}
         </DialogTitle>
         <DialogDescription>
-          Read only. No terminal and no paid media.
+          Read only. It may search the web. No terminal and no paid media.
         </DialogDescription>
       </DialogHeader>
-      {read.error !== null && (
-        <p role="alert">
-          {hasStatus(read.error, 404)
-            ? 'This run is not available to you.'
-            : run
-              ? 'Theorem cannot be reached. This is the last state it reported.'
-              : describeError(read.error)}
-        </p>
+      {run === null ? (
+        <p role="alert">This run is not available to you.</p>
+      ) : (
+        read.error !== null && (
+          <p role="alert">
+            {!run
+              ? describeError(read.error)
+              : signedOut
+                ? `${describeError(read.error)} This is the last state Theorem reported.`
+                : 'Theorem cannot be reached. This is the last state it reported.'}
+          </p>
+        )
       )}
-      {!run ? (
+      {run === null ? null : !run ? (
         read.error === null && <p role="status">Loading the run…</p>
       ) : isUnverified(run) ? (
         <Unverified run={run} />
       ) : (
-        <RunBody run={run} onStopped={() => heading.current?.focus()} />
+        <RunBody
+          account={account}
+          run={run}
+          heading={heading}
+          signedOut={signedOut}
+        />
       )}
     </>
+  )
+}
+
+/** Leaves with the run, and hands focus on if it held it. */
+function StopButton({
+  stopping,
+  onStop,
+  heading,
+}: {
+  stopping: boolean
+  onStop: () => void
+  heading: RefObject<HTMLHeadingElement | null>
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const node = button.current
+    const title = heading.current
+    // Runs before the button leaves the page, so focus can still be seen on it.
+    return () => {
+      // A closing dialog returns focus itself.
+      if (!useAutomaticRunsDialog.getState().open) return
+      if (node && document.activeElement === node) title?.focus()
+    }
+  }, [heading])
+  return (
+    <Button
+      ref={button}
+      type="button"
+      variant="outline"
+      className="self-start aria-disabled:opacity-50"
+      // Stays focusable while the stop is on its way.
+      aria-disabled={stopping}
+      onClick={() => {
+        if (!stopping) onStop()
+      }}
+    >
+      {stopping ? 'Stopping…' : 'Stop run'}
+    </Button>
   )
 }
 
@@ -347,26 +461,23 @@ function Unverified({ run }: { run: UnverifiedRun }) {
 }
 
 function RunBody({
+  account,
   run,
-  onStopped,
+  heading,
+  signedOut,
 }: {
+  account: string
   run: AutomaticRun
-  onStopped: () => void
+  heading: RefObject<HTMLHeadingElement | null>
+  /** Theorem no longer takes this sign-in: nothing here is running for it. */
+  signedOut: boolean
 }) {
   const navigate = useNavigate()
   const setOpen = useAutomaticRunsDialog((state) => state.setOpen)
-  const stop = useStopAutomaticRun(run.id)
+  const stop = useStopAutomaticRun(account, run.id, stillOf(account))
   const final = isFinal(run)
-  const now = useNow(!final)
+  const now = useNow(!final && !signedOut)
   const stopping = !final && (run.stopRequested || stop.isPending)
-
-  // The stop button leaves with the run; focus must not fall to the page.
-  const pressedStop = useRef(false)
-  useEffect(() => {
-    if (!final || !pressedStop.current) return
-    pressedStop.current = false
-    onStopped()
-  }, [final, onStopped])
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -386,21 +497,12 @@ function RunBody({
         </Line>
         <Line label="Model">{run.model?.model ?? 'Theorem’s default'}</Line>
       </dl>
-      {!final && (
-        <Button
-          type="button"
-          variant="outline"
-          className="self-start aria-disabled:opacity-50"
-          // Stays focusable while the stop is on its way.
-          aria-disabled={stopping}
-          onClick={() => {
-            if (stopping) return
-            pressedStop.current = true
-            stop.mutate()
-          }}
-        >
-          {stopping ? 'Stopping…' : 'Stop run'}
-        </Button>
+      {!final && !signedOut && (
+        <StopButton
+          stopping={stopping}
+          onStop={() => stop.mutate()}
+          heading={heading}
+        />
       )}
       {stop.error !== null && !final && (
         <p role="alert">{stopProblem(stop.error)}</p>
