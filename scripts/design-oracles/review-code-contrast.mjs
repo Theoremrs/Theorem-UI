@@ -135,7 +135,16 @@ async function customProfile() {
 }
 
 async function measure(page, fixture, root, leaf, inline) {
-  await page.goto(`${origin}/story/design-oracle-${fixture}`)
+  const story = `${origin}/story/design-oracle-${fixture}`
+  if (fixture === 'content') {
+    // The first highlight in a page compiles the grammar's patterns, and Shiki
+    // cuts a line short after 500 ms, so a first load on a busy machine drew
+    // fewer colours than the reference. Load the story once, until its code is
+    // drawn, and measure the load after it, which starts with them compiled.
+    await page.goto(story)
+    await page.locator(`${root} ${leaf}`).first().waitFor()
+  }
+  await page.goto(story)
   const block = page.locator(root).first()
   await block.waitFor()
   await page.locator(`${root} ${leaf}`).first().waitFor()
