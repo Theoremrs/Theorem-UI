@@ -87,12 +87,17 @@ describe('what a paste of such markup decides', () => {
   const decide = (html: string, plain: string, own = false) =>
     decidePaste({ plain, html, own, selection: null, focusedId: 'p1', page, capabilities })
 
-  test('several lines become blocks, one line stays words, the editor\'s own copy and plain text are left alone', () => {
+  test('several lines become blocks, one line stays words, the editor\'s own copy is left alone, and plain lines are paragraphs', () => {
     expect(decide(DOCS, 'Plan\nStart').kind).toBe('blocks')
     expect(decide('<p>one line</p>', 'one line').kind).toBe('native')
     expect(decide('<h2>just a heading</h2>', 'just a heading').kind).toBe('native')
     expect(decide(DOCS, 'Plan\nStart', true).kind).toBe('native')
-    expect(decidePaste({ plain: 'a\nb', selection: null, focusedId: 'p1', page, capabilities }).kind).toBe('native')
+    // Plain lines are written at once as a paragraph each; the editor's own copy of them is still its own to paste.
+    expect(decidePaste({ plain: 'a\nb', selection: null, focusedId: 'p1', page, capabilities })).toMatchObject({
+      kind: 'blocks',
+      specs: [{ kind: 'paragraph', text: 'a' }, { kind: 'paragraph', text: 'b' }],
+    })
+    expect(decidePaste({ plain: 'a\nb', own: true, selection: null, focusedId: 'p1', page, capabilities }).kind).toBe('native')
     // A table or a code block copied alone is a block, not words.
     expect(decide('<table><tr><td>1</td><td>2</td></tr></table>', '1\t2').kind).toBe('blocks')
   })

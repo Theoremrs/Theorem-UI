@@ -147,6 +147,24 @@ function richBlocks(input: PasteInput, focusedId: string | null): PasteDecision 
 }
 
 /**
+ * Plain text of more than one line: a paragraph for each line that has words in it, as Editor.js makes them, but
+ * written to the page at once. Editor.js inserts them one by one, moving the caret and laying the page out for each,
+ * which takes the time of the page's size times the number of lines (160 s for 1,000 lines). Not for the editor's own
+ * copy, which Editor.js's paste reads back with its own data.
+ */
+function plainLines(input: PasteInput, focusedId: string | null): PasteDecision | undefined {
+  if (input.own === true) return undefined
+  const lines = input.plain.split(/\r?\n/).filter((line) => line.trim() !== '')
+  if (lines.length < 2) return undefined
+  return {
+    kind: 'blocks',
+    specs: lines.map((text) => ({ kind: 'paragraph', text })),
+    after: focusedId,
+    over: selectedSpan(input.selection),
+  }
+}
+
+/**
  * Whether the files on a clipboard are what was copied. Excel, Word and PowerPoint put a picture of the copy beside its
  * text and markup, and that text is what was meant; a copied picture (markup that is only an image, or none) and a file
  * copied in the Finder (named as text, with no markup) are files.
@@ -227,7 +245,13 @@ export function decidePaste(input: PasteInput): PasteDecision {
   const copied = copiedCode(input)
   if (copied !== undefined) return copied
   if (!looksLikeStructuredMarkdown(input.plain)) {
-    return inlineLinks(input, focusedId) ?? richLine(input, focusedId, focusedKind) ?? richBlocks(input, focusedId) ?? { kind: 'native' }
+    return (
+      inlineLinks(input, focusedId) ??
+      richLine(input, focusedId, focusedKind) ??
+      richBlocks(input, focusedId) ??
+      plainLines(input, focusedId) ??
+      { kind: 'native' }
+    )
   }
   const specs = importNoteBlocks(input.plain, input.capabilities)
   const isMoreThanALine =

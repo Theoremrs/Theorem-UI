@@ -45,6 +45,20 @@ describe('what a paste means', () => {
     expect(decide('   ', caret(0)).kind).toBe('native')
   })
 
+  test('plain lines are a block each, written to the page once, and what is blank between them is dropped', () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `Line ${i + 1}: the quick brown fox`)
+    const decision = decide(lines.join('\r\n'), caret(3))
+    expect(decision.kind).toBe('blocks')
+    expect(decision.kind === 'blocks' && decision.specs.map((spec) => [spec.kind, spec.text])).toEqual(
+      lines.map((text) => ['paragraph', text]),
+    )
+    const spaced = decide('one\n   \ntwo', range(0, 5))
+    expect(spaced).toMatchObject({ kind: 'blocks', over: { start: 0, end: 5 } })
+    expect(spaced.kind === 'blocks' && spaced.specs.map((spec) => spec.text)).toEqual(['one', 'two'])
+    // A line is the editor's, and so is a line with blank ones after it.
+    expect(decide('one\n  \n', caret(0)).kind).toBe('native')
+  })
+
   test('a line with [[Note]] or #tag in it is written as the links typing them makes, at the caret or over the selection', () => {
     const decision = decide('see [[Road|the road]] #trip', caret(3))
     expect(decision).toMatchObject({ kind: 'inline', blockId: 'p1', over: null })
@@ -205,8 +219,8 @@ describe('code copied from an editor or a terminal', () => {
   test('a preformatted monospace copy that is that alone is a code block too', () => {
     const html = '<div style="font-family: Consolas, monospace; white-space: pre-wrap;"><div>$ ls</div><div>  total 4</div></div>'
     expect(asCode(decidePaste({ plain: '$ ls\n  total 4', html, selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([['code', '$ ls\n  total 4', undefined]])
-    // A paragraph of prose in a pre-wrap box is not code.
-    expect(decidePaste({ plain: 'some words\nmore words', html: '<div style="white-space:pre-wrap">some words\nmore words</div>', selection: caret(0), focusedId: 'p1', page, capabilities }).kind).not.toBe('blocks')
+    // A paragraph of prose in a pre-wrap box is not code: its lines are paragraphs.
+    expect(asCode(decidePaste({ plain: 'some words\nmore words', html: '<div style="white-space:pre-wrap">some words\nmore words</div>', selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([['paragraph', 'some words', undefined], ['paragraph', 'more words', undefined]])
   })
 })
 
@@ -347,11 +361,15 @@ describe('which line a paste is about', () => {
     expect(nearestLiveBlock(lastMade, 'ghost')).toBe('y')
   })
 
-  test('a stale focus, a two-line paste with a link, and a lone paragraph with blank lines are the editor\'s', () => {
+  test('a stale focus, and a lone paragraph with blank lines, are the editor\'s; lines of plain text are written at once', () => {
     expect(
       decidePaste({ plain: '# T\n\nb', selection: null, focusedId: 'ghost', page, capabilities }).kind,
     ).toBe('blocks')
-    expect(decide('see [[Road]]\nnext line', caret(0)).kind).toBe('native')
+    expect(decide('see [[Road]]\nnext line', caret(0))).toMatchObject({
+      kind: 'blocks',
+      after: 'p1',
+      specs: [{ kind: 'paragraph', text: 'see [[Road]]' }, { kind: 'paragraph', text: 'next line' }],
+    })
     expect(decide('hello\n\n', caret(0)).kind).toBe('native')
     expect(decide('# One heading', caret(0))).toMatchObject({ kind: 'blocks' })
   })
