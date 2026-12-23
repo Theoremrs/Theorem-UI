@@ -2778,7 +2778,7 @@ fn receipt_line(text: &str, outcome: &str) -> Line<'static> {
     let (glyph, word, style) = match outcome {
         "approved" => ("✓", "Allowed", Style::new().fg(p.success)),
         "declined" => ("✗", "Denied", Style::new().fg(p.error)),
-        "failed" => ("✗", "The answer failed", Style::new().fg(p.error)),
+        "failed" => ("✗", "Failed", Style::new().fg(p.error)),
         _ => ("·", "Not answered", Style::new().fg(p.muted)),
     };
     indented(Line::from(vec![

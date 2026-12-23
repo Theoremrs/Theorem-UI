@@ -4309,7 +4309,7 @@ impl Panel for TheoPanel {
                     let answer = match outcome.as_str() {
                         "approved" => "Allowed",
                         "declined" => "Denied",
-                        "failed" => "The answer failed",
+                        "failed" => "Failed",
                         _ => "Not answered",
                     };
                     let at = session
@@ -8764,6 +8764,56 @@ mod tests {
         let (summary, shown) = wrapped_summary();
         let drawn = answered(&summary).drawn();
         assert!(drawn.contains(&format!("Allowed: {shown}")), "{drawn}");
+    }
+
+    /// An action the person allowed that then failed: the answer itself was received.
+    fn allowed_then_failed(args: &str, summary: Option<&str>) -> Rig {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "messages": [user("m1", "write it"), assistant("a1", json!([
+                    {"type": "tool", "id": "call-1", "name": "shell", "args": args,
+                     "status": "failed", "approvalId": "ap-1", "approvalOutcome": "failed",
+                     "approvalSummary": summary}
+                ]), "complete")],
+            }),
+        );
+        r
+    }
+
+    #[test]
+    fn a_failed_action_is_drawn_as_failed() {
+        let drawn = allowed_then_failed("ls", Some("Write notes.txt")).drawn();
+        assert!(
+            drawn.contains("\u{2717} Failed: Write notes.txt"),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("answer failed"), "{drawn}");
+    }
+
+    #[test]
+    fn a_failed_action_is_read_out_as_failed() {
+        let r = allowed_then_failed("ls", Some("Write notes.txt"));
+        let _ = r.drawn();
+        assert!(
+            r.node("Failed: Write notes.txt").is_some(),
+            "{:?}",
+            r.tree().nodes
+        );
+    }
+
+    #[test]
+    fn a_receipt_without_a_summary_keeps_the_calls_own_zero_width_space() {
+        let r = allowed_then_failed("echo x\u{200b}y", None);
+        let drawn = r.drawn();
+        assert!(drawn.contains("Failed: shell echo x\\u{200b}y"), "{drawn}");
+        assert!(
+            r.node("Failed: shell echo x\\u{200b}y").is_some(),
+            "{:?}",
+            r.tree().nodes
+        );
     }
 
     fn models_for(r: &mut Rig) {
