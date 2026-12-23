@@ -624,7 +624,8 @@ async function tableToolsCoverNoText(size, scheme, first) {
     // Every painted line of text the toolbar's box overlaps, anywhere on the page: it covers it if the toolbar is what answers there.
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      if (node.nodeValue.trim() === '' || barEl.contains(node)) continue
+      // Text a person can see: not another tab's note kept under this one, not hidden or inert.
+      if (node.nodeValue.trim() === '' || barEl.contains(node) || node.parentElement.closest('[inert]') || !node.parentElement.checkVisibility({ checkVisibilityCSS: true, opacityProperty: true })) continue
       const range = document.createRange()
       range.selectNodeContents(node)
       for (const line of range.getClientRects()) {

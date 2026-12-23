@@ -2493,9 +2493,13 @@
   /* The page's margin beside its text: what the fold chevrons and handles sit in. */
   --note-gutter: 48px;
 }
+.theorem-note.note-engine {
+  /* The width of the text column, margins included: what a block's content may be at most. */
+  --note-measure: calc(var(--container-note) + 96px);
+}
 .theorem-note.note-engine .ce-block__content,
 .theorem-note.note-engine .ce-toolbar__content {
-  max-width: calc(var(--container-note) + 96px);
+  max-width: var(--note-measure);
   margin-inline: auto;
   padding-inline: var(--note-gutter);
 }
@@ -2518,19 +2522,32 @@
   padding-inline-start: var(--note-gutter-start);
   padding-inline-end: max(8px, calc(2 * var(--note-gutter) - var(--note-gutter-start)));
 }
-.theorem-note.note-page.record-page.note-engine .ce-block__content {
-  max-width: none;
+.theorem-note.note-page.record-page.note-engine {
+  --note-measure: 100%;
 }
-[data-page-width='wide']
-  .theorem-note.note-page.note-engine
-  .ce-block__content {
-  max-width: calc(56rem + 96px);
+[data-page-width='wide'] .theorem-note.note-page.note-engine {
+  --note-measure: calc(56rem + 96px);
 }
-[data-page-width='full']
-  .theorem-note.note-page.note-engine
-  .ce-block__content {
-  max-width: none;
+[data-page-width='full'] .theorem-note.note-page.note-engine {
+  --note-measure: 100%;
 }
+/* A block nested under another steps in by a level (24px, which the binding writes as the block's padding).
+   The column is centred in a wide pane, so a padding would move the text by half of it: the step is taken
+   from the column's own edge instead. */
+.note-page-holder .ce-block[data-depth]:not([data-depth='0']) {
+  padding-left: 0 !important;
+}
+.note-page-holder .ce-block[data-depth]:not([data-depth='0']) > .ce-block__content {
+  margin-inline-start: calc(max(0px, (100% - var(--note-measure)) / 2) + var(--note-depth, 0) * 24px);
+}
+.note-page-holder .ce-block[data-depth='1'] > .ce-block__content { --note-depth: 1; }
+.note-page-holder .ce-block[data-depth='2'] > .ce-block__content { --note-depth: 2; }
+.note-page-holder .ce-block[data-depth='3'] > .ce-block__content { --note-depth: 3; }
+.note-page-holder .ce-block[data-depth='4'] > .ce-block__content { --note-depth: 4; }
+.note-page-holder .ce-block[data-depth='5'] > .ce-block__content { --note-depth: 5; }
+.note-page-holder .ce-block[data-depth='6'] > .ce-block__content { --note-depth: 6; }
+.note-page-holder .ce-block[data-depth='7'] > .ce-block__content { --note-depth: 7; }
+.note-page-holder .ce-block[data-depth='8'] > .ce-block__content { --note-depth: 8; }
 [data-text-size='small'] .theorem-note.note-engine {
   font-size: 15px;
 }
