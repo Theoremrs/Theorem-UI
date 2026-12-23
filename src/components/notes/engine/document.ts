@@ -75,6 +75,7 @@ import {
   borrowed,
   documentRoutes,
   noteStore,
+  onNoteStoreReplaced,
   retryDelay,
   saveStatusOf,
   whenReachable,
@@ -143,6 +144,13 @@ export interface NoteSyncDeps {
   readonly scope: () => Promise<SyncScope>
   /** Where a page that is going writes what the device has not yet answered for (`keepForLeaving`). */
   readonly leaving?: LeavingStore
+  /**
+   * Hear that the account's store was replaced because its file could not be committed to. When the old file
+   * could not be read, what only it held is gone, and a note does not say saved over that.
+   */
+  readonly replaced?: (
+    listener: (event: { complete: boolean }) => void,
+  ) => () => void
 }
 
 /**
@@ -205,6 +213,9 @@ export class NoteEngineDocument {
   private editing = false
   /** Records of this note that the last write left in localStorage and this page could not apply. */
   private unapplied = 0
+  /** The device's store was replaced by an empty one: what it held for this note, unsent, is not known to be anywhere. */
+  private deviceLost = false
+  private stopReplaced: (() => void) | undefined
   /** The last write of this page's memory-only batches is in localStorage. */
   private keptForLeaving = false
   /** The session's heads as the batches stand for them: everything up to here is in `pending`, the outbox or the page's base. */
@@ -335,6 +346,11 @@ export class NoteEngineDocument {
     // What a page that went before the device answered kept for this note: back before anything is asked.
     if (readable) await this.recoverLeaving()
     this.stopUpdates = this.followLocalChanges()
+    this.stopReplaced = this.deps.sync.replaced?.((event) => {
+      if (event.complete) return
+      this.deviceLost = true
+      this.report('error')
+    })
     // Coming back online is what a held push waits for, so the first thing asked
     // is a cycle that can send it; the head is then read so a note with nothing
     // to send still sees what another client did.
@@ -799,7 +815,8 @@ export class NoteEngineDocument {
     // or text the editor has not written.
     const unwritten = this.pending.length > 0 || this.editing
     const shown: SaveStatus =
-      (this.unretained > 0 || this.unapplied > 0) && status !== 'saving'
+      (this.unretained > 0 || this.unapplied > 0 || this.deviceLost) &&
+      status !== 'saving'
         ? 'error'
         : unwritten && (status === 'saved' || status === 'pending')
           ? 'saving'
@@ -866,6 +883,7 @@ export class NoteEngineDocument {
     this.poll = undefined
     this.clearRetry()
     this.stopUpdates?.()
+    this.stopReplaced?.()
     this.stopReachable?.()
     this.ownerSyncListeners.clear()
     this.owner.dispose()
@@ -1296,6 +1314,7 @@ function appDeps(): EngineDocumentDeps {
       store: noteStore,
       scope: appSyncScope,
       ...(browserStorage() === undefined ? {} : { leaving: browserStorage()! }),
+      replaced: onNoteStoreReplaced,
     },
     registration: appBlocksRegistration,
     csrfToken: async () => (await bootstrap()).csrfToken,

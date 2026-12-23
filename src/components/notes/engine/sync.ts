@@ -14,8 +14,15 @@ import type { SaveStatus } from '@/lib/theorem/notes'
 import type { SyncScope, SyncState } from '@/lib/sync'
 import type { DocumentRoutes } from '@/lib/sync/document-transport'
 import { accountKey } from '@/lib/workbench/account'
+import { RECORD_LABELS } from '@/lib/sync/records'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
+import {
+  repairingStore,
+  storedGenerations
+  
+} from './store-repair'
+import type {StoreReplaced} from './store-repair';
 
 /**
  * One account's sync records, in the origin private file system. The account is
@@ -28,6 +35,49 @@ export function syncDirectory(account: string): string {
   // the same account and document id must never read or overwrite a Loro
   // head/segment left on this device.
   return `theorem-sync-automerge.${account.replace(/[^A-Za-z0-9_-]/g, '_')}`
+}
+
+/**
+ * The directory of an account's store once it has been replaced: the first generation is the account's
+ * original directory, and a later one is named after it. A replaced store's directory is left as it was.
+ */
+export function syncGenerationDirectory(
+  account: string,
+  generation: number,
+): string {
+  return generation === 0
+    ? syncDirectory(account)
+    : `${syncDirectory(account)}.g${generation}`
+}
+
+const pointerStorage = (): Pick<Storage, 'getItem' | 'setItem'> | undefined => {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** One tab at a time replaces an account's store: Web Locks where the browser has them. */
+const webLock = <T>(name: string, run: () => Promise<T>): Promise<T> =>
+  typeof navigator !== 'undefined' && 'locks' in navigator
+    ? navigator.locks.request(name, { mode: 'exclusive' }, run)
+    : run()
+
+const replacedListeners = new Set<(event: StoreReplaced) => void>()
+
+/**
+ * Hear that an account's store was replaced because its file could not be committed to. A replacement that
+ * `complete`d carried every record across; one that did not could not read the old file, and what only it held
+ * is gone.
+ */
+export function onNoteStoreReplaced(
+  listener: (event: StoreReplaced) => void,
+): () => void {
+  replacedListeners.add(listener)
+  return () => {
+    replacedListeners.delete(listener)
+  }
 }
 
 /**
@@ -52,7 +102,21 @@ export function noteStore(account: string): LocalStore {
   if (held !== undefined) return held
   const store = storeOverrideForTests
     ? storeOverrideForTests(account)
-    : createLocalStore({ directory: syncDirectory(account), account })
+    : repairingStore({
+        account,
+        directory: (generation) => syncGenerationDirectory(account, generation),
+        make: (directory) => createLocalStore({ directory, account }),
+        generations: storedGenerations(
+          account,
+          pointerStorage(),
+          typeof window === 'undefined' ? undefined : window,
+        ),
+        labels: RECORD_LABELS,
+        lock: webLock,
+        onReplaced: (event) => {
+          for (const listener of [...replacedListeners]) listener(event)
+        },
+      })
   stores.set(account, store)
   return store
 }

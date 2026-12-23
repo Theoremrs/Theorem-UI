@@ -126,6 +126,9 @@ const LABEL = {
   refused: 'TheoremSyncRefused',
 } as const
 
+/** Every label the sync records are kept under: what carrying an account's records to a new store reads out. */
+export const RECORD_LABELS: readonly string[] = Object.values(LABEL)
+
 /** Node ids. Free of `/` and of `_rr_`/`ownership` keys, beside the account the store stamps. */
 export const headId = ({ tenant, kind, recordId }: SyncKey) =>
   `theorem-sync:head:${tenant}:${kind}:${recordId}`
