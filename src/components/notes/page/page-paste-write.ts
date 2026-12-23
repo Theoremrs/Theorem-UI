@@ -293,3 +293,28 @@ export function pasteInline(
   })
   return result.status === 'refused' ? result.message : undefined
 }
+
+/**
+ * A line copied with its formatting, written at the caret (the end of the block when there is none) or over
+ * the selected text, as one step: the words, and each mark over the words it was on. The owner's reason when it refuses.
+ */
+export function pasteRich(
+  doc: NotePageDocument,
+  decision: Extract<PasteDecision, { kind: 'rich' }>,
+  caret: number | null,
+): string | undefined {
+  const result = doc.owner.edit('paste formatted text', (session) => {
+    const { blockId } = decision
+    const length = blockView(session.doc, blockId).text.length
+    const at = Math.min(decision.over?.start ?? caret ?? length, length)
+    if (decision.over !== null) {
+      const to = Math.min(decision.over.end, length)
+      if (to > at) session.deleteText(blockId, at, to - at)
+    }
+    session.insertText(blockId, at, decision.text)
+    for (const mark of decision.marks) {
+      session.setMark(blockId, at + mark.start, at + mark.end, mark.name, mark.value, 'none')
+    }
+  })
+  return result.status === 'refused' ? result.message : undefined
+}

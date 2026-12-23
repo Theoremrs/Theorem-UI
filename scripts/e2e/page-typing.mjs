@@ -113,6 +113,7 @@ const SCENES = [
   { name: 'slash-check', scene: 'plain', keys: [T('/check'), K('Enter')], first: 'checklist' },
   { name: 'slash-diagram', scene: 'plain', keys: [T('/diagram'), K('Enter')], first: 'mermaid' },
   { name: 'slash-heading', scene: 'plain', keys: [T('/heading'), K('Enter')], first: 'heading' },
+  { name: 'paste-rich', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<meta charset="utf-8"><b>bold</b> and <i>it</i> <a href="https://example.com/a">link</a>', plain: 'bold and it link' } }, literal: ['x bold and it link'], marked: 'bold 2-6, italic 11-13, link 14-18' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -268,6 +269,14 @@ async function run(context, spec, mode) {
     }, spec.then.word)
     await page.locator(`[data-item-name="${spec.then.button}"]`).first().click()
   }
+  if (spec.then?.paste !== undefined) {
+    // What a copy from a web page puts on the clipboard (the page's own markup and the plain words), pasted by key.
+    await settled(page)
+    await page.evaluate(async ({ html, plain }) => {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) })])
+    }, spec.then.paste)
+    await page.keyboard.press('ControlOrMeta+V')
+  }
   if (spec.then?.click !== undefined) {
     await settled(page)
     await page.locator(`.ce-block ${spec.then.click}`).first().click()
@@ -302,7 +311,7 @@ async function run(context, spec, mode) {
 
 try {
   browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || undefined })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] })
   for (const spec of SCENES) {
     if (ONLY.length > 0 && !ONLY.includes(spec.name)) continue
     const slow = await run(context, spec, 'slow')

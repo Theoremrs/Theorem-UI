@@ -3,8 +3,8 @@
 //
 // What a paste or a drop means, decided from what the clipboard carries and where the caret is, with no
 // page written and no event touched: the hook in ./page-paste-drop does what this says.
-import { blockView } from '@theorem/automerge-editorjs'
-import type { PageCapabilities, PageDocument } from '@theorem/automerge-editorjs'
+import { blockView, fromElement, safeHref } from '@theorem/automerge-editorjs'
+import type { MarkSpan, PageCapabilities, PageDocument } from '@theorem/automerge-editorjs'
 import type { SelectionTarget } from 'editorjs-cn/controller'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
@@ -71,6 +71,14 @@ export type PasteDecision =
       readonly pieces: ReadonlyArray<string | InlineLink>
       readonly over: { blockId: string; start: number; end: number } | null
     }
+  /** One line of text copied with its formatting: the words and the marks (bold, italic, a link...) it carried. */
+  | {
+      readonly kind: 'rich'
+      readonly blockId: string
+      readonly text: string
+      readonly marks: readonly MarkSpan[]
+      readonly over: { blockId: string; start: number; end: number } | null
+    }
   /** Markdown that is more than a line: blocks, taking the selected text's place when there is some. */
   | {
       readonly kind: 'blocks'
@@ -87,7 +95,40 @@ function inlineLinks(input: PasteInput, focusedId: string | null): PasteDecision
   return { kind: 'inline', blockId: focusedId, pieces, over: selectedSpan(input.selection) }
 }
 
+/** The marks a copied page's markup may bring in: the ones every text block of this page can hold. */
+const PASTED_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link'])
+
+/**
+ * One line copied with its formatting (the clipboard carries `text/html` beside the plain text): its words and the marks
+ * it carried that this block can hold. A link is kept only when its address is one the page may follow. Nothing
+ * from the markup but those marks is read: not a class, a style or an attribute. Undefined when there is no such mark
+ * to keep, or the markup says other words than the plain text does (then the plain text is what was meant).
+ */
+function richLine(input: PasteInput, focusedId: string | null, kind: string): PasteDecision | undefined {
+  const html = input.html
+  if (html === undefined || html === '' || focusedId === null || /[\r\n]/.test(input.plain.trim())) return undefined
+  const allowed = new Set((input.capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  const parsed = fromElement(body)
+  const text = parsed.text.trim()
+  if (text !== input.plain.trim().replace(/\u00a0/g, ' ')) return undefined
+  const lead = parsed.text.length - parsed.text.trimStart().length
+  const marks: MarkSpan[] = []
+  for (const mark of parsed.marks) {
+    if (!PASTED_MARKS.has(mark.name) || !allowed.has(mark.name)) continue
+    const value = mark.name === 'link' ? safeHref(mark.value) : true
+    if (value === null) continue
+    const start = Math.max(0, mark.start - lead)
+    const end = Math.min(text.length, mark.end - lead)
+    if (end > start) marks.push({ ...mark, value, start, end })
+  }
+  if (marks.length === 0) return undefined
+  return { kind: 'rich', blockId: focusedId, text, marks, over: selectedSpan(input.selection) }
+}
+
 export interface PasteInput {
+  /** `text/html` of the clipboard, when it carries some. */
+  readonly html?: string
   readonly plain: string
   readonly selection: SelectionTarget | null | undefined
   /** The block the caret is in, from the selection, the editor's focus or the event's target. */
@@ -114,7 +155,9 @@ export function decidePaste(input: PasteInput): PasteDecision {
       ? { kind: 'link-selection', span, url: trimmed }
       : { kind: 'link', blockId: focusedId, url: trimmed }
   }
-  if (!looksLikeStructuredMarkdown(input.plain)) return inlineLinks(input, focusedId) ?? { kind: 'native' }
+  if (!looksLikeStructuredMarkdown(input.plain)) {
+    return inlineLinks(input, focusedId) ?? richLine(input, focusedId, focusedKind) ?? { kind: 'native' }
+  }
   const specs = importNoteBlocks(input.plain, input.capabilities)
   const isMoreThanALine =
     specs.length > 1 || (specs.length === 1 && specs[0]!.kind !== 'paragraph')

@@ -73,6 +73,30 @@ describe('what a paste means', () => {
     expect(decision.kind === 'blocks' && decision.specs.map((spec) => spec.kind)).toEqual(['heading', 'list'])
   })
 
+  test('one line copied with its formatting keeps the marks it can hold, and nothing else from the markup', () => {
+    const rich = (html: string, plain: string, selection: SelectionTarget | null = caret(0)) =>
+      decidePaste({ plain, html, selection, focusedId: 'p1', page, capabilities })
+    const decision = rich(
+      '<meta charset="utf-8"><b>bold</b> and <i>it</i> <a href="https://example.com/a" onclick="x()">link</a>',
+      'bold and it link',
+    )
+    expect(decision).toMatchObject({ kind: 'rich', blockId: 'p1', text: 'bold and it link', over: null })
+    expect(decision.kind === 'rich' && decision.marks).toEqual([
+      { name: 'bold', value: true, start: 0, end: 4 },
+      { name: 'italic', value: true, start: 9, end: 11 },
+      { name: 'link', value: 'https://example.com/a', start: 12, end: 16 },
+    ])
+    // A link the page may not follow is text; a mark the markup only claims (data-mark) is not one.
+    expect(rich('<a href="javascript:alert(1)">bad</a>', 'bad').kind).toBe('native')
+    expect(rich('<span data-mark="mention" data-value="&quot;x&quot;">who</span>', 'who').kind).toBe('native')
+    // Markup that says other words than the plain text does is not taken for it.
+    expect(rich('<b>other</b>', 'bold').kind).toBe('native')
+    // No markup, or none that marks anything: the editor's own paste.
+    expect(rich('<span style="color:red">plain</span>', 'plain').kind).toBe('native')
+    expect(decide('plain', caret(0)).kind).toBe('native')
+    expect(rich('<b>over</b>', 'over', range(2, 5))).toMatchObject({ kind: 'rich', over: { start: 2, end: 5 } })
+  })
+
   test('one line of text with Markdown marks in it is left to the editor', () => {
     expect(decide('hello **world**', caret(0)).kind).toBe('native')
   })

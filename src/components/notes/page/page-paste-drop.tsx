@@ -22,6 +22,7 @@ import {
   endOfText,
   pasteBlocks,
   pasteInline,
+  pasteRich,
   pasteLink,
   placeMarkdownFile,
   placeUploaded,
@@ -185,6 +186,7 @@ export function usePagePasteDrop({
         eventBlockId
       const decision = decidePaste({
         plain: event.clipboardData.getData('text/plain'),
+        html: event.clipboardData.getData('text/html'),
         selection,
         focusedId,
         page: doc.session.doc,
@@ -223,6 +225,10 @@ export function usePagePasteDrop({
       const caretAt = selection?.kind === 'caret' ? selection.at.offset : null
       if (decision.kind === 'inline') {
         setPasteError(pasteInline(doc, decision, caretAt))
+        return
+      }
+      if (decision.kind === 'rich') {
+        setPasteError(pasteRich(doc, decision, caretAt))
         return
       }
       const geom =
