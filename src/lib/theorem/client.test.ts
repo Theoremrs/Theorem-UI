@@ -128,11 +128,25 @@ test.each([429, 500])(
       },
     })
     expect(describeError(error, 'document')).toBe(
-      'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. Reference: doc-full',
+      'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES and restart the server. Reference: doc-full',
     )
     expect(isStorageLimit(error)).toBe(true)
   },
 )
+
+test('a read refused for want of room to load it is the same refusal', () => {
+  const error = new TheoremError({
+    statusCode: 500,
+    body: {
+      code: 'projection_mismatch',
+      detail: 'cannot rehydrate doc:1: resident 10 >= quota 9',
+    },
+  })
+  expect(isStorageLimit(error)).toBe(true)
+  expect(describeError(error, 'document')).toContain(
+    'RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES',
+  )
+})
 
 test.each([429, 500])(
   'a note removal refused for another reason keeps its own wording (%i)',

@@ -1,9 +1,9 @@
 // SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), notes.ts saveNote (the one Files write a note body is saved through), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { mutate, theorem } from '../client'
+import { hasStatus, mutate, theorem } from '../client'
 import type { Theorem } from '../client'
-import { refreshLibrary } from '../note-library'
-import { noteKey, saveNote } from '../notes'
+import { nextPageParams, refreshLibrary, shelfRequest } from '../note-library'
+import { fetchNote, noteKey, saveNote } from '../notes'
 
 const SCHEMA = 'theorem-document/2'
 
@@ -79,10 +79,47 @@ export const deleteForever = (documentId: string) =>
 export const emptyTrash = () =>
   mutate((headers) => theorem().documents.emptyTrash(headers))
 
+async function inTrash(documentId: string) {
+  const { includeAgentEncoded, queryParams } = shelfRequest('trash')
+  let next: ReturnType<typeof nextPageParams>
+  do {
+    const listed = await theorem().documents.list(
+      { schema: SCHEMA, limit: 100, includeAgentEncoded, ...next },
+      { queryParams },
+    )
+    if (listed.documents.some((entry) => entry.documentId === documentId))
+      return true
+    next = nextPageParams(listed)
+  } while (next)
+  return false
+}
+
+/**
+ * Whether a refused Delete forever removed the note all the same. A full server
+ * can also refuse to read a note it no longer has, so a read refused for any
+ * other reason than absence is settled by whether the Trash still lists it.
+ */
+async function removedAllTheSame(documentId: string) {
+  try {
+    await fetchNote(documentId)
+    return false
+  } catch (error) {
+    return hasStatus(error, 404) || !(await inTrash(documentId))
+  }
+}
+
 export function useDeleteForever() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: deleteForever,
+    mutationFn: async (documentId: string) => {
+      try {
+        await deleteForever(documentId)
+      } catch (refusal) {
+        // When that cannot be told either, the refusal stands.
+        if (!(await removedAllTheSame(documentId).catch(() => false)))
+          throw refusal
+      }
+    },
     onSuccess: (_r, documentId) =>
       queryClient.removeQueries({ queryKey: noteKey(documentId) }),
     // A request that reports a refusal can still have removed the note.
