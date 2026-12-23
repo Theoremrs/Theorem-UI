@@ -14,7 +14,10 @@ import {
   click,
   waitFor,
 } from '../../../test/blocks/render'
-import { SUGGESTED_LINKS_VIEW_ID } from '@/components/index/programs'
+import {
+  RECORDS_HOME_VIEW_ID,
+  SUGGESTED_LINKS_VIEW_ID,
+} from '@/components/index/programs'
 import {
   FIXTURE_TYPE,
   createFixtureServer,
@@ -24,7 +27,14 @@ import {
 import type { FixtureServer } from './fixture'
 import { resetCrmWrites } from './queries'
 import { SuggestedLinks } from './suggested-links'
-import { IndexRecords, indexAt, mountAt, pageAt, tableAt } from './test-harness'
+import {
+  IndexRecords,
+  indexAt,
+  itemOf,
+  mountAt,
+  pageAt,
+  tableAt,
+} from './test-harness'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -406,4 +416,88 @@ test('a link the facet could not reject is named, and the rest are decided', asy
   expect(alert.textContent).toContain('Avery Quinn: Rejecting')
   expect(alert.textContent).toContain('Sign in again to decide this.')
   expect(alert.querySelectorAll('li')).toHaveLength(1)
+})
+
+const AVERY_REFUSED = {
+  'activity-request:avery-org': 'suggestion_already_accepted: Already held.',
+}
+const DISMISS = 'Dismiss the message about Kiln Street Studio for Organization'
+
+test('dismissing in the record panel keeps focus there, so Escape still closes it', async () => {
+  serve({
+    suggestions: [fixtureSuggestion()],
+    refuseDecision: AVERY_REFUSED,
+  })
+  const { container } = await view(
+    indexAt({
+      view: RECORDS_HOME_VIEW_ID,
+      item: itemOf('person', 'person:avery'),
+    }),
+  )
+  const chip = await waitFor(() => suggested(container))
+  server.state.suggestions = []
+  await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
+  await waitFor(() => unsaved(container))
+  await waitFor(() => !suggested(container))
+  const panel = container.querySelector('aside')!
+  await click(labelled(panel, DISMISS)!)
+  await waitFor(() => !unsaved(container))
+  expect(document.activeElement).toBe(panel)
+  await dispatch(
+    panel,
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  )
+  await waitFor(() => !container.querySelector('aside'))
+})
+
+test('dismissing never sends focus to a chip in another tab', async () => {
+  serve({
+    suggestions: [fixtureSuggestion()],
+    refuseDecision: AVERY_REFUSED,
+  })
+  // A background tab: mounted earlier in the document and out of sight.
+  const tab = document.createElement('div')
+  tab.style.visibility = 'hidden'
+  tab.innerHTML =
+    '<span data-suggested="activity-request:avery-org"><button>Kiln Street Studio</button></span>'
+  document.body.prepend(tab)
+  try {
+    const { container } = await view(AVERY)
+    const chip = await waitFor(() => suggested(container))
+    await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
+    await waitFor(() => unsaved(container))
+    await waitFor(() => suggested(container))
+    await click(labelled(container, DISMISS)!)
+    await waitFor(() => !unsaved(container))
+    expect(container.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.closest('[data-suggested]')).not.toBeNull()
+  } finally {
+    tab.remove()
+  }
+})
+
+test('discarding an unsaved edit puts focus back on the field', async () => {
+  const { container } = await view(AVERY)
+  const edit = await waitFor(() => labelled(container, 'Edit Phone'))
+  // The record moves on, so the edit is kept as one that is not saved.
+  server.changeElsewhere('person:avery', { location: 'Elsewhere' })
+  await click(edit)
+  const input = await waitFor(() =>
+    container.querySelector<HTMLInputElement>('input[aria-label="Phone"]'),
+  )
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!.call(input, '555 0100')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await dispatch(
+    input,
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  )
+  const block = await waitFor(() => unsaved(container))
+  await click(buttonNamed(block, 'Discard')!)
+  await waitFor(() => !unsaved(container))
+  expect(document.activeElement).toBe(labelled(container, 'Edit Phone'))
 })

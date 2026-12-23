@@ -177,24 +177,33 @@ export function SuggestedLink({
   )
 }
 
+/** The page, panel or view the block of unsaved changes sits in. */
+export const areaAround = (line: Element) =>
+  line
+    .closest('section')
+    ?.parentElement?.closest<HTMLElement>('section, main, aside') ?? null
+
+/** The area itself, made able to take focus, for when no control is left. */
+export function focusableArea(area: HTMLElement | null) {
+  if (area && !area.hasAttribute('tabindex')) area.tabIndex = -1
+  return area
+}
+
 /**
  * Where focus goes when a refusal is put away, chosen while its line is still
  * on screen: the control of the line after or before it, else the guess it was
- * about when that is back, else the page or view the block sits in.
+ * about when that is back, else the area itself. Only the area is searched:
+ * other tabs stay mounted out of sight, with chips that cannot take focus.
  */
 function afterDismissing(line: Element, requestId: string): HTMLElement | null {
   const neighbour = line.nextElementSibling ?? line.previousElementSibling
   const control = neighbour?.querySelector('button')
   if (control) return control
-  const guess = [...document.querySelectorAll('[data-suggested]')]
+  const area = areaAround(line)
+  const guess = [...(area?.querySelectorAll('[data-suggested]') ?? [])]
     .find((chip) => chip.getAttribute('data-suggested') === requestId)
     ?.querySelector('button')
-  if (guess) return guess
-  const around = line
-    .closest('section')
-    ?.parentElement?.closest<HTMLElement>('section, main')
-  if (around && !around.hasAttribute('tabindex')) around.tabIndex = -1
-  return around ?? null
+  return guess ?? focusableArea(area)
 }
 
 /**

@@ -54,7 +54,11 @@ import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
 import { madeKind } from './made-links'
-import { RefusedDecisionLine } from './suggested-link'
+import {
+  RefusedDecisionLine,
+  areaAround,
+  focusableArea,
+} from './suggested-link'
 import { useFieldSuggestions, useRefusedDecisions } from './suggestions'
 
 /** A refusal or failure in words the person can act on. */
@@ -65,6 +69,19 @@ const quiet =
   'rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus'
 
 // Edits that are not saved
+
+/**
+ * Where focus goes when an edit is discarded, chosen while its line is still on
+ * screen: the control that edits the field, else the next line's, else the area.
+ */
+function afterDiscarding(line: Element, fieldKey: string | undefined) {
+  const area = areaAround(line)
+  const control = [
+    ...(area?.querySelectorAll<HTMLElement>('[data-edits]') ?? []),
+  ].find((one) => one.getAttribute('data-edits') === fieldKey)
+  const neighbour = line.nextElementSibling ?? line.previousElementSibling
+  return control ?? neighbour?.querySelector('button') ?? focusableArea(area)
+}
 
 function UnsavedEdit({
   type,
@@ -151,7 +168,14 @@ function UnsavedEdit({
           <button
             type="button"
             className={cn(quiet, 'text-ink-muted')}
-            onClick={() => writes.discard(edit)}
+            onClick={(event) => {
+              const line = event.currentTarget.closest('li')
+              // A list of several records has no one control for this edit.
+              const next =
+                line && afterDiscarding(line, named ? undefined : edit.fieldKey)
+              writes.discard(edit)
+              next?.focus()
+            }}
           >
             Discard
           </button>
@@ -295,6 +319,7 @@ export function TitleField({
         <button
           type="button"
           title={`Rename ${title}`}
+          data-edits={identifier.key}
           onClick={() => {
             read.current = editorRead(record, identifier, edit)
             setDraft(title === 'Untitled' ? '' : title)
@@ -431,6 +456,7 @@ function PropertyRow({
               <button
                 type="button"
                 aria-label={`Edit ${field.label}`}
+                data-edits={field.key}
                 onClick={(event) => {
                   event.stopPropagation()
                   setEditing(true)
@@ -534,6 +560,7 @@ export function PrivateToggle({
       <EditMark edit={edit} />
       <Switch
         id={id}
+        data-edits={CONTEXT_USE_FIELD}
         aria-describedby={`${id}-about`}
         checked={on}
         disabled={!writable || edit?.status === 'saving'}
