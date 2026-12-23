@@ -23,6 +23,9 @@ import type {
 
 /** The host remembers the last 256 input ids per binding; so does this module. */
 const LEDGER_SIZE = 256
+/** What the host's own words for bytes it cannot account for mean to the person: typed or pasted, they were not sent again. */
+const INPUT_UNCERTAIN =
+  'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
 
 export type TerminalPhase =
   'idle' | 'opening' | 'attached' | 'detached' | 'exited' | 'lost'
@@ -627,14 +630,26 @@ export class TerminalSession {
     }
     const claim = this.claim()
     if ('outcome' in claim) return claim
-    return this.write(async (id) => {
+    const receipt = { uncertain: false }
+    const result = await this.write(async (id) => {
       const reply = (await this.host.paste({
         session: id,
         text,
         ...claim,
-      })) as { accepted?: boolean } | undefined
+      })) as
+        { accepted?: boolean; uncertain?: boolean; code?: string } | undefined
+      // The host says the same of a paste as of typed input: it may or may not have been written.
+      receipt.uncertain =
+        reply?.uncertain === true || reply?.code === 'terminal_input_uncertain'
       return { accepted: reply?.accepted !== false }
     })
+    if (receipt.uncertain && result.outcome === 'accepted') {
+      return this.answer<never>({
+        outcome: 'uncertain',
+        reason: INPUT_UNCERTAIN,
+      })
+    }
+    return result
   }
 
   /** Close this view. The program keeps running for its other attachments and for a later attach. */
@@ -853,8 +868,7 @@ export class TerminalSession {
       )
       const result = await pipelined
       if (receipt.uncertain && result.outcome === 'accepted') {
-        sent.blocked =
-          'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+        sent.blocked = INPUT_UNCERTAIN
         sent.body = { bytes: '' }
         return this.answer<never>({
           outcome: 'uncertain',
@@ -933,8 +947,7 @@ export class TerminalSession {
             }
           })
           if (receipt.uncertain && result.outcome === 'accepted') {
-            const blocked =
-              'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+            const blocked = INPUT_UNCERTAIN
             for (const entry of batch.entries) {
               entry.sent.blocked = blocked
               entry.sent.body = { bytes: '' }
@@ -1009,8 +1022,7 @@ export class TerminalSession {
       return result
     }
     if (receipt.uncertain && result.outcome === 'accepted') {
-      sent.blocked =
-        'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+      sent.blocked = INPUT_UNCERTAIN
       sent.body = { bytes: '' }
       return this.answer<never>({
         outcome: 'uncertain',

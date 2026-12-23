@@ -1278,6 +1278,41 @@ describe('input', () => {
     })
   })
 
+  test('a paste the host could not say was written is uncertain, with the words keystrokes get', async () => {
+    const r = rig()
+    await opened(r)
+    const uncertain = {
+      session: 'pty-1',
+      accepted: false,
+      duplicate: false,
+      discarded: false,
+      uncertain: true,
+      code: 'terminal_input_uncertain',
+      next_step: 'reconcile',
+    }
+    r.handlers.input = () => uncertain
+    r.handlers.paste = () => uncertain
+    const typed = await r.session.input('x')
+    expect(typed.outcome).toBe('uncertain')
+    const pasted = await r.session.paste('x')
+    expect(pasted).toMatchObject({
+      outcome: 'uncertain',
+      reason: (typed as { reason: string }).reason,
+    })
+
+    // What the host did take, or an older host that answers nothing, is accepted as before.
+    r.handlers.paste = () => ({ session: 'pty-1', accepted: true })
+    expect(await r.session.paste('x')).toMatchObject({
+      outcome: 'accepted',
+      value: { accepted: true },
+    })
+    r.handlers.paste = () => undefined
+    expect(await r.session.paste('x')).toMatchObject({
+      outcome: 'accepted',
+      value: { accepted: true },
+    })
+  })
+
   test('a query reply the host discards is an acknowledgement, not an error', async () => {
     const r = rig()
     await opened(r)
