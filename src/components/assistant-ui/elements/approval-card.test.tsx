@@ -18,7 +18,10 @@ afterEach(() => {
   for (const restore of undo.splice(0)) restore()
 })
 
-function approvalElement(title: string, extra: Partial<ComponentProps<typeof ApprovalCard>>) {
+function approvalElement(
+  title: string,
+  extra: Partial<ComponentProps<typeof ApprovalCard>>,
+) {
   return (
     <ApprovalCard
       state="request"
@@ -42,7 +45,8 @@ function render(
   act(() => root!.render(approvalElement(title, extra)))
 }
 
-const rerender = (title: string) => act(() => root!.render(approvalElement(title, {})))
+const rerender = (title: string) =>
+  act(() => root!.render(approvalElement(title, {})))
 
 /**
  * happy-dom lays nothing out: say how tall every element's content and box are.
@@ -214,7 +218,7 @@ test('hidden and reordering characters are written out everywhere', () => {
     'a\\u{d}b',
   ])
     expect(said).toContain(spelled)
-  expect(said).not.toMatch(/[\u00ad\u200b\u200d\u202e\u2066\u2069\r]/)
+  expect(said).not.toMatch(/\u00ad|\u200b|\u200d|\u202e|\u2066|\u2069|\r/)
 })
 
 test('only a wrap point stays a zero-width space, and emoji stay whole', () => {
@@ -254,7 +258,9 @@ test('long arguments scroll in place; short ones look as before', () => {
   expect(box.getAttribute('aria-label')).toBe('Arguments')
   expect(more()).not.toBeNull()
   expect(focusOrder()).toEqual(['approval-card-command', ...buttons])
-  act(() => root!.render(approvalElement('Allow this command?', { command: 'ls -la' })))
+  act(() =>
+    root!.render(approvalElement('Allow this command?', { command: 'ls -la' })),
+  )
   expect(
     container.querySelector('[data-slot="approval-card-command"]'),
   ).toBeNull()
