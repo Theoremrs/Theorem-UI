@@ -375,15 +375,19 @@ export const CHECKLIST_STYLE_ID = 'automerge-editorjs-checklist'
 
 /**
  * The box is an empty span (its text would be item text), so without a rule it has no size and a person
- * sees nothing to press. These defaults give it a box and a mark; `:where()` keeps their specificity at
- * zero, so any rule the host writes for `.page-check` wins.
+ * sees nothing to press. These defaults give it a box; `:where()` keeps their specificity at zero, so any
+ * rule the host writes for `.page-check` wins. The mark is the one rule that is not at zero (see below).
  */
 const CHECKLIST_CSS = [
   ':where(.page-checklist){list-style:none;padding-left:0}',
   ':where(.page-checklist .page-check){display:inline-block;box-sizing:border-box;width:1em;height:1em;' +
     'margin-right:.5em;vertical-align:-.15em;border:1px solid currentColor;border-radius:.2em;' +
     'cursor:pointer;user-select:none;text-align:center;line-height:.9em;font-size:inherit}',
-  ':where(.page-checklist .page-check[aria-checked="true"])::after{content:"\\2713"}',
+  // The mark must show inside Editor.js, whose `.codex-editor__redactor [contenteditable]:empty::after` puts
+  // a blank in every empty editable (the box is one): a zero-specificity rule lost to it, and a ticked box
+  // looked unticked. The attribute is named twice to outrank it wherever the page is drawn. A host changes the
+  // mark (`--page-check-mark`) or its colour (`--page-check-color`) without fighting the cascade.
+  '.page-checklist .page-check[aria-checked="true"][aria-checked]::after{content:var(--page-check-mark,"\\2713");color:var(--page-check-color,currentColor)}',
 ].join('\n')
 
 /** Add the checklist's default rules to `doc` once. */
