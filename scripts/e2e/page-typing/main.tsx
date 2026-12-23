@@ -5,7 +5,7 @@
 //   big     `?blocks=N` paragraphs (2,000 by default), to time the page's opening
 import * as A from '@automerge/automerge'
 import EditorJS from '@editorjs/editorjs'
-import { blockView, createBlock, createPage, outline } from '@theorem/automerge-editorjs'
+import { blockView, createBlock, createPage, marksOf, outline } from '@theorem/automerge-editorjs'
 import type { PageDocument } from '@theorem/automerge-editorjs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -75,7 +75,7 @@ const note: Note = {
 declare global {
   interface Window {
     __typing: {
-      blocks: () => Array<{ id: string; kind: string; text: string; depth: number; checked?: boolean[] }>
+      blocks: () => Array<{ id: string; kind: string; text: string; depth: number; checked?: boolean[]; marks?: Array<{ name: string; start: number; end: number }> }>
       /** Each key and input event, as the page at large saw it last: whether anything took it. */
       log: string[]
     }
@@ -90,7 +90,8 @@ window.__typing = {
     return outline(server.doc).ordered.map(([id, depth]) => {
       const view = blockView(server.doc, id)
       const checked = Array.isArray(view.attrs.checked) ? (view.attrs.checked as boolean[]) : undefined
-      return { id, kind: view.kind, text: view.text, depth, ...(checked === undefined ? {} : { checked }) }
+      const marks = marksOf(server.doc, id).map(({ name, start, end }) => ({ name, start, end }))
+      return { id, kind: view.kind, text: view.text, depth, ...(checked === undefined ? {} : { checked }), ...(marks.length === 0 ? {} : { marks }) }
     })
   },
 }

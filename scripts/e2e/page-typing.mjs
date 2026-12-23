@@ -103,6 +103,9 @@ const SCENES = [
   { name: 'checklist-dictation', scene: 'plain', keys: [T('[ ] '), IME('あ', 'abc'), K('Enter'), IME('い', 'de')], literal: ['abc\nde'] },
   { name: 'checklist-tick-mouse', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { click: 'li:nth-child(2) .page-check' }, literal: ['a\nb\nc'], ticked: '-x-' },
   { name: 'checklist-tick-keyboard', scene: 'plain', setup: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c'), { click: 'li:nth-child(2)' }], keys: [K('Enter', 2)], literal: ['a\nb\nc'], ticked: '-x-' },
+  // A mark on one word of a list's middle item leaves the items as they were, and marks that word.
+  { name: 'list-bold-word', scene: 'plain', keys: [T('- alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'two', button: 'bold' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'bold 15-18' },
+  { name: 'checklist-italic-word', scene: 'plain', keys: [T('[ ] alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'beta', button: 'italic' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'italic 10-14' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -160,7 +163,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The blocks as `[kind, text]` rows, with the empty tail Editor.js keeps trimmed. */
 const rowsOf = (blocks) =>
-  blocks.map((block) => `${block.kind}:${block.text}${block.checked?.some(Boolean) ? ` [ticked ${block.checked.map((flag) => (flag ? 'x' : '-')).join('')}]` : ''}`)
+  blocks.map((block) => `${block.kind}:${block.text}${block.marks === undefined ? '' : ` [${block.marks.map((mark) => `${mark.name} ${mark.start}-${mark.end}`).join(', ')}]`}${block.checked?.some(Boolean) ? ` [ticked ${block.checked.map((flag) => (flag ? 'x' : '-')).join('')}]` : ''}`)
 
 async function open(context, scene, attempt = 0) {
   const page = await context.newPage()
@@ -239,6 +242,25 @@ async function run(context, spec, mode) {
       await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
     }
   }
+  if (spec.then?.word !== undefined) {
+    // A word of a line selected as a person would (the selection toolbar then offers its marks), and a mark pressed.
+    await settled(page)
+    await page.evaluate((word) => {
+      const walker = document.createTreeWalker(document.querySelector('.codex-editor'), NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.data.indexOf(word)
+        if (at < 0 || !node.parentElement.closest('[contenteditable="true"]')) continue
+        const range = document.createRange()
+        range.setStart(node, at)
+        range.setEnd(node, at + word.length)
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        document.dispatchEvent(new Event('selectionchange'))
+        return
+      }
+    }, spec.then.word)
+    await page.locator(`[data-item-name="${spec.then.button}"]`).first().click()
+  }
   if (spec.then?.click !== undefined) {
     await settled(page)
     await page.locator(`.ce-block ${spec.then.click}`).first().click()
@@ -265,6 +287,11 @@ try {
         console.log(`FAIL ${failures.at(-1)}`)
         continue
       }
+    }
+    if (spec.marked !== undefined && !expected.some((row) => row.includes(`[${spec.marked}]`))) {
+      failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not the mark ${spec.marked}`)
+      console.log(`FAIL ${failures.at(-1)}`)
+      continue
     }
     if (spec.ticked !== undefined && !expected.some((row) => row.includes(`[ticked ${spec.ticked}]`))) {
       failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not boxes ${spec.ticked}`)
