@@ -1,6 +1,6 @@
 // SOURCING: bun:test
 import { describe, expect, test } from 'bun:test'
-import { awaitsDecision, choicesOf, outcomeOf, readApproval } from './approval'
+import { awaitsDecision, choicesOf, outcomeOf, readApproval, toneOf } from './approval'
 
 const artifact = (approval: Record<string, unknown>) => ({ theoremApproval: approval })
 
@@ -22,6 +22,18 @@ describe('approval snapshot', () => {
     expect(awaitsDecision(closed)).toBe(false)
     expect(outcomeOf(decided)).toBe('Allowed')
     expect(outcomeOf(closed)).toBe('expired')
+  })
+
+  test('draws only an approval that stood as success', () => {
+    const settled = (status: string, approved?: boolean) => {
+      const approval = readApproval(artifact({ approvalId: 'a', toolCallId: 't', status, approved }))!
+      return [outcomeOf(approval), toneOf(approval)]
+    }
+    expect(settled('complete', true)).toEqual(['Allowed', 'success'])
+    expect(settled('complete', false)).toEqual(['Denied', 'neutral'])
+    expect(settled('failed', false)).toEqual(['Denied', 'neutral'])
+    expect(settled('failed', true)).toEqual(['Failed', 'error'])
+    expect(settled('incomplete')).toEqual(['incomplete', 'neutral'])
   })
 
   test('offers allow and deny when the request names no options', () => {

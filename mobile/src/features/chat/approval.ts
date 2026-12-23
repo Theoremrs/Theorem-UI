@@ -57,9 +57,18 @@ export const awaitsDecision = (approval: Approval) =>
 
 /** The decision the run reported, in words. */
 export function outcomeOf(approval: Approval): string {
-  if (approval.approved === true) return 'Allowed'
   if (approval.approved === false) return 'Denied'
+  // Before `approved`: an allowed action that was then refused did not succeed.
+  if (approval.status === 'failed') return 'Failed'
+  if (approval.approved === true) return 'Allowed'
   return approval.status.replace(/_/g, ' ')
+}
+
+/** How [`outcomeOf`] is coloured: only an approval that stood reads as success. */
+export function toneOf(approval: Approval): 'neutral' | 'error' | 'success' {
+  if (approval.approved === false) return 'neutral'
+  if (approval.status === 'failed') return 'error'
+  return approval.approved === true ? 'success' : 'neutral'
 }
 
 export type Choice = { optionId: string } | { decision: 'allow' | 'deny' }
