@@ -131,6 +131,10 @@ const SCENES = [
   { name: 'paste-excel-picture', scene: 'plain', keys: [], then: { paste: { image: true, html: '<table><tr><td>q1</td><td>10</td></tr><tr><td>q2</td><td>20</td></tr></table>', plain: 'q1\t10\nq2\t20' } }, rows: ['table: {"rows":[["q1","10"],["q2","20"]],"with_headings":false}'] },
   { name: 'paste-into-cell', scene: 'plain', setup: [T('/table'), K('Enter')], keys: [], then: { pasteClick: 'table input', paste: { html: '<span>https://example.com/a</span>', plain: 'https://example.com/a' } }, fields: '"rows":[["https://example.com/a"' },
   { name: 'paste-code-box', scene: 'plain', keys: [], then: { paste: { html: '<div style="font-family:Menlo, monospace;white-space:pre;"><div>function f() {</div><div>  return 1</div><div>}</div></div>', plain: 'function f() {\n  return 1\n}\n' } }, rows: ['code:function f() {\n  return 1\n}'] },
+  { name: 'backspace-after-click-paragraph', scene: 'plain', setup: [T('Alpha'), K('Enter'), T('Beta'), { click: '[contenteditable]' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['paragraph:AlphZ', 'paragraph:Beta'] },
+  { name: 'backspace-after-click-list', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), { click: 'li:nth-child(2)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['list:aa\nbZ'] },
+  { name: 'backspace-after-click-list-first', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), { click: 'li:nth-child(1)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['list:aZ\nbb'] },
+  { name: 'backspace-after-click-checklist', scene: 'plain', setup: [T('[ ] aa'), K('Enter'), T('bb'), { click: 'li:nth-child(2)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['checklist:aa\nbZ'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 

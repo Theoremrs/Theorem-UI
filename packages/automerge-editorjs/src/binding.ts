@@ -70,6 +70,8 @@ interface BlockApiLike {
   readonly holder: HTMLElement
   /** Calls a method of the block's tool instance (Editor.js `BlockAPI.call`). */
   call?(method: string, param?: unknown): void
+  /** Editor.js `BlockAPI.dispatchChange`: the block is read again (its inputs, its current input) as after a mutation. */
+  dispatchChange?(): void
 }
 
 interface BlocksApiLike {
@@ -139,6 +141,7 @@ const STRETCH_EVENTS = ['keydown', 'beforeinput', 'paste', 'drop', 'click', 'cut
 
 /** The keys Editor.js answers for its current block (and so the ones that need it right). */
 const STRUCTURAL_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Delete', 'Tab'])
+const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 /** Editor.js settings the binding owns: `editorConfig` may not name them. */
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
 
@@ -1171,6 +1174,22 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
 
   /**
+   * Editor.js treats each `<li>` of a list as an input of its own and keeps one as the block's current input, which it
+   * learns from the mutation of the block and a debounced selectionchange: a click into another item changes neither before
+   * the next key. Backspace, Delete and the arrows then ask "is the caret at the edge of the current input" of an item
+   * the caret is not in: a range that runs backwards reads as empty, so Backspace in the first item was taken for a
+   * Backspace at its start and went nowhere. Before such a key the block is told it changed (its own way of
+   * learning where the caret is: it drops its inputs and takes the one the selection is in).
+   */
+  function nameCurrentInput(): void {
+    const selection = holder.ownerDocument.getSelection()
+    const anchor = selection?.anchorNode ?? null
+    const id = blockOf(anchor)
+    if (id === null || !known(id) || !itemsTool(toolOf(blockView(session.doc, id), hosted))) return
+    blocks.getById(id)?.dispatchChange?.()
+  }
+
+  /**
    * Editor.js answers Enter, Backspace, Delete and Tab for its "current block", and learns which that is from
    * a selectionchange listener it debounces by 180 ms, which fast typing keeps from ever running. A key that
    * finds none, or the wrong one, falls through to the browser, which makes its own paragraph or line break
@@ -1282,6 +1301,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
     if (readOnly) return
+    if ((ARROW_KEYS.has(event.key) || STRUCTURAL_KEYS.has(event.key)) && !event.isComposing && event.keyCode !== 229) nameCurrentInput()
     if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) {
       boxFirst()
       nameCurrentBlock()
