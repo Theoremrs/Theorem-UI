@@ -48,6 +48,22 @@ const automerge: Plugin = {
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
 
+// A rule whose :has() argument is :empty makes the browser check every `:has()` in the page for each change to any
+// text in it: with Puck's `body:has(._DropZone--isAnimating_*:empty) [data-puck-overlay]` in the page, every key typed
+// in a 1,000-block note restyled the whole document (110 ms a key). The rule only hides Puck's overlay while a drop
+// zone animates empty, so it is left out of Puck's sheet; the page's own rules do not use :empty inside :has().
+const puckHasEmpty: Plugin = {
+  name: 'theorem:puck-has-empty',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/@puckeditor\/core\/.*\.css(\?|$)/.test(id)) return
+    return code.replace(
+      /body:has\(\._DropZone--isAnimating_\w+:empty\)\s*\[data-puck-overlay\]\s*\{[^}]*\}/,
+      '',
+    )
+  },
+}
+
 // The Worker serves the shell, not the App compiler or code editors. Lazy
 // imports still count toward the isolate's module memory, and Nitro can
 // include the raw App libraries in both the SSR and server chunks.
@@ -547,6 +563,7 @@ const config = defineConfig({
   plugins: [
     automerge,
     workerEditorBoundary,
+    puckHasEmpty,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,

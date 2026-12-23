@@ -2970,7 +2970,7 @@
 }
 /* The placeholder is the sheet's hint, over the draft while it is empty. */
 .theorem-note.note-engine.theorem-composer
-  .theorem-composer-engine:not(:has([data-block-id]:not(:empty)))::before {
+  .theorem-composer-engine[data-draft-empty='true']::before {
   content: attr(data-placeholder);
   position: absolute;
   color: color-mix(in oklab, var(--ink-faint) 65%, transparent);

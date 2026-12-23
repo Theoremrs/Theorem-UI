@@ -685,9 +685,12 @@
 [data-composer-layout='sidecar'] .appearance-composer-context {
   grid-area: context;
 }
+/* With nothing in the context row the editor takes its place. (A parent asking `:has()` for the empty row would make
+   the browser recheck the whole page for every key typed in any editor.) */
 [data-composer-layout='sidecar']
-  .appearance-composer-box:has(.appearance-composer-context:empty) {
-  grid-template-areas: 'editor editor editor' 'tools settings actions';
+  .appearance-composer-context:empty
+  + .appearance-composer-editor {
+  margin-block-start: calc(-1 * var(--appearance-editor-toolbar-gap));
 }
 [data-composer-layout='sidecar'] .appearance-composer-editor {
   grid-area: editor;

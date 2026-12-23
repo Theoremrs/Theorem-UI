@@ -1033,6 +1033,9 @@ export function ComposerEngine({
         data-foreground-role="primary"
         data-background-role="composer"
         data-placeholder={placeholder ?? ''}
+        // The hint shows while the draft is empty. The sheet reads this attribute, not whether the blocks are
+        // `:empty` inside a `:has()`, which would make the browser recheck the whole page for every key typed.
+        data-draft-empty={value === '' ? 'true' : 'false'}
         data-note-engine=""
       />
     </div>
