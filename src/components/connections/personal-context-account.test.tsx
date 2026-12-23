@@ -25,6 +25,9 @@ import {
 const ROOT = '/api/files/v1/personal-context/profiles/personal'
 type Person = 'alice' | 'bob'
 
+const personKeyOf = (person: Person) =>
+  `sha256:${(person === 'alice' ? 'a' : 'b').repeat(64)}`
+
 let restore: (() => void) | undefined
 const clients: QueryClient[] = []
 const originalUrl = window.location.href
@@ -41,9 +44,16 @@ afterEach(async () => {
   window.location.href = originalUrl
 })
 
-/** One server, two people; `signedIn` is what the browser's cookie says. */
-function serve(refuseSave?: () => void) {
-  const state = { signedIn: 'alice' as Person }
+/**
+ * One server, two people; `signedIn` is what the browser's cookie says. A new
+ * `token` is a refreshed sign-in, which changes `principalId`; with `personKey`
+ * the server also says who the person is, as a newer engine does.
+ */
+function serve(
+  refuseSave?: () => void,
+  { personKey }: { personKey?: (person: Person) => unknown } = {},
+) {
+  const state = { signedIn: 'alice' as Person, token: 1 }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
@@ -52,12 +62,15 @@ function serve(refuseSave?: () => void) {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
     const person = state.signedIn
-    if (pathname.endsWith('/bootstrap'))
+    if (pathname.endsWith('/bootstrap')) {
+      const token = state.token === 1 ? '' : `-${state.token}`
       return Response.json({
-        csrfToken: `csrf-${person}`,
+        csrfToken: `csrf-${person}${token}`,
         tenantId: 'tenant',
-        principalId: person,
+        principalId: `${person}${token}`,
+        ...(personKey && { personKey: personKey(person) }),
       })
+    }
     if (pathname === '/api/files/v1/archive/conflicts')
       return Response.json({ conflicts: [] })
     if (pathname === '/api/files/v1/entries')
@@ -174,9 +187,7 @@ test('returning after someone else signed in clears the first person’s screen'
   await act(async () => {
     window.dispatchEvent(new Event('focus'))
   })
-  await waitFor(() =>
-    container.textContent.includes('The signed-in account changed.'),
-  )
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
   await waitFor(() => container.textContent.includes('Selection saved'))
   nothingOfAlices(container)
   await tickSecondNote(container)
@@ -202,9 +213,7 @@ test('a save made after an unnoticed switch is not sent', async () => {
 
   state.signedIn = 'bob'
   await click(buttonNamed(container, 'Save selection')!)
-  await waitFor(() =>
-    container.textContent.includes('The signed-in account changed.'),
-  )
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
   await waitFor(() => container.textContent.includes('Selection saved'))
   nothingOfAlices(container)
   expect(writes).toEqual([])
@@ -217,9 +226,7 @@ test('the resend after a 403 is not made under another account', async () => {
   const container = await settings()
   await tickSecondNote(container)
   await click(buttonNamed(container, 'Save selection')!)
-  await waitFor(() =>
-    container.textContent.includes('The signed-in account changed.'),
-  )
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
   expect(server.writes).toEqual([
     { path: ROOT, by: 'alice', csrf: 'csrf-alice' },
   ])
@@ -232,6 +239,116 @@ test('the resend after a 403 is made for the same person', async () => {
   await click(buttonNamed(container, 'Save selection')!)
   await waitFor(() => writes.length === 2)
   expect(writes.map((write) => write.by)).toEqual(['alice', 'alice'])
+})
+
+const returnToTheTab = () =>
+  act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+
+test('a refreshed sign-in keeps the ticks and the review', async () => {
+  const { state, writes } = serve(undefined, { personKey: personKeyOf })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.token = 2
+  await returnToTheTab()
+  expect(container.textContent).not.toContain('Your sign-in changed.')
+  expect(container.textContent).toContain('Alice private after')
+  expect(container.textContent).toContain('Selection not saved')
+  expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+
+  // The save goes out under the new token, with no second return to the tab.
+  state.token = 3
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => writes.some((write) => write.path === ROOT))
+  expect(writes.find((write) => write.path === ROOT)).toEqual({
+    path: ROOT,
+    by: 'alice',
+    csrf: 'csrf-alice-3',
+  })
+})
+
+test('with a person key, another person still clears the screen', async () => {
+  const { state } = serve(undefined, { personKey: personKeyOf })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.signedIn = 'bob'
+  await returnToTheTab()
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+})
+
+test('without a person key, a refreshed sign-in is still taken for a switch', async () => {
+  const { state } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+
+  state.token = 2
+  await returnToTheTab()
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  expect(container.textContent).not.toContain('Selection not saved')
+})
+
+/** Values that are no person's key, each the same for both accounts here. */
+const MALFORMED: Array<[string, unknown]> = [
+  ['blank', '  '],
+  ['true', true],
+  ['an object', {}],
+  ['a number', 7],
+  ['the word null', 'null'],
+  ['too short', `sha256:${'a'.repeat(63)}`],
+  ['too long', `sha256:${'a'.repeat(65)}`],
+  ['upper case', `sha256:${'A'.repeat(64)}`],
+  ['a list holding a key', [`sha256:${'a'.repeat(64)}`]],
+]
+
+test.each(MALFORMED)(
+  'a shared person key that is %s does not send a save as another account',
+  async (_, value) => {
+    const { state, writes } = serve(undefined, { personKey: () => value })
+    const container = await settings()
+    await tickSecondNote(container)
+
+    state.signedIn = 'bob'
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+    expect(writes).toEqual([])
+  },
+)
+
+test.each(MALFORMED)(
+  'a shared person key that is %s does not keep a review on screen',
+  async (_, value) => {
+    const { state } = serve(undefined, { personKey: () => value })
+    const container = await settings()
+    await tickSecondNote(container)
+    await reviewAnEdit(container)
+
+    state.signedIn = 'bob'
+    await returnToTheTab()
+    await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+    await waitFor(() => container.textContent.includes('Selection saved'))
+    nothingOfAlices(container)
+  },
+)
+
+test('a person key never equals a principal id', () => {
+  const key = personKeyOf('alice')
+  const byKey = ownerOf({ tenantId: 't', principalId: 'a', personKey: key })
+  expect(byKey).not.toBe(ownerOf({ tenantId: 't', principalId: key }))
+  // The key names the person whatever the credential, within one tenant.
+  expect(ownerOf({ tenantId: 't', principalId: 'b', personKey: key })).toBe(
+    byKey,
+  )
+  expect(ownerOf({ tenantId: 'u', principalId: 'a', personKey: key })).not.toBe(
+    byKey,
+  )
 })
 
 /** Answers every read with the text of whoever is signed in as it arrives. */
@@ -331,9 +448,7 @@ test('a read answered for the next person is neither shown nor cached for the fi
   expect(container.textContent).not.toContain('bob')
   expect(cached()).not.toContain('bob')
 
-  await waitFor(() =>
-    container.textContent.includes('The signed-in account changed.'),
-  )
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
   await waitFor(() => container.textContent.includes('bob held text'))
   expect(container.textContent).not.toContain('alice')
   // Nothing read for the earlier person is kept.

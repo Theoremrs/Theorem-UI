@@ -25,16 +25,35 @@ export const personalKeys = (owner: string) => ({
     ['personal-context', owner, 'revision', documentId, position] as const,
 })
 
-/** Who a session belongs to, as one comparable string. */
-export const ownerOf = (
-  session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>>,
-) => JSON.stringify([session.tenantId ?? '', session.principalId ?? ''])
+/** A `personKey` as the engine writes one: `sha256:` and 64 lowercase hex. */
+const PERSON_KEY = /^sha256:[0-9a-f]{64}$/
+
+/**
+ * Who a session belongs to, as one comparable string. `principalId` names the
+ * credential, so a token refresh changes it; `personKey` names the person and is
+ * used when the engine sends it. A `personKey` of any other shape counts as not
+ * sent: a constant or an empty value could be the same for two people. The two
+ * kinds are tagged, so one can never equal the other.
+ */
+export function ownerOf({
+  tenantId = '',
+  principalId = '',
+  personKey,
+}: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>> & {
+  personKey?: unknown
+}) {
+  return JSON.stringify(
+    typeof personKey === 'string' && PERSON_KEY.test(personKey)
+      ? [tenantId, 'person', personKey]
+      : [tenantId, 'principal', principalId],
+  )
+}
 
 /** A write that never left this browser. */
 export class NotSent extends Error {}
 
 export class AccountChanged extends NotSent {
-  constructor(message = 'The signed-in account changed, so nothing was sent.') {
+  constructor(message = 'Your sign-in changed, so nothing was sent.') {
     super(message)
   }
 }
@@ -84,7 +103,7 @@ async function readFor<T>(owner: string, read: () => Promise<T>): Promise<T> {
     // Tells the screen, which moves to whoever is signed in now.
     void bootstrap(true).catch(() => undefined)
     throw new AccountChanged(
-      'The signed-in account changed, so that answer was discarded.',
+      'Your sign-in changed, so that answer was discarded.',
     )
   }
   const answer = await read().catch(async (error: unknown) => {
