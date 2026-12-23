@@ -167,6 +167,28 @@ function watchLeaving(): void {
 const pageOf = (field: Element) => field.closest('[data-note-page]')
 const blockOf = (field: Element) => field.closest<HTMLElement>('.ce-block')?.dataset.id ?? null
 
+/**
+ * Text a field that writes only when left holds, kept while its block is drawn again (another writer, an undo):
+ * the new field of the same note, block and label takes it, still unwritten, so it is neither lost nor sent
+ * half-typed. A block that is gone leaves it unclaimed, and it lapses.
+ */
+interface Unsent {
+  text: string
+  readonly input: HTMLInputElement
+  /** When the field was removed from the page (null while it is there). */
+  removedAt: number | null
+}
+const unsent = new WeakMap<Element, Map<string, Unsent>>()
+const unsentOf = (field: HTMLInputElement): Map<string, Unsent> | null => {
+  const page = pageOf(field)
+  if (page === null) return null
+  let kept = unsent.get(page)
+  if (kept === undefined) unsent.set(page, (kept = new Map()))
+  return kept
+}
+const unsentKey = (field: HTMLInputElement, label: string) => `${blockOf(field) ?? ''}|${label}`
+let anyUnsent = 0
+
 function FieldInput({
   value,
   label,
@@ -197,12 +219,55 @@ function FieldInput({
     pending: () =>
       input.current !== null && input.current.value !== latest.current.value && input.current.value !== offered.current,
     flush: () => {
-      const next = input.current?.value
+      const field = input.current
+      if (field !== null && whenLeft) unsentOf(field)?.delete(unsentKey(field, label))
+      const next = field?.value
       if (next === undefined || next === latest.current.value) return
       offered.current = next
       latest.current.onCommit(next)
     },
   })
+  // The text a field that writes only when left holds is remembered for the redraw of its block, and the
+  // field's removal is noted.
+  useEffect(() => {
+    const field = input.current
+    if (!whenLeft || field === null) return
+    return () => {
+      const entry = unsentOf(field)?.get(unsentKey(field, label))
+      if (entry !== undefined && entry.input === field) entry.removedAt = Date.now()
+    }
+  }, [label, whenLeft])
+  // A field made in place of one removed with text in it takes that text, unwritten and counted as such.
+  useEffect(() => {
+    const field = input.current
+    if (!whenLeft || field === null || anyUnsent === 0) return
+    const start = Date.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const take = () => {
+      if (Date.now() - start > REDRAW_MS) return
+      if (!field.isConnected) {
+        timer = setTimeout(take, 50)
+        return
+      }
+      const kept = unsentOf(field)
+      const entry = kept?.get(unsentKey(field, label))
+      if (kept === null || entry === undefined || entry.input === field) return
+      if (entry.input.isConnected) {
+        timer = setTimeout(take, 50)
+        return
+      }
+      if (entry.removedAt !== null && Date.now() - entry.removedAt > REDRAW_MS) {
+        kept.delete(unsentKey(field, label))
+        return
+      }
+      kept.delete(unsentKey(field, label))
+      if (entry.text === field.value) return
+      field.value = entry.text
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    timer = setTimeout(take, 0)
+    return () => clearTimeout(timer)
+  }, [label, whenLeft])
   // A field made when the redraw of its block took the person's focus from its twin (same note, block and
   // label) takes it and the caret.
   useEffect(() => {
@@ -241,11 +306,17 @@ function FieldInput({
         'w-full bg-transparent text-sm outline-none placeholder:text-ink-muted',
         className,
       )}
-      onInput={(event) =>
-        event.currentTarget.dispatchEvent(
-          new CustomEvent('page-hold-edit', { bubbles: true, detail: source.current }),
-        )
-      }
+      onInput={(event) => {
+        const field = event.currentTarget
+        if (whenLeft) {
+          const kept = unsentOf(field)
+          if (kept !== null) {
+            kept.set(unsentKey(field, label), { text: field.value, input: field, removedAt: null })
+            anyUnsent += 1
+          }
+        }
+        field.dispatchEvent(new CustomEvent('page-hold-edit', { bubbles: true, detail: source.current }))
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           forgetReturning()

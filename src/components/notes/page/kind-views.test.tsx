@@ -302,6 +302,69 @@ describe("Notes' own kinds in the page editor", () => {
     await waitFor(() => states.at(-1) === 'saved', { timeout: 8000 })
   }, 30000)
 
+  describe('an address half-typed while another writer redraws its block', () => {
+    const remoteTitle = (opened: Awaited<ReturnType<typeof openPageDocument>>, title: string) => {
+      const peer = A.clone(opened.session.doc)
+      const next = A.change(peer, (d: any) => {
+        d.blocks.web.attrs.title = title
+      })
+      act(() => opened.session.importRemote(A.saveSince(next, A.getHeads(peer))))
+    }
+    const typeAddress = async (field: HTMLInputElement, text: string) =>
+      act(async () => {
+        field.focus()
+        field.value = text
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+    test('keeps what was typed, unwritten, in the redrawn field', async () => {
+      const { server, container, deps } = await open(true, filesPage(), 'bad')
+      const opened = await openPageDocument(DOCUMENT, deps)
+      const field = () => view(container, 'web')!.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+      await typeAddress(field(), 'https://example.o')
+      remoteTitle(opened, 'A new title')
+      await waitFor(() => String(blockView(opened.session.doc, 'web').attrs.title) === 'A new title', { timeout: 5000 })
+      await new Promise((done) => setTimeout(done, 1500))
+      expect(field().value).toBe('https://example.o')
+      // Not sent half-typed, and still counted as unsaved.
+      expect(String(blockView(server.doc, 'web').attrs.url)).toBe('https://a.example/x')
+    }, 30000)
+
+    test('the note says saving until the field is left, then saved', async () => {
+      const states: string[] = []
+      const { server, container, deps } = await open(true, filesPage(), 'bad', (_id, state) => states.push(state))
+      const opened = await openPageDocument(DOCUMENT, deps)
+      const field = () => view(container, 'web')!.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+      await typeAddress(field(), 'https://example.o')
+      // Another writer in this tab, whose write is sent (the page keeps its own text for the field).
+      act(() => {
+        opened.owner.edit('another writer', (session) => session.setAttrs('web', { url: 'https://b.example/y' }, opened.capabilities))
+      })
+      await waitFor(() => String(blockView(opened.session.doc, 'web').attrs.url) === 'https://b.example/y', { timeout: 5000 })
+      await new Promise((done) => setTimeout(done, 3000))
+      expect(states.at(-1)).toBe('saving')
+      // The caret is back in the field (the redraw took it): leaving it writes what was typed.
+      expect(document.activeElement).toBe(field())
+      await act(async () => field().blur())
+      await waitFor(() => String(blockView(server.doc, 'web').attrs.url) === 'https://example.o/', { timeout: 5000 })
+      await waitFor(() => states.at(-1) === 'saved', { timeout: 8000 })
+    }, 40000)
+
+    test('a block that is gone leaves nothing to keep', async () => {
+      const { container, deps } = await open(true, filesPage(), 'bad')
+      const opened = await openPageDocument(DOCUMENT, deps)
+      const field = () => view(container, 'web')?.querySelector<HTMLInputElement>('input[aria-label="Address"]')
+      await typeAddress(field()!, 'https://example.o')
+      act(() => {
+        opened.owner.edit('another writer', (session) => session.trashBlock('web'))
+      })
+      await waitFor(() => view(container, 'web') === null, { timeout: 5000 })
+      await new Promise((done) => setTimeout(done, 1500))
+      // No field of that block, no unsaved text for it: the note settles.
+      expect(container.querySelector('input[value="https://example.o"]')).toBeNull()
+    }, 30000)
+  })
+
   test('adding a row builds on the grid the page holds, not the one first drawn', async () => {
     const { server, container, deps } = await open()
     // The editor's own open page: what another writer in this tab (a highlight, a restore) changes.
