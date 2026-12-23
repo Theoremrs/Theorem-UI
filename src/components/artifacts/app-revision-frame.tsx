@@ -20,6 +20,7 @@ import type {
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
+import { RevisionNotReady } from '@/components/blocks/revision-not-ready'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
 import { SOURCE_TYPE } from '@/lib/blocks/app-source'
 import { digestBytes } from '@/lib/blocks/artifact-runtime'
@@ -215,6 +216,14 @@ export function PinnedAppFrame({
     () => detectExplicitReadinessPolicy(artifact.content),
     [artifact.content],
   )
+  const [stalled, setStalled] = useState<SwapStatusSnapshot['stalled']>()
+  const swapped = useCallback(
+    (status: SwapStatusSnapshot) => {
+      setStalled(status.stalled)
+      onSwapStatus?.(status)
+    },
+    [onSwapStatus],
+  )
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src || !host)
     return (
@@ -226,6 +235,7 @@ export function PinnedAppFrame({
     doubleBuffer ?? (interactive && artifact.content.includes(SOURCE_TYPE))
   return (
     <div inert={!interactive} className={className}>
+      {stalled && <RevisionNotReady stalled={stalled} />}
       <BlockFrame
         src={page.src}
         host={host}
@@ -238,7 +248,7 @@ export function PinnedAppFrame({
         candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
         onActivated={onActivated}
         onStandbyFailed={onStandbyFailed}
-        onSwapStatus={onSwapStatus}
+        onSwapStatus={swapped}
         // Keep the host look current and register interactive frames with runningApps (`app.control`).
         onConnection={onConnection}
       />

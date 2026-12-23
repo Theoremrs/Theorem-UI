@@ -370,6 +370,12 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
 
+  A new revision that has not reported ready after ten seconds is not swapped
+  in. The page says the current version is still running and offers to open the
+  new one anyway; opening it that way carries over what it can, claims nothing
+  about its readiness, and may lose progress. A revision that reports ready
+  before the person chooses takes over as usual.
+
 - **Running.** An app runs when it is opened: opening it counts as the Run.
   A change to any file in its folder reloads it.
 - **One page.** An app is one page. Following a link to another of its pages
