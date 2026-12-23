@@ -128,7 +128,7 @@ test.each([429, 500])(
       },
     })
     expect(describeError(error, 'document')).toBe(
-      "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in RUSTY_RED_TENANT_CONFIG_PATH or RUSTY_RED_TENANT_CONFIG_JSON if it has one, which wins. Then restart the server. Reference: doc-full",
+      "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in the tenant config if it has one, which wins. Then restart the server. Reference: doc-full",
     )
     expect(isStorageLimit(error)).toBe(true)
   },

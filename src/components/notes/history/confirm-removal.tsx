@@ -12,7 +12,11 @@ import {
   AlertDialogTitle,
 } from '@/components/coss/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { describeError, isStorageLimit } from '@/lib/theorem/client'
+import {
+  describeError,
+  errorReference,
+  isStorageLimit,
+} from '@/lib/theorem/client'
 import {
   useDeleteForever,
   useEmptyTrash,
@@ -20,9 +24,11 @@ import {
 
 /** Why the request was refused, when nothing is left to try it on. */
 function spentError(error: unknown) {
-  return isStorageLimit(error)
+  const message = isStorageLimit(error)
     ? 'Theorem reported that it has reached its storage limit, but the Trash was emptied.'
-    : 'The server reported an error, but the Trash was emptied.'
+    : 'The request failed, but the Trash was emptied.'
+  const reference = errorReference(error)
+  return reference ? `${message} Reference: ${reference}` : message
 }
 
 function Confirm({
