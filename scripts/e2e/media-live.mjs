@@ -111,7 +111,7 @@ if (LIVE) {
   before = keyFigures(data)
   write('key-before.json', before)
   say(
-    "note: the engine sends its image request directly, not through the proxy (its HTTP client reads no proxy settings; a dry run measures it). The proxy counts chat tunnels and directory reads; the image is bounded by one approval, the quote's ceiling and the key's own limit, and counted by the engine's records.",
+    'The proxy sees the destinations of HTTPS tunnels. Check the engine records for request counts and the capped key for actual spend.',
   )
   say(
     `cap enforced by the key itself: limit $${before.limit}, used $${before.usage}, $${before.limit_remaining} left, never resetting`,
@@ -383,7 +383,11 @@ async function main() {
   // Approve as the person, and close the tab as soon as the start is accepted. From here
   // on money may be spent, and nothing is retried.
   guard.phase('image-run')
-  say('approving: this is the one paid image request')
+  say(
+    DRY
+      ? 'approving one local image request with no charge'
+      : 'approving one paid image request',
+  )
   const started = page.waitForResponse((response) =>
     response.url().endsWith('/program-runs'),
   )
@@ -516,10 +520,10 @@ async function main() {
     `the guard saw ${seen.chat} chat, ${seen.image} image and ${seen.directory} directory requests and ${seen.tunnels} tunnels`,
   )
   if (DRY)
-    say(
-      provider.requests === seen.image
-        ? 'the engine sent its image request through the proxy'
-        : `WARNING: the engine sent its image request WITHOUT the proxy (stand-in provider saw ${provider.requests}, the guard ${seen.image}): the proxy cannot count or refuse the paid request, the engine's records and the key are the count`,
+    check(
+      'the proxy observed the single image request received by the local provider',
+      provider.requests === 1 && seen.image === provider.requests,
+      `provider saw ${provider.requests}, guard saw ${seen.image}`,
     )
   // Live, the engine may ask for openrouter.ai:443 and nothing else, so nothing is refused.
   // In a dry run it asks for the same directory and is turned away, which is the guard
