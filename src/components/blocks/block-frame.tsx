@@ -175,6 +175,32 @@ export async function handoffStandbyState(
       }`,
     }
   }
+  // A new revision may register its adopter a little after it first renders.
+  // After waiting for it the state is read again, as the swap will find it.
+  try {
+    const { waited } = await withTimeout(
+      call<SandboxMethods, 'frame.await_adopter'>(
+        standbyRpc,
+        'frame.await_adopter',
+        {},
+      ),
+      3000,
+      () => ({ waited: false }),
+    )
+    if (waited)
+      snapshot =
+        (await withTimeout(
+          call<SandboxMethods, 'frame.export_state'>(
+            activeRpc,
+            'frame.export_state',
+            {},
+          ),
+          2000,
+          () => null,
+        )) ?? snapshot
+  } catch {
+    // An older bridge is asked to adopt at once.
+  }
   try {
     const outcome = await call<SandboxMethods, 'frame.adopt_state'>(
       standbyRpc,
@@ -529,6 +555,7 @@ export function BlockFrame({
     let explicitReadyObserved = false
     let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
     let layoutSeen = false
+    let loaded = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const STANDBY_SETTLE_MS = 180
 
@@ -539,7 +566,9 @@ export function BlockFrame({
         controller.markLayoutReady(slotId)
         return
       }
-      if (settleTimer !== undefined) return
+      // An App's scripts may not have run at its first layout report, so its
+      // replacement waits for the document to load.
+      if (!loaded || settleTimer !== undefined) return
       // Compatibility startup window for ordinary HTML/React apps that do not
       // declare explicit scene readiness. 3D/procedural scenes disable this path.
       settleTimer = setTimeout(() => {
@@ -664,6 +693,14 @@ export function BlockFrame({
     )
     connectionRef = connection
 
+    frame.addEventListener(
+      'load',
+      () => {
+        loaded = true
+        scheduleFallbackLayoutReady()
+      },
+      { once: true },
+    )
     frame.src = src
     parent.append(wrapper)
     const presented = followPresentation(

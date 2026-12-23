@@ -656,6 +656,11 @@ export interface SandboxMethods {
     result: FrameHandoffSnapshot | null
   }
   /** Adopt live state exported from the active frame before atomic standby swap. */
+  /** Waits, briefly, for the App to register an adopter before it is asked. */
+  'frame.await_adopter': {
+    params: Record<string, never>
+    result: { waited: boolean }
+  }
   'frame.adopt_state': {
     params: { snapshot: FrameHandoffSnapshot }
     result: FrameHandoffAdoptionResult

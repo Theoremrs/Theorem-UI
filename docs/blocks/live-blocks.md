@@ -362,7 +362,10 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   that fails leaves the old frame as it was. The page relays the person's place
   in form fields from the old frame to the new one (changed fields, focus,
   caret, scroll; never password, file or hidden inputs), reading only its shape
-  and size. Everything else the App holds, canvas and game state included,
+  and size. A new revision with no `theorem:readiness` tag takes over only once
+  its document has loaded; it has about two seconds more to register an adopter,
+  and a field it renders within five seconds still gets what the person typed,
+  unless they have typed there since. Everything else the App holds, canvas and game state included,
   starts again unless it registers `theorem.handoff.registerExporter` and
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).

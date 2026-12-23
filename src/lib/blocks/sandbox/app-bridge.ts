@@ -90,6 +90,9 @@ type LiveConstructionHandler = (
 
 let handoffExporter: HandoffExporter | undefined
 let handoffAdopter: HandoffAdopter | undefined
+/** How long a new revision has to register the adopter an old one's state waits for. */
+const ADOPTER_WAIT_MS = 2000
+const adopterWaiters = new Set<() => void>()
 let handoffDeltaExporter: HandoffDeltaExporter | undefined
 let handoffDeltaApplier: HandoffDeltaApplier | undefined
 let liveConstructionHandler: LiveConstructionHandler | undefined
@@ -185,6 +188,23 @@ const context = connectToPage().then((port) => {
     if (!handoffExporter) return null
     return await handoffExporter()
   })
+  serve<SandboxMethods, 'frame.await_adopter'>(
+    rpc,
+    'frame.await_adopter',
+    async () => {
+      if (handoffAdopter) return { waited: false }
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer)
+          adopterWaiters.delete(done)
+          resolve()
+        }
+        const timer = setTimeout(done, ADOPTER_WAIT_MS)
+        adopterWaiters.add(done)
+      })
+      return { waited: true }
+    },
+  )
   serve<SandboxMethods, 'frame.adopt_state'>(
     rpc,
     'frame.adopt_state',
@@ -201,7 +221,9 @@ const context = connectToPage().then((port) => {
           : { ok: true, summary: 'No adopter registered; optional handoff skipped.' }
       }
       try {
-        return await handoffAdopter(snapshot)
+        const outcome = await handoffAdopter(snapshot)
+        if (outcome.ok) place.adopted()
+        return outcome
       } catch (error) {
         return {
           ok: false,
@@ -726,6 +748,10 @@ const theorem = {
    * The adopter runs in the new frame before it is shown, applies the payload
    * and returns `{ ok: true }`; `{ ok: false, reason }` keeps the old frame
    * running. Set `required: true` to refuse a revision that cannot adopt.
+   * Register both as the App starts: a new revision is given about two seconds
+   * after it loads to register its adopter. To say when it may take over, add
+   * `<meta name="theorem:readiness" content="explicit">` and call
+   * `readyForInteraction()`.
    */
   handoff: {
     registerExporter: (exporter: HandoffExporter): (() => void) => {
@@ -736,6 +762,7 @@ const theorem = {
     },
     registerAdopter: (adopter: HandoffAdopter): (() => void) => {
       handoffAdopter = adopter
+      for (const done of adopterWaiters) done()
       return () => {
         if (handoffAdopter === adopter) handoffAdopter = undefined
       }

@@ -511,6 +511,8 @@ const ui: CapabilityRecord = {
         '})',
         '```',
         '',
+        'Say when the new revision may take over. Add `<meta name="theorem:readiness" content="explicit">` to the document head, and call `window.theorem.readyForInteraction()` once the App has rendered and registered its handoff. Without the tag the host takes over shortly after the document loads, and waits about two seconds more for an adopter. With the tag, the call is required: until it comes, the old revision stays on screen. A 3D or procedural scene uses `content="scene"` and reports `stateRestored`, `subjectRendered` and `firstSubjectRendered` in that call.',
+        '',
         'The exporter runs in the old frame just before the swap and returns JSON, or null when there is nothing to keep. The adopter runs in the new frame before it is shown; it may be async, and draws the restored state before it answers. `{ ok: false, reason }` keeps the old revision on screen. A snapshot with `required: true` also refuses a revision that registers no adopter. Keep the `schema` name from one revision to the next, and read an older one where you can.',
       ].join('\n'),
     },

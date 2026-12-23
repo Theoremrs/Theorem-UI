@@ -250,3 +250,71 @@ test('the keyboard is not moved once the person has used the new document', () =
 
   expect(document.activeElement).toBe(field('#b'))
 })
+
+/** Long enough for a late render to be noticed. */
+const noticed = () => new Promise((resolve) => setTimeout(resolve, 80))
+
+/** As the App rendering after the swap. */
+const render = (html: string) => {
+  document.body.insertAdjacentHTML('beforeend', html)
+  return noticed()
+}
+
+test('a field rendered after the swap still gets the text and the keyboard', async () => {
+  const old = revision('<input id="note">')
+  type('#note', 'kept for later')
+  field('#note').focus()
+  field('#note').setSelectionRange(1, 4)
+
+  patch(old, '<p>loading</p>')
+  await render('<input id="note">')
+
+  const next = field('#note')
+  expect(next.value).toBe('kept for later')
+  expect(document.activeElement).toBe(next)
+  expect([next.selectionStart, next.selectionEnd]).toEqual([1, 4])
+})
+
+test('a late field is not written over what the person typed in it', async () => {
+  const old = revision('<input id="note">')
+  type('#note', 'older')
+
+  patch(old, '')
+  document.body.innerHTML = '<input id="note">'
+  type('#note', 'newer')
+  await noticed()
+
+  expect(field('#note').value).toBe('newer')
+})
+
+test('after a handoff, a late field keeps what the App restored into it', async () => {
+  const old = revision('<input id="restored"><input id="empty">')
+  type('#restored', 'typed')
+  type('#empty', 'typed too')
+
+  // The bridge says so once the adopter has answered; restore comes after.
+  const place = old.read()
+  const next = revision('')
+  next.adopted()
+  next.restore(place)
+  await render('<input id="restored" value="from handoff"><input id="empty">')
+
+  expect(field('#restored').value).toBe('from handoff')
+  expect(field('#empty').value).toBe('typed too')
+})
+
+test('a choice is made once the list has loaded it', async () => {
+  const old = revision(
+    '<select id="pick"><option>one</option><option>two</option></select>',
+  )
+  const pick = field<HTMLSelectElement>('#pick')
+  pick.value = 'two'
+  pick.dispatchEvent(new Event('change', { bubbles: true }))
+
+  patch(old, '<select id="pick"></select>')
+  field<HTMLSelectElement>('#pick').innerHTML =
+    '<option>one</option><option>two</option>'
+  await noticed()
+
+  expect(field<HTMLSelectElement>('#pick').value).toBe('two')
+})

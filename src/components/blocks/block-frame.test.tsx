@@ -148,3 +148,36 @@ test('a holder that publishes after the frame has loaded still decides its recta
   await waitFor(() => iframeOf(container).style.height === '520px')
   frame.close()
 })
+
+test('a replacement with no readiness tag takes over only once its document has loaded', async () => {
+  const app = (src: string) => (
+    <BlockFrame src={src} host={bridge} title="App" doubleBuffer />
+  )
+  const bridge = host()
+  const { container, rerender } = await render(
+    app('https://blocks.test/v1.html'),
+  )
+  const first = await resized(container, { height: 300 })
+  const old = iframeOf(container)
+
+  await rerender(app('https://blocks.test/v2.html'))
+  const standby = '[data-slot=block-frame-standby] iframe'
+  const next = await connectAppFrame(container, standby)
+  await act(() =>
+    call<PageMethods, 'frame.resize'>(next.rpc, 'frame.resize', {
+      height: 300,
+    }),
+  )
+  // Its bridge and layout report first; its scripts may not have run yet.
+  const settled = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 400)))
+  await settled()
+  expect(old.isConnected).toBe(true)
+
+  await act(async () => {
+    container.querySelector(standby)!.dispatchEvent(new Event('load'))
+  })
+  await waitFor(() => !old.isConnected)
+  first.close()
+  next.close()
+})

@@ -25,6 +25,8 @@ const VALUE_INPUTS = new Set([
   'week',
 ])
 const PRIVATE_AUTOCOMPLETE = /password|one-time-code|\bcc-/i
+/** How long what the new revision has not rendered yet is waited for. */
+const LATE_MS = 5000
 
 interface Found {
   element: Field
@@ -192,14 +194,33 @@ function write(one: Found, value: string): void {
   element.dispatchEvent(new view.Event('change', { bubbles: true }))
 }
 
-/** The one field `entry` names, or none: a missing or repeated match carries nothing. */
-function matching(entry: PlaceField, fields: Array<Found>): Found | undefined {
+/**
+ * Whether a field holds nothing anyone chose: empty, unticked, or a list still
+ * on its first or default option.
+ */
+function blank({ element, kind }: Found, current: string): boolean {
+  if (kind === 'input:checkbox') return current === 'false'
+  if (tag(element) !== 'select') return current === ''
+  return [...(element as HTMLSelectElement).options].every(
+    (option, index) =>
+      // `selected` as an attribute is what `defaultSelected` reads.
+      option.selected === option.hasAttribute('selected') ||
+      (option.selected && index === 0),
+  )
+}
+
+/**
+ * The one field `entry` names; null when the match is repeated or of another
+ * type, which carries nothing; undefined while there is none to match.
+ */
+function matching(
+  entry: PlaceField,
+  fields: Array<Found>,
+): Found | null | undefined {
   for (const key of entry.keys) {
     const found = fields.filter((one) => one.keys.includes(key))
     if (found.length === 0) continue
-    return found.length === 1 && found[0]!.kind === entry.kind
-      ? found[0]
-      : undefined
+    return found.length === 1 && found[0]!.kind === entry.kind ? found[0] : null
   }
   return undefined
 }
@@ -226,12 +247,17 @@ export function keepPlace(
   byPerson: (event: Event) => boolean = (event) => event.isTrusted,
 ) {
   const changed = new WeakSet<Element>()
+  // Changed by the person in this document, so nothing is carried over it.
+  const typed = new WeakSet<Element>()
   // Once a password, a field stays unread: a "show password" switch makes it text.
   const secret = new WeakSet<Element>()
   const initial = new WeakMap<Element, string>()
   const written = new WeakMap<Element, string>()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
   let used = false
+  let wantsFocus = false
+  let adopted = false
+  let stopWaiting = () => {}
 
   const noteSecret = (target: EventTarget | null) => {
     const element = target as HTMLInputElement | null
@@ -239,7 +265,9 @@ export function keepPlace(
   }
   const note = (event: Event) => {
     noteSecret(event.target)
-    if (byPerson(event)) changed.add(event.target as Element)
+    if (!byPerson(event)) return
+    changed.add(event.target as Element)
+    typed.add(event.target as Element)
   }
   const engaged = (event: Event) => {
     if (byPerson(event)) used = true
@@ -257,6 +285,20 @@ export function keepPlace(
   const remember = (fields: Array<Found>) => {
     for (const one of fields)
       if (!initial.has(one.element)) initial.set(one.element, holds(one))
+  }
+
+  /** Puts the keyboard where it was, unless the person has used this document. */
+  const giveFocus = () => {
+    const next = focusing
+    focusing = undefined
+    if (!next || used || !next.element.isConnected) return
+    next.element.focus({ preventScroll: true })
+    if (!next.entry) return
+    select(next.element, next.entry.selection)
+    if (next.entry.scroll) {
+      next.element.scrollTop = next.entry.scroll.top
+      next.element.scrollLeft = next.entry.scroll.left
+    }
   }
 
   return {
@@ -320,82 +362,139 @@ export function keepPlace(
       return place
     },
 
+    /** The App has restored its own state, so a field it renders later may hold it. */
+    adopted(): void {
+      adopted = true
+    },
+
     /**
      * Writes `place` into this document. A field the App has set since it was
      * remembered (its handoff, say) keeps what the App set, unless that is what
-     * the old frame held at `before`, when the handoff was taken.
+     * the old frame held at `before`, when the handoff was taken. What is not
+     * rendered yet is waited for, and never written over the person's typing.
      */
     restore(place: PlaceView, before?: PlaceView): void {
-      const fields = fieldsOf(document)
-      remember(fields)
-      const found = (view: PlaceView) =>
-        view.fields.flatMap((entry) => {
-          const one = matching(entry, fields)
-          return one ? [{ entry, one }] : []
-        })
-      const earlier = new Map<Element, Set<string>>()
-      for (const { entry, one } of found(before ?? { fields: [] })) {
-        const value = wanted(one, entry)
-        if (value === null) continue
-        const group =
-          one.kind === 'input:radio'
-            ? radiosWith(one.element as HTMLInputElement)
-            : [one.element]
-        for (const element of group)
-          earlier.set(element, (earlier.get(element) ?? new Set()).add(value))
-      }
-      const matches = found(place)
+      stopWaiting()
       focusing = undefined
       used = false
-      for (const { entry, one } of matches) {
-        const { element } = one
-        // Two entries on one field would be a guess.
-        if (matches.filter((match) => match.one === one).length > 1) continue
-        if (element.disabled || secret.has(element)) continue
-        const value = wanted(one, entry)
-        const current = holds(one)
-        if (
-          value !== null &&
-          !(element as HTMLInputElement).readOnly &&
-          (current === initial.get(element) ||
+      wantsFocus = false
+      let pending = place.fields
+      let focus = place.focus
+      let scroll = place.scroll
+      const taken = new Set<Element>()
+
+      const attempt = (late: boolean) => {
+        const fields = fieldsOf(document)
+        remember(fields)
+        const earlier = new Map<Element, Set<string>>()
+        for (const entry of before?.fields ?? []) {
+          const one = matching(entry, fields)
+          const value = one ? wanted(one, entry) : null
+          if (!one || value === null) continue
+          const group =
+            one.kind === 'input:radio'
+              ? radiosWith(one.element as HTMLInputElement)
+              : [one.element]
+          for (const element of group)
+            earlier.set(element, (earlier.get(element) ?? new Set()).add(value))
+        }
+        const found = pending.map((entry) => ({
+          entry,
+          one: matching(entry, fields),
+        }))
+        const waiting: Array<PlaceField> = []
+        for (const { entry, one } of found) {
+          if (one === undefined) waiting.push(entry)
+          if (!one) continue
+          const { element } = one
+          // Two entries on one field would be a guess.
+          if (found.filter((other) => other.one === one).length > 1) continue
+          if (taken.has(element) || secret.has(element)) continue
+          const value = wanted(one, entry)
+          // Disabled, or a list without the choice yet: it may still be loading.
+          if (
+            element.disabled ||
+            (value === null && entry.changed && tag(element) === 'select')
+          ) {
+            waiting.push(entry)
+            continue
+          }
+          taken.add(element)
+          const group =
+            one.kind === 'input:radio'
+              ? radiosWith(element as HTMLInputElement)
+              : [element]
+          if (group.some((member) => typed.has(member))) continue
+          const current = holds(one)
+          const untouched =
             current === written.get(element) ||
-            earlier.get(element)?.has(current))
-        ) {
-          if (current !== value) write(one, value)
-          written.set(element, holds(one))
-          changed.add(element)
+            earlier.get(element)?.has(current) ||
+            (late && blank(one, current)) ||
+            (current === initial.get(element) && !(late && adopted))
+          if (
+            value !== null &&
+            !(element as HTMLInputElement).readOnly &&
+            untouched
+          ) {
+            if (current !== value) write(one, value)
+            written.set(element, holds(one))
+            changed.add(element)
+          }
+          select(element, entry.selection)
+          if (entry.scroll) {
+            element.scrollTop = entry.scroll.top
+            element.scrollLeft = entry.scroll.left
+          }
+          if (!entry.focused) continue
+          focusing = { element, entry }
+          // Shown already: the keyboard follows a field rendered this late.
+          if (late && wantsFocus && document.hasFocus()) giveFocus()
         }
-        if (entry.focused) focusing = { element, entry }
-        select(element, entry.selection)
-        if (entry.scroll) {
-          element.scrollTop = entry.scroll.top
-          element.scrollLeft = entry.scroll.left
+        pending = waiting
+        const target = focus && document.getElementById(focus.id)
+        if (focus && target && tag(target) === focus.tag) {
+          focus = undefined
+          focusing = { element: target }
+          if (late && wantsFocus && document.hasFocus()) giveFocus()
         }
+        const page = document.scrollingElement
+        if (scroll && page && !page.scrollTop && !page.scrollLeft && !used) {
+          page.scrollTop = scroll.top
+          page.scrollLeft = scroll.left
+          // A page not tall enough yet does not move.
+          if (page.scrollTop || page.scrollLeft) scroll = undefined
+        } else scroll = undefined
       }
-      const focus = place.focus
-      if (focus) {
-        const element = document.getElementById(focus.id)
-        if (element && tag(element) === focus.tag) focusing = { element }
-      }
-      const page = document.scrollingElement
-      if (place.scroll && page && !page.scrollTop && !page.scrollLeft) {
-        page.scrollTop = place.scroll.top
-        page.scrollLeft = place.scroll.left
+
+      const left = () => pending.length > 0 || Boolean(focus) || Boolean(scroll)
+      attempt(false)
+      if (!left()) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const observer = new document.defaultView!.MutationObserver(() => {
+        timer ??= setTimeout(() => {
+          timer = undefined
+          attempt(true)
+          if (!left()) stopWaiting()
+        }, 50)
+      })
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled'],
+      })
+      const deadline = setTimeout(() => stopWaiting(), LATE_MS)
+      stopWaiting = () => {
+        observer.disconnect()
+        clearTimeout(timer)
+        clearTimeout(deadline)
       }
     },
 
     /** Puts the keyboard where it was, unless the person has already used this document. */
     focus(): void {
-      const next = focusing
-      focusing = undefined
-      if (!next || used || !next.element.isConnected) return
-      next.element.focus({ preventScroll: true })
-      if (!next.entry) return
-      select(next.element, next.entry.selection)
-      if (next.entry.scroll) {
-        next.element.scrollTop = next.entry.scroll.top
-        next.element.scrollLeft = next.entry.scroll.left
-      }
+      wantsFocus = true
+      giveFocus()
     },
   }
 }
