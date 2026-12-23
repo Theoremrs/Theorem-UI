@@ -1098,6 +1098,78 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     return true
   }
 
+
+  /**
+   * Enter on an empty item leaves the list, and so does Backspace in an empty first item: the item becomes a paragraph
+   * (after the list at its end, between two lists in its middle, before it at its start; the block's own kind
+   * when it was the only one). One undo step; the text after the item keeps its marks and flags. True when it did.
+   */
+  function leaveList(key: string): boolean {
+    const capabilities = options.capabilities
+    const selection = holder.ownerDocument.getSelection()
+    const anchor = selection?.anchorNode ?? null
+    const element = anchor instanceof Element ? anchor : (anchor?.parentElement ?? null)
+    const item = element?.closest<HTMLElement>('li')
+    if (capabilities === undefined || selection === null || !selection.isCollapsed || item === null || item === undefined) return false
+    if (!redactor.contains(item) || fromElement(item).text !== '') return false
+    const id = blockOf(item)
+    if (id === null || !known(id)) return false
+    const view0 = blockView(session.doc, id)
+    if (view0.kind !== 'list' && view0.kind !== 'checklist') return false
+    const lines = [...(item.parentElement?.children ?? [])].filter((child) => child.tagName === 'LI')
+    const at = lines.indexOf(item)
+    if (at < 0 || (key === 'Backspace' && at !== 0)) return false
+    flush(true)
+    const view = blockView(session.doc, id)
+    const items = view.text.split('\n')
+    if (items.length !== lines.length || items[at] !== '') return false
+    const flags = view.kind === 'checklist' ? checkedFlags(view) : null
+    const start = items.slice(0, at).join('\n').length + (at > 0 ? 1 : 0)
+    const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`
+    const paragraph = newId()
+    try {
+      localStep()
+      session.as(writer, () =>
+        session.batch('leave list', (s) => {
+          if (items.length === 1) {
+            s.changeKind(id, 'paragraph', capabilities)
+          } else if (at === 0) {
+            // The empty first item goes, a paragraph stands before what is left.
+            s.deleteText(id, 0, 1)
+            if (flags !== null) s.setChecked(id, flags.slice(1))
+            const { parent, placement } = scopePlace(s.doc, sliceSpec, 'paragraph', { parent: view.parent, placement: { at: 'before', block: id } })
+            s.createBlock(paragraph, { kind: 'paragraph' }, parent, placement)
+          } else {
+            if (at < items.length - 1) {
+              // What follows the item is a list of its own, after the paragraph.
+              s.splitBlock(id, start + 1, newId(), capabilities, { kind: view.kind, attrs: view.kind === 'list' ? { style: view.attrs.style } : {} })
+            }
+            // The empty item and the line break before it go.
+            const length = s.doc.blocks[id] === undefined ? 0 : blockView(s.doc, id).text.length
+            const from = start - 1
+            s.deleteText(id, from, Math.min(length, start + (at < items.length - 1 ? 1 : 0)) - from)
+            if (flags !== null) s.setChecked(id, flags.slice(0, at))
+            const { parent, placement } = scopePlace(s.doc, sliceSpec, 'paragraph', { parent: view.parent, placement: { at: 'after', block: id } })
+            s.createBlock(paragraph, { kind: 'paragraph' }, parent, placement)
+          }
+        }),
+      )
+    } catch (error) {
+      report(error)
+      return false
+    }
+    const focusId = items.length === 1 ? id : paragraph
+    const place = () => {
+      const block = blocks.getById(focusId)
+      const site = block === null ? null : siteOf(block.holder, 'paragraph')
+      if (site === null) return false
+      placeCaret(site.element, 0, 'paragraph')
+      return true
+    }
+    if (!place()) setTimeout(place, 0)
+    return true
+  }
+
   /**
    * Editor.js answers Enter, Backspace, Delete and Tab for its "current block", and learns which that is from
    * a selectionchange listener it debounces by 180 ms, which fast typing keeps from ever running. A key that
@@ -1213,10 +1285,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) {
       boxFirst()
       nameCurrentBlock()
-      const joined =
-        (event.key === 'Backspace' || event.key === 'Delete') && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
-          ? joinItems(event.key)
-          : false
+      const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+      if ((event.key === 'Enter' || event.key === 'Backspace') && plain && leaveList(event.key)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      const joined = (event.key === 'Backspace' || event.key === 'Delete') && plain ? joinItems(event.key) : false
       if (joined !== false) {
         event.preventDefault()
         event.stopPropagation()

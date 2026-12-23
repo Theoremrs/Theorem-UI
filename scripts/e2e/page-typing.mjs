@@ -93,7 +93,15 @@ const SCENES = [
   { name: 'held-enter', scene: 'plain', keys: [T('Alpha'), HOLD('Enter', 4), T('Omega')] },
   { name: 'held-backspace', scene: 'plain', keys: [T('Alpha'), K('Enter'), T('Beta'), HOLD('Backspace', 6), T('Z')] },
   // A checklist item's check box is not text: what is typed before it, or around it, belongs to the item.
-  { name: 'checklist-lines', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), K('Enter'), T('c')], literal: ['a\nb\n\nc'] },
+  { name: 'checklist-lines', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), K('Enter'), T('c')], rows: ['checklist:a\nb', 'paragraph:c'] },
+  { name: 'list-leave-end', scene: 'plain', keys: [T('- a'), K('Enter'), T('b'), K('Enter'), K('Enter'), T('c')], rows: ['list:a\nb', 'paragraph:c'] },
+  { name: 'ordered-leave-end', scene: 'plain', keys: [T('1. a'), K('Enter'), T('b'), K('Enter'), K('Enter'), T('c')], rows: ['list:a\nb', 'paragraph:c'] },
+  { name: 'list-leave-only', scene: 'plain', keys: [T('- '), K('Enter'), T('Z')], rows: ['paragraph:Z'] },
+  { name: 'list-leave-first', scene: 'plain', keys: [T('- '), K('Backspace'), T('Z')], rows: ['paragraph:Z'] },
+  { name: 'list-leave-middle', scene: 'plain', setup: [T('- aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter'), T('Z')], rows: ['list:aa', 'paragraph:Z', 'list:cc'] },
+  { name: 'list-leave-first-of-many', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), K('ArrowUp'), K('Home'), K('Enter'), K('ArrowUp')], keys: [K('Enter'), T('Z')], rows: ['paragraph:Z', 'list:aa\nbb'] },
+  { name: 'list-leave-undo', scene: 'plain', setup: [T('- aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter')], then: { steps: ['ControlOrMeta+Z'] }, rows: ['list:aa\n\ncc'] },
+  { name: 'checklist-leave-middle', scene: 'plain', setup: [T('[ ] aa'), K('Enter'), T('cc'), K('ArrowUp')], keys: [K('End'), K('Enter'), K('Enter'), T('Z')], rows: ['checklist:aa', 'paragraph:Z', 'checklist:cc'] },
   { name: 'checklist-home', scene: 'plain', keys: [T('[ ] abc'), K('Home'), T('X')], literal: ['Xabc'] },
   { name: 'checklist-home-enter', scene: 'plain', keys: [T('[ ] abc'), K('Home'), K('Enter'), T('X')], literal: ['\nXabc'] },
   { name: 'checklist-split', scene: 'plain', keys: [T('[ ] abcd'), K('ArrowLeft'), K('ArrowLeft'), K('Enter'), T('X')], literal: ['ab\nXcd'] },
@@ -348,6 +356,11 @@ try {
         console.log(`FAIL ${failures.at(-1)}`)
         continue
       }
+    }
+    if (spec.rows !== undefined && JSON.stringify(expected.filter((row, at) => !(at === expected.length - 1 && /^paragraph:$/.test(row)))) !== JSON.stringify(spec.rows)) {
+      failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not ${JSON.stringify(spec.rows)}`)
+      console.log(`FAIL ${failures.at(-1)}`)
+      continue
     }
     if (spec.first !== undefined && !expected[0]?.startsWith(`${spec.first}:`)) {
       failures.push(`${spec.name}: the new block should take the empty line's place, but the page starts ${JSON.stringify(expected)}`)
