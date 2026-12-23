@@ -21,7 +21,7 @@ describe('approval snapshot', () => {
     expect(awaitsDecision(decided)).toBe(false)
     expect(awaitsDecision(closed)).toBe(false)
     expect(outcomeOf(decided)).toBe('Allowed')
-    expect(outcomeOf(closed)).toBe('expired')
+    expect(outcomeOf(closed)).toBe('Not answered')
   })
 
   test('draws only an approval that stood as success', () => {
@@ -33,7 +33,19 @@ describe('approval snapshot', () => {
     expect(settled('complete', false)).toEqual(['Denied', 'neutral'])
     expect(settled('failed', false)).toEqual(['Denied', 'neutral'])
     expect(settled('failed', true)).toEqual(['Failed', 'error'])
-    expect(settled('incomplete')).toEqual(['incomplete', 'neutral'])
+    expect(settled('incomplete')).toEqual(['Not answered', 'neutral'])
+  })
+
+  test('shows the reason the server gives for a request that did not stand', () => {
+    const shown = (status: string, approved: boolean | undefined, reason: string) =>
+      outcomeOf(readApproval(artifact({ approvalId: 'a', toolCallId: 't', status, approved, reason }))!)
+    const replaced = 'A newer request replaced this one.'
+    const unwritten = 'Approved, but the file was not written: it changed after review.'
+    expect(shown('incomplete', undefined, replaced)).toBe(replaced)
+    expect(shown('failed', true, unwritten)).toBe(unwritten)
+    // A decision that stood or was refused is said in its own word.
+    expect(shown('complete', true, replaced)).toBe('Allowed')
+    expect(shown('complete', false, replaced)).toBe('Denied')
   })
 
   test('offers allow and deny when the request names no options', () => {
