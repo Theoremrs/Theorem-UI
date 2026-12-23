@@ -141,10 +141,13 @@ async function mount(routes: FakeRoutes, children: ReactNode = null) {
     'GET /api/chat/v1/projects': () => ({ items: [] }),
     ...routes,
   })
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const queries = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client = queries
   const root = createRootRoute({
     component: () => (
-      <QueryClientProvider client={client}>
+      <QueryClientProvider client={queries}>
         {children}
         <AutomaticRunsDialog />
       </QueryClientProvider>
