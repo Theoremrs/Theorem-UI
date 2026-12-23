@@ -109,6 +109,10 @@ const SCENES = [
   // A table cell holds its own text: typed with real keys, it is written after the pause, with no blur.
   { name: 'table-cell', scene: 'plain', setup: [T('/table'), K('Enter'), { click: 'table input' }], keys: [T('cell text')], fields: '"rows":[["cell text"' },
   { name: 'slash-bare', scene: 'plain', keys: [T('/')], literal: ['/'], menu: true },
+  { name: 'slash-table', scene: 'plain', keys: [T('/table'), K('Enter')], first: 'table' },
+  { name: 'slash-check', scene: 'plain', keys: [T('/check'), K('Enter')], first: 'checklist' },
+  { name: 'slash-diagram', scene: 'plain', keys: [T('/diagram'), K('Enter')], first: 'mermaid' },
+  { name: 'slash-heading', scene: 'plain', keys: [T('/heading'), K('Enter')], first: 'heading' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -324,6 +328,11 @@ try {
         console.log(`FAIL ${failures.at(-1)}`)
         continue
       }
+    }
+    if (spec.first !== undefined && !expected[0]?.startsWith(`${spec.first}:`)) {
+      failures.push(`${spec.name}: the new block should take the empty line's place, but the page starts ${JSON.stringify(expected)}`)
+      console.log(`FAIL ${failures.at(-1)}`)
+      continue
     }
     if (spec.fields !== undefined && !expected.some((row) => row.includes(spec.fields))) {
       failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not ${spec.fields}`)

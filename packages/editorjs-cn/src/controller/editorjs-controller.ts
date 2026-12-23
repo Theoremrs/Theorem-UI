@@ -1575,6 +1575,9 @@ export class EditorJsController implements EditorController {
       if (!replace) index += 1
     }
     if (this.#insertBlock !== undefined) {
+      // The owner reads its page to decide whether an empty line is taken (what was just deleted from the
+      // line is in the page by then), so it is told to have what this editor holds.
+      this.root.dispatchEvent(new Event('editorcn-sync'))
       const last = this.#editor.blocks.getBlockByIndex(index - 1)
       return this.#insertThroughOwner(variant, {
         after: replace ? blockId : (last?.id ?? null),

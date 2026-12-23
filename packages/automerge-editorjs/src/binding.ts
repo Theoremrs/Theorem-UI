@@ -1300,6 +1300,12 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     scheduleObservedFlush()
   }
   holder.addEventListener('page-hold-edit', onHold)
+  // The editor (its controller) is about to ask the page's owner for something that reads the page: what the
+  // editor holds is written first, so the owner sees the page as the person does.
+  const onSync = () => {
+    if (!readOnly) flush(true)
+  }
+  holder.addEventListener('editorcn-sync', onSync)
   /** Open or close a toggle in this view: its body joins or leaves the view, drawn from the page. */
   const setOpen = (id: string, shown: boolean) => {
     if (open.has(id) === shown || !known(id) || !isToggle(id)) return
@@ -1353,6 +1359,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     holder.removeEventListener('input', onInput)
     holder.removeEventListener('page-check', onCheck)
     holder.removeEventListener('page-hold-edit', onHold)
+    holder.removeEventListener('editorcn-sync', onSync)
     held.clear()
     holder.removeEventListener('page-toggle', onToggleEvent)
     holder.removeEventListener('page-tone', onTone)

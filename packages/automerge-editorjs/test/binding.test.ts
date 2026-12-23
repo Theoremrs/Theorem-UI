@@ -117,6 +117,18 @@ describe('mounted binding', () => {
     expect(binding.flushStats()).toEqual({ incremental: 2, full: 0 })
   })
 
+  test('the editor asking the page to be written now (editorcn-sync) is answered before it returns', async () => {
+    // The controller deletes a typed `/heading` and asks its owner to take the empty line's place: the owner
+    // reads the page, so what the line holds now must be in it.
+    const session = new PageSession(loadPage(bytes, 'person'))
+    const { holder } = await mount(session)
+    const element = contentOf(holder, 'a') as HTMLElement
+    element.textContent = ''
+    expect(blockView(session.doc, 'a').text).not.toBe('')
+    holder.dispatchEvent(new Event('editorcn-sync'))
+    expect(blockView(session.doc, 'a').text).toBe('')
+  })
+
   test('a block removed before Editor.js reports it is trashed by an explicit flush without a full read', async () => {
     const session = new PageSession(loadPage(bytes, 'person'))
     const { holder, binding } = await mount(session)
