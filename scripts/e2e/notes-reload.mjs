@@ -20,7 +20,7 @@
 // card), undo (typed text, saved, then undone), move (typed text, then another note opened in the same app).
 // Each run prints one line; the table at the end counts kept / lost, and the chips seen at the reload.
 import { createRequire } from 'node:module'
-import { UI } from './config.mjs'
+import { OTHER_ACCOUNT, UI } from './config.mjs'
 import { READ, open } from './lib.mjs'
 
 const A = createRequire(import.meta.url)('@automerge/automerge')
@@ -52,8 +52,12 @@ const INSTRUMENT = () => {
 
 const chip = (page) => page.evaluate(() => window.__f7?.chip?.() ?? '?').catch(() => '?')
 
+/** `RELOAD_KEEP_DEVICE=1`: the device is never emptied, so what one reload leaves behind is what the next one meets. */
+const KEEP_DEVICE = process.env.RELOAD_KEEP_DEVICE === '1'
+
 async function worker(index, jobs, results) {
-  const s = await open('/notes')
+  // `RELOAD_ACCOUNT=other`: a second run on the same stack as another person, so two runs do not share one workbench.
+  const s = await open('/notes', process.env.RELOAD_ACCOUNT === 'other' ? { account: OTHER_ACCOUNT } : undefined)
   const state = await s.context.storageState()
   let page
   let context
@@ -71,7 +75,7 @@ async function worker(index, jobs, results) {
   async function session() {
     if (context !== undefined) {
       // Emptied only after a run that left the store unreadable (or broke): the notes of earlier runs are cheap to open while the device knows them.
-      if (!dirty) return
+      if (!dirty || KEEP_DEVICE) return
       dirty = false
       await page.goto(`${UI}/@vite/env`, { waitUntil: 'domcontentloaded' })
       // The page that held the files is gone, but its worker may take a moment to let go of them.
@@ -315,6 +319,8 @@ async function worker(index, jobs, results) {
       row.url = page.url().replace(UI, '')
       row.body = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 240)).catch(() => '')
     }
+    // Which generation of the account's device store the page is on: a replaced store shows as a number above 0.
+    row.generation = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('theorem-note-store/')).map(([, value]) => value).join(',') || '0').catch(() => '?')
     if (row.deviceAfter === 'error' || row.outcome === 'ERROR') dirty = true
     results.push(row)
     console.log(JSON.stringify(row))
@@ -344,4 +350,7 @@ for (const action of ACTIONS) {
     console.log(`${action.padEnd(7)} ${stage.padEnd(8)} ${String(kept).padStart(3)}/${String(cell.length).padEnd(3)}    ${JSON.stringify(others).padEnd(33)} ${JSON.stringify(chips).padEnd(23)} ${String(early).padStart(3)}                    ${String(asked).padEnd(8)} ${refused}`)
   }
 }
+const generations = {}
+for (const r of results) generations[r.generation ?? '?'] = (generations[r.generation ?? '?'] ?? 0) + 1
+console.log(`\nruns by the generation of the device store they ended on: ${JSON.stringify(generations)}; stopped by the harness: ${results.filter((r) => r.outcome === 'ERROR').length}, skipped: ${results.filter((r) => r.outcome === 'SKIP').length}`)
 process.exit(0)
