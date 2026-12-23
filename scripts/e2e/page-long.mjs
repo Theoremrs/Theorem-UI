@@ -78,9 +78,19 @@ async function savedAfter(max) {
   return -1
 }
 
+/** A new note, made through the Notes tools as a person makes one, and waited for until its own page is open (a
+ * reload leaves the last note on screen, and its editor must not stand in for the new one's). */
 async function newNote() {
-  await page.getByRole('toolbar', { name: 'Notes tools' }).getByRole('button', { name: 'New', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Note', exact: true }).click()
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/documents/v2/documents', READ),
+    (async () => {
+      await page.getByRole('toolbar', { name: 'Notes tools' }).getByRole('button', { name: 'New', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'Note', exact: true }).click()
+    })(),
+  ])
+  const created = await response.json()
+  const { documentId } = created.document ?? created.summary ?? created
+  await page.waitForURL((url) => decodeURIComponent(url.pathname) === `/notes/${documentId}`, READ)
   await page.locator(EDITABLE).first().waitFor(READ)
   await sleep(1500)
 }
