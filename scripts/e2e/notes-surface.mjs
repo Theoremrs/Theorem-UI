@@ -862,6 +862,20 @@ async function diagrams() {
   await shot('12-diagrams', SIZES[0], 'light')
 }
 
+/** The blocks' looks: each on notes made for it, so they go on their own, before the widths (the phone's checks use the note those build). */
+async function looks() {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
+  for (const size of SIZES) {
+    for (const scheme of SCHEMES) {
+      await blockLooks(size, scheme)
+      for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
+      await phoneChecklistHandle(size, scheme)
+    }
+  }
+}
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 async function widths() {
   // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
@@ -875,9 +889,6 @@ async function widths() {
       if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
       if (wanted('handles')) await handles(size, scheme)
       if (wanted('cards')) await blockCards(size, scheme)
-      if (wanted('looks')) await blockLooks(size, scheme)
-      if (wanted('looks')) for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
-      if (wanted('looks')) await phoneChecklistHandle(size, scheme)
     }
   }
 }
@@ -1080,10 +1091,16 @@ async function typingReachesTheServer() {
 }
 
 // The canvas first (it keeps its own pans and zooms), the phone width last.
-if (wanted('diagram')) await diagrams()
-if (wanted('slides')) { await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' }); await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 }); for (const scheme of SCHEMES) await slideHandle(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme) }
 if (wanted('canvas')) await canvasCards()
 if (wanted('typing')) await typingReachesTheServer()
-if (['toolbar', 'focus', 'handles', 'cards', 'looks'].some(wanted)) await widths()
+if (wanted('diagram')) await diagrams()
+if (wanted('slides')) {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
+  for (const scheme of SCHEMES) await slideHandle(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme)
+}
+if (wanted('looks')) await looks()
+if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()
 
 await finish(s)
