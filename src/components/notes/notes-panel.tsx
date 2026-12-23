@@ -1481,47 +1481,57 @@ function NoteList({
   order: NoteOrder
 }) {
   const library = useNoteLibrary(query, shelf, order)
-  if (library.isPending) return <Hint>Loading notes…</Hint>
-  if (library.isError)
+  const rows = () => {
+    if (library.isPending) return <Hint>Loading notes…</Hint>
+    if (library.isError)
+      return (
+        <Hint>
+          {describeError(library.error, 'document')}{' '}
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={library.isFetching}
+            onClick={() => void library.refetch()}
+          >
+            Try again
+          </Button>
+        </Hint>
+      )
+    if (!library.data.length)
+      return (
+        <Hint>{query.trim() ? 'Nothing matches.' : emptyShelf[shelf]}</Hint>
+      )
     return (
-      <Hint>
-        {describeError(library.error, 'document')}{' '}
-        <Button
-          variant="ghost"
-          size="xs"
-          disabled={library.isFetching}
-          onClick={() => void library.refetch()}
-        >
-          Try again
-        </Button>
-      </Hint>
+      <>
+        <ul className="flex flex-col">
+          {library.data.map((entry) => (
+            <NoteRow key={entry.documentId} entry={entry} />
+          ))}
+        </ul>
+        {library.hasNextPage && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="mt-1 w-full"
+            disabled={library.isFetchingNextPage}
+            onClick={() => void library.fetchNextPage()}
+          >
+            {library.isFetchingNextPage ? 'Loading…' : 'Show more'}
+          </Button>
+        )}
+      </>
     )
-  if (!library.data.length)
-    return <Hint>{query.trim() ? 'Nothing matches.' : emptyShelf[shelf]}</Hint>
+  }
+  // The confirmation names the count, so it is offered only when the whole
+  // Trash is listed. It keeps its place whatever the list shows.
+  const whole =
+    !query.trim() && !library.isError && !library.hasNextPage
+      ? (library.data?.length ?? 0)
+      : 0
   return (
     <>
-      <ul className="flex flex-col">
-        {library.data.map((entry) => (
-          <NoteRow key={entry.documentId} entry={entry} />
-        ))}
-      </ul>
-      {/* The confirmation names the count, so it shows only when the whole Trash is listed. */}
-      {shelf === 'trash' && !query.trim() && !library.hasNextPage && (
-        <div className="mt-2 px-1">
-          <EmptyTrashButton count={library.data.length} />
-        </div>
-      )}
-      {library.hasNextPage && (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="mt-1 w-full"
-          disabled={library.isFetchingNextPage}
-          onClick={() => void library.fetchNextPage()}
-        >
-          {library.isFetchingNextPage ? 'Loading…' : 'Show more'}
-        </Button>
-      )}
+      {rows()}
+      {shelf === 'trash' && <EmptyTrashButton count={whole} />}
     </>
   )
 }

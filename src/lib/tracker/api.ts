@@ -5,6 +5,7 @@
 // Theorem UI surfaces always invoke typed `/api/...` owners directly and never
 // tunnel product reads or mutations through `/mcp`.
 
+import { readProgramRunPart } from '@/lib/program/media-contracts'
 import { prepareImageForUpload } from '@/lib/media/prepare-image-upload'
 import { bootstrap, cachedCsrfToken } from '@/lib/theorem/client'
 
@@ -206,6 +207,17 @@ export type MediaAssetWire = {
   contentUrl: string
 }
 
+// An image operation answers with the saved program to review or follow.
+// A malformed 202 must never cause a repeat of the provider operation.
+async function requestImageRun(path: string, init: RequestInit, opts: ClientOptions) {
+  const answer = await requestJson<unknown>(path, init, opts)
+  const part = readProgramRunPart(answer)
+  if (!part || (part.state === 'started' ? !part.runId : !part.proposalId)) {
+    throw new TrackerApiError(502, 'invalid_program_run', 'Expected a saved image program run.')
+  }
+  return part
+}
+
 export function createTrackerClient(opts: ClientOptions = {}) {
   return {
     getPolicy(scopeId: string) {
@@ -339,7 +351,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       size?: string
       aspectRatio?: string
     }) {
-      return requestJson<{ asset: MediaAssetWire }>(
+      return requestImageRun(
         '/api/media/v1/generate',
         {
           method: 'POST',
@@ -355,7 +367,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       sourceAssetId: string
       prompt: string
     }) {
-      return requestJson<{ asset: MediaAssetWire }>(
+      return requestImageRun(
         '/api/media/v1/edit',
         {
           method: 'POST',
@@ -408,8 +420,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
       slotId: string,
       payload: {
         assetId: string
-        generationId?: string
-        prompt?: string
+        expectedRevision: number
       },
     ) {
       return requestJson<{ artifact: MixedArtifactWire }>(
@@ -454,7 +465,7 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         addressedFeedbackIds?: string[]
       },
     ) {
-      return requestJson<{ artifact: MixedArtifactWire; asset: MediaAssetWire }>(
+      return requestImageRun(
         `/api/artifacts/v1/mixed/${encodeURIComponent(artifactId)}/slots/${encodeURIComponent(slotId)}/edit`,
         {
           method: 'POST',

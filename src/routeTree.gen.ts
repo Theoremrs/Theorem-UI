@@ -73,7 +73,6 @@ import { Route as ApiEnvironmentV1SplatRouteImport } from './routes/api/environm
 import { Route as ApiFilesV1SplatRouteImport } from './routes/api/files/v1/$'
 import { Route as ApiLinkPreviewV1SplatRouteImport } from './routes/api/link-preview/v1/$'
 import { Route as ApiMediaV1SplatRouteImport } from './routes/api/media/v1/$'
-import { Route as ApiMediaV1GenerateRouteImport } from './routes/api/media/v1/generate'
 import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$'
 import { Route as ApiPagesV1SplatRouteImport } from './routes/api/pages/v1/$'
 import { Route as ApiProjectFilesV1SplatRouteImport } from './routes/api/project-files/v1/$'
@@ -432,11 +431,6 @@ const ApiMediaV1SplatRoute = ApiMediaV1SplatRouteImport.update({
   path: '/api/media/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiMediaV1GenerateRoute = ApiMediaV1GenerateRouteImport.update({
-  id: '/api/media/v1/generate',
-  path: '/api/media/v1/generate',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiObserveV1SplatRoute = ApiObserveV1SplatRouteImport.update({
   id: '/api/observe/v1/$',
   path: '/api/observe/v1/$',
@@ -709,7 +703,6 @@ export interface FileRoutesByFullPath {
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
-  '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
@@ -810,7 +803,6 @@ export interface FileRoutesByTo {
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
-  '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
@@ -914,7 +906,6 @@ export interface FileRoutesById {
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
-  '/api/media/v1/generate': typeof ApiMediaV1GenerateRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
@@ -1018,7 +1009,6 @@ export interface FileRouteTypes {
     | '/api/files/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
-    | '/api/media/v1/generate'
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
@@ -1119,7 +1109,6 @@ export interface FileRouteTypes {
     | '/api/files/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
-    | '/api/media/v1/generate'
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
@@ -1222,7 +1211,6 @@ export interface FileRouteTypes {
     | '/api/files/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
-    | '/api/media/v1/generate'
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
@@ -1299,7 +1287,6 @@ export interface RootRouteChildren {
   ApiFilesV1SplatRoute: typeof ApiFilesV1SplatRoute
   ApiLinkPreviewV1SplatRoute: typeof ApiLinkPreviewV1SplatRoute
   ApiMediaV1SplatRoute: typeof ApiMediaV1SplatRoute
-  ApiMediaV1GenerateRoute: typeof ApiMediaV1GenerateRoute
   ApiObserveV1SplatRoute: typeof ApiObserveV1SplatRoute
   ApiPagesV1SplatRoute: typeof ApiPagesV1SplatRoute
   ApiProjectFilesV1SplatRoute: typeof ApiProjectFilesV1SplatRoute
@@ -1787,13 +1774,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMediaV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/media/v1/generate': {
-      id: '/api/media/v1/generate'
-      path: '/api/media/v1/generate'
-      fullPath: '/api/media/v1/generate'
-      preLoaderRoute: typeof ApiMediaV1GenerateRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/observe/v1/$': {
       id: '/api/observe/v1/$'
       path: '/api/observe/v1/$'
@@ -2182,7 +2162,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFilesV1SplatRoute: ApiFilesV1SplatRoute,
   ApiLinkPreviewV1SplatRoute: ApiLinkPreviewV1SplatRoute,
   ApiMediaV1SplatRoute: ApiMediaV1SplatRoute,
-  ApiMediaV1GenerateRoute: ApiMediaV1GenerateRoute,
   ApiObserveV1SplatRoute: ApiObserveV1SplatRoute,
   ApiPagesV1SplatRoute: ApiPagesV1SplatRoute,
   ApiProjectFilesV1SplatRoute: ApiProjectFilesV1SplatRoute,

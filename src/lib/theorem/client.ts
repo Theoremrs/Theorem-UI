@@ -115,15 +115,25 @@ let forgetsOnLeave = false
 let bootstrapGeneration = 0
 let authoritativeBootstrap: Theorem.Bootstrap | undefined
 
-type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
+  /**
+   * The same for one person across sign-ins, which `principalId` is not. An
+   * engine may not send it, and the vendored SDK does not type it yet.
+   */
+  personKey?: string
+}
+
+function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
+  const { tenantId, principalId, personKey } =
+    session as Theorem.Bootstrap & SessionOwner
+  return tenantId && principalId ? { tenantId, principalId, personKey } : null
+}
+
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
 export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) {
-    const { tenantId, principalId } = authoritativeBootstrap
-    listener(tenantId && principalId ? { tenantId, principalId } : null)
-  }
+  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
 }
 
@@ -169,8 +179,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          const { tenantId, principalId } = session
-          publishSessionOwner(tenantId && principalId ? { tenantId, principalId } : null)
+          publishSessionOwner(sessionOwner(session))
         }
         return session
       })
@@ -317,6 +326,20 @@ export function hasStatus(error: unknown, ...codes: number[]): boolean {
     codes.includes(error.statusCode)
   )
 }
+// The detail a refused removal from the Trash carries, with 429, or 500 on an
+// older server. The match is on the detail alone, so it applies to any request
+// that answers with it.
+const STORAGE_LIMIT_DETAIL = 'tenant memory quota exceeded:'
+
+/** Whether Theorem refused the request because it is at its storage limit. */
+export function isStorageLimit(error: unknown): boolean {
+  if (!(error instanceof TheoremError)) return false
+  const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
+  return (
+    typeof detail === 'string' && detail.trim().startsWith(STORAGE_LIMIT_DETAIL)
+  )
+}
+
 /** This public store error identifies capacity exhaustion, not commit status. */
 function explainStorageCapacity(
   code: unknown,
@@ -341,6 +364,9 @@ function explainStorageCapacity(
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
   }
+  if (detail?.startsWith(STORAGE_LIMIT_DETAIL)) {
+    return 'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again.'
+  }
   return detail
 }
 
@@ -364,6 +390,10 @@ export function describeError(
       message = reason
         ? `Your message was not sent. ${reason}`
         : 'Your message was not sent.'
+    } else if (body?.code === 'program_run_busy') {
+      // The server's own words name a request header, which means nothing to a person.
+      message =
+        'Theorem is running as many programs as it can, so this one was not started. Run it again in a moment.'
     } else if (body?.code === 'chat_run_start_pending') {
       message = modelCannotStart(body)
         ? 'Your message was saved, but its model could not start. Fix the model or pick another, then send it again.'
