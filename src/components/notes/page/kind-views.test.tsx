@@ -184,6 +184,19 @@ describe("Notes' own kinds in the page editor", () => {
     await waitFor(() => blockView(server.doc, 'img').attrs.caption === 'A dog', { timeout: 5000 })
   })
 
+  test('a cell typed in and never left is written after the pause, and counted as unsaved until then', async () => {
+    const { server, container } = await open()
+    const cell = view(container, 'tbl')!.querySelector<HTMLInputElement>('td input')!
+    await act(async () => {
+      cell.focus()
+      cell.value = 'Grace'
+      // What typing makes (React reads `input`); the cell is not left.
+      cell.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.activeElement).toBe(cell)
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[0] === 'Grace', { timeout: 5000 })
+  })
+
   test('adding a row builds on the grid the page holds, not the one first drawn', async () => {
     const { server, container, deps } = await open()
     // The editor's own open page: what another writer in this tab (a highlight, a restore) changes.

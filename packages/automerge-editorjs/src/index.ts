@@ -112,6 +112,7 @@ export {
   type ToolSettings,
   type EditorFactory,
   type EditorLike,
+  type HeldEdit,
   type MountPageOptions,
   type PageBinding,
 } from './binding.ts'

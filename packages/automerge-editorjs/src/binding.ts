@@ -142,6 +142,12 @@ const STRUCTURAL_KEYS: ReadonlySet<string> = new Set(['Enter', 'Backspace', 'Del
 /** Editor.js settings the binding owns: `editorConfig` may not name them. */
 const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
 
+/** What a field that holds its own text tells the page (`page-hold-edit`): whether it has text not yet written, and to write it. */
+export interface HeldEdit {
+  pending(): boolean
+  flush(): void
+}
+
 export interface MountPageOptions {
   session: PageSession
   holder: HTMLElement
@@ -510,9 +516,45 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       else dirty.add(id)
     }
   }
+  // A field that holds its own text (a table cell, a caption) writes it through its view, not through the
+  // DOM this binding watches. It says so (`page-hold-edit`, bubbling, carrying `{ pending, flush }`), so its
+  // text is counted as an edit not yet written, is written after the usual pause, and is written when the page
+  // is flushed (the page going, a save asked for).
+  const held = new Set<HeldEdit>()
+  function heldPending(): boolean {
+    for (const source of held) {
+      if (source.pending()) return true
+      held.delete(source)
+    }
+    return false
+  }
+  // A field's write asks the page to flush first (the owner writes what is typed before a write of its own):
+  // that flush must not ask the field again for the write it is making.
+  let flushingHeld = false
+  function flushHeld(): void {
+    if (flushingHeld) return
+    flushingHeld = true
+    try {
+      writeHeld()
+    } finally {
+      flushingHeld = false
+    }
+  }
+  function writeHeld(): void {
+    for (const source of [...held]) {
+      try {
+        if (source.pending()) source.flush()
+      } catch (error) {
+        // A field that cannot write is not asked again until it says so (its next change).
+        held.delete(source)
+        report(error)
+      }
+      if (!source.pending()) held.delete(source)
+    }
+  }
   function scheduleObservedFlush(): void {
     if (destroyed || readOnly || toggling || composing) return
-    if (dirty.size === 0 && pending.length === 0) return
+    if (dirty.size === 0 && pending.length === 0 && !heldPending()) return
     clearTimeout(observedFlush)
     // Cover typing missed by idle-installed watchers and Editor.js events
     // queued during composition, including structure with no text mutation.
@@ -538,7 +580,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const records = observer.takeRecords()
     absorb(records)
     if (records.length > 0) scheduleObservedFlush()
-    return pending.length > 0 || dirty.size > 0 || structureDirty || unplaced
+    return pending.length > 0 || dirty.size > 0 || structureDirty || unplaced || heldPending()
   }
 
   const editorOrder = (): string[] => {
@@ -683,6 +725,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   function drain(all: boolean): void {
     if (!all && composing) return
     clearTimeout(observedFlush)
+    if (!readOnly && !toggling) flushHeld()
     if (readOnly || toggling) {
       discard()
       return
@@ -1252,6 +1295,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
+  const onHold = (event: Event) => {
+    held.add((event as CustomEvent<HeldEdit>).detail)
+    scheduleObservedFlush()
+  }
+  holder.addEventListener('page-hold-edit', onHold)
   /** Open or close a toggle in this view: its body joins or leaves the view, drawn from the page. */
   const setOpen = (id: string, shown: boolean) => {
     if (open.has(id) === shown || !known(id) || !isToggle(id)) return
@@ -1304,6 +1352,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     holder.removeEventListener('beforeinput', onBeforeInput, true)
     holder.removeEventListener('input', onInput)
     holder.removeEventListener('page-check', onCheck)
+    holder.removeEventListener('page-hold-edit', onHold)
+    held.clear()
     holder.removeEventListener('page-toggle', onToggleEvent)
     holder.removeEventListener('page-tone', onTone)
     holder.removeEventListener('compositionstart', startComposition)

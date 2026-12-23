@@ -11,8 +11,9 @@
 // drawing.
 
 import { safeHref } from '@theorem/automerge-editorjs'
+import type { HeldEdit } from '@theorem/automerge-editorjs'
 import mime from 'mime'
-import { useContext, useMemo, useState, useSyncExternalStore } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExecuteResult } from 'editorjs-cn/controller'
@@ -128,7 +129,11 @@ export function KindView({
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : ''
 
-/** A text field written when the person leaves it or presses Enter, and only when it changed. */
+/**
+ * A text field written as it is typed (after the page's usual pause), when the person leaves it or presses
+ * Enter, and when the page is flushed: only when it changed. It tells the page about its text while it holds
+ * some not yet written (`page-hold-edit`), so the page counts it as unsaved and writes it with the rest.
+ */
 function FieldInput({
   value,
   label,
@@ -142,8 +147,28 @@ function FieldInput({
   className?: string
   onCommit: (next: string) => void
 }) {
+  const input = useRef<HTMLInputElement>(null)
+  // What the page holds and what to do about a change are the latest the view drew, whenever the page asks.
+  const latest = useRef({ value, onCommit })
+  useLayoutEffect(() => {
+    latest.current = { value, onCommit }
+  })
+  // What was last offered for writing: a field whose text the page would not take (a half-typed address) is not
+  // unsaved until it changes again.
+  const offered = useRef<string | undefined>(undefined)
+  const source = useRef<HeldEdit>({
+    pending: () =>
+      input.current !== null && input.current.value !== latest.current.value && input.current.value !== offered.current,
+    flush: () => {
+      const next = input.current?.value
+      if (next === undefined || next === latest.current.value) return
+      offered.current = next
+      latest.current.onCommit(next)
+    },
+  })
   return (
     <input
+      ref={input}
       aria-label={label}
       placeholder={placeholder}
       defaultValue={value}
@@ -151,6 +176,11 @@ function FieldInput({
         'w-full bg-transparent text-sm outline-none placeholder:text-ink-muted',
         className,
       )}
+      onInput={(event) =>
+        event.currentTarget.dispatchEvent(
+          new CustomEvent('page-hold-edit', { bubbles: true, detail: source.current }),
+        )
+      }
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur()
         if (event.key === 'Escape') {
@@ -158,10 +188,7 @@ function FieldInput({
           event.currentTarget.blur()
         }
       }}
-      onBlur={(event) => {
-        const next = event.currentTarget.value
-        if (next !== value) onCommit(next)
-      }}
+      onBlur={() => source.current.flush()}
     />
   )
 }
