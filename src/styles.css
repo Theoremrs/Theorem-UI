@@ -3024,6 +3024,18 @@
   font-weight: 500;
 }
 
+/* A note quoted inside a note is a card around its text: the page margins and the page's tail below the last
+   block (Editor.js keeps a long one under every editor) belong to a page, not to the quotation. */
+[data-transclusion-live] {
+  --note-gutter-start: 0px;
+}
+[data-transclusion-live] .theorem-note.note-engine {
+  --note-gutter: 0px;
+}
+[data-transclusion-live] .theorem-note.note-engine .codex-editor__redactor {
+  /* Editor.js writes its tail as an inline style. */
+  padding-bottom: 0 !important;
+}
 /* A wide formula or diagram scrolls in its own box, never the note. */
 .page-code-preview {
   overflow-x: auto;

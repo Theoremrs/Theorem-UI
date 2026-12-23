@@ -607,15 +607,18 @@ async function tableToolsCoverNoText(size, scheme, first) {
     ['after', { kind: 'paragraph', text: 'The line right after the table, which must stay clickable.' }],
   ])
   await page.goto(`${UI}/notes/${encodeURIComponent(tableIds[first])}`, { waitUntil: 'domcontentloaded' })
-  const cell = page.locator('.ce-block[data-id="t"] table input').first()
+  // Notes opened earlier stay in their tabs with these ids: the block on screen is the one measured.
+  const block = page.locator('.ce-block[data-id="t"]:visible').first()
+  const cell = block.locator('table input').first()
   await cell.waitFor({ timeout: 120_000 })
   await page.waitForTimeout(1500)
   await look(size, scheme)
   await cell.click()
-  const tools = page.locator('.ce-block[data-id="t"] .page-table-tools')
+  const tools = block.locator('.page-table-tools')
   await tools.waitFor({ state: 'visible', timeout: 6000 })
   const covered = await page.evaluate(() => {
-    const barEl = document.querySelector('.ce-block[data-id="t"] .page-table-tools')
+    const shown = (selector) => [...document.querySelectorAll(selector)].find((e) => e.getClientRects().length > 0)
+    const barEl = shown('.ce-block[data-id="t"] .page-table-tools')
     const bar = barEl.getBoundingClientRect()
     const hits = []
     // Every painted line of text the toolbar's box overlaps, anywhere on the page: it covers it if the toolbar is what answers there.
@@ -633,8 +636,8 @@ async function tableToolsCoverNoText(size, scheme, first) {
         if (barEl.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) hits.push(node.nodeValue.trim().slice(0, 30))
       }
     }
-    const lineAfter = document.querySelector('.ce-block[data-id="after"] [contenteditable]').getBoundingClientRect()
-    const above = document.querySelector('.ce-block[data-id="before"] [contenteditable]')?.getBoundingClientRect()
+    const lineAfter = shown('.ce-block[data-id="after"] [contenteditable]').getBoundingClientRect()
+    const above = shown('.ce-block[data-id="before"] [contenteditable]')?.getBoundingClientRect()
     const free = (r) => r === undefined || !barEl.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2))
     // And the toolbar stays in the gap: below the last row, not over its cells.
     const grid = barEl.closest('.page-kind').querySelector('table').getBoundingClientRect()
@@ -646,8 +649,10 @@ async function tableToolsCoverNoText(size, scheme, first) {
 }
 
 let looksId
+let quotedId
 async function blockLooks(size, scheme) {
   const tag = `${size.name} ${scheme}`
+  quotedId ??= await seededPage('Quoted note', [['a', { kind: 'paragraph', text: 'Text of the note that is quoted.' }]])
   looksId ??= await seededPage('Block looks', [
     ...[1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, { kind: 'heading', text: `Heading ${level}`, attrs: { level } }]),
     ['marks', { kind: 'paragraph', text: 'Plain code and highlight, then link words follow on.' }],
@@ -659,23 +664,26 @@ async function blockLooks(size, scheme) {
     ['ma', { kind: 'math', text: 'a\\\\\nb' }],
     ['mm', { kind: 'mermaid', text: 'graph TD\nA[Start] --> B{Choice}\nB --> C[End]' }],
     ['dv', { kind: 'divider' }],
-    ['after', { kind: 'paragraph', text: 'After the divider.' }],
+    ['tx', { kind: 'transclusion', attrs: { source: JSON.stringify({ type: 'document', id: quotedId }) } }],
+    ['tail', { kind: 'paragraph', text: 'After the divider.' }],
   ])
   await page.goto(`${UI}/notes/${encodeURIComponent(looksId)}`, { waitUntil: 'domcontentloaded' })
-  await page.locator('[data-note-engine]:visible .ce-block').first().waitFor({ timeout: 120_000 })
+  await page.locator('.ce-block[data-id="tail"] [contenteditable]').waitFor({ timeout: 120_000 })
   await page.waitForTimeout(2500)
   await look(size, scheme)
+  await page.locator('[data-transclusion-live] [contenteditable]', { hasText: 'is quoted' }).first().waitFor({ timeout: 30_000 }).catch(() => {})
   const painted = await page.evaluate(() => {
     // The seeded blocks are found by the ids they were made with: another open note has none of them.
-    const root = document.querySelector('.ce-block[data-id="h1"]')?.closest('[data-note-engine]') ?? document
+    // (Notes opened earlier stay in their tabs with the same ids: the one on screen is the one measured.)
+    const root = [...document.querySelectorAll('.ce-block[data-id="tail"]')].find((e) => e.getClientRects().length > 0)?.closest('[data-note-engine]') ?? document
     const one = (selector) => root.querySelector(selector)
     const style = (el) => getComputedStyle(el)
     const rect = (el) => el.getBoundingClientRect()
     const opaque = (colour) => !/^rgba?\(\d+, \d+, \d+, 0\)$|^transparent$/.test(colour)
-    const text = (el) => { const range = document.createRange(); range.selectNodeContents(el.firstChild.nodeType === 3 ? el.firstChild : el); return range.getBoundingClientRect() }
+    const text = (el) => { const range = document.createRange(); range.selectNodeContents(el.firstChild?.nodeType === 3 ? el.firstChild : el); return range.getBoundingClientRect() }
     const at = (id) => root.querySelector(`.ce-block[data-id="${id}"]`)
     const px = (el, property) => parseFloat(style(el)[property])
-    const para = at('after')?.querySelector('[contenteditable]')
+    const para = at('tail')?.querySelector('[contenteditable]')
     const heading = (n) => at(`h${n}`)?.querySelector('[contenteditable]')
     const li = at('ul')?.querySelector('li')
     const nestedLi = at('nested')?.querySelector('li')
@@ -702,6 +710,7 @@ async function blockLooks(size, scheme) {
       link: link && style(link).textDecorationLine,
       diagram: [...root.querySelectorAll('svg text, svg tspan')].map((t) => t.textContent.trim()).filter(Boolean),
       sourceLines: codes.map((el) => el.innerText.split('\n').length),
+      quoted: (() => { const card = at('tx')?.querySelector('[data-transclusion-live]'); const line = card?.querySelector('[contenteditable]'); return card && line && { fromLeft: text(line).left - rect(card).left, height: rect(card).height } })(),
     }
   })
   check(`9 headings step down from level 1 to 4 and a level 4 is larger than the text (${tag})`, painted.sizes.slice(0, 4).every((v, i, all) => i === 0 || v < all[i - 1]) && painted.sizes[3] > painted.body, JSON.stringify(painted.sizes))
@@ -713,6 +722,7 @@ async function blockLooks(size, scheme) {
   check(`9 a divider draws a rule (${tag})`, painted.dividerRule >= 1, String(painted.dividerRule))
   check(`9 inline code has a ground, a highlight is not the browser's yellow, a link is underlined (${tag})`, painted.inlineCode && painted.highlight !== 'rgb(255, 255, 0)' && painted.link === 'underline', JSON.stringify([painted.inlineCode, painted.highlight, painted.link]))
   check(`9 a three-line diagram and a two-line formula keep their lines, and the diagram is drawn (${tag})`, painted.sourceLines[2] === 3 && painted.sourceLines[1] === 2 && ['Start', 'Choice', 'End'].every((word) => painted.diagram.includes(word)), JSON.stringify([painted.sourceLines, painted.diagram]))
+  check(`9 a quoted note is a card that hugs its text, with no page margin or tail inside it (${tag})`, painted.quoted !== null && painted.quoted !== undefined && painted.quoted.fromLeft <= 24 && painted.quoted.height <= 100, JSON.stringify(painted.quoted))
   await shot('9-looks', size, scheme)
 }
 
@@ -774,19 +784,20 @@ async function phoneChecklistHandle(size, scheme) {
     ['p', { kind: 'paragraph', text: 'A paragraph after the list.' }],
   ])
   await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
-  await page.locator('.ce-block[data-id="c"] .page-check').first().waitFor({ timeout: 120_000 })
+  await page.locator('.ce-block[data-id="c"]:visible .page-check').first().waitFor({ timeout: 120_000 })
   await page.waitForTimeout(2000)
   await look(size, scheme)
   for (const [index, label] of [[0, 'first'], [1, 'second']]) {
-    const item = page.locator('.ce-block[data-id="c"] li').nth(index)
+    const item = page.locator('.ce-block[data-id="c"]:visible li').nth(index)
     await item.scrollIntoViewIfNeeded()
     await item.click({ position: { x: 60, y: 8 } })
     await page.waitForTimeout(700)
     const placed = await page.evaluate((n) => {
-      const li = document.querySelectorAll('.ce-block[data-id="c"] li')[n]
+      const block = [...document.querySelectorAll('.ce-block[data-id="c"]')].find((e) => e.getClientRects().length > 0)
+      const li = block.querySelectorAll('li')[n]
       const box = li.querySelector('.page-check').getBoundingClientRect()
       const handle = document.querySelector('.ec-block-handle')?.getBoundingClientRect()
-      const pane = document.querySelector('.ce-block[data-id="c"]').closest('[data-note-engine]').getBoundingClientRect()
+      const pane = block.closest('[data-note-engine]').getBoundingClientRect()
       return handle && { handle: [handle.left, handle.right, handle.top, handle.bottom].map(Math.round), box: [box.left, box.right, box.top, box.bottom].map(Math.round), pane: [pane.left, pane.right].map(Math.round) }
     }, index)
     const apart = placed !== null && (placed.handle[1] <= placed.box[0] + 1 || placed.handle[0] >= placed.box[1] - 1 || placed.handle[3] <= placed.box[2] + 1 || placed.handle[2] >= placed.box[3] - 1)
