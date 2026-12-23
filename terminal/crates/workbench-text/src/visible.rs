@@ -61,6 +61,72 @@ pub fn visible(text: &str) -> String {
     out
 }
 
+/// What shows as nothing or as a blank in a request a person is asked to
+/// approve: [`hidden`], every space but the plain one, what Unicode calls
+/// default ignorable (variation selectors and tags among them), the other
+/// invisible format marks and the blank braille cell. Wider than [`hidden`],
+/// which panels that take typing share.
+pub fn unseen(c: char) -> bool {
+    hidden(c)
+        || (c != ' ' && !c.is_control() && c.is_whitespace())
+        || matches!(
+            c,
+            '\u{34f}'
+                | '\u{600}'..='\u{605}'
+                | '\u{6dd}'
+                | '\u{70f}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8e2}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{2800}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffc}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
+/// [`visible`] for a request to approve: every control and [`unseen`]
+/// character spelled out, but for the joiner of an emoji.
+pub fn visible_request(text: &str) -> String {
+    spell_request(text, false)
+}
+
+/// [`visible_request`], with line breaks and tabs kept.
+pub fn escaped_request(text: &str) -> String {
+    spell_request(text, true)
+}
+
+fn spell_request(text: &str, layout: bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    // An emoji joiner stands between two pictographs, and none of those is ASCII.
+    let pictograph = |i: usize| {
+        chars.get(i).is_some_and(|&c| {
+            !c.is_ascii() && !c.is_control() && !unseen(c) && !c.is_alphanumeric()
+        })
+    };
+    let mut out = String::with_capacity(text.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let kept = !(c.is_control() || unseen(c))
+            || (layout && matches!(c, '\n' | '\t'))
+            || (c == '\u{200d}' && i > 0 && pictograph(i - 1) && pictograph(i + 1));
+        if kept {
+            out.push(c);
+        } else {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+        }
+    }
+    out
+}
+
 /// Characters with no space after which a zero-width space is a wrap point.
 const WRAP_AFTER: usize = 40;
 
@@ -91,7 +157,7 @@ pub fn wrap_pieces(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hidden, visible, wrap_pieces};
+    use super::{escaped_request, hidden, visible, visible_request, wrap_pieces};
 
     #[test]
     fn only_a_zero_width_space_after_forty_characters_is_a_wrap_point() {
@@ -135,6 +201,43 @@ mod tests {
         assert_eq!(
             visible("\u{1F468}\u{200d}\u{202e}\u{1F467}"),
             "\u{1F468}\\u{200d}\\u{202e}\u{1F467}"
+        );
+    }
+
+    #[test]
+    fn a_request_spells_every_character_that_draws_nothing() {
+        for c in [
+            '\u{34f}',
+            '\u{a0}',
+            '\u{115f}',
+            '\u{180b}',
+            '\u{2800}',
+            '\u{3000}',
+            '\u{3164}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{fffc}',
+            '\u{1d173}',
+            '\u{e0000}',
+            '\u{e0041}',
+            '\u{e007f}',
+            '\u{e0100}',
+            '\u{e01ef}',
+        ] {
+            let text = format!("a{c}b");
+            let spelled = format!("a\\u{{{:x}}}b", u32::from(c));
+            assert_eq!(visible_request(&text), spelled);
+            assert_eq!(escaped_request(&text), spelled);
+        }
+        assert_eq!(escaped_request("a\n\tb c"), "a\n\tb c");
+        assert_eq!(visible_request("a\nb"), "a\\u{a}b");
+        let family = "\u{1f468}\u{200d}\u{1f469}";
+        assert_eq!(visible_request(family), family);
+        assert_eq!(visible_request("-\u{200d}-"), "-\\u{200d}-");
+        assert_eq!(
+            visible_request("\u{1f468}\u{e0041}\u{200d}\u{1f469}"),
+            "\u{1f468}\\u{e0041}\\u{200d}\u{1f469}"
         );
     }
 

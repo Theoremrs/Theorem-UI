@@ -45,7 +45,7 @@ use theorem_workbench_core::caret::escaped;
 use theorem_workbench_core::icons::{Icon, put_icon, take_icons};
 use theorem_workbench_panels::clip::finish_cut;
 use theorem_workbench_text::field::{Field as TextField, FieldStyles, Keyed};
-use theorem_workbench_text::visible::{visible, wrap_pieces};
+use theorem_workbench_text::visible::{escaped_request, visible, wrap_pieces};
 use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
@@ -454,6 +454,10 @@ impl Snapshot {
         fn spell(text: &mut String) {
             *text = escaped(&text.replace("\r\n", "\n"));
         }
+        // What a person allows or allowed: nothing in it may draw nothing.
+        fn spell_request(text: &mut String) {
+            *text = escaped_request(&text.replace("\r\n", "\n"));
+        }
         fn spell_tokens(lines: &mut [Vec<Token>]) {
             lines.iter_mut().flatten().for_each(|t| spell(&mut t.t));
         }
@@ -470,12 +474,12 @@ impl Snapshot {
         spell(&mut self.project);
         self.references.iter_mut().for_each(spell);
         if let Some(approval) = &mut self.approval {
-            spell(&mut approval.tool);
+            spell_request(&mut approval.tool);
             // The request's own wrap points stay, so its long words can break.
             let summary = approval.summary.replace("\r\n", "\n");
             approval.summary = wrap_pieces(&summary)
                 .into_iter()
-                .map(escaped)
+                .map(escaped_request)
                 .collect::<Vec<_>>()
                 .join("\u{200b}");
         }
@@ -500,7 +504,7 @@ impl Snapshot {
                     }
                     Part::Program { lines, .. } => spell_tokens(lines),
                     Part::Input(sent) => spell_sent(sent),
-                    Part::Receipt { text, .. } => spell(text),
+                    Part::Receipt { text, .. } => spell_request(text),
                     Part::Code { lang, lines, diff } => {
                         spell(lang);
                         spell_tokens(lines);
@@ -538,6 +542,9 @@ struct Approval {
     id: String,
     tool: String,
     summary: String,
+    /// The request offers no way to allow it once, so `y` is not offered.
+    #[serde(default, rename = "denyOnly")]
+    deny_only: bool,
 }
 
 impl Approval {
@@ -2212,7 +2219,9 @@ impl Session {
                 .fg(palette().approval)
                 .add_modifier(Modifier::BOLD),
         );
-        let (keys, style) = if self.status_offers_allow && reading.offers(&approval.id()) {
+        let (keys, style) = if approval.deny_only {
+            ("n deny ", Style::new().fg(palette().muted))
+        } else if self.status_offers_allow && reading.offers(&approval.id()) {
             ("y allow · n deny ", Style::new().fg(palette().muted))
         } else if reading.refused(&approval.id()) {
             (
@@ -2244,7 +2253,7 @@ impl Session {
                 .snapshot
                 .approval
                 .as_ref()
-                .is_some_and(|a| self.reading.borrow().offers(&a.id()))
+                .is_some_and(|a| !a.deny_only && self.reading.borrow().offers(&a.id()))
     }
 
     fn draw_status(&mut self, buf: &mut Buffer, area: Rect) {
@@ -2306,7 +2315,9 @@ impl Session {
             Line::default()
         };
         left.render(area, buf);
-        let right = if approval.is_some() {
+        let right = if approval.is_some_and(|a| a.deny_only) {
+            "n deny ".to_owned()
+        } else if approval.is_some() {
             if whole && self.status_offers_allow {
                 "y allow · n deny ".to_owned()
             } else if approval.is_some_and(|a| self.reading.borrow().refused(&a.id())) {
@@ -4365,7 +4376,9 @@ mod tests {
                 s.set_state(&asking("a", &summary)).unwrap();
                 assert_eq!(
                     read_until_allowed(&mut s, width, height),
-                    format!("shell{summary}").replace(' ', ""),
+                    format!("shell{summary}")
+                        .replace(' ', "")
+                        .replace('\u{fe0f}', "\\u{fe0f}"),
                     "{width}x{height}"
                 );
             }
@@ -4388,6 +4401,35 @@ mod tests {
         let shorter = status_text(&mut s, 34, rows).join("\n");
         assert!(shorter.contains("y allow"), "{shorter}");
         assert!(matches!(answer(&mut s, 'y'), Some(Action::Approve(true))));
+    }
+
+    #[test]
+    fn a_request_that_offers_only_deny_never_shows_or_takes_y() {
+        let long = format!("{}then stop", "copy ".repeat(100));
+        for summary in ["ls", long.as_str()] {
+            let asked = serde_json::json!({"approval":
+                {"id": "a", "tool": "shell", "summary": summary, "denyOnly": true}})
+            .to_string();
+            for one_row in [false, true] {
+                let mut s = Session::new("t".into(), "T".into(), false);
+                s.set_state(&asked).unwrap();
+                let rows = if one_row { 1 } else { s.status_rows(60, 30) };
+                // Before and after the `y` that does nothing.
+                for _ in 0..2 {
+                    let shown = status_text(&mut s, 60, rows).join("\n");
+                    assert!(shown.contains("n deny"), "{shown}");
+                    for other in ["y allow", "to allow", "not read yet", "enlarge"] {
+                        assert!(!shown.contains(other), "{shown}");
+                    }
+                    assert!(answer(&mut s, 'y').is_none());
+                }
+                assert!(matches!(answer(&mut s, 'n'), Some(Action::Approve(false))));
+            }
+        }
+        // The same words with a way to allow them do offer it.
+        let mut s = Session::new("t".into(), "T".into(), false);
+        s.set_state(&asking("a", "ls")).unwrap();
+        assert!(row(&mut s).contains("y allow"));
     }
 
     #[test]

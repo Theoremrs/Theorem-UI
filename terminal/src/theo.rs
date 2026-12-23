@@ -55,7 +55,7 @@ use theorem_workbench_core::{
     semantics::{Node, NodeAction, Role},
     stale::Binding,
 };
-use theorem_workbench_text::visible::visible;
+use theorem_workbench_text::visible::{escaped_request, visible, visible_request};
 
 use crate::blocks::{Activity, BlockKind};
 use crate::reading::{self, Reading};
@@ -132,7 +132,7 @@ fn run_words(owner: &Owner) -> String {
         "waiting_approval" => match &owner.approval {
             Some(approval) => format!(
                 "Waiting for a person to approve {}.",
-                visible(&approval.tool_name)
+                visible_request(&approval.tool_name)
             ),
             None => "Waiting for a person's approval.".to_owned(),
         },
@@ -440,7 +440,8 @@ impl Owner {
     /// arguments as they came.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
         let words = self.asked_whole(approval)?;
-        Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+        // Only plain blanks fold: any other space is left to be spelled out.
+        Some(words.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
     }
 
     /// [`Self::asked`] with its line breaks, as the approval region shows it.
@@ -544,6 +545,8 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             id: a.approval_id.clone(),
             tool: a.tool_name.clone(),
             summary: a.summary.clone(),
+            // This panel draws its own answers.
+            deny_only: false,
         }),
         activity: owner.run.activity.clone(),
         messages,
@@ -575,7 +578,7 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
                 .unwrap_or_else(|| {
                     format!(
                         "{name} {}",
-                        args.split_whitespace().collect::<Vec<_>>().join(" ")
+                        args.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
                     )
                 });
             Some(Part::Receipt {
@@ -2310,14 +2313,17 @@ impl TheoPanel {
         );
         let width = usize::from(inner.width);
         let mut y = inner.y;
-        let risk = visible(&approval.risk);
+        let risk = visible_request(&approval.risk);
         let mut heading = vec![
             Span::styled(
                 "? ",
                 Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{} needs your approval", visible(&approval.tool_name)),
+                format!(
+                    "{} needs your approval",
+                    visible_request(&approval.tool_name)
+                ),
                 Style::new().fg(p.bright).add_modifier(Modifier::BOLD),
             ),
         ];
@@ -4300,7 +4306,7 @@ impl Panel for TheoPanel {
                     let mut receipt = Node::new(
                         &format!("r:{approval}"),
                         Role::Status,
-                        &format!("{answer}: {}", visible(asked.trim())),
+                        &format!("{answer}: {}", visible_request(asked.trim())),
                         at,
                     );
                     receipt.binding = resource.clone();
@@ -4525,16 +4531,17 @@ impl Panel for TheoPanel {
                 Role::Alert,
                 &format!(
                     "{} needs approval: {}",
-                    approval.tool_name, approval.summary
+                    visible_request(&approval.tool_name),
+                    escaped_request(&approval.summary)
                 ),
                 at(region),
             );
             let mut said = Vec::new();
             if !approval.risk.is_empty() && approval.risk != "unknown" {
-                said.push(format!("{} risk", approval.risk));
+                said.push(format!("{} risk", visible_request(&approval.risk)));
             }
             if let Some(asked) = self.owner.asked(approval) {
-                said.push(asked.to_owned());
+                said.push(visible_request(&asked));
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
             let offered = self.offers_allow();

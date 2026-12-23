@@ -9,7 +9,7 @@ use std::ops::Range;
 use ratatui::buffer::CellWidth;
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
-use theorem_workbench_text::visible::{visible, wrap_pieces};
+use theorem_workbench_text::visible::{visible_request, wrap_pieces};
 
 /// Rows the text takes at most; past them it scrolls.
 pub(crate) const MAX_ROWS: usize = 8;
@@ -63,7 +63,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
         // The bytes of `row` up to the last place it may break: here, at a wrap
         // point, until a space follows.
         let mut broken = row.len();
-        for (symbol, wide) in cells(&visible(piece)) {
+        for (symbol, wide) in cells(&visible_request(piece)) {
             let drawable = if wide == 0 || wide > width {
                 symbol
                     .chars()
@@ -263,7 +263,8 @@ mod tests {
                 assert!(cells(row).iter().all(|(_, wide)| *wide > 0), "{row:?}");
             }
             if width >= 2 {
-                assert_eq!(text(&out).concat(), said, "{width}");
+                let spelled = said.replace('\u{fe0f}', "\\u{fe0f}");
+                assert_eq!(text(&out).concat(), spelled, "{width}");
             }
         }
     }
