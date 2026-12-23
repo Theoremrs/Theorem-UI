@@ -57,6 +57,7 @@ mod cabinet_panel;
 mod cells;
 mod command;
 pub mod preview;
+mod reading;
 mod row_backend;
 mod theo;
 mod workbench;
@@ -528,6 +529,13 @@ struct Sent {
 struct Approval {
     tool: String,
     summary: String,
+}
+
+impl Approval {
+    /// What tells one request from another here, which carries no id.
+    fn id(&self) -> String {
+        format!("{}\n{}", self.tool, self.summary)
+    }
 }
 
 #[derive(Deserialize)]
@@ -1211,6 +1219,13 @@ struct Session {
     /// Whether the panel draws the waiting approval in a region of its own, so the status
     /// row leaves it out.
     approval_elsewhere: bool,
+    /// Whether the status row may offer Allow. A panel with a region for the
+    /// approval offers it there alone.
+    status_offers_allow: bool,
+    /// How far the waiting approval has been read in the status rows.
+    reading: RefCell<reading::Reading>,
+    /// The status rows of an approval too long for one, where a click turns them.
+    approval_area: Rect,
     /// Transcript lines, rebuilt when the snapshot, the width or the palette changes.
     lines: Vec<Line<'static>>,
     /// Leading spans outside the wrapping width, by logical line.
@@ -1276,6 +1291,9 @@ impl Session {
             notice: None,
             hint_in_footer: false,
             approval_elsewhere: false,
+            status_offers_allow: true,
+            reading: RefCell::default(),
+            approval_area: Rect::default(),
             lines: Vec::new(),
             prefixes: BTreeMap::new(),
             rows: Vec::new(),
@@ -2109,6 +2127,108 @@ impl Session {
         }
     }
 
+    /// Whether the waiting approval is all in one status row, beside its keys.
+    fn fits_one_row(&self, approval: &Approval, width: u16) -> bool {
+        let cols = |text: &str| unicode_width::UnicodeWidthStr::width(text);
+        let said = [&approval.tool, &approval.summary];
+        let label = if self.activity_control {
+            cols(self.level.label()) + 3
+        } else {
+            0
+        };
+        !said.iter().any(|text| text.contains(['\n', '\t']))
+            && 3 + cols(approval.tool.as_str())
+                + 1
+                + cols(approval.summary.as_str())
+                + cols("y allow · n deny ")
+                + label
+                <= usize::from(width)
+    }
+
+    /// The waiting approval as rows at `width`, past the mark at their start.
+    fn approval_text(approval: &Approval, width: u16) -> Vec<(String, Color)> {
+        reading::rows(
+            &[
+                (approval.tool.as_str(), palette().bright),
+                (approval.summary.trim_end(), palette().muted),
+            ],
+            usize::from(width.saturating_sub(4)),
+        )
+    }
+
+    /// Rows the status takes in a terminal this size: one, but for an approval too
+    /// long for it, which gets rows for its text and one for its keys.
+    fn status_rows(&self, width: u16, height: u16) -> u16 {
+        let approval = self
+            .snapshot
+            .approval
+            .as_ref()
+            .filter(|_| !self.approval_elsewhere);
+        match approval {
+            Some(approval) if !self.fits_one_row(approval, width) => {
+                let room = usize::from(height / 3).clamp(1, reading::MAX_ROWS);
+                let rows = Self::approval_text(approval, width).len().min(room);
+                1 + u16::try_from(rows).unwrap_or(1)
+            }
+            _ => 1,
+        }
+    }
+
+    /// An approval too long for the status row, wrapped over several with its keys
+    /// under it. True when it drew one.
+    fn draw_long_approval(&mut self, buf: &mut Buffer, area: Rect) -> bool {
+        let Some(approval) = self
+            .snapshot
+            .approval
+            .as_ref()
+            .filter(|a| !self.approval_elsewhere && !self.fits_one_row(a, area.width))
+        else {
+            return false;
+        };
+        let said = Self::approval_text(approval, area.width);
+        let mut reading = self.reading.borrow_mut();
+        let window = reading.window(&approval.id(), &said, usize::from(area.height - 1));
+        let width = usize::from(area.width.saturating_sub(4));
+        for (row, (text, colour)) in said[window].iter().enumerate() {
+            let y = area.y + row as u16;
+            buf.set_stringn(area.x + 3, y, text, width, Style::new().fg(*colour));
+        }
+        buf.set_stringn(
+            area.x,
+            area.y,
+            " ? ",
+            usize::from(area.width),
+            Style::new()
+                .fg(palette().approval)
+                .add_modifier(Modifier::BOLD),
+        );
+        let keys = if self.status_offers_allow && reading.offers(&approval.id()) {
+            "y allow · n deny "
+        } else {
+            "n deny · read on to allow "
+        };
+        let last = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+        if let Some(cue) = reading.cue() {
+            Line::styled(format!("   {cue}"), Style::new().fg(palette().muted)).render(last, buf);
+        }
+        Line::from(Span::styled(keys, Style::new().fg(palette().muted)))
+            .right_aligned()
+            .render(last, buf);
+        self.approval_area = area;
+        self.level_area = Rect::default();
+        true
+    }
+
+    /// Whether `y` may allow the waiting approval: all of it has been shown.
+    fn offers_allow(&self) -> bool {
+        self.status_offers_allow
+            && self
+                .snapshot
+                .approval
+                .as_ref()
+                .is_some_and(|a| self.reading.borrow().offers(&a.id()))
+    }
+
     fn draw_status(&mut self, buf: &mut Buffer, area: Rect) {
         if self
             .notice
@@ -2117,11 +2237,23 @@ impl Session {
         {
             self.notice = None;
         }
+        self.approval_area = Rect::default();
+        self.reading.borrow_mut().hide();
+        if area.height > 1 && self.draw_long_approval(buf, area) {
+            return;
+        }
         let approval = self
             .snapshot
             .approval
             .as_ref()
             .filter(|_| !self.approval_elsewhere);
+        // Allow is offered from the one row only when the whole request is in it.
+        let whole = approval.is_some_and(|a| self.fits_one_row(a, area.width));
+        if let Some(approval) = approval.filter(|_| whole && area.height > 0) {
+            let mut reading = self.reading.borrow_mut();
+            let said = [(approval.summary.clone(), palette().muted)];
+            reading.window(&approval.id(), &said, 1);
+        }
         let left = if let Some(approval) = approval {
             Line::from(vec![
                 Span::styled(
@@ -2157,7 +2289,11 @@ impl Session {
         };
         left.render(area, buf);
         let right = if approval.is_some() {
-            "y allow · n deny ".to_owned()
+            if whole && self.status_offers_allow {
+                "y allow · n deny ".to_owned()
+            } else {
+                "n deny · enlarge to allow ".to_owned()
+            }
         } else if self.scroll_back > 0 {
             format!("↓ {} more · pgdn ", self.scroll_back)
         } else if self.snapshot.running && !self.hint_in_footer {
@@ -2395,7 +2531,8 @@ impl Session {
             KeyCode::Char(c @ ('y' | 'n'))
                 if self.snapshot.approval.is_some() && self.input.value().is_empty() =>
             {
-                Some(Action::Approve(c == 'y'))
+                // `y` does nothing until the whole request has been shown.
+                (c == 'n' || self.offers_allow()).then_some(Action::Approve(c == 'y'))
             }
             KeyCode::Char(_) => {
                 self.edit(&event);
@@ -2414,6 +2551,16 @@ impl Session {
             | KeyCode::Home
             | KeyCode::End => {
                 self.edit(&event);
+                None
+            }
+            KeyCode::Up | KeyCode::Down
+                if event.shift
+                    && self.input.value().is_empty()
+                    && self.reading.borrow().scrolls() =>
+            {
+                self.reading
+                    .borrow_mut()
+                    .page(matches!(code, KeyCode::Down));
                 None
             }
             KeyCode::Up => {
@@ -2774,10 +2921,14 @@ impl App {
             .sessions
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
+        let status_rows = self
+            .sessions
+            .get(self.active)
+            .map_or(1, |session| session.status_rows(area.width, area.height));
         let [header, body, status, references, prompt] = Layout::vertical([
             Constraint::Length(if self.bare { 0 } else { 2 }),
             Constraint::Fill(1),
-            Constraint::Length(1),
+            Constraint::Length(status_rows),
             Constraint::Length(u16::from(referenced)),
             Constraint::Length(if self.read_only { 0 } else { 3 }),
         ])
@@ -2976,6 +3127,13 @@ impl App {
     }
 
     fn click(&self, x: f64, y: f64) -> Option<(Action, String)> {
+        if let Some(session) = self.sessions.get(self.active)
+            && let Some(cell) = self.cell_at(x, y)
+            && session.approval_area.contains(cell)
+        {
+            session.reading.borrow_mut().turn();
+            return None;
+        }
         if let Some(open) = self.link_at(x, y) {
             return self.tab(self.active, Action::Open(open.clone()));
         }
@@ -4046,6 +4204,77 @@ mod tests {
                 .any(|c| c.is_control() || theorem_workbench_text::visible::hidden(c)),
             "{shown:?}"
         );
+    }
+
+    /// A waiting approval whose call is far longer than a row, ending in the part
+    /// that must be read.
+    fn long_approval() -> Session {
+        let steps: Vec<String> = (0..100).map(|n| format!("copy{n}")).collect();
+        let summary = format!("{} then removeeverything", steps.join(" "));
+        session(&serde_json::json!({"approval": {"tool": "shell", "summary": summary}}).to_string())
+    }
+
+    fn answer(s: &mut Session, c: char) -> Option<Action> {
+        let (handled, action) = s.key(KeyEvent {
+            code: KeyCode::Char(c),
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
+        assert!(handled);
+        action
+    }
+
+    #[test]
+    fn an_approval_too_long_for_its_row_wraps_over_several_and_y_waits_for_its_end() {
+        let mut s = long_approval();
+        let height = s.status_rows(60, 30);
+        assert_eq!(height, 9);
+        let area = Rect::new(0, 0, 60, height);
+        let screen = |s: &mut Session| {
+            let mut buf = Buffer::empty(area);
+            s.draw_status(&mut buf, area);
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let first = screen(&mut s);
+        assert!(
+            first.contains("? shell") && first.contains("copy0 "),
+            "{first}"
+        );
+        assert!(first.contains("n deny · read on to allow"), "{first}");
+        assert!(
+            !first.contains("y allow") && !first.contains("removeeverything"),
+            "{first}"
+        );
+        assert!(answer(&mut s, 'y').is_none());
+        assert!(matches!(answer(&mut s, 'n'), Some(Action::Approve(false))));
+        for _ in 0..20 {
+            press(&mut s, KeyCode::Down, false, true);
+            screen(&mut s);
+        }
+        let last = screen(&mut s);
+        assert!(
+            last.contains("removeeverything") && last.contains("y allow · n deny"),
+            "{last}"
+        );
+        assert!(matches!(answer(&mut s, 'y'), Some(Action::Approve(true))));
+    }
+
+    #[test]
+    fn a_long_approval_held_to_one_row_offers_deny_alone() {
+        let mut s = long_approval();
+        let shown = row(&mut s);
+        assert!(shown.contains("n deny · enlarge to allow"), "{shown}");
+        assert!(!shown.contains("y allow"), "{shown}");
+        assert!(answer(&mut s, 'y').is_none());
+        assert!(matches!(answer(&mut s, 'n'), Some(Action::Approve(false))));
     }
 
     fn press(s: &mut Session, code: KeyCode, ctrl: bool, shift: bool) {

@@ -26,7 +26,7 @@ use keybinds::{Key, KeyInput, Mods};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Position, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Widget},
 };
@@ -58,6 +58,7 @@ use theorem_workbench_core::{
 use theorem_workbench_text::visible::visible;
 
 use crate::blocks::{Activity, BlockKind};
+use crate::reading::{self, Reading};
 use crate::{
     Approval, Branches, DiffLine, Message, Open, Output, Part, Sent, Session, Snapshot, Token, now,
     palette, with_palette,
@@ -437,6 +438,12 @@ impl Owner {
     /// What the tool call an approval asks about would do, from its arguments: `$ ` and the
     /// command a call runs, else the path it changes, else the arguments as they came.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
+        let words = self.asked_whole(approval)?;
+        Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    /// [`Self::asked`] with its line breaks, as the approval region shows it.
+    fn asked_whole(&self, approval: &OwnerApproval) -> Option<String> {
         let args = self
             .messages
             .iter()
@@ -465,7 +472,7 @@ impl Owner {
             .map(|command| format!("$ {command}"))
             .or_else(|| field("path"))
             .unwrap_or_else(|| args.to_owned());
-        Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+        Some(words.trim_end().to_owned())
     }
 
     fn last_user(&self) -> Option<&OwnerMessage> {
@@ -1043,6 +1050,10 @@ pub(crate) struct TheoPanel {
     queue_first: Cell<usize>,
     /// Where the approval region and its Allow and Deny buttons were drawn.
     approval_cells: Cell<(Rect, Rect, Rect)>,
+    /// How far the waiting approval has been read in its region.
+    reading: RefCell<Reading>,
+    /// Where the approval region says there is more.
+    more_cell: Cell<Rect>,
     /// Where each footer item was drawn.
     footer_cells: RefCell<Vec<(FooterItem, Rect)>>,
     repo: Repo,
@@ -1132,6 +1143,8 @@ impl TheoPanel {
             queue_cells: RefCell::new(Vec::new()),
             queue_first: Cell::new(0),
             approval_cells: Cell::new(Default::default()),
+            reading: RefCell::default(),
+            more_cell: Cell::default(),
             footer_cells: RefCell::new(Vec::new()),
             repo: Repo::default(),
             models_asked: None,
@@ -2196,6 +2209,10 @@ impl TheoPanel {
             }
         }
         let (region, allow, deny) = self.approval_cells.get();
+        if self.more_cell.get().contains(cell) || (allow.contains(cell) && !self.offers_allow()) {
+            self.reading.borrow_mut().turn();
+            return true;
+        }
         if allow.contains(cell) {
             self.approve(true, cx);
             return true;
@@ -2225,12 +2242,26 @@ impl TheoPanel {
 
     // ---- the approval ----
 
-    /// Rows the approval region takes: what is asked and the tool's risk, the summary, the
-    /// command or change when the call carries one, and the two answers.
-    fn approval_rows(&self) -> u16 {
+    /// What the waiting approval says, whole, as rows at `width`: the summary,
+    /// then the command or change when the call carries one.
+    fn approval_text(&self, approval: &OwnerApproval, width: u16) -> Vec<(String, Color)> {
+        let p = palette();
+        let asked = self.owner.asked_whole(approval);
+        let mut parts = vec![(approval.summary.trim_end(), p.ink)];
+        if let Some(asked) = &asked {
+            parts.push((asked, p.sage));
+        }
+        // The region's edge, the space beside it and one at the right.
+        reading::rows(&parts, usize::from(width.saturating_sub(3)))
+    }
+
+    /// Rows the approval region takes at `width`: what is asked and the tool's
+    /// risk, the text up to its most rows, and the two answers.
+    fn approval_rows(&self, width: u16) -> u16 {
         match &self.owner.approval {
             Some(approval) if self.bound() && !self.unreadable => {
-                3 + u16::from(self.owner.asked(approval).is_some())
+                let text = self.approval_text(approval, width).len();
+                2 + u16::try_from(text.min(reading::MAX_ROWS)).unwrap_or(1)
             }
             _ => 0,
         }
@@ -2240,6 +2271,9 @@ impl TheoPanel {
     /// heading on the conversation's own canvas, with no band behind it (owner, 2026-11-22).
     fn draw_approval(&self, buf: &mut Buffer, area: Rect) {
         self.approval_cells.set(Default::default());
+        self.more_cell.set(Rect::default());
+        let mut reading = self.reading.borrow_mut();
+        reading.hide();
         let Some(approval) = &self.owner.approval else {
             return;
         };
@@ -2277,32 +2311,12 @@ impl TheoPanel {
         }
         Line::from(heading).render(Rect::new(inner.x, y, inner.width, 1), buf);
         y += 1;
-        let summary = visible(
-            &approval
-                .summary
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-        buf.set_stringn(
-            inner.x,
-            y,
-            clip_words(&summary, width),
-            width,
-            Style::new().fg(p.ink),
-        );
-        y += 1;
-        if let Some(asked) = self.owner.asked(approval)
-            && y + 1 < inner.bottom()
-        {
-            let command = visible(&asked.split_whitespace().collect::<Vec<_>>().join(" "));
-            buf.set_stringn(
-                inner.x,
-                y,
-                clip_words(&command, width),
-                width,
-                Style::new().fg(p.sage),
-            );
+        let text = self.approval_text(approval, area.width);
+        // Every row between the heading and the answers is the text's.
+        let height = usize::from(inner.height.saturating_sub(2));
+        let window = reading.window(&approval.approval_id, &text, height);
+        for (row, colour) in &text[window] {
+            buf.set_stringn(inner.x, y, row, width, Style::new().fg(*colour));
             y += 1;
         }
         let sent = self.answered.as_deref() == Some(approval.approval_id.as_str());
@@ -2316,13 +2330,16 @@ impl TheoPanel {
         let deny = "[ Deny  n ]";
         let allow_at = Rect::new(inner.x, y, allow.len() as u16, 1);
         let deny_at = Rect::new(allow_at.right() + 2, y, deny.len() as u16, 1);
-        buf.set_stringn(
-            allow_at.x,
-            y,
-            allow,
-            width,
-            Style::new().fg(p.success).add_modifier(Modifier::BOLD),
-        );
+        // Allow is written only once the whole text has been shown.
+        let (words, style) = if reading.offers(&approval.approval_id) {
+            (
+                allow,
+                Style::new().fg(p.success).add_modifier(Modifier::BOLD),
+            )
+        } else {
+            ("read on \u{2193}", Style::new().fg(p.muted))
+        };
+        buf.set_stringn(allow_at.x, y, words, width, style);
         if deny_at.right() <= inner.right() {
             buf.set_stringn(
                 deny_at.x,
@@ -2332,7 +2349,27 @@ impl TheoPanel {
                 Style::new().fg(p.error).add_modifier(Modifier::BOLD),
             );
         }
+        let from = deny_at.right() + 2;
+        if let Some(cue) = reading.cue().filter(|_| from < inner.right()) {
+            let more = Rect::new(from, y, inner.right() - from, 1);
+            buf.set_stringn(
+                more.x,
+                y,
+                cue,
+                usize::from(more.width),
+                Style::new().fg(p.muted),
+            );
+            self.more_cell.set(more);
+        }
         self.approval_cells.set((area, allow_at, deny_at));
+    }
+
+    /// Whether the waiting approval may be allowed: all of it has been shown.
+    fn offers_allow(&self) -> bool {
+        self.owner
+            .approval
+            .as_ref()
+            .is_some_and(|a| self.reading.borrow().offers(&a.approval_id))
     }
 
     // ---- the footer ----
@@ -2612,6 +2649,12 @@ impl TheoPanel {
             return;
         };
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
+            return;
+        }
+        if allow && !self.offers_allow() {
+            self.session
+                .borrow_mut()
+                .notify("read the request to its end to allow it");
             return;
         }
         let body = EffectBody::ConversationApproval(ConversationApproval {
@@ -3159,6 +3202,16 @@ impl TheoPanel {
         {
             return self.approve(c == 'y', cx);
         }
+        // Shift+Up and Shift+Down read an approval too long for its region, while
+        // there is no draft for them to select in.
+        if mods == Mods::SHIFT
+            && matches!(input.key(), Key::Up | Key::Down)
+            && self.composer.borrow().is_empty()
+            && self.reading.borrow().scrolls()
+        {
+            self.reading.borrow_mut().page(input.key() == Key::Down);
+            return;
+        }
         if self.block_key(input, cx) {
             return;
         }
@@ -3319,6 +3372,14 @@ impl TheoPanel {
         }
         match kind {
             PointerKind::Wheel { dy, .. } => {
+                let (region, ..) = self.approval_cells.get();
+                let at = u16::try_from(fx).ok().zip(u16::try_from(fy).ok());
+                if at.is_some_and(|(x, y)| region.contains(Position::new(x, y)))
+                    && self.reading.borrow().scrolls()
+                {
+                    self.reading.borrow_mut().scroll(dy as isize);
+                    return;
+                }
                 let mut session = self.session.borrow_mut();
                 let by = usize::from(dy.unsigned_abs());
                 session.scroll_back = if dy > 0 {
@@ -3785,13 +3846,16 @@ impl Panel for TheoPanel {
                 .height
                 .saturating_sub(1 + u16::from(referenced) + 4 + 3);
             let footer_rows = u16::from(live && available >= 1);
+            // It takes what there is, down to the heading, a row of text and the
+            // answers; the text scrolls in the rows it gets.
             let approval_rows = {
-                let wanted = if live { self.approval_rows() } else { 0 };
-                if footer_rows + wanted <= available {
-                    wanted
+                let wanted = if live {
+                    self.approval_rows(area.width)
                 } else {
                     0
-                }
+                };
+                let spare = available.saturating_sub(footer_rows);
+                if spare < 3 { 0 } else { wanted.min(spare) }
             };
             let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
                 .min(available.saturating_sub(footer_rows + approval_rows));
@@ -3841,6 +3905,7 @@ impl Panel for TheoPanel {
             .areas(area);
             // The approval is asked over the box, so the status row does not ask it again.
             session.approval_elsewhere = approval_rows > 0;
+            session.status_offers_allow = false;
             session.draw_body(buf, body);
             let empty_state = if !self.bound() {
                 Some("Connecting to the conversation…")
@@ -4447,7 +4512,15 @@ impl Panel for TheoPanel {
                 said.push(asked.to_owned());
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
-            let mut allow = control("approval:allow", "Allow", "approval.allow", open, why);
+            let offered = self.offers_allow();
+            let unread = "Read the request to its end first (Shift+Down)";
+            let mut allow = control(
+                "approval:allow",
+                "Allow",
+                "approval.allow",
+                open && offered,
+                if open { unread } else { why },
+            );
             allow.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(
                 allow_at,
             )));
@@ -5451,6 +5524,7 @@ mod tests {
             "approval": {"runId": "run-3", "approvalId": "ap-1", "toolCallId": "c1", "toolName": "shell", "summary": "delete the build folder", "risk": "high", "options": []},
         });
         r.show(1, "t1", body);
+        let _ = r.drawn();
         let allow = r.node("Allow").expect("an Allow control");
         assert!(allow.actions[0].enabled);
         assert_eq!(allow.actions[0].id.as_str(), "approval.allow");
@@ -7043,6 +7117,8 @@ mod tests {
         // Nothing typed: y answers, as a key and as text.
         let mut r = rig();
         r.show(1, "t1", approval.clone());
+        // Allow answers what has been on screen.
+        let _ = r.drawn();
         let fx = r.key(Key::Char('y'), Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
         assert_eq!(draft_json(&r)["text"], json!(""), "never taken as text");
@@ -8449,6 +8525,50 @@ mod tests {
             lines[top - 2].contains("src/a.rs") && !lines[top - 2].contains('$'),
             "{drawn}"
         );
+    }
+
+    #[test]
+    fn a_call_longer_than_its_region_is_wrapped_whole_and_allowed_once_read_to_its_end() {
+        let steps: Vec<String> = (0..400).map(|n| format!("copy{n}")).collect();
+        let mut long = waiting();
+        long["approval"]["summary"] =
+            json!(format!("run {} then removeeverything", steps.join(" ")));
+        let mut r = rig();
+        r.show(1, "t1", long.clone());
+        let drawn = r.drawn();
+        assert!(drawn.contains("run copy0 "), "{drawn}");
+        assert!(!drawn.contains("removeeverything"), "{drawn}");
+        assert!(
+            drawn.contains("read on \u{2193}") && drawn.contains("more \u{b7} shift+\u{2193}"),
+            "{drawn}"
+        );
+        // No way to allow it yet: not the button, the key or the named control.
+        assert!(!drawn.contains("[ Allow"), "{drawn}");
+        assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+        assert_eq!(draft_json(&r)["text"], json!(""));
+        let allow = r.node("Allow").expect("an Allow control");
+        assert!(!allow.actions[0].enabled);
+        let mut pages = 0;
+        while !r.drawn().contains("[ Allow  y ]") {
+            assert!(r.key(Key::Down, Mods::SHIFT).is_empty());
+            pages += 1;
+            assert!(pages < 100, "{}", r.drawn());
+        }
+        let drawn = r.drawn();
+        assert!(
+            drawn.contains("removeeverything") && drawn.contains("$ ls -la src"),
+            "{drawn}"
+        );
+        assert!(r.node("Allow").expect("Allow").actions[0].enabled);
+        let fx = r.key(Key::Char('y'), Mods::NONE);
+        assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+        // A click reads on too, and Deny answers at any point.
+        let mut r = rig();
+        r.show(1, "t1", long);
+        assert!(click_on(&mut r, "read on").is_empty());
+        assert!(!r.drawn().contains("run copy0 "), "{}", r.drawn());
+        let fx = r.key(Key::Char('n'), Mods::NONE);
+        assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
     }
 
     #[test]
