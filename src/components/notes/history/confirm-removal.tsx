@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/coss/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, isStorageLimit } from '@/lib/theorem/client'
 import {
   useDeleteForever,
   useEmptyTrash,
@@ -26,6 +26,7 @@ function Confirm({
   action,
   pending,
   error,
+  partial,
   onConfirm,
 }: {
   open: boolean
@@ -35,6 +36,8 @@ function Confirm({
   action: string
   pending: boolean
   error: unknown
+  /** What a removal refused for want of room may have done all the same. */
+  partial: string
   onConfirm: () => void
 }) {
   return (
@@ -45,6 +48,7 @@ function Confirm({
           <AlertDialogDescription>{children}</AlertDialogDescription>
           {Boolean(error) && (
             <p role="alert" className="text-xs text-error-ink">
+              {isStorageLimit(error) && `${partial} `}
               {describeError(error, 'document')}
             </p>
           )}
@@ -83,6 +87,7 @@ export function DeleteForeverDialog({
       action="Delete forever"
       pending={remove.isPending}
       error={remove.error}
+      partial="The note may already be gone."
       onConfirm={() =>
         remove.mutate(documentId, {
           onSuccess: () => {
@@ -97,17 +102,25 @@ export function DeleteForeverDialog({
   )
 }
 
-/** Empty Trash: every note in it, named by count. Mount it in the Trash view. */
+/**
+ * Empty Trash: every note in it, named by count. Mount it in the Trash view and
+ * leave it mounted: a refused request can have removed every note, and the
+ * dialog that answers it has to outlast them.
+ */
 export function EmptyTrashButton({ count }: { count: number }) {
   const empty = useEmptyTrash()
   const [open, setOpen] = useState(false)
-  if (count === 0) return null
+  if (count === 0 && !open) return null
   return (
     <>
-      <Button variant="ghost" size="xs" onClick={() => setOpen(true)}>
-        <Trash2 aria-hidden="true" />
-        Empty Trash
-      </Button>
+      {count > 0 && (
+        <div className="mt-2 px-1">
+          <Button variant="ghost" size="xs" onClick={() => setOpen(true)}>
+            <Trash2 aria-hidden="true" />
+            Empty Trash
+          </Button>
+        </div>
+      )}
       <Confirm
         open={open}
         onOpenChange={setOpen}
@@ -115,11 +128,14 @@ export function EmptyTrashButton({ count }: { count: number }) {
         action="Empty Trash"
         pending={empty.isPending}
         error={empty.error}
+        partial="Some notes may already be gone."
         onConfirm={() =>
           empty.mutate(undefined, { onSuccess: () => setOpen(false) })
         }
       >
-        {`${count} ${count === 1 ? 'note' : 'notes'} in the Trash will be removed for good, with their history. This cannot be undone.`}
+        {empty.error
+          ? 'Notes still in the Trash will be removed for good, with their history. This cannot be undone.'
+          : `${count} ${count === 1 ? 'note' : 'notes'} in the Trash will be removed for good, with their history. This cannot be undone.`}
       </Confirm>
     </>
   )

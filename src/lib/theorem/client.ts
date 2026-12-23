@@ -317,6 +317,20 @@ export function hasStatus(error: unknown, ...codes: number[]): boolean {
     codes.includes(error.statusCode)
   )
 }
+// The detail a refused removal from the Trash carries, with 429, or 500 on an
+// older server. The match is on the detail alone, so it applies to any request
+// that answers with it.
+const STORAGE_LIMIT_DETAIL = 'tenant memory quota exceeded:'
+
+/** Whether Theorem refused the request because it is at its storage limit. */
+export function isStorageLimit(error: unknown): boolean {
+  if (!(error instanceof TheoremError)) return false
+  const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
+  return (
+    typeof detail === 'string' && detail.trim().startsWith(STORAGE_LIMIT_DETAIL)
+  )
+}
+
 /** This public store error identifies capacity exhaustion, not commit status. */
 function explainStorageCapacity(
   code: unknown,
@@ -340,6 +354,9 @@ function explainStorageCapacity(
     detail.includes('No space left on device (os error 28)')
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
+  }
+  if (detail?.startsWith(STORAGE_LIMIT_DETAIL)) {
+    return 'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again.'
   }
   return detail
 }
