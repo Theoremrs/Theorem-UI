@@ -19,6 +19,7 @@ import {
   offsetOf,
   pointAt,
   readRuns,
+  readRunsShared,
   runsText,
   writeRuns,
   type MarkSpec,
@@ -613,7 +614,7 @@ export class EditorJsController implements EditorController {
 
   #blockText(block: EditorJsBlock): string {
     return inputsOf(block)
-      .map((input) => runsText(readRuns(input, this.#marks)))
+      .map((input) => runsText(readRunsShared(input, this.#marks)))
       .join('')
   }
 

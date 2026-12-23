@@ -121,6 +121,23 @@ export function readRuns(root: Element, specs: readonly MarkSpec[]): Run[] {
   return runs
 }
 
+const sharedRuns = new WeakMap<Element, { readonly html: string; readonly specs: readonly MarkSpec[]; readonly runs: Run[] }>()
+
+/**
+ * What `readRuns` says, for a reader that only looks: read once for as long as the element's markup is the same, then
+ * handed out again. (A caret asks a block for each mark's state and for its text on every key; for a list of a thousand
+ * items each of those reads walked all of it.) The runs are not to be written back: whoever changes the markup reads
+ * with `readRuns`, which holds the element's own nodes.
+ */
+export function readRunsShared(root: Element, specs: readonly MarkSpec[]): Run[] {
+  const html = root.innerHTML
+  const held = sharedRuns.get(root)
+  if (held !== undefined && held.html === html && held.specs === specs) return held.runs
+  const runs = readRuns(root, specs)
+  sharedRuns.set(root, { html, specs, runs })
+  return runs
+}
+
 const runLength = (run: Run) =>
   run.kind === 'text' ? run.text.length : run.length
 
@@ -267,7 +284,7 @@ export function markState(
   start: number,
   end: number,
 ): InlineMarkState {
-  const runs = readRuns(root, specs)
+  const runs = readRunsShared(root, specs)
   const has = (run: Run) => run.wrappers.some((w) => w.mark === mark)
   if (start === end) {
     let position = 0
