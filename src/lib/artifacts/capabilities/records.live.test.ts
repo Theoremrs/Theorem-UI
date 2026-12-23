@@ -12,9 +12,11 @@ import { dependencyDeclarations } from '@/lib/blocks/app-dependency-types'
 import { appSourcesOf } from '@/lib/blocks/app-source'
 import { INTERFACE_RECORDS } from './records'
 
-const offered = INTERFACE_RECORDS.filter(
-  (record) =>
-    record.kind === 'library' && record.formats?.includes('format:html-app'),
+/** The import name of each library offered to a TypeScript App. */
+const offered = INTERFACE_RECORDS.flatMap((record) =>
+  record.kind === 'library' && record.formats.includes('format:html-app')
+    ? [record.import]
+    : [],
 )
 const bodies = INTERFACE_RECORDS.flatMap(
   (record) => record.sections?.map((section) => section.body) ?? [],
@@ -67,7 +69,7 @@ describe.skipIf(!remote)('what the records offer a TypeScript App', () => {
     expect(examples.length).toBeGreaterThan(0)
   })
 
-  test.each(offered.map((record) => record.import as string))(
+  test.each(offered)(
     '%s type-checks',
     async (specifier) => {
       expect(await problemsOf(importing(specifier))).toEqual([])
@@ -79,9 +81,7 @@ describe.skipIf(!remote)('what the records offer a TypeScript App', () => {
     '%s type-checks beside @theorem/scenery',
     async (specifier) => {
       expect(
-        await problemsOf(
-          importing(specifier, "import '@theorem/scenery'\n"),
-        ),
+        await problemsOf(importing(specifier, "import '@theorem/scenery'\n")),
       ).toEqual([])
     },
     180_000,
