@@ -295,7 +295,7 @@ function OpenGraph({ nodeId }: { nodeId: string | undefined }) {
       variant="ghost"
       className="self-start"
       onClick={() =>
-        void navigate({ to: '/canvas', search: { program: nodeId } })
+        void navigate({ to: '/spaces', search: { mediaGraph: nodeId } })
       }
     >
       Open graph

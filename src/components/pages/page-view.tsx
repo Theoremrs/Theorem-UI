@@ -9,7 +9,6 @@
 // with the way out beside them.
 import { Puck, Render } from '@puckeditor/core'
 import type { Data } from '@puckeditor/core'
-// Puck's puck.css imports a font from rsms.me; this entry is the same styles without it.
 import '@puckeditor/core/no-external.css'
 import { Pin, PinOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -68,7 +67,11 @@ export function PageStatus({
   detail?: string
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+    <div
+      data-cdf-surface="pages-and-extensions"
+      data-surface-role="canvas"
+      className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+    >
       <p className="font-heading text-[20px] font-medium">{title}</p>
       {detail && <p className="max-w-md text-sm text-ink-muted">{detail}</p>}
     </div>
@@ -87,7 +90,15 @@ export function PageView({ entryId }: { entryId: string }) {
         detail={`Pages are files in the Theorem vault. ${missing}`}
       />
     )
-  return <VaultPage client={client} entryId={entryId} />
+  return (
+    <div
+      data-cdf-surface="pages-and-extensions"
+      data-surface-role="canvas"
+      className="h-full w-full"
+    >
+      <VaultPage client={client} entryId={entryId} />
+    </div>
+  )
 }
 
 export function PageSkeleton() {

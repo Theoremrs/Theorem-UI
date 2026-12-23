@@ -21,6 +21,8 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { useInspector } from '@/components/objects/object-inspector'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
+import { useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
 import {
@@ -53,6 +55,7 @@ import {
 } from './notes-tools'
 import type { ToolSubject } from './notes-tools'
 import { OpenNote } from './open-note'
+import { ShownOnce } from './shown-once'
 import {
   documentOfPane,
   LAYOUT_KEY,
@@ -99,14 +102,16 @@ const ShellActions = createContext<ReactNode>(null)
 const ToolSubjectContext = createContext<ToolSubject | undefined>(undefined)
 
 /** A tool's pane: its registered component, acting on the subject. */
-function ToolPane({ params }: IDockviewPanelProps<{ key: string }>) {
+function ToolPane({ api, params }: IDockviewPanelProps<{ key: string }>) {
   const tool = useNotesTools((s) => s.tools.get(params.key))
   const subject = useContext(ToolSubjectContext)
   if (!tool || !subject) return null
   const Tool = tool.component
   return (
     <div className="h-full min-h-0 overflow-y-auto">
-      <Tool subject={subject} />
+      <ShownOnce api={api}>
+        <Tool subject={subject} />
+      </ShownOnce>
     </div>
   )
 }
@@ -178,7 +183,9 @@ function NoteTab({
       data-pinned={pinned || undefined}
       className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
-      <span className="max-w-[16rem] min-w-0 truncate">{title}</span>
+      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate text-md">
+        {title}
+      </span>
       {note && (
         <NoteMenu
           note={note}
@@ -248,6 +255,7 @@ function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
   return (
     <button
       type="button"
+      data-cdf-role={tools ? undefined : 'primary-action'}
       aria-label={tools ? 'Show every tool' : 'New page'}
       disabled={create.isPending}
       onClick={() =>
@@ -284,7 +292,9 @@ function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
       {active &&
         (kind === TOOL ||
           (!toolsOpen && (kind === 'note' || kind === 'record'))) && (
-          <ToolsToggle />
+          <span data-cdf-role="focus-indicator" className="flex">
+            <ToolsToggle />
+          </span>
         )}
       {corner && shell && (
         <div className="flex h-8 items-center px-0.5">{shell}</div>
@@ -331,6 +341,7 @@ function useToolSubject(active: string | undefined): ToolSubject | undefined {
  */
 export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const { documentId } = useParams({ strict: false })
+  const cdfProfile = useScopedCdfProfile()
   const navigate = useNavigate()
   // Lists, links and open notes follow the vault's changes from anywhere.
   useNotesEvents(useQueryClient())
@@ -340,6 +351,17 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const active = useNotesWorkspace((s) => s.active)
   const focused = active ? specOfPane(active) : undefined
   const toolsOpen = useInspector((s) => s.open)
+  const surface = useRef<HTMLDivElement>(null)
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'notebook',
+    commandId: 'notes.toggle-inspector',
+    shortcut: 'Alt+Shift+I',
+    bindShortcut: true,
+    toggleValue: toolsOpen,
+    getToggleValue: () => useInspector.getState().open,
+    onSetToggle: (next) => useInspector.setState({ open: next }),
+    scopeRef: surface,
+  })
   const subject = useToolSubject(active)
   const installed = useNotesTools((s) => s.tools)
   const closed = useClosedTools((s) => s.closed)
@@ -466,7 +488,11 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       <ToolSubjectContext.Provider value={subject}>
         <PeekLayer />
         <div
+          ref={surface}
           data-notes-workspace=""
+          data-cdf-role-surface="notebook"
+          data-cdf-role="surface"
+          data-cdf-profile={cdfProfile.profileId}
           data-groups={groups > 1 ? 'many' : 'one'}
           className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
         >

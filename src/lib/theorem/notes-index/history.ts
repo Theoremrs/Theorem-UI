@@ -83,10 +83,10 @@ export function useDeleteForever() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: deleteForever,
-    onSuccess: (_r, documentId) => {
-      queryClient.removeQueries({ queryKey: noteKey(documentId) })
-      void refreshLibrary(queryClient)
-    },
+    onSuccess: (_r, documentId) =>
+      queryClient.removeQueries({ queryKey: noteKey(documentId) }),
+    // A request that reports a refusal can still have removed the note.
+    onSettled: () => void refreshLibrary(queryClient),
   })
 }
 
@@ -94,6 +94,7 @@ export function useEmptyTrash() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: emptyTrash,
-    onSuccess: () => void refreshLibrary(queryClient),
+    // A refusal can come partway: the notes already removed have to leave the list.
+    onSettled: () => void refreshLibrary(queryClient),
   })
 }

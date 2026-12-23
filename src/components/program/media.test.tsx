@@ -748,6 +748,8 @@ test('the palette lists what can run before what cannot, browsing and searching'
     class_name,
     group,
     availability: { state },
+    input_ports: [],
+    output_ports: [],
   })
   fake = installMediaFake({
     tools: {
@@ -770,10 +772,12 @@ test('the palette lists what can run before what cannot, browsing and searching'
       <Palette />
     </ReactFlowProvider>,
   )
+  // The palette also offers what a canvas places freely (records, documents, artifacts).
+  const operators = ['Grade with a log curve', 'Edit Image', 'LogTransformer']
   const names = () =>
-    [...document.querySelectorAll('[cmdk-item]')].map(
-      (item) => item.querySelector('span')!.textContent,
-    )
+    [...document.querySelectorAll('[cmdk-item]')]
+      .map((item) => item.querySelector('span')!.textContent)
+      .filter((name) => operators.includes(name))
   await waitFor(() => names().length === 3)
   expect(names()).toEqual([
     'Grade with a log curve',

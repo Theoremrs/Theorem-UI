@@ -35,6 +35,7 @@ import { Route as LoginCodeRouteImport } from './routes/login_.code'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsAiRouteImport } from './routes/settings/ai'
 import { Route as SettingsAppearanceRouteImport } from './routes/settings/appearance'
+import { Route as SettingsCanvasRouteImport } from './routes/settings/canvas'
 import { Route as SettingsCompanionsRouteImport } from './routes/settings/companions'
 import { Route as SettingsConnectionsRouteImport } from './routes/settings/connections'
 import { Route as SettingsImportRouteImport } from './routes/settings/import'
@@ -61,6 +62,7 @@ import { Route as DesktopWorkspaceIndexRouteImport } from './routes/desktop/work
 import { Route as SShareIdEntryIdRouteImport } from './routes/s.$shareId.$entryId'
 import { Route as SettingsObserveIndexRouteImport } from './routes/settings/observe/index'
 import { Route as SiteSlugSplatRouteImport } from './routes/site.$slug.$'
+import { Route as ApiAgentRunsV1SplatRouteImport } from './routes/api/agent-runs/v1/$'
 import { Route as ApiAppsV1SplatRouteImport } from './routes/api/apps/v1/$'
 import { Route as ApiArtifactsV1SplatRouteImport } from './routes/api/artifacts/v1/$'
 import { Route as ApiCapabilitiesV1SplatRouteImport } from './routes/api/capabilities/v1/$'
@@ -77,6 +79,7 @@ import { Route as ApiProjectFilesV1SplatRouteImport } from './routes/api/project
 import { Route as ApiPublishV1SplatRouteImport } from './routes/api/publish/v1/$'
 import { Route as ApiSceneV1SplatRouteImport } from './routes/api/scene/v1/$'
 import { Route as ApiSpacesV1SplatRouteImport } from './routes/api/spaces/v1/$'
+import { Route as ApiTrackerV1SplatRouteImport } from './routes/api/tracker/v1/$'
 import { Route as ApiWorkbenchV1SplatRouteImport } from './routes/api/workbench/v1/$'
 import { Route as ApiXanaduV1SplatRouteImport } from './routes/api/xanadu/v1/$'
 import { Route as DesktopWorkspaceWorkspaceIdIndexRouteImport } from './routes/desktop/workspace/$workspaceId/index'
@@ -237,6 +240,11 @@ const SettingsAppearanceRoute = SettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsCanvasRoute = SettingsCanvasRouteImport.update({
+  id: '/canvas',
+  path: '/canvas',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsCompanionsRoute = SettingsCompanionsRouteImport.update({
   id: '/companions',
   path: '/companions',
@@ -368,6 +376,11 @@ const SiteSlugSplatRoute = SiteSlugSplatRouteImport.update({
   path: '/site/$slug/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAgentRunsV1SplatRoute = ApiAgentRunsV1SplatRouteImport.update({
+  id: '/api/agent-runs/v1/$',
+  path: '/api/agent-runs/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAppsV1SplatRoute = ApiAppsV1SplatRouteImport.update({
   id: '/api/apps/v1/$',
   path: '/api/apps/v1/$',
@@ -446,6 +459,11 @@ const ApiSceneV1SplatRoute = ApiSceneV1SplatRouteImport.update({
 const ApiSpacesV1SplatRoute = ApiSpacesV1SplatRouteImport.update({
   id: '/api/spaces/v1/$',
   path: '/api/spaces/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTrackerV1SplatRoute = ApiTrackerV1SplatRouteImport.update({
+  id: '/api/tracker/v1/$',
+  path: '/api/tracker/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWorkbenchV1SplatRoute = ApiWorkbenchV1SplatRouteImport.update({
@@ -646,6 +664,7 @@ export interface FileRoutesByFullPath {
   '/login/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -673,6 +692,7 @@ export interface FileRoutesByFullPath {
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
+  '/api/agent-runs/v1/$': typeof ApiAgentRunsV1SplatRoute
   '/api/apps/v1/$': typeof ApiAppsV1SplatRoute
   '/api/artifacts/v1/$': typeof ApiArtifactsV1SplatRoute
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
@@ -689,6 +709,7 @@ export interface FileRoutesByFullPath {
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
+  '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
   '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
@@ -742,6 +763,7 @@ export interface FileRoutesByTo {
   '/login/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -770,6 +792,7 @@ export interface FileRoutesByTo {
   '/desktop/blocks': typeof DesktopBlocksIndexRoute
   '/desktop/workspace': typeof DesktopWorkspaceIndexRoute
   '/settings/observe': typeof SettingsObserveIndexRoute
+  '/api/agent-runs/v1/$': typeof ApiAgentRunsV1SplatRoute
   '/api/apps/v1/$': typeof ApiAppsV1SplatRoute
   '/api/artifacts/v1/$': typeof ApiArtifactsV1SplatRoute
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
@@ -786,6 +809,7 @@ export interface FileRoutesByTo {
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
+  '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
   '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
@@ -842,6 +866,7 @@ export interface FileRoutesById {
   '/login_/code': typeof LoginCodeRoute
   '/settings/ai': typeof SettingsAiRoute
   '/settings/appearance': typeof SettingsAppearanceRoute
+  '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
   '/settings/import': typeof SettingsImportRoute
@@ -870,6 +895,7 @@ export interface FileRoutesById {
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
+  '/api/agent-runs/v1/$': typeof ApiAgentRunsV1SplatRoute
   '/api/apps/v1/$': typeof ApiAppsV1SplatRoute
   '/api/artifacts/v1/$': typeof ApiArtifactsV1SplatRoute
   '/api/capabilities/v1/$': typeof ApiCapabilitiesV1SplatRoute
@@ -886,6 +912,7 @@ export interface FileRoutesById {
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
+  '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
   '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
@@ -943,6 +970,7 @@ export interface FileRouteTypes {
     | '/login/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -970,6 +998,7 @@ export interface FileRouteTypes {
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
+    | '/api/agent-runs/v1/$'
     | '/api/apps/v1/$'
     | '/api/artifacts/v1/$'
     | '/api/capabilities/v1/$'
@@ -986,6 +1015,7 @@ export interface FileRouteTypes {
     | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
+    | '/api/tracker/v1/$'
     | '/api/workbench/v1/$'
     | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
@@ -1039,6 +1069,7 @@ export interface FileRouteTypes {
     | '/login/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -1067,6 +1098,7 @@ export interface FileRouteTypes {
     | '/desktop/blocks'
     | '/desktop/workspace'
     | '/settings/observe'
+    | '/api/agent-runs/v1/$'
     | '/api/apps/v1/$'
     | '/api/artifacts/v1/$'
     | '/api/capabilities/v1/$'
@@ -1083,6 +1115,7 @@ export interface FileRouteTypes {
     | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
+    | '/api/tracker/v1/$'
     | '/api/workbench/v1/$'
     | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
@@ -1138,6 +1171,7 @@ export interface FileRouteTypes {
     | '/login_/code'
     | '/settings/ai'
     | '/settings/appearance'
+    | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
     | '/settings/import'
@@ -1166,6 +1200,7 @@ export interface FileRouteTypes {
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
+    | '/api/agent-runs/v1/$'
     | '/api/apps/v1/$'
     | '/api/artifacts/v1/$'
     | '/api/capabilities/v1/$'
@@ -1182,6 +1217,7 @@ export interface FileRouteTypes {
     | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
+    | '/api/tracker/v1/$'
     | '/api/workbench/v1/$'
     | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
@@ -1240,6 +1276,7 @@ export interface RootRouteChildren {
   SiteSlugSplatRoute: typeof SiteSlugSplatRoute
   DesktopBlocksIndexRoute: typeof DesktopBlocksIndexRoute
   DesktopWorkspaceIndexRoute: typeof DesktopWorkspaceIndexRoute
+  ApiAgentRunsV1SplatRoute: typeof ApiAgentRunsV1SplatRoute
   ApiAppsV1SplatRoute: typeof ApiAppsV1SplatRoute
   ApiArtifactsV1SplatRoute: typeof ApiArtifactsV1SplatRoute
   ApiCapabilitiesV1SplatRoute: typeof ApiCapabilitiesV1SplatRoute
@@ -1256,6 +1293,7 @@ export interface RootRouteChildren {
   ApiPublishV1SplatRoute: typeof ApiPublishV1SplatRoute
   ApiSceneV1SplatRoute: typeof ApiSceneV1SplatRoute
   ApiSpacesV1SplatRoute: typeof ApiSpacesV1SplatRoute
+  ApiTrackerV1SplatRoute: typeof ApiTrackerV1SplatRoute
   ApiWorkbenchV1SplatRoute: typeof ApiWorkbenchV1SplatRoute
   ApiXanaduV1SplatRoute: typeof ApiXanaduV1SplatRoute
   DesktopWorkspaceWorkspaceIdBacklinksRoute: typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
@@ -1470,6 +1508,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsAppearanceRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/canvas': {
+      id: '/settings/canvas'
+      path: '/canvas'
+      fullPath: '/settings/canvas'
+      preLoaderRoute: typeof SettingsCanvasRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/companions': {
       id: '/settings/companions'
       path: '/companions'
@@ -1652,6 +1697,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SiteSlugSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/agent-runs/v1/$': {
+      id: '/api/agent-runs/v1/$'
+      path: '/api/agent-runs/v1/$'
+      fullPath: '/api/agent-runs/v1/$'
+      preLoaderRoute: typeof ApiAgentRunsV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/apps/v1/$': {
       id: '/api/apps/v1/$'
       path: '/api/apps/v1/$'
@@ -1762,6 +1814,13 @@ declare module '@tanstack/react-router' {
       path: '/api/spaces/v1/$'
       fullPath: '/api/spaces/v1/$'
       preLoaderRoute: typeof ApiSpacesV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/tracker/v1/$': {
+      id: '/api/tracker/v1/$'
+      path: '/api/tracker/v1/$'
+      fullPath: '/api/tracker/v1/$'
+      preLoaderRoute: typeof ApiTrackerV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/workbench/v1/$': {
@@ -2027,6 +2086,7 @@ const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 interface SettingsRouteChildren {
   SettingsAiRoute: typeof SettingsAiRoute
   SettingsAppearanceRoute: typeof SettingsAppearanceRoute
+  SettingsCanvasRoute: typeof SettingsCanvasRoute
   SettingsCompanionsRoute: typeof SettingsCompanionsRoute
   SettingsConnectionsRoute: typeof SettingsConnectionsRoute
   SettingsImportRoute: typeof SettingsImportRoute
@@ -2044,6 +2104,7 @@ interface SettingsRouteChildren {
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsAiRoute: SettingsAiRoute,
   SettingsAppearanceRoute: SettingsAppearanceRoute,
+  SettingsCanvasRoute: SettingsCanvasRoute,
   SettingsCompanionsRoute: SettingsCompanionsRoute,
   SettingsConnectionsRoute: SettingsConnectionsRoute,
   SettingsImportRoute: SettingsImportRoute,
@@ -2090,6 +2151,7 @@ const rootRouteChildren: RootRouteChildren = {
   SiteSlugSplatRoute: SiteSlugSplatRoute,
   DesktopBlocksIndexRoute: DesktopBlocksIndexRoute,
   DesktopWorkspaceIndexRoute: DesktopWorkspaceIndexRoute,
+  ApiAgentRunsV1SplatRoute: ApiAgentRunsV1SplatRoute,
   ApiAppsV1SplatRoute: ApiAppsV1SplatRoute,
   ApiArtifactsV1SplatRoute: ApiArtifactsV1SplatRoute,
   ApiCapabilitiesV1SplatRoute: ApiCapabilitiesV1SplatRoute,
@@ -2106,6 +2168,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublishV1SplatRoute: ApiPublishV1SplatRoute,
   ApiSceneV1SplatRoute: ApiSceneV1SplatRoute,
   ApiSpacesV1SplatRoute: ApiSpacesV1SplatRoute,
+  ApiTrackerV1SplatRoute: ApiTrackerV1SplatRoute,
   ApiWorkbenchV1SplatRoute: ApiWorkbenchV1SplatRoute,
   ApiXanaduV1SplatRoute: ApiXanaduV1SplatRoute,
   DesktopWorkspaceWorkspaceIdBacklinksRoute:

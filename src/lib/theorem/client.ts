@@ -110,18 +110,60 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let latestCsrfToken: string | undefined
 let forgetsOnLeave = false
+let bootstrapGeneration = 0
+let authoritativeBootstrap: Theorem.Bootstrap | undefined
+
+type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
+  /**
+   * The same for one person across sign-ins, which `principalId` is not. An
+   * engine may not send it, and the vendored SDK does not type it yet.
+   */
+  personKey?: string
+}
+
+function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
+  const { tenantId, principalId, personKey } =
+    session as Theorem.Bootstrap & SessionOwner
+  return tenantId && principalId ? { tenantId, principalId, personKey } : null
+}
+
+const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
+
+export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
+  sessionOwnerListeners.add(listener)
+  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
+  return () => { sessionOwnerListeners.delete(listener) }
+}
+
+export function isCurrentBootstrap(session: Theorem.Bootstrap): boolean {
+  return session === authoritativeBootstrap
+}
+
+function publishSessionOwner(owner: SessionOwner | null): void {
+  for (const listener of sessionOwnerListeners) listener(owner)
+}
+
+/** Returns the most recently fetched CSRF token without triggering a network call. */
+export function cachedCsrfToken(): string | undefined {
+  return latestCsrfToken
+}
 
 /**
  * A page the browser leaves keeps no session. One it restores from the
  * back/forward cache may be signed in as someone else by then, and a send made
- * under the old session would be saved for recovery under the old account.
+ * under the old session would be saved for recovery under the old account. The
+ * cached CSRF token belongs to that session, so it goes too.
  */
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
   window.addEventListener('pagehide', () => {
+    bootstrapGeneration++
+    authoritativeBootstrap = undefined
     bootstrapPromise = undefined
+    latestCsrfToken = undefined
   })
 }
 
@@ -129,10 +171,24 @@ function forgetSessionOnLeave() {
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   forgetSessionOnLeave()
   if (force || !bootstrapPromise) {
-    bootstrapPromise = theorem()
-      .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+    const generation = ++bootstrapGeneration
+    authoritativeBootstrap = undefined
+    bootstrapPromise = Promise.resolve()
+      .then(() => theorem().session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 }))
+      .then((session) => {
+        if (generation === bootstrapGeneration) {
+          authoritativeBootstrap = session
+          latestCsrfToken = session.csrfToken
+          publishSessionOwner(sessionOwner(session))
+        }
+        return session
+      })
       .catch((error: unknown) => {
-        bootstrapPromise = undefined
+        if (generation === bootstrapGeneration) {
+          bootstrapPromise = undefined
+          latestCsrfToken = undefined
+          publishSessionOwner(null)
+        }
         throw error
       })
   }
@@ -144,23 +200,57 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export type MutationGuard = {
+  owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+  isCurrent: () => boolean
+}
+
 /** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
+  guard?: MutationGuard,
+  verifiedSession?: Theorem.Bootstrap,
 ): Promise<T> {
   const key = crypto.randomUUID()
-  const session = await bootstrap()
-  try {
-    return await run({
-      'X-CSRF-Token': session.csrfToken,
-      'Idempotency-Key': key,
-    })
-  } catch (error) {
-    // Each API (chat, documents, spaces) has its own error classes; match the status.
-    if (!hasStatus(error, 403)) throw error
-    const fresh = await bootstrap(true)
-    return run({ 'X-CSRF-Token': fresh.csrfToken, 'Idempotency-Key': key })
+  const checkCurrent = () => {
+    if (guard && !guard.isCurrent())
+      throw new Error('The canvas request is no longer current.')
   }
+  const checkSession = (session: Theorem.Bootstrap) => {
+    checkCurrent()
+    if ((guard || verifiedSession) && !isCurrentBootstrap(session))
+      throw new Error('The canvas request is no longer current.')
+  }
+  const dispatch = async (session: Theorem.Bootstrap) => {
+    checkSession(session)
+    if (guard && (
+      !guard.owner.tenantId || !guard.owner.principalId ||
+      session.tenantId !== guard.owner.tenantId ||
+      session.principalId !== guard.owner.principalId
+    )) throw new Error('The canvas account changed before the request could finish.')
+    return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
+  }
+  checkCurrent()
+  const session = verifiedSession ?? await bootstrap()
+  const result = await dispatch(session).catch((error: unknown) => {
+    // Only a refusal from the dispatch itself can trigger a retry.
+    if (!hasStatus(error, 403)) throw error
+    checkSession(session)
+    return bootstrap(true).then(dispatch)
+  })
+  checkCurrent()
+  if (verifiedSession) {
+    // A successful write used a valid proof at dispatch. An unrelated refresh
+    // can replace that proof, but only continuity of the verified owner can
+    // make the acknowledgment applicable to this view.
+    const latest = await bootstrap()
+    checkSession(latest)
+    if (!guard || latest.tenantId !== guard.owner.tenantId ||
+        latest.principalId !== guard.owner.principalId) {
+      throw new Error('The canvas request is no longer current.')
+    }
+  }
+  return result
 }
 
 /** Revisioned thread mutation: read the current revision, retry once on a stale If-Match. */
@@ -236,6 +326,20 @@ export function hasStatus(error: unknown, ...codes: number[]): boolean {
     codes.includes(error.statusCode)
   )
 }
+// The detail a refused removal from the Trash carries, with 429, or 500 on an
+// older server. The match is on the detail alone, so it applies to any request
+// that answers with it.
+const STORAGE_LIMIT_DETAIL = 'tenant memory quota exceeded:'
+
+/** Whether Theorem refused the request because it is at its storage limit. */
+export function isStorageLimit(error: unknown): boolean {
+  if (!(error instanceof TheoremError)) return false
+  const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
+  return (
+    typeof detail === 'string' && detail.trim().startsWith(STORAGE_LIMIT_DETAIL)
+  )
+}
+
 /** This public store error identifies capacity exhaustion, not commit status. */
 function explainStorageCapacity(
   code: unknown,
@@ -259,6 +363,9 @@ function explainStorageCapacity(
     detail.includes('No space left on device (os error 28)')
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
+  }
+  if (detail?.startsWith(STORAGE_LIMIT_DETAIL)) {
+    return 'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again.'
   }
   return detail
 }

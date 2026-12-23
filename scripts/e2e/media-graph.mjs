@@ -242,7 +242,7 @@ check(
 )
 const held = await readTool(page, 'programmable_graph', {
   action: 'load',
-  node_id: new URL(graph).searchParams.get('program'),
+  node_id: new URL(graph).searchParams.get('mediaGraph'),
 })
 check('a reload finds the same run (latest_run)', Boolean(held?.latest_run))
 await panel(page).getByText('Results').waitFor({ timeout: 90_000 })
@@ -254,7 +254,7 @@ await shot(page, '6-reloaded')
 
 // The same graph on a phone: found in the drawer, which then gets out of the way.
 const phone = await open(PHONE)
-await phone.goto(`${new URL(graph).origin}/canvas`, { waitUntil: 'commit' })
+await phone.goto(`${new URL(graph).origin}/spaces`, { waitUntil: 'commit' })
 await phone
   .getByRole('button', { name: 'Open sidebar' })
   .tap({ timeout: 120_000 })

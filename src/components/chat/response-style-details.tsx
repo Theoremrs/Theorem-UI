@@ -71,15 +71,36 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+function formatRevisionProvenance(
+  revision: number,
+  revisionId: string,
+): string {
+  const revLabel = revision === 0 ? 'Shipped rev 0' : `Revision ${revision}`
+  const trimmed = revisionId.trim()
+  if (!trimmed) return revLabel
+  const shortId = trimmed.startsWith('sha256:')
+    ? `sha256:${trimmed.slice('sha256:'.length, 'sha256:'.length + 8)}`
+    : trimmed.slice(0, 12)
+  return `${revLabel} · ${shortId}`
+}
+
 /** What a reply was written under: its style and where that came from, the frameworks it loaded, and what suggestions did. */
 export function ResponseStyleDetails({ part }: { part: ResponseStylePart }) {
   const { style, frameworks, suggestions } = part
   return (
     <dl className="flex flex-col gap-3">
       <Row label="Style">
-        <span className="font-medium">{style.name}</span>
+        <span
+          className="font-medium"
+          data-style-id={style.id}
+          data-style-revision={style.revision}
+          data-style-revision-id={style.revisionId || undefined}
+        >
+          {style.name}
+        </span>
         <span className="block text-xs text-ink-muted">
-          {ORIGIN[style.source]}
+          {ORIGIN[style.source]} ·{' '}
+          {formatRevisionProvenance(style.revision, style.revisionId)}
         </span>
       </Row>
       <Row label="Frameworks">
@@ -88,8 +109,19 @@ export function ResponseStyleDetails({ part }: { part: ResponseStylePart }) {
         ) : (
           <ul className="flex flex-col gap-1">
             {frameworks.map((framework) => (
-              <li key={framework.id}>
-                {framework.name}
+              <li
+                key={framework.id}
+                data-framework-id={framework.id}
+                data-framework-revision={framework.revision}
+                data-framework-revision-id={framework.revisionId || undefined}
+              >
+                <span>{framework.name}</span>
+                <span className="ml-1.5 font-mono text-[11px] text-ink-faint">
+                  {formatRevisionProvenance(
+                    framework.revision,
+                    framework.revisionId,
+                  )}
+                </span>
                 {framework.references.length > 0 && (
                   <span className="block text-xs text-ink-muted">
                     References: {framework.references.join(', ')}

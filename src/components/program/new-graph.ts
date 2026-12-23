@@ -1,5 +1,6 @@
 // SOURCING: @tanstack/react-query and @tanstack/react-router over Theorem's blank,
-// gallery_fork and save actions; both start a graph with the same steps.
+// gallery_fork and save actions; both start a graph with the same steps. A graph made
+// from nothing opens in Spaces' media graph editor (/spaces?mediaGraph=<id>).
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import {
@@ -26,13 +27,25 @@ type NewGraph = {
   replacing?: string
   /** Leave no history entry behind, for a graph nobody asked for by name. */
   replace?: boolean
+  /** Grouping Space (project) this canvas belongs to in the Spaces sidebar. */
+  projectId?: string
+  /** Underlying theorem-space id associated with this canvas. */
+  spaceId?: string
+  /** Optional custom name override. */
+  name?: string
 }
 
 export function useNewGraph() {
   const client = useQueryClient()
   const navigate = useNavigate()
   return useMutation({
-    mutationFn: async ({ starter, replacing }: NewGraph) => {
+    mutationFn: async ({
+      starter,
+      replacing,
+      projectId,
+      spaceId,
+      name,
+    }: NewGraph) => {
       const existing = await client.ensureQueryData({
         queryKey: programKeys.list(),
         queryFn: listPrograms,
@@ -45,24 +58,29 @@ export function useNewGraph() {
       const program = starter
         ? await forkStarter(
             starter.name,
-            freeName(starter.name, taken),
+            freeName(name ?? starter.name, taken),
             starter.intent,
           )
         : await blankProgram().then((blank) => ({
             ...blank,
-            name: freeName(blank.name, taken),
+            name: freeName(name ?? 'Untitled canvas', taken),
           }))
       // A draft is named by its content, so each new graph needs content of its own.
       return saveProgram(
         {
           ...program,
-          metadata: { ...program.metadata, created_at_ms: Date.now() },
+          metadata: {
+            ...program.metadata,
+            created_at_ms: Date.now(),
+            ...(projectId ? { project_id: projectId } : {}),
+            ...(spaceId ? { space_id: spaceId } : {}),
+          },
         },
         {},
         replacing,
       )
     },
-    onSuccess: (saved, { replacing, replace }) => {
+    onSuccess: (saved, { replacing, replace, projectId }) => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
       if (replacing) {
         // The open graph gives way to its replacement, so nothing of it is saved over it.
@@ -72,8 +90,11 @@ export function useNewGraph() {
         return
       }
       void navigate({
-        to: '/canvas',
-        search: { program: saved.node_id },
+        to: '/spaces',
+        search: {
+          mediaGraph: saved.node_id,
+          ...(projectId ? { space: projectId } : {}),
+        },
         replace,
       })
     },

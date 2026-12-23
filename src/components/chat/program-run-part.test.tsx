@@ -34,6 +34,7 @@ import {
   threadArtifacts,
 } from '@/components/artifacts/artifact-model'
 import { MediaImage } from '@/components/program/media-image'
+import { SlotRunCard } from '@/components/artifacts/slot-run-card'
 import { ProgramRunPart } from './program-run-part'
 
 const page = (
@@ -567,4 +568,63 @@ test('a run that failed on a person’s settlement is not shown as a failure', a
   )
   expect(container.textContent).not.toContain('a person settled it')
   expect(container.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('a generated image needs explicit placement at the original artifact revision', async () => {
+  fake = installMediaFake({
+    tools: { load: load(), run_result: () => finished },
+    routes: {
+      'POST /api/artifacts/v1/mixed/:id/slots/:slot': () => ({
+        artifact: { ...mixed, revision: 8 },
+      }),
+      [ASSET_ROUTE]: png,
+    },
+  })
+  const { container } = await view(
+    <SlotRunCard
+      run={{
+        action: 'generate',
+        artifactId: 'mixed:1',
+        slotId: 'second',
+        expectedRevision: 7,
+        part: { ...part, state: 'started', runId: 'run-1' },
+      }}
+      onDismiss={() => {}}
+    />,
+  )
+  const useImage = await waitFor(() =>
+    buttonNamed(container, 'Use image in second'),
+  )
+  expect(fake.at('POST', SLOT)).toEqual([])
+  await click(useImage)
+  await waitFor(() => container.textContent.includes('Image placed in second'))
+  expect(fake.at('POST', SLOT).map((call) => call.body)).toEqual([
+    { assetId: ASSET, expectedRevision: 7 },
+  ])
+  expect(fake.at('POST', RUNS)).toEqual([])
+})
+
+test('a later saved graph run cannot replace the requested slot', async () => {
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({ ...finished, program_id: 'other' }),
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  const { container } = await view(
+    <SlotRunCard
+      run={{
+        action: 'generate',
+        artifactId: 'mixed:1',
+        slotId: 'second',
+        expectedRevision: 7,
+        part: { ...part, state: 'started', runId: 'run-1' },
+      }}
+      onDismiss={() => {}}
+    />,
+  )
+  await waitFor(() => container.textContent.includes('later version'))
+  expect(buttonNamed(container, 'Use image in second')).toBeUndefined()
+  expect(fake.at('POST', SLOT)).toEqual([])
 })

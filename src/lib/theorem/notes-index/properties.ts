@@ -108,8 +108,17 @@ export const undoPropertyRename = (
     }),
   )
 
-export const useCatalog = () =>
-  useQuery({ queryKey: catalogKey, queryFn: fetchCatalog, staleTime: 10_000 })
+/**
+ * The vault's property catalog. Theorem reads every note to count it, and the
+ * vault's other reads wait meanwhile, so ask only when it is `wanted`.
+ */
+export const useCatalog = (wanted = true) =>
+  useQuery({
+    queryKey: catalogKey,
+    queryFn: fetchCatalog,
+    staleTime: 10_000,
+    enabled: wanted,
+  })
 
 export function useSetCatalogType() {
   const client = useQueryClient()

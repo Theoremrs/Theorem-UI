@@ -92,7 +92,9 @@ export const Composer: FC<{
   autoFocus: boolean
   layout?: ComposerLayout | undefined
   slots?: ComposerSlots | undefined
-}> = ({ autoFocus, layout, slots }) => {
+  /** Whether Theo and Kit may perch on the composer's top edge (disabled in Spaces where WorkbenchDock sits above it). */
+  perch?: boolean | undefined
+}> = ({ autoFocus, layout, slots, perch = true }) => {
   const aui = useAui()
   const recovery = useSavedSendStatus()
   // While the mic listens the editor stays mounted (its draft, undo history,
@@ -194,12 +196,13 @@ export const Composer: FC<{
               // frame is told to keep its own content clear of it (D3).
               data-runtime-exclusion=""
               data-appearance-part="composer"
+              data-cdf-role="focus-indicator"
               data-appearance-radius-role="composer"
               data-surface-role="composer"
               data-material={surface}
               data-appearance-spacing-role="composer-padding"
-              data-kit-perch="composer"
-              data-face-perch="composer"
+              data-kit-perch={perch ? 'composer' : undefined}
+              data-face-perch={perch ? 'composer' : undefined}
               className={cn(
                 composerSurface(surface === 'glass' ? 'liquid' : surface),
                 'appearance-surface appearance-composer-box data-[dragging=true]:border-focus w-full cursor-text rounded-(--composer-radius) border transition-[border-color] duration-100 data-[dragging=true]:border-dashed',
@@ -565,9 +568,10 @@ export const ComposerPrimaryActions: FC<{
             disabled={sendDisabled}
             variant="default"
             size="icon"
-            // No tile: the plane itself carries the accent, under an ink outline.
+            // The plane carries the accent under an ink outline.
             className="aui-composer-send text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
             data-appearance-part="composer-primary-action"
+            data-cdf-role="primary-action"
             data-appearance-radius-role="control"
             {...appearancePair('primary', 'composer')}
             aria-label={
@@ -591,7 +595,7 @@ export const ComposerPrimaryActions: FC<{
                 type="button"
                 variant="default"
                 size="icon"
-                // No tile, as Send: the arrows carry the accent under an ink outline.
+                // As with Send, the arrows carry the accent under an ink outline.
                 className="aui-composer-resume text-ink hover:bg-hover active:bg-selected bg-transparent disabled:opacity-40"
                 data-appearance-part="composer-primary-action"
                 data-appearance-radius-role="control"

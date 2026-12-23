@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { CHILD_ORACLES, FIXTURES, ORACLES, POLICY } from './registry.mjs'
+import { REQUIRED_PALETTE_MODES } from './colors.mjs'
 import { validateColorStateEvidence } from './color-states.mjs'
 
 const args=process.argv.slice(2)
@@ -76,7 +77,7 @@ for(const oracle of ORACLES){
     let audit=null
     try{audit=JSON.parse(await readFile(resolve(root,'../colors.json'),'utf8'))}catch{}
     const modes=audit?.results?.filter(item=>item.id.startsWith('COL-04.emitted-colors.'))??[]
-    status=!audit?'not-measurable':modes.length===8&&modes.every(item=>(item.status??item.result)==='pass')?'pass':modes.some(item=>(item.status??item.result)==='fail')?'fail':'not-measurable'
+    status=!audit?'not-measurable':modes.length===REQUIRED_PALETTE_MODES.length&&modes.every(item=>(item.status??item.result)==='pass')?'pass':modes.some(item=>(item.status??item.result)==='fail')?'fail':'not-measurable'
     special={paletteAuditPath:'../colors.json',emittedModeCount:modes.length,modeStatuses:modes.map(item=>({id:item.id,status:item.status??item.result}))}
   } else {
     const missingFixtures=required.filter(fixture=>!byFixture[fixture].covered)

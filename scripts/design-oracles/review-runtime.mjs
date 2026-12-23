@@ -365,6 +365,7 @@ try {
   )
   const row = await longRow.evaluate((element) => ({
     name: element.textContent,
+    working: element.querySelector('[data-status-kind="running"]')?.innerText,
     title: element.title,
     width: element.getBoundingClientRect().width,
     clientWidth: element.clientWidth,
@@ -373,7 +374,7 @@ try {
   check(
     'F08 long translated running row retains name and disclosure without widening its panel',
     row.name.includes(translatedTitle) &&
-      row.name.includes('running') &&
+      /^Working( |$)/.test(row.working) &&
       // The full name lives in the accessible name; rows carry no hover tooltip.
       row.title === '' &&
       row.scrollWidth <= row.clientWidth + 1,

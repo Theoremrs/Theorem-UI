@@ -68,7 +68,7 @@ export type MixedArtifact = {
 }
 
 export const mixedKey = (artifactId: string) =>
-  ['theorem', 'mixed-artifact', artifactId] as const
+  ['mixed-artifact', artifactId] as const
 
 export function useMixedArtifact(artifactId: string) {
   return useQuery({

@@ -82,7 +82,13 @@ function Failure({ children }: { children: React.ReactNode }) {
   )
 }
 
-function ProgramRunCard({ part }: { part: Part }) {
+export function ProgramRunCard({
+  part,
+  finished,
+}: {
+  part: Part
+  finished?: (outputs: Part['outputs']) => React.ReactNode
+}) {
   const client = useQueryClient()
   const navigate = useNavigate()
   const [started, setStarted] = useState<string>()
@@ -244,6 +250,10 @@ function ProgramRunCard({ part }: { part: Part }) {
             <p role="status">From a later version of this graph.</p>
           )}
           <RunOutputs outputs={result.data.outputs} origin={origin} />
+          {status === 'finished' &&
+            result.data.program_id === part.programId &&
+            result.data.run_id === runId &&
+            finished?.(result.data.outputs)}
         </>
       )}
       {/* A run a person settled says so in its settlement panel, not as a failure. */}
@@ -310,7 +320,7 @@ function ProgramRunCard({ part }: { part: Part }) {
         variant="ghost"
         className="self-start"
         onClick={() =>
-          void navigate({ to: '/canvas', search: { program: part.nodeId } })
+          void navigate({ to: '/spaces', search: { mediaGraph: part.nodeId } })
         }
       >
         Open graph

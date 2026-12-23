@@ -76,6 +76,8 @@ const starter = (authority: 'advisory' | 'authorization_commit') =>
       {
         id: 'generate',
         block_id: 'theorem.media.image_generate',
+        inputs: [],
+        outputs: [],
         kind: 'sink',
         effect: 'advisory',
         muted: false,

@@ -299,6 +299,6 @@ test('a print a graph made opens that graph; one without a graph offers none', a
     <MixedArtifactReply artifact={made} latest />,
   )
   await click(await waitFor(() => buttonNamed(container, 'Open graph')))
-  await waitFor(() => router.state.location.pathname === '/canvas')
-  expect(router.state.location.search).toEqual({ program: 'graph-1' })
+  await waitFor(() => router.state.location.pathname === '/spaces')
+  expect(router.state.location.search).toEqual({ mediaGraph: 'graph-1' })
 })

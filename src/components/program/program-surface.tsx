@@ -1,9 +1,8 @@
 // SOURCING: @tanstack/react-query (load; saves as one scoped mutation queue), coss ui Sidebar and Tabs (the side panel), the
-// program canvas (React Flow). A standing program lives in Theorem; this surface
-// opens one, saves edits back as drafts, and shows what its runs report. A saved
-// or new session graph (components/sessions) opens on the same canvas.
+// program canvas (React Flow, inside SharedCanvasProvider). A standing program lives in Theorem; this
+// surface opens one for editing in Spaces (/spaces?mediaGraph=), saves edits back as drafts, and
+// shows what its runs report.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearch } from '@tanstack/react-router'
 import { useDebouncedValue } from '@tanstack/react-pacer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ProgramDefinition } from '@/lib/program/contracts'
@@ -24,6 +23,7 @@ import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
+import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import {
   Sidebar,
@@ -32,15 +32,12 @@ import {
   SidebarProvider,
 } from '@/components/coss/sidebar'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
-import { ComputePanel } from './compute-panel'
-import { GraphsHome } from './graphs-home'
 import { LifePanel } from './life-panel'
 import { NodeInspector } from './node-inspector'
 import { ProgramCanvas } from './program-canvas'
+import { ProgramHeader } from './program-header'
 import { RunRail } from './run-rail'
 import { ToolError } from './section'
-import { SessionGraphSurface } from '@/components/sessions/session-graph-canvas'
-import { parseScope, scopeParam } from '@/lib/theorem/sessions'
 
 /** What one save writes, taken when it is asked for. */
 type SaveSnapshot = {
@@ -307,7 +304,9 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   return (
     <div className="flex h-full min-h-0 max-md:flex-col">
       <div className="relative min-h-0 min-w-0 flex-1">
-        <ProgramCanvas extras={extras} />
+        <ProgramCanvas extras={extras}>
+          <ProgramHeader />
+        </ProgramCanvas>
         <div className="pointer-events-none absolute bottom-3 left-1/2 flex w-full max-w-lg -translate-x-1/2 flex-col gap-1 px-3">
           {saveError && (
             <Alert variant="error" className="bg-raised">
@@ -354,7 +353,6 @@ function SidePanel() {
             <TabsList variant="underline" className="w-full">
               <TabsTab value="node">Node</TabsTab>
               <TabsTab value="run">Run</TabsTab>
-              <TabsTab value="compute">Compute</TabsTab>
               <TabsTab value="life">Life</TabsTab>
             </TabsList>
           </SidebarHeader>
@@ -368,11 +366,6 @@ function SidePanel() {
               <RunRail />
             </SidebarContent>
           </TabsPanel>
-          <TabsPanel value="compute" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <ComputePanel />
-            </SidebarContent>
-          </TabsPanel>
           <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
             <SidebarContent className="gap-0">
               <LifePanel />
@@ -384,16 +377,11 @@ function SidePanel() {
   )
 }
 
-export function ProgramSurface() {
-  const search = useSearch({ strict: false })
-  // A session graph opens on the same canvas as the programs (lib/theorem/sessions).
-  if (search.view)
-    return (
-      <SessionGraphSurface key={`view:${search.view}`} viewId={search.view} />
-    )
-  const scope = parseScope(search.sessions)
-  if (scope)
-    return <SessionGraphSurface key={scopeParam(scope)} scope={scope} />
-  const nodeId = search.program
-  return nodeId ? <OpenProgram key={nodeId} nodeId={nodeId} /> : <GraphsHome />
+/** One saved program open for editing; the host and the canvas share its React Flow provider. */
+export function ProgramSurface({ nodeId }: { nodeId: string }) {
+  return (
+    <SharedCanvasProvider>
+      <OpenProgram key={nodeId} nodeId={nodeId} />
+    </SharedCanvasProvider>
+  )
 }

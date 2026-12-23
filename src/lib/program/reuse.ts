@@ -47,7 +47,7 @@ export function useReuseImage() {
         { nodes: { [node.id]: { x: 0, y: 0 } } },
       )
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      await navigate({ to: '/canvas', search: { program: saved.node_id } })
+      await navigate({ to: '/spaces', search: { mediaGraph: saved.node_id } })
     },
   })
 }

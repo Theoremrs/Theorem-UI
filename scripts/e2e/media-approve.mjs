@@ -33,7 +33,7 @@ const {
 const page = await open()
 await startFrom(page, 'Image to mixed artifact')
 await rename(page, `stand-in ${STAMP}`)
-await page.waitForURL(/program=/)
+await page.waitForURL(/mediaGraph=(?!new)/)
 const graphUrl = page.url()
 const prompt = () =>
   node(page, 'generate').getByRole('textbox', { name: 'Prompt' })

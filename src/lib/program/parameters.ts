@@ -11,6 +11,7 @@ export type Parameter = {
     | 'combo'
     | 'image_upload'
     | 'json'
+    | 'media_assets'
     | 'number'
     | 'text'
     | 'textarea'
@@ -19,6 +20,9 @@ export type Parameter = {
   language?: string
   options: Array<string>
   defaultValue: unknown
+  minimum?: number
+  maximum?: number
+  step?: number
   /** The shape an input port takes when this parameter arrives on one. */
   portShape?: string
 }
@@ -28,12 +32,16 @@ type Declaration = {
   title?: string
   enum?: Array<unknown>
   default?: unknown
+  minimum?: number
+  maximum?: number
+  step?: number
   'x-port-shape'?: string
   'x-control'?: string
   'x-language'?: string
 }
 
 const controlOf = (
+  name: string,
   declaration: Declaration,
 ): Parameter['control'] | undefined => {
   const asked = declaration['x-control']
@@ -41,6 +49,7 @@ const controlOf = (
     asked === 'code' ||
     asked === 'json' ||
     asked === 'textarea' ||
+    asked === 'media_assets' ||
     asked === 'image_upload'
   )
     return asked
@@ -49,13 +58,73 @@ const controlOf = (
   if (declaration.type === 'number' || declaration.type === 'integer')
     return 'number'
   if (declaration.type === 'boolean') return 'toggle'
-  if (declaration.type === 'string') return 'text'
+  if (declaration.type === 'string') {
+    if (name === 'prompt' || name === 'edit_prompt') return 'textarea'
+    return 'text'
+  }
   return undefined
 }
 
 /** Code and JSON take an editor's room, so they live in the inspector, not on the node. */
 export const isLongParameter = (parameter: Parameter) =>
   parameter.control === 'code' || parameter.control === 'json'
+
+const LABEL_ACRONYMS: Record<string, string> = {
+  id: 'ID',
+  ids: 'IDs',
+  html: 'HTML',
+  url: 'URL',
+  urls: 'URLs',
+  json: 'JSON',
+  svg: 'SVG',
+  api: 'API',
+  cfg: 'CFG',
+  '3d': '3D',
+  mhr: 'MHR',
+  sam: 'SAM',
+  gltf: 'glTF',
+  ui: 'UI',
+  openui: 'OpenUI',
+  ai: 'AI',
+  gpu: 'GPU',
+  http: 'HTTP',
+  mm: 'mm',
+  deg: 'deg',
+  px: 'px',
+}
+
+/**
+ * Normalizes snake_case, kebab-case, camelCase, or lowercase labels into
+ * sentence-cased UI copy while preserving already human-authored titles.
+ */
+export function formatDisplayLabel(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  // Preserve already human-formatted titles that start with a capital letter
+  // and contain no raw identifier separators.
+  if (
+    /^[A-Z0-9]/.test(trimmed) &&
+    !trimmed.includes('_') &&
+    (trimmed.includes(' ') || !/[a-z][A-Z]/.test(trimmed))
+  ) {
+    return trimmed
+  }
+  const tokens = trimmed
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  return tokens
+    .map((token, index) => {
+      const lower = token.toLowerCase()
+      const acronym = LABEL_ACRONYMS[lower]
+      if (acronym) return acronym
+      if (index === 0) return lower.charAt(0).toUpperCase() + lower.slice(1)
+      return lower
+    })
+    .join(' ')
+}
 
 /** What the node's contract lets a person set, in the order it declares them. */
 export function declaredParameters(
@@ -67,16 +136,19 @@ export function declaredParameters(
     } | null
     return Object.entries(schema?.properties ?? {}).flatMap(
       ([name, declaration]) => {
-        const control = controlOf(declaration)
+        const control = controlOf(name, declaration)
         if (!control) return []
         return [
           {
             name,
-            title: declaration.title ?? name.replaceAll('_', ' '),
+            title: formatDisplayLabel(declaration.title ?? name),
             control,
             language: declaration['x-language'],
             options: (declaration.enum ?? []).map(String),
             defaultValue: declaration.default,
+            minimum: declaration.minimum,
+            maximum: declaration.maximum,
+            step: declaration.step,
             portShape: declaration['x-port-shape'],
           },
         ]

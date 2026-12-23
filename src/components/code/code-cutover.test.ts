@@ -154,7 +154,9 @@ describe('AC-02: idempotent layout & shell state migration', () => {
     const migrated2 = migrateShellState(migrated1, 11)
     expect(migrated2).toEqual(migrated1)
     expect(migrated1.panelCollapsed).toEqual({ code: true, chat: false })
-    expect(migrated1.railOrder).toEqual(['code', 'chat', 'canvas'])
+    // Spaces absorbed Canvas (CW-31), so the retired 'canvas' slot is dropped
+    // rather than kept as a destination that no longer exists.
+    expect(migrated1.railOrder).toEqual(['code', 'chat'])
     expect(migrated1.layouts).toEqual(legacyV10.layouts)
     expect(migrated1.opaqueFutureKey).toBe('preserve-me')
     // Already-migrated code key takes precedence over stale ide key.

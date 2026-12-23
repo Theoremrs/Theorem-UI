@@ -1,6 +1,7 @@
 // SOURCING: @xyflow/react Panel, coss ui Group, Popover and Tooltip. Names the open
-// program and its lineage, and holds the canvas commands that are not about a selection. A blank canvas offers the
-// palette and the templates in place, since it is a place to start, not an error.
+// program and its lineage, and holds the canvas commands that are not about a selection.
+// It is the media graph editor's toolbar: ProgramCanvas renders it as its child, inside the
+// shared canvas host, and the canvas itself offers the palette and templates on a blank graph.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Panel, useReactFlow, useStoreApi } from '@xyflow/react'
@@ -33,7 +34,6 @@ import { AddNoteMenu } from './program-annotations'
 import { usePalette } from './palette'
 import { ToolError } from './section'
 import { freeSpot } from '@/lib/free-spot'
-import { StartPanel } from './start-panel'
 
 const NOTE = { width: 240, height: 140 }
 
@@ -41,7 +41,6 @@ export function ProgramHeader() {
   const program = useProgramDoc((doc) => doc.program)!
   const addNote = useProgramDoc((doc) => doc.addNote)
   const setIdentity = useProgramDoc((doc) => doc.setIdentity)
-  const nodeId = useProgramDoc((doc) => doc.nodeId)
   const openPalette = usePalette((palette) => palette.openAt)
   const flow = useReactFlow()
   const store = useStoreApi()
@@ -68,7 +67,7 @@ export function ProgramHeader() {
     },
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: programKeys.list() })
-      void navigate({ to: '/canvas', search: { program: saved.node_id } })
+      void navigate({ to: '/spaces', search: { mediaGraph: saved.node_id } })
     },
   })
   const names = useQuery({
@@ -94,120 +93,107 @@ export function ProgramHeader() {
       })),
       size,
     )
+  // Never wider than the canvas: the name gives way before a button is cut off.
   return (
-    <>
-      {/* Never wider than the canvas: the name gives way before a button is cut off. */}
-      <Panel
-        position="bottom-center"
-        className="flex w-max max-w-[calc(100%-1rem)] flex-col gap-1"
-      >
-        <ToolError error={fork.error} />
-        <Group aria-label="Graph" className="max-w-full bg-raised">
-          <Input
-            size="sm"
-            aria-label="Graph name"
-            placeholder="Name this graph"
-            className="w-44 min-w-0 shrink font-medium"
-            value={program.name}
-            onChange={(event) => setIdentity({ name: event.target.value })}
-          />
-          <GroupSeparator />
-          <Popover>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        aria-label="About this graph"
-                      />
-                    }
-                  />
-                }
-              >
-                <Icon.Article className="size-4" />
-              </TooltipTrigger>
-              <TooltipPopup>About this graph</TooltipPopup>
-            </Tooltip>
-            <PopoverPopup side="top" align="start" className="w-72">
-              <Field>
-                <FieldLabel>What this graph is for</FieldLabel>
-                <Textarea
-                  size="sm"
-                  placeholder="What is this graph for?"
-                  value={program.intent}
-                  onChange={(event) =>
-                    setIdentity({ intent: event.target.value })
+    <Panel
+      position="top-left"
+      className="flex w-max max-w-[calc(100%-1rem)] flex-col gap-1"
+    >
+      <ToolError error={fork.error} />
+      <Group aria-label="Graph" className="max-w-full bg-raised">
+        <Input
+          size="sm"
+          aria-label="Graph name"
+          placeholder="Name this graph"
+          className="w-44 min-w-0 shrink font-medium"
+          value={program.name}
+          onChange={(event) => setIdentity({ name: event.target.value })}
+        />
+        <GroupSeparator />
+        <Popover>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      aria-label="About this graph"
+                    />
                   }
                 />
-                {lineage && (
-                  <FieldDescription>Forked from {lineage}</FieldDescription>
-                )}
-              </Field>
-            </PopoverPopup>
-          </Popover>
-          <GroupSeparator />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              const { anchor, screen } = center()
-              openPalette(anchor, screen)
-            }}
-          >
-            <Icon.AddNode className="size-4" />
-            Add node
-          </Button>
-          <GroupSeparator />
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="Add note"
-                  onClick={() => addNote(spot())}
-                />
               }
             >
-              <Icon.Note className="size-4" />
+              <Icon.Article className="size-4" />
             </TooltipTrigger>
-            <TooltipPopup>Add note</TooltipPopup>
+            <TooltipPopup>About this graph</TooltipPopup>
           </Tooltip>
-          <GroupSeparator />
-          <AddNoteMenu spot={spot} />
-          <GroupSeparator />
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="Fork"
-                  disabled={fork.isPending}
-                  onClick={() => fork.mutate()}
-                />
-              }
-            >
-              <Icon.Fork className="size-4" />
-            </TooltipTrigger>
-            <TooltipPopup>Fork this graph</TooltipPopup>
-          </Tooltip>
-        </Group>
-      </Panel>
-      {program.nodes.length === 0 && (
-        <StartPanel
-          message="This canvas is blank."
-          action="Add the first node"
-          onAction={() => {
+          <PopoverPopup side="top" align="start" className="w-72">
+            <Field>
+              <FieldLabel>What this graph is for</FieldLabel>
+              <Textarea
+                size="sm"
+                placeholder="What is this graph for?"
+                value={program.intent}
+                onChange={(event) =>
+                  setIdentity({ intent: event.target.value })
+                }
+              />
+              {lineage && (
+                <FieldDescription>Forked from {lineage}</FieldDescription>
+              )}
+            </Field>
+          </PopoverPopup>
+        </Popover>
+        <GroupSeparator />
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
             const { anchor, screen } = center()
             openPalette(anchor, screen)
           }}
-          replacing={nodeId}
-        />
-      )}
-    </>
+        >
+          <Icon.AddNode className="size-4" />
+          Add node
+        </Button>
+        <GroupSeparator />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Add note"
+                onClick={() => addNote(spot())}
+              />
+            }
+          >
+            <Icon.Note className="size-4" />
+          </TooltipTrigger>
+          <TooltipPopup>Add note</TooltipPopup>
+        </Tooltip>
+        <GroupSeparator />
+        <AddNoteMenu spot={spot} />
+        <GroupSeparator />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label="Fork"
+                disabled={fork.isPending}
+                onClick={() => fork.mutate()}
+              />
+            }
+          >
+            <Icon.Fork className="size-4" />
+          </TooltipTrigger>
+          <TooltipPopup>Fork this graph</TooltipPopup>
+        </Tooltip>
+      </Group>
+    </Panel>
   )
 }

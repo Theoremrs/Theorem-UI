@@ -235,13 +235,17 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // are drawn once the redraw is over.
   let toggling = false
 
-  const initial = outline(session.doc).ordered.map(([id]) => {
+  const initialDoc = session.doc
+  const initial = outline(initialDoc).ordered.map(([id]) => {
     const { tool, data } = blockData(session, id)
     return { id, type: tool, data }
   })
 
   let pending: MutationEventLike[] = []
   let ready = false
+  let destroyed = false
+  let composing = false
+  let observedFlush: ReturnType<typeof setTimeout> | undefined
   let flushing = false
   let lastLocal = 0
   // What the person changed in the DOM since the last flush, from a MutationObserver (immediate, unlike
@@ -249,6 +253,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // changed, and whether some change could not be placed in a block (then an explicit flush reads all).
   const dirty = new Set<string>()
   let structureDirty = false
+  const placed = new Set<string>()
+  const removed = new Set<string>()
   let unplaced = false
   const stats = { incremental: 0, full: 0 }
 
@@ -259,6 +265,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     tools,
     readOnly,
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
+      if (destroyed) return
       pending.push(...(Array.isArray(event) ? event : [event]))
       if (ready) flush(false)
     },
@@ -274,12 +281,24 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const block = element?.closest<HTMLElement>('.ce-block[data-id]')
     return block !== null && block !== undefined && redactor.contains(block) ? (block.dataset.id ?? null) : null
   }
+  function trackRows(nodes: NodeList, ids: Set<string>): void {
+    for (const node of nodes) {
+      if (node instanceof HTMLElement && node.matches('.ce-block[data-id]') && node.dataset.id !== undefined) {
+        ids.add(node.dataset.id)
+      }
+    }
+  }
+
   /** Mark what these DOM records changed. */
   const absorb = (records: MutationRecord[]) => {
     for (const record of records) {
       // The block list changed, or the change was in a block that has since left the view.
       if (record.target === redactor || !redactor.contains(record.target)) {
         structureDirty = true
+        if (record.target === redactor) {
+          trackRows(record.addedNodes, placed)
+          trackRows(record.removedNodes, removed)
+        }
         continue
       }
       const id = blockOf(record.target)
@@ -287,7 +306,19 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       else dirty.add(id)
     }
   }
-  const observer = new MutationObserver(absorb)
+  function scheduleObservedFlush(): void {
+    if (destroyed || readOnly || toggling || composing) return
+    if (dirty.size === 0 && pending.length === 0) return
+    clearTimeout(observedFlush)
+    // Cover typing missed by idle-installed watchers and Editor.js events
+    // queued during composition, including structure with no text mutation.
+    observedFlush = setTimeout(() => flush(false), 400)
+  }
+
+  const observer = new MutationObserver((records) => {
+    absorb(records)
+    scheduleObservedFlush()
+  })
   // A checklist box flips an attribute, not text: watched too, so its flag is written like typing.
   observer.observe(redactor, {
     childList: true,
@@ -299,7 +330,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   /** Whether the DOM changed since the last flush, from the observer's marks alone. */
   const pendingEdits = (): boolean => {
-    absorb(observer.takeRecords())
+    // Taking the records empties the observer, so its own callback never sees them: arm the save here.
+    const records = observer.takeRecords()
+    absorb(records)
+    if (records.length > 0) scheduleObservedFlush()
     return pending.length > 0 || dirty.size > 0 || structureDirty || unplaced
   }
 
@@ -402,22 +436,26 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
-  /**
-   * Everything the person did since the last flush: DOM -> page. Editor.js reports edits after a 400 ms
-   * batch, so `all` (undo, redo, save: callers that must not miss the last keystrokes) also takes what the
-   * DOM observer saw change, and reads only those blocks. It reads every block only when a change could
-   * not be placed in one.
-   */
   /** Forget what the DOM did: in read-only mode, and while Editor.js redraws, it was not the person. */
   function discard(): void {
+    clearTimeout(observedFlush)
     observer.takeRecords()
     pending = []
     dirty.clear()
+    placed.clear()
+    removed.clear()
     structureDirty = false
     unplaced = false
   }
 
+  /**
+   * Drain Editor.js events and observer marks. A structural flush reads the
+   * actual editor order and moves only rows identified by a mutation or move
+   * event. An explicit flush reads all text only for an unplaced mutation.
+   */
   function flush(all: boolean): void {
+    if (!all && composing) return
+    clearTimeout(observedFlush)
     if (readOnly || toggling) {
       discard()
       return
@@ -428,28 +466,37 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     flushing = true
     try {
       const changed = new Set<string>()
-      let structure = false
+      let structure = structureDirty
       for (const event of events) {
         const id = event.detail.target.id
         if (event.type === 'block-added' || event.type === 'block-moved') structure = true
         if (event.type === 'block-removed') structure = true
+        if (event.type === 'block-moved') placed.add(id)
         changed.add(id)
       }
-      // An explicit flush (undo, redo, save) must not miss what Editor.js has not reported yet: it takes
-      // what the observer saw, and reads every block only when a change could not be placed in one.
+      // Editor.js installs per-block mutation subscriptions at idle. Its batch can
+      // include an inserted row and miss typing in a row whose watcher was not ready.
+      // The binding's observer already saw those edits, so include them in this flush.
+      for (const id of dirty) changed.add(id)
+      // An explicit flush also handles mutations that could not be placed in a block.
       const full = all && unplaced
       if (all) {
         if (full) stats.full += 1
         else stats.incremental += 1
-        for (const id of dirty) changed.add(id)
-        if (structureDirty || full) structure = true
+        if (full) structure = true
         dirty.clear()
-        structureDirty = false
         unplaced = false
       }
-      if (structure) flushStructure(all, changed)
+      // Typing into Editor.js's placeholder does not insert a new DOM row.
+      if (!structure) structure = [...changed].some((id) => !known(id))
+      if (structure) flushStructure(changed)
       for (const id of full ? editorOrder() : changed) syncContent(id)
-      if (structure) reconcile(new Set(), true)
+      if (structure) {
+        reconcile(new Set(), true)
+        structureDirty = false
+        placed.clear()
+        removed.clear()
+      }
     } catch (error) {
       report(error)
     } finally {
@@ -457,28 +504,39 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     }
   }
 
-  /** Blocks the person added, removed or moved: DOM -> page. Reads the block list, never block content. */
-  function flushStructure(all: boolean, changed: Set<string>): void {
+  /** Blocks the person added, removed or moved: DOM -> page. */
+  function flushStructure(changed: Set<string>): void {
     const order = editorOrder()
     const inEditor = new Set(order)
-    // Removed by the person: trashed, never deleted. A block the page already hides needs nothing.
-    // Editor.js reports a removal only after its 400 ms batch window, so an explicit flush (`all`: before
-    // an undo, a redo, a save) trashes every visible block the editor no longer holds without waiting
-    // for the event: the binding draws every visible block synchronously, so a missing one was removed.
-    const visible = outline(session.doc).ordered.map(([id]) => id)
-    for (const id of visible) {
-      if (!inEditor.has(id) && known(id) && (all || changed.has(id))) {
+    // Only local DOM removals can trash a row. A peer row may be missing
+    // because its paint failed. Programmatic redraw records are discarded.
+    for (const [id] of outline(session.doc).ordered) {
+      if (removed.has(id) && !inEditor.has(id)) {
         localStep()
         session.trashBlock(id)
       }
     }
+    // Editor.js keeps an empty default paragraph after deleting the last row.
+    // Its delayed block-added event does not make it a page block.
+    const only = order.length === 1 ? blocks.getBlockByIndex(0) : undefined
+    if (only?.name === 'paragraph' && !known(only.id) && outline(session.doc).ordered.length === 0) {
+      const site = siteOf(only.holder, only.name)
+      if (site !== null && (site.surface?.read() ?? fromElement(site.element)).text === '') return
+    }
     // Added or moved by the person, in editor order so each one's neighbour is already placed. The page's
     // order is read again only after a write changed it.
+    const nextKnown = new Map<string, string>()
+    let following: string | undefined
+    // An unmaterialized row between siblings cannot tell us their parent.
+    for (const id of [...order].reverse()) {
+      if (following !== undefined) nextKnown.set(id, following)
+      if (known(id)) following = id
+    }
     let pageOrder: string[] | null = null
     for (let index = 0; index < order.length; index += 1) {
       const id = order[index] as string
       const previous = order[index - 1]
-      const next = order[index + 1]
+      const next = nextKnown.get(id)
       if (!known(id)) {
         const block = blocks.getById(id)
         const kind = kindForTool(block?.name ?? 'paragraph')
@@ -487,7 +545,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         session.createBlock(id, { kind, ...(kind === 'heading' ? { attrs: { level: 2 } } : {}) }, parent, placement)
         changed.add(id)
         pageOrder = null
-      } else if (changed.has(id)) {
+      } else if (placed.has(id)) {
         pageOrder ??= outline(session.doc).ordered.map(([visibleId]) => visibleId)
         const pageBefore = pageOrder[pageOrder.indexOf(id) - 1]
         if (pageBefore !== previous) {
@@ -518,7 +576,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       // Hidden now (trashed, or under a trashed parent): out of the view, still in the page.
       const order = editorOrder()
       for (let index = order.length - 1; index >= 0; index -= 1) {
-        if (!keep.has(order[index] as string)) {
+        const id = order[index] as string
+        // Removing Editor.js's last row synchronously creates a replacement.
+        if (wanted.length === 0 && order.length === 1 && !known(id)) break
+        if (!keep.has(id)) {
           blocks.delete(index)
           order.splice(index, 1)
         }
@@ -539,7 +600,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         }
       }
       // Editor.js keeps one empty block in an empty editor; it is not the page's.
-      while (blocks.getBlocksCount() > wanted.length) {
+      while (blocks.getBlocksCount() > Math.max(1, wanted.length)) {
         const last = blocks.getBlockByIndex(blocks.getBlocksCount() - 1)
         if (last === undefined || keep.has(last.id)) break
         blocks.delete(blocks.getBlocksCount() - 1)
@@ -655,7 +716,54 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A checklist box is a discrete action: written now, not on the next reported edit.
   const onCheck = () => flush(true)
   holder.addEventListener('page-check', onCheck)
-  paintDepths()
+  const startComposition = () => {
+    composing = true
+    clearTimeout(observedFlush)
+  }
+  const endComposition = () => {
+    composing = false
+    scheduleObservedFlush()
+  }
+  holder.addEventListener('compositionstart', startComposition)
+  holder.addEventListener('compositionend', endComposition)
+  function destroy(): void {
+    if (destroyed) return
+    destroyed = true
+    clearTimeout(observedFlush)
+    observer.disconnect()
+    pending = []
+    holder.removeEventListener('keydown', onKey, true)
+    holder.removeEventListener('page-check', onCheck)
+    holder.removeEventListener('compositionstart', startComposition)
+    holder.removeEventListener('compositionend', endComposition)
+    unsubscribe()
+    unsubscribeBeforeRemote()
+    editor.destroy()
+  }
+
+  try {
+    // The session can receive changes while Editor.js draws the initial snapshot.
+    // Catch up before enabling editing so a flush never interprets missing rows
+    // from that snapshot as blocks the person deleted.
+    if (session.doc !== initialDoc) {
+      const visible = outline(session.doc).ordered
+      if (initial.length > 0 || visible.length > 0) {
+        reconcile(new Set(visible.map(([id]) => id)), true)
+      }
+    }
+    paintDepths()
+  } catch (error) {
+    try {
+      destroy()
+    } catch (cleanupError) {
+      try {
+        report(cleanupError)
+      } catch {
+        // A secondary reporting failure must not mask the startup error.
+      }
+    }
+    throw error
+  }
 
   return {
     editor,
@@ -713,14 +821,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       placeCaret(site.element, at, tool)
       return true
     },
-    destroy() {
-      observer.disconnect()
-      holder.removeEventListener('keydown', onKey, true)
-      holder.removeEventListener('page-check', onCheck)
-      unsubscribe()
-      unsubscribeBeforeRemote()
-      editor.destroy()
-    },
+    destroy,
   }
 }
 

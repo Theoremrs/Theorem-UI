@@ -1,4 +1,4 @@
-// SOURCING: none — TanStack Start server route that delegates to the Theorem proxy (media upload and asset bytes). Everything under this path, generate included, is the engine's own: the web makes no image of its own.
+// SOURCING: none — TanStack Start server route that delegates to the Theorem proxy (durable media generation, editing, and content-addressed asset serving)
 import { createFileRoute } from '@tanstack/react-router'
 import { proxyHandlers } from '@/server/theorem-proxy'
 

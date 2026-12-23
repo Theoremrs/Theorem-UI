@@ -209,12 +209,18 @@ export const readTool = (page, name, args) =>
     [name, args],
   )
 
+/**
+ * Starts a graph from the media graph editor's chooser (/spaces?mediaGraph=new): "New graph"
+ * is its Blank graph, anything else a starter by name. Waits for the new graph's editor.
+ */
 export async function startFrom(page, button) {
-  await page.goto(`${ORIGIN}/canvas`, { waitUntil: 'commit' })
+  const label = button === 'New graph' ? 'Blank graph' : button
+  await page.goto(`${ORIGIN}/spaces?mediaGraph=new`, { waitUntil: 'commit' })
   await page
-    .getByTestId('rf__wrapper')
-    .getByRole('button', { name: button })
+    .getByRole('button', { name: new RegExp(`^${label}`) })
     .click({ timeout: 120_000 })
+  await page.waitForURL(/mediaGraph=(?!new)/, { timeout: 120_000 })
+  await page.getByTestId('rf__wrapper').waitFor({ timeout: 120_000 })
 }
 
 export async function rename(page, name) {
@@ -240,9 +246,9 @@ export async function wire(page, from, block) {
 export async function buildPrintGraph(page, name) {
   await startFrom(page, 'New graph')
   await rename(page, name)
-  await page.getByRole('button', { name: 'Add the first node' }).click()
+  await page.getByRole('button', { name: 'Add to canvas' }).click()
   await page.getByRole('option').first().waitFor()
-  await page.getByPlaceholder('Add a block').fill('Image')
+  await page.getByPlaceholder('Add objects, documents, programs, or artifacts…').fill('Image')
   await page
     .getByRole('option', { name: /^Image/ })
     .first()
