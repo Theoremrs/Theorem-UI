@@ -777,6 +777,18 @@ test('a late write over the marker hides no older version’s sign-in', async ()
   expect(await personBearer()).toBe('bob-access')
 })
 
+test('a sign-in start answered late keeps the person signed in', async () => {
+  const received = []
+  await inFlight.run({ sent: new Map(cookies), received }, () =>
+    signIn(request('/auth/sign-in?returnTo=%2F')),
+  )
+  await signInAs('grace')
+  for (const write of received) store(...write)
+  // The start saw no session, and its answer replaces the marker.
+  expect(received.map(([name]) => name)).toEqual(['theorem_session'])
+  expect(await personBearer()).toBe('grace-access')
+})
+
 test('a code sign-in keeps an access token of 2,650 characters', async () => {
   // Near the most a browser sign-in can keep in one cookie. The issuer names
   // what it granted, and its device code is as long as a real one.

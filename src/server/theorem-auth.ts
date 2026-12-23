@@ -335,6 +335,13 @@ const tokenDigest = (current: Session) =>
  * holds either the marker left for it, which such a version removes on
  * sign-out and adds an access token to on sign-in, or a session that a request
  * from before the switch to it wrote late, its access token unchanged since.
+ *
+ * One limit, only across a rollback and roll-forward: a response sent before
+ * both, such as a sign-in start's, and arriving after them can show the account
+ * signed in here before the rollback. These cookies then read the same as with
+ * no rollback, so no rule that only reads them can tell. The late-write rule
+ * also means that `current` pointed back at an old id selects nothing only
+ * while `<name>` still holds the marker.
  */
 async function sessionName(
   { password }: Config,
