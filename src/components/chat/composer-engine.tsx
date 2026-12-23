@@ -207,6 +207,33 @@ export function ComposerEngine({
     callbacks.current = { place, focusEnd, focusLast }
   })
 
+  // The hint shows while nothing is drawn in the draft: what is on screen, not what the composer's text says (that
+  // is written after the binding's flush, and not at all while an input method composes). The sheet reads this
+  // attribute because a `:has()` over the blocks' `:empty` makes the browser recheck the whole page for every key
+  // typed anywhere. Whatever changes the holder's markup (a key, a composition, a draft cleared or restored, a
+  // block drawn again) is seen by the observer before the next frame.
+  useLayoutEffect(() => {
+    const element = holder.current
+    if (element === null) return
+    const show = () => {
+      let empty = true
+      for (const block of element.querySelectorAll('[data-block-id]')) {
+        // Drawn: a character, or an element that is not the line break an empty line holds (a list item with no
+        // words, a chip, a file).
+        if (block.textContent !== '' || block.querySelector(':not(br)') !== null) {
+          empty = false
+          break
+        }
+      }
+      const said = empty ? 'true' : 'false'
+      if (element.getAttribute('data-draft-empty') !== said) element.setAttribute('data-draft-empty', said)
+    }
+    show()
+    const observer = new MutationObserver(show)
+    observer.observe(element, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [])
+
   useEffect(() => {
     const element = holder.current
     if (element === null) return
@@ -1033,9 +1060,6 @@ export function ComposerEngine({
         data-foreground-role="primary"
         data-background-role="composer"
         data-placeholder={placeholder ?? ''}
-        // The hint shows while the draft is empty. The sheet reads this attribute, not whether the blocks are
-        // `:empty` inside a `:has()`, which would make the browser recheck the whole page for every key typed.
-        data-draft-empty={value === '' ? 'true' : 'false'}
         data-note-engine=""
       />
     </div>

@@ -588,3 +588,41 @@ test('a reopened draft is the composer’s text and the message it sends', async
     .join('\n')
   expect(payload).toBe('Some **bold** text')
 })
+
+// The hint over an empty draft follows what is drawn in it, not the composer's text: that text is written after the
+// binding's flush, and not at all while an input method composes. The browser changes the block's markup on its own
+// (no React update is involved), so the blocks are changed here the same way.
+const holderOf = (container: HTMLElement) => container.querySelector<HTMLElement>('.theorem-composer-engine')!
+/** The observer answers in a microtask after the markup changes. */
+const seen = () => Bun.sleep(0)
+
+test('the hint is shown over an empty draft, hidden by a key, by a composed word and by a block with no words', async () => {
+  const { container, block } = await mounted('')
+  const holder = holderOf(container)
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // A key: the block holds a word the moment it is typed, before the composer's own text has it.
+  block.textContent = 'a'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+  block.textContent = ''
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // An input method's candidate text is in the block, and the hint is not drawn over it.
+  block.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  block.textContent = 'に'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+  block.textContent = ''
+  block.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('true')
+  // A block that holds something with no words in it (a list's empty item, a chip) is drawn, as it always was.
+  block.innerHTML = '<ul><li></li></ul>'
+  await seen()
+  expect(holder.getAttribute('data-draft-empty')).toBe('false')
+})
+
+test('a draft restored from before is drawn, so the hint is not', async () => {
+  const { container } = await mounted('First words')
+  expect(holderOf(container).getAttribute('data-draft-empty')).toBe('false')
+})
