@@ -8,9 +8,8 @@ import {
   createBlock,
   createPage,
   outline,
-  pageCapabilities,
 } from '@theorem/automerge-editorjs'
-import type { PageRoot, RegistrationLike } from '@theorem/automerge-editorjs'
+import type { PageRoot } from '@theorem/automerge-editorjs'
 import { closeEngineDocuments, openEngineDocument } from '@/components/notes/engine/document'
 import type { EngineDocumentDeps } from '@/components/notes/engine/document'
 import { editPageNote } from '@/components/notes/page/page-edit'
@@ -78,7 +77,7 @@ describe('a revision of a note', () => {
     const read = await readRevision('doc-1', 7)
     expect(read.revision).toBe(7)
     expect(read.markdown).toBe('# Old')
-    expect(read.canonical).toEqual(bytes)
+    expect(Array.from(read.canonical ?? [])).toEqual(Array.from(bytes))
     expect(asked.some((url) => url.includes('doc-1') && url.includes('7'))).toBe(true)
   })
 
@@ -99,7 +98,6 @@ describe('a revision of a note', () => {
 describe('restoring a revision through the hook', () => {
   const DOCUMENT = 'note-history'
   const SCOPE: SyncScope = { account: 't1:p1', tenant: 't1' }
-  const CAPABILITIES = pageCapabilities(registrationJson)
 
   function wiring(server: PagesServer): EngineDocumentDeps {
     const database = memoryDatabase(new Map<string, Node>())
