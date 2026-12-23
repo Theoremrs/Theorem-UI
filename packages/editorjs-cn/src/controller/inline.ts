@@ -39,6 +39,11 @@ interface Wrapper {
   readonly attrs: readonly (readonly [string, string])[]
   /** The mark this element expresses, or null for an opaque element. */
   readonly mark: string | null
+  /**
+   * The element an opaque wrapper was read from. Two `<li>`s (or `<div>`s) look alike but are two elements:
+   * only the same one is the same wrapper, or a list's items are written back as one.
+   */
+  readonly source?: Element
 }
 
 type Run =
@@ -78,7 +83,9 @@ function wrapperOf(element: Element, specs: readonly MarkSpec[]): Wrapper {
   for (const attribute of Array.from(element.attributes)) {
     attrs.push([attribute.name, attribute.value])
   }
-  return { tag: element.tagName, attrs, mark: spec?.name ?? null }
+  return spec === null
+    ? { tag: element.tagName, attrs, mark: null, source: element }
+    : { tag: element.tagName, attrs, mark: spec.name }
 }
 
 function isAtom(element: Element): boolean {
@@ -148,7 +155,7 @@ function splitAt(runs: Run[], offset: number): boolean {
 }
 
 function sameWrapper(a: Wrapper, b: Wrapper): boolean {
-  if (a.tag !== b.tag || a.mark !== b.mark) return false
+  if (a.tag !== b.tag || a.mark !== b.mark || a.source !== b.source) return false
   if (a.attrs.length !== b.attrs.length) return false
   return a.attrs.every(
     ([name, value], index) =>
