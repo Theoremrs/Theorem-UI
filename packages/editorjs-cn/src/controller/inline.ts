@@ -217,6 +217,27 @@ export function writeRuns(root: Element, runs: readonly Run[]): void {
   root.replaceChildren(fragment)
 }
 
+/**
+ * Write runs back only if the block keeps the elements it had. A mark changes the text's wrappers, never the
+ * block's own structure: if the elements the person did not touch (list items, lines) are not all still
+ * there, the write is undone and refused, so a fault in the writer cannot cost the person their text.
+ */
+function writeKeeping(root: Element, runs: readonly Run[]): MarkEditResult {
+  const before = root.innerHTML
+  const opaque = (element: Element) =>
+    Array.from(element.querySelectorAll('*')).filter((child) => isStructure(child)).length
+  const had = opaque(root)
+  writeRuns(root, runs)
+  if (opaque(root) === had) return { ok: true }
+  root.innerHTML = before
+  return { ok: false, reason: 'the change would have joined or split the block\'s own elements' }
+}
+
+/** An element that is not inline formatting: a list item, a line, a box. */
+function isStructure(element: Element): boolean {
+  return ['LI', 'DIV', 'P', 'UL', 'OL'].includes(element.tagName)
+}
+
 function runsIn(runs: readonly Run[], start: number, end: number): Run[] {
   const covered: Run[] = []
   let position = 0
@@ -343,8 +364,7 @@ export function applyMark(
         : normalise(without, specs)
     return { ...run, wrappers }
   })
-  writeRuns(root, next)
-  return { ok: true }
+  return writeKeeping(root, next)
 }
 
 /** Remove every mark in `names` across [start, end). */
@@ -373,8 +393,7 @@ export function clearMarks(
       ),
     }
   })
-  writeRuns(root, next)
-  return { ok: true }
+  return writeKeeping(root, next)
 }
 
 /** UTF-16 offset of a DOM point inside `root`, or null when outside it. */

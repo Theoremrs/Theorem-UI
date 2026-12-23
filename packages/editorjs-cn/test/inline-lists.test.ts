@@ -54,3 +54,15 @@ describe('applyMark in a list', () => {
     expect(root.innerHTML).toBe('<b>ab</b><i>c</i>')
   })
 })
+
+describe('a write that would change the block\'s own elements', () => {
+  test('is undone and refused: the text is not lost to a fault in the writer', () => {
+    // A mark whose element is a list item gives the writer more list items than the block had.
+    const odd: MarkSpec[] = [{ name: 'odd', label: 'Odd', tag: 'LI' }]
+    const root = list('<li>alpha</li><li>beta</li>')
+    const before = root.innerHTML
+    const result = applyMark(root, odd, 'odd', 1, 7, { type: 'add' })
+    expect(result.ok).toBe(false)
+    expect(root.innerHTML).toBe(before)
+  })
+})
