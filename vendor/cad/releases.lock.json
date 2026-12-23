@@ -6,11 +6,11 @@
   },
   "units": {
     "spatial": {
-      "inputId": "108bed3fb20fb41e4eac4f6095be9e06a5d4279c710d1617ec81bcac3c859225",
-      "qualificationId": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "inputId": "975f5c57d2e6f43a3435e7cf28773c4b12598ba248e9e82396744175969f1777",
+      "qualificationId": "8aefeba60cc2d9147836f8e64e44ccc34f448c30faa236b98fb91ed82c41ecfe",
       "abi": 1,
-      "releaseId": "2c5e4d0c3f0ba611b1395334f920f152",
-      "manifestSha256": "fb2634230f53dc06d9bd5c6411cb1b48d3c92d83967a97b7f20fa3bce22207a0",
+      "releaseId": "26de385f2d963977b1edfe36906ad8be",
+      "manifestSha256": "eae7c8f1bf26e624a71b6aa5aeccf9d3cda8c1274d0da6fcd6d5e468fa1c9c05",
       "files": [
         {
           "name": "theorem_spatial_cadrs.js",
@@ -24,8 +24,8 @@
         },
         {
           "name": "theorem_spatial_cadrs_bg.wasm",
-          "sha256": "c1d9a6869ecb89354b64caf4da00852061dfe1126886ac1020a172a9bfc5e4a7",
-          "bytes": 14798534
+          "sha256": "2347da00795ac0c208c62094f75acbb6f7e88dc4b603e33584143efcef8b3dbd",
+          "bytes": 14803158
         },
         {
           "name": "theorem_spatial_cadrs_bg.wasm.d.ts",
@@ -36,20 +36,20 @@
       "upstream": null,
       "provenance": {
         "repository": "Theoremrs/Theorem-UI",
-        "commit": "424d4059fc98c46b982c4fcf6b10ff4ab9b48f71",
+        "commit": "af36cd2256e5b26b0d9f0e58b5a6bd2808ae0530",
         "run": {
-          "id": "49640921015",
+          "id": "51269890904",
           "attempt": "1",
           "workflow": "CAD WebAssembly"
         }
       }
     },
     "studio": {
-      "inputId": "c9c8ede4d19e1468f6c9201130128d6b46cf1bd04a5e99b26021ded87fcd1115",
-      "qualificationId": "2f322a6c2b9893504bfc074b394752d7557e343bf89380db3ac7e7ef1b258121",
+      "inputId": "bdae54c604a5585d20c4ff7c595510b760fe61cfd83b69127ce1b2003c4ba947",
+      "qualificationId": "668624f064fff8a5e30197c7ac8911c405469f9ab90703bcfc37880d72cfa821",
       "abi": 1,
-      "releaseId": "38fd8dfd54e6a62e007d6e93e64fe612",
-      "manifestSha256": "3c93cac49ff963ebef10847ced942c303ee96a2672e7fb6812005031fcca3330",
+      "releaseId": "ca9f70e2bc403075ea7190d5e34c866b",
+      "manifestSha256": "f00404391258770349bae0ec33abf335b44b8807a74606b4922a981c87b63af2",
       "files": [
         {
           "name": "theorem_studio.js",
@@ -58,8 +58,8 @@
         },
         {
           "name": "theorem_studio_bg.wasm.gz",
-          "sha256": "cefe78661b214dcff4dfc1bedf25e1b4e25a11eaa90828848cf9407cf167807c",
-          "bytes": 11734084
+          "sha256": "bde3bb970a252dae304bcc90cc188e786e94144062b8a96517a7bf05be17dab0",
+          "bytes": 11730584
         }
       ],
       "upstream": {
@@ -68,9 +68,9 @@
       },
       "provenance": {
         "repository": "Theoremrs/Theorem-UI",
-        "commit": "424d4059fc98c46b982c4fcf6b10ff4ab9b48f71",
+        "commit": "af36cd2256e5b26b0d9f0e58b5a6bd2808ae0530",
         "run": {
-          "id": "49640921015",
+          "id": "51269890904",
           "attempt": "1",
           "workflow": "CAD WebAssembly"
         }
