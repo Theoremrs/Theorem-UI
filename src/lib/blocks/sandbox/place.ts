@@ -25,8 +25,17 @@ const VALUE_INPUTS = new Set([
   'week',
 ])
 const PRIVATE_AUTOCOMPLETE = /password|one-time-code|\bcc-/i
-/** How long what the new revision has not rendered yet is waited for. */
-const LATE_MS = 5000
+/** How long `restore` waits for what is not rendered yet, when not told. */
+const RESTORE_MS = 2000
+/** How long after a restored field's events the App may still be answering them. */
+const QUIET_MS = 1500
+const FIELDS = 'input, textarea, select'
+const ROWS =
+  'li, tr, [role="row"], [role="listitem"], [role="option"], [data-row-id]'
+/** Past these, the text around a field is about more than the field. */
+const SECTIONS =
+  'body, html, form, fieldset, main, section, article, dialog, [role="main"], [role="form"], [role="group"]'
+const MAX_CONTEXT = 512
 
 interface Found {
   element: Field
@@ -60,10 +69,58 @@ const labelOf = (element: Field) =>
     .trim()
     .slice(0, 80)
 
+/** The words shown in an element, leaving out what its fields hold or offer. */
+function words(element: Element): string {
+  const walker = element.ownerDocument.createTreeWalker(
+    element,
+    4 /* NodeFilter.SHOW_TEXT */,
+  )
+  let text = ''
+  while (text.length < MAX_CONTEXT * 2 && walker.nextNode()) {
+    const node = walker.currentNode
+    if (!node.parentElement?.closest('select, textarea, script, style'))
+      text += ` ${node.textContent}`
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_CONTEXT)
+}
+
+/** The words of the nearest few elements around a field that hold no other. */
+function around(element: Element): string {
+  let parent = element.parentElement
+  for (let level = 0; parent && level < 3; level++) {
+    if (parent.matches(SECTIONS) || parent.querySelectorAll(FIELDS).length > 1)
+      break
+    const text = words(parent)
+    if (text) return text
+    parent = parent.parentElement
+  }
+  return ''
+}
+
+/**
+ * What a field is shown with, so that an id or name which now belongs to
+ * something else is told apart: for a checkbox or radio its label and its row,
+ * or the words next to it; for another field its row, or, where the id or name
+ * ends in a number, the words next to it.
+ */
+function contextOf({ element, kind }: Found): string {
+  const row = element.closest(ROWS)
+  if (kind === 'input:checkbox' || kind === 'input:radio') {
+    const label =
+      element.getAttribute('aria-label') ??
+      [...(element.labels ?? [])].map(words).join(' ')
+    const near = row ? words(row) : around(element)
+    return label || near ? `${label}|${near}`.slice(0, MAX_CONTEXT) : ''
+  }
+  if (row) return words(row)
+  const known = element.getAttribute('id') ?? element.getAttribute('name') ?? ''
+  return /\d\]?$/.test(known) ? around(element) : ''
+}
+
 /**
  * The fields of a document, each with what it is known by, strongest first: its
- * id; else its form, kind and name; and, only for a field with neither, its
- * place among the fields like it in its form.
+ * id; else its form, kind and name; and, only for a field with neither, the
+ * label that no other such field in its form shares.
  */
 function fieldsOf(document: Document): Array<Found> {
   const forms = [...document.querySelectorAll('form')]
@@ -98,12 +155,14 @@ function fieldsOf(document: Document): Array<Found> {
     }
     found.push(one)
   }
-  for (const [group, members] of unnamed)
-    members.forEach((one, index) =>
-      one.keys.push(
-        `at:${group}|${index}/${members.length}|${labelOf(one.element)}`,
-      ),
-    )
+  for (const [group, members] of unnamed) {
+    const labels = members.map((one) => labelOf(one.element))
+    members.forEach((one, index) => {
+      const label = labels[index]!
+      if (label && labels.indexOf(label) === labels.lastIndexOf(label))
+        one.keys.push(`label:${group}|${label}`)
+    })
+  }
   return found
 }
 
@@ -165,13 +224,22 @@ function wanted({ element, kind }: Found, entry: PlaceField): string | null {
 /**
  * Sets a field the way the person would have: the value, then `input` and
  * `change`, with no key or submit event. A checkbox or radio is clicked, because
- * a click is how an App (React among them) learns one changed; setting
- * `checked` would show a choice the App does not hold.
+ * a click is how React learns one changed; setting `checked` would show a
+ * choice the App does not hold. React hears it at its root, so there the click
+ * travels on. Elsewhere it stops at the field, so that a row's own click action
+ * is not set off; `input` and `change` still travel.
  */
 function write(one: Found, value: string): void {
   const { element, kind } = one
   if (kind === 'input:checkbox' || kind === 'input:radio') {
-    ;(element as HTMLInputElement).click()
+    const react = Object.keys(element).some((key) => key.startsWith('__react'))
+    const stop = (event: Event) => event.stopPropagation()
+    if (!react) element.addEventListener('click', stop)
+    try {
+      ;(element as HTMLInputElement).click()
+    } finally {
+      element.removeEventListener('click', stop)
+    }
     return
   }
   const view = element.ownerDocument.defaultView!
@@ -211,7 +279,8 @@ function blank({ element, kind }: Found, current: string): boolean {
 
 /**
  * The one field `entry` names; null when the match is repeated or of another
- * type, which carries nothing; undefined while there is none to match.
+ * type, which carries nothing; undefined while there is none to match, or the
+ * one with its id or name is shown with other words.
  */
 function matching(
   entry: PlaceField,
@@ -220,7 +289,9 @@ function matching(
   for (const key of entry.keys) {
     const found = fields.filter((one) => one.keys.includes(key))
     if (found.length === 0) continue
-    return found.length === 1 && found[0]!.kind === entry.kind ? found[0] : null
+    const one = found[0]!
+    if (found.length > 1 || one.kind !== entry.kind) return null
+    return entry.text && entry.text !== contextOf(one) ? undefined : one
   }
   return undefined
 }
@@ -253,30 +324,48 @@ export function keepPlace(
   const secret = new WeakSet<Element>()
   const initial = new WeakMap<Element, string>()
   const written = new WeakMap<Element, string>()
+  // What a field was shown with before the person changed it: the App may
+  // reword a row in answer to the change.
+  const about = new WeakMap<Element, string>()
   let focusing: { element: HTMLElement; entry?: PlaceField } | undefined
   let used = false
-  let wantsFocus = false
   let adopted = false
   let stopWaiting = () => {}
+  // While `restore` sets a field, its events are its own, not the person's.
+  let writing = false
+  let answeringUntil = 0
 
   const noteSecret = (target: EventTarget | null) => {
     const element = target as HTMLInputElement | null
     if (element?.type === 'password') secret.add(element)
   }
+  const describe = (event: Event) => {
+    const element = event.target as Field | null
+    // A target may be the document itself.
+    if (writing || !(element instanceof document.defaultView!.Element)) return
+    if (!element.matches(FIELDS) || changed.has(element)) return
+    const kind = kindOf(element)
+    if (kind) about.set(element, contextOf({ element, kind, keys: [] }))
+  }
   const note = (event: Event) => {
     noteSecret(event.target)
-    if (!byPerson(event)) return
+    if (writing || !byPerson(event)) return
+    answeringUntil = 0
     changed.add(event.target as Element)
     typed.add(event.target as Element)
   }
   const engaged = (event: Event) => {
-    if (byPerson(event)) used = true
+    if (writing || !byPerson(event)) return
+    used = true
+    answeringUntil = 0
   }
   document.addEventListener(
     'focusin',
     (event) => noteSecret(event.target),
     true,
   )
+  for (const type of ['focusin', 'click', 'pointerdown', 'keydown'])
+    document.addEventListener(type, describe, true)
   document.addEventListener('input', note, true)
   document.addEventListener('change', note, true)
   document.addEventListener('pointerdown', engaged, true)
@@ -323,6 +412,8 @@ export function keepPlace(
         if (keys.length === 0 || element.value.length > MAX_PLACE_VALUE)
           continue
         const entry: PlaceField = { keys, kind, changed: dirty }
+        const text = about.get(element) ?? contextOf(one)
+        if (text) entry.text = text
         if (dirty) {
           if (kind === 'input:checkbox' || kind === 'input:radio')
             entry.checked = (element as HTMLInputElement).checked
@@ -372,12 +463,17 @@ export function keepPlace(
      * remembered (its handoff, say) keeps what the App set, unless that is what
      * the old frame held at `before`, when the handoff was taken. What is not
      * rendered yet is waited for, and never written over the person's typing.
+     * Resolves once all of it is placed, or after `within` ms; no field is set
+     * after that.
      */
-    restore(place: PlaceView, before?: PlaceView): void {
+    restore(
+      place: PlaceView,
+      before?: PlaceView,
+      within = RESTORE_MS,
+    ): Promise<void> {
       stopWaiting()
       focusing = undefined
       used = false
-      wantsFocus = false
       let pending = place.fields
       let focus = place.focus
       let scroll = place.scroll
@@ -436,8 +532,19 @@ export function keepPlace(
             !(element as HTMLInputElement).readOnly &&
             untouched
           ) {
-            if (current !== value) write(one, value)
-            written.set(element, holds(one))
+            about.set(element, contextOf(one))
+            if (current !== value) {
+              writing = true
+              try {
+                write(one, value)
+              } finally {
+                writing = false
+                answeringUntil = Date.now() + QUIET_MS
+              }
+            }
+            // A radio's value is its group's, so each of them remembers it.
+            const now = holds(one)
+            for (const member of group) written.set(member, now)
             changed.add(element)
           }
           select(element, entry.selection)
@@ -445,17 +552,13 @@ export function keepPlace(
             element.scrollTop = entry.scroll.top
             element.scrollLeft = entry.scroll.left
           }
-          if (!entry.focused) continue
-          focusing = { element, entry }
-          // Shown already: the keyboard follows a field rendered this late.
-          if (late && wantsFocus && document.hasFocus()) giveFocus()
+          if (entry.focused) focusing = { element, entry }
         }
         pending = waiting
         const target = focus && document.getElementById(focus.id)
         if (focus && target && tag(target) === focus.tag) {
           focus = undefined
           focusing = { element: target }
-          if (late && wantsFocus && document.hasFocus()) giveFocus()
         }
         const page = document.scrollingElement
         if (scroll && page && !page.scrollTop && !page.scrollLeft && !used) {
@@ -468,32 +571,53 @@ export function keepPlace(
 
       const left = () => pending.length > 0 || Boolean(focus) || Boolean(scroll)
       attempt(false)
-      if (!left()) return
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const observer = new document.defaultView!.MutationObserver(() => {
-        timer ??= setTimeout(() => {
-          timer = undefined
-          attempt(true)
-          if (!left()) stopWaiting()
-        }, 50)
+      if (!left()) return Promise.resolve()
+      return new Promise((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        // A page that cannot scroll yet holds nothing back: only fields and
+        // the keyboard are waited for.
+        const placed = () => {
+          if (pending.length === 0 && !focus) resolve()
+        }
+        const observer = new document.defaultView!.MutationObserver(() => {
+          timer ??= setTimeout(() => {
+            timer = undefined
+            attempt(true)
+            placed()
+            if (!left()) stopWaiting()
+          }, 50)
+        })
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['disabled'],
+        })
+        const deadline = setTimeout(() => stopWaiting(), within)
+        stopWaiting = () => {
+          observer.disconnect()
+          clearTimeout(timer)
+          clearTimeout(deadline)
+          resolve()
+        }
+        placed()
       })
-      observer.observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['disabled'],
-      })
-      const deadline = setTimeout(() => stopWaiting(), LATE_MS)
-      stopWaiting = () => {
-        observer.disconnect()
-        clearTimeout(timer)
-        clearTimeout(deadline)
-      }
+    },
+
+    /**
+     * Whether what the App does now may be its answer to a restored field. It
+     * ends a moment after the last one, or at once when the person acts.
+     */
+    restoring: (): boolean => writing || Date.now() < answeringUntil,
+
+    /** Something other than the restore is now driving the App. */
+    release(): void {
+      answeringUntil = 0
     },
 
     /** Puts the keyboard where it was, unless the person has already used this document. */
     focus(): void {
-      wantsFocus = true
       giveFocus()
     },
   }

@@ -363,10 +363,17 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   in form fields from the old frame to the new one (changed fields, focus,
   caret, scroll; never password, file or hidden inputs), reading only its shape
   and size. A new revision with no `theorem:readiness` tag takes over only once
-  its document has loaded; it has about two seconds more to register an adopter,
-  and a field it renders within five seconds still gets what the person typed,
-  unless they have typed there since. Everything else the App holds, canvas and game state included,
-  starts again unless it registers `theorem.handoff.registerExporter` and
+  its document has loaded; it has about two seconds more to register an adopter.
+  Fields are restored before the swap: it waits up to two seconds for ones not
+  rendered yet, and nothing is set after that. A field is matched by its id, its
+  name or a label no other has, never by position alone; a checkbox, radio or
+  field in a row whose words changed is left alone. Restoring fires the new
+  App's `input` and `change` handlers, and the revision it replaces already
+  saved what they save, so host writes made in answer (`state`, `files`, `db`
+  changes, capability and compute actions) are not sent, until 1.5 seconds
+  after the last field or until the person acts. A write the App makes of its
+  own in that moment cannot be told apart and is held too. Everything else the
+  App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
   `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
   `library:@theorem/ui`, section `revisions`).
 

@@ -13,6 +13,11 @@ import type { PlaceView, SandboxMethods } from './sandbox/protocol'
 
 /** How long one question to a frame may take before the swap goes on without it. */
 const PLACE_TIMEOUT_MS = 500
+/**
+ * How long, in all, a new frame is given to render what the person had filled
+ * in. It is restored before the swap or not at all.
+ */
+const RESTORE_MS = 2000
 
 const text = z.string().max(MAX_PLACE_VALUE)
 const at = z.object({ top: z.number(), left: z.number() })
@@ -27,6 +32,7 @@ const placeSchema = z.object({
         checked: z.boolean().optional(),
         selected: z.array(text).max(1000).optional(),
         focused: z.boolean().optional(),
+        text: z.string().max(1024).optional(),
         selection: z
           .object({
             start: z.number(),
@@ -51,6 +57,7 @@ async function ask<
   connection: FrameConnection,
   method: TMethod,
   params: SandboxMethods[TMethod]['params'],
+  timeout = PLACE_TIMEOUT_MS,
 ): Promise<SandboxMethods[TMethod]['result'] | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -59,7 +66,7 @@ async function ask<
         call<SandboxMethods, TMethod>(rpc, method, params),
       ),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), PLACE_TIMEOUT_MS)
+        timer = setTimeout(() => resolve(undefined), timeout)
       }),
     ])
   } catch {
@@ -91,13 +98,20 @@ export async function carryPlace(
   before?: PlaceView,
 ): Promise<void> {
   let given: string | undefined
+  const deadline = Date.now() + RESTORE_MS
   for (let round = 0; round < 3; round++) {
     const place = await readPlace(from)
     if (!place) return
     const next = JSON.stringify(place)
     if (next === given) return
     given = next
-    await ask(to, 'frame.restore_place', { place, before })
+    const within = Math.max(0, deadline - Date.now())
+    await ask(
+      to,
+      'frame.restore_place',
+      { place, before, within },
+      within + PLACE_TIMEOUT_MS,
+    )
   }
 }
 

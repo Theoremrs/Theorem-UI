@@ -51,6 +51,7 @@ const SHARDS = {
     'dismiss',
     'noProgress',
     'oldShape',
+    'placeEvents',
   ],
   recovery: [
     'patchRetry',
@@ -60,6 +61,7 @@ const SHARDS = {
     'patchOneOfTwo',
     'patchRepeated',
     'switchAndReload',
+    'patchSaves',
   ],
   session: ['patchHandoff', 'patchPlain', 'patchLate', 'patchFails', 'looks'],
 }
@@ -71,6 +73,7 @@ const LIMITS = {
   patchPlain: 120,
   patchLate: 180,
   switchAndReload: 120,
+  patchSaves: 240,
   looks: 240,
 }
 // A scenario that ran over keeps its promises: they must not drive the next one.
@@ -767,7 +770,309 @@ async function written(
   return documentId
 }
 
+/**
+ * A lookup box that saves as the person types, and notes which revision made a
+ * write. `how` is when its change handler writes: into a collection opened when
+ * the App started, opening it in the handler, or a moment after the last key.
+ * `broken` is a revision whose change handler throws.
+ */
+function savingAppHtml(version, how, { broken = false } = {}) {
+  const save = `const keep = (c: any) => {
+      void c.set('last', next)
+      if (!(c.get('writers') ?? []).includes('${version}'))
+        void c.set('writers', [...(c.get('writers') ?? []), '${version}'])
+    }`
+  const write = {
+    opened: 'keep(collection.current)',
+    inHandler: `void host.state('recent').then(keep)`,
+    debounced: `clearTimeout(timer.current)
+      timer.current = setTimeout(() => void host.state('recent').then(keep), 600)`,
+  }[how]
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lookup</title></head>
+<body><div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+
+const session = { boot: Math.random().toString(36).slice(2), version: '${version}', readyAt: 0, saved: null as unknown }
+Object.assign(window, { __session: session })
+const host = (window as any).theorem
+
+function App() {
+  const [query, setQuery] = useState('')
+  const collection = useRef<any>(null)
+  const timer = useRef<any>(undefined)
+  useEffect(() => {
+    // What the page holds as this revision starts, before anything is restored.
+    void host.state('recent').then((c: any) => {
+      collection.current = c
+      session.saved = { last: c.get('last') ?? '', writers: c.get('writers') ?? [] }
+      session.readyAt = Date.now()
+    })
+  }, [])
+  return (
+    <div>
+      <h1>Lookup ${version}</h1>
+      <input id="query" aria-label="Query" value={query}
+        onChange={(e) => {
+          const next = e.target.value
+          setQuery(next)
+          ${
+            broken
+              ? "throw new Error('the new search box is broken')"
+              : `${save}
+          ${write}`
+          }
+        }} />
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
+</script></body></html>`
+}
+
+/** An accepted edit of the running App: its new revision, then the reply. */
+async function patchTo(threadId, documentId, step, html) {
+  await ask(threadId, 'Change the heading')
+  await save(documentId, html)
+  await emit(
+    threadId,
+    patching(documentId, { step, status: 'complete', streaming: false }),
+    toolCall(`patch-call-${documentId}-${step}`, 'patch_app'),
+    artifact(documentId, step),
+    toolResult(`patch-call-${documentId}-${step}`, 'patch_app'),
+  )
+}
+
 const scenarios = {}
+
+// Restoring a field fires the new App's own change handler, which saves. The
+// revision it replaces saved that when the person typed it.
+scenarios.patchSaves = async () => {
+  const askToFix = () => page.getByRole('button', { name: 'Ask to fix' })
+  for (const how of ['opened', 'inHandler', 'debounced']) {
+    const threadId = `saves-${how}`
+    const documentId = `doc-${threadId}`
+    await openThread(threadId)
+    await ask(threadId, 'Make a lookup box')
+    await save(documentId, savingAppHtml('v1', how))
+    await emit(
+      threadId,
+      toolCall(`call-${documentId}`, 'write_app'),
+      artifact(documentId, 1),
+      toolResult(`call-${documentId}`, 'write_app'),
+    )
+    await end(threadId)
+    const first = await usable('v1')
+    await first.frame.locator('#query').pressSequentially('invoice 7')
+    // Saved by the revision the person typed into, before any other exists.
+    const stored = await until(
+      'what was typed to be saved',
+      async () => {
+        const { saved } = await control('saved', { documentId })
+        // `last` and `writers` are two saves.
+        return (
+          saved.recent?.last === 'invoice 7' && saved.recent.writers && saved
+        )
+      },
+      15_000,
+    ).catch(() => null)
+    check(
+      `${threadId}: the first revision saved what was typed`,
+      stored?.recent.writers.join() === 'v1',
+      JSON.stringify(stored),
+    )
+    await sleep(1000)
+    // The third revision reads what the second one's restore left on the page.
+    for (const [step, version] of [
+      [2, 'v2'],
+      [3, 'v3'],
+    ]) {
+      await patchTo(threadId, documentId, step, savingAppHtml(version, how))
+      const next = await usable(version)
+      const filled = await next.frame.locator('#query').inputValue()
+      // Past the handler's delay and the time it is taken to be answering.
+      await sleep(2500)
+      check(
+        `${threadId}: ${version} takes over with what was typed`,
+        filled === 'invoice 7' &&
+          (await running()).session.version === version &&
+          (await askToFix().count()) === 0,
+        JSON.stringify([filled, await askToFix().count()]),
+      )
+      check(
+        `${threadId}: ${version} finds only what the first revision wrote`,
+        next.session.saved.last === 'invoice 7' &&
+          next.session.saved.writers.join() === 'v1',
+        JSON.stringify(next.session.saved),
+      )
+      await end(threadId)
+    }
+    const { saved } = await control('saved', { documentId })
+    check(
+      `${threadId}: the saved document still holds it, from the first revision`,
+      saved.recent.last === 'invoice 7' && saved.recent.writers.join() === 'v1',
+      JSON.stringify(saved),
+    )
+    if (how !== 'opened') continue
+    // What the App throws of its own, while restoring, still keeps the old one.
+    await patchTo(
+      threadId,
+      documentId,
+      4,
+      savingAppHtml('v4', how, { broken: true }),
+    )
+    await until(
+      'the failure to show',
+      async () => (await askToFix().count()) > 0,
+    )
+    await end(threadId)
+    const kept = await running()
+    check(
+      `${threadId}: a revision that throws while restoring is not shown`,
+      kept.session.version === 'v3' &&
+        (await kept.frame.locator('#query').inputValue()) === 'invoice 7',
+      kept.session.version,
+    )
+    const box = kept.frame.locator('#query')
+    await box.click()
+    await box.press('End')
+    await box.pressSequentially(' x')
+    const typed = await box.inputValue()
+    check(
+      `${threadId}: the kept revision is usable`,
+      typed === 'invoice 7 x',
+      JSON.stringify(typed),
+    )
+    // The throw this asked for is not a failure of the page.
+    for (let at = problems.length - 1; at >= 0; at--)
+      if (problems[at].includes('the new search box is broken'))
+        problems.splice(at, 1)
+    await shot(`${threadId}-kept`)
+  }
+}
+
+// sandbox/place.ts in real documents, where `click()` fires trusted events.
+scenarios.placeEvents = async () => {
+  const url = `${UI}/__e2e_place`
+  const others = []
+  const open = async (html) => {
+    const other = await context.newPage()
+    others.push(other)
+    await other.route(url, (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+    )
+    await other.goto(url)
+    await other.evaluate(async (body) => {
+      const { keepPlace } = await import('/src/lib/blocks/sandbox/place.ts')
+      // Before the body, as the bridge listens before the App's scripts run.
+      window.__place = keepPlace(document)
+      document.body.innerHTML = body
+      window.__log = []
+      document.body.addEventListener('change', (event) =>
+        window.__log.push(`change:${event.target.id}`),
+      )
+      for (const row of document.querySelectorAll('[data-row]'))
+        row.addEventListener('click', () => window.__log.push('row action'))
+    }, html)
+    return other
+  }
+  const read = (one) => one.evaluate(() => window.__place.read())
+  const restore = (one, place, within) =>
+    one.evaluate(
+      ([what, ms]) => window.__place.restore(what, undefined, ms),
+      [place, within],
+    )
+  const ticked = (one) =>
+    one.$$eval('input:checked', (nodes) => nodes.map((node) => node.id))
+  const values = (one) =>
+    one.$$eval('input', (nodes) => nodes.map((node) => node.value))
+  try {
+    for (const kind of ['checkbox', 'radio']) {
+      const html = `<input type="${kind}" name="r" id="a" value="a"><input type="${kind}" name="r" id="b" value="b">`
+      const old = await open(html)
+      const next = await open(html)
+      await old.locator('#a').check()
+      await restore(next, await read(old))
+      const once = await ticked(next)
+      if (kind === 'checkbox') await old.locator('#a').uncheck()
+      await old.locator('#b').check()
+      await restore(next, await read(old))
+      check(
+        `a ${kind} restored twice ends as the person left it`,
+        once.join() === 'a' && (await ticked(next)).join() === 'b',
+        JSON.stringify([once, await ticked(next)]),
+      )
+    }
+
+    const unnamed = (labels) =>
+      labels.map((label) => `<div>${label} <input></div>`).join('')
+    const sizes = await open(unnamed(['Width', 'Height']))
+    await sizes.locator('input').first().fill('640')
+    const swapped = await open(unnamed(['Height', 'Width']))
+    await restore(swapped, await read(sizes))
+    check(
+      'an unnamed, unlabelled field is not matched by where it is',
+      (await values(swapped)).join('') === '',
+      JSON.stringify(await values(swapped)),
+    )
+
+    const row = (index, what) =>
+      `<li>${what} <input type="checkbox" id="task-${index}"></li>`
+    const tasks = await open(
+      `<ul>${row(0, 'buy milk')}${row(1, 'pay rent')}</ul>`,
+    )
+    await tasks.locator('#task-0').check()
+    const fewer = await open(`<ul>${row(0, 'pay rent')}</ul>`)
+    await restore(fewer, await read(tasks), 200)
+    check(
+      'a tick does not move to the row that took a removed row’s id',
+      (await ticked(fewer)).length === 0,
+      JSON.stringify(await ticked(fewer)),
+    )
+
+    const invoice =
+      '<div data-row><input type="checkbox" id="pick"> invoice 7</div>'
+    const chosen = await open(invoice)
+    await chosen.locator('#pick').check()
+    const redrawn = await open(invoice)
+    await restore(redrawn, await read(chosen))
+    const heard = await redrawn.evaluate(() => window.__log)
+    check(
+      'a restored tick is heard as a change and does not set off its row',
+      (await ticked(redrawn)).join() === 'pick' &&
+        heard.join() === 'change:pick',
+      JSON.stringify(heard),
+    )
+
+    const late = await open('<input type="checkbox" id="c"><input id="note">')
+    await late.locator('#c').check()
+    await late.locator('#note').fill('too late')
+    const empty = await open('')
+    await restore(empty, await read(late), 200)
+    const after = await empty.evaluate(async () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<input type="checkbox" id="c"><input id="note">',
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return [
+        document.querySelector('#c').checked,
+        document.querySelector('#note').value,
+        window.__log.length,
+      ]
+    })
+    check(
+      'nothing is set in a field that appears after the time to restore',
+      JSON.stringify(after) === '[false,"",0]',
+      JSON.stringify(after),
+    )
+  } finally {
+    for (const other of others) await other.close().catch(() => {})
+  }
+}
 
 scenarios.write = async () => {
   await openThread('write')
