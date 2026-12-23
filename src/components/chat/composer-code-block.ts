@@ -370,6 +370,14 @@ export function createCodeSurface(
     if (event.key === '/' || event.code === 'Slash') event.stopPropagation()
   }
   host.addEventListener('keydown', keepCodeSlash)
+  // Tab is the view's whole: indentation, and, after Escape, the way out of the
+  // block. Editor.js reads the same key on the block's holder and, with the
+  // caret at the end, makes a block after this one and cancels the key, so
+  // the way out is shut. The view has already had the key; the editor does not.
+  const keepCodeTab = (event: KeyboardEvent) => {
+    if (event.key === 'Tab') event.stopPropagation()
+  }
+  host.addEventListener('keydown', keepCodeTab)
   // A paste is code, so the word is done before it arrives; leaving the block
   // (a click elsewhere, the composer's leave gesture, a send) writes it too.
   host.addEventListener('paste', endFence, true)
@@ -560,6 +568,7 @@ export function createCodeSurface(
       document.removeEventListener('mousedown', dismiss)
       host.removeEventListener('keydown', onCodeKey, true)
       host.removeEventListener('keydown', keepCodeSlash)
+      host.removeEventListener('keydown', keepCodeTab)
       host.removeEventListener('paste', endFence, true)
       view.contentDOM.removeEventListener('blur', onLeave)
       surfaces.delete(element)

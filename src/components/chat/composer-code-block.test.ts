@@ -315,3 +315,47 @@ describe('a code block that holds nothing', () => {
     expect(exits()).toBe(0)
   })
 })
+
+describe('Tab in a code block', () => {
+  // Editor.js listens for Tab on the block's holder, above the view: it moves
+  // on to the next block, or makes one at the end of the draft, and cancels
+  // the key. The view's Tab (indentation, or the way out after Escape) is the
+  // whole of the block's Tab, so the key stops at the block.
+  const tab = (init: KeyboardEventInit = {}) => ({
+    key: 'Tab',
+    keyCode: 9,
+    ...init,
+  })
+  const above = () => {
+    // A count: a failing diff of DOM events is slow to print.
+    const seen = { count: 0 }
+    const count = () => {
+      seen.count += 1
+    }
+    document.body.addEventListener('keydown', count)
+    mounted.push(() => document.body.removeEventListener('keydown', count))
+    return seen
+  }
+
+  test('indents in the view and goes no further', () => {
+    const { element } = block('a')
+    const seen = above()
+    const event = key(element, 'Tab', tab())
+    expect(event.defaultPrevented).toBe(true)
+    expect(seen.count).toBe(0)
+  })
+
+  test('is left to the browser after Escape, forwards and backwards, and goes no further', () => {
+    const { element } = block('a')
+    const seen = above()
+    key(element, 'Escape', { keyCode: 27 })
+    seen.count = 0
+    const forwards = key(element, 'Tab', tab())
+    expect(forwards.defaultPrevented).toBe(false)
+    key(element, 'Escape', { keyCode: 27 })
+    seen.count = 0
+    const backwards = key(element, 'Tab', tab({ shiftKey: true }))
+    expect(backwards.defaultPrevented).toBe(false)
+    expect(seen.count).toBe(0)
+  })
+})
