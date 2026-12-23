@@ -54,7 +54,8 @@ import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
 import { madeKind } from './made-links'
-import { useFieldSuggestions } from './suggestions'
+import { RefusedDecisionLine } from './suggested-link'
+import { useFieldSuggestions, useRefusedDecisions } from './suggestions'
 
 /** A refusal or failure in words the person can act on. */
 export const crmErrorText = (error: unknown, type: ObjectType | undefined) =>
@@ -156,8 +157,10 @@ function UnsavedEdit({
 }
 
 /**
- * The edits Theorem has not saved: refused, or made against a record that
- * moved on. Each keeps what was entered until it is saved or discarded.
+ * The changes Theorem has not saved: edits refused, or made against a record
+ * that moved on, and decisions on suggested links it did not take. An edit
+ * keeps what was entered until it is saved or discarded; a refused decision
+ * stays until it is dismissed.
  */
 export function UnsavedEdits({
   type,
@@ -176,7 +179,12 @@ export function UnsavedEdits({
   const edits = useUnsavedEdits(recordId).filter(
     (edit) => edit.objectTypeId === type.object_type_id,
   )
-  if (!edits.length) return null
+  const decisions = useRefusedDecisions().filter(
+    ({ suggestion }) =>
+      suggestion.objectTypeId === type.object_type_id &&
+      (recordId === undefined || suggestion.subjectId === recordId),
+  )
+  if (!edits.length && !decisions.length) return null
   return (
     <section
       role="alert"
@@ -194,6 +202,13 @@ export function UnsavedEdits({
             record={recordOf(edit.recordId)}
             edit={edit}
             writes={writes}
+            named={recordId === undefined}
+          />
+        ))}
+        {decisions.map((refused) => (
+          <RefusedDecisionLine
+            key={refused.suggestion.requestId}
+            refused={refused}
             named={recordId === undefined}
           />
         ))}

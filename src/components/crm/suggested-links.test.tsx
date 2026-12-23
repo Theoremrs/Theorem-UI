@@ -53,6 +53,10 @@ const suggested = (root: ParentNode) =>
   root.querySelector<HTMLElement>('[data-suggested]')
 const labelled = (root: ParentNode, label: string) =>
   root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+const unsaved = (root: ParentNode) =>
+  root.querySelector<HTMLElement>(
+    '[role="alert"][aria-label="Changes that are not saved"]',
+  )
 const avery = () => server.state.nodes.find((n) => n.id === 'person:avery')!
 const dispatch = (element: Element, event: Event) =>
   act(async () => {
@@ -150,11 +154,61 @@ test('a guess the server refuses comes back with its reason', async () => {
   const { container } = await view(AVERY)
   const chip = await waitFor(() => suggested(container))
   await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
-  const alert = await waitFor(() =>
-    suggested(container)?.querySelector('[role="alert"]'),
+  const alert = await waitFor(() => unsaved(container))
+  expect(alert.textContent).toContain(
+    'Confirming Kiln Street Studio for Organization did not go through.',
   )
   expect(alert.textContent).toContain('needs the record owner')
   expect(avery().properties.organization).toBeUndefined()
+  // The guess is back, marked, and the message outlived the chip that asked.
+  const back = await waitFor(() => suggested(container))
+  expect(
+    labelled(back, 'Kiln Street Studio, suggested for Organization')!.title,
+  ).toContain('needs the record owner')
+
+  await click(
+    labelled(
+      container,
+      'Dismiss the message about Kiln Street Studio for Organization',
+    )!,
+  )
+  await waitFor(() => !unsaved(container))
+  expect(suggested(container)).not.toBeNull()
+})
+
+test('a refusal that closes the guess is still said', async () => {
+  serve({
+    suggestions: [fixtureSuggestion()],
+    refuseDecision: {
+      'activity-request:avery-org':
+        'record_owner_refused: The link was not made, so the suggestion was closed.',
+    },
+  })
+  const { container } = await view(AVERY)
+  const chip = await waitFor(() => suggested(container))
+  server.state.suggestions = []
+  await click(labelled(chip, 'Confirm Kiln Street Studio for Organization')!)
+  await waitFor(() => unsaved(container))
+  await waitFor(() => !suggested(container))
+  expect(unsaved(container)!.textContent).toContain(
+    'so the suggestion was closed.',
+  )
+})
+
+test('a refused guess in a table is said above the table, by record', async () => {
+  serve({
+    suggestions: [fixtureSuggestion()],
+    refuseDecision: {
+      'activity-request:avery-org':
+        'suggestion_already_accepted: Already held.',
+    },
+  })
+  const { container } = await view(tableAt('person'))
+  const chip = await waitFor(() => suggested(container))
+  await click(labelled(chip, 'Reject Kiln Street Studio for Organization')!)
+  const alert = await waitFor(() => unsaved(container))
+  expect(alert.textContent).toContain('Avery Quinn: Rejecting')
+  expect(alert.textContent).toContain('Already held.')
 })
 
 test('a server without suggested links shows the field as it always did', async () => {
@@ -228,4 +282,40 @@ test('the Index facet confirms or rejects several at once', async () => {
     'decline',
   ])
   expect(server.state.suggestions).toEqual([])
+})
+
+test('a link the facet could not reject is named, and the rest are decided', async () => {
+  serve({
+    suggestions: [
+      fixtureSuggestion(),
+      fixtureSuggestion({
+        request_id: 'activity-request:sister-org',
+        subject_id: 'tie:sister',
+        object_type_id: FIXTURE_TYPE.relationship,
+        field_key: 'to_organization',
+        claim_text: 'Noor is the sister who runs Kiln Street Studio.',
+      }),
+    ],
+    refuseDecision: {
+      'activity-request:avery-org':
+        'relation_review_person_only: Sign in again to decide this.',
+    },
+  })
+  const { container } = await mountAt(
+    indexAt({ view: SUGGESTED_LINKS_VIEW_ID }),
+    () => <SuggestedLinks />,
+  )
+  await waitFor(() => container.querySelectorAll('li').length === 2)
+  const all = await waitFor(() =>
+    [...container.querySelectorAll('label')].find(
+      (label) => label.textContent === 'Select all',
+    ),
+  )
+  await act(async () => all.click())
+  await click(await waitFor(() => buttonNamed(container, 'Reject selected')))
+  await waitFor(() => server.state.decisions.length === 2)
+  const alert = await waitFor(() => unsaved(container))
+  expect(alert.textContent).toContain('Avery Quinn: Rejecting')
+  expect(alert.textContent).toContain('Sign in again to decide this.')
+  expect(alert.querySelectorAll('li')).toHaveLength(1)
 })
