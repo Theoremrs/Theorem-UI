@@ -90,7 +90,7 @@ export function HeldConflicts({
             selection.
           </p>
           <ul className="flex flex-col gap-2">
-            {held.map((conflict) => (
+            {held.map((conflict, index) => (
               <li
                 key={conflict.id}
                 className="rounded-md border border-separator"
@@ -98,6 +98,7 @@ export function HeldConflicts({
                 <Conflict
                   {...retake}
                   conflict={conflict}
+                  position={index + 1}
                   inSelection={
                     !!conflict.documentId && selected.has(conflict.documentId)
                   }
@@ -115,6 +116,7 @@ export function HeldConflicts({
 
 function Conflict({
   conflict,
+  position,
   inSelection,
   only,
   onSettled,
@@ -123,6 +125,8 @@ function Conflict({
   onSpent,
 }: Retake & {
   conflict: HeldConflict
+  /** Where the edit stands in the list; two can be at one path. */
+  position: number
   inSelection: boolean
   only: boolean
   onSettled: (message: string | undefined) => void
@@ -134,6 +138,7 @@ function Conflict({
   // This edit's own folder, key and file, so that previewing some other file
   // does not change the instructions while they are being followed.
   const proposal = useAttemptCommand(spent)
+  const [restarted, setRestarted] = useState(false)
   const current = useQuery({
     queryKey: keys.content(conflict.path),
     enabled: open,
@@ -212,11 +217,20 @@ function Conflict({
                   <Button
                     size="xs"
                     variant="ghost"
-                    onClick={() => onSpent(proposal.reviewKey)}
+                    aria-label={`Start over with new names for ${conflict.path}, held edit ${position}`}
+                    onClick={() => {
+                      onSpent(proposal.reviewKey)
+                      setRestarted(true)
+                    }}
                   >
                     Start over with new names
                   </Button>
                 </div>
+                {/* Present before anything is said in it, so it is announced. */}
+                <p role="status" className="empty:sr-only">
+                  {restarted &&
+                    `The commands above now use review key ${proposal.reviewKey}.`}
+                </p>
               </div>
             ) : (
               <p className="text-sm">

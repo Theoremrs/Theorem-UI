@@ -374,8 +374,45 @@ test('a held edit is given the commands for one attempt at a time', async () => 
   await previewFile(`edit-${first}`)
   expect(steps()).toBe(second)
 
-  await click(await button(container, 'Start over with new names'))
+  const startOver = await button(container, 'Start over with new names')
+  expect(startOver.getAttribute('aria-label')).toBe(
+    `Start over with new names for ${NOTE}, held edit 1`,
+  )
+  const announced = () =>
+    [...container.querySelectorAll('[role="status"]')]
+      .map((status) => status.textContent)
+      .filter((text) => text.startsWith('The commands above now use'))
+  // Nothing is announced for a change the person did not ask for.
+  expect(announced()).toEqual([])
+  await click(startOver)
   expect([first, second]).not.toContain(steps())
+  expect(announced()).toEqual([
+    `The commands above now use review key edit-${steps()}.`,
+  ])
+})
+
+test('two held edits of one note have buttons told apart by name', async () => {
+  serve((call) =>
+    call.path === CONFLICTS
+      ? Response.json({
+          conflicts: [held, { ...held, id: 'second', text: 'Another text.' }],
+        })
+      : call.path === '/api/files/v1/content'
+        ? Response.json(content('The current text.'))
+        : undefined,
+  )
+  const container = await mount()
+  await says(container, '2 edits are held for review')
+  for (const heading of container.querySelectorAll<HTMLElement>('li summary'))
+    await click(heading)
+  const names = await waitFor(() => {
+    const found = [...container.querySelectorAll('button[aria-label^="Start"]')]
+    return (
+      found.length === 2 &&
+      found.map((control) => control.getAttribute('aria-label'))
+    )
+  })
+  expect(new Set(names).size).toBe(2)
 })
 
 test('a conflict that could not be closed stays listed', async () => {

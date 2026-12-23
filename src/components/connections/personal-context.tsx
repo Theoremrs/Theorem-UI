@@ -63,7 +63,7 @@ export function PersonalContextSection() {
     >
       <p role="status" className={session.switched ? 'text-sm' : 'sr-only'}>
         {session.switched
-          ? 'The signed-in account changed. What was on screen for the earlier account has been cleared.'
+          ? 'Your sign-in changed. What was on screen under the earlier sign-in has been cleared.'
           : ''}
       </p>
       {session.owner !== undefined ? (
