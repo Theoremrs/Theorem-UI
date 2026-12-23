@@ -34,3 +34,26 @@ test('a change to one block is not checked against every other block', async () 
   // Several hundred is still the page's size; a few dozen is the edit's.
   expect(checks).toBeLessThan(150)
 })
+
+// An Enter in the page restyles every block (a depth for each): a change in each of N blocks in one batch. Each block
+// is asked about its own change, not about all N.
+test('a change to every block in one batch is checked once for each, not N times', async () => {
+  mounted = await mount(Array.from({ length: 300 }, (_, index) => paragraph(`Line ${index}`)))
+  const { editor, holder, input } = mounted
+  await settle()
+  const original = Node.prototype.contains
+  let checks = 0
+  Node.prototype.contains = function (this: Node, other: Node | null) {
+    checks += 1
+    return original.call(this, other)
+  }
+  try {
+    for (const block of holder.querySelectorAll('.ce-block')) block.setAttribute('data-depth', '1')
+    input(10).textContent = 'changed'
+    await settle()
+    expect(editor.blocks.getBlocksCount()).toBe(300)
+  } finally {
+    Node.prototype.contains = original
+  }
+  expect(checks).toBeLessThan(900)
+})
