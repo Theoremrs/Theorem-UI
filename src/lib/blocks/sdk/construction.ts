@@ -1999,7 +1999,8 @@ function composedDefinition(
   const defaultSettings = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {}
     for (const spec of declaration.settings ?? []) {
-      if (spec.default !== undefined) out[spec.name] = structuredClone(spec.default)
+      if (spec.default !== undefined)
+        out[spec.name] = structuredClone(spec.default)
     }
     return out
   }
@@ -2009,7 +2010,10 @@ function composedDefinition(
     encode: (state: never) => {
       const composed =
         (state as
-          | { members?: Record<string, unknown>; settings?: Record<string, unknown> }
+          | {
+              members?: Record<string, unknown>
+              settings?: Record<string, unknown>
+            }
           | undefined) ?? {}
       const written: Record<string, unknown> = {}
       for (const member of members)
@@ -2027,7 +2031,10 @@ function composedDefinition(
     decode: (encoded) => {
       const composed =
         (encoded as
-          | { members?: Record<string, unknown>; settings?: Record<string, unknown> }
+          | {
+              members?: Record<string, unknown>
+              settings?: Record<string, unknown>
+            }
           | undefined) ?? {}
       const read: Record<string, unknown> = {}
       for (const member of members) {

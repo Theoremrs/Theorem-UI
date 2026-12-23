@@ -232,11 +232,13 @@ export const extractSelection: SemanticOperation<ExtractArgs> = {
       },
       exportOperations: {
         type: 'array',
-        description: 'optional member operations exported on the extracted definition',
+        description:
+          'optional member operations exported on the extracted definition',
       },
       settings: {
         type: 'array',
-        description: 'optional typed settings preserved on the extracted definition',
+        description:
+          'optional typed settings preserved on the extracted definition',
       },
     },
   },
