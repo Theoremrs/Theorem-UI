@@ -766,6 +766,35 @@ async function slideHandle(size, scheme) {
   await page.waitForTimeout(500)
 }
 
+/** On a phone the block handle may not sit on a checklist's first box: the pair is measured against the box and the text of the line it belongs to. */
+async function phoneChecklistHandle(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const id = await seededPage('Checklist first', [
+    ['c', { kind: 'checklist', text: 'An open task\nA finished task', attrs: { checked: [false, true] } }],
+    ['p', { kind: 'paragraph', text: 'A paragraph after the list.' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('.ce-block[data-id="c"] .page-check').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(2000)
+  await look(size, scheme)
+  for (const [index, label] of [[0, 'first'], [1, 'second']]) {
+    const item = page.locator('.ce-block[data-id="c"] li').nth(index)
+    await item.scrollIntoViewIfNeeded()
+    await item.click({ position: { x: 60, y: 8 } })
+    await page.waitForTimeout(700)
+    const placed = await page.evaluate((n) => {
+      const li = document.querySelectorAll('.ce-block[data-id="c"] li')[n]
+      const box = li.querySelector('.page-check').getBoundingClientRect()
+      const handle = document.querySelector('.ec-block-handle')?.getBoundingClientRect()
+      const pane = document.querySelector('.ce-block[data-id="c"]').closest('[data-note-engine]').getBoundingClientRect()
+      return handle && { handle: [handle.left, handle.right, handle.top, handle.bottom].map(Math.round), box: [box.left, box.right, box.top, box.bottom].map(Math.round), pane: [pane.left, pane.right].map(Math.round) }
+    }, index)
+    const apart = placed !== null && (placed.handle[1] <= placed.box[0] + 1 || placed.handle[0] >= placed.box[1] - 1 || placed.handle[3] <= placed.box[2] + 1 || placed.handle[2] >= placed.box[3] - 1)
+    check(`11 the block handle does not cover the ${label} checkbox (${tag})`, placed !== null && apart, JSON.stringify(placed))
+  }
+  await shot('11-checklist-handle', size, scheme)
+}
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 async function widths() {
   // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
@@ -781,6 +810,7 @@ async function widths() {
       if (wanted('cards')) await blockCards(size, scheme)
       if (wanted('looks')) await blockLooks(size, scheme)
       if (wanted('looks')) for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
+      if (wanted('looks')) await phoneChecklistHandle(size, scheme)
     }
   }
 }

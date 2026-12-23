@@ -2507,6 +2507,17 @@
 .theorem-note.note-page.record-page.note-engine {
   --note-gutter: 0px;
 }
+/* The block handle needs its own width left of the text. In a narrow pane the margin is less than that, so
+   the handle would stand on the first letters (or a checklist's first box): the text's side margin is the
+   handle's width at least, and the far side gives back what the near side took, so the line keeps its width. */
+.theorem-note.note-page.note-engine:not(.record-page) {
+  --note-gutter-start: max(var(--note-gutter), 3.5rem);
+}
+.theorem-note.note-page.note-engine:not(.record-page) .ce-block__content,
+.theorem-note.note-page.note-engine:not(.record-page) .ce-toolbar__content {
+  padding-inline-start: var(--note-gutter-start);
+  padding-inline-end: max(8px, calc(2 * var(--note-gutter) - var(--note-gutter-start)));
+}
 .theorem-note.note-page.record-page.note-engine .ce-block__content {
   max-width: none;
 }
@@ -3105,7 +3116,7 @@
   position: absolute;
   /* In the gutter beside the text (positioned from the content's edge, which is the page's own edge): in a
      narrow pane, where the margin is 20px, it fills the margin; it is never outside the pane. */
-  inset-inline-start: max(0px, calc(var(--note-gutter, 20px) - 1.3rem));
+  inset-inline-start: max(0px, calc(var(--note-gutter-start, var(--note-gutter, 20px)) - 1.3rem));
   inset-block-start: 0.25em;
   display: inline-flex;
   align-items: center;
