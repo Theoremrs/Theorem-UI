@@ -84,7 +84,7 @@ export function SuggestedLink({
     <ContextMenu.Root>
       <ContextMenu.Trigger
         render={<span />}
-        data-suggested=""
+        data-suggested={suggestion.requestId}
         className="group/suggested inline-flex max-w-full min-w-0 shrink-0 items-center gap-0.5"
         onClick={keep}
         onDoubleClick={keep}
@@ -178,8 +178,29 @@ export function SuggestedLink({
 }
 
 /**
+ * Where focus goes when a refusal is put away, chosen while its line is still
+ * on screen: the control of the line after or before it, else the guess it was
+ * about when that is back, else the page or view the block sits in.
+ */
+function afterDismissing(line: Element, requestId: string): HTMLElement | null {
+  const neighbour = line.nextElementSibling ?? line.previousElementSibling
+  const control = neighbour?.querySelector('button')
+  if (control) return control
+  const guess = [...document.querySelectorAll('[data-suggested]')]
+    .find((chip) => chip.getAttribute('data-suggested') === requestId)
+    ?.querySelector('button')
+  if (guess) return guess
+  const around = line
+    .closest('section')
+    ?.parentElement?.closest<HTMLElement>('section, main')
+  if (around && !around.hasAttribute('tabindex')) around.tabIndex = -1
+  return around ?? null
+}
+
+/**
  * One decision the server did not take, listed with the other changes that are
- * not saved: it is read there even when the chip that asked is gone.
+ * not saved: it is read there even when the chip that asked is gone. Each line
+ * announces itself, so a later refusal is not read out with the earlier ones.
  */
 export function RefusedDecisionLine({
   refused,
@@ -205,24 +226,34 @@ export function RefusedDecisionLine({
     return target && held ? recordTitle(target, held) : undefined
   })
   return (
-    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1">
-      <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
-        {named && subjectType && subject && (
-          <span className="font-medium">
-            {recordTitle(subjectType, subject)}:{' '}
-          </span>
-        )}
-        {decision === 'accept' ? 'Confirming' : 'Rejecting'} {title} for {label}{' '}
-        did not go through. {withoutCode(describeError(error))}
-      </p>
-      <button
-        type="button"
-        className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-        aria-label={`Dismiss the message about ${title} for ${label}`}
-        onClick={() => dismiss(suggestion.requestId)}
+    <li>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1"
       >
-        Dismiss
-      </button>
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
+          {named && subjectType && subject && (
+            <span className="font-medium">
+              {recordTitle(subjectType, subject)}:{' '}
+            </span>
+          )}
+          {decision === 'accept' ? 'Confirming' : 'Rejecting'} {title} for{' '}
+          {label} did not go through. {withoutCode(describeError(error))}
+        </p>
+        <button
+          type="button"
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          aria-label={`Dismiss the message about ${title} for ${label}`}
+          onClick={(event) => {
+            const line = event.currentTarget.closest('li')
+            const next = line && afterDismissing(line, suggestion.requestId)
+            dismiss(suggestion.requestId)
+            next?.focus()
+          }}
+        >
+          Dismiss
+        </button>
+      </div>
     </li>
   )
 }

@@ -99,59 +99,64 @@ function UnsavedEdit({
       : undefined
   const refused = edit.error instanceof RecordAccessError
   return (
-    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1">
-      <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
-        {named && record && (
-          <span className="font-medium">{recordTitle(type, record)}: </span>
-        )}
-        Your change to {label} (“{entered}”) is not saved.{' '}
-        {edit.status === 'conflict'
-          ? `${crmErrorText(edit.error, type)} Reload it to see what changed; your change is kept here.`
-          : edit.status === 'held'
-            ? `It was reloaded at revision ${record?.version ?? edit.readRevision}${saved !== undefined ? `, where ${label} is “${saved}”` : ''}.`
-            : crmErrorText(edit.error, type)}
-        {reloadError !== null &&
-          ` Reloading failed: ${crmErrorText(reloadError, type)}`}
-      </p>
-      <span className="flex shrink-0 items-center gap-1">
-        {edit.status === 'conflict' && (
+    <li>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1"
+      >
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
+          {named && record && (
+            <span className="font-medium">{recordTitle(type, record)}: </span>
+          )}
+          Your change to {label} (“{entered}”) is not saved.{' '}
+          {edit.status === 'conflict'
+            ? `${crmErrorText(edit.error, type)} Reload it to see what changed; your change is kept here.`
+            : edit.status === 'held'
+              ? `It was reloaded at revision ${record?.version ?? edit.readRevision}${saved !== undefined ? `, where ${label} is “${saved}”` : ''}.`
+              : crmErrorText(edit.error, type)}
+          {reloadError !== null &&
+            ` Reloading failed: ${crmErrorText(reloadError, type)}`}
+        </p>
+        <span className="flex shrink-0 items-center gap-1">
+          {edit.status === 'conflict' && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => {
+                setReloadError(null)
+                writes.reload(edit.recordId).catch(setReloadError)
+              }}
+            >
+              Reload
+            </button>
+          )}
+          {edit.status === 'held' && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => void writes.apply(edit)}
+            >
+              Save my change
+            </button>
+          )}
+          {edit.status === 'failed' && !refused && (
+            <button
+              type="button"
+              className={quiet}
+              onClick={() => void writes.apply(edit)}
+            >
+              Try again
+            </button>
+          )}
           <button
             type="button"
-            className={quiet}
-            onClick={() => {
-              setReloadError(null)
-              writes.reload(edit.recordId).catch(setReloadError)
-            }}
+            className={cn(quiet, 'text-ink-muted')}
+            onClick={() => writes.discard(edit)}
           >
-            Reload
+            Discard
           </button>
-        )}
-        {edit.status === 'held' && (
-          <button
-            type="button"
-            className={quiet}
-            onClick={() => void writes.apply(edit)}
-          >
-            Save my change
-          </button>
-        )}
-        {edit.status === 'failed' && !refused && (
-          <button
-            type="button"
-            className={quiet}
-            onClick={() => void writes.apply(edit)}
-          >
-            Try again
-          </button>
-        )}
-        <button
-          type="button"
-          className={cn(quiet, 'text-ink-muted')}
-          onClick={() => writes.discard(edit)}
-        >
-          Discard
-        </button>
-      </span>
+        </span>
+      </div>
     </li>
   )
 }
@@ -187,7 +192,6 @@ export function UnsavedEdits({
   if (!edits.length && !decisions.length) return null
   return (
     <section
-      role="alert"
       aria-label="Changes that are not saved"
       className={cn(
         'border-y border-separator bg-error-container/40 px-3 py-1',
