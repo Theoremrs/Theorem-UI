@@ -11,9 +11,10 @@
 //   sent      the push is out and unanswered (held, then dropped with the page)
 //   lost      the push reached the server and its answer was lost
 //   kept      the chip says Saved (the control: this must never lose)
-// Slowing, so a stage is long enough to reload in: RELOAD_CPU (Chromium's CPU throttle), RELOAD_STORE_MS (every
-// message to the device store's worker waits this long) and RELOAD_JITTER (a random wait, up to this many ms,
-// before the reload).
+// Slowing, so a stage is long enough to reload in: RELOAD_CPU (Chromium's CPU throttle) and RELOAD_JITTER (a random
+// wait, up to this many ms, before the reload); the stages themselves hold the store's worker and the push.
+// Notes are made on the server and found by a tag of their own; a run whose page would not take the typing (an editor
+// still mounting misplaces keys) is SKIP, and not counted. RELOAD_PARALLEL browsers share the machine: keep it low.
 //
 // Actions: text (typed into a paragraph), insert (a divider block), embed (the Gallery view of a collection
 // card), undo (typed text, saved, then undone), move (typed text, then another note opened in the same app).
@@ -31,28 +32,14 @@ const RUNS = Number(env('RELOAD_RUNS', '20'))
 /** How many runs a stage gets: the stages where timing decides get RELOAD_RUNS, the controls fewer. */
 const RUNS_OF = { lost: Math.ceil(RUNS / 2), kept: Math.ceil(RUNS / 3) }
 const CPU = Number(env('RELOAD_CPU', '1'))
-const STORE_MS = Number(env('RELOAD_STORE_MS', '0'))
 const JITTER = Number(env('RELOAD_JITTER', '0'))
 const PARALLEL = Number(env('RELOAD_PARALLEL', '1'))
 const EDITABLE = '[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block [contenteditable="true"]'
 const PARAGRAPH = '[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-paragraph'
 
 /** The page side of the probe: the store worker's gate, and what the chip says (read from the page, as a person reads it). */
-const INSTRUMENT = (storeMs) => {
-  window.__f7 = { storeHold: false, held: [], storeMs }
-  const Native = window.Worker
-  if (storeMs >= 0) window.Worker = class extends Native {
-    constructor(url, options) {
-      super(url, options)
-      const post = this.postMessage.bind(this)
-      this.postMessage = (...args) => {
-        const state = window.__f7
-        if (state.storeHold) return void state.held.push(args)
-        if (state.storeMs > 0) return void setTimeout(() => post(...args), state.storeMs)
-        post(...args)
-      }
-    }
-  }
+const INSTRUMENT = () => {
+  window.__f7 = { storeHold: false, held: [] }
   const LABELS = { Saved: 'saved', Edited: 'pending', 'Saving…': 'saving', 'Changed elsewhere': 'conflict', 'Not saved': 'error' }
   window.__f7.chip = () => {
     for (const span of document.querySelectorAll('span.shrink-0.text-xs')) {
@@ -72,13 +59,20 @@ async function worker(index, jobs, results) {
   let context
   let cdp
   let dialogs = 0
+  let dirty = false
+  // Each note says whose it is: the workbench may show the note of the run before in its pane, and an edit must go to this one.
+  let tag = ''
+  const mine = () => page.locator(PARAGRAPH).filter({ hasText: `seed ${tag}` }).first()
   const gate = { mode: 'pass', held: [], seen: 0 }
   /**
-   * A device of its own for every run: the account's database and localStorage are emptied (from a page that
-   * has no app in it, so nothing holds the files), so a store left unreadable by one reload cannot decide the next.
+   * A device that is fresh whenever the last run left it unreadable: its database and localStorage are emptied (from a page
+   * that has no app in it, so nothing holds the files), so a store left unreadable by one reload cannot decide the next.
    */
   async function session() {
     if (context !== undefined) {
+      // Emptied only after a run that left the store unreadable (or broke): the notes of earlier runs are cheap to open while the device knows them.
+      if (!dirty) return
+      dirty = false
       await page.goto(`${UI}/@vite/env`, { waitUntil: 'domcontentloaded' })
       // The page that held the files is gone, but its worker may take a moment to let go of them.
       await page.evaluate(async () => {
@@ -95,12 +89,10 @@ async function worker(index, jobs, results) {
           }
         }
       })
-      await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-      await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
       return
     }
     context = await s.browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', storageState: state })
-    await context.addInitScript(INSTRUMENT, process.env.RELOAD_NOWRAP ? -1 : STORE_MS)
+    await context.addInitScript(INSTRUMENT)
     page = await context.newPage()
     page.setDefaultTimeout(120_000)
     cdp = await context.newCDPSession(page)
@@ -122,16 +114,25 @@ async function worker(index, jobs, results) {
       }
       return void route.continue().catch(() => {})
     })
-    await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-    await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
+    await page.goto(`${UI}/@vite/env`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
   }
 
-  const fresh = (blocks) =>
-    page.evaluate(async (blocks) => (await (await import('/src/lib/theorem/notes.ts')).createNote(blocks)).documentId, blocks)
+  /** A note made on the server, as the Notes tools make one from Markdown, without loading the app for it. */
+  const fresh = async (markdown) => {
+    const { csrfToken } = await (await context.request.get(`${UI}/api/chat/v1/bootstrap`, READ)).json()
+    const key = crypto.randomUUID()
+    const made = await context.request.post(`${UI}/api/documents/v2/transactions`, {
+      ...READ,
+      headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': key, 'content-type': 'application/json' },
+      data: { schema: 'theorem-document/2', idempotencyKey: key, documents: [{ create: { markdown } }] },
+    })
+    return (await made.json()).documents[0].documentId
+  }
   const openNote = async (id) => {
     await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
-    await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
-    await page.waitForTimeout(1200)
+    await mine().waitFor({ timeout: 120_000 })
+    // A page that has only just mounted moves the caret and drops keys while the rest of the surface settles.
+    await page.waitForTimeout(Number(env('RELOAD_SETTLE_MS', '4000')))
   }
   const server = (id) =>
     context.request
@@ -148,22 +149,33 @@ async function worker(index, jobs, results) {
     }
   }
   const chipIs = (want, timeout) => page.waitForFunction((want) => window.__f7.chip() === want, want, { timeout, polling: 5 }).then(() => true, () => false)
+  /** The caret at the end of this note's paragraph, set from the page (a click and End leave it wherever a still-mounting editor puts it). */
+  const caretAtEnd = async () => {
+    await mine().click()
+    await mine().evaluate((el) => {
+      el.focus()
+      const range = el.ownerDocument.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const selection = el.ownerDocument.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+  }
   const typeIn = async (text) => {
-    await page.locator(PARAGRAPH).first().click()
-    await page.keyboard.press('End')
+    await caretAtEnd()
     await page.keyboard.type(text, { delay: 15 })
   }
   const edit = async (action, marker) => {
     if (action === 'text' || action === 'move') await typeIn(` ${marker}`)
     if (action === 'insert') {
-      await page.locator(PARAGRAPH).first().click()
-      await page.keyboard.press('End')
+      await caretAtEnd()
       await page.keyboard.press('Enter')
       await page.keyboard.type('/divider', { delay: 30 })
       await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 8000 })
       await page.keyboard.press('Enter')
     }
-    if (action === 'embed') await page.locator('[data-note-engine] [data-collection-block]').getByRole('button', { name: 'Gallery', exact: true }).first().click()
+    if (action === 'embed') await page.locator('[data-note-engine]:visible [data-collection-block]').getByRole('button', { name: 'Gallery', exact: true }).first().click()
     if (action === 'undo') await page.keyboard.press('Meta+z')
   }
   const shown = (action, marker) =>
@@ -172,7 +184,7 @@ async function worker(index, jobs, results) {
       const text = [...document.querySelectorAll('.codex-editor__redactor')].filter((r) => r.getClientRects().length > 0).map((r) => r.innerText).join('\n')
       if (action === 'text' || action === 'move') return text.includes(marker)
       if (action === 'insert') return document.querySelectorAll('.page-divider').length >= 1
-      if (action === 'embed') return [...document.querySelectorAll('[data-collection-block] button')].some((b) => b.textContent.trim() === 'Gallery' && b.getAttribute('aria-pressed') === 'true')
+      if (action === 'embed') return [...document.querySelectorAll('[data-collection-block] button')].some((b) => b.getClientRects().length > 0 && b.textContent.trim() === 'Gallery' && b.getAttribute('aria-pressed') === 'true')
       if (action === 'undo') return !text.includes(marker) && text.includes('seed')
       return false
     }, [action, marker])
@@ -194,20 +206,20 @@ async function worker(index, jobs, results) {
       gate.mode = 'pass'
       gate.held = []
       gate.seen = 0
-      if (action === 'move') await fresh([{ kind: 'heading', text: `Other ${marker}`, attrs: { level: 1 } }])
-      const id = await fresh([{ kind: 'paragraph', text: 'seed' }])
+      if (action === 'move') await fresh(`# Other ${marker}`)
+      tag = `t${Math.random().toString(36).slice(2, 8)}`
+      const id = await fresh(`seed ${tag}`)
       row.id = id.slice(-6)
       await openNote(id)
       // What the action needs to be there already, on the server, before the stage is timed.
       if (action === 'embed') {
-        await page.locator(PARAGRAPH).first().click()
-        await page.keyboard.press('End')
+        await caretAtEnd()
         await page.keyboard.press('Enter')
         await page.keyboard.type('/collection', { delay: 40 })
         await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 8000 })
         await page.keyboard.press('Enter')
         await page.getByRole('dialog', { name: 'Add a collection' }).getByText('Pages', { exact: true }).click({ timeout: 15_000 })
-        await page.locator('[data-note-engine] [data-collection-block]').first().waitFor({ timeout: 20_000 })
+        await page.locator('[data-note-engine]:visible [data-collection-block]').first().waitFor({ timeout: 20_000 })
         if (!(await reaches(id, 'embed', marker, 0)) && !(await server(id)).includes('collection')) {
           for (let waited = 0; waited < 60_000 && !(await server(id)).includes('collection'); waited += 500) await page.waitForTimeout(500)
         }
@@ -220,11 +232,32 @@ async function worker(index, jobs, results) {
       }
       // Slow the machine, hold the stage's gate, make the edit.
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU })
-      if (stage === 'written') await page.evaluate(() => { window.__f7.storeHold = true })
+      if (stage === 'written') {
+        // Every message to the device store's worker waits from here on (the prototype is patched, so the open worker is held too).
+        await page.evaluate(() => {
+          const send = Worker.prototype.postMessage
+          Worker.prototype.postMessage = function (...args) {
+            if (window.__f7.storeHold) return void window.__f7.held.push(args)
+            return send.apply(this, args)
+          }
+          window.__f7.storeHold = true
+        })
+      }
       if (stage === 'logged' || stage === 'sent') gate.mode = 'hold'
       if (stage === 'lost') gate.mode = 'lose'
       const seen = gate.seen
       await edit(action, marker)
+      // The person reloads after seeing the edit on the page, not before the browser has handed the keys over.
+      let landed = await shown(action, marker)
+      for (let waited = 0; waited < 15_000 && !landed; waited += 25) {
+        await page.waitForTimeout(25)
+        landed = await shown(action, marker)
+      }
+      // A page still mounting drops and misplaces keys: that run says nothing about saving, and is not counted.
+      if (!landed) {
+        row.blocks = await page.evaluate(() => [...document.querySelectorAll('.codex-editor__redactor')].filter((r) => r.getClientRects().length > 0).map((r) => r.innerText.replace(/\s+/g, ' ').slice(0, 160)))
+        throw new Error('skip: the page did not take the edit')
+      }
       let reached = true
       if (stage === 'written') reached = await chipIs('saving', 20_000)
       if (stage === 'logged') reached = (await chipIs('saving', 20_000)) && (await chipIs('pending', 20_000)) && gate.seen === seen
@@ -252,7 +285,7 @@ async function worker(index, jobs, results) {
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
       await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
       row.asked = dialogs
-      await page.locator(EDITABLE).first().waitFor({ timeout: 90_000 })
+      await mine().waitFor({ timeout: 120_000 })
       await page.waitForTimeout(1500)
       row.dom = await shown(action, marker)
       // Whatever is still on its way (the device's copy, sent from the next page) has a while to arrive: the server and
@@ -271,18 +304,18 @@ async function worker(index, jobs, results) {
       if (!(onServer && onPage)) row.blocks = await page.evaluate(() => [...document.querySelectorAll('.codex-editor__redactor')].filter((r) => r.getClientRects().length > 0).map((r) => r.innerText.replace(/\s+/g, ' ').slice(0, 160)))
       row.outcome = row.server && row.domLater ? 'kept' : !row.server && !row.domLater ? 'LOST' : row.domLater ? 'shown-not-saved' : 'saved-not-shown'
       // The device after the reload: a store the reload left unreadable refuses the next edit, and says so.
-      await page.locator(PARAGRAPH).first().click().catch(() => {})
-      await page.keyboard.press('End')
+      await caretAtEnd().catch(() => {})
       await page.keyboard.type('.', { delay: 15 })
       await page.waitForTimeout(2500)
       row.deviceAfter = await chip(page)
       row.outcome = row.server && row.domLater ? 'kept' : !row.server && !row.domLater ? 'LOST' : row.domLater ? 'shown-not-saved' : 'saved-not-shown'
     } catch (error) {
-      row.outcome = 'ERROR'
+      row.outcome = String(error.message ?? error).startsWith('skip') ? 'SKIP' : 'ERROR'
       row.error = String(error.message ?? error).split('\n').slice(0, process.env.RELOAD_DEBUG ? 12 : 1).join(' / ').slice(0, 900)
       row.url = page.url().replace(UI, '')
       row.body = await page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 240)).catch(() => '')
     }
+    if (row.deviceAfter === 'error' || row.outcome === 'ERROR') dirty = true
     results.push(row)
     console.log(JSON.stringify(row))
   }
