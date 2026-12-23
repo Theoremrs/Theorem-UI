@@ -329,6 +329,16 @@ export function installPress(root: Document) {
   }
 }
 
+/** Whether the element's animation of this name repeats for ever, from its style; true when the style does not say. */
+function loops(target: Element, name: string): boolean {
+  const style = getComputedStyle(target)
+  const names = style.animationName.split(',').map((one) => one.trim())
+  const counts = style.animationIterationCount.split(',').map((one) => one.trim())
+  const at = names.indexOf(name)
+  if (at < 0 || counts.length === 0 || counts[0] === '') return true
+  return counts[at % counts.length] === 'infinite'
+}
+
 /**
  * Phase-locks every looping CSS animation to the document timeline's origin,
  * so spinners, pulses and shimmers that share a period move together instead
@@ -338,6 +348,9 @@ export function installBeat(root: Document) {
   const onStart = (event: AnimationEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
+    // Looking up an element's animations costs the time of every animation running in the page, and each of a
+    // pasted page's thousand blocks fades in once: only the animations that loop are looked up.
+    if (!loops(target, event.animationName)) return
     for (const animation of target.getAnimations()) {
       if (
         animation instanceof CSSAnimation &&
