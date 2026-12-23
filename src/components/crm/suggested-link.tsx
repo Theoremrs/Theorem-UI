@@ -3,14 +3,22 @@ import { ContextMenu } from '@base-ui/react/context-menu'
 import { Check, X } from 'lucide-react'
 import type { SyntheticEvent } from 'react'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
-import { recordTitle } from '@/components/records/model'
+import { fieldByKey, recordTitle } from '@/components/records/model'
 import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
 import { describeError, withoutCode } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { RecordMark } from './cells'
 import { useCrmScope } from './context'
-import { useDecideSuggestion } from './suggestions'
-import type { Decision, RelationSuggestion } from './suggestions'
+import {
+  useDecideSuggestion,
+  useDismissRefusedDecision,
+  useRefusedDecisions,
+} from './suggestions'
+import type {
+  Decision,
+  RefusedDecision,
+  RelationSuggestion,
+} from './suggestions'
 
 /** Nothing inside a suggestion reaches the row or cell behind it. */
 const keep = (event: SyntheticEvent) => event.stopPropagation()
@@ -65,9 +73,10 @@ export function SuggestedLink({
     if (busy) return
     decide.mutate({ suggestion, decision })
   }
-  const failed = decide.error
-    ? withoutCode(describeError(decide.error))
-    : undefined
+  const refusal = useRefusedDecisions().find(
+    (r) => r.suggestion.requestId === suggestion.requestId,
+  )
+  const failed = refusal ? withoutCode(describeError(refusal.error)) : undefined
   const describe = `${suggestionSource(suggestion)}. Double-click to confirm.`
   const action =
     'inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50'
@@ -75,7 +84,7 @@ export function SuggestedLink({
     <ContextMenu.Root>
       <ContextMenu.Trigger
         render={<span />}
-        data-suggested=""
+        data-suggested={suggestion.requestId}
         className="group/suggested inline-flex max-w-full min-w-0 shrink-0 items-center gap-0.5"
         onClick={keep}
         onDoubleClick={keep}
@@ -141,11 +150,6 @@ export function SuggestedLink({
             <X aria-hidden className="size-3.5" />
           </button>
         </span>
-        {failed && (
-          <span role="alert" className="sr-only">
-            {failed}
-          </span>
-        )}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-50">
@@ -170,5 +174,95 @@ export function SuggestedLink({
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+  )
+}
+
+/** The page, panel or view the block of unsaved changes sits in. */
+export const areaAround = (line: Element) =>
+  line
+    .closest('section')
+    ?.parentElement?.closest<HTMLElement>('section, main, aside') ?? null
+
+/** The area itself, made able to take focus, for when no control is left. */
+export function focusableArea(area: HTMLElement | null) {
+  if (area && !area.hasAttribute('tabindex')) area.tabIndex = -1
+  return area
+}
+
+/**
+ * Where focus goes when a refusal is put away, chosen while its line is still
+ * on screen: the control of the line after or before it, else the guess it was
+ * about when that is back, else the area itself. Only the area is searched:
+ * other tabs stay mounted out of sight, with chips that cannot take focus.
+ */
+function afterDismissing(line: Element, requestId: string): HTMLElement | null {
+  const neighbour = line.nextElementSibling ?? line.previousElementSibling
+  const control = neighbour?.querySelector('button')
+  if (control) return control
+  const area = areaAround(line)
+  const guess = [...(area?.querySelectorAll('[data-suggested]') ?? [])]
+    .find((chip) => chip.getAttribute('data-suggested') === requestId)
+    ?.querySelector('button')
+  return guess ?? focusableArea(area)
+}
+
+/**
+ * One decision the server did not take, listed with the other changes that are
+ * not saved: it is read there even when the chip that asked is gone. Each line
+ * announces itself, so a later refusal is not read out with the earlier ones.
+ */
+export function RefusedDecisionLine({
+  refused,
+  named,
+}: {
+  refused: RefusedDecision
+  /** Name the record, where refusals for several records are listed. */
+  named: boolean
+}) {
+  const { types, recordById } = useCrmScope()
+  const dismiss = useDismissRefusedDecision()
+  const { suggestion, decision, error } = refused
+  const typeOf = (id: string | undefined) =>
+    types.find((type) => type.object_type_id === id)
+  const subjectType = typeOf(suggestion.objectTypeId)
+  const subject = recordById(suggestion.subjectId)
+  const label =
+    (subjectType && fieldByKey(subjectType, suggestion.fieldKey)?.label) ??
+    suggestion.fieldKey
+  const title = suggestedTitle(suggestion, (id) => {
+    const target = typeOf(suggestion.suggested.objectTypeId)
+    const held = recordById(id)
+    return target && held ? recordTitle(target, held) : undefined
+  })
+  return (
+    <li>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1"
+      >
+        <p className="min-w-0 flex-1 basis-56 text-xs leading-5 text-ink">
+          {named && subjectType && subject && (
+            <span className="font-medium">
+              {recordTitle(subjectType, subject)}:{' '}
+            </span>
+          )}
+          {decision === 'accept' ? 'Confirming' : 'Rejecting'} {title} for{' '}
+          {label} did not go through. {withoutCode(describeError(error))}
+        </p>
+        <button
+          type="button"
+          className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-ink underline-offset-2 hover:bg-hover hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          aria-label={`Dismiss the message about ${title} for ${label}`}
+          onClick={(event) => {
+            const line = event.currentTarget.closest('li')
+            const next = line && afterDismissing(line, suggestion.requestId)
+            dismiss(suggestion.requestId)
+            next?.focus()
+          }}
+        >
+          Dismiss
+        </button>
+      </div>
+    </li>
   )
 }

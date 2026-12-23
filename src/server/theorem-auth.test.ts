@@ -169,11 +169,16 @@ test('sign-in returns only to paths on this origin', () => {
 // ── Signing in against Theorem's own issuer ─────────────────────────────────
 
 const CALLBACK = 'https://theorem.rs/auth/callback'
+// A finished sign-in moves to a session cookie of its own.
+const sessionCookie = () => {
+  const id = jar.get('theorem_session.current')
+  return id ? `theorem_session.${id}` : 'theorem_session'
+}
 const sealed = () =>
   unsealData<{
     accessToken?: string
     pending?: { state: string; verifier: string; startedAt?: number }
-  }>(jar.get('theorem_session') ?? '', { password: PASSWORD })
+  }>(jar.get(sessionCookie()) ?? '', { password: PASSWORD })
 
 async function startSignIn() {
   jar.clear()

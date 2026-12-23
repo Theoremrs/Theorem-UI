@@ -5,8 +5,9 @@
 // browser script. Without THEOREM_OAUTH_CLIENT_ID the UI keeps the deployment
 // token (THEOREM_API_TOKEN), which names no person.
 import { getCookie, setCookie } from '@tanstack/react-start/server'
-import { getIronSession } from 'iron-session'
+import { getIronSession, sealData, unsealData } from 'iron-session'
 import * as oauth from 'oauth4webapi'
+import type { IronSession } from 'iron-session'
 import { loginFailureHref, safeReturnTo } from '../lib/theorem/auth-navigation'
 
 type Session = {
@@ -37,6 +38,14 @@ type Session = {
     /** Seconds between polls. */
     interval: number
   }
+  // The rest are only ever in `<name>`, and say whether it leaves the session
+  // named by `<name>.current` in use. See `sessionName`.
+  /** The id a sign-in or sign-out left this cookie for. */
+  markerFor?: string
+  /** The value of `<name>.current` when the request that wrote this read it. */
+  readUnder?: string
+  /** A digest of the access token that was written with `readUnder`. */
+  writtenToken?: string
 }
 
 /** A way to sign in that Theorem's issuer offers, such as GitHub or email. */
@@ -283,24 +292,154 @@ const callbackUrl = (request: Request) =>
 
 export type SessionCookies = { read: typeof getCookie; write: typeof setCookie }
 
-function session(
+const requestCookies = (): SessionCookies => ({
+  read: getCookie,
+  write: setCookie,
+})
+
+const cookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax' as const,
+  path: '/',
+})
+
+// Cookies are kept per host, not per port, so a local stack beside another on
+// localhost names its own cookie (scripts/e2e/stack.mjs).
+const cookieName = () => process.env.THEOREM_SESSION_COOKIE || 'theorem_session'
+
+/**
+ * A request that waits on the issuer answers with cookies as they were when it
+ * started, and may answer after someone else has signed in. So each sign-in
+ * keeps its session in a cookie of its own, `<name>.<id>`, and `<name>.current`
+ * holds the id in use. Only a finished sign-in and sign-out write that one, so
+ * a late write lands in a cookie nothing reads. Without it the session is in
+ * `<name>`, where sessions from before this are.
+ */
+const currentIdCookie = () => `${cookieName()}.current`
+
+/** How long the marker, and the id it stands for, are kept. */
+const MARKER_SECONDS = 400 * 24 * 60 * 60
+
+/** Enough of a SHA-256 to tell one secret from another. */
+const digest = async (value: string) =>
+  (await oauth.calculatePKCECodeChallenge(value)).slice(0, 16)
+
+const tokenDigest = (current: Session) =>
+  digest(current.accessToken ?? 'signed out')
+
+/**
+ * The cookie the session is in. A version from before session ids signs in and
+ * out of `<name>` alone, so after a rollback `<name>.current` can name a
+ * session that is no longer the browser's. The id is used only while `<name>`
+ * holds either the marker left for it, which such a version removes on
+ * sign-out and adds an access token to on sign-in, or a session that a request
+ * from before the switch to it wrote late, its access token unchanged since.
+ *
+ * One limit, only across a rollback and roll-forward: a response sent before
+ * both, such as a sign-in start's, and arriving after them can show the account
+ * signed in here before the rollback. These cookies then read the same as with
+ * no rollback, so no rule that only reads them can tell. The late-write rule
+ * also means that `current` pointed back at an old id selects nothing only
+ * while `<name>` still holds the marker.
+ */
+async function sessionName(
   { password }: Config,
-  cookies: SessionCookies = { read: getCookie, write: setCookie },
+  cookies: SessionCookies,
+): Promise<string> {
+  const id = cookies.read(currentIdCookie())
+  const sealed = cookies.read(cookieName())
+  if (!id || !/^[0-9a-f]{8}$/.test(id) || !sealed) return cookieName()
+  const held = await unsealData<Session>(sealed, { password })
+  const marked = held.markerFor === id && !held.accessToken
+  const late =
+    held.readUnder !== undefined &&
+    held.readUnder !== id &&
+    held.writtenToken === (await tokenDigest(held))
+  return marked || late ? `${cookieName()}.${id}` : cookieName()
+}
+
+// Short, because the name counts against the browser's 4096 bytes a cookie.
+const newSessionId = () => crypto.randomUUID().slice(0, 8)
+
+function sealedCookie<T extends object>(
+  { password }: Config,
+  name: string,
+  ttl: number,
+  cookies: SessionCookies = requestCookies(),
 ) {
-  return getIronSession<Session>(cookies, {
-    // Cookies are kept per host, not per port, so a local stack beside
-    // another on localhost names its own cookie (scripts/e2e/stack.mjs).
-    cookieName: process.env.THEOREM_SESSION_COOKIE || 'theorem_session',
+  return getIronSession<T>(cookies, {
+    cookieName: name,
     password,
-    ttl: 30 * 24 * 60 * 60,
-    cookieOptions: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    },
+    ttl,
+    cookieOptions: cookieOptions(),
   })
 }
+
+/** The current session, or the one in `name`. */
+async function session(
+  settings: Config,
+  cookies: SessionCookies = requestCookies(),
+  name?: string,
+) {
+  const chosen = name ?? (await sessionName(settings, cookies))
+  const found = await sealedCookie<Session>(
+    settings,
+    chosen,
+    30 * 24 * 60 * 60,
+    cookies,
+  )
+  if (chosen === cookieName())
+    found.readUnder = cookies.read(currentIdCookie()) ?? ''
+  return found
+}
+
+/** Saves a session. One in `<name>` also says which access token it wrote. */
+async function persist(current: IronSession<Session>) {
+  if (current.readUnder !== undefined)
+    current.writtenToken = await tokenDigest(current)
+  await current.save()
+}
+
+/** Makes `id` the current session and expires the one it replaces. */
+async function switchSession(
+  { password }: Config,
+  id: string,
+  previous: { destroy: () => void },
+) {
+  previous.destroy()
+  // Longer than any session, which each refresh extends and these do not.
+  const options = { ...cookieOptions(), maxAge: MARKER_SECONDS }
+  setCookie(currentIdCookie(), id, options)
+  // After the destroy, as `previous` may be `<name>` itself.
+  setCookie(
+    cookieName(),
+    await sealData({ markerFor: id }, { password, ttl: MARKER_SECONDS }),
+    options,
+  )
+}
+
+/**
+ * A code sign-in that a poll saw approved, kept for the next poll to finish.
+ * The names are short so that this cookie is never larger than the session it
+ * becomes: a browser keeps no cookie over 4096 bytes.
+ */
+type Approved = {
+  /** A digest of the device code. */
+  c?: string
+  /** The access token, refresh token, scope and lifetime in seconds. */
+  a?: string
+  r?: string
+  s?: string
+  e?: number
+}
+
+const approvedCode = async (settings: Config) =>
+  sealedCookie<Approved>(
+    settings,
+    `${await sessionName(settings, requestCookies())}.a`,
+    10 * 60,
+  )
 
 /** A response that names no scope granted what was asked (RFC 6749, 5.1). */
 function keep(
@@ -317,22 +456,26 @@ function keep(
 }
 
 /**
- * A new sign-in: nothing an earlier one was granted carries over, and any
- * other sign-in still in progress is dropped. A request already in flight can
- * still write the older session back.
+ * A new sign-in, in a session of its own: nothing an earlier one was granted,
+ * or had in progress, carries over.
  */
-function begin(
-  target: Session,
+async function begin(
+  settings: Config,
+  previous: { destroy: () => void },
   tokens: oauth.TokenEndpointResponse,
   asked: string,
   fromCode?: true,
 ) {
-  target.scope = undefined
-  target.refreshToken = undefined
-  target.fromCode = fromCode
-  target.pending = undefined
-  target.device = undefined
-  keep(target, tokens, asked)
+  const id = newSessionId()
+  const next = await session(
+    settings,
+    requestCookies(),
+    `${cookieName()}.${id}`,
+  )
+  keep(next, tokens, asked)
+  next.fromCode = fromCode
+  await next.save()
+  await switchSession(settings, id, previous)
 }
 
 const redirect = (location: string) =>
@@ -387,7 +530,7 @@ export async function signIn(request: Request) {
       returnTo,
       startedAt: Date.now(),
     }
-    await current.save()
+    await persist(current)
 
     const authorize = new URL(as.authorization_endpoint!)
     authorize.search = new URLSearchParams({
@@ -422,12 +565,12 @@ export async function signInCallback(request: Request) {
   if (!pending) return redirect(loginFailureHref('expired'))
   current.pending = undefined
   if (pending.startedAt && Date.now() - pending.startedAt > 10 * 60 * 1000) {
-    await current.save()
+    await persist(current)
     return redirect(loginFailureHref('expired', pending.returnTo))
   }
   // Check before discovery so an invalid callback cannot consume a token code.
   if (new URL(request.url).searchParams.get('state') !== pending.state) {
-    await current.save()
+    await persist(current)
     return redirect(loginFailureHref('state_mismatch', pending.returnTo))
   }
   try {
@@ -450,7 +593,8 @@ export async function signInCallback(request: Request) {
         ...httpOptions(new URL(as.token_endpoint!)),
       },
     )
-    begin(
+    await begin(
+      settings,
       current,
       await oauth.processAuthorizationCodeResponse(
         as,
@@ -464,7 +608,7 @@ export async function signInCallback(request: Request) {
       issuer: settings.issuer,
       ray: request.headers.get('cf-ray'),
     })
-    await current.save()
+    await persist(current)
     const code =
       error instanceof oauth.AuthorizationResponseError ||
       error instanceof oauth.ResponseBodyError
@@ -482,14 +626,14 @@ export async function signInCallback(request: Request) {
       : 'failed'
     return redirect(loginFailureHref(publicCode, pending.returnTo))
   }
-  await current.save()
   return redirect(safeReturnTo(pending.returnTo))
 }
 
 export async function signOut() {
   const settings = config()
   if (typeof settings === 'string') return unconfigured(settings)
-  ;(await session(settings)).destroy()
+  // To a new, empty id, so a refresh still in flight cannot sign back in.
+  await switchSession(settings, newSessionId(), await session(settings))
   return new Response(null, { status: 204 })
 }
 
@@ -526,7 +670,7 @@ export async function startCodeSignIn(
     expiresAt,
     interval,
   }
-  await current.save()
+  await persist(current)
   return {
     userCode: granted.user_code,
     verificationUri: granted.verification_uri,
@@ -545,9 +689,31 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
   if (!device || device.expiresAt <= Date.now()) {
     if (device) {
       current.device = undefined
-      await current.save()
+      await persist(current)
     }
     return { status: 'expired' }
+  }
+  // The token request takes a while, and another sign-in may finish during it.
+  // So a poll only sets an approval aside, and the next one, which waits on
+  // nothing, finishes it if this session is still the current one.
+  const approved = await approvedCode(settings)
+  const code = await digest(device.deviceCode)
+  if (approved.a && approved.c === code) {
+    await begin(
+      settings,
+      current,
+      {
+        access_token: approved.a,
+        token_type: 'bearer',
+        refresh_token: approved.r,
+        scope: approved.s,
+        expires_in: approved.e,
+      },
+      codeScope(settings.scope),
+      true,
+    )
+    approved.destroy()
+    return { status: 'signed_in', returnTo: device.returnTo }
   }
   let tokens: oauth.TokenEndpointResponse
   try {
@@ -581,20 +747,23 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
       case 'slow_down':
         device.interval += 5
         current.device = device
-        await current.save()
+        await persist(current)
         return { status: 'pending', interval: device.interval }
       default:
-        current.device = undefined
-        await current.save()
+        // Nothing is written: a second tab polls the same code, and it may be
+        // the one that was given the tokens.
         return {
           status: error.error === 'access_denied' ? 'denied' : 'expired',
         }
     }
   }
-  current.device = undefined
-  begin(current, tokens, codeScope(settings.scope), true)
-  await current.save()
-  return { status: 'signed_in', returnTo: device.returnTo }
+  approved.c = code
+  approved.a = tokens.access_token
+  approved.r = tokens.refresh_token
+  approved.s = tokens.scope
+  approved.e = tokens.expires_in
+  await approved.save()
+  return { status: 'pending', interval: 1 }
 }
 
 // Theorem rotates refresh tokens, so two requests refreshing with the same
@@ -675,7 +844,7 @@ export async function personBearer(
       ? undefined
       : current.accessToken
   }
-  await current.save()
+  await persist(current)
   return current.accessToken
 }
 
