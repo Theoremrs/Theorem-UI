@@ -338,15 +338,6 @@ const useEngineHighlighter = (engine: Engine, props: CodeProps) => {
     : undefined
 }
 
-/**
- * Shiki stops tokenizing a line after 500 ms by default and gives the rest of
- * it one colour. The first block on a slow or busy machine (the grammar's
- * patterns are compiled on first use) takes that long, so identical code was
- * drawn in fewer colours there than anywhere else. This still ends a runaway
- * pattern.
- */
-export const TOKENIZE_TIME_LIMIT_MS = 5_000
-
 const ShikiCode: FC<CodeProps> = ({
   code,
   language,
@@ -355,7 +346,6 @@ const ShikiCode: FC<CodeProps> = ({
   fallback: Fallback,
 }) => {
   const highlighted = useShikiHighlighter(code, language, theme, {
-    tokenizeTimeLimit: TOKENIZE_TIME_LIMIT_MS,
     ...options,
     defaultColor: 'light-dark()',
   })
