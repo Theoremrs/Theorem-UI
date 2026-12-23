@@ -134,7 +134,7 @@ export function FindBar({ paneId }: { paneId: string }) {
       role="search"
       data-note-find-bar=""
       data-editorcn-chrome=""
-      className="absolute end-3 top-2 z-20 flex flex-col gap-1 rounded-lg border border-separator bg-popover p-1.5 shadow-lg"
+      className="absolute end-3 top-2 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg border border-separator bg-popover p-1.5 shadow-lg"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -143,7 +143,7 @@ export function FindBar({ paneId }: { paneId: string }) {
         }
       }}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <Input
           autoFocus
           aria-label="Find"
@@ -164,7 +164,7 @@ export function FindBar({ paneId }: { paneId: string }) {
               go(event.shiftKey ? -1 : 1)
             }
           }}
-          className="h-7 w-44"
+          className="h-7 w-44 min-w-32 flex-1"
         />
         <span
           aria-live="polite"
@@ -233,7 +233,7 @@ export function FindBar({ paneId }: { paneId: string }) {
         </Button>
       </div>
       {withReplace && editable && (
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <Input
             aria-label="Replace with"
             value={replace}
@@ -251,7 +251,7 @@ export function FindBar({ paneId }: { paneId: string }) {
                 if (active) replaceOneMatch(editor, active, replace, options)
               }
             }}
-            className="h-7 w-44"
+            className="h-7 w-44 min-w-32 flex-1"
           />
           <Button
             type="button"
