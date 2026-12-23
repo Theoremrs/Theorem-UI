@@ -182,12 +182,22 @@ function FieldInput({
     if (returning !== label || field === null) return
     const active = document.activeElement
     if (active !== null && active !== document.body) return
-    returning = null
-    const timer = setTimeout(() => {
-      if (!field.isConnected) return
+    // Editor.js puts the redrawn block in the page a moment after it is made: ask until the field is there.
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const place = () => {
+      const now = document.activeElement
+      if (returning !== label || (now !== null && now !== document.body)) return
+      if (!field.isConnected) {
+        tries += 1
+        if (tries < 40) timer = setTimeout(place, 50)
+        return
+      }
+      returning = null
       field.focus()
       field.setSelectionRange(field.value.length, field.value.length)
-    }, 0)
+    }
+    timer = setTimeout(place, 0)
     return () => clearTimeout(timer)
   }, [label])
   return (

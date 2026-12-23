@@ -588,8 +588,136 @@ async function widths() {
   }
 }
 
+// ── Typing that must reach the server: real keys, a reload, and what the server holds ─────────────────
+/** What the server holds of a note, as plain data: the page's JSON (text, marks and attributes). */
+async function held(id) {
+  const body = await (await s.context.request.get(`${UI}/api/documents/v2/documents/${encodeURIComponent(id)}?schema=theorem-document/2`, READ)).json()
+  const doc = A.load(new Uint8Array(Buffer.from(body.canonical.bytesBase64, 'base64')))
+  // Marks are not in the plain data: each block's own, as the server's copy holds them.
+  const marks = Object.keys(A.toJS(doc).blocks ?? {}).flatMap((blockId) => A.marks(doc, ['blocks', blockId, 'richText']).map((m) => `${m.name}@${m.start}-${m.end}`))
+  return `${JSON.stringify(A.toJS(doc))} MARKS ${marks.join(',')}`
+}
+
+/** Waits until what the server holds satisfies `test` (a save takes its pause and a round trip), and says what it held last. */
+async function serverHolds(id, test, timeout = 20_000) {
+  const until = Date.now() + timeout
+  let last = ''
+  while (Date.now() < until) {
+    last = await held(id)
+    if (test(last)) return { ok: true, last }
+    await page.waitForTimeout(700)
+  }
+  return { ok: false, last }
+}
+
+async function reloadNote(id) {
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator(EDITABLE).first().waitFor({ timeout: 60_000 })
+  await page.waitForTimeout(1500)
+  return id
+}
+
+async function typingReachesTheServer() {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ colorScheme: 'light' })
+
+  // F1: bold on one word of the middle item of a list leaves three items.
+  {
+    const { id, editable } = await newNote()
+    await editable.click()
+    await page.keyboard.type('- alpha one', { delay: 25 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('beta two', { delay: 25 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('gamma three', { delay: 25 })
+    await page.waitForTimeout(1200)
+    // "two" of the middle item, selected with the keys: the caret to the end of that line, three characters back.
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('End')
+    await page.waitForTimeout(300)
+    await page.keyboard.down('Shift')
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.up('Shift')
+    await page.locator('.ec-bubble [data-item-name="bold"]').first().click({ timeout: 8000 })
+    const saved = await serverHolds(id, (json) => json.includes('alpha one\\nbeta two\\ngamma three') && /MARKS .*bold@15-18/.test(json))
+    check('F1 the server holds the three items and a bold mark after bold on one word', saved.ok, saved.ok ? '' : saved.last.slice(0, 1200))
+    await reloadNote(id)
+    const items = await page.locator(`${EDITABLE.replace('.ce-block [contenteditable="true"]', '.ce-block')} li`).allInnerTexts()
+    check('F1 after a reload the list still has three items', items.length === 3, JSON.stringify(items))
+    const bolded = await page.locator('.ce-block li b, .ce-block li strong').allInnerTexts()
+    check('F1 after a reload only "two" is bold', bolded.join('|') === 'two', JSON.stringify(bolded))
+  }
+
+  // F2: text typed in a table cell and never left reaches the server, and undo and redo keep the caret there.
+  {
+    const { id, editable } = await newNote()
+    await editable.click()
+    await page.keyboard.type('/table', { delay: 40 })
+    await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 6000 }).catch(() => {})
+    await page.keyboard.press('Enter')
+    const cell = page.locator('.page-kind[data-kind="table"] input').first()
+    await cell.waitFor({ timeout: 15_000 })
+    // M2: the table took the empty line's place, it did not leave one above it.
+    const first = await page.locator('[data-note-engine]:visible .ce-block').first().evaluate((el) => el.querySelector('.page-kind[data-kind="table"]') !== null)
+    check('M2 a table picked on an empty first line is the first block', first)
+    await cell.click()
+    await page.keyboard.type('cell text', { delay: 30 })
+    const typed = await serverHolds(id, (json) => json.includes('cell text'))
+    check('F2 a cell typed in and not left is on the server', typed.ok, typed.ok ? '' : typed.last.slice(0, 300))
+    check('F2 the caret is still in the cell', await page.evaluate(() => document.activeElement?.tagName === 'INPUT'))
+    await page.keyboard.press('ControlOrMeta+Z')
+    const undone = await serverHolds(id, (json) => !json.includes('cell text'))
+    check('F2 undo with the caret in the cell takes the text out of the server', undone.ok, undone.ok ? '' : undone.last.slice(0, 300))
+    const stillIn = await page.evaluate(() => document.activeElement?.tagName === 'INPUT')
+    check('F2 the caret is still in the cell after undo', stillIn)
+    await page.keyboard.press('ControlOrMeta+Shift+Z')
+    const redone = await serverHolds(id, (json) => json.includes('cell text'))
+    check('F2 redo puts it back', redone.ok, redone.ok ? '' : redone.last.slice(0, 300))
+    await reloadNote(id)
+    const after = await page.locator('.page-kind[data-kind="table"] input').first().inputValue()
+    check('F2 after a reload the cell shows the text', after === 'cell text', JSON.stringify(after))
+  }
+
+  // F3: a ticked box paints its mark, in light and in dark.
+  {
+    const { id, editable } = await newNote()
+    await editable.click()
+    await page.keyboard.type('[ ] one', { delay: 30 })
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('two', { delay: 30 })
+    await page.waitForTimeout(800)
+    await page.locator('.page-checklist li:nth-child(2) .page-check').first().click()
+    const ticked = await serverHolds(id, (json) => /"checked":\[false,true\]|false,\s*true/.test(json))
+    check('F3 the tick reaches the server', ticked.ok, ticked.ok ? '' : ticked.last.slice(0, 300))
+    await reloadNote(id)
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.waitForTimeout(400)
+      const look = await page.evaluate(() => {
+        const box = document.querySelector('.page-check[aria-checked="true"]')
+        if (box === null) return null
+        const style = getComputedStyle(box, '::after')
+        return { content: style.content, color: style.color }
+      })
+      check(`F3 the ticked box paints a check mark (${scheme})`, look !== null && /✓|\u2713/u.test(look.content), JSON.stringify(look))
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
+
+  // M1: a bare / opens the block menu at once.
+  {
+    const { editable } = await newNote()
+    await editable.click()
+    await page.keyboard.press('Slash')
+    const opened = await page.locator('.ec-popover [role="option"]').first().waitFor({ state: 'visible', timeout: 4000 }).then(() => true, () => false)
+    check('M1 a bare / opens the block menu with no second key', opened)
+  }
+}
+
 // The canvas first (it keeps its own pans and zooms), the phone width last.
 if (wanted('canvas')) await canvasCards()
+if (wanted('typing')) await typingReachesTheServer()
 if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()
 
 await finish(s)
