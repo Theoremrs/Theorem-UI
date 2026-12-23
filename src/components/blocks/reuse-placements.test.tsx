@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  useCustomizeStore.getState().reset()
   vault?.mockRestore()
   setBlockReuseClientOverride()
 })
