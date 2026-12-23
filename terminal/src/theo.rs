@@ -436,7 +436,8 @@ impl Owner {
     }
 
     /// What the tool call an approval asks about would do, from its arguments: `$ ` and the
-    /// command a call runs, else the path it changes, else the arguments as they came.
+    /// command a call runs, or the path it changes, when that is all the call says; else the
+    /// arguments as they came.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
         let words = self.asked_whole(approval)?;
         Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -456,23 +457,39 @@ impl Owner {
             })
             .filter(|args| !args.trim().is_empty())?;
         let read: Option<Value> = serde_json::from_str(args).ok();
-        let field = |key: &str| match read.as_ref().and_then(|v| v.get(key)) {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Array(words)) => Some(
-                words
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
-            _ => None,
+        // The short form only when it is the whole call: one field, and words
+        // that read back as they were. Anything more is shown as it came.
+        let plain = |word: &&str| {
+            !word.is_empty()
+                && !word.contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
         };
-        let words = field("command")
-            .or_else(|| field("cmd"))
-            .map(|command| format!("$ {command}"))
-            .or_else(|| field("path"))
-            .unwrap_or_else(|| args.to_owned());
-        Some(words.trim_end().to_owned())
+        let short = read
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|fields| fields.len() == 1)
+            .and_then(|fields| fields.iter().next())
+            .and_then(|(key, value)| {
+                let words = match value {
+                    Value::String(text) => text.clone(),
+                    Value::Array(words) => words
+                        .iter()
+                        .map(|word| word.as_str().filter(plain))
+                        .collect::<Option<Vec<_>>>()?
+                        .join(" "),
+                    _ => return None,
+                };
+                match key.as_str() {
+                    "command" | "cmd" => Some(format!("$ {words}")),
+                    "path" => Some(words),
+                    _ => None,
+                }
+            });
+        Some(
+            short
+                .unwrap_or_else(|| args.to_owned())
+                .trim_end()
+                .to_owned(),
+        )
     }
 
     fn last_user(&self) -> Option<&OwnerMessage> {
@@ -524,6 +541,7 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             _ => None,
         },
         approval: owner.approval.as_ref().map(|a| Approval {
+            id: a.approval_id.clone(),
             tool: a.tool_name.clone(),
             summary: a.summary.clone(),
         }),
@@ -2336,6 +2354,12 @@ impl TheoPanel {
                 allow,
                 Style::new().fg(p.success).add_modifier(Modifier::BOLD),
             )
+        } else if reading.refused(&approval.approval_id) {
+            // A `y` was ignored: say so where the answers are.
+            (
+                "not read yet",
+                Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
+            )
         } else {
             ("read on \u{2193}", Style::new().fg(p.muted))
         };
@@ -2652,6 +2676,7 @@ impl TheoPanel {
             return;
         }
         if allow && !self.offers_allow() {
+            self.reading.borrow_mut().refuse(&approval.approval_id);
             self.session
                 .borrow_mut()
                 .notify("read the request to its end to allow it");
@@ -8536,6 +8561,13 @@ mod tests {
         let mut r = rig();
         r.show(1, "t1", long.clone());
         let drawn = r.drawn();
+        // The cue shares the answers' row: after both of them it needs a region
+        // 45 columns wide.
+        let region = r.tree().nodes.into_iter().find(|n| local(n) == "approval");
+        assert!(
+            region.and_then(|n| n.rect).is_some_and(|c| c.width >= 45),
+            "{drawn}"
+        );
         assert!(drawn.contains("run copy0 "), "{drawn}");
         assert!(!drawn.contains("removeeverything"), "{drawn}");
         assert!(
@@ -8546,6 +8578,8 @@ mod tests {
         assert!(!drawn.contains("[ Allow"), "{drawn}");
         assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
         assert_eq!(draft_json(&r)["text"], json!(""));
+        // The ignored key is said where the answers are.
+        assert!(r.drawn().contains("not read yet"), "{}", r.drawn());
         let allow = r.node("Allow").expect("an Allow control");
         assert!(!allow.actions[0].enabled);
         let mut pages = 0;
@@ -8569,6 +8603,30 @@ mod tests {
         assert!(!r.drawn().contains("run copy0 "), "{}", r.drawn());
         let fx = r.key(Key::Char('n'), Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+    }
+
+    #[test]
+    fn a_call_saying_more_than_one_command_or_path_is_shown_as_it_came() {
+        for (args, shown) in [
+            (
+                r#"{"command":"rm","args":["-rf","/home/x"]}"#,
+                r#"{"command":"rm","args":["-rf","/home/x"]}"#,
+            ),
+            // Joined by spaces, this would read as two files.
+            (r#"{"command":["rm","a b"]}"#, r#"{"command":["rm","a b"]}"#),
+            (
+                r#"{"path":"a","content":"x"}"#,
+                r#"{"path":"a","content":"x"}"#,
+            ),
+            (r#"{"cmd":"ls -la"}"#, "$ ls -la"),
+        ] {
+            let mut body = waiting();
+            body["messages"][1]["parts"][0]["args"] = json!(args);
+            let mut r = rig();
+            r.show(1, "t1", body);
+            let drawn = r.drawn();
+            assert!(drawn.contains(shown), "{drawn}");
+        }
     }
 
     #[test]

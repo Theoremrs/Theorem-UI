@@ -61,9 +61,54 @@ pub fn visible(text: &str) -> String {
     out
 }
 
+/// Characters with no space after which a zero-width space is a wrap point.
+const WRAP_AFTER: usize = 40;
+
+/// `text` cut at its wrap points: a zero-width space after exactly 40
+/// characters with no space or line break, where a long word may break. The
+/// cut drops it. Any other zero-width space stays in its piece, to be spelled
+/// out like the rest of [`visible`]'s set.
+pub fn wrap_pieces(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut start, mut word) = (0, 0);
+    for (at, c) in text.char_indices() {
+        let after = at + c.len_utf8();
+        let wraps = c == '\u{200b}'
+            && word == WRAP_AFTER
+            && text[after..].chars().next().is_some_and(|next| next != ' ');
+        if wraps {
+            pieces.push(&text[start..at]);
+            (start, word) = (after, 0);
+        } else if c == ' ' || c == '\n' {
+            word = 0;
+        } else {
+            word += 1;
+        }
+    }
+    pieces.push(&text[start..]);
+    pieces
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{hidden, visible};
+    use super::{hidden, visible, wrap_pieces};
+
+    #[test]
+    fn only_a_zero_width_space_after_forty_characters_is_a_wrap_point() {
+        let (a, b) = ("x".repeat(40), "y".repeat(40));
+        let wrapped = format!("{a}\u{200b}{b}\u{200b}z");
+        assert_eq!(wrap_pieces(&wrapped), [a.as_str(), b.as_str(), "z"]);
+        for kept in [
+            format!("{}\u{200b}z", "x".repeat(39)),
+            format!("{}\u{200b}z", "x".repeat(41)),
+            format!("{a}\u{200b}"),
+            format!("{a}\u{200b} z"),
+            format!("{a} \u{200b}z"),
+            "a\u{200b}b".to_owned(),
+        ] {
+            assert_eq!(wrap_pieces(&kept), [kept.as_str()]);
+        }
+    }
 
     #[test]
     fn plain_text_is_unchanged_including_what_escape_debug_would_change() {

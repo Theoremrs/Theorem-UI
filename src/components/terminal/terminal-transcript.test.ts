@@ -326,3 +326,30 @@ test('a tool that names a file opens it, and the next turn shows what it carries
   })
   expect(drawn.references).toEqual(['src/parser.rs:2-4'])
 })
+
+test('a waiting approval reaches the terminal with its id', () => {
+  const asked = {
+    ...tool,
+    artifact: {
+      theoremApproval: {
+        approvalId: 'approval-2',
+        toolCallId: 'call-1',
+        toolName: 'search_code',
+        summary: 'Search the code',
+        status: 'pending',
+      },
+    },
+  }
+  const { json, approval } = snapshotOf(
+    [message('assistant', [asked])],
+    true,
+    'theorem',
+    [],
+  )
+  expect(approval?.approvalId).toBe('approval-2')
+  expect(JSON.parse(json).approval).toEqual({
+    id: 'approval-2',
+    tool: 'search_code',
+    summary: 'Search the code',
+  })
+})
