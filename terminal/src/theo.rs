@@ -379,6 +379,35 @@ struct OwnerApproval {
     summary: String,
     /// The run's own word for how risky it is; `unknown` when it gave none.
     risk: String,
+    /// The answers the request offers. Empty or absent from an owner that names none.
+    options: Vec<OwnerChoice>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct OwnerChoice {
+    kind: String,
+}
+
+impl OwnerApproval {
+    /// Whether an answer of one of these kinds is offered. A request that names
+    /// no choices takes a plain allow or deny, as the owner sends it.
+    fn offers(&self, kinds: &[&str]) -> bool {
+        self.options.is_empty()
+            || self
+                .options
+                .iter()
+                .any(|option| kinds.contains(&option.kind.as_str()))
+    }
+
+    /// A plain allow means allow once, so a standing allow alone does not offer it.
+    fn may_allow(&self) -> bool {
+        self.offers(&["allow_once"])
+    }
+
+    fn may_deny(&self) -> bool {
+        self.offers(&["reject_once", "reject_always"])
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -545,8 +574,8 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             id: a.approval_id.clone(),
             tool: a.tool_name.clone(),
             summary: a.summary.clone(),
-            // This panel draws its own answers.
-            deny_only: false,
+            // This panel draws its own answers; this is for the status row.
+            deny_only: !a.may_allow(),
         }),
         activity: owner.run.activity.clone(),
         messages,
@@ -2365,25 +2394,42 @@ impl TheoPanel {
         }
         let allow = "[ Allow  y ]";
         let deny = "[ Deny  n ]";
-        let allow_at = Rect::new(inner.x, y, allow.len() as u16, 1);
-        let deny_at = Rect::new(allow_at.right() + 2, y, deny.len() as u16, 1);
-        // Allow is written only once the whole text has been shown.
-        let (words, style) = if reading.offers(&approval.approval_id) {
-            (
-                allow,
-                Style::new().fg(p.success).add_modifier(Modifier::BOLD),
-            )
-        } else if reading.refused(&approval.approval_id) {
-            // A `y` was ignored: say so where the answers are.
-            (
-                "not read yet",
-                Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
-            )
+        // Only the answers the request offers are drawn.
+        let (may_allow, may_deny) = (approval.may_allow(), approval.may_deny());
+        let allow_at = if may_allow {
+            Rect::new(inner.x, y, allow.len() as u16, 1)
         } else {
-            ("read on \u{2193}", Style::new().fg(p.muted))
+            Rect::default()
         };
-        buf.set_stringn(allow_at.x, y, words, width, style);
-        if deny_at.right() <= inner.right() {
+        let deny_x = if may_allow {
+            allow_at.right() + 2
+        } else {
+            inner.x
+        };
+        let deny_at = if may_deny {
+            Rect::new(deny_x, y, deny.len() as u16, 1)
+        } else {
+            Rect::default()
+        };
+        if may_allow {
+            // Allow is written only once the whole text has been shown.
+            let (words, style) = if reading.offers(&approval.approval_id) {
+                (
+                    allow,
+                    Style::new().fg(p.success).add_modifier(Modifier::BOLD),
+                )
+            } else if reading.refused(&approval.approval_id) {
+                // A `y` was ignored: say so where the answers are.
+                (
+                    "not read yet",
+                    Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                ("read on \u{2193}", Style::new().fg(p.muted))
+            };
+            buf.set_stringn(allow_at.x, y, words, width, style);
+        }
+        if may_deny && deny_at.right() <= inner.right() {
             buf.set_stringn(
                 deny_at.x,
                 y,
@@ -2392,7 +2438,33 @@ impl TheoPanel {
                 Style::new().fg(p.error).add_modifier(Modifier::BOLD),
             );
         }
-        let from = deny_at.right() + 2;
+        // Why an answer is missing, after the ones that are there.
+        let ignored = reading.ignored(&approval.approval_id);
+        let warned = Style::new().fg(p.approval).add_modifier(Modifier::BOLD);
+        let missing = match (may_allow, may_deny) {
+            (true, true) => None,
+            (false, true) if ignored => Some(("cannot be allowed", warned)),
+            (false, true) => Some(("deny only", Style::new().fg(p.muted))),
+            (true, false) => Some(("allow only", Style::new().fg(p.muted))),
+            (false, false) => Some(("no answer offered", warned)),
+        };
+        let mut end = if may_deny {
+            deny_at.right()
+        } else {
+            allow_at.right()
+        };
+        if let Some((words, style)) = missing {
+            let x = if may_allow || may_deny {
+                end + 2
+            } else {
+                inner.x
+            };
+            if x < inner.right() {
+                buf.set_stringn(x, y, words, usize::from(inner.right() - x), style);
+                end = x + words.len() as u16;
+            }
+        }
+        let from = end + 2;
         if let Some(cue) = reading.cue().filter(|_| from < inner.right()) {
             let more = Rect::new(from, y, inner.right() - from, 1);
             buf.set_stringn(
@@ -2412,7 +2484,7 @@ impl TheoPanel {
         self.owner
             .approval
             .as_ref()
-            .is_some_and(|a| self.reading.borrow().offers(&a.approval_id))
+            .is_some_and(|a| a.may_allow() && self.reading.borrow().offers(&a.approval_id))
     }
 
     // ---- the footer ----
@@ -2692,6 +2764,21 @@ impl TheoPanel {
             return;
         };
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
+            return;
+        }
+        if allow && !approval.may_allow() {
+            self.reading.borrow_mut().refuse(&approval.approval_id);
+            self.session.borrow_mut().notify(if approval.may_deny() {
+                "this request can only be denied"
+            } else {
+                "this request cannot be allowed here"
+            });
+            return;
+        }
+        if !allow && !approval.may_deny() {
+            self.session
+                .borrow_mut()
+                .notify("this request cannot be denied here");
             return;
         }
         if allow && !self.offers_allow() {
@@ -4557,28 +4644,36 @@ impl Panel for TheoPanel {
             if let Some(asked) = self.owner.asked(approval) {
                 said.push(visible_request(&asked));
             }
+            if !approval.may_allow() && approval.may_deny() {
+                said.push("It can only be denied".to_owned());
+            }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
-            let offered = self.offers_allow();
-            let unread = "Read the request to its end first (Shift+Down)";
-            let mut allow = control(
-                "approval:allow",
-                "Allow",
-                "approval.allow",
-                open && offered,
-                if open { unread } else { why },
-            );
-            allow.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(
-                allow_at,
-            )));
-            allow.shortcut = Some("Y".to_owned());
-            let mut deny = control("approval:deny", "Deny", "approval.deny", open, why);
-            deny.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(deny_at)));
-            deny.shortcut = Some("N".to_owned());
-            dialog.children = vec![allow.id.clone(), deny.id.clone()];
+            let mut answers = Vec::new();
+            if approval.may_allow() {
+                let unread = "Read the request to its end first (Shift+Down)";
+                let mut allow = control(
+                    "approval:allow",
+                    "Allow",
+                    "approval.allow",
+                    open && self.offers_allow(),
+                    if open { unread } else { why },
+                );
+                allow.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(
+                    allow_at,
+                )));
+                allow.shortcut = Some("Y".to_owned());
+                answers.push(allow);
+            }
+            if approval.may_deny() {
+                let mut deny = control("approval:deny", "Deny", "approval.deny", open, why);
+                deny.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(deny_at)));
+                deny.shortcut = Some("N".to_owned());
+                answers.push(deny);
+            }
+            dialog.children = answers.iter().map(|answer| answer.id.clone()).collect();
             children.push(dialog.id.clone());
             nodes.push(dialog);
-            nodes.push(allow);
-            nodes.push(deny);
+            nodes.extend(answers);
         } else {
             let _ = waiting;
         }
@@ -8571,6 +8666,69 @@ mod tests {
             lines[top - 2].contains("src/a.rs") && !lines[top - 2].contains('$'),
             "{drawn}"
         );
+    }
+
+    fn offering(kinds: &[&str]) -> Value {
+        let mut body = waiting();
+        body["approval"]["options"] = kinds
+            .iter()
+            .map(|kind| json!({"optionId": kind, "name": kind, "kind": kind}))
+            .collect();
+        body
+    }
+
+    #[test]
+    fn a_request_that_can_only_be_denied_offers_no_allow_and_says_why() {
+        // A standing allow is not an allow once, so it does not offer one either.
+        for kinds in [&["reject_once"][..], &["allow_always", "reject_always"][..]] {
+            let mut r = rig();
+            r.show(1, "t1", offering(kinds));
+            let drawn = r.drawn();
+            assert!(!drawn.contains("Allow  y"), "{drawn}");
+            assert!(drawn.contains("[ Deny  n ]  deny only"), "{drawn}");
+            assert!(r.node("Allow").is_none());
+            assert!(r.node("Deny").expect("a Deny control").actions[0].enabled);
+
+            assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+            assert_eq!(draft_json(&r)["text"], json!(""), "never taken as text");
+            assert!(r.drawn().contains("cannot be allowed"), "{}", r.drawn());
+            let named = update(
+                &mut r.m,
+                Msg::Action {
+                    id: ActionId::new("approval.allow"),
+                    actor: Actor::Human,
+                },
+            );
+            assert!(conversation_effects(&named).is_empty(), "{named:?}");
+
+            let fx = r.key(Key::Char('n'), Mods::NONE);
+            let EffectBody::ConversationApproval(a) = &fx[0].body else {
+                panic!("{fx:?}")
+            };
+            assert_eq!(
+                a.decision,
+                theorem_workbench_core::effect::ApprovalDecision::Deny
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_offering_both_answers_or_naming_none_offers_both() {
+        for body in [
+            offering(&["allow_once", "reject_once"]),
+            offering(&[]),
+            waiting(),
+        ] {
+            let mut r = rig();
+            r.show(1, "t1", body);
+            let drawn = r.drawn();
+            assert!(drawn.contains("[ Allow  y ]  [ Deny  n ]"), "{drawn}");
+            assert!(!drawn.contains("deny only"), "{drawn}");
+            assert!(r.node("Allow").expect("an Allow control").actions[0].enabled);
+            assert!(r.node("Deny").expect("a Deny control").actions[0].enabled);
+            let fx = r.key(Key::Char('y'), Mods::NONE);
+            assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+        }
     }
 
     #[test]

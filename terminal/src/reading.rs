@@ -168,6 +168,11 @@ impl Reading {
         self.refused == id && !self.offers(id)
     }
 
+    /// Whether `y` was ignored for request `id`, whatever has been read since.
+    pub(crate) fn ignored(&self, id: &str) -> bool {
+        self.refused == id
+    }
+
     /// Whether there is a row out of the window, above or below.
     pub(crate) fn scrolls(&self) -> bool {
         self.end > self.top && (self.top > 0 || self.end < self.total)
