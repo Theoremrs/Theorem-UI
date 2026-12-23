@@ -757,6 +757,8 @@ async function slideHandle(size, scheme) {
   const id = await seededPage('Deck', [
     ['t', { kind: 'heading', text: 'Deck title', attrs: { level: 1 } }],
     ['i', { kind: 'paragraph', text: 'intro words' }],
+    ['aq', { kind: 'quote', text: 'A quote on the slide.' }],
+    ['ac', { kind: 'code', text: 'const x = 1', attrs: { language: 'js' } }],
     ['a', { kind: 'heading', text: 'Slide A heading', attrs: { level: 2 } }],
     ['ab', { kind: 'paragraph', text: 'slide a body' }],
   ])
@@ -772,6 +774,18 @@ async function slideHandle(size, scheme) {
   await page.waitForTimeout(900)
   await page.getByRole('menuitem', { name: 'Present' }).click()
   await page.waitForTimeout(2500)
+  // The slide as it is shown (editing, kept from a presentation before, is turned off for this): its quote and its code are drawn, not bare text.
+  const toggle = page.getByRole('button', { name: 'Edit slides' }).locator('visible=true').first()
+  if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click()
+  await page.waitForTimeout(500)
+  await page.waitForTimeout(1000)
+  const shown = await page.evaluate(() => {
+    const body = [...document.querySelectorAll('.reveal section.present .slide-body')].find((e) => e.getClientRects().length > 0)
+    const quote = body?.querySelector('blockquote'); const pre = body?.querySelector('pre')
+    const painted = (c) => c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent'
+    return { quote: quote && { rule: parseFloat(getComputedStyle(quote).borderInlineStartWidth), inset: parseFloat(getComputedStyle(quote).paddingInlineStart) }, code: pre && { ground: painted(getComputedStyle(pre).backgroundColor), pad: parseFloat(getComputedStyle(pre).paddingLeft) } }
+  })
+  check(`10 a presented slide draws its quote with a rule and its code on a ground (${tag})`, shown.quote !== null && shown.quote.rule >= 2 && shown.quote.inset >= 8 && shown.code !== null && shown.code.ground && shown.code.pad >= 8, JSON.stringify(shown))
   // The choice to edit is kept between presentations: press it only when it is not already on.
   const editSlides = page.getByRole('button', { name: 'Edit slides' }).locator('visible=true').first()
   if ((await editSlides.getAttribute('aria-pressed')) !== 'true') await editSlides.click()

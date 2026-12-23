@@ -148,7 +148,7 @@ export function SlideDeck({
         <div
           key={hostIndex}
           aria-label="Slide editor"
-          className="absolute inset-0 z-[1] overflow-y-auto bg-background text-left"
+          className="absolute inset-0 z-[1] overflow-y-auto bg-background py-8 text-left"
           onKeyDown={(event) => {
             if (event.key !== 'Escape') event.stopPropagation()
           }}
