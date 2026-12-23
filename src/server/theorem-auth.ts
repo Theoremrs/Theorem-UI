@@ -316,7 +316,10 @@ function keep(
     : undefined
 }
 
-/** A new sign-in: nothing an earlier one was granted carries over. */
+/**
+ * A new sign-in: nothing an earlier one was granted carries over, and any
+ * other sign-in still in progress is dropped, so none can replace this one.
+ */
 function begin(
   target: Session,
   tokens: oauth.TokenEndpointResponse,
@@ -324,7 +327,10 @@ function begin(
   fromCode?: true,
 ) {
   target.scope = undefined
+  target.refreshToken = undefined
   target.fromCode = fromCode
+  target.pending = undefined
+  target.device = undefined
   keep(target, tokens, asked)
 }
 
