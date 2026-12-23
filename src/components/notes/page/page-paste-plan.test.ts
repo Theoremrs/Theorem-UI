@@ -141,6 +141,15 @@ describe('what a paste means', () => {
       }
     })
 
+    test('an address that cannot be decoded is words, and never throws', () => {
+      for (const bad of ['mailto:a%@b.co', 'mailto:%E0%A4%A@b.co', 'https://example.com/%']) {
+        expect(() => rich(`<a href="${bad}">link</a>`, 'link')).not.toThrow()
+      }
+      expect(marksOf(rich('<a href="mailto:a%@b.co">link</a>', 'link'))).toEqual([])
+      // One with an escape that decodes is still an address.
+      expect(marksOf(rich('<a href="mailto:a%2Bb@c.co">link</a>', 'link')).map((m) => m.value)).toEqual(['mailto:a%2Bb@c.co'])
+    })
+
     test('links typed and wiki links are not narrowed by that', () => {
       const typed = decide('see [[Road|the road]] #trip', caret(3))
       expect(typed).toMatchObject({ kind: 'inline' })

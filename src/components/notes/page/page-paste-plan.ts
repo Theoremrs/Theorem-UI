@@ -187,7 +187,14 @@ function pastedAddress(href: string): string | null {
     return null
   }
   if (url.protocol === 'http:' || url.protocol === 'https:') return url.hostname === '' ? null : address
-  if (url.protocol === 'mailto:') return /[^\s@]+@[^\s@]+/.test(decodeURIComponent(url.pathname)) ? address : null
+  if (url.protocol === 'mailto:') {
+    try {
+      return /[^\s@]+@[^\s@]+/.test(decodeURIComponent(url.pathname)) ? address : null
+    } catch {
+      // An escape that is not one (`a%@b.co`): not an address to keep, and not a reason to lose the paste.
+      return null
+    }
+  }
   if (url.protocol === 'tel:') return /\d/.test(url.pathname) ? address : null
   return null
 }
