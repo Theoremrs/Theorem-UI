@@ -628,6 +628,36 @@ describe('output that arrives while a read is in flight', () => {
     expect(pending).toHaveLength(0)
   })
 
+  test('a late frame announcing less than one already seen does not lower what is read for', async () => {
+    // Two frames join the read in flight, the one reaching further first. The
+    // mark keeps the furthest, so a reply that lands between them is still short.
+    const { r, pending } = await reading()
+    send(r, 1, 40, 'abcdefghij') // 40..50
+    send(r, 1, 20, 'klmno') // 20..25
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJKLMNOPQRSTUVWXY')) // 10..35
+    await flush()
+    expect(fromOffsets(r)).toEqual([0, 10, 35])
+    pending.shift()!.resolve(answer(35, '0123456789abcde')) // 35..50
+    await flush()
+    expect(r.session.state.offset).toBe(50)
+    expect(pending).toHaveLength(0)
+  })
+
+  test('output announced for an earlier binding does not raise what a later one is read for', async () => {
+    // Epoch 1's 40..50 was discarded. Epoch 2 then announces 4..10 of its own
+    // log and the reads answer it to 12: nothing of epoch 2 is missing.
+    const { r, pending } = await reading()
+    send(r, 1, 40, 'abcdefghij')
+    send(r, 2, 4, 'wxyz12')
+    pending.shift()!.resolve(answer(0, '0123456789ab', 2))
+    await flush()
+    pending.shift()?.resolve(answer(0, '0123456789ab', 2))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r).at(-1)).toBe(0)
+    expect(r.session.state.offset).toBe(12)
+  })
+
   test('a program that prints continuously never holds attach() open', async () => {
     // Each read is answered after more output has arrived, so the session is
     // always one read behind. attach() resolves with its own reply; the reads
@@ -1311,6 +1341,20 @@ describe('input', () => {
       outcome: 'accepted',
       value: { accepted: true },
     })
+
+    // Either word is enough, as it is for keystrokes: the flag alone, or the code alone.
+    r.handlers.paste = () => ({
+      session: 'pty-1',
+      accepted: false,
+      uncertain: true,
+    })
+    expect((await r.session.paste('x')).outcome).toBe('uncertain')
+    r.handlers.paste = () => ({
+      session: 'pty-1',
+      accepted: false,
+      code: 'terminal_input_uncertain',
+    })
+    expect((await r.session.paste('x')).outcome).toBe('uncertain')
   })
 
   test('a query reply the host discards is an acknowledgement, not an error', async () => {

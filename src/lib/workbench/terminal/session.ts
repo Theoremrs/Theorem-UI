@@ -1133,7 +1133,7 @@ export class TerminalSession {
     const known =
       this.missed?.request === request && this.missed.epoch === epoch
         ? this.missed.end
-        : 0
+        : end
     this.missed = { request, epoch, end: Math.max(end, known) }
   }
 
