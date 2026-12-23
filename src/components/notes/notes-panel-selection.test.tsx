@@ -448,46 +448,60 @@ test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
   expect(downloads).toEqual(['notes.zip'])
 })
 
-test('a refused Empty Trash that removed every note still says why', async () => {
-  let emptied = false
-  serve({
-    'GET /api/documents/v2/documents': (_, request) => ({
-      documents:
-        new URL(request.url).searchParams.get('retired') === 'only' && !emptied
-          ? [{ ...summary(1), retired: true }]
-          : [],
-    }),
-    'POST /api/documents/v2/trash/emptying': () => {
-      emptied = true
-      return Response.json(
-        {
-          code: 'projection_mismatch',
-          detail: 'tenant memory quota exceeded: projected 10 > quota 9',
-        },
-        { status: 429 },
+test.each([
+  [
+    429,
+    'tenant memory quota exceeded: projected 10 > quota 9',
+    'Theorem reported that it has reached its storage limit, but the Trash was emptied. Reference: trash-1',
+  ],
+  [
+    503,
+    'the document store is busy',
+    'The request failed, but the Trash was emptied. Reference: trash-1',
+  ],
+])(
+  'a refused Empty Trash that removed every note still says why (%i)',
+  async (status, detail, expected) => {
+    let emptied = false
+    serve({
+      'GET /api/documents/v2/documents': (_, request) => ({
+        documents:
+          new URL(request.url).searchParams.get('retired') === 'only' &&
+          !emptied
+            ? [{ ...summary(1), retired: true }]
+            : [],
+      }),
+      'POST /api/documents/v2/trash/emptying': () => {
+        emptied = true
+        return Response.json(
+          {
+            code: 'projection_mismatch',
+            detail,
+            correlationId: 'trash-1',
+          },
+          { status },
+        )
+      },
+    })
+    await mountAt('/', () => <NotesPanel />)
+    const press = async (text: string) => {
+      const button = await waitFor(() =>
+        [...document.querySelectorAll('button')]
+          .filter((b) => b.textContent === text)
+          .at(-1),
       )
-    },
-  })
-  await mountAt('/', () => <NotesPanel />)
-  const press = async (text: string) => {
-    const button = await waitFor(() =>
-      [...document.querySelectorAll('button')]
-        .filter((b) => b.textContent === text)
-        .at(-1),
+      await act(async () => button.click())
+    }
+    await press('Trash')
+    await press('Empty Trash')
+    await waitFor(() => document.querySelector('[role="alertdialog"]'))
+    // The dialog's own button, which follows the list's.
+    await press('Empty Trash')
+    await waitFor(() =>
+      document
+        .querySelector('nav[aria-label="Trash"]')
+        ?.textContent.includes('The Trash is empty.'),
     )
-    await act(async () => button.click())
-  }
-  await press('Trash')
-  await press('Empty Trash')
-  await waitFor(() => document.querySelector('[role="alertdialog"]'))
-  // The dialog's own button, which follows the list's.
-  await press('Empty Trash')
-  await waitFor(() =>
-    document
-      .querySelector('nav[aria-label="Trash"]')
-      ?.textContent.includes('The Trash is empty.'),
-  )
-  expect(document.querySelector('[role="alert"]')?.textContent).toStartWith(
-    'Some notes may already be gone. Theorem has reached its storage limit',
-  )
-})
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  },
+)

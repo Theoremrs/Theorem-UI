@@ -326,18 +326,26 @@ export function hasStatus(error: unknown, ...codes: number[]): boolean {
     codes.includes(error.statusCode)
   )
 }
-// The detail a refused removal from the Trash carries, with 429, or 500 on an
+// The details a request refused for want of room carries: a refused write, and
+// a read the server has no room to load. A removal answers 429, or 500 on an
 // older server. The match is on the detail alone, so it applies to any request
-// that answers with it.
-const STORAGE_LIMIT_DETAIL = 'tenant memory quota exceeded:'
+// that answers with one.
+const STORAGE_LIMIT_DETAIL =
+  /^(tenant memory quota exceeded:|cannot rehydrate .*: resident \d+ >= quota \d+$)/
 
 /** Whether Theorem refused the request because it is at its storage limit. */
 export function isStorageLimit(error: unknown): boolean {
   if (!(error instanceof TheoremError)) return false
   const detail = (error.body as { detail?: unknown } | null | undefined)?.detail
-  return (
-    typeof detail === 'string' && detail.trim().startsWith(STORAGE_LIMIT_DETAIL)
-  )
+  return typeof detail === 'string' && STORAGE_LIMIT_DETAIL.test(detail.trim())
+}
+
+/** The server's own identifier for a failed request, to quote when reporting it. */
+export function errorReference(error: unknown): string | undefined {
+  if (!(error instanceof TheoremError)) return undefined
+  const id = (error.body as { correlationId?: unknown } | null | undefined)
+    ?.correlationId
+  return typeof id === 'string' && id.trim() ? id.trim() : undefined
 }
 
 /** This public store error identifies capacity exhaustion, not commit status. */
@@ -364,8 +372,8 @@ function explainStorageCapacity(
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
   }
-  if (detail?.startsWith(STORAGE_LIMIT_DETAIL)) {
-    return 'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again.'
+  if (detail && STORAGE_LIMIT_DETAIL.test(detail)) {
+    return "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in the tenant config if it has one, which wins. Then restart the server."
   }
   return detail
 }
@@ -390,6 +398,10 @@ export function describeError(
       message = reason
         ? `Your message was not sent. ${reason}`
         : 'Your message was not sent.'
+    } else if (body?.code === 'program_run_busy') {
+      // The server's own words name a request header, which means nothing to a person.
+      message =
+        'Theorem is running as many programs as it can, so this one was not started. Run it again in a moment.'
     } else if (body?.code === 'chat_run_start_pending') {
       message = modelCannotStart(body)
         ? 'Your message was saved, but its model could not start. Fix the model or pick another, then send it again.'
@@ -426,7 +438,7 @@ export function describeError(
             : `The ${service} service could not be reached. Check your connection.`
       }
     }
-    const reference = text(body?.correlationId)
+    const reference = errorReference(error)
     return reference ? `${message} Reference: ${reference}` : message
   }
   return error instanceof Error ? error.message : String(error)

@@ -30,6 +30,8 @@ export type TheoremArtifact = {
   payloadRef: string | undefined
   runId: string | undefined
   sourceTool: string | undefined
+  /** The saved program that made this artifact, when one did. */
+  graphNodeId?: string
   documentId?: string
   documentPosition?: string | number
   /** How the content is written, when the part says: "openui" for a program. */
@@ -54,6 +56,7 @@ export type TheoremArtifact = {
 
 export const ARTIFACT_PART = 'theorem-artifact'
 export const MIXED_ARTIFACT_PART = 'theorem-mixed_artifact'
+export const MIXED_PART = MIXED_ARTIFACT_PART
 
 type Json = Record<string, unknown>
 
@@ -153,6 +156,38 @@ export function readSceneArtifact(data: unknown): TheoremArtifact | undefined {
 }
 
 /**
+ * A `mixed_artifact` part as the artifact it is: one identity per artifact, one revision
+ * per saved revision. The panel reads the current revision from Theorem; the part only
+ * says which artifact this reply made.
+ */
+export function readMixedArtifact(data: unknown): TheoremArtifact | undefined {
+  const outer = object(data)
+  const part = text(outer.artifactId) ? outer : object(outer.payload)
+  const artifactId = text(part.artifactId)
+  if (!artifactId) return undefined
+  const revision = typeof part.revision === 'number' ? part.revision : 0
+  const title = text(part.title) ?? 'Editable artifact'
+  return {
+    partId: text(part.partId) ?? text(outer.partId) ?? artifactId,
+    artifactId,
+    revision: `${artifactId}@${revision}`,
+    kind: 'mixed',
+    rendererId: 'theorem-mixed',
+    contractVersion: 'theorem-mixed-artifact-v1',
+    lifecycle: 'ready',
+    patchSequence: revision,
+    title,
+    content: JSON.stringify(part.artifact ?? {}, null, 2),
+    language: undefined,
+    fallbackText: title,
+    payloadRef: undefined,
+    runId: text(part.runId),
+    sourceTool: undefined,
+    graphNodeId: text(part.nodeId),
+  }
+}
+
+/**
  * A server-emitted `theorem-mixed_artifact` part (`CHAT.MESSAGE.PART` `type: "mixed_artifact"`),
  * read into the canonical `TheoremArtifact` pipeline so chat replies, `ArtifactPanel`,
  * thread artifact listing, and canvas embeds all share one `artifactId` + `revision`.
@@ -165,6 +200,11 @@ export function readMixedArtifactPart(
     text(outer.artifactId) || object(outer.artifact).artifactId
       ? outer
       : object(outer.payload)
+  // Graph prints can arrive as just a saved id, or carry the graph that made them.
+  // Inline procedural artifacts retain their full wire record and editing controls.
+  if (text(part.nodeId) || (!part.artifact && text(part.artifactId))) {
+    return readMixedArtifact(data)
+  }
   const rawArtifact = object(part.artifact)
   const artifactId =
     text(rawArtifact.artifactId) ?? text(part.artifactId)
@@ -347,6 +387,8 @@ export function kindLabel(artifact: TheoremArtifact): string {
       return 'Interface'
     case 'scene':
       return 'Scene'
+    case 'mixed':
+      return 'Editable artifact'
     case 'mixed_artifact':
       return 'Mixed Artifact'
     case 'output':

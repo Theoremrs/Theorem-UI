@@ -174,7 +174,9 @@ export type StationDropReceipt = { program_id: string, node_id: string, station:
 
 export type ProgramEdge = { id: string, from_node: string, from_port: string, to_node: string, to_port: string, };
 
-export type ProgramTrigger = { "kind": "graph_change", labels: Array<string>, properties: Array<string>, } | { "kind": "schedule", cron: string, } | { "kind": "coordination_stream", stream: string, };
+export type ProgramTrigger = { "kind": "graph_change", labels: Array<string>, properties: Array<string>, } | { "kind": "schedule", cron: string, } | { "kind": "coordination_stream", stream: string, }
+// Added ahead of regeneration: the engine's unit variant for a program a person starts.
+| { "kind": "manual" };
 
 export type BudgetPolicy = { max_invocations: number, window_seconds: number, max_cost_microunits: number, };
 
