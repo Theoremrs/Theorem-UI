@@ -146,6 +146,11 @@ const OWNED_SETTINGS = ['holder', 'data', 'tools', 'onChange', 'readOnly']
 export interface HeldEdit {
   pending(): boolean
   flush(): void
+  /**
+   * True: not written after the pause, nor by any flush but the one made as the page goes (`flush({ final: true })`),
+   * or when the field itself writes (on leaving it). For text that must not be sent half-typed (an address the server reads the page behind).
+   */
+  whenLeft?: boolean
 }
 
 export interface MountPageOptions {
@@ -210,8 +215,11 @@ export interface MountPageOptions {
 
 export interface PageBinding {
   readonly editor: EditorLike
-  /** Write whatever the DOM holds that the page does not, now (before an undo, a save, a test read). */
-  flush(): void
+  /**
+   * Write whatever the DOM holds that the page does not, now (before an undo, a save, a test read). `final`: the
+   * page is going, so a field that writes only when left (`HeldEdit.whenLeft`) is written too.
+   */
+  flush(options?: { final?: boolean }): void
   /**
    * How explicit flushes found their work: `incremental` read only the blocks the DOM showed changing;
    * `full` read every block because a change could not be placed in one (counted, so a regression to
@@ -531,17 +539,18 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // A field's write asks the page to flush first (the owner writes what is typed before a write of its own):
   // that flush must not ask the field again for the write it is making.
   let flushingHeld = false
-  function flushHeld(): void {
+  function flushHeld(final: boolean): void {
     if (flushingHeld) return
     flushingHeld = true
     try {
-      writeHeld()
+      writeHeld(final)
     } finally {
       flushingHeld = false
     }
   }
-  function writeHeld(): void {
+  function writeHeld(final: boolean): void {
     for (const source of [...held]) {
+      if (source.whenLeft === true && !final) continue
       try {
         if (source.pending()) source.flush()
       } catch (error) {
@@ -718,14 +727,14 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * actual editor order and moves only rows identified by a mutation or move
    * event. An explicit flush reads all text only for an unplaced mutation.
    */
-  function flush(all: boolean): void {
-    session.as(writer, () => drain(all))
+  function flush(all: boolean, final = false): void {
+    session.as(writer, () => drain(all, final))
   }
 
-  function drain(all: boolean): void {
+  function drain(all: boolean, final: boolean): void {
     if (!all && composing) return
     clearTimeout(observedFlush)
-    if (!readOnly && !toggling) flushHeld()
+    if (!readOnly && !toggling) flushHeld(final)
     if (readOnly || toggling) {
       discard()
       return
@@ -1402,7 +1411,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   return {
     editor,
-    flush: () => flush(true),
+    flush: (flushOptions) => flush(true, flushOptions?.final === true),
     flushStats: () => ({ ...stats }),
     hasPendingEdits: pendingEdits,
     batch<T>(label: string, fn: (session: PageSession) => T, options?: { joinPrevious?: boolean; keepOpen?: boolean }): T {

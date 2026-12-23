@@ -274,6 +274,26 @@ describe("Notes' own kinds in the page editor", () => {
     expect(blockView(server.doc, 'web').attrs).toMatchObject({ title: 'An article', description: 'What it says' })
   })
 
+  test('a bookmark address is not sent half-typed: written when the field is left, not after the pause', async () => {
+    // The server reads the page behind an address it is given (its title, description and image).
+    const { server, container } = await open(true, filesPage(), 'bad')
+    const field = view(container, 'web')!.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+    const before = String(blockView(server.doc, 'web').attrs.url)
+    await act(async () => {
+      field.focus()
+      field.value = 'https://example.o'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await new Promise((done) => setTimeout(done, 1500))
+    expect(String(blockView(server.doc, 'web').attrs.url)).toBe(before)
+    await act(async () => {
+      field.value = 'https://example.org/a'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      field.blur()
+    })
+    await waitFor(() => String(blockView(server.doc, 'web').attrs.url) === 'https://example.org/a', { timeout: 5000 })
+  }, 20000)
+
   test('an embed opens only an address the web opens; any other stays text with its address shown', async () => {
     const { container } = await open(false, embedsPage(), 'tab')
     expect(view(container, 'ok')!.querySelector('a')?.getAttribute('href')).toBe('https://a.example/watch')

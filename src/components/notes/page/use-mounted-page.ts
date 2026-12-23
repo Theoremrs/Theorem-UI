@@ -345,7 +345,8 @@ async function openMount(env: MountEnv): Promise<void> {
   teardowns.push(
     onLeavePage((reason) => {
       try {
-        binding.flush()
+        // The page is going: a field that writes only when left (an address) is written too.
+        binding.flush({ final: true })
       } finally {
         // What the editor held is the page's now, and what the device has not answered for is written down
         // where a page that goes cannot lose it (the next open of the note puts it back), even when the
@@ -463,7 +464,7 @@ function mountBinding(env: MountEnv, document: NoteEngineDocument, spec: PageSli
 function closeBinding(env: MountEnv, binding: PageBinding, owner: PageOwner): void {
   const place = placeOf(binding, env.element)
   if (place !== null) places.set(placeKeyOf(env.latest.current), place)
-  binding.flush()
+  binding.flush({ final: true })
   owner.bind(null)
   binding.destroy()
   env.latest.current.bindingRef.current = null

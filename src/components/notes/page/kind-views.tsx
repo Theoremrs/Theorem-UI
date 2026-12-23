@@ -146,12 +146,15 @@ function FieldInput({
   placeholder,
   className,
   onCommit,
+  whenLeft = false,
 }: {
   value: string
   label: string
   placeholder?: string
   className?: string
   onCommit: (next: string) => void
+  /** Written when the field is left (or Enter, or the page goes), never half-typed after a pause. */
+  whenLeft?: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
   // What the page holds and what to do about a change are the latest the view drew, whenever the page asks.
@@ -163,6 +166,7 @@ function FieldInput({
   // unsaved until it changes again.
   const offered = useRef<string | undefined>(undefined)
   const source = useRef<HeldEdit>({
+    whenLeft,
     pending: () =>
       input.current !== null && input.current.value !== latest.current.value && input.current.value !== offered.current,
     flush: () => {
@@ -306,6 +310,8 @@ function EmbedView({
           label="Address"
           placeholder="https://"
           className="text-xs text-ink-muted"
+          // The page opens what an address names (a preview, a frame): not a half-typed one.
+          whenLeft
           onCommit={(next) => {
             const address = asUrl(next)
             if (address !== undefined) write({ url: address })
@@ -407,6 +413,8 @@ function BookmarkView({
           label="Address"
           placeholder="https://"
           className="text-xs text-ink-muted"
+          // The server reads the page behind an address (title, description, image): not a half-typed one.
+          whenLeft
           onCommit={(next) => {
             const changed = asUrl(next)
             if (changed !== undefined) write({ url: changed })

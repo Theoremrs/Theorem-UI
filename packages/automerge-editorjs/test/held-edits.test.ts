@@ -71,6 +71,23 @@ describe('a field that holds its own text', () => {
     expect(state.written).toEqual(['x'])
   })
 
+  test('one that is written only when left is counted as unsaved, not written by the pause, and written by a flush', async () => {
+    // An address the server reads the page behind: half of it must never be sent.
+    const { holder, binding } = await mount()
+    const { state, source } = field()
+    state.text = 'https://exam'
+    tell(holder, { ...source, whenLeft: true })
+    await new Promise((done) => setTimeout(done, 700))
+    expect(state.written).toEqual([])
+    expect(binding.hasPendingEdits()).toBe(true)
+    // A flush for a key, a click or a save of the typed text leaves it; the page going does not.
+    binding.flush()
+    expect(state.written).toEqual([])
+    binding.flush({ final: true })
+    expect(state.written).toEqual(['https://exam'])
+    expect(binding.hasPendingEdits()).toBe(false)
+  })
+
   test('one that throws does not stop the others, and is not asked again', async () => {
     const { holder, binding } = await mount()
     const good = field()
