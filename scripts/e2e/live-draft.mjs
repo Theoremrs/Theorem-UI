@@ -11,13 +11,16 @@
 // E2E_UI_PORT and E2E_STANDIN_PORT pick the ports, E2E_DATA_DIR where
 // screenshots and results.json go, E2E_VITE_CACHE_DIR a Vite cache of its own,
 // E2E_CHROMIUM an installed Chromium, LIVE_DRAFT_ONLY a comma list of
-// scenario names. Exits non-zero when a check fails, when the page throws, or
-// when no scenario ran.
+// scenario names, E2E_SLOW_HOST a number to stretch the time limits by on a
+// busy machine. Each scenario has a page and a time limit of its own, so one
+// that fails leaves the rest theirs. Exits non-zero when a check fails, when
+// the page throws or reloads on its own, or when no scenario ran.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
+import { createLogger, createServer } from 'vite'
 import { DATA_DIR, STANDIN, STANDIN_PORT, UI, UI_PORT } from './config.mjs'
 import { check, finish, log } from './lib.mjs'
 
@@ -33,10 +36,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // Patience, not speed: a slow machine takes longer and still passes.
 const PATIENCE = 60_000
 const APP_PATIENCE = 120_000
+const SLOW_HOST = Math.max(1, Number(process.env.E2E_SLOW_HOST) || 1)
 // Past this, the scenarios left are failed as not run, so that results and
 // screenshots are still written when a caller's own time limit is near.
-const BUDGET_MS = 10 * 60_000
+const BUDGET_MS = SLOW_HOST * 10 * 60_000
+// The most one scenario may take, and what is held back for each one after it.
+const SCENARIO_MS = SLOW_HOST * 150_000
+const RESERVED_MS = 20_000
 const started = Date.now()
+// A scenario that ran over keeps its promises: they must not drive the next one.
+const scope = new AsyncLocalStorage()
+function live() {
+  if (scope.getStore()?.over) throw new Error('this scenario is over')
+}
 
 // ---------------------------------------------------------------- the servers
 
@@ -61,6 +73,7 @@ const control = async (path, body = {}) => {
 async function until(what, probe, timeout = PATIENCE) {
   const deadline = Date.now() + timeout
   for (;;) {
+    live()
     const found = await probe().catch(() => undefined)
     if (found) return found
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`)
@@ -88,14 +101,24 @@ const unbuiltWasm = {
   },
 }
 
+// Warnings and errors, and what the server says about bundling dependencies:
+// it reloads the page under a scenario when it does that late.
+const logger = createLogger('info')
+const { info } = logger
+logger.info = (message, options) => {
+  if (/optimiz|reloading/.test(message)) info(message, options)
+}
+
 const vite = await createServer({
   configFile: 'vite.config.ts',
   plugins: [unbuiltWasm],
   ...(process.env.E2E_VITE_CACHE_DIR && {
     cacheDir: process.env.E2E_VITE_CACHE_DIR,
   }),
-  server: { port: UI_PORT, strictPort: true },
-  logLevel: 'warn',
+  // Closing a scenario's page resets its event stream, which the server reports
+  // as an error of its own: it is printed, not laid over the next page.
+  server: { port: UI_PORT, strictPort: true, hmr: { overlay: false } },
+  customLogger: logger,
 })
 await vite.listen()
 log('dev server on', UI)
@@ -107,7 +130,11 @@ log('dev server on', UI)
  * typed and pointed at, and an id made when it booted. With `handoff` it hands
  * that session to the revision that replaces it.
  */
-function appHtml(version, { handoff = false } = {}) {
+function appHtml(version, { handoff = false, aware = false } = {}) {
+  // An app that keeps clear of the host's overlays itself asks where they are.
+  const asks = aware
+    ? 'const forget = (window as any).theorem.presentation.onChange(() => {})'
+    : 'const forget = () => {}'
   const colour =
     version === 'v1' ? '[0.93, 0.66, 0.3, 1]' : '[0.3, 0.75, 0.95, 1]'
   const keep = handoff
@@ -167,7 +194,9 @@ function App() {
     }
     addEventListener('keydown', onKey)
     ${keep}
+    ${asks}
     return () => {
+      forget()
       removeEventListener('keydown', onKey)
       for (const stop of stops) stop()
     }
@@ -352,11 +381,8 @@ const context = await chromium.launchPersistentContext(
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   },
 )
-const page = context.pages()[0] ?? (await context.newPage())
-page.setDefaultTimeout(PATIENCE)
-page.on('pageerror', (error) => problems.push(String(error).slice(0, 300)))
 // When the draft first painted, by this machine's clock.
-await page.addInitScript(() => {
+await context.addInitScript(() => {
   if (window !== window.top) return
   new MutationObserver((_, observer) => {
     if (!document.querySelector('[data-slot="artifact-draft-stage"]')) return
@@ -366,6 +392,22 @@ await page.addInitScript(() => {
     )
   }).observe(document, { childList: true, subtree: true })
 })
+
+let page
+// Documents the page loaded, and those a scenario asked for.
+let loads = 0
+let asked = 0
+/** A page of its own, so nothing one scenario left behind reaches the next. */
+async function freshPage() {
+  const before = page ? [page] : context.pages()
+  page = await context.newPage()
+  page.setDefaultTimeout(PATIENCE)
+  page.on('pageerror', (error) => problems.push(String(error).slice(0, 300)))
+  page.on('load', () => loads++)
+  for (const old of before) await old.close().catch(() => {})
+  loads = asked = 0
+}
+await freshPage()
 
 const shot = (name) => page.screenshot({ path: join(OUT, `${name}.png`) })
 const count = (selector) => page.locator(selector).count()
@@ -394,7 +436,9 @@ async function openThread(threadId, attempts = 3) {
   // A cold dev server compiles the whole app for the first page it serves, and
   // the page's own requests can time out while it does: load it again then.
   for (let attempt = 1; ; attempt++) {
+    live()
     try {
+      asked++
       await page.goto(`${UI}/c/${threadId}`, {
         waitUntil: 'domcontentloaded',
         timeout: 3 * PATIENCE,
@@ -410,7 +454,14 @@ async function openThread(threadId, attempts = 3) {
 const composer = () =>
   page.locator('textarea:visible, [role="textbox"]:visible').last()
 
+async function reload() {
+  live()
+  asked++
+  await page.reload({ waitUntil: 'domcontentloaded' })
+}
+
 async function ask(threadId, prompt) {
+  live()
   await composer().fill(prompt)
   await composer().press('Enter')
   await until('the run to start', async () =>
@@ -420,6 +471,7 @@ async function ask(threadId, prompt) {
   )
 }
 const emit = async (threadId, ...parts) => {
+  live()
   let at
   for (const part of parts) {
     const answer = await control('emit', { threadId, part })
@@ -465,18 +517,69 @@ const usable = (version, timeout = APP_PATIENCE) =>
     timeout,
   )
 
+/**
+ * What covers the app's button at its own centre, or null when the button is
+ * the topmost thing there: on the page over the app's frame, and in the app.
+ */
+async function coveredBy() {
+  const app = await running()
+  if (!app) return 'no app is running'
+  const button = app.frame.locator('[data-add]')
+  await button.scrollIntoViewIfNeeded()
+  const inside = await button.evaluate((node) => {
+    const box = node.getBoundingClientRect()
+    const hit = document.elementFromPoint(
+      box.x + box.width / 2,
+      box.y + box.height / 2,
+    )
+    return node.contains(hit) ? null : `in the app, ${hit?.tagName}`
+  })
+  if (inside) return inside
+  const box = await button.boundingBox()
+  return (await app.frame.frameElement()).evaluate(
+    (frame, [x, y]) => {
+      const hit = document.elementFromPoint(x, y)
+      return hit === frame
+        ? null
+        : `${hit?.tagName} ${hit?.dataset.slot ?? hit?.className} at ${x},${y}`
+    },
+    [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)],
+  )
+}
+
+/** Fails when a person's pointer could not reach the app's button. */
+async function reachable(what = "the app's button is uncovered") {
+  let found = 'not measured'
+  // The host places a frame on its next painted frame: seconds are plenty.
+  await until(
+    what,
+    async () => (found = await coveredBy()) === null,
+    10_000,
+  ).catch(() => {
+    live()
+    throw new Error(`the app's button is covered by ${found}`)
+  })
+}
+
 /** One pointer click on the app's button, and how long the app took to hold it. */
 async function touch() {
+  live()
+  await reachable()
   const before = await running()
+  const seen = loads
   const started = Date.now()
   await before.frame.locator('[data-add]').click()
-  await until('the click to land', async () => {
+  const landed = await until('the click to land', async () => {
     const after = await running()
-    return (
-      after.session.boot !== before.session.boot ||
-      after.session.clicks > before.session.clicks
-    )
+    // Only a new revision taking over may start a new session.
+    if (after.session.boot !== before.session.boot)
+      return { restarted: after.session.version === before.session.version }
+    return after.session.clicks > before.session.clicks && { restarted: false }
   })
+  if (landed.restarted)
+    throw new Error(
+      `the running app started again around a click (${loads - seen} page loads)`,
+    )
   return { at: Date.now(), latency: Date.now() - started }
 }
 
@@ -529,13 +632,13 @@ async function covered() {
 /** A new app on a new thread, written and accepted: the starting point. */
 async function written(
   threadId,
-  { handoff = false, draft = true, ends = true } = {},
+  { handoff = false, aware = false, draft = true, ends = true } = {},
 ) {
   const documentId = `doc-${threadId}`
   await openThread(threadId)
   await ask(threadId, 'Make an interactive dune scene')
   if (draft) await emit(threadId, progress(documentId))
-  await save(documentId, appHtml('v1', { handoff }))
+  await save(documentId, appHtml('v1', { handoff, aware }))
   await emit(
     threadId,
     toolCall(`call-${documentId}`, 'write_app'),
@@ -655,6 +758,11 @@ scenarios.write = async () => {
     `${app.session.drawn}`,
   )
   await end('write')
+  check(
+    "the app's button is the topmost thing at its own centre",
+    (await coveredBy()) === null,
+    `${await coveredBy()}`,
+  )
   await touch()
   await (
     await running()
@@ -670,6 +778,33 @@ scenarios.write = async () => {
     JSON.stringify(held),
   )
   await shot('write-4-running')
+  // By keyboard alone: Tab reaches the button and Enter presses it.
+  const button = (await running()).frame.locator('[data-add]')
+  await until('Tab to reach the button', async () => {
+    if (await button.evaluate((node) => node === document.activeElement))
+      return true
+    await page.keyboard.press('Tab')
+    return false
+  })
+  await page.keyboard.press('Enter')
+  await until(
+    'Enter to press it',
+    async () => (await running()).session.clicks === 2,
+  )
+  check('the keyboard presses the app button', true)
+  // Moving between the workspace and the reply moves the frame, not the app.
+  await page.getByRole('button', { name: /show conversation/i }).click()
+  await gone('[data-slot="artifact-runtime-focused"]')
+  await touch()
+  await page.getByRole('button', { name: 'Expand' }).first().click()
+  await there('[data-slot="artifact-runtime-focused"]')
+  await touch()
+  const moved = (await running()).session
+  check(
+    'the same session is in the reply and back in the workspace',
+    moved.boot === held.boot && moved.clicks === 4,
+    JSON.stringify(moved),
+  )
   // The control for "none of the partial source ran": mounted as markup, the
   // same text does run, so the check above could have failed.
   await page.evaluate((source) => {
@@ -682,6 +817,29 @@ scenarios.write = async () => {
     page.evaluate(() => window.__ran),
   ).catch(() => undefined)
   check('control: the same source runs if mounted', mounted === 1)
+}
+
+scenarios.wholeStage = async () => {
+  await written('aware', { aware: true })
+  const stage = page.locator('[data-slot="artifact-runtime-focused"]')
+  const widths = async () => {
+    const app = await running()
+    const frame = await (await app.frame.frameElement()).boundingBox()
+    return [
+      Math.round(frame.width),
+      Math.round((await stage.boundingBox()).width),
+    ]
+  }
+  await until('the app to have the whole stage', async () => {
+    const [frame, whole] = await widths()
+    return frame === whole
+  })
+  check(
+    'an app that asks where the overlays are keeps the whole stage',
+    true,
+    (await widths()).join(' of '),
+  )
+  await shot('whole-stage')
 }
 
 /** Ask for an edit, stream it while using the app, and report what happened. */
@@ -1070,7 +1228,7 @@ scenarios.patchRepeated = async () => {
     )
   await quiet('when the run ends')
   await touch()
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  await reload()
   await composer().waitFor({ timeout: APP_PATIENCE })
   await hears('Nothing else to change.')
   await painted()
@@ -1224,7 +1382,7 @@ scenarios.switchAndReload = async () => {
     await composer().isEditable(),
   )
   // And again from the saved reply alone.
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  await reload()
   await composer().waitFor({ timeout: APP_PATIENCE })
   await there(OUTCOME)
   check(
@@ -1377,6 +1535,11 @@ scenarios.looks = async () => {
         toolResult(`call-doc-${name}`, 'write_app'),
       )
       await usable('v1')
+      await reachable(`${name}: the app's button to be uncovered`)
+      check(
+        `${name}: the app's button is the topmost thing at its centre`,
+        true,
+      )
       await touch()
       await shot(`${name}-2-running`)
       const room = [await appRoom()]
@@ -1419,34 +1582,105 @@ function record() {
   )
 }
 
-const ran = []
-try {
-  // A cold dev server: what the page throws while it is compiled is logged, and
-  // the scenarios are judged from here on.
+/**
+ * The first app run finds libraries the dev server has not bundled yet, and it
+ * reloads the page when it has. Run one whole app, then wait until nothing is
+ * left to bundle and the page stays put, so no scenario is judged across such a
+ * reload.
+ */
+async function warmUp() {
   await openThread('warm-up')
   log('the app is up')
+  await written('warm-app', { handoff: true }).catch((error) =>
+    log('warming up:', String(error).slice(0, 200)),
+  )
+  const bundling = () =>
+    Object.keys(
+      vite.environments.client.depsOptimizer?.metadata.discovered ?? {},
+    ).length
+  let seen = loads
+  let since = Date.now()
+  await until(
+    'the page to stay put',
+    async () => {
+      if (loads !== seen || bundling()) [seen, since] = [loads, Date.now()]
+      return Date.now() - since > 8_000
+    },
+    90_000,
+  ).catch((error) => log('warming up:', String(error).slice(0, 200)))
+}
+
+const ran = []
+try {
+  // What the page throws while it is compiled is logged, and the scenarios are
+  // judged from here on.
+  await warmUp()
   if (problems.length) log('while warming up:', problems.join(' | '))
   problems.length = 0
   for (const name of only ?? []) {
     if (!Object.hasOwn(scenarios, name))
       check(`${name} is a scenario`, false, 'no such name')
   }
-  for (const [name, scenario] of Object.entries(scenarios)) {
-    if (only && !only.includes(name)) continue
-    if (Date.now() - started > BUDGET_MS) {
+  const chosen = Object.entries(scenarios).filter(
+    ([name]) => !only || only.includes(name),
+  )
+  for (const [index, [name, scenario]] of chosen.entries()) {
+    const allowed = Math.min(
+      SCENARIO_MS,
+      BUDGET_MS -
+        (Date.now() - started) -
+        RESERVED_MS * (chosen.length - index - 1),
+    )
+    // Too little left to say anything about the scenario.
+    if (allowed < RESERVED_MS) {
       check(`scenario ${name} ran`, false, 'out of time')
       continue
     }
     log('scenario', name)
     const began = Date.now()
     const thrown = problems.length
+    const state = { over: false }
+    let timer
     try {
-      await scenario()
+      await freshPage()
+      const run = scope.run(state, scenario)
+      run.catch(() => {})
+      await Promise.race([
+        run,
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`over its ${Math.round(allowed / 1000)} s`)),
+            allowed,
+          )
+        }),
+      ])
     } catch (error) {
+      state.over = true
       check(`scenario ${name} finished`, false, String(error).slice(0, 600))
-      log('on screen:', (await words('body').catch(() => '')).slice(0, 600))
+      // The words shown, and each app frame's holder: its state and size.
+      const screen = await page
+        .evaluate(() => ({
+          text: document.body.innerText.slice(0, 400),
+          frames: [...document.querySelectorAll('[data-slot-state]')].map(
+            (holder) => {
+              const { width, height } = holder.getBoundingClientRect()
+              return `${holder.dataset.slotState} ${Math.round(width)}x${Math.round(height)} ${holder.querySelector('iframe') ? 'frame' : 'empty'}`
+            },
+          ),
+        }))
+        .catch(() => undefined)
+      log('on screen:', JSON.stringify(screen))
       await shot(`failed-${name}`).catch(() => {})
+    } finally {
+      state.over = true
+      clearTimeout(timer)
     }
+    await page.waitForLoadState('load').catch(() => {})
+    check(
+      `${name}: the page never reloaded on its own`,
+      loads <= asked,
+      `${loads} loads, ${asked} asked for`,
+    )
     check(
       `${name}: no uncaught page errors`,
       problems.length === thrown,
