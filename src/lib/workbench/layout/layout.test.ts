@@ -77,6 +77,9 @@ function memoryDatabase(): MemoryDatabase {
     async getNode(id: string) {
       return nodes.get(id) ?? null
     },
+    async queryNodes() {
+      return [...nodes.values()]
+    },
     async mutate(batch: { upsertNodes?: Node[]; deleteNodes?: string[] }) {
       if (database.fail) throw database.fail
       for (const id of batch.deleteNodes ?? []) nodes.delete(id)

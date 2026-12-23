@@ -76,6 +76,7 @@ export function borrowed(store: LocalStore): LocalStore {
     write: (label, id, properties) => store.write(label, id, properties),
     writeBatch: (batch) => store.writeBatch(batch),
     clear: (id) => store.clear(id),
+    scan: (labels) => store.scan(labels),
     retire: (reason) => store.retire(reason),
     dispose: async () => {},
   }

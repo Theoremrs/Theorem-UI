@@ -20,7 +20,10 @@ export interface Checkpoint {
 }
 
 /** What a checkpoint needs of an open database; `@rustyreddb/browser`'s `Database` is one. */
-export type CheckpointDatabase = Pick<Database, 'getNode' | 'mutate' | 'close'>
+export type CheckpointDatabase = Pick<
+  Database,
+  'getNode' | 'mutate' | 'queryNodes' | 'close'
+>
 
 export type OpenCheckpointDatabase = (
   directory: string,
@@ -95,6 +98,14 @@ export function storageOutcome(error: unknown): Outcome<never> {
   const name = String(tagged.name ?? '')
   const text = `${name} ${String(tagged.code ?? '')} ${String(tagged.message ?? error)}`
   const why = readableReason(error)
+  // The file names a chunk it never wrote: a commit was cut off. Reads still answer, writes never will.
+  if (
+    tagged.code === 'graph_tree_chunk_missing' ||
+    tagged.code === 'reachability_chunk_missing' ||
+    /\bchunk\b[^\n]*\bis missing\b/i.test(String(tagged.message ?? ''))
+  ) {
+    return { outcome: 'failed', code: 'store_damaged', reason: why }
+  }
   if (/quota/i.test(text)) {
     return { outcome: 'refused', code: 'storage_quota_exceeded', reason: why }
   }
@@ -170,6 +181,11 @@ export interface LocalStore {
    */
   writeBatch: (batch: StoreBatch) => Promise<Outcome<undefined>>
   clear: (id: string) => Promise<Outcome<undefined>>
+  /**
+   * Every record of these labels that belongs to this account, as `write` would write it again: what a
+   * replacement store is filled from. A record another account left in the directory is left out.
+   */
+  scan: (labels: readonly string[]) => Promise<Outcome<StoreWrite[]>>
   /**
    * The account that owned this store is gone: close the database and refuse every later call as
    * `account_changed`. What was kept stays on disk under that account's directory, unread.
@@ -278,6 +294,25 @@ export function createLocalStore(options: {
       store.writeBatch({ upsert: [{ label, id, properties }] }),
 
     clear: (id) => store.writeBatch({ delete: [id] }),
+
+    async scan(labels) {
+      const stopped = gone()
+      if (stopped) return stopped
+      try {
+        const db = await opened()
+        const found = new Map<string, StoreWrite>()
+        for (const label of labels) {
+          for (const node of await db.queryNodes({ label })) {
+            const { accountId, ...rest } = node.properties
+            if (account !== undefined && accountId !== account) continue
+            found.set(node.id, { label, id: node.id, properties: rest as StoredRecord })
+          }
+        }
+        return { outcome: 'accepted', value: [...found.values()] }
+      } catch (error) {
+        return storageOutcome(error)
+      }
+    },
 
     async retire(reason) {
       retired = reason
