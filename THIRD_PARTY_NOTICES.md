@@ -24,18 +24,27 @@ it came under. Packages installed from a registry carry their own licences in
   `crates/cadrs_app/src/{camera.rs,ground_grid.rs,ground_grid.wesl}`, pinned at
   commit `ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec`
 - Licence: MIT OR Apache-2.0 (adopted under MIT). Copyright (c) 2026 Rouan van der Ende
-- Where: `spatial/Cargo.toml`, `spatial/src/camera.rs`, `spatial/src/featurescript.rs`,
-  `spatial/src/lib.rs`, and `studio/` (`studio/src/{lib.rs,mesh.rs,formats.rs}`).
+- Where: `spatial/Cargo.toml`, `spatial/src/camera.rs`, `spatial/src/brep.rs`,
+  `spatial/src/lib.rs`, and the ground-grid fragment shader in
+  `src/lib/spatial-xanadu/webgl-scene-renderer.ts`.
 - What: `cadrs_kernel` is linked directly into the `theorem-spatial-cadrs`
   Rust/WebAssembly crate for pure-Rust B-rep solid construction, booleans,
   chamfers, face splits, exact mass properties, tessellation, and persistent
   topological face/edge naming (`cadrs_kernel::naming`). `ViewState`, `Turn`,
   `StandardView`, and `step_for` from `cadrs_app/src/{camera.rs,ground_grid.rs}`
-  are adapted without Bevy ECS dependencies onto `glam`.
+  are adapted without Bevy ECS dependencies onto `glam`, and `ground_grid.wesl`
+  is adapted to GLSL/WGSL with Theorem's CDF semantic colour tokens.
 - CADrs's Part Studio (`crates/cadrs_core`: its document, feature commands and
   rebuild, unchanged) is linked into `studio/` (`theorem_studio`), built for the
-  browser by `studio/build.sh` inside the CADrs workspace at the same commit and
-  served at `/studio`. Its features are edited in the canvas's part dossier.
+  browser by `studio/build.sh` inside the CADrs workspace at the same commit,
+  released once per input (`docs/cad-releases.md`) and served at
+  `/studio/v1/<release-id>/`. Its features are edited in the canvas's part
+  dossier. Five crates linked into that module are MPL-2.0 and used unmodified:
+  `hpke-rs`, `hpke-rs-crypto`, `hpke-rs-libcrux` and `hpke-rs-rust-crypto`
+  0.7.0 (repository https://github.com/celabshq/libcrux) and `option-ext` 0.2.0
+  (repository https://github.com/soc/option-ext). Their exact published source
+  is at https://crates.io/crates/<name>/<version>; the MPL-2.0 text is at
+  https://mozilla.org/MPL/2.0/.
 - Full licence text: `spatial/LICENSE-cadrs.md`
 
 ## nteract Sift (`@nteract/sift`, `@nteract/sift-csv`)
@@ -79,3 +88,25 @@ it came under. Packages installed from a registry carry their own licences in
   echo grace) at the same pinned commit onto Theorem's existing `AppDocument`,
   `ArtifactStore`, `WorkspaceClient`, and notebook runtime session owners (no
   Pages D1/DO backend or unauthenticated loopback blob server copied).
+
+## Loro fractional index (`loro_fractional_index`)
+
+- Source: https://github.com/loro-dev/loro, crate `loro_fractional_index`
+  1.18.0 (the version `theorem-doc-session` pins through Cargo.lock)
+- Licence: MIT. Copyright (c) 2024 Loro
+- Where: `packages/automerge-editorjs/src/fractional.ts`
+- What: a line-for-line TypeScript port of the unjittered key generation
+  (`FractionalIndex::new`), so a page block placed in the browser gets the
+  byte-identical `orderKey` the Rust page would give it. Checked against keys
+  the Rust page wrote (`packages/automerge-editorjs/test/fixtures/rust-order-keys.json`).
+
+## Automerge (`@automerge/automerge` 3.5.0-nteract.1)
+
+- Source: https://github.com/nteract/automerge, release
+  `js/automerge-3.5.0-nteract.1`, installed from its release tarball (not the
+  npm registry) and pinned by URL and sha512 integrity in `package.json` and
+  `bun.lock`
+- Licence: MIT. Copyright (c) 2019-present Automerge contributors
+- Where: the page model and binding in `packages/automerge-editorjs` and the
+  page sync adapter in `src/lib/sync/automerge`. Used as a dependency; no
+  source was copied.

@@ -8,12 +8,12 @@
 // are CADrs's (part-studio-features.tsx): one waiting for a face or an edge takes the next
 // press on the solid. Nothing here knows a shape.
 import { useStoreApi } from '@xyflow/react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { pickPart, useModelSpots } from '@/lib/patch/models'
 import type { ModelMark, ShownMark } from '@/lib/patch/models'
-import { humanName, parameterLabel, partWithValue, unitOf, withPart } from '@/lib/patch/part'
+import { humanName, parameterLabel, partKey, partWithValue, readPart, unitOf, withPart } from '@/lib/patch/part'
 import type { Part } from '@/lib/patch/part'
 import { faceKey } from '@/lib/patch/part-compute'
 import type { PartHandle } from '@/lib/patch/part-compute'
@@ -24,6 +24,11 @@ import { pickedRef } from '@/lib/patch/studio-form'
 import { SCRIPT_FILE } from '@/lib/patch/studio'
 import type { StudioAddable, StudioBody, StudioEdit, StudioFeature } from '@/lib/patch/studio'
 import type { Item, JsonValue, Node } from '@/lib/patch/types'
+import { itemsOf } from '@/lib/patch/kinds'
+import { heldField } from '@/lib/patch/role'
+import { usePatchStore } from '@/lib/patch/store'
+import { canonicalJsonString } from '@/lib/spatial-xanadu/sha256'
+
 import { cn } from '@/lib/utils'
 import { ModelStand } from './model-stand'
 import { PartDossier } from './part-dossier'
@@ -126,6 +131,41 @@ const roundTo = (value: number, places: number) => {
   return Math.round(value * scale) / scale
 }
 
+// One queue per mounted owner. All work admitted together shares the last
+// acknowledged item snapshot, so a newer owner change invalidates stale work.
+export function createStudioEditQueue() {
+  let batch: { scope: object | null; expected: string | undefined; tail: Promise<void> } | undefined
+  return {
+    enqueue(
+      scope: object | null,
+      read: () => string | undefined,
+      work: (check: () => void, advance: (expected: string) => void) => Promise<void>,
+    ) {
+      const active = batch?.scope === scope
+        ? batch
+        : { scope, expected: read(), tail: Promise.resolve() }
+      batch = active
+      const check = () => {
+        if (!scope || read() !== active.expected)
+          throw new Error('The part changed before this Studio edit could be saved.')
+      }
+      const result = active.tail.then(() => {
+        check()
+        return work(check, (expected) => {
+          active.expected = expected
+          check()
+        })
+      })
+      const tail = result.then(() => {}, () => {})
+      active.tail = tail
+      void tail.then(() => {
+        if (batch === active && active.tail === tail) batch = undefined
+      })
+      return result
+    },
+  }
+}
+
 export function PartStand({
   node,
   item,
@@ -219,8 +259,9 @@ export function PartStand({
   // Double-clicking a face of the solid, anywhere it is drawn on this canvas, chooses the
   // part and brings that face's parameters onto its dossier.
   const firstShown = part.parameters.slice(0, FIRST_SHOWN).map((p) => p.name)
-  const latest = useRef({ solid, selected, firstShown })
-  latest.current = { solid, selected, firstShown }
+  const ownerKey = partKey(part)
+  const latest = useRef({ solid, selected, firstShown, ownerKey })
+  latest.current = { solid, selected, firstShown, ownerKey }
   useEffect(() => {
     let unlight: ReturnType<typeof setTimeout> | undefined
     const pick = (event: MouseEvent) => {
@@ -286,20 +327,53 @@ export function PartStand({
     const held = withPart(item, next)
     onChange(items.map((was) => (was === item ? held : was)))
   }
-  // An edit of the Part Studio lands on the part as the canvas holds it when it is done.
-  const held = useRef({ item, items, part, onChange })
-  useEffect(() => {
-    held.current = { item, items, part, onChange }
-  })
-  const editStudio = async (edit: StudioEdit) => {
-    const { cadrs, added } = await editPartStudio(held.current.part, edit)
-    const now = held.current
-    const next = withPart(now.item, { ...now.part, cadrs })
-    now.onChange(now.items.map((was) => (was === now.item ? next : was)))
-    if (added) setOpenStudio(added)
+  const store = usePatchStore()
+  const patchId = store.getState().patchId
+  const [pickProblem, setPickProblem] = useState<string | null>(null)
+  const lifetime = useRef<object | null>(null)
+  useLayoutEffect(() => {
+    lifetime.current = {}
+    return () => { lifetime.current = null }
+  }, [store, patchId, node.id])
+
+  const queue = useRef(createStudioEditQueue())
+  const editStudio = (edit: StudioEdit) => {
+    const scope = lifetime.current
+    const current = () => {
+      const state = store.getState()
+      if (!scope || lifetime.current !== scope || state.patchId !== patchId || state.loading)
+        return undefined
+      const owner = state.view?.patch.nodes.find((candidate) => candidate.id === node.id)
+      const name = owner && heldField(state.specFor(owner.op))
+      if (!owner || !name) return undefined
+      const ownerItems = itemsOf(owner.params?.[name])
+      const currentItem = ownerItems.length === 1 ? ownerItems[0] : undefined
+      return currentItem ? { name, item: currentItem } : undefined
+    }
+    return queue.current.enqueue(scope, () => canonicalJsonString(current()), async (check, advance) => {
+      await store.getState().settled()
+      check()
+      const before = current()
+      const ownerPart = before && readPart(before.item)
+      if (!before || !ownerPart) throw new Error('The part is no longer available.')
+      const { cadrs, added } = await editPartStudio(ownerPart, edit)
+      check()
+      const next = withPart(before.item, { ...ownerPart, cadrs })
+      if (canonicalJsonString(next) !== canonicalJsonString(before.item)) {
+        store.getState().edit([{
+          edit: 'set_param', node_id: node.id, name: before.name,
+          value: [next] as unknown as JsonValue,
+        }])
+        await store.getState().waitForSave()
+        advance(canonicalJsonString({ name: before.name, item: next }))
+      }
+      if (added && lifetime.current === scope) setOpenStudio(added)
+    })
   }
   const editRef = useRef(editStudio)
-  editRef.current = editStudio
+  useLayoutEffect(() => {
+    editRef.current = editStudio
+  })
   const [addable, setAddable] = useState<Array<StudioAddable>>([])
   useEffect(() => {
     if (panel !== 'features' || addable.length) return
@@ -317,25 +391,36 @@ export function PartStand({
   // A pick waiting: the next press on the solid gives the feature the face or edge under it.
   useEffect(() => {
     if (!arming) return
+    const scope = lifetime.current
     const press = (event: MouseEvent) => {
-      const now = latest.current.solid
+      const { solid: now, ownerKey: committedKey } = latest.current
       const target = event.target as Element | null
       if (!now?.bodies.length || !target || target.closest('.td-part, button, input')) return
       const hit = pickPart(spotKey, event.clientX, event.clientY)
       const body = hit && (now.bodies[hit.body] as StudioBody | undefined)
       const face = hit && body?.triangleFaces[hit.triangle]
       if (!hit || !body?.part || face === undefined) return
+      if (now.key !== committedKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        setPickProblem('The part is updating. Pick again when its geometry is ready.')
+        return
+      }
       const value = pickedRef(body, face, hit.point, arming.pick.takes)
       if (!value) return
       event.preventDefault()
       event.stopPropagation()
       const { id, pick } = arming
       if (pick.single) setArming(null)
+      setPickProblem(null)
       void editRef.current(
         pick.single
           ? { op: 'set', id, sets: [[pick.path, value]] }
           : { op: 'push', id, path: pick.path, value },
-      ).catch(() => {})
+      ).catch((error: unknown) => {
+        if (lifetime.current === scope)
+          setPickProblem(error instanceof Error ? error.message : String(error))
+      })
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -401,7 +486,7 @@ export function PartStand({
           expanded={expanded}
           onExpand={setExpanded}
           solid={solid}
-          problem={nothingMade ? undefined : problem}
+          problem={pickProblem ?? (nothingMade ? undefined : problem)}
           live={live}
           hot={hot}
           onHot={setHot}

@@ -47,6 +47,7 @@ import {
   surfaceOf,
   useArtifactRuntimes,
 } from './artifact-runtime'
+import { RuntimeSurfaceContext } from './output-frame-context'
 import type { RuntimeRecord, RuntimeSurface } from './artifact-runtime'
 import {
   isDraftLifecycle,
@@ -148,8 +149,7 @@ export function useRuntimeHostPresent(): boolean {
   return useArtifactRuntimes((s) => s.hosts > 0)
 }
 
-/** The surface a hosted view is drawn on; the answer and the dock set it. */
-export const RuntimeSurfaceContext = createContext<RuntimeSurface>('docked')
+export { RuntimeSurfaceContext } from './output-frame-context'
 
 /**
  * The revisions of the artifact on screen, from the answer or the panel that

@@ -25,14 +25,6 @@
   --recipe-heading-small: 600 1.1875rem / 1.3684210526 var(--font-sans);
   --recipe-heading-medium: 600 1.375rem / 1.3636363636 var(--font-sans);
   --recipe-heading-large: 600 1.625rem / 1.3076923077 var(--font-sans);
-  --appearance-gap-within: 0.25rem;
-  --appearance-gap-related: 0.5rem;
-  --appearance-gap-group: 1rem;
-  --appearance-navigation-min: 2rem;
-  --appearance-control-min: 2rem;
-  --appearance-icon-size: 1rem;
-  --appearance-composer-padding: 0.75rem;
-  --appearance-editor-toolbar-gap: 0.5rem;
   --appearance-radius-control: 0.375rem;
   --appearance-radius-field: 0.5rem;
   /* A bounded response block (chart, file tree, terminal output):
@@ -65,7 +57,18 @@
   --appearance-prose-measure: var(--appearance-measure-comfortable);
 }
 
-:root[data-density='compact'] {
+:is(:root, [data-cdf-scope]) {
+  --appearance-gap-within: 0.25rem;
+  --appearance-gap-related: 0.5rem;
+  --appearance-gap-group: 1rem;
+  --appearance-navigation-min: 2rem;
+  --appearance-control-min: 2rem;
+  --appearance-icon-size: 1rem;
+  --appearance-composer-padding: 0.75rem;
+  --appearance-editor-toolbar-gap: 0.5rem;
+}
+
+:is(:root, [data-cdf-scope])[data-density='compact'] {
   --appearance-gap-related: 0.375rem;
   --appearance-gap-group: 0.75rem;
   --appearance-navigation-min: 1.75rem;
@@ -73,7 +76,7 @@
   --appearance-editor-toolbar-gap: 0.375rem;
 }
 
-:root[data-density='touch'] {
+:is(:root, [data-cdf-scope])[data-density='touch'] {
   --appearance-gap-within: 0.5rem;
   --appearance-gap-related: 0.75rem;
   --appearance-gap-group: 1.5rem;
@@ -83,7 +86,7 @@
 }
 
 @media (pointer: coarse) {
-  :root[data-density]:not([data-density='compact']) {
+  :is(:root, [data-cdf-scope])[data-density]:not([data-density='compact']) {
     --appearance-gap-within: 0.5rem;
     --appearance-gap-related: 0.75rem;
     --appearance-gap-group: 1.5rem;
@@ -495,8 +498,14 @@
     100cqi - 2 * var(--appearance-page-padding)
   );
   --appearance-avatar-width: 2.25rem;
+  /* When the avatar gutter collapses, the reply still needs to line up
+     with the composer's actual (scaled) padding and unscaled border. */
+  --composer-scale: 1.1;
+  --composer-track-padding: calc(
+    var(--appearance-composer-padding) * var(--composer-scale)
+  );
   --appearance-composer-inset: calc(
-    var(--appearance-composer-padding) + var(--appearance-border)
+    var(--composer-track-padding) + var(--appearance-border)
   );
   --appearance-track-side: max(
     var(--appearance-avatar-width),
@@ -541,7 +550,6 @@
    sits under a new chat's composer (appearance-composer-span) takes its width. */
 .appearance-composer-track,
 .appearance-composer-span {
-  --composer-scale: 1.1;
   align-self: center;
   margin-inline: 0;
   inline-size: min(
@@ -564,7 +572,7 @@
 }
 .appearance-composer-track .appearance-composer-box {
   gap: calc(var(--appearance-editor-toolbar-gap) * var(--composer-scale));
-  padding: calc(var(--appearance-composer-padding) * var(--composer-scale));
+  padding: var(--composer-track-padding);
   border-radius: calc(
     var(--appearance-radius-composer) * var(--composer-scale)
   );
@@ -1519,22 +1527,23 @@
   scroll-margin-block-end: 0;
 }
 
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  )
-  *,
-:root[data-appearance-motion='reduced']
-  :is(
-    .aui-thread-root,
-    [data-appearance-part='popover'],
-    [data-appearance-part='drawer']
-  ) {
+/* Profile motion stops at the next scope. A portaled surface is itself a scope. */
+[data-cdf-scope][data-appearance-motion='reduced']:is(
+  [data-appearance-part='popover'],
+  [data-appearance-part='drawer']
+) {
   animation-duration: 0s !important;
   transition-duration: 0s !important;
   scroll-behavior: auto !important;
+}
+
+@scope ([data-appearance-motion='reduced']) to ([data-cdf-scope]) {
+  :is(.aui-thread-root, [data-appearance-part='popover'], [data-appearance-part='drawer']),
+  :is(.aui-thread-root, [data-appearance-part='popover'], [data-appearance-part='drawer']) * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media (forced-colors: active) {
@@ -1611,12 +1620,53 @@
   position: relative;
   z-index: 1;
 }
+/* Overlays consume the nearest appearance boundary, including a portaled boundary. */
+:is(:root, [data-cdf-scope]) {
+  --cdf-popover-rim: none;
+  --cdf-popover-backdrop: none;
+  --cdf-field-corner: round;
+  --cdf-field-radius: var(--appearance-radius-field);
+}
+
+[data-material-popover='paper'] {
+  --cdf-popover-rim: inset 0 1px 0 var(--paper-highlight),
+    0 2px 8px color-mix(in oklab, var(--ink) 15%, transparent);
+}
+[data-material-popover='glass'] {
+  --cdf-popover-rim: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-shade),
+    0 4px 16px color-mix(in oklab, var(--ink) 15%, transparent);
+  --cdf-popover-backdrop: blur(var(--glass-blur));
+}
+[data-material-popover='liquid'] {
+  --cdf-popover-rim: inset 0 0 2px 1px var(--glass-rim), var(--liquid-elevation);
+  --cdf-popover-backdrop: blur(var(--liquid-see-blur));
+}
+[data-cdf-corner='continuous-squircle'] {
+  --cdf-field-corner: squircle;
+}
+[data-cdf-corner='capsule'] {
+  --cdf-field-radius: 9999px;
+}
+:is([data-appearance-part='popover']:not(.glass-menu, .glass-menu *), [data-appearance-part='tooltip']) {
+  --appearance-rim: var(--cdf-popover-rim);
+  backdrop-filter: var(--cdf-popover-backdrop);
+}
+:is([data-appearance-part='popover'][data-appearance-radius-role='field'], [data-appearance-part='tooltip']) {
+  border-radius: var(--cdf-field-radius);
+  corner-shape: var(--cdf-field-corner);
+}
+/* Menu rows need room at both ends, even when the profile requests a capsule. */
+[data-appearance-part='popover'][data-slot='chrome-menu-popup'] {
+  border-radius: min(var(--cdf-field-radius), calc(var(--appearance-control-min) / 2));
+}
+@media (forced-colors: active) {
+  :is([data-appearance-part='popover'], [data-appearance-part='tooltip']) {
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .appearance-surface[data-surface-role='navigation'][data-material='paper'],
-:root[data-material-popover='paper']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='paper'] [data-appearance-part='artifact'],
 :root[data-material-status='paper'] [data-surface-role='status'] {
   --appearance-rim:
@@ -1627,11 +1677,6 @@
     [data-surface-role='navigation'],
     [data-surface-role='user-message']
   )[data-material='glass'],
-:root[data-material-popover='glass']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='glass'] [data-appearance-part='artifact'],
 :root[data-material-status='glass'] [data-surface-role='status'] {
   --appearance-rim:
@@ -1643,11 +1688,6 @@
     [data-surface-role='navigation'],
     [data-surface-role='user-message']
   )[data-material='liquid'],
-:root[data-material-popover='liquid']
-  :is(
-    [data-appearance-part='popover']:not(.glass-menu, .glass-menu *),
-    [data-appearance-part='tooltip']
-  ),
 :root[data-material-artifact='liquid'] [data-appearance-part='artifact'],
 :root[data-material-status='liquid'] [data-surface-role='status'] {
   --appearance-rim: inset 0 0 2px 1px var(--glass-rim), var(--liquid-elevation);
@@ -1742,12 +1782,19 @@
   inline-size: var(--appearance-icon-size);
   block-size: var(--appearance-icon-size);
 }
+/* Keep the ink outline legible over arbitrary content behind glass.
+   Only the resting action uses the pane's opaque tone. Hover and pressed
+   states already supply their own solid fills. */
+:root:not([data-palette='custom'])
+  [data-surface-role='composer']:is([data-material='glass'], [data-material='liquid'])
+  :is(.aui-composer-send, .aui-composer-resume):not(:hover, :active, :disabled) {
+  background-color: var(--composer-glass-tone);
+}
 .aui-composer-send-icon .icon-mask {
   background-color: currentColor;
 }
-/* Send has no tile: the plane is filled with the accent the tile used to be,
-   under the ink outline, so it reads in light and dark alike. Masks only:
-   without them (Servo) styles.css shows the outline alone. */
+/* The plane carries the accent under an ink outline. Without mask support
+   (Servo), styles.css shows the outline alone. */
 @supports (mask-image: none) {
   .aui-composer-send-icon > [data-layer='paper'] {
     background-color: var(--redwood);

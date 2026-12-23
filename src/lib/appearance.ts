@@ -2,7 +2,6 @@
 import { wcagContrast } from 'culori'
 import { z } from 'zod'
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 import {
   COLOR_PAIRS,
   COLOR_ROLES,
@@ -23,6 +22,7 @@ import {
   importCdfProfilePayload,
   resetProfileOverride,
   resolveCdfProfile,
+  withCoarseDensityReceipt,
 } from './cdf/profiles'
 import type {
   CdfProfileRecord,
@@ -416,6 +416,7 @@ export const DEFAULT_APPEARANCE: AppearanceSelection = {
 export function resolveAppearance(
   { preset, overrides }: AppearanceSelection,
   customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+  coarsePointer = false,
 ) {
   const defaults = presetDefaults[preset]
   // An older saved custom palette predates the action/insight/series tokens.
@@ -427,10 +428,12 @@ export function resolveAppearance(
   const defaultProfileId =
     preset === 'expressive' ? 'theorem-expressive-v12' : 'theorem-calm-v12'
   const requestedProfileId = overrides.cdfProfileId ?? defaultProfileId
-  const registry = { ...BUILTIN_CDF_PROFILES, ...customProfiles }
-  const activeProfileId =
-    requestedProfileId in registry ? requestedProfileId : defaultProfileId
-  const resolvedMaterials: Record<SurfaceRole, Material> = {
+  const registry = { ...customProfiles, ...BUILTIN_CDF_PROFILES }
+  const activeProfileId = Object.hasOwn(registry, requestedProfileId)
+    ? requestedProfileId
+    : defaultProfileId
+  const selected = overrides.cdfProfileId === activeProfileId
+  const compatibilityMaterials: Record<SurfaceRole, Material> = {
     ...defaults.materials,
     ...overrides.materials,
     'assistant-reading': 'flat' as const,
@@ -442,37 +445,42 @@ export function resolveAppearance(
   const resolvedDensity = overrides.density ?? 'comfortable'
   const resolvedMotion = overrides.motion ?? 'system'
   const resolvedPalette = overrides.palette ?? 'github-sharp'
-  const cdfProfile: ResolvedCdfProfile = resolveCdfProfile({
-    profileId: activeProfileId,
-    registry,
-    personalPreferences: {
-      palette: resolvedPalette,
-      density: resolvedDensity,
-      scales: overrides.scales,
-      materials: overrides.materials,
-      motion: overrides.motion,
-    },
-  })
+  const cdfProfile = withCoarseDensityReceipt(
+    resolveCdfProfile({
+      profileId: activeProfileId,
+      registry,
+      personalPreferences: {
+        palette: selected ? overrides.palette : resolvedPalette,
+        density: selected ? overrides.density : resolvedDensity,
+        scales: overrides.scales,
+        materials: overrides.materials,
+        motion: overrides.motion,
+      },
+    }),
+    coarsePointer,
+  )
 
   return {
     preset,
-    palette: resolvedPalette,
+    palette: selected ? cdfProfile.palette : resolvedPalette,
     customPalette,
     font: overrides.font,
-    density: resolvedDensity,
+    density: selected ? cdfProfile.density : resolvedDensity,
     reading: overrides.reading ?? 'comfortable',
     layout: overrides.layout ?? 'conversation',
-    motion: resolvedMotion,
+    motion: selected ? cdfProfile.motion : resolvedMotion,
     css: overrides.css ?? '',
     terminal: overrides.terminal,
-    scales: resolvedScales,
-    materials: resolvedMaterials,
+    scales: selected ? cdfProfile.scales : resolvedScales,
+    materials: selected
+      ? { ...cdfProfile.materials, 'assistant-reading': 'flat' as const }
+      : compatibilityMaterials,
     life: defaults.life,
     cdfProfileId: cdfProfile.profileId,
     cdfProfileRevision: cdfProfile.profileRevision,
     // Only a profile the person chose drives the interface's rhythm; without one the
     // preset's profile is named but the current pixel rhythm stays (CDF 1.2 §3.1).
-    cdfProfileSelected: overrides.cdfProfileId === activeProfileId,
+    cdfProfileSelected: selected,
     cdfProfile,
   }
 }
@@ -555,12 +563,18 @@ function completeCustomPalette(palette: {
 
 export type ResolvedAppearance = ReturnType<typeof resolveAppearance>
 
-function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+function readStorageEnvelope(storage: Pick<Storage, 'getItem'>, key: string) {
   try {
-    return JSON.parse(storage.getItem(key) ?? 'null')?.state
+    return JSON.parse(storage.getItem(key) ?? 'null') as {
+      state?: unknown
+    } | null
   } catch {
     return undefined
   }
+}
+
+function storedState(storage: Pick<Storage, 'getItem'>, key: string): unknown {
+  return readStorageEnvelope(storage, key)?.state
 }
 
 export function migrateLegacyAppearance(
@@ -593,198 +607,256 @@ export function migrateLegacyAppearance(
 }
 
 interface AppearanceState extends AppearanceSelection {
+  coarsePointer: boolean
   appearance: ResolvedAppearance
   customProfiles: Record<string, CdfProfileRecord>
-  previewBackup: AppearanceSelection | null
+  previewSelection: AppearanceSelection | null
+  profileImports: ProfileImportReceipt[]
+  saveError: string | null
   lastImportReceipt: ProfileImportReceipt | null
   selectPreset: (preset: AppearancePreset) => void
   selectCdfProfile: (profileId: string) => void
-  setOverrides: (overrides: AppearanceOverrides) => void
+  setOverrides: (overrides: AppearanceOverrides) => boolean
   resetOverrideKey: (fieldPath: string) => void
   resetOverrides: () => void
-  loadSelection: (selection: AppearanceSelection) => void
+  loadSelection: (
+    selection: AppearanceSelection,
+  ) => { ok: true } | { ok: false; reason: string }
   beginPreview: (selection: AppearanceSelection) => void
   commitPreview: () => void
   cancelPreview: () => void
   importCdfProfile: (rawJson: string) => ProfileImportReceipt
 }
 
-function initialAppearance() {
+export function readSavedAppearance(storage?: Pick<Storage, 'getItem'>) {
+  const customProfiles: Record<string, CdfProfileRecord> = {}
+  const profileImports: ProfileImportReceipt[] = []
+  let selection = DEFAULT_APPEARANCE
   try {
-    return typeof window === 'undefined'
-      ? DEFAULT_APPEARANCE
-      : migrateLegacyAppearance(window.localStorage)
+    if (!storage) return { selection, customProfiles, profileImports }
+    const envelope = z
+      .object({
+        version: z.literal(APPEARANCE_VERSION),
+        state: z.unknown(),
+      })
+      .safeParse(readStorageEnvelope(storage, APPEARANCE_STORAGE_KEY))
+    const stored = envelope.data?.state
+    const saved = z.object(appearanceSelectionSchema.shape).safeParse(stored)
+    selection = saved.success ? saved.data : migrateLegacyAppearance(storage)
+    const imports = z
+      .object({
+        profileImports: z.array(
+          z.object({
+            originalPayloadJson: z.string(),
+            importedAtIso: z.iso.datetime(),
+          }),
+        ),
+      })
+      .safeParse(stored)
+    if (imports.success) {
+      for (const entry of imports.data.profileImports) {
+        const { profile, receipt } = importCdfProfilePayload(
+          entry.originalPayloadJson,
+          {
+            ...customProfiles,
+            ...BUILTIN_CDF_PROFILES,
+          },
+        )
+        if (!profile) continue
+        customProfiles[profile.id] = profile
+        profileImports.push({ ...receipt, importedAtIso: entry.importedAtIso })
+      }
+    }
   } catch {
-    return DEFAULT_APPEARANCE
+    // Storage can be unavailable during SSR or blocked by browser policy.
   }
+  return { selection, customProfiles, profileImports }
 }
 
-const initial = initialAppearance()
 const withResolved = (
   selection: AppearanceSelection,
   customProfiles?: Readonly<Record<string, CdfProfileRecord>>,
+  coarsePointer = false,
 ) => ({
   ...selection,
-  appearance: resolveAppearance(selection, customProfiles),
+  appearance: resolveAppearance(selection, customProfiles, coarsePointer),
 })
 
-export const useAppearance = create<AppearanceState>()(
-  persist(
-    (set, get) => ({
-      ...withResolved(initial),
-      customProfiles: {},
-      previewBackup: null,
-      lastImportReceipt: null,
-      selectPreset: (preset) =>
-        set((state) => {
-          const nextOverrides = { ...state.overrides }
-          // Clear automatic preset-tied profile ID when user switches preset directly, unless custom imported.
-          if (
-            nextOverrides.cdfProfileId === 'theorem-calm-v12' ||
-            nextOverrides.cdfProfileId === 'theorem-expressive-v12'
-          ) {
-            delete nextOverrides.cdfProfileId
-          }
-          return withResolved(
-            appearanceSelectionSchema.parse({
-              preset,
-              overrides: nextOverrides,
-            }),
-            state.customProfiles,
-          )
+export const useAppearance = create<AppearanceState>()((set, get) => {
+  let storage: Storage | undefined
+  try {
+    storage = typeof window === 'undefined' ? undefined : window.localStorage
+  } catch {
+    // The browser can prohibit reading local storage before hydration.
+  }
+  const initial = readSavedAppearance(storage)
+  const save = (
+    selection: AppearanceSelection,
+    customProfiles = get().customProfiles,
+    profileImports = get().profileImports,
+  ) => {
+    const next = withResolved(selection, customProfiles, get().coarsePointer)
+    if (
+      next.appearance.palette === 'custom' &&
+      !next.appearance.customPalette
+    ) {
+      set({ saveError: 'This profile requires a validated custom palette.' })
+      return false
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(
+          APPEARANCE_STORAGE_KEY,
+          JSON.stringify({
+            version: APPEARANCE_VERSION,
+            state: { ...selection, profileImports },
+          }),
+        )
+      }
+    } catch {
+      set({ saveError: 'Appearance changes could not be saved.' })
+      return false
+    }
+    set({
+      ...next,
+      customProfiles,
+      profileImports,
+      previewSelection: null,
+      saveError: null,
+    })
+    return true
+  }
+  const update = (
+    change: (selection: AppearanceSelection) => AppearanceSelection,
+  ) => {
+    const state = get()
+    const next = change(
+      state.previewSelection ?? {
+        preset: state.preset,
+        overrides: state.overrides,
+      },
+    )
+    if (!state.previewSelection) return save(next)
+    set({ previewSelection: next })
+    return true
+  }
+  return {
+    ...withResolved(initial.selection, initial.customProfiles),
+    coarsePointer: false,
+    customProfiles: initial.customProfiles,
+    profileImports: initial.profileImports,
+    previewSelection: null,
+    saveError: null,
+    lastImportReceipt: initial.profileImports.at(-1) ?? null,
+    selectPreset: (preset) =>
+      update(({ overrides }) => {
+        const nextOverrides = { ...overrides }
+        if (
+          nextOverrides.cdfProfileId === 'theorem-calm-v12' ||
+          nextOverrides.cdfProfileId === 'theorem-expressive-v12'
+        )
+          delete nextOverrides.cdfProfileId
+        return { preset, overrides: nextOverrides }
+      }),
+    selectCdfProfile: (profileId) =>
+      update(({ preset, overrides }) => ({
+        preset:
+          profileId === 'theorem-expressive-v12'
+            ? 'expressive'
+            : profileId === 'theorem-calm-v12' || profileId === 'compat-current'
+              ? 'calm'
+              : preset,
+        overrides: appearanceOverridesSchema.parse({
+          ...overrides,
+          cdfProfileId: profileId,
         }),
-      selectCdfProfile: (profileId) =>
-        set((state) => {
-          const preset: AppearancePreset =
-            profileId === 'theorem-expressive-v12'
-              ? 'expressive'
-              : profileId === 'theorem-calm-v12' ||
-                  profileId === 'compat-current'
-                ? 'calm'
-                : state.preset
-          const overrides = appearanceOverridesSchema.parse({
-            ...state.overrides,
-            cdfProfileId: profileId,
-          })
-          return withResolved({ preset, overrides }, state.customProfiles)
+      })),
+    setOverrides: (patch) =>
+      update(({ preset, overrides }) => ({
+        preset,
+        overrides: appearanceOverridesSchema.parse({
+          ...overrides,
+          ...patch,
+          scales: patch.scales
+            ? { ...overrides.scales, ...patch.scales }
+            : overrides.scales,
+          materials: patch.materials
+            ? { ...overrides.materials, ...patch.materials }
+            : overrides.materials,
         }),
-      setOverrides: (patch) =>
-        set((state) => {
-          const overrides = appearanceOverridesSchema.parse({
-            ...state.overrides,
-            ...patch,
-            scales: patch.scales
-              ? { ...state.overrides.scales, ...patch.scales }
-              : state.overrides.scales,
-            materials: patch.materials
-              ? { ...state.overrides.materials, ...patch.materials }
-              : state.overrides.materials,
-          })
-          return withResolved(
-            { preset: state.preset, overrides },
-            state.customProfiles,
-          )
-        }),
-      resetOverrideKey: (fieldPath) =>
-        set((state) => {
-          const cleaned = resetProfileOverride(
-            state.overrides as Record<string, unknown>,
-            fieldPath,
-          )
-          const overrides = appearanceOverridesSchema.parse(cleaned)
-          return withResolved(
-            { preset: state.preset, overrides },
-            state.customProfiles,
-          )
-        }),
-      resetOverrides: () =>
-        set(({ preset, customProfiles }) => ({
-          ...withResolved({ preset, overrides: {} }, customProfiles),
-          previewBackup: null,
-        })),
-      loadSelection: (selection) =>
-        set((state) =>
-          withResolved(
-            appearanceSelectionSchema.parse(selection),
-            state.customProfiles,
-          ),
+      })),
+    resetOverrideKey: (fieldPath) =>
+      update(({ preset, overrides }) => ({
+        preset,
+        overrides: appearanceOverridesSchema.parse(
+          resetProfileOverride(overrides, fieldPath),
         ),
-      beginPreview: (selection) =>
-        set((state) => ({
-          ...withResolved(
-            appearanceSelectionSchema.parse(selection),
-            state.customProfiles,
-          ),
-          previewBackup: state.previewBackup ?? {
-            preset: state.preset,
-            overrides: structuredClone(state.overrides),
-          },
-        })),
-      commitPreview: () => set({ previewBackup: null }),
-      cancelPreview: () =>
-        set((state) => {
-          if (!state.previewBackup) return {}
-          return {
-            ...withResolved(state.previewBackup, state.customProfiles),
-            previewBackup: null,
+      })),
+    resetOverrides: () => update(({ preset }) => ({ preset, overrides: {} })),
+    loadSelection: (selection) => {
+      if (get().previewSelection)
+        return {
+          ok: false,
+          reason: 'Finish or cancel the appearance preview first.',
+        }
+      return save(appearanceSelectionSchema.parse(selection))
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: get().saveError ?? 'Appearance changes could not be saved.',
           }
-        }),
-      importCdfProfile: (rawJson) => {
-        const state = get()
-        const { receipt, profile } = importCdfProfilePayload(rawJson, {
-          ...BUILTIN_CDF_PROFILES,
-          ...state.customProfiles,
-        })
-        if (!receipt.accepted || !profile) {
-          set({ lastImportReceipt: receipt })
-          return receipt
-        }
-        const customProfiles = {
-          ...state.customProfiles,
-          [profile.id]: profile,
-        }
-        const nextOverrides = appearanceOverridesSchema.parse({
-          ...state.overrides,
-          ...(profile.values.density
-            ? { density: profile.values.density }
-            : {}),
-          ...(profile.values.scales
-            ? {
-                scales: { ...state.overrides.scales, ...profile.values.scales },
-              }
-            : {}),
-          cdfProfileId: profile.id,
-        })
-        set({
-          customProfiles,
-          lastImportReceipt: receipt,
-          ...withResolved(
-            { preset: state.preset, overrides: nextOverrides },
-            customProfiles,
-          ),
-        })
-        return receipt
-      },
-    }),
-    {
-      name: APPEARANCE_STORAGE_KEY,
-      version: APPEARANCE_VERSION,
-      partialize: ({ preset, overrides }) => ({ preset, overrides }),
-      merge: (persisted, state) => {
-        const parsed = appearanceSelectionSchema.safeParse(persisted)
-        if (!parsed.success) {
-          if (persisted !== undefined)
-            console.warn(
-              'Invalid saved appearance preferences:',
-              parsed.error.issues,
-            )
-          return state
-        }
-        return { ...state, ...withResolved(parsed.data) }
-      },
     },
-  ),
-)
+    beginPreview: (selection) =>
+      set({
+        previewSelection: appearanceSelectionSchema.parse(selection),
+        saveError: null,
+      }),
+    commitPreview: () => {
+      const { previewSelection } = get()
+      if (previewSelection) save(previewSelection)
+    },
+    cancelPreview: () => set({ previewSelection: null, saveError: null }),
+    importCdfProfile: (rawJson) => {
+      const state = get()
+      const { receipt, profile } = importCdfProfilePayload(rawJson, {
+        ...state.customProfiles,
+        ...BUILTIN_CDF_PROFILES,
+      })
+      if (profile && state.previewSelection) {
+        receipt.accepted = false
+        receipt.rejectedReason =
+          'Finish or cancel the preview before importing a profile.'
+      }
+      if (
+        profile &&
+        receipt.accepted &&
+        !save(
+          {
+            preset: state.preset,
+            overrides: { ...state.overrides, cdfProfileId: profile.id },
+          },
+          { ...state.customProfiles, [profile.id]: profile },
+          [...state.profileImports, receipt],
+        )
+      ) {
+        receipt.accepted = false
+        receipt.rejectedReason = get().saveError ?? undefined
+      }
+      set({ lastImportReceipt: receipt })
+      return receipt
+    },
+  }
+})
+
+/** Settings controls share one draft while the rest of the product reads committed appearance. */
+export function useAppearanceSettings() {
+  const state = useAppearance()
+  if (!state.previewSelection) return state
+  return {
+    ...state,
+    ...withResolved(state.previewSelection, state.customProfiles, state.coarsePointer),
+  }
+}
 
 export const useSurfaceMaterial = (role: SurfaceRole) =>
   useAppearance((state) => state.appearance.materials[role])
@@ -796,11 +868,21 @@ export const useSurfaceMaterial = (role: SurfaceRole) =>
  */
 export function textRecipeProperties(
   font: ResolvedAppearance['font'],
-  cdfProfile?: Pick<ResolvedCdfProfile, 'profileId' | 'typeRecipes'>,
+  cdfProfile?: Pick<
+    ResolvedCdfProfile,
+    'profileId' | 'typeRecipes' | 'origins'
+  >,
 ): Record<string, string> {
   const properties: Record<string, string> = {}
   const useProfileOverrides =
     Boolean(cdfProfile) && cdfProfile?.profileId !== 'compat-current'
+  const profileFamily = (role: string) => {
+    if (font || !cdfProfile) return undefined
+    const source = cdfProfile.origins[`typeRecipes.${role}`]?.sourceProfileId
+    // Keep the installed built-in font mappings and a person's explicit font override.
+    if (!source || Object.hasOwn(BUILTIN_CDF_PROFILES, source)) return undefined
+    return cdfProfile.typeRecipes[role]?.familyStack.join(', ')
+  }
   for (const [name, recipe] of Object.entries(TEXT_RECIPES)) {
     const override = useProfileOverrides
       ? cdfProfile?.typeRecipes[name]
@@ -808,28 +890,31 @@ export function textRecipeProperties(
     // A custom font replaces the interface's text and code faces; what the
     // person writes keeps Manrope and its own line.
     const family =
-      recipe.family === 'human'
+      profileFamily(name) ??
+      (recipe.family === 'human'
         ? 'var(--font-human)'
-        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`
-    const scale = override ? override.scaleOwner : recipe.scale
+        : `var(--appearance-font-${recipe.family}, var(--font-${recipe.family === 'text' ? 'sans' : 'mono'}))`)
+    const scaleOwner = override ? override.scaleOwner : recipe.scale
     const baseLineHeight = override
       ? override.lineHeightRatio
       : recipe.lineHeight
     const ratio =
       recipe.family === 'human'
         ? baseLineHeight
-        : (font?.[`${scale}LineHeight`] ?? baseLineHeight)
+        : (font?.[`${scaleOwner}LineHeight`] ?? baseLineHeight)
     const weight = override ? override.weight : recipe.weight
     const size = override ? override.sizeRem : recipe.size
     properties[`--recipe-${name.replaceAll('.', '-')}`] =
-      `${weight} calc(${size}rem * var(--appearance-scale-${scale})) / ${ratio} ${family}`
+      `${weight} calc(${size}rem * var(--appearance-scale-${scaleOwner})) / ${ratio} ${family}`
   }
   if (useProfileOverrides && cdfProfile) {
     for (const [name, extra] of Object.entries(cdfProfile.typeRecipes)) {
       const key = `--recipe-${name.replaceAll('.', '-')}`
       if (key in properties) continue
       const isMono = extra.scaleOwner === 'code'
-      const family = `var(--appearance-font-${isMono ? 'mono' : 'text'}, var(--font-${isMono ? 'mono' : 'sans'}))`
+      const family =
+        profileFamily(name) ??
+        `var(--appearance-font-${isMono ? 'mono' : 'text'}, var(--font-${isMono ? 'mono' : 'sans'}))`
       const ratio =
         font?.[`${extra.scaleOwner}LineHeight`] ?? extra.lineHeightRatio
       properties[key] =
@@ -837,6 +922,17 @@ export function textRecipeProperties(
     }
   }
   return properties
+}
+
+/** Preserve shipped role outlines until a profile supplies a different corner character. */
+export function cdfCornerCharacter(
+  profile: ResolvedCdfProfile,
+  selected: boolean,
+) {
+  const source = profile.origins.cornerCharacter?.sourceProfileId
+  return selected && source && !Object.hasOwn(BUILTIN_CDF_PROFILES, source)
+    ? profile.cornerCharacter
+    : 'compat'
 }
 
 function applyAppearance(appearance: ResolvedAppearance) {
@@ -850,6 +946,10 @@ function applyAppearance(appearance: ResolvedAppearance) {
   root.dataset.density = appearance.density
   root.dataset.readingWidth = appearance.reading
   root.dataset.appearanceMotion = appearance.motion
+  root.dataset.cdfCorner = cdfCornerCharacter(
+    appearance.cdfProfile,
+    appearance.cdfProfileSelected,
+  )
   root.dataset.appearanceState = JSON.stringify(appearance)
   root.style.setProperty('--cdf-unit', `${appearance.cdfProfile.unitCssPx}px`)
   root.style.setProperty(
@@ -962,7 +1062,38 @@ function applyCustomCss(css: string) {
     document.addEventListener('DOMContentLoaded', place, { once: true })
 }
 
+/** Observe the same primary-pointer query used by appearance.css. */
+export function observeAppearancePointer(
+  media: Pick<MediaQueryList, 'matches'> &
+    Partial<Pick<MediaQueryList, 'addEventListener' | 'removeEventListener' | 'addListener' | 'removeListener'>>,
+) {
+  const update = () => {
+    const { preset, overrides, customProfiles, coarsePointer } =
+      useAppearance.getState()
+    if (media.matches === coarsePointer) return
+    useAppearance.setState({
+      coarsePointer: media.matches,
+      appearance: resolveAppearance({ preset, overrides }, customProfiles, media.matches),
+    })
+  }
+  update()
+  const { addEventListener, removeEventListener, addListener, removeListener } = media
+  if (typeof addEventListener === 'function' && typeof removeEventListener === 'function') {
+    addEventListener.call(media, 'change', update)
+    return () => removeEventListener.call(media, 'change', update)
+  }
+  if (typeof addListener === 'function' && typeof removeListener === 'function') {
+    addListener.call(media, update)
+    return () => removeListener.call(media, update)
+  }
+  return () => {}
+}
+
 if (typeof window !== 'undefined') {
+  const host: Partial<Pick<Window, 'matchMedia'>> = window
+  if (typeof host.matchMedia === 'function') {
+    observeAppearancePointer(host.matchMedia('(pointer: coarse)'))
+  }
   applyAppearance(useAppearance.getState().appearance)
   useAppearance.subscribe(({ appearance }, { appearance: before }) => {
     if (appearance === before) return

@@ -12,6 +12,7 @@ import {
   DeleteForeverButton,
   EmptyTrashButton,
 } from '../history/confirm-removal'
+import { noteLibraryKey } from '@/lib/theorem/notes'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -261,6 +262,192 @@ test('Empty Trash names the count and posts only after confirming', async () => 
     restore()
   }
 })
+
+const listed = (documentId: string) => ({
+  actors: [],
+  collectionIds: [],
+  createdPosition: 1,
+  documentId,
+  documentKind: 'authored',
+  origin: { kind: 'user_authored' },
+  projectionDigest: 'sha256:p',
+  readOnly: false,
+  retired: true,
+  revision: { position: 1, contentDigest: 'sha256:r' },
+  schema: 'theorem-document/2',
+  title: 'Groceries',
+  updatedPosition: 1,
+})
+const stillThere = () => ({
+  summary: listed('doc:1'),
+  canonical: { placement: 'inline', bytesBase64: '', size: 0, digest: '' },
+  markdownProjection: '# Groceries',
+})
+const full = (detail: string, status: number) => () =>
+  Response.json({ code: 'projection_mismatch', detail }, { status })
+
+const removals = [
+  {
+    name: 'Empty Trash',
+    route: 'POST /api/documents/v2/trash/emptying',
+    button: <EmptyTrashButton count={3} />,
+    press: 'Empty Trash',
+    partial: 'Some notes may already be gone.',
+  },
+  {
+    name: 'Delete forever',
+    route: 'DELETE /api/documents/v2/documents/:id',
+    button: <DeleteForeverButton documentId="doc:1" title="Groceries" />,
+    press: 'Delete forever',
+    partial: 'The note may already be gone.',
+  },
+]
+
+for (const { name, route, button, press, partial } of removals)
+  test.each([429, 500])(
+    `a ${name} refused for want of room (%i) refreshes the library and says why`,
+    async (status) => {
+      const client = new QueryClient()
+      const invalidate = spyOn(client, 'invalidateQueries')
+      const restore = installFakeTheorem({
+        ...base,
+        // The note a refused Delete forever left where it was.
+        'GET /api/documents/v2/documents/:id': stillThere,
+        [route]: full(
+          'tenant memory quota exceeded: projected 10 > quota 9',
+          status,
+        ),
+      })
+      try {
+        await render(
+          <QueryClientProvider client={client}>{button}</QueryClientProvider>,
+        )
+        await click(buttons(press)[0])
+        await click(buttons(press).at(-1))
+        await settle()
+        expect(document.querySelector('[role=alert]')?.textContent).toStartWith(
+          `${partial} Theorem has reached its storage limit`,
+        )
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: noteLibraryKey })
+      } finally {
+        restore()
+      }
+    },
+  )
+
+const unreadable = full('cannot rehydrate doc:1: resident 10 >= quota 9', 500)
+
+// What a read of the note and a listing of the Trash answer after the refusal.
+test.each([
+  {
+    name: 'is missing when read',
+    read: () => Response.json({ title: 'Not found' }, { status: 404 }),
+    trash: [listed('doc:1')],
+    gone: true,
+  },
+  {
+    name: 'cannot be read and is not in the Trash',
+    read: unreadable,
+    trash: [listed('doc:2')],
+    gone: true,
+  },
+  {
+    name: 'cannot be read and is still in the Trash',
+    read: unreadable,
+    trash: [listed('doc:1')],
+    gone: false,
+  },
+  {
+    name: 'fails to read for another reason and is not listed',
+    read: () => Response.json({ title: 'Unavailable' }, { status: 503 }),
+    trash: [listed('doc:2')],
+    gone: false,
+  },
+])(
+  'after a refused Delete forever, a note that $name is treated accordingly',
+  async ({ read, trash, gone }) => {
+    let deleted = 0
+    const restore = installFakeTheorem({
+      ...base,
+      'DELETE /api/documents/v2/documents/:id': full(
+        'tenant memory quota exceeded: projected 10 > quota 9',
+        429,
+      ),
+      'GET /api/documents/v2/documents/:id': read,
+      'GET /api/documents/v2/documents': () => ({ documents: trash }),
+    })
+    try {
+      await render(
+        wrap(
+          <DeleteForeverButton
+            documentId="doc:1"
+            title="Groceries"
+            onDeleted={() => deleted++}
+          />,
+        ),
+      )
+      await click(buttons('Delete forever')[0])
+      await click(buttons('Delete forever').at(-1))
+      await settle()
+      expect(deleted).toBe(gone ? 1 : 0)
+      expect(Boolean(document.querySelector('[role=alertdialog]'))).toBe(!gone)
+      expect(Boolean(document.querySelector('[role=alert]'))).toBe(!gone)
+    } finally {
+      restore()
+    }
+  },
+)
+
+test.each([
+  { left: 0, offered: false },
+  { left: 2, offered: true },
+  { left: undefined, offered: true },
+])(
+  'a refused Empty Trash with $left notes listed offers it again: $offered',
+  async ({ left, offered }) => {
+    let refused = false
+    const restore = installFakeTheorem({
+      ...base,
+      'POST /api/documents/v2/trash/emptying': () => {
+        refused = true
+        return full(
+          'tenant memory quota exceeded: projected 10 > quota 9',
+          429,
+        )()
+      },
+    })
+    const client = new QueryClient()
+    const trash = (count: number | undefined) => (
+      <QueryClientProvider client={client}>
+        <EmptyTrashButton count={count} />
+      </QueryClientProvider>
+    )
+    try {
+      const view = await render(trash(3))
+      await click(buttons('Empty Trash')[0])
+      await click(buttons('Empty Trash').at(-1))
+      await settle()
+      expect(refused).toBe(true)
+      await view.rerender(trash(left))
+      const dialog = document.querySelector('[role=alertdialog]')!
+      const inside = [...dialog.querySelectorAll('button')].map(
+        (button) => button.textContent,
+      )
+      expect(inside).toEqual(offered ? ['Cancel', 'Empty Trash'] : ['Close'])
+      expect(dialog.textContent).toContain(
+        offered ? 'Notes still in the Trash' : 'Nothing is left in the Trash.',
+      )
+      // No "try again" beside a dialog that says there is nothing left.
+      const alert = dialog.querySelector('[role=alert]')!.textContent
+      expect(alert.includes('try again')).toBe(offered)
+      expect(dialog.querySelector('[aria-live=polite]')?.textContent).toContain(
+        offered ? 'Notes still in the Trash' : 'Nothing is left in the Trash.',
+      )
+    } finally {
+      restore()
+    }
+  },
+)
 
 test('applying an import refreshes the library and the notes index, so imported notes appear without a reload (NP-IO-01, NP-IO-02)', async () => {
   const client = new QueryClient()

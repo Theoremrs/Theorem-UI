@@ -31,6 +31,12 @@ formatting, literal punctuation, code, and line breaks. Test edited documents,
 not only Markdown supplied to the editor as an initial value. Serialize and
 reopen the result to catch text that turns into unintended Markdown structure.
 
+Keep the draft synchronous with the visible edit. For a last plain paragraph
+after another paragraph, the editor may reuse the verified Markdown prefix
+while all earlier ProseMirror nodes retain their identity. A different prefix,
+formatting or structure requires a full write. Caret probes for slash commands
+and mentions follow the same rule. See `composer-markdown.test.tsx`.
+
 ## A send is one recoverable transaction
 
 - Snapshot text, attachments, and turn configuration together before clearing
@@ -63,7 +69,8 @@ reopen the result to catch text that turns into unintended Markdown structure.
 Use the version in `packageManager` (currently Bun 1.4.3) and install with
 `bun install --frozen-lockfile`.
 
-A clean checkout needs the generated terminal bindings before typechecking.
+A clean checkout needs `bun run build:output-frame` to generate the pinned
+frame imports and types, as well as the terminal bindings before typechecking.
 Install the Rust version and target in `terminal/rust-toolchain.toml` (currently
 1.96.1 and `wasm32-unknown-unknown`), then install the exact CLI version matching
 `terminal/Cargo.toml`: `cargo +1.96.1 install wasm-bindgen-cli --version 0.2.127 --locked`.
@@ -101,7 +108,7 @@ automated review does not establish these interaction requirements.
 ## Automation
 
 `.github/workflows/composer.yml` installs the locked dependencies and runs the
-terminal build, typecheck, composer suite, and native browser scenario for changes
+frame and terminal builds, typecheck, composer suite, and native browser scenario for changes
 to the listed editor, runtime, test, and dependency paths. It can also be run
 manually. It does not configure repository merge rules. If the check is made
 mandatory for every PR, move path selection inside the workflow so unrelated changes also report a

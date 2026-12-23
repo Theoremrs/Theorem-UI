@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { TheoremError } from '@theoremharness/sdk'
-import { describeError, describeRunFailure } from './client'
+import { describeError, describeRunFailure, isStorageLimit } from './client'
 
 test('an API refusal shows its explanation and reference, not the SDK dump', () => {
   const error = new TheoremError({
@@ -115,6 +115,57 @@ test('tenant memory admission failure explains the data budget and retains its r
   expect(message).toBe('The chat store reached its configured memory budget. The server operator must restore capacity before this request can succeed. Reference: chatreq-capacity')
   expect(message).not.toMatch(/model|upstream|disk|message was (?:not )?saved/)
 })
+
+test.each([429, 500])(
+  'a note removal refused for want of room says storage is full (%i)',
+  (statusCode) => {
+    const error = new TheoremError({
+      statusCode,
+      body: {
+        code: 'projection_mismatch',
+        detail: 'tenant memory quota exceeded: projected 10 > quota 9',
+        correlationId: 'doc-full',
+      },
+    })
+    expect(describeError(error, 'document')).toBe(
+      "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in the tenant config if it has one, which wins. Then restart the server. Reference: doc-full",
+    )
+    expect(isStorageLimit(error)).toBe(true)
+  },
+)
+
+test('a read refused for want of room to load it is the same refusal', () => {
+  const error = new TheoremError({
+    statusCode: 500,
+    body: {
+      code: 'projection_mismatch',
+      detail: 'cannot rehydrate doc:1: resident 10 >= quota 9',
+    },
+  })
+  expect(isStorageLimit(error)).toBe(true)
+  expect(describeError(error, 'document')).toContain(
+    'RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES',
+  )
+})
+
+test.each([429, 500])(
+  'a note removal refused for another reason keeps its own wording (%i)',
+  (statusCode) => {
+    const detail = 'the document store is busy'
+    const error = new TheoremError({
+      statusCode,
+      body: {
+        code: 'projection_mismatch',
+        detail,
+        correlationId: 'doc-busy',
+      },
+    })
+    expect(describeError(error, 'document')).toBe(
+      `${detail} Reference: doc-busy`,
+    )
+    expect(isStorageLimit(error)).toBe(false)
+  },
+)
 
 test('Files failures name their own service and payload', () => {
   expect(describeError(new TheoremError({ statusCode: 503 }), 'Files')).toBe(

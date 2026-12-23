@@ -304,6 +304,17 @@ const attach = async () => {
   })
   await page.locator('.aui-composer-attachments .aui-attachment-tile').waitFor()
 }
+const addSourceNote = () =>
+  page.evaluate(async () => {
+    const { useComposerReferences } =
+      await import('/src/components/chat/composer-references.tsx')
+    useComposerReferences.getState().add({
+      label: 'Source note',
+      location: {
+        resource: { kind: 'file', workspaceId: 'story', path: 'notes/source.md' },
+      },
+    })
+  })
 
 try {
   await page.goto(`${origin}/story/shell-compare`)
@@ -354,6 +365,7 @@ try {
   )
   const row = await longRow.evaluate((element) => ({
     name: element.textContent,
+    working: element.querySelector('[data-status-kind="running"]')?.innerText,
     title: element.title,
     width: element.getBoundingClientRect().width,
     clientWidth: element.clientWidth,
@@ -362,7 +374,7 @@ try {
   check(
     'F08 long translated running row retains name and disclosure without widening its panel',
     row.name.includes(translatedTitle) &&
-      (row.name.includes('running') || row.name.includes('Working')) &&
+      /^Working( |$)/.test(row.working) &&
       // The full name lives in the accessible name; rows carry no hover tooltip.
       row.title === '' &&
       row.scrollWidth <= row.clientWidth + 1,
@@ -371,20 +383,7 @@ try {
 
   await input.fill('Draft with a file and source')
   await attach()
-  await page.evaluate(async () => {
-    const { useComposerReferences } =
-      await import('/src/components/chat/composer-references.tsx')
-    useComposerReferences.getState().add({
-      label: 'Source note',
-      location: {
-        resource: {
-          kind: 'file',
-          workspaceId: 'workspace-theorem',
-          path: 'notes/source.md',
-        },
-      },
-    })
-  })
+  await addSourceNote()
   const reference = page.getByRole('button', {
     name: 'Remove Source note',
     exact: true,
@@ -517,20 +516,7 @@ try {
       (await assertDomIdentity()).draft === 'Use the short version',
     { first, second },
   )
-  await page.evaluate(async () => {
-    const { useComposerReferences } =
-      await import('/src/components/chat/composer-references.tsx')
-    useComposerReferences.getState().add({
-      label: 'Source note',
-      location: {
-        resource: {
-          kind: 'file',
-          workspaceId: 'workspace-theorem',
-          path: 'notes/source.md',
-        },
-      },
-    })
-  })
+  await addSourceNote()
   await control('Send to current response').click()
   await page
     .getByText('This response can take text only.', { exact: false })
@@ -617,10 +603,7 @@ try {
     codeFamily,
   )
   await page.goto(`${origin}/story/design-oracle-draft`)
-  await page
-    .locator('.theorem-composer .cm-content')
-    .first()
-    .waitFor({ timeout: 60_000 })
+  await page.locator('.theorem-composer .cm-content').first().waitFor()
   const code = await page.evaluate(async () => {
     await document.fonts.ready
     return Object.fromEntries(

@@ -974,6 +974,8 @@ export function inviteParticipant(
           },
         },
       ),
+    undefined,
+    undefined,
     options.idempotencyKey,
   )
 }
@@ -1314,6 +1316,8 @@ export async function postActivityRequest(
             },
           },
         ),
+      undefined,
+      undefined,
       idempotencyKey,
     )
   } catch (error) {

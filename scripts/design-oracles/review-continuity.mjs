@@ -232,14 +232,18 @@ try {
   await settings
     .getByRole('button', { name: 'Reset appearance', exact: true })
     .click()
-  const reset = await page.evaluate(() =>
-    JSON.parse(document.documentElement.dataset.appearanceState),
-  )
+  const reset = await page.evaluate(() => ({
+    resolved: JSON.parse(document.documentElement.dataset.appearanceState),
+    saved: JSON.parse(localStorage.getItem('theorem-ui:appearance')).state,
+  }))
   check(
     'explicit reset clears overrides',
-    reset.scales.content === 1 &&
-      reset.materials.composer === 'flat' &&
-      reset.density === 'comfortable',
+    reset.saved.preset === 'calm' &&
+      isDeepStrictEqual(reset.saved.overrides, {}) &&
+      reset.resolved.scales.content === 1 &&
+      reset.resolved.materials.composer === 'liquid' &&
+      reset.resolved.materials.navigation === 'liquid' &&
+      reset.resolved.density === 'comfortable',
     reset,
   )
   const legacyContext = await browser.newContext()

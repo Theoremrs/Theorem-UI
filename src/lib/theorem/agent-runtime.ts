@@ -310,6 +310,8 @@ export async function startPeerSession(input: {
       }
       return theorem().acp.start(request)
     },
+    undefined,
+    undefined,
     input.idempotencyKey,
   )
   return { sessionId: session.sessionId, workspaceId: session.workspaceId }

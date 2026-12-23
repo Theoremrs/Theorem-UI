@@ -564,7 +564,7 @@ function Row({
                         current ? 'selected' : 'navigation',
                       )}
                       className={cn(
-                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 overflow-clip font-normal data-[organize-row=also]:bg-hover',
+                        'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
                         variant === 'card'
                           ? 'px-2.5 py-2'
                           : nested
@@ -572,7 +572,7 @@ function Row({
                             : 'ps-8 pe-2.5 py-1.5',
                         'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                         current &&
-                          'bg-selected/85 group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
+                          'bg-selected group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
                         isDragging && 'opacity-40',
                       )}
                       render={

@@ -1,3 +1,4 @@
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 // SOURCING: @xyflow/react (useReactFlow for the viewport and nodes, the same position
 // changes and drag-stop call React Flow makes itself), native pointer and wheel events,
 // and lib/patch/world for the camera and the ray to the ground. React Flow measures its
@@ -13,9 +14,10 @@
 // up), the primary button on empty ground pans, on a tile moves it, and from a
 // connector draws a wire; the wheel zooms about the pointer. Escape ends a gesture
 // where it began. A view never runs anything.
+import { dispatchCdfSurfaceCommand, useRegisterCdfSurfaceCommand } from '@/lib/cdf/surface-commands'
 import { useReactFlow } from '@xyflow/react'
 import type { Node as FlowNode, NodeChange } from '@xyflow/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { isEditableFocusTarget } from '@/components/canvas-host/shared-canvas-host'
 import {
@@ -49,6 +51,10 @@ export type WireDraft = { from: Point; to: Point }
 
 const MOVED = 3
 
+function findFlowBox(wrapper: RefObject<HTMLElement | null>) {
+  return wrapper.current?.querySelector<HTMLElement>('.react-flow') ?? null
+}
+
 export function useWorldGestures<TNode extends FlowNode>({
   viewId,
   surface,
@@ -69,23 +75,23 @@ export function useWorldGestures<TNode extends FlowNode>({
 }) {
   const flow = useReactFlow<TNode>()
   const camera = useWorldCamera(viewId)
+  const epoch = useScopedCanvasViews((state) => state.epoch)
   const tilted = !isPlan(camera)
   const [draft, setDraft] = useState<WireDraft | undefined>()
   const live = useRef({ camera, tilted })
-  live.current = { camera, tilted }
+  useLayoutEffect(() => {
+    live.current = { camera, tilted }
+  }, [camera, tilted])
 
   const setCamera = useCallback(
     (next: WorldCamera) => {
-      if (viewId) useWorldCameras.getState().set(viewId, next)
+      if (viewId) useWorldCameras.getState().set(viewId, next, epoch)
     },
-    [viewId],
+    [viewId, epoch],
   )
 
   /** The React Flow box: the renderer inside it is what tilts. */
-  const flowBox = useCallback(
-    () => wrapper.current?.querySelector<HTMLElement>('.react-flow') ?? null,
-    [wrapper],
-  )
+  const flowBox = useCallback(() => findFlowBox(wrapper), [wrapper])
 
   /** The canvas point under a screen point, through the camera. */
   const toFlow = useCallback(
@@ -385,7 +391,7 @@ export function useWorldGestures<TNode extends FlowNode>({
     // On macOS it opens as the button goes down, before any drag could start, and then
     // the button's release never arrives. Text fields keep it, for copy and paste.
     const onContextMenu = (event: MouseEvent) => {
-      if (isEditableFocusTarget(event.target as HTMLElement | null)) return
+      if (isEditableFocusTarget(event.target)) return
       event.preventDefault()
     }
     const onBlur = () => {
@@ -482,6 +488,25 @@ export function useWorldGestures<TNode extends FlowNode>({
     [setCamera, viewId],
   )
 
+  // Keep the shortcut scoped to the focused canvas. Agent commands and
+  // the view controls use this same camera, including after a remount.
+  const projectionCommand = `graph.toggle-projection:${viewId}`
+  useRegisterCdfSurfaceCommand({
+    surfaceKey: 'graph',
+    commandId: projectionCommand,
+    shortcut: 'Alt+P',
+    bindShortcut: false,
+    scopeRef: surface,
+    enabled: Boolean(viewId),
+    isAvailable: () => (surface.current?.offsetParent ?? null) !== null,
+    toggleValue: camera.projection === 'orthographic',
+    getToggleValue: () => !!viewId && cameraOf(viewId).projection === 'orthographic',
+    onSetToggle: (parallel) => {
+      if (viewId && (cameraOf(viewId).projection === 'orthographic') !== parallel)
+        showView('projection')
+    },
+  })
+
   /** The views on the keyboard: Option with a letter, Option with an arrow to orbit. */
   const viewKey = useCallback(
     (event: {
@@ -494,14 +519,18 @@ export function useWorldGestures<TNode extends FlowNode>({
     }): boolean => {
       if (!event.altKey || event.metaKey || event.ctrlKey) return false
       if (isEditableFocusTarget(event.target)) return false
+      if (event.code === 'KeyP') {
+        if (!dispatchCdfSurfaceCommand(projectionCommand, 'keyboard').ok) return false
+        event.preventDefault()
+        return true
+      }
       const named = {
         KeyT: 'plan',
         KeyH: 'home',
         KeyF: 'front',
         KeyS: 'side',
-        KeyP: 'projection',
       } as const
-      const view = named[event.code as keyof typeof named]
+      const view = Object.hasOwn(named, event.code) ? named[event.code as keyof typeof named] : undefined
       if (view) {
         event.preventDefault()
         showView(view)
@@ -513,7 +542,7 @@ export function useWorldGestures<TNode extends FlowNode>({
         ArrowUp: [0, -50],
         ArrowDown: [0, 50],
       } as const
-      const by = turn[event.code as keyof typeof turn]
+      const by = Object.hasOwn(turn, event.code) ? turn[event.code as keyof typeof turn] : undefined
       if (by && viewId) {
         event.preventDefault()
         setCamera(orbit(cameraOf(viewId), by[0], by[1]))
@@ -521,7 +550,7 @@ export function useWorldGestures<TNode extends FlowNode>({
       }
       return false
     },
-    [setCamera, showView, viewId],
+    [projectionCommand, setCamera, showView, viewId],
   )
 
   return {

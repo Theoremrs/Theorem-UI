@@ -72,43 +72,44 @@ export function RuntimeAppStory() {
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
       <ArtifactRuntimeHost />
-      <div
-        data-workspace-area=""
-        className="relative grid min-h-dvh grid-cols-2 gap-4 p-4"
-      >
+      {/* The shell's column: a focused artifact takes the workspace, as it
+          does in the app (D3). */}
+      <div data-workspace-area="" className="relative min-h-dvh">
         <WorkspaceSurface />
-        <section aria-label="Answer">
-          <button type="button" onClick={() => setDocked(true)}>
-            Open panel
-          </button>
-          <button type="button" onClick={() => setAnswerOpen(!answerOpen)}>
-            {answerOpen ? 'Close answer' : 'Reopen answer'}
-          </button>
-          {answerOpen && (
-            <ThreadPrimitive.Messages components={{ Message: Answer }} />
+        <div className="grid min-h-dvh grid-cols-2 gap-4 p-4">
+          <section aria-label="Answer">
+            <button type="button" onClick={() => setDocked(true)}>
+              Open panel
+            </button>
+            <button type="button" onClick={() => setAnswerOpen(!answerOpen)}>
+              {answerOpen ? 'Close answer' : 'Reopen answer'}
+            </button>
+            {answerOpen && (
+              <ThreadPrimitive.Messages components={{ Message: Answer }} />
+            )}
+          </section>
+          {docked && (
+            <section aria-label="App panel" className="flex h-[75dvh] flex-col">
+              <ArtifactPanel
+                artifactId={artifactId}
+                onClose={() => setDocked(false)}
+                onOpenBeside={() => setBeside(true)}
+              />
+            </section>
           )}
-        </section>
-        {docked && (
-          <section aria-label="App panel" className="flex h-[75dvh] flex-col">
-            <ArtifactPanel
-              artifactId={artifactId}
-              onClose={() => setDocked(false)}
-              onOpenBeside={() => setBeside(true)}
-            />
-          </section>
-        )}
-        {beside && (
-          <section
-            aria-label="Second App panel"
-            className="col-start-2 flex h-[75dvh] flex-col"
-          >
-            <ArtifactPanel
-              artifactId={artifactId}
-              viewId="counter-second-panel"
-              onClose={() => setBeside(false)}
-            />
-          </section>
-        )}
+          {beside && (
+            <section
+              aria-label="Second App panel"
+              className="col-start-2 flex h-[75dvh] flex-col"
+            >
+              <ArtifactPanel
+                artifactId={artifactId}
+                viewId="counter-second-panel"
+                onClose={() => setBeside(false)}
+              />
+            </section>
+          )}
+        </div>
       </div>
     </AssistantRuntimeProvider>
   )

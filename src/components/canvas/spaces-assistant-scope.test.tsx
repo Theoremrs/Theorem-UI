@@ -5,6 +5,7 @@ import {
   CANVAS_OBJECT_TYPE,
   buildSpacesCanvasContextReference,
   resolveMessageTarget,
+  prepareSpacesCanvasContextReference,
   useSpacesAssistantScope,
 } from '@/lib/canvas/assistant-scope'
 import { createLocalHost } from '@/lib/patch/local-host'
@@ -57,6 +58,37 @@ describe('MM-06: Spaces assistant canvas target contract and cross-canvas attrib
   })
   afterEach(() => {
     useOpenCanvas.setState({ store: undefined, selected: [] })
+  })
+
+  it('captures A and its selection before waiting, even after the user opens B', async () => {
+    const a = await openCanvas('A')
+    const aId = a.getState().patchId!
+    const gate = Promise.withResolvers<void>()
+    a.setState({ waitForSave: () => gate.promise })
+    announceSelection(a, ['idea'])
+    const sending = prepareSpacesCanvasContextReference()
+    const b = await openCanvas('B')
+    b.setState({ waitForSave: () => Promise.reject(new Error('B must not be awaited')) })
+    announceSelection(b, ['line'])
+    gate.resolve()
+    const { reference, target } = await sending
+    expect(target.canvasId).toBe(aId)
+    expect(target.selectedNodeIds).toEqual(['idea'])
+    expect((reference as unknown as SentReference).location.resource.objectId).toBe(aId)
+  })
+
+  it('reports a refused save on A and skips the save wait in general mode', async () => {
+    const a = await openCanvas('A')
+    const gate = Promise.withResolvers<void>()
+    a.setState({ waitForSave: () => gate.promise })
+    const sending = prepareSpacesCanvasContextReference()
+    await openCanvas('B')
+    const refused = sending.catch((error: unknown) => error)
+    gate.reject(new Error('Save refused'))
+    expect(await refused).toEqual(new Error('Save refused'))
+    announceCanvas(a)
+    useSpacesAssistantScope.getState().setMode('general')
+    expect((await prepareSpacesCanvasContextReference()).reference).toBeUndefined()
   })
 
   it('sends the open canvas and the selected node, and nothing of their contents', async () => {

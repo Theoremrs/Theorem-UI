@@ -259,6 +259,10 @@ export async function readVerifiedRelease(
       'manifest_mismatch',
       `${key} names another release or input`,
     )
+  const actual = lockEntry(manifest, manifestObject.bytes)
+  for (const field of ['qualificationId', 'upstream', 'provenance'])
+    if (canonical(actual[field]) !== canonical(expected[field]))
+      throw new ReleaseError('manifest_mismatch', `${key} differs from the lock in ${field}`)
   if (canonical(lockFiles(manifest)) !== canonical(expected.files))
     throw new ReleaseError(
       'manifest_mismatch',

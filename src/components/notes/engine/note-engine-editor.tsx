@@ -1,8 +1,8 @@
-// SOURCING: `mountEditorJs` and the binding's session (packages/loro-editorjs),
-// the registry-derived tools of ./tools, the open document of ./document, and
-// the Notes surface's own save status and leave-page flush (lib/theorem/notes).
+// SOURCING: `mountPage` and the binding's session (packages/automerge-editorjs),
+// the open page of ./document, and the Notes surface's own save status and
+// leave-page flush (lib/theorem/notes).
 //
-// This is the Notes editor mounted on the Document Engine: a real note's blocks,
+// This is the Notes editor mounted on the Automerge page: a real note's blocks,
 // edited through the binding and committed as incremental bytes. It draws in the
 // same place and with the same classes the Markdown editor did (`theorem-note`,
 // the page's own className), so the Notes port's layout is preserved -- the
@@ -15,24 +15,24 @@ import EditorJS from '@editorjs/editorjs'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { EditorBridge } from '@theorem/loro-editorjs'
+import { mountPage } from '@theorem/automerge-editorjs'
+import type { PageBinding } from '@theorem/automerge-editorjs'
+import { describeError } from '@/lib/theorem/client'
 import {
-  caretOffsets,
-  mountEditorJs,
-  setCaretOffset,
-} from '@theorem/loro-editorjs'
-import { noteKey, onLeavePage } from '@/lib/theorem/notes'
+  noteKey,
+  noteLibraryKey,
+  onLeavePage,
+  useNoteStatus,
+} from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
-import { nativeProjectionHost } from './native-tools'
-import { useReferenceLookup } from './reference-lookup'
-import { nativeToolsFor } from './tools'
 
 /** Where a pane's caret and scroll were, so opening the note again finds them. */
 interface PanePlace {
   readonly block: string
+  /** UTF-16 offset in the block's text. */
   readonly caret: number
   readonly scrollTop: number
 }
@@ -45,39 +45,27 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
 }
 
 /**
- * The caret inside `holder`, as the block it is in and its offset.
- *
- * Read from the selection rather than the focused element: the caret is what a
- * person returns to, and a block can hold it while the document's focus sits
- * elsewhere (a menu just closed, a pane was refocused).
+ * The caret the binding reports, with the page's scroll. Read through the
+ * binding rather than the DOM: it knows which block and offset the page holds,
+ * including a tool that draws its own surface.
  */
-function placeOf(holder: HTMLElement): PanePlace | null {
-  const selection = holder.ownerDocument.getSelection()
-  if (selection === null || selection.rangeCount === 0) return null
-  const anchor = selection.getRangeAt(0).startContainer
-  const start = anchor.nodeType === 1 ? anchor : anchor.parentElement
-  if (start === null) return null
-  const element = (start as Element).closest<HTMLElement>('[data-block-id]')
-  if (element === null || !holder.contains(element)) return null
-  const block = element.dataset.blockId
-  if (block === undefined) return null
-  const offsets = caretOffsets(element)
+function placeOf(binding: PageBinding, holder: HTMLElement): PanePlace | null {
+  const caret = binding.caret()
+  if (caret === null) return null
   return {
-    block,
-    caret: offsets?.start ?? 0,
+    block: caret.block,
+    caret: caret.index,
     scrollTop: scrollerOf(holder)?.scrollTop ?? 0,
   }
 }
 
 /** Put a pane's caret and scroll back, once the note is drawn. */
-function restore(holder: HTMLElement, place: PanePlace): void {
-  const element = holder.querySelector<HTMLElement>(
-    `[data-block-id="${place.block}"]`,
-  )
-  if (element !== null) {
-    element.focus()
-    setCaretOffset(element, place.caret)
-  }
+function restore(
+  binding: PageBinding,
+  holder: HTMLElement,
+  place: PanePlace,
+): void {
+  binding.setCaret(place.block, place.caret)
   const scroller = scrollerOf(holder)
   if (scroller !== null) scroller.scrollTop = place.scrollTop
 }
@@ -136,19 +124,25 @@ export function NoteEngineEditor({
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
-  // The objects `@` offers: the same search the Notes surface reads.
-  const references = useReferenceLookup()
-  const [failure, setFailure] = useState<string>()
+  const [opening, setOpening] = useState<
+    'loading' | 'ready' | { failure: string }
+  >('loading')
+  const failure = typeof opening === 'object' ? opening.failure : undefined
+  const [attempt, setAttempt] = useState(0)
   const key = paneKey ?? note.documentId
 
   useEffect(() => {
     const element = holder.current
     if (element === null) return
+    // Editor.js paints editable blocks before it binds Enter. During that
+    // gap a browser line break would merge two paragraphs into one block.
+    element.inert = true
+    setOpening('loading')
     // Read through a call: the cleanup that sets it runs outside this closure,
     // so a narrowed local (or a narrowed property) would not describe it.
     const state = { cancelled: false }
     const abandoned = () => state.cancelled
-    let bridge: EditorBridge | null = null
+    let binding: PageBinding | null = null
     let release: (() => void) | null = null
     let stopLeave: (() => void) | null = null
     let stopCommitted: (() => void) | null = null
@@ -158,53 +152,52 @@ export function NoteEngineEditor({
         const document = await openEngineDocument(note.documentId, deps)
         if (abandoned()) return
         release = document.retain()
-        bridge = await mountEditorJs({
-          session: document.session.editor,
+        binding = await mountPage({
+          session: document.session,
           holder: element,
-          EditorJS: EditorJS as never,
-          nativeTools: nativeToolsFor(document.session.adapter.registration, {
-            references,
-            // A projection block reads its source through the generated native
-            // route. The revision is the sync core's accepted pointer (exact
-            // decimal text, or no pin before the first record), and the
-            // document's own commit event retries an answer the route could not
-            // give yet. Both are read per call, never captured here: a commit
-            // moves them.
-            projections: nativeProjectionHost({
-              documentId: document.documentId,
-              revision: () => document.state().revision?.position,
-              subscribe: (listener) => document.onCommitted(listener),
-            }),
-          }),
+          EditorJS,
           editorConfig: { placeholder: 'Type / for blocks' },
-          // A note is a tree: a block's children are drawn as a scoped view of
-          // this same session (one document, one undo stack, one outbox), and
-          // Tab/Shift+Tab move the focused block in and out of that tree.
-          children: true,
-          indent: true,
+          // A note is a tree: the binding draws a block's children as indented
+          // rows of this same page (one document, one undo stack, one outbox).
+          indent: 24,
         })
-        if (abandoned()) return
-        setFailure(undefined)
+        if (abandoned()) {
+          // The pane went away while Editor.js was mounting: this mount is
+          // nobody's, so it must not stay on screen or keep the page open.
+          binding.destroy()
+          binding = null
+          await release()
+          release = null
+          return
+        }
         // Leaving the page asks the sync core for one cycle, as the note surface
-        // does. An authored edit is already in the document's outbox (the
-        // document subscribes to its own session's local commits), so a page
-        // that goes away loses nothing by not waiting for the authority here.
-        stopLeave = onLeavePage(() => void document.flush())
+        // does. The binding writes what the DOM still holds first (Editor.js
+        // reports typing late), then the document's flush carries those
+        // authored changes; a page that goes away loses nothing by not waiting
+        // for the authority here.
+        stopLeave = onLeavePage((reason) => {
+          binding?.flush()
+          return reason === 'settle' ? document.settle() : document.flush()
+        }, note.documentId)
+        element.inert = false
         const place = places.get(key)
-        if (place !== undefined && onScreen(element)) restore(element, place)
-        // The note's own projection and title follow the blocks now committed.
+        if (place !== undefined && onScreen(element))
+          restore(binding, element, place)
+        // The note's own projection and title follow the blocks now committed, and
+        // so do the library's title, recent ordering and search rows.
         stopCommitted = document.onCommitted(() => {
           void queryClient.invalidateQueries({
             queryKey: noteKey(note.documentId),
           })
+          void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
         })
+        setOpening('ready')
       } catch (error) {
         if (abandoned()) return
-        setFailure(
-          error instanceof Error
-            ? error.message
-            : 'This note could not be opened.',
-        )
+        // A read-only projection is not a writable session. A failed first
+        // load has no sync state to override the default Saved indicator.
+        useNoteStatus.getState().set(note.documentId, 'error')
+        setOpening({ failure: describeError(error, 'document') })
       }
     })()
 
@@ -212,31 +205,42 @@ export function NoteEngineEditor({
       state.cancelled = true
       stopLeave?.()
       stopCommitted?.()
-      if (bridge !== null) {
-        const place = placeOf(element)
+      if (binding !== null) {
+        const place = placeOf(binding, element)
         if (place !== null) places.set(key, place)
-        bridge.dispose()
-        ;(bridge.editor as unknown as { destroy?: () => void }).destroy?.()
+        // The last keystrokes are the page's before the outbox is asked to
+        // carry them: the binding writes what the DOM holds, then the release
+        // below flushes the document those changes were appended to.
+        binding.flush()
+        binding.destroy()
       }
-      release?.()
+      void release?.()
     }
     // One editor per note per pane; a new note or pane mounts a new one.
-  }, [key, note.documentId, deps, queryClient, references])
+  }, [key, note.documentId, deps, queryClient, attempt])
 
   return (
     <div
       className={cn('theorem-note note-engine', className)}
       data-note-engine=""
+      aria-busy={opening === 'loading'}
     >
       <div
         ref={holder}
         className="note-engine__holder"
-        hidden={failure !== undefined && fallback !== undefined}
+        hidden={failure !== undefined}
       />
       {failure !== undefined && (
-        <p role="alert" className="px-3 py-1 text-xs text-error-ink">
-          {failure}
-        </p>
+        <div role="alert" className="px-3 py-1 text-xs text-error-ink">
+          {failure} This note is read-only until the editor opens.{' '}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Try again
+          </button>
+        </div>
       )}
       {failure !== undefined && fallback}
     </div>

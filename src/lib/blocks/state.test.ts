@@ -4,9 +4,10 @@
 // it bytes it cannot merge, and reconverges from the document's own snapshot
 // rather than diverging from it.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
+import * as A from '@automerge/automerge'
 import { StateReplica } from './state'
 import type { StateTransport } from './state'
+import { workspaceStateCodec } from './state-codec'
 
 /** What the test drives: the pushes made, the loads asked for, the stream. */
 interface Driven {
@@ -45,21 +46,20 @@ function drivingTransport(): { transport: StateTransport; driven: Driven } {
   return { transport, driven }
 }
 
-/** An update another replica would send: one collection entry. */
+function docWith(name: string, key: string, value: unknown) {
+  return workspaceStateCodec.set(A.init(), name, key, value)
+}
+
+/** A change another replica would send: one collection entry. */
 function updateFrom(name: string, key: string, value: unknown): Uint8Array {
-  return docWith(name, key, value).export({ mode: 'update' })
+  const change = A.getLastLocalChange(docWith(name, key, value))
+  if (!change) throw new Error('the edit made no change')
+  return change
 }
 
 /** A document holding one collection entry, in the form `load` answers with. */
 function snapshotFrom(name: string, key: string, value: unknown): Uint8Array {
-  return docWith(name, key, value).export({ mode: 'snapshot' })
-}
-
-function docWith(name: string, key: string, value: unknown): LoroDoc {
-  const doc = new LoroDoc()
-  doc.getMap(name).set(key, value as never)
-  doc.commit()
-  return doc
+  return A.save(docWith(name, key, value))
 }
 
 const restores: Array<() => void> = []

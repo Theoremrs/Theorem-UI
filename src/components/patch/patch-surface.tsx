@@ -3,11 +3,11 @@
 // (`?patch=<id>`), and what it opens on when nothing is chosen. The canvas's name and
 // the things done to the whole canvas are in the sidebar's context header
 // (canvas-context.tsx), which reaches this canvas through open-canvas.
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { createPatch, patchKeys } from '@/lib/patch/api'
+import { createPatch, patchKeys, usePatchWrite } from '@/lib/patch/api'
 import type { PatchTransport } from '@/lib/patch/api'
 import { loadSavedAssets } from '@/lib/patch/assets'
 import { announceCanvas } from '@/lib/patch/open-canvas'
@@ -70,13 +70,16 @@ export function PatchSurface({
 export function useNewCanvas() {
   const client = useQueryClient()
   const navigate = useNavigate()
-  return useMutation({
-    mutationFn: ({ projectId }: { projectId?: string }) =>
-      createPatch({
-        title: 'Untitled canvas',
-        ...(projectId ? { space_id: spaceIdFor(projectId) } : {}),
-      }),
-    onSuccess: (view, { projectId }) => {
+  return usePatchWrite(
+    ({ projectId }: { projectId?: string }, send) =>
+      createPatch(
+        {
+          title: 'Untitled canvas',
+          ...(projectId ? { space_id: spaceIdFor(projectId) } : {}),
+        },
+        send,
+      ),
+    (view, { projectId }) => {
       void client.invalidateQueries({ queryKey: patchKeys.list() })
       void navigate({
         to: '/spaces',
@@ -86,7 +89,7 @@ export function useNewCanvas() {
         },
       })
     },
-  })
+  )
 }
 
 /** What Spaces opens on with no canvas chosen. */

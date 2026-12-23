@@ -1015,6 +1015,7 @@ function SidebarSearch({
           <button
             type="button"
             data-slot="sidebar-new-thread"
+            data-cdf-role="primary-action"
             aria-label="New thread"
             title="New thread"
             onClick={onNewThread}

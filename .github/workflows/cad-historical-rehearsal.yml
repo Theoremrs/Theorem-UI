@@ -1,0 +1,90 @@
+name: CAD historical staging restore
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cad-historical-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Theoremrs/Theorem-UI'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cad-release-rehearsal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Fetch and verify the exact historical pair without R2 credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pins=scripts/cad/rehearsal/historical-artifacts.json
+          run="$(jq -r .run "$pins")"
+          attempt="$(jq -r .attempt "$pins")"
+          sha="$(jq -r .commit "$pins")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" |
+            jq -e --arg sha "$sha" --arg run "$run" --arg attempt "$attempt" --arg repo "$GITHUB_REPOSITORY" '
+              (.id | tostring) == $run and (.run_attempt | tostring) == $attempt and
+              .path == ".github/workflows/cad-wasm.yml" and .status == "completed" and
+              .head_sha == $sha and .head_repository.full_name == $repo
+            ' >/dev/null
+          mkdir "$RUNNER_TEMP/historical-zips"
+          for unit in spatial studio; do
+            id="$(jq -r --arg unit "$unit" '.artifacts[$unit].id' "$pins")"
+            name="$(jq -r --arg unit "$unit" '.artifacts[$unit].name' "$pins")"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
+              jq -e --arg id "$id" --arg name "$name" --arg run "$run" --arg sha "$sha" '
+                (.id | tostring) == $id and .name == $name and .expired == false and
+                (.workflow_run.id | tostring) == $run and .workflow_run.head_sha == $sha
+              ' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/historical-zips/$unit.zip"
+          done
+          python3 -I -B scripts/cad/rehearsal/unpack.py "$RUNNER_TEMP/historical-zips" "$RUNNER_TEMP/historical-packages"
+      - name: Restore the verified pair with conditional staging writes
+        env:
+          THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
+          THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
+          THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_PUBLISH_ACCESS_KEY_ID }}
+          THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_PUBLISH_SECRET_ACCESS_KEY }}
+        run: node scripts/cad/rehearsal/restore.mjs publish
+
+  verify:
+    needs: restore
+    if: github.ref == 'refs/heads/main' && github.repository == 'Theoremrs/Theorem-UI'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: cad-read-rehearsal
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Independently verify both historical releases
+        env:
+          THEOREM_CAD_R2_BUCKET: ${{ vars.THEOREM_CAD_R2_BUCKET }}
+          THEOREM_CAD_R2_ENDPOINT: ${{ vars.THEOREM_CAD_R2_ENDPOINT }}
+          THEOREM_CAD_R2_READ_ACCESS_KEY_ID: ${{ secrets.THEOREM_CAD_R2_READ_ACCESS_KEY_ID }}
+          THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY: ${{ secrets.THEOREM_CAD_R2_READ_SECRET_ACCESS_KEY }}
+        run: node scripts/cad/rehearsal/restore.mjs read
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cad-historical-selection
+          path: ${{ runner.temp }}/cad-historical-selection.json
+          if-no-files-found: error
+          retention-days: 30

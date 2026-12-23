@@ -1,5 +1,7 @@
 // SOURCING: hand-roll over lib/workbench/command-binding (canonical inline-to-workspace handoff) and components/terminal/command-terminal (shared terminal tokens and typography); implements AGENT-PRESENCE-REDESIGN-BRIEF.md §§3–5 (PRES-02, PRES-03, PRES-04, PRES-06, PRES-10) without introducing a second theme or a permanent Activity shell.
-import { Icon } from '@/components/icons'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
+import type { BarHandle } from '@/terminal-wasm/theorem_terminal'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
 import {
@@ -16,18 +18,67 @@ import { copiedText } from '@/components/terminal/command-terminal'
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 
-const STATUS_DOT: Record<CommandWorkBinding['mode'], string> = {
-  'interactive-terminal': 'bg-term-sage',
-  'live-command': 'bg-term-gold',
-  'completed-command': 'bg-term-muted',
-  'agent-session': 'bg-term-sage',
-  observation: 'bg-term-muted',
+/** The work's state as the bar marks it (terminal/src/activity.rs `mark`); the words stay in its accessible text. */
+function barTone(binding: CommandWorkBinding, failed: boolean) {
+  if (failed) return 'failed'
+  switch (binding.mode) {
+    case 'interactive-terminal':
+    case 'agent-session':
+    case 'live-command':
+      return 'active'
+    case 'completed-command':
+      return 'done'
+    case 'observation':
+      return 'quiet'
+  }
+}
+
+/** What kind of record the work is, quiet after its command: never its state, which the mark shows. */
+function barDetail(binding: CommandWorkBinding, revealStatus?: RevealStatus) {
+  if (revealStatus === 'revealing' || revealStatus === 'waiting_for_host')
+    return 'connecting'
+  if (revealStatus === 'unavailable' && binding.mode === 'interactive-terminal')
+    return 'retained output'
+  switch (binding.mode) {
+    case 'interactive-terminal':
+      return 'live session'
+    case 'live-command':
+      return 'no interactive PTY'
+    case 'completed-command':
+      return binding.exitCode !== undefined
+        ? `exit ${binding.exitCode}`
+        : 'retained output'
+    case 'agent-session':
+      return 'agent session'
+    case 'observation':
+      return 'read-only'
+  }
+}
+
+type Bounds = { x: number; y: number; width: number; height: number }
+type BarControl = {
+  action: string
+  label: string
+  pressed?: boolean | null
+  expanded?: boolean | null
+  bounds?: Bounds
+}
+type BarTool = {
+  action: string
+  text: string
+  label: string
+  pressed?: boolean
+  expanded?: boolean
+  /** What the overlay button carries for the page's tests and design ids. */
+  marks?: Record<string, string>
+  run: () => void
 }
 
 /**
- * Concise, single-row return and continuity strip shown when the immersive workspace
- * was entered directly from an inline command terminal. Uses one identity treatment
- * and shared terminal tokens; never adds a global Activity dashboard or composer.
+ * Concise, single-row return and continuity bar shown when the immersive workspace was entered
+ * directly from an inline command terminal. The terminal draws it (terminal/src/bar.rs) as a row of
+ * its own on its canvas, with no band or rule under it; the page lays a button over each control's
+ * cells. Never adds a global Activity dashboard or composer.
  */
 export function OriginatingWorkStrip({
   binding,
@@ -54,6 +105,9 @@ export function OriginatingWorkStrip({
   onFindWork?: () => void
   finderOpen?: boolean
 }) {
+  const id = `work-bar-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+  const handle = useRef<BarHandle>(undefined)
+  const [controls, setControls] = useState<BarControl[]>()
   const { isCopied, copyToClipboard } = useCopyToClipboard({
     copiedDuration: 1500,
   })
@@ -67,6 +121,109 @@ export function OriginatingWorkStrip({
         ? 'Session unavailable · retained output'
         : commandWorkModeLabel(binding)
 
+  const back: BarTool = {
+    action: 'return',
+    text: 'Conversation',
+    label: 'Return to conversation',
+    marks: {
+      'data-return-conversation': '',
+      'data-design-id': 'return-to-conversation',
+    },
+    run: onReturn,
+  }
+  const tools: BarTool[] = [
+    {
+      action: 'copy',
+      text: isCopied ? 'Copied' : 'Copy',
+      label: isCopied ? 'Copied' : 'Copy command and output',
+      run: () =>
+        void copyToClipboard(
+          copiedText({
+            command: binding.command,
+            stdout: binding.stdout,
+            stderr: binding.stderr,
+          }),
+        ),
+    },
+  ]
+  if (onOpenBeside) {
+    const text =
+      secondPaneLabel ?? (secondPaneOpen ? 'Close split' : 'Open beside')
+    tools.push({
+      action: 'beside',
+      text,
+      label: text,
+      pressed: secondPaneOpen,
+      marks: { 'data-open-beside': '', 'data-design-id': 'open-beside-action' },
+      run: onOpenBeside,
+    })
+  }
+  if (onOpenArtifact) {
+    const text = artifactLabel ?? (artifactOpen ? 'Hide file' : 'Open file')
+    tools.push({
+      action: 'artifact',
+      text,
+      label: text,
+      pressed: artifactOpen,
+      marks: {
+        'data-open-artifact': '',
+        'data-design-id': 'open-artifact-action',
+      },
+      run: onOpenArtifact,
+    })
+  }
+  if (onFindWork)
+    tools.push({
+      action: 'find',
+      text: 'Find work',
+      label: 'Find work',
+      expanded: finderOpen,
+      marks: { 'data-find-work': '' },
+      run: onFindWork,
+    })
+  const every = [back, ...tools]
+
+  const spec = JSON.stringify({
+    back: { action: back.action, text: back.text, label: back.label },
+    tone: barTone(binding, failed),
+    title: `❯ ${binding.command}`,
+    detail: barDetail(binding, revealStatus),
+    tools: tools.map(({ action, text, label, pressed, expanded }) => ({
+      action,
+      text,
+      label,
+      pressed,
+      expanded,
+    })),
+  })
+  const latest = useRef(spec)
+  useLayoutEffect(() => {
+    latest.current = spec
+    handle.current?.set_bar(spec)
+  }, [spec])
+  useEffect(() => {
+    let stopped = false
+    void loadWasm()
+      .then((wasm) => {
+        if (stopped) return
+        const mounted = wasm.mount_bar(id)
+        handle.current = mounted
+        mounted.on_layout((value: string) => {
+          if (!stopped)
+            setControls((JSON.parse(value) as { controls: BarControl[] }).controls)
+        })
+        mounted.set_bar(latest.current)
+      })
+      .catch((error: unknown) => {
+        if (!stopped) console.error('Could not mount the workspace bar', error)
+      })
+    return () => {
+      stopped = true
+      handle.current?.free()
+      handle.current = undefined
+    }
+  }, [id])
+
   return (
     <div
       data-slot="originating-work-strip"
@@ -75,103 +232,45 @@ export function OriginatingWorkStrip({
       data-work-identity={workIdentityKey(binding)}
       data-work-mode={binding.mode}
       data-design-id="originating-work-strip"
-      className="flex min-h-9 shrink-0 items-center gap-2 border-b border-term-line bg-term px-2.5 text-term-ink"
+      className="relative h-[1lh] shrink-0 bg-term"
     >
-      <button
-        type="button"
-        data-return-conversation=""
-        data-design-id="return-to-conversation"
-        onClick={onReturn}
-        className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
-      >
-        <Icon.ChevronLeft className="size-3.5 shrink-0" />
-        <span>Conversation</span>
-      </button>
-
-      <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-term-line" />
-
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-2 shrink-0 rounded-full',
-            failed ? 'bg-term-error' : STATUS_DOT[binding.mode],
-          )}
-        />
-        <span className="truncate font-medium text-term-bright">
-          ❯ {binding.command}
-        </span>
-        <span
-          className={cn(
-            'shrink-0 text-xs',
-            failed ? 'text-term-error' : 'text-term-muted',
-          )}
-        >
-          {modeLabel}
-        </span>
-      </span>
-
-      <div className="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          aria-label={isCopied ? 'Copied' : 'Copy command and output'}
-          onClick={() =>
-            void copyToClipboard(
-              copiedText({
-                command: binding.command,
-                stdout: binding.stdout,
-                stderr: binding.stderr,
-              }),
-            )
-          }
-          className="inline-flex min-h-7 min-w-7 cursor-pointer items-center justify-center rounded-md px-1.5 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
-        >
-          {isCopied ? (
-            <Icon.Copied className="size-3.5" />
-          ) : (
-            <Icon.Copy className="size-3.5" />
-          )}
-        </button>
-        {onOpenBeside && (
+      <CellProbe />
+      <div
+        id={id}
+        data-terminal-grid=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+      />
+      <p className="sr-only">
+        ❯ {binding.command}, {modeLabel}
+      </p>
+      {every.map((tool) => {
+        const bounds = controls?.find((c) => c.action === tool.action)?.bounds
+        return (
           <button
+            key={tool.action}
             type="button"
-            data-open-beside=""
-            data-design-id="open-beside-action"
-            aria-pressed={secondPaneOpen}
-            onClick={onOpenBeside}
-            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-pressed:bg-term-raised motion-reduce:transition-none"
-          >
-            <Icon.Compare className="size-3.5 shrink-0" />
-            <span>
-              {secondPaneLabel ?? (secondPaneOpen ? 'Close split' : 'Open beside')}
-            </span>
-          </button>
-        )}
-        {onOpenArtifact && (
-          <button
-            type="button"
-            data-open-artifact=""
-            data-design-id="open-artifact-action"
-            aria-pressed={artifactOpen}
-            onClick={onOpenArtifact}
-            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus aria-pressed:bg-term-raised motion-reduce:transition-none"
-          >
-            <Icon.File className="size-3.5 shrink-0" />
-            <span>{artifactLabel ?? (artifactOpen ? 'Hide file' : 'Open file')}</span>
-          </button>
-        )}
-        {onFindWork && (
-          <button
-            type="button"
-            data-find-work=""
-            aria-expanded={finderOpen}
-            onClick={onFindWork}
-            className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-term-ink transition-colors hover:bg-term-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
-          >
-            <span>Find work</span>
-          </button>
-        )}
-      </div>
+            {...tool.marks}
+            aria-label={tool.label}
+            aria-pressed={tool.pressed}
+            aria-expanded={tool.expanded}
+            onClick={tool.run}
+            style={
+              bounds && {
+                left: bounds.x,
+                top: bounds.y,
+                width: bounds.width,
+                height: bounds.height,
+              }
+            }
+            className={
+              bounds
+                ? 'absolute z-10 cursor-pointer overflow-hidden outline-none focus-visible:outline-1 focus-visible:outline-offset-[-1px] focus-visible:outline-term-sage'
+                : 'sr-only'
+            }
+          />
+        )
+      })}
     </div>
   )
 }
@@ -267,7 +366,7 @@ export function WorkspaceOriginHeader() {
       {needsRetainedOutput && (
         <RetainedCommandView
           binding={originatingWork}
-          className="max-h-56 shrink-0 border-b border-term-line"
+          className="max-h-56 shrink-0"
         />
       )}
     </div>

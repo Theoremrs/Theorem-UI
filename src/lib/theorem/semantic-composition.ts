@@ -293,7 +293,10 @@ const asText = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined
 
 const escapeTableCell = (value: string): string =>
-  value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  value
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ')
 
 function formatColumnHeader(column: JsonRecord): string {
   const label = asText(column.label)?.trim() ?? ''

@@ -1210,6 +1210,144 @@
         "body": "raw"
       },
       "paste": {}
+    },
+    {
+      "kind": "transclusion",
+      "stableId": "blk.transclusion.v1",
+      "class": {
+        "class": "projection",
+        "edit": "read_only"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Transclusion",
+        "icon": "embed"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.transclusion",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "transclusion",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": {
+              "reference": {
+                "target": "document"
+              }
+            },
+            "required": true
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "collection_view",
+      "stableId": "blk.collection-view.v1",
+      "class": {
+        "class": "projection",
+        "edit": "read_only"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Collection view",
+        "icon": "table"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.collection_view",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "collection_view",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": {
+              "reference": {
+                "target": "collection_or_view"
+              }
+            },
+            "required": true
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "artifact",
+      "stableId": "blk.artifact.v1",
+      "class": {
+        "class": "projection",
+        "edit": "read_only"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Artifact",
+        "icon": "artifact"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.artifact",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "artifact",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": {
+              "reference": {
+                "target": "artifact"
+              }
+            },
+            "required": true
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
     }
   ],
   "toolbox": [

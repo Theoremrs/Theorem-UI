@@ -890,6 +890,7 @@ export const AssistantMessageContent: FC<{ speaker?: string }> = ({
         data-appearance-part="prose-track"
         data-appearance-id={`${messageId}:prose`}
         data-appearance-recipe="prose"
+        data-cdf-role="body"
         {...appearancePair('primary', 'assistant-reading')}
         className="appearance-assistant-prose text-foreground wrap-break-word"
       >

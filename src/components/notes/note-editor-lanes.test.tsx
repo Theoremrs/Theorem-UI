@@ -1,5 +1,5 @@
 // SOURCING: bun:test over happy-dom with the workspace render harness (test/workspace), the Documents v2 fake (blocks/fake-vault) behind the real SDK client with a GraphQL route for the Data door's dataView, and the editor's own plugin list (noteEditorPlugins) to reach its view, as blocks/block-views.test.tsx does. The lanes' plugins are each tested in their own files; this checks that the note editor loads them. NP-AI-01, NP-QUERY-06, NP-TASK-04, NP-MEDIA-02, NP-MEDIA-03
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import { Plugin } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { $prose } from '@milkdown/kit/utils'
@@ -13,6 +13,7 @@ import { theoremLinkApi } from './editor/link-api'
 import { highlightBlockPlugin } from './media/highlight-blocks'
 import { mediaPastePlugin } from './media/media-paste'
 import { NoteEditor, noteEditorPlugins } from './note-editor'
+import * as engineNote from './engine/engine-note'
 import { useBlockRegistry } from './blocks/registry'
 import {
   QUERY_BLOCK,
@@ -21,6 +22,10 @@ import {
 } from './queries/query-block'
 import { taskLiveKey } from './tasks/task-live-plugin'
 
+// These are the Markdown editor's lanes (the artifact/legacy surface). An
+// ordinary note now opens in the block editor, so this file keeps the Markdown
+// path explicitly rather than depending on a note's canonical layout.
+const markdownLanes = spyOn(engineNote, 'isEngineNote').mockReturnValue(false)
 const original = { ...theoremLinkApi }
 let uninstallQuery: () => void = () => undefined
 let pageFetch: typeof window.fetch
@@ -42,6 +47,7 @@ beforeAll(() => {
     uninstallQuery = registerQueryBlock()
 })
 afterAll(() => {
+  markdownLanes.mockRestore()
   Object.assign(theoremLinkApi, original)
   uninstallQuery()
 })

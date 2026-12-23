@@ -126,28 +126,49 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
   const uploads = new Map<string, Response>()
   // What goes up is in the Library a project picks its documents from.
   const added: LibraryItem[] = []
-  const snapshot = async (documentId: string) => {
+  // One snapshot per document and current text: the document read and the
+  // editor's bootstrap must name the same canonical bytes and revision. Keyed
+  // by id so an edit replaces its entry instead of growing the story's cache.
+  const snapshots = new Map<
+    string,
+    { markdown: string; snapshot: ReturnType<typeof documentSnapshot> }
+  >()
+  const snapshot = (documentId: string) => {
     const markdown = notes.get(documentId)
-    return markdown === undefined
-      ? undefined
-      : documentSnapshot(
-          documentId,
-          markdown,
-          now,
-          documentId.startsWith('doc_gray_scott')
-            ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
-            : documentId === 'doc_gradient_descent'
-              ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
-              : documentId.startsWith('doc_kit_')
-              ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
-              : undefined,
-        )
+    if (markdown === undefined) return undefined
+    const cached = snapshots.get(documentId)
+    if (cached?.markdown === markdown) return cached.snapshot
+    const pending = documentSnapshot(
+      documentId,
+      markdown,
+      now,
+      documentId.startsWith('doc_gray_scott')
+        ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
+        : documentId === 'doc_gradient_descent'
+          ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
+          : documentId.startsWith('doc_kit_')
+          ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
+          : undefined,
+    )
+    snapshots.set(documentId, { markdown, snapshot: pending })
+    return pending
+  }
+  // One read path for a document, so the editor's snapshot sees the same
+  // runtime-app and notebook answers as the document read.
+  const readDocument = async (documentId: string) => {
+    if (options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT)
+      return runtimeAppDocument()
+    // A notebook's saved document is the head a hosted view reads (D7).
+    const notebook = NOTEBOOK_DOCUMENTS[documentId]
+    if (notebook) return notebookDocument(documentId, notebook.notebook)
+    return (await snapshot(documentId)) ?? missing()
   }
   const missing = () => new Response(null, { status: 404 })
   const bump = (next: Partial<Review>) => {
     review = { ...review, ...next, revision: review.revision + 1 }
     return review
   }
+  const sessionGraph = sessionGraphRoutes(now)
   return {
     ...(options.projectInventory
       ? {
@@ -210,17 +231,14 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       // Formal's shipped text moved after the settings story's edit of it.
       updatesAvailable: ['theorem.style.formal'],
     }),
-    ...sessionGraphRoutes(now),
+    ...sessionGraph,
     // Link-preview metadata for the response stories' fixture sources: the
     // first resolves (a full preview), the second fails (the Sources row).
     'GET /api/link-preview/v1/*': (_params, request) => {
       const url = new URL(request.url).searchParams.get('url') ?? ''
-      let host = ''
-      try {
-        host = new URL(url).hostname
-      } catch {
-        host = ''
-      }
+      // Match the fixture's host exactly: a substring of the whole URL would
+      // also match that host anywhere in the path or query.
+      const host = URL.canParse(url) ? new URL(url).hostname : ''
       if (host === 'notes.example.com')
         return {
           href: url,
@@ -429,14 +447,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(documentId, await writtenMarkdown(request))
       return { document: (await snapshot(documentId))?.summary }
     },
-    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) => {
+    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) =>
+      readDocument(decodeURIComponent(documentId)),
+    // The block editor bootstraps its Automerge page here, not from the read above.
+    [`GET /api/documents/v2/documents/:documentId/snapshot`]: async ({ documentId = '' }) =>
+      readDocument(decodeURIComponent(documentId)),
+    // A story document does not change under the editor: the poll is answered
+    // with no bytes and the cursor it asked from, at the same revision.
+    [`GET /api/documents/v2/documents/:documentId/updates`]: async (
+      { documentId = '' },
+      request,
+    ) => {
       const id = decodeURIComponent(documentId)
-      if (options.runtimeApp && id === RUNTIME_APP_DOCUMENT)
-        return runtimeAppDocument()
-      // A notebook's saved document is the head a hosted view reads (D7).
-      const notebook = NOTEBOOK_DOCUMENTS[id]
-      if (notebook) return notebookDocument(id, notebook.notebook)
-      return (await snapshot(id)) ?? missing()
+      const current = await readDocument(id)
+      if (current instanceof Response) return current
+      return {
+        schema: 'theorem-document/2',
+        documentId: id,
+        updateBase64: '',
+        versionVectorBase64: new URL(request.url).searchParams.get('since') ?? '',
+        revision: current.summary.revision,
+      }
     },
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)
@@ -579,8 +610,35 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
         ? outputsAnswer(document.sourceRevision, document.runs, request)
         : missing()
     },
-    'POST /api/environment/v1/tools/:name/call': async ({ name = '' }, request) => {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    'POST /api/environment/v1/tools/:name/call': async (params, request) => {
+      const { name = '' } = params
+      const body = (await request.clone().json().catch(() => ({}))) as Record<string, unknown>
+      // Saved session graphs keep their own fixture: this route replaces the
+      // one sessionGraphRoutes declares, so it hands their actions back.
+      const sessionGraphs = sessionGraph['POST /api/environment/v1/tools/:name/call']!
+      if (
+        (name === 'programmable_graph' || name === 'programmable_graph_apply') &&
+        typeof body.action === 'string' &&
+        body.action.endsWith('_session_graph')
+      )
+        return sessionGraphs(params, request)
+      if (name === 'programmable_graph' && body.action === 'list') {
+        const listed = (await sessionGraphs(params, request)) as {
+          result?: { session_graphs?: unknown }
+        }
+        return {
+          ok: true,
+          result: {
+            catalog: { entries: [] },
+            entries: [],
+            programs: [],
+            proposals: [],
+            tables: [],
+            versions: [],
+            session_graphs: listed.result?.session_graphs ?? [],
+          },
+        }
+      }
       if (name === 'programmable_graph') {
         if (body.action === 'validate_edge') {
           return { ok: true, result: { status: 'compatible' } }

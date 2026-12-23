@@ -55,6 +55,7 @@ import {
 } from './notes-tools'
 import type { ToolSubject } from './notes-tools'
 import { OpenNote } from './open-note'
+import { ShownOnce } from './shown-once'
 import {
   documentOfPane,
   LAYOUT_KEY,
@@ -101,14 +102,16 @@ const ShellActions = createContext<ReactNode>(null)
 const ToolSubjectContext = createContext<ToolSubject | undefined>(undefined)
 
 /** A tool's pane: its registered component, acting on the subject. */
-function ToolPane({ params }: IDockviewPanelProps<{ key: string }>) {
+function ToolPane({ api, params }: IDockviewPanelProps<{ key: string }>) {
   const tool = useNotesTools((s) => s.tools.get(params.key))
   const subject = useContext(ToolSubjectContext)
   if (!tool || !subject) return null
   const Tool = tool.component
   return (
     <div className="h-full min-h-0 overflow-y-auto">
-      <Tool subject={subject} />
+      <ShownOnce api={api}>
+        <Tool subject={subject} />
+      </ShownOnce>
     </div>
   )
 }
@@ -180,7 +183,7 @@ function NoteTab({
       data-pinned={pinned || undefined}
       className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
-      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate">
+      <span data-cdf-role="body" className="max-w-[16rem] min-w-0 truncate text-md">
         {title}
       </span>
       {note && (

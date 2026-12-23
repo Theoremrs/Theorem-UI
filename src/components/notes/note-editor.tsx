@@ -687,19 +687,19 @@ export function NoteEditor({
         note={note}
         className={className}
         paneKey={toolsKey}
-        // A Theorem without the engine's routes cannot open the blocks: the
-        // note's Markdown projection is still shown, read-only, as it was
-        // before the engine took block trees.
+        // An empty read-only projection looks like a working blank editor.
         fallback={
-          <HostObjectContext value={host}>
-            <MarkdownBlocks
-              markdown={note.markdown}
-              editable={false}
-              onChange={() => undefined}
-              exclude={note.documentId}
-              documentId={note.documentId}
-            />
-          </HostObjectContext>
+          note.markdown.trim() ? (
+            <HostObjectContext value={host}>
+              <MarkdownBlocks
+                markdown={note.markdown}
+                editable={false}
+                onChange={() => undefined}
+                exclude={note.documentId}
+                documentId={note.documentId}
+              />
+            </HostObjectContext>
+          ) : null
         }
       />
     )

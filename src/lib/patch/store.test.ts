@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { TheoremError, TheoremTimeoutError } from '@theoremharness/sdk'
 import { createLocalHost } from './local-host'
 import { createPatchStore } from './store'
 import type { PatchStore } from './store'
@@ -396,3 +397,1152 @@ describe('patch store', () => {
     expect(listed()).toBeUndefined()
   })
 })
+
+test('admitted edits drain in order after disposal', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await gate.promise
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load(SEED.id)
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  const settled = store.getState().settled()
+  store.getState().dispose()
+  gate.resolve()
+  expect(
+    await Promise.race([
+      settled.then(() => true),
+      Bun.sleep(100).then(() => false),
+    ]),
+  ).toBe(true)
+  const result = await host.send({ action: 'get', patch_id: SEED.id })
+  expect(result.result === 'patch' && result.view.revision).toBe(3)
+})
+
+test('loading a new view waits for admitted edits and ignores the superseded load', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const editGate = Promise.withResolvers<void>()
+  const oldLoadStarted = Promise.withResolvers<void>()
+  const oldLoadGate = Promise.withResolvers<void>()
+  let holdOldLoad = false
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await editGate.promise
+      if (
+        request.action === 'get' &&
+        request.patch_id === 'p1' &&
+        holdOldLoad
+      ) {
+        oldLoadStarted.resolve()
+        await oldLoadGate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  const run = store.getState().run('a')
+  const share = store.getState().share(true)
+  holdOldLoad = true
+  const reopen = store.getState().load('p1')
+  editGate.resolve()
+  await oldLoadStarted.promise
+  await store.getState().load('p2')
+  oldLoadGate.resolve()
+  await Promise.all([reopen, run, share])
+  expect(store.getState().view?.patch.id).toBe('p2')
+  expect(
+    host.requests.filter(
+      ({ action }) => action === 'run' || action === 'publish',
+    ),
+  ).toEqual([])
+  const old = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(old.result === 'patch' && old.view.revision).toBe(3)
+})
+
+test('disposing resolves run waiters and ignores a pending poll response', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const polling = Promise.withResolvers<void>()
+  const pollGate = Promise.withResolvers<void>()
+  const pollReturned = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    pollMs: 0,
+    send: async (request) => {
+      const result = await host.send(request)
+      if (request.action === 'run_status') {
+        polling.resolve()
+        await pollGate.promise
+        pollReturned.resolve()
+      }
+      return result
+    },
+  })
+  stores.push(store)
+  await store.getState().load(SEED.id)
+  const runId = await store.getState().run('t')
+  if (!runId) throw new Error('expected a run id')
+  const done = store.getState().runDone(runId)
+  await polling.promise
+  store.getState().dispose()
+  expect(await Promise.race([done.then(() => true), Bun.sleep(250).then(() => false)])).toBe(true)
+  pollGate.resolve()
+  await pollReturned.promise
+  await store.getState().load(SEED.id)
+  expect(store.getState().runs).toEqual({})
+  expect(store.getState().lastRun).toEqual({})
+})
+
+test('a new store waits for the closed canvas, scoped to its patch and transport', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const gate = Promise.withResolvers<void>()
+  const send = async (request: PatchRequest) => {
+    if (request.action === 'edit') await gate.promise
+    return host.send(request)
+  }
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  const otherPatch = createPatchStore({ send })
+  const otherAuthority = createPatchStore({
+    send: (request) => host.send(request),
+  })
+  stores.push(outgoing, reopened, otherPatch, otherAuthority)
+  await outgoing.getState().load('p1')
+  outgoing
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['first'] },
+    ])
+  outgoing
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Second {{in}}',
+      },
+    ])
+  outgoing.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  try {
+    await Promise.all([
+      otherPatch.getState().load('p2'),
+      otherAuthority.getState().load('p1'),
+    ])
+    expect(otherPatch.getState().view?.patch.id).toBe('p2')
+    expect(otherAuthority.getState().view?.revision).toBe(1)
+    expect(reopened.getState().loading).toBe(true)
+    expect(reopened.getState().view).toBeUndefined()
+  } finally {
+    gate.resolve()
+    await opening
+  }
+  expect(reopened.getState().view?.revision).toBe(3)
+  expect(reopened.getState().error).toBeUndefined()
+})
+
+test('a remount waiting on a failed save displays the refusal and reads the actual revision', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const send = async (request: PatchRequest): Promise<PatchResponse> => {
+    if (request.action !== 'edit') return host.send(request)
+    await gate.promise
+    return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+  }
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  stores.push(outgoing, reopened)
+  await outgoing.getState().load('p1')
+  outgoing
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['unsaved'] },
+    ])
+  outgoing.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  await Promise.resolve()
+  gate.resolve()
+  await opening
+  expect(reopened.getState().view?.revision).toBe(1)
+  expect(reopened.getState().error).toBe('Save refused')
+})
+
+test('late reopen reports a refused save once and isolates other canvases and transports', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const send = async (request: PatchRequest): Promise<PatchResponse> =>
+    request.action === 'edit'
+      ? { result: 'refused', code: 'not_allowed', message: 'private diagnostic' }
+      : host.send(request)
+  const outgoing = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  const other = createPatchStore({ send })
+  const unrelated = createPatchStore({ send: host.send })
+  stores.push(outgoing, reopened, other, unrelated)
+  await outgoing.getState().load('p1')
+  outgoing.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: [] }])
+  outgoing.getState().dispose()
+  await outgoing.getState().settled()
+  await Promise.all([other.getState().load('p2'), unrelated.getState().load('p1')])
+  expect(other.getState().error).toBeUndefined()
+  expect(unrelated.getState().error).toBeUndefined()
+  await reopened.getState().load('p1')
+  expect(reopened.getState().error).toBe('Some canvas edits were not saved. The saved canvas is shown.')
+  expect(reopened.getState().view?.revision).toBe(1)
+  reopened.getState().clearError()
+  await reopened.getState().load('p1')
+  expect(reopened.getState().error).toBeUndefined()
+})
+
+test('a refused batch blocks queued run and share even when a later edit saves', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let count = 0
+  const store = createPatchStore({
+    send: async (request): Promise<PatchResponse> => {
+      if (request.action === 'edit' && ++count === 2) {
+        await gate.promise
+        return { result: 'refused', code: 'not_allowed', message: 'Save refused' }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['saved'] }])
+  await store.getState().settled()
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['refused'] }])
+  store.getState().edit([{ edit: 'set_param', node_id: 't', name: 'template', value: 'Saved {{in}}' }])
+  const run = store.getState().run('t')
+  const share = store.getState().share(true)
+  gate.resolve()
+  await Promise.all([run, share])
+  expect(host.requests.some(({ action }) => action === 'run' || action === 'publish')).toBe(false)
+  expect(store.getState().view?.revision).toBe(3)
+  expect(store.getState().undoStack).toHaveLength(1)
+  expect(store.getState().redoStack).toEqual([])
+  store.getState().clearError()
+  await store.getState().share(true)
+  expect(host.requests.some(({ action }) => action === 'publish')).toBe(true)
+})
+
+test('catalog resets on canvas switch and ignores the prior opening reply', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  host.seed({ ...SEED, id: 'p2' })
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let hold = false
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'catalog' && hold) {
+        started.resolve()
+        await gate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  await store.getState().loadCatalog()
+  expect(store.getState().catalog.length).toBeGreaterThan(0)
+  hold = true
+  const oldCatalog = store.getState().loadCatalog()
+  await started.promise
+  await store.getState().load('p2')
+  expect(store.getState().catalog).toEqual([])
+  gate.resolve()
+  await oldCatalog
+  expect(store.getState().view?.patch.id).toBe('p2')
+  expect(store.getState().catalog).toEqual([])
+  hold = false
+  await store.getState().loadCatalog()
+  expect(store.getState().catalog.length).toBeGreaterThan(0)
+})
+
+test('a refused forward edit never sends an Undo over a competing writer', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let first = true
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit' && first) {
+        first = false
+        await gate.promise
+        return {
+          result: 'refused',
+          code: 'not_allowed',
+          message: 'Save refused',
+        }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Refused' }])
+  store.getState().undo()
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Independently saved' }],
+  })
+  gate.resolve()
+  await store.getState().settled()
+  const latest = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(latest.result === 'patch' && latest.view.patch.title).toBe(
+    'Independently saved',
+  )
+  expect(
+    host.requests.filter((request) => request.action === 'edit'),
+  ).toHaveLength(1)
+})
+
+test('a declined Undo drops queued Redo but drains an unrelated edit after disposal', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let count = 0
+  const send = async (request: PatchRequest): Promise<PatchResponse> => {
+    if (request.action === 'edit' && ++count === 2) {
+      await gate.promise
+      return { result: 'refused', code: 'not_allowed', message: 'Undo refused' }
+    }
+    return host.send(request)
+  }
+  const store = createPatchStore({ send })
+  const reopened = createPatchStore({ send })
+  stores.push(store, reopened)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  await store.getState().settled()
+  store.getState().undo()
+  store.getState().redo()
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Independent {{in}}',
+      },
+    ])
+  store.getState().dispose()
+  const opening = reopened.getState().load('p1')
+  expect(reopened.getState().loading).toBe(true)
+  gate.resolve()
+  await opening
+  expect(reopened.getState().view?.revision).toBe(3)
+  expect(reopened.getState().error).toBe('Undo refused')
+  expect(count).toBe(3)
+  expect(store.getState().confirmed?.patch.title).toBe('Saved')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 't')?.params
+      ?.template,
+  ).toBe('Independent {{in}}')
+  expect(store.getState().redoStack).toEqual([])
+})
+
+test('Undo refreshes a competing head without replaying its inverse', async () => {
+  const { host, store } = await open()
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  await store.getState().settled()
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Competing head' }],
+  })
+  store.getState().undo()
+  await store.getState().settled()
+  expect(store.getState().confirmed?.patch.title).toBe('Competing head')
+  expect(store.getState().confirmed?.revision).toBe(3)
+  expect(store.getState().error).toContain('history step was not applied')
+  expect(
+    host.requests.filter((request) => request.action === 'edit'),
+  ).toHaveLength(3)
+})
+
+test('queued successful edit, Undo and Redo settle in order', async () => {
+  const { host, store } = await open()
+  store.getState().edit([{ edit: 'set_title', title: 'Saved' }])
+  store.getState().undo()
+  store.getState().redo()
+  await store.getState().settled()
+  expect(store.getState().confirmed?.patch.title).toBe('Saved')
+  expect(store.getState().confirmed?.revision).toBe(4)
+  expect(
+    host.requests.flatMap((request) =>
+      request.action === 'edit' ? [request.base_revision] : [],
+    ),
+  ).toEqual([1, 2, 3])
+})
+
+test('a stale forward edit with queued Undo cannot overwrite another writer or report success', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let first = true
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit' && first) {
+        first = false
+        await gate.promise
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Undone draft' }])
+  store.getState().undo()
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 't',
+        name: 'template',
+        value: 'Independent {{in}}',
+      },
+    ])
+  const run = store.getState().run('t')
+  const share = store.getState().share(true)
+  const save = store
+    .getState()
+    .waitForSave()
+    .then(
+      () => 'success',
+      (error: unknown) => String(error),
+    )
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [{ edit: 'set_title', title: 'Competing title' }],
+  })
+  gate.resolve()
+  await Promise.all([run, share])
+  expect(await save).toContain('history step was not applied')
+  expect(store.getState().error).toContain('history step was not applied')
+  expect(
+    host.requests.some(
+      ({ action }) => action === 'run' || action === 'publish',
+    ),
+  ).toBe(false)
+  const latest = await host.send({ action: 'get', patch_id: 'p1' })
+  expect(latest.result === 'patch' && latest.view.patch.title).toBe(
+    'Competing title',
+  )
+  expect(
+    latest.result === 'patch' &&
+      latest.view.patch.nodes.find(({ id }) => id === 't')?.params?.template,
+  ).toBe('Independent {{in}}')
+})
+
+test('a delayed kickoff settlement does not promote output across an optimistic input edit', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const kickoff = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const editGate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await editGate.promise
+      const reply = await host.send(request)
+      if (request.action === 'run' && reply.result === 'run') {
+        let result = reply
+        while (!result.run.done) {
+          await Bun.sleep(1)
+          const poll = await host.send({ action: 'run_status', run_id: result.run.run_id })
+          if (poll.result !== 'run') throw new Error('expected run')
+          result = poll
+        }
+        kickoff.resolve()
+        await release.promise
+        return result
+      }
+      return reply
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  const run = store.getState().run('t')
+  await kickoff.promise
+  store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['new'] }])
+  release.resolve()
+  await run
+  try {
+    expect(store.getState().view?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().confirmed?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().lastRun.t).toBeUndefined()
+  } finally {
+    editGate.resolve()
+    await store.getState().settled()
+  }
+})
+
+for (const delivery of ['run_status', 'cancel'] as const) {
+  test(`a delayed ${delivery} settlement cannot replace an acknowledged edit when refresh fails`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const received = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let failRefresh = false
+    const store = createPatchStore({
+      pollMs: delivery === 'cancel' ? 60_000 : 0,
+      send: async (request) => {
+        if (request.action === 'get' && failRefresh) throw new Error('Refresh failed')
+        if (request.action === delivery) {
+          for (;;) {
+            const response = await host.send({ action: 'run_status', run_id: request.run_id })
+            if (response.result === 'run' && response.run.done) {
+              received.resolve()
+              await release.promise
+              return response
+            }
+            await Bun.sleep(1)
+          }
+        }
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('t')
+    if (!runId) throw new Error('Expected a run')
+    const done = store.getState().runDone(runId)
+    const cancel = delivery === 'cancel' ? store.getState().cancel('t') : undefined
+    await received.promise
+    store.getState().edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['new'] }])
+    await store.getState().settled()
+    failRefresh = true
+    release.resolve()
+    await Promise.all([done, cancel])
+    expect(store.getState().confirmed?.revision).toBe(2)
+    expect(store.getState().view?.status.t?.freshness).not.toBe('current')
+    expect(store.getState().lastRun.t).toBeUndefined()
+    expect(store.getState().running).toEqual({})
+    expect(store.getState().error).toBe('Refresh failed')
+  })
+}
+
+for (const remote of [
+  'same field',
+  'removed owner',
+  'unrelated title',
+] as const) {
+  test(`an items replacement only rebases over an unchanged owner field: ${remote}`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const gate = Promise.withResolvers<void>()
+    const store = createPatchStore({
+      send: async (request) => {
+        if (request.action === 'edit') await gate.promise
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    store
+      .getState()
+      .edit([
+        {
+          edit: 'set_param',
+          node_id: 'a',
+          name: 'items',
+          value: ['replacement'],
+        },
+      ])
+    const competing: PatchRequest = {
+      action: 'edit',
+      patch_id: 'p1',
+      edits:
+        remote === 'same field'
+          ? [
+              {
+                edit: 'set_param',
+                node_id: 'a',
+                name: 'items',
+                value: ['remote'],
+              },
+            ]
+          : remote === 'removed owner'
+            ? [{ edit: 'remove_node', node_id: 'a' }]
+            : [{ edit: 'set_title', title: 'Remote title' }],
+    }
+    await host.send(competing)
+    const outcome = store
+      .getState()
+      .waitForSave()
+      .then(
+        () => 'saved',
+        (error: unknown) => String(error),
+      )
+    gate.resolve()
+    const result = await outcome
+    const view = store.getState().confirmed
+    const items = view?.patch.nodes.find(({ id }) => id === 'a')?.params?.items
+    if (remote === 'unrelated title') {
+      expect(result).toBe('saved')
+      expect(view?.patch.title).toBe('Remote title')
+      expect(items).toEqual(['replacement'])
+    } else {
+      expect(result).toContain('Items changed')
+      expect(items).toEqual(remote === 'same field' ? ['remote'] : undefined)
+      expect(view?.revision).toBe(2)
+      expect(
+        host.requests.filter(({ action }) => action === 'edit'),
+      ).toHaveLength(2)
+    }
+  })
+}
+
+test('an items replacement depending on a refused queue entry is never dispatched', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  let sent = 0
+  const store = createPatchStore({
+    send: async (request): Promise<PatchResponse> => {
+      if (request.action === 'edit' && ++sent === 1) {
+        await gate.promise
+        return {
+          result: 'refused',
+          code: 'not_allowed',
+          message: 'Save refused',
+        }
+      }
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store
+    .getState()
+    .edit([{ edit: 'set_param', node_id: 'a', name: 'items', value: ['held'] }])
+  store
+    .getState()
+    .edit([
+      { edit: 'set_param', node_id: 'a', name: 'items', value: ['dependent'] },
+    ])
+  store.getState().edit([{ edit: 'set_title', title: 'Independent' }])
+  gate.resolve()
+  await store.getState().settled()
+  expect(sent).toBe(2)
+  expect(store.getState().confirmed?.patch.title).toBe('Independent')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 'a')?.params
+      ?.items,
+  ).toEqual(['a cat'])
+})
+
+test('an items replacement checks its preimage after an earlier unrelated edit rebases', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const gate = Promise.withResolvers<void>()
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'edit') await gate.promise
+      return host.send(request)
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  store.getState().edit([{ edit: 'set_title', title: 'Local title' }])
+  store
+    .getState()
+    .edit([
+      {
+        edit: 'set_param',
+        node_id: 'a',
+        name: 'items',
+        value: ['local replacement'],
+      },
+    ])
+  await host.send({
+    action: 'edit',
+    patch_id: 'p1',
+    edits: [
+      {
+        edit: 'set_param',
+        node_id: 'a',
+        name: 'items',
+        value: ['competing items'],
+      },
+    ],
+  })
+  const outcome = store
+    .getState()
+    .waitForSave()
+    .then(
+      () => 'saved',
+      (error: unknown) => String(error),
+    )
+  gate.resolve()
+  expect(await outcome).toContain('Items changed')
+  expect(store.getState().confirmed?.patch.title).toBe('Local title')
+  expect(
+    store.getState().confirmed?.patch.nodes.find(({ id }) => id === 'a')?.params
+      ?.items,
+  ).toEqual(['competing items'])
+  expect(store.getState().confirmed?.revision).toBe(3)
+})
+
+for (const scenario of [
+  'lost',
+  'retained',
+  'read failed',
+  'cancel',
+  'reload',
+  'pending edit',
+] as const) {
+  test(`unknown_run reconciles streamed output: ${scenario}`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const save = Promise.withResolvers<void>()
+    const prior = {
+      freshness: 'stale' as const,
+      outputs: {
+        out: [
+          {
+            kind: 'text/plain',
+            body: { at: 'inline' as const, value: 'prior' },
+          },
+        ],
+      },
+    }
+    const streamed = {
+      freshness: 'current' as const,
+      key: 'same',
+      outputs: {
+        out: [
+          {
+            kind: 'text/plain',
+            body: { at: 'inline' as const, value: 'streamed' },
+          },
+        ],
+      },
+    }
+    const retained = { ...streamed, outputs: prior.outputs }
+    const lost = {
+      result: 'refused',
+      code: 'unknown_run',
+      message: 'Run unavailable',
+    } as const
+    let reads = 0
+    const store = createPatchStore({
+      pollMs: 0,
+      send: async (request): Promise<PatchResponse> => {
+        if (request.action === 'get') {
+          reads++
+          if (reads > 1 && scenario === 'read failed')
+            throw new Error('Read failed')
+          const found = await host.send(request)
+          if (found.result !== 'patch') return found
+          return {
+            ...found,
+            view: {
+              ...found.view,
+              status: {
+                ...found.view.status,
+                t: reads > 1 && scenario === 'retained' ? retained : prior,
+              },
+            },
+          }
+        }
+        if (request.action === 'run')
+          return {
+            result: 'run',
+            run: {
+              run_id: 'test-run',
+              patch_id: 'p1',
+              done: false,
+              last_seq: 2,
+              events: [
+                {
+                  seq: 1,
+                  node_id: 't',
+                  phase: 'done',
+                  settled: {
+                    node_id: 't',
+                    state: 'done',
+                    key: streamed.key,
+                    outputs: streamed.outputs,
+                    elapsed_ms: 0,
+                  },
+                },
+                { seq: 2, node_id: 'g', phase: 'started' },
+              ],
+            },
+          }
+        if (request.action === 'edit') await save.promise
+        if (request.action === 'cancel') return lost
+        if (request.action === 'run_status') {
+          entered.resolve()
+          await release.promise
+          return lost
+        }
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('g')
+    const done = store.getState().runDone(runId!)
+    await entered.promise
+    expect(store.getState().view?.status.t).toEqual(streamed)
+    if (scenario === 'pending edit')
+      store.getState().edit([{ edit: 'set_title', title: 'Pending' }])
+    if (scenario === 'cancel') await store.getState().cancel('g')
+    if (scenario === 'reload') await store.getState().load('p1')
+    release.resolve()
+    await done
+    await Bun.sleep(0)
+    expect(reads).toBe(scenario === 'pending edit' ? 1 : 2)
+    expect(store.getState().view?.status.t).toEqual(
+      scenario === 'retained' ? retained : prior,
+    )
+    expect(store.getState().lastRun.t).toBeUndefined()
+    expect(store.getState().running).toEqual({})
+    expect(store.getState().runs).toEqual({})
+    expect(store.getState().error).toBe(
+      scenario === 'reload' ? undefined : lost.message,
+    )
+    save.resolve()
+    await store.getState().settled()
+  })
+}
+
+for (const failure of [
+  'transient',
+  'timeout',
+  'permission',
+  'invalid',
+  'cancelled poll',
+] as const) {
+  test(`poll retry is scoped to a live cursor: ${failure}`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const cursors: Array<number | undefined> = []
+    let kickoffs = 0
+    const store = createPatchStore({
+      pollMs: 0,
+      send: async (request): Promise<PatchResponse> => {
+        const run = {
+          result: 'run',
+          run: {
+            run_id: 'r',
+            patch_id: 'p1',
+            last_seq: 7,
+            events: [],
+            done: request.action === 'cancel',
+          },
+        } as const
+        if (request.action === 'run') {
+          kickoffs++
+          return { ...run, run: { ...run.run, events: [] } }
+        }
+        if (request.action === 'cancel')
+          return { ...run, run: { ...run.run, events: [] } }
+        if (request.action === 'run_status') {
+          cursors.push(request.after_seq)
+          entered.resolve()
+          if (failure === 'cancelled poll') await release.promise
+          if (failure === 'invalid')
+            return { result: 'deleted', patch_id: 'p1' }
+          if (failure === 'timeout')
+            throw new TheoremTimeoutError('Request timed out')
+          throw new TheoremError({
+            statusCode: failure === 'permission' ? 403 : 503,
+          })
+        }
+        return host.send(request)
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('t')
+    const done = store.getState().runDone(runId!)
+    await entered.promise
+    if (failure === 'cancelled poll') await store.getState().cancel('t')
+    release.resolve()
+    await done
+    await Bun.sleep(0)
+    expect(kickoffs).toBe(1)
+    expect(cursors).toEqual(
+      failure === 'transient' || failure === 'timeout' ? [7, 7] : [7],
+    )
+    expect(store.getState().error === undefined).toBe(
+      failure === 'cancelled poll',
+    )
+  })
+}
+
+test('a completed readback replaces same-key streamed output and clears its lastRun', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  let reads = 0
+  const output = (value: string) => ({
+    out: [{ kind: 'text/plain', body: { at: 'inline' as const, value } }],
+  })
+  const store = createPatchStore({
+    send: async (request) => {
+      if (request.action === 'run')
+        return {
+          result: 'run',
+          run: {
+            run_id: 'r',
+            patch_id: 'p1',
+            done: true,
+            last_seq: 1,
+            events: [
+              {
+                seq: 1,
+                node_id: 't',
+                phase: 'done',
+                settled: {
+                  node_id: 't',
+                  state: 'done',
+                  key: 'same',
+                  outputs: output('stream'),
+                  elapsed_ms: 0,
+                },
+              },
+            ],
+          },
+        }
+      const result = await host.send(request)
+      if (
+        request.action !== 'get' ||
+        result.result !== 'patch' ||
+        ++reads === 1
+      )
+        return result
+      return {
+        ...result,
+        view: {
+          ...result.view,
+          status: {
+            ...result.view.status,
+            t: { freshness: 'current', key: 'same', outputs: output('saved') },
+          },
+        },
+      }
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  await store.getState().run('t')
+  expect(store.getState().view?.status.t?.outputs).toEqual(output('saved'))
+  expect(store.getState().lastRun.t).toBeUndefined()
+})
+
+test('an unknown-run readback cannot roll back a newer settlement', async () => {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(SEED)
+  const waiting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const output = (value: string) => ({
+    out: [{ kind: 'text/plain', body: { at: 'inline' as const, value } }],
+  })
+  let kickoffs = 0
+  let reads = 0
+  const store = createPatchStore({
+    pollMs: 0,
+    send: async (request) => {
+      if (request.action === 'run') {
+        const newer = ++kickoffs === 2
+        return {
+          result: 'run',
+          run: {
+            run_id: newer ? 'new' : 'old',
+            patch_id: 'p1',
+            done: newer,
+            last_seq: 1,
+            events: [
+              {
+                seq: 1,
+                node_id: 't',
+                phase: 'done',
+                settled: {
+                  node_id: 't',
+                  state: 'done',
+                  key: newer ? 'new' : 'old',
+                  outputs: output(newer ? 'new' : 'old'),
+                  elapsed_ms: 0,
+                },
+              },
+            ],
+          },
+        }
+      }
+      if (request.action === 'run_status')
+        return {
+          result: 'refused',
+          code: 'unknown_run',
+          message: 'Run unavailable',
+        }
+      const result = await host.send(request)
+      if (request.action !== 'get' || result.result !== 'patch') return result
+      if (++reads === 2) {
+        waiting.resolve()
+        await release.promise
+        return result
+      }
+      if (reads === 3)
+        return {
+          ...result,
+          view: {
+            ...result.view,
+            status: {
+              ...result.view.status,
+              t: { freshness: 'current', key: 'new', outputs: output('new') },
+            },
+          },
+        }
+      return result
+    },
+  })
+  stores.push(store)
+  await store.getState().load('p1')
+  const old = await store.getState().run('t')
+  const done = store.getState().runDone(old!)
+  await waiting.promise
+  await store.getState().run('t')
+  release.resolve()
+  await done
+  expect(store.getState().view?.status.t?.outputs).toEqual(output('new'))
+  expect(store.getState().lastRun.t?.key).toBe('new')
+})
+
+for (const source of ['readback', 'write'] as const) {
+  test(`only authoritative readback confirms overlapping streamed output: ${source}`, async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(SEED)
+    const waiting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const saved = { freshness: 'current' as const, key: 'shared', outputs: {} }
+    let reads = 0
+    const store = createPatchStore({
+      pollMs: 0,
+      send: async (request): Promise<PatchResponse> => {
+        if (request.action === 'run') {
+          const first =
+            request.target?.target === 'node' && request.target.node_id === 'a'
+          return {
+            result: 'run',
+            run: {
+              run_id: first ? 'a' : 'b',
+              patch_id: 'p1',
+              done: !first,
+              last_seq: first ? 1 : 0,
+              events: first
+                ? [
+                    {
+                      seq: 1,
+                      node_id: 'a',
+                      phase: 'done',
+                      settled: {
+                        node_id: 'a',
+                        state: 'done',
+                        key: saved.key,
+                        outputs: saved.outputs,
+                        elapsed_ms: 0,
+                      },
+                    },
+                  ]
+                : [],
+            },
+          }
+        }
+        if (request.action === 'run_status') {
+          waiting.resolve()
+          await release.promise
+          return { result: 'refused', code: 'unknown_run', message: 'Gone' }
+        }
+        if (
+          request.action === 'get' &&
+          ++reads > (source === 'readback' ? 2 : 1)
+        )
+          throw new Error('Readback failed')
+        const response = await host.send(request)
+        if (
+          response.result === 'patch' &&
+          (request.action === 'edit' || reads === 2)
+        )
+          return {
+            ...response,
+            view: {
+              ...response.view,
+              status: { ...response.view.status, a: saved },
+            },
+          }
+        return response
+      },
+    })
+    stores.push(store)
+    await store.getState().load('p1')
+    const runId = await store.getState().run('a')
+    const done = store.getState().runDone(runId!)
+    await waiting.promise
+    if (source === 'readback') await store.getState().run('t')
+    else {
+      store.getState().edit([{ edit: 'set_title', title: 'Unrelated edit' }])
+      await store.getState().settled()
+    }
+    expect(store.getState().confirmed?.status.a).toEqual(saved)
+    release.resolve()
+    await done
+    expect(store.getState().view?.status.a?.freshness).toBe(
+      source === 'readback' ? 'current' : 'empty',
+    )
+    expect(store.getState().error).toBe('Gone')
+  })
+}

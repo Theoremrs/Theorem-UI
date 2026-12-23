@@ -60,10 +60,10 @@ import type {
 } from 'react'
 import {
   readPersistedViewport,
+  startCanvasViewportOwner,
   useScopedCanvasViews,
-  type CanvasLod,
-  type SavedCanvasSummary,
 } from '@/lib/canvas/scoped-views'
+import type { CanvasLod, SavedCanvasSummary } from '@/lib/canvas/scoped-views'
 import { cn } from '@/lib/utils'
 
 const SharedCanvasProviderContext = createContext(false)
@@ -78,9 +78,20 @@ export function SharedCanvasProvider({ children }: { children: ReactNode }) {
   if (alreadyProvided) {
     return <>{children}</>
   }
+  return <OwnedCanvasProvider>{children}</OwnedCanvasProvider>
+}
+
+function OwnedCanvasProvider({ children }: { children: ReactNode }) {
+  const owner = useScopedCanvasViews((state) => state.owner)
+  const epoch = useScopedCanvasViews((state) => state.epoch)
+  useEffect(() => {
+    void startCanvasViewportOwner()
+  }, [])
+
+  if (owner === undefined) return null
   return (
     <SharedCanvasProviderContext.Provider value={true}>
-      <ReactFlowProvider>{children}</ReactFlowProvider>
+      <ReactFlowProvider key={epoch}>{children}</ReactFlowProvider>
     </SharedCanvasProviderContext.Provider>
   )
 }
@@ -371,23 +382,28 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
   const setFocusedNode = useScopedCanvasViews((s) => s.setFocusedNode)
   const setActiveEditorNode = useScopedCanvasViews((s) => s.setActiveEditorNode)
   const setOutlineMode = useScopedCanvasViews((s) => s.setOutlineMode)
+  const owner = useScopedCanvasViews((s) => s.owner)
+  const epoch = useScopedCanvasViews((s) => s.epoch)
   const viewState = useScopedCanvasViews((s) => s.views[canvasViewId])
 
   // Read any persisted viewport synchronously on initial render so `<ReactFlow defaultViewport>`
   // and `fitView` never hit a mount-order race before `openView` lands.
   const initialPersistedViewport = useMemo(
-    () =>
-      useScopedCanvasViews.getState().views[canvasViewId]?.viewport ??
-      readPersistedViewport(canvasId, canvasViewId),
-    [canvasId, canvasViewId],
+    () => {
+      const view = useScopedCanvasViews.getState().views[canvasViewId]
+      return view?.hasViewport && view.canvasId === canvasId
+        ? view.viewport
+        : readPersistedViewport(canvasId, canvasViewId, owner)
+    },
+    [canvasId, canvasViewId, owner],
   )
 
   useLayoutEffect(() => {
     openView(canvasViewId, canvasId, initialPersistedViewport)
     return () => {
-      closeView(canvasViewId)
+      closeView(canvasViewId, epoch)
     }
-  }, [canvasId, canvasViewId, closeView, initialPersistedViewport, openView])
+  }, [canvasId, canvasViewId, closeView, epoch, initialPersistedViewport, openView])
 
   const lod: CanvasLod = viewState?.lod ?? 'interactive'
   const outlineMode = viewState?.outlineMode ?? false
@@ -397,10 +413,11 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
 
   const handleMoveEnd: OnMoveEnd = useCallback(
     (event, viewport: Viewport) => {
-      setViewport(canvasViewId, viewport)
+      if (epoch !== useScopedCanvasViews.getState().epoch) return
+      setViewport(canvasViewId, viewport, epoch)
       onMoveEnd?.(event, viewport)
     },
-    [canvasViewId, onMoveEnd, setViewport],
+    [canvasViewId, epoch, onMoveEnd, setViewport],
   )
 
   const handleSelectionChange: OnSelectionChangeFunc<TNode, TEdge> = useCallback(
@@ -470,7 +487,11 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
       return { id: node.id, label, kind, status }
     })
 
-  const effectiveDefaultViewport = viewState?.viewport ?? initialPersistedViewport
+  // Opening the scoped view installs a default viewport before React Flow
+  // measures the nodes. Only a restored or completed viewport can skip fit.
+  const effectiveDefaultViewport = viewState?.hasViewport
+    ? viewState.viewport
+    : initialPersistedViewport
   const effectiveFitView = fitView ?? !effectiveDefaultViewport
 
   return (
@@ -487,7 +508,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
       onDrop={onDrop}
       onFocusCapture={(event) => {
         if (isEditableFocusTarget(event.target)) {
-          const nodeEl = (event.target as HTMLElement).closest('[data-id]')
+          const nodeEl = event.target.closest('[data-id]')
           setActiveEditorNode(
             canvasViewId,
             nodeEl?.getAttribute('data-id') ?? '__editor__',

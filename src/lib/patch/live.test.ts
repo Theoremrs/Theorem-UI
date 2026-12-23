@@ -175,3 +175,56 @@ describe.skipIf(!base)('canvas store against a live server', () => {
     }
   }, 120_000)
 })
+
+describe.skipIf(!base)('canvas navigation against a live server', () => {
+  test('a remounted store reads both admitted edits even when it opens before they settle', async () => {
+    const send = await connect()
+    const patchId = answerOf(
+      await send({ action: 'create', title: 'Navigation fixture' }),
+      'patch',
+    ).view.patch.id
+    const gate = Promise.withResolvers<void>()
+    const read = await connect()
+    const transport: PatchTransport = async (request) => {
+      if (request.action === 'edit') {
+        await gate.promise
+        return send(request)
+      }
+      return read(request)
+    }
+    const store = createPatchStore({ send: transport })
+    const reopened = createPatchStore({ send: transport })
+    try {
+      await store.getState().load(patchId)
+      store
+        .getState()
+        .edit([{ edit: 'add_node', node: { id: 'first', op: 'input' } }])
+      store
+        .getState()
+        .edit([{ edit: 'add_node', node: { id: 'second', op: 'input' } }])
+      store.getState().dispose()
+      const opening = reopened.getState().load(patchId)
+      await Bun.sleep(0)
+      expect(reopened.getState().loading).toBe(true)
+      gate.resolve()
+      expect(
+        await Promise.race([
+          opening.then(() => true),
+          Bun.sleep(5000).then(() => false),
+        ]),
+      ).toBe(true)
+      const view = reopened.getState().view
+      expect(view?.revision).toBe(3)
+      expect(view?.patch.nodes.map((node) => node.id)).toEqual([
+        'first',
+        'second',
+      ])
+    } finally {
+      gate.resolve()
+      store.getState().dispose()
+      reopened.getState().dispose()
+      await store.getState().settled()
+      await send({ action: 'delete', patch_id: patchId })
+    }
+  }, 30_000)
+})

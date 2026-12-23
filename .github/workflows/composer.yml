@@ -6,6 +6,8 @@ on:
       - '.github/workflows/composer.yml'
       - 'docs/development/composer-contract.md'
       - 'package.json'
+      - 'packages/output-frame/**'
+      - 'scripts/build-output-frame-runtime.mjs'
       - 'bun.lock'
       - 'bunfig.toml'
       - 'tsconfig.json'
@@ -76,8 +78,8 @@ jobs:
   composer:
     name: Composer contract
     runs-on: ubuntu-latest
-    # Allow bounded headroom for cold Rust setup and the full browser gate.
-    timeout-minutes: 35
+    # Allow bounded headroom for the cold spatial WASM build and full browser checks.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -88,7 +90,7 @@ jobs:
       - name: Install locked dependencies
         id: install
         run: bun install --frozen-lockfile
-      - name: Build pinned output-frame package and runtime
+      - name: Build pinned output frame imports and declarations
         run: bun run build:output-frame
       # Keep these versions in sync with terminal/ and spatial/ rust-toolchain.toml and Cargo.toml.
       - name: Install the terminal Rust toolchain

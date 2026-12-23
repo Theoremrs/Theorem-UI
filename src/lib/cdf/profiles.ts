@@ -3,7 +3,8 @@
 // independent dimensions, reversible preview/commit/cancel, and migration receipts.
 
 import type { Material, Palette, SurfaceRole } from '../appearance-policy'
-import { SURFACE_ROLES } from '../appearance-policy'
+import { z } from 'zod'
+import { MATERIALS, PALETTES, SURFACE_ROLES } from '../appearance-policy'
 import type { CornerCurveKind } from './color-material'
 import { BUILTIN_MATERIAL_RECIPES } from './color-material'
 import type {
@@ -385,6 +386,42 @@ export type ResolveCdfProfileOptions = {
   contentWidthCssPx?: number
 }
 
+function coarseDensityOrigin(
+  profileId: string,
+  profileRevision: string,
+  origin: CdfOriginExplanation | undefined,
+): CdfOriginExplanation {
+  return {
+    field: 'density',
+    requestedValue: origin?.requestedValue ?? 'comfortable',
+    effectiveValue: 'touch',
+    sourceLayer: 'environment-adaptation',
+    sourceProfileId: origin?.sourceProfileId ?? profileId,
+    sourceRevision: origin?.sourceRevision ?? profileRevision,
+    adaptationReason:
+      'Coarse pointer detected; comfortable density uses touch spacing and control sizes while preserving text size.',
+  }
+}
+
+/** Explain CSS's coarse-pointer projection without changing the authored density selector. */
+export function withCoarseDensityReceipt(
+  profile: ResolvedCdfProfile,
+  coarsePointer: boolean,
+): ResolvedCdfProfile {
+  if (!coarsePointer || profile.density !== 'comfortable') return profile
+  return {
+    ...profile,
+    origins: {
+      ...profile.origins,
+      density: coarseDensityOrigin(
+        profile.profileId,
+        profile.profileRevision,
+        profile.origins.density,
+      ),
+    },
+  }
+}
+
 /**
  * Resolves single-parent profile ancestry + 7 precedence layers + environmental
  * accessibility/capability adaptations with full field-by-field origin provenance
@@ -394,10 +431,12 @@ export function resolveCdfProfile(
   options: ResolveCdfProfileOptions,
 ): ResolvedCdfProfile {
   const registry: Readonly<Record<string, CdfProfileRecord>> = {
-    ...BUILTIN_CDF_PROFILES,
     ...options.registry,
+    ...BUILTIN_CDF_PROFILES,
   }
-  const target = registry[options.profileId]
+  const target = Object.hasOwn(registry, options.profileId)
+    ? registry[options.profileId]
+    : undefined
   if (!target) {
     throw new Error(`Missing required profile "${options.profileId}".`)
   }
@@ -405,8 +444,8 @@ export function resolveCdfProfile(
   // Walk single-parent chain from leaf to root, detecting cycles and pinned revision mismatches.
   const chain: CdfProfileRecord[] = []
   const visited = new Set<string>()
-  let cursor: CdfProfileRecord | undefined = target
-  while (cursor) {
+  let cursor = target
+  for (;;) {
     if (visited.has(cursor.id)) {
       throw new Error(
         `Profile inheritance cycle detected involving "${cursor.id}".`,
@@ -415,7 +454,12 @@ export function resolveCdfProfile(
     visited.add(cursor.id)
     chain.unshift(cursor)
     if (!cursor.parentId) break
-    const parent: CdfProfileRecord | undefined = registry[cursor.parentId]
+    const parent: CdfProfileRecord | undefined = Object.hasOwn(
+      registry,
+      cursor.parentId,
+    )
+      ? registry[cursor.parentId]
+      : undefined
     if (!parent) {
       throw new Error(
         `Profile "${cursor.id}" references missing parent "${cursor.parentId}".`,
@@ -476,7 +520,13 @@ export function resolveCdfProfile(
   }
 
   for (const key of Object.keys(merged) as Array<keyof CdfProfileValues>) {
-    recordOrigin(key, merged[key], 'compat-defaults', compat.id, compat.revision)
+    recordOrigin(
+      key,
+      merged[key],
+      'compat-defaults',
+      compat.id,
+      compat.revision,
+    )
   }
 
   const applyLayer = (
@@ -511,17 +561,19 @@ export function resolveCdfProfile(
       }
     }
     if (values.scales) {
-      for (const [sk, sv] of Object.entries(values.scales)) {
+      for (const sk of ['content', 'ui', 'code'] as const) {
+        const sv = values.scales[sk]
         if (sv !== undefined) {
-          ;(merged.scales as Record<string, number>)[sk] = sv
+          merged.scales[sk] = sv
           recordOrigin(`scales.${sk}`, sv, layer, sourceId, sourceRev)
         }
       }
     }
     if (values.materials) {
-      for (const [mk, mv] of Object.entries(values.materials)) {
+      for (const mk of SURFACE_ROLES) {
+        const mv = values.materials[mk]
         if (mv !== undefined) {
-          merged.materials[mk as SurfaceRole] = mv
+          merged.materials[mk] = mv
           recordOrigin(`materials.${mk}`, mv, layer, sourceId, sourceRev)
         }
       }
@@ -559,7 +611,12 @@ export function resolveCdfProfile(
     'application',
     'local',
   )
-  applyLayer(options.instanceOverrides, 'instance-override', 'instance', 'local')
+  applyLayer(
+    options.instanceOverrides,
+    'instance-override',
+    'instance',
+    'local',
+  )
   applyLayer(
     options.personalPreferences,
     'personal-preference',
@@ -611,18 +668,8 @@ export function resolveCdfProfile(
     }
   }
   if (env.coarsePointer && merged.density === 'comfortable') {
-    const prev = origins.density
     merged.density = 'touch'
-    origins.density = {
-      field: 'density',
-      requestedValue: prev?.requestedValue ?? 'comfortable',
-      effectiveValue: 'touch',
-      sourceLayer: 'environment-adaptation',
-      sourceProfileId: prev?.sourceProfileId ?? target.id,
-      sourceRevision: prev?.sourceRevision ?? target.revision,
-      adaptationReason:
-        'Coarse pointer detected; adapted comfortable control geometry to touch target minimums while preserving user text scale.',
-    }
+    origins.density = coarseDensityOrigin(target.id, target.revision, origins.density)
   }
 
   // Evaluate profile's constructive relationships.
@@ -712,7 +759,7 @@ export function resetProfileOverride<T extends CdfProfileValues>(
     const nested = (clone as Record<string, unknown>)[group]
     if (nested && typeof nested === 'object') {
       delete (nested as Record<string, unknown>)[key]
-      if (Object.keys(nested as object).length === 0) {
+      if (Object.keys(nested).length === 0) {
         delete (clone as Record<string, unknown>)[group]
       }
     }
@@ -736,6 +783,75 @@ export type ProfileImportReceipt = {
  * while preserving the original payload and migration receipt and rejecting code/grant
  * injection or malformed inputs without corrupting the current state (CDF12-R08, R32, A24).
  */
+const profileScaleSchema = z.object({
+  content: z.number().min(0.75).max(2).optional(),
+  ui: z.number().min(0.75).max(2).optional(),
+  code: z.number().min(0.75).max(2).optional(),
+})
+const profileTypeRecipeSchema = z.object({
+  role: z.string(),
+  // CSS family identifiers or safely quoted installed family names.
+  familyStack: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(
+          /^(?:(?!inherit$|initial$|unset$|revert$|revert-layer$)[-\p{L}_][\p{L}\p{N}_-]*(?: +[-\p{L}_][\p{L}\p{N}_-]*)*|"[\p{L}\p{N}_ -]*[\p{L}\p{N}][\p{L}\p{N}_ -]*"|'[\p{L}\p{N}_ -]*[\p{L}\p{N}][\p{L}\p{N}_ -]*')$/iu,
+        ),
+    )
+    .nonempty(),
+  sizeRem: z.number().positive().max(10),
+  lineHeightRatio: z.number().positive().max(10),
+  weight: z.number().min(1).max(1000),
+  style: z.enum(['normal', 'italic']),
+  stretchPercent: z.number().positive().max(200),
+  trackingEm: z.number().min(-1).max(1),
+  scaleOwner: z.enum(['content', 'ui', 'code']),
+  syntheticWeightAllowed: z.literal(false),
+  opticalSizing: z.enum(['auto', 'none']),
+  variableAxes: z
+    .record(z.string().regex(/^[a-zA-Z0-9]{4}$/), z.number())
+    .optional(),
+  ligatures: z.enum(['standard', 'none']),
+  numericVariant: z.enum(['normal', 'tabular-nums', 'slashed-zero']),
+  directionPolicy: z.enum(['content-auto', 'ltr']),
+  wrapPolicy: z.enum([
+    'pretty',
+    'balance',
+    'nowrap-recoverable',
+    'code-preserve',
+  ]),
+})
+const profileLength = z.number().positive().max(4096).optional()
+const profileValuesSchema = z.object({
+  palette: z.enum([...PALETTES.map(({ value }) => value), 'custom']).optional(),
+  density: z.enum(['comfortable', 'compact', 'touch']).optional(),
+  scales: profileScaleSchema.optional(),
+  materials: z
+    .partialRecord(z.enum(SURFACE_ROLES), z.enum(MATERIALS))
+    .optional(),
+  cornerCharacter: z
+    .enum(['circular-rounded', 'continuous-squircle', 'capsule'])
+    .optional(),
+  motion: z.enum(['system', 'reduced']).optional(),
+  unitCssPx: profileLength,
+  minMainCssPx: profileLength,
+  minInspectorCssPx: profileLength,
+  maxInspectorCssPx: profileLength,
+  inspectorFraction: z.number().min(0).max(1).optional(),
+  trackGapCompactPx: profileLength,
+  trackGapComfortablePx: profileLength,
+  groupGapCompactPx: profileLength,
+  groupGapComfortablePx: profileLength,
+  sectionToGroupRatio: profileLength,
+  proseTargetContrast: z.number().min(1).max(21).optional(),
+  glassAlpha: z.number().min(0).max(1).optional(),
+  typeRecipes: z
+    .record(z.string().regex(/^[a-z][a-z0-9.-]*$/), profileTypeRecipeSchema)
+    .optional(),
+})
+
 export function importCdfProfilePayload(
   rawJson: string,
   registry: Readonly<Record<string, CdfProfileRecord>> = BUILTIN_CDF_PROFILES,
@@ -775,6 +891,22 @@ export function importCdfProfilePayload(
   }
 
   const obj = parsed as Record<string, unknown>
+  const reject = (
+    rejectedReason: string,
+  ): { receipt: ProfileImportReceipt } => ({
+    receipt: {
+      accepted: false,
+      migratedFromSchema: String(obj.schema ?? 'unknown'),
+      originalPayloadJson: rawJson,
+      preservedUnknownExtensions: [],
+      rejectedReason,
+      importedAtIso: now,
+    },
+  })
+  const occupied = (id: string) =>
+    Object.hasOwn(registry, id) ||
+    Object.hasOwn(BUILTIN_CDF_PROFILES, id) ||
+    Object.hasOwn(Object.prototype, id)
 
   // Security & authority boundary: profile import is never code installation or grant elevation (CDF12-R32).
   for (const forbidden of [
@@ -808,6 +940,8 @@ export function importCdfProfilePayload(
       obj.overrides && typeof obj.overrides === 'object'
         ? (obj.overrides as Record<string, unknown>)
         : {}
+    if (occupied(`migrated-v1-${preset}`))
+      return reject('A profile already uses this identity.')
     const values: CdfProfileValues = {}
     if (typeof overrides.density === 'string') {
       if (
@@ -819,7 +953,9 @@ export function importCdfProfilePayload(
       }
     }
     if (overrides.scales && typeof overrides.scales === 'object') {
-      values.scales = overrides.scales as CdfProfileValues['scales']
+      const scales = profileScaleSchema.safeParse(overrides.scales)
+      if (!scales.success) return reject('Invalid legacy text scales.')
+      values.scales = scales.data
     }
     const migrated: CdfProfileRecord = {
       schema: CDF_PROFILE_SCHEMA,
@@ -871,12 +1007,32 @@ export function importCdfProfilePayload(
         migratedFromSchema: CDF_PROFILE_SCHEMA,
         originalPayloadJson: rawJson,
         preservedUnknownExtensions: [],
-        rejectedReason: 'Profile requires non-empty string "id" and "revision".',
+        rejectedReason:
+          'Profile requires non-empty string "id" and "revision".',
         importedAtIso: now,
       },
     }
   }
 
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(obj.id) || occupied(obj.id)) {
+    return reject('Invalid or already registered profile identity.')
+  }
+  if (
+    (obj.parentId !== undefined || obj.parentRevision !== undefined) &&
+    (typeof obj.parentId !== 'string' ||
+      !obj.parentId.trim() ||
+      typeof obj.parentRevision !== 'string' ||
+      !obj.parentRevision.trim())
+  ) {
+    return reject(
+      'A profile must supply both a nonblank parent identity and a pinned revision, or omit both.',
+    )
+  }
+  const values = profileValuesSchema.safeParse(obj.values ?? {})
+  if (!values.success) return reject('Invalid profile values.')
+  if (obj.relationships !== undefined && !Array.isArray(obj.relationships)) {
+    return reject('Invalid profile relationships.')
+  }
   const knownKeys = new Set([
     'schema',
     'id',
@@ -906,10 +1062,7 @@ export function importCdfProfilePayload(
     parentId: typeof obj.parentId === 'string' ? obj.parentId : undefined,
     parentRevision:
       typeof obj.parentRevision === 'string' ? obj.parentRevision : undefined,
-    values:
-      obj.values && typeof obj.values === 'object'
-        ? (obj.values as CdfProfileValues)
-        : {},
+    values: values.data,
     relationships: Array.isArray(obj.relationships)
       ? (obj.relationships as CdfRelationship[])
       : [],

@@ -1,4 +1,6 @@
-// SOURCING: loro-crdt through StateReplica (state collections) and the existing sandbox bridge; no library models an App document's bridge host
+// SOURCING: @automerge/automerge through StateReplica (the page-root `appState`
+// collection) and the existing sandbox bridge; no library models an App
+// document's bridge host.
 // Adapt the existing sandbox bridge to one revisioned Documents SDK owner.
 import { useEffect, useState } from 'react'
 import type { AppDocument, AppSnapshot } from '../theorem/apps'
@@ -9,39 +11,40 @@ import { traceRecording } from '../theorem/app-traces'
 import { contentDigest } from '../theorem/note-canonical'
 import { BridgeDenied } from './bridge'
 import type { AppDatabases, BridgeHost, StateCollections } from './bridge'
+import { appStateCodec } from './state-codec'
 import { StateReplica } from './state'
-
-/** An App's declared state collection lives in its document under this key. */
-const stateKey = (name: string) => `app-state:${name}`
 
 function collections(
   replica: StateReplica,
   saved: () => Promise<void>,
 ): StateCollections {
   return {
-    snapshot: (name) => replica.snapshot(stateKey(name)),
+    snapshot: (name) => replica.snapshot(name),
     set: async (name, id, value) => {
-      replica.set(stateKey(name), id, value)
+      replica.set(name, id, value)
       await saved()
     },
     delete: async (name, id) => {
-      replica.delete(stateKey(name), id)
+      replica.delete(name, id)
       await saved()
     },
-    subscribe: (name, listener) => replica.subscribe(stateKey(name), listener),
+    subscribe: (name, listener) => replica.subscribe(name, listener),
   }
 }
 
 export function documentAppState(app: AppDocument) {
-  const replica = new StateReplica({
-    load: async () => (await app.load()).canonical,
-    push: (update) => app.pushState(update),
-    subscribe: (onUpdate) =>
-      app.subscribe(() => {
-        const snapshot = app.getSnapshot()
-        if (snapshot) onUpdate(snapshot.canonical)
-      }),
-  })
+  const replica = new StateReplica(
+    {
+      load: async () => (await app.load()).canonical,
+      push: (update) => app.pushState(update),
+      subscribe: (onUpdate) =>
+        app.subscribe(() => {
+          const snapshot = app.getSnapshot()
+          if (snapshot) onUpdate(snapshot.canonical)
+        }),
+    },
+    appStateCodec,
+  )
   return {
     state: collections(replica, () => app.flush()),
     ready: replica.ready,
@@ -90,11 +93,14 @@ export function useDocumentReplica(app: AppDocument | undefined): {
  * changes in this frame only. Nothing reaches the App's document.
  */
 export function pinnedAppState(seed: Uint8Array | null) {
-  const replica = new StateReplica({
-    load: async () => seed,
-    push: async () => {},
-    subscribe: () => () => {},
-  })
+  const replica = new StateReplica(
+    {
+      load: async () => seed,
+      push: async () => {},
+      subscribe: () => () => {},
+    },
+    appStateCodec,
+  )
   return {
     state: collections(replica, async () => {}),
     ready: replica.ready,

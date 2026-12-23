@@ -173,9 +173,8 @@ export type CreateReviewInput = {
   title: string
   note?: string
   options: Array<
-    Omit<ReviewOption, 'id' | 'shots'> & {
-      id?: string
-      shots: CreateReviewShot[]
+    Omit<ReviewOption, 'shots'> & {
+      shots: [CreateReviewShot, ...CreateReviewShot[]]
     }
   >
 }

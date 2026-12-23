@@ -1,4 +1,4 @@
-// SOURCING: the @theoremharness/sdk files client (the property catalog, type and rename routes), mutate (CSRF and an idempotency key), the Markdown handler's splitFrontmatter and writeProperty (the YAML head, rewritten key by key so the rest of it stays as written), notes.ts editNote and the note cache (a property edit is an edit of the note's one Markdown text, so it takes the same save, stale-revision fetch and Loro merge as typing), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk files client (the property catalog, type and rename routes), mutate (CSRF and an idempotency key), the Markdown handler's splitFrontmatter and writeProperty (the YAML head, rewritten key by key so the rest of it stays as written), notes.ts editNote and the note cache (a property edit is an edit of the note's one Markdown text, so it takes the same save, stale-revision fetch and Automerge merge as typing), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import {
@@ -108,8 +108,17 @@ export const undoPropertyRename = (
     }),
   )
 
-export const useCatalog = () =>
-  useQuery({ queryKey: catalogKey, queryFn: fetchCatalog, staleTime: 10_000 })
+/**
+ * The vault's property catalog. Theorem reads every note to count it, and the
+ * vault's other reads wait meanwhile, so ask only when it is `wanted`.
+ */
+export const useCatalog = (wanted = true) =>
+  useQuery({
+    queryKey: catalogKey,
+    queryFn: fetchCatalog,
+    staleTime: 10_000,
+    enabled: wanted,
+  })
 
 export function useSetCatalogType() {
   const client = useQueryClient()
@@ -166,8 +175,9 @@ export function controlText(type: PropertyType, value: unknown): string {
 /**
  * Writes one property into a note's frontmatter. The edit is made on the
  * latest Markdown the cache holds, body typed but not yet saved included, and
- * goes through editNote: the same save queue, stale-revision refetch and Loro
- * merge as typing, so a body edit made elsewhere at the same time survives.
+ * goes through editNote: the same save queue, stale-revision refetch and
+ * Automerge merge as typing, so a body edit made elsewhere at the same time
+ * survives.
  */
 export function editProperty(
   client: QueryClient,

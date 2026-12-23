@@ -467,7 +467,7 @@ function ActivityCompact({
         ref={surfaceRef}
         data-truncated-circle=""
         style={clipPath ? { clipPath } : undefined}
-        className={cn('overflow-hidden bg-term', !clipPath && 'rounded-[10px]')}
+        className={cn('overflow-hidden bg-term-canvas', !clipPath && 'rounded-[10px]')}
       >
       <NativeActivityDrawer
         items={shown}
@@ -499,7 +499,9 @@ function ActivityCompact({
 /**
  * Agent activity: the drawer and, expanded, the full agent workspace. The same arrangement,
  * selection and run keys show in both; expanding and restoring keep the saved placement and size.
- * It overlays the sheet without reflowing it, and always ends above the composer (DR-01).
+ * It overlays the sheet without reflowing it. The drawer ends above the composer (DR-01); the full
+ * workspace fills the content area (DR-03). The selected work owns the area; the work finder
+ * shows when asked for or when nothing is selected (DR-02).
  */
 export function ActivityView({
   projectId,
@@ -547,6 +549,15 @@ export function ActivityView({
     return () => observer.disconnect()
   }, [frame])
 
+  // The work finder is asked for. Opening onto selected work shows that work; opening with
+  // nothing selected shows the finder, which is then the drawer's only content (DR-02).
+  const [finderOpen, setFinderOpen] = useState(false)
+  const [openedOpen, setOpenedOpen] = useState(view.open)
+  if (view.open !== openedOpen) {
+    setOpenedOpen(view.open)
+    if (view.open) setFinderOpen(!view.selected)
+  }
+
   // Opening moves focus into the view's chrome once, never into a terminal or the composer.
   const wasOpen = useRef(false)
   useEffect(() => {
@@ -554,6 +565,10 @@ export function ActivityView({
       const target =
         region.current?.querySelector<HTMLElement>(
           '[aria-pressed="true"][data-activity-row]',
+        ) ??
+        // Opened onto work there is no row: the header's first control, not the resize edge.
+        region.current?.querySelector<HTMLElement>(
+          'header [data-activity-chrome]:not(:disabled)',
         ) ??
         region.current?.querySelector<HTMLElement>('[data-activity-chrome]')
       target?.focus({ preventScroll: true })
@@ -573,6 +588,7 @@ export function ActivityView({
   const selectedIndex = items.findIndex((i) => i.entry.key === view.selected)
   const selected = selectedIndex >= 0 ? items[selectedIndex] : undefined
   const entry = selected?.entry
+  const showFinder = finderOpen || !selected
   const workspaceEntry =
     view.open &&
     entry &&
@@ -641,7 +657,9 @@ export function ActivityView({
       data-activity-placement={placement}
       onKeyDown={onKeyDown}
       style={{
-        bottom: clearance,
+        // The optional drawer ends above the composer, which stays in use beside it (DR-01).
+        // The full workspace fills the content area and reserves no composer room (DR-03).
+        bottom: placement === 'full' ? 'var(--sheet-inset)' : clearance,
         ...(placement === 'bottom' ? { height: size } : {}),
         ...(placement === 'right' ? { width: size } : {}),
       }}
@@ -649,7 +667,7 @@ export function ActivityView({
         // Activity opens above an already visible terminal drawer. A lifted shadow, not an
         // outline, sets it off the sheet.
         'absolute z-40 flex flex-col text-term-ink',
-        placement !== 'right' && 'overflow-hidden bg-term shadow-(--shadow-terminal-lift)',
+        placement !== 'right' && 'overflow-hidden bg-term-canvas shadow-(--shadow-terminal-lift)',
         placement === 'bottom' && 'inset-x-(--sheet-inset) rounded-xl',
         placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
         placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
@@ -660,7 +678,7 @@ export function ActivityView({
       {placement === 'right' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term shadow-(--shadow-terminal-lift)"
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term-canvas shadow-(--shadow-terminal-lift)"
         />
       )}
       {placement !== 'full' && (
@@ -677,7 +695,7 @@ export function ActivityView({
         style={placement === 'right' && rightClipPath ? { clipPath: rightClipPath } : undefined}
         className={cn(
           'relative flex min-h-0 flex-1 flex-col',
-          placement === 'right' && 'overflow-hidden bg-term',
+          placement === 'right' && 'overflow-hidden bg-term-canvas',
           placement === 'right' && !rightClipPath && 'rounded-xl',
         )}
       >
@@ -696,8 +714,11 @@ export function ActivityView({
         gaps={completeness.gaps}
         notice={notice}
         workMessage={workMessage}
+        finder={showFinder}
         onAction={(action, key, doubled) => {
           switch (action) {
+            case 'finder': if (selected) setFinderOpen(!finderOpen); return
+            case 'done': setFinderOpen(false); return
             case 'profile': return identity?.open()
             case 'close': return view.close()
             case 'expand':

@@ -191,15 +191,46 @@ const browser = await chromium.launch({
 const page = await browser.newPage()
 page.on('pageerror', (error) => console.log(`  [page error] ${error.message}`))
 
-const frame = () =>
-  page.frames().find((candidate) => candidate !== page.mainFrame())
-const table = async (count) => {
-  await page.waitForFunction(() => document.querySelector('iframe'), null, {
-    timeout: 30_000,
-  })
+// A double-buffered App keeps an inert standby frame beside the active one,
+// and a swap can leave the previous frame retiring for a moment. page.frames()
+// and DOM order do not put the active frame first, so name it by its slot.
+const ACTIVE_FRAME =
+  '[data-slot-state="active"] iframe, [data-slot="block-frame"] > iframe'
+const frameElement = () => page.$(ACTIVE_FRAME)
+const frame = async () => {
+  const element = await frameElement()
+  return element ? await element.contentFrame() : null
+}
+
+/**
+ * Waits until the active frame's box in the page stops moving. Expanding an
+ * answer animates the dialog around the frame; a click aimed while the frame
+ * is still moving can land outside it.
+ */
+const frameSettled = async () => {
+  let previous
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
-    const app = frame()
+    const box = await (await frameElement())?.boundingBox()
+    // The height can keep growing with the App's content; what matters for a
+    // click is that the frame's place in the page has stopped moving.
+    const key = box && `${box.x},${box.y},${box.width}`
+    if (key && key === previous) return
+    previous = key
+    await page.waitForTimeout(50)
+  }
+  throw new Error('the App frame did not settle')
+}
+
+const table = async (count) => {
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector),
+    ACTIVE_FRAME,
+    { timeout: 30_000 },
+  )
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    const app = await frame()
     const rows = await app
       ?.$$eval(`table[data-count="${count}"] tr`, (trs) =>
         trs.map((tr) =>
@@ -212,6 +243,42 @@ const table = async (count) => {
   }
   throw new Error(`no table of ${count} rows`)
 }
+/**
+ * Waits until the frame shows exactly `text`, as `table` joins its rows. A
+ * revision's problems can clear before its build has replaced the frame, so
+ * counting rows alone does not say which revision is running.
+ */
+const showing = async (text) => {
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector),
+    ACTIVE_FRAME,
+    { timeout: 30_000 },
+  )
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    const app = await frame()
+    const rows = await app
+      ?.$$eval('table tr', (trs) =>
+        trs.map((tr) =>
+          [...tr.children].map((cell) => cell.textContent).join(' '),
+        ),
+      )
+      .catch(() => undefined)
+    // A standby may already show the next revision while the active frame is
+    // still the previous one, and a retiring frame may still be on its way out.
+    // The revision is running only once the active frame is the only frame.
+    const alone = await page.evaluate(
+      () =>
+        !document.querySelector(
+          '[data-slot-state="standby"], [data-slot-state="retiring"]',
+        ),
+    )
+    if (rows?.join() === text && alone) return
+    await page.waitForTimeout(100)
+  }
+  throw new Error(`the App did not show ${text}`)
+}
+
 const problems = () =>
   page.$$eval('[data-slot="app-problems"] li', (items) =>
     items.map((item) => item.textContent),
@@ -425,10 +492,12 @@ try {
   // Every App frame gets BLOCK_SANDBOX (src/lib/blocks/executor.ts): every
   // allow token but allow-same-origin, so it is an origin of its own and is
   // never signed in as the person.
-  const sandbox = (await page.$eval('iframe', (el) => el.getAttribute('sandbox'))) ?? ''
+  const sandbox =
+    (await page.$eval(ACTIVE_FRAME, (el) => el.getAttribute('sandbox'))) ?? ''
   check(
     'its frame is the same sandbox as any App, with no origin of the site',
-    sandbox === BLOCK_SANDBOX && !sandbox.split(' ').includes('allow-same-origin'),
+    sandbox === BLOCK_SANDBOX &&
+      !sandbox.split(' ').includes('allow-same-origin'),
     sandbox,
   )
   check(
@@ -437,39 +506,56 @@ try {
   )
   // Enlarging the answer keeps its actual browser frame, not a second
   // instance restored from saved state. Unsaved inputs survive as well.
-  const inlineFrame = await page.$('iframe')
-  const continuity = await frame().evaluate(() => {
+  const inlineFrame = await frameElement()
+  const app = await frame()
+  const continuity = await app.evaluate(() => {
     window.continuity = crypto.randomUUID()
     const input = document.createElement('input')
     input.setAttribute('aria-label', 'Unsaved artifact input')
     document.body.append(input)
     return window.continuity
   })
-  await frame().getByLabel('Unsaved artifact input').fill('Keep my work')
+  await app.getByLabel('Unsaved artifact input').fill('Keep my work')
   await page.getByRole('button', { name: 'Expand', exact: true }).click()
   check(
     'an answer expands the same running App with its unsaved state',
-    await page.$eval('iframe', (el, before) => el === before, inlineFrame) &&
-      await frame().evaluate(() => window.continuity) === continuity &&
-      await frame().getByLabel('Unsaved artifact input').inputValue() === 'Keep my work' &&
-      await page.$eval('[data-slot="inline-artifact"]', (el) => el.matches(':modal')),
+    (await page.$eval(
+      ACTIVE_FRAME,
+      (el, before) => el === before,
+      inlineFrame,
+    )) &&
+      (await app.evaluate(() => window.continuity)) === continuity &&
+      (await app.getByLabel('Unsaved artifact input').inputValue()) ===
+        'Keep my work' &&
+      (await page.$eval('[data-slot="inline-artifact"]', (el) =>
+        el.matches(':modal'),
+      )),
   )
   await page.keyboard.press('Escape')
   check(
     'Escape returns that App to the answer without restarting it',
-    await page.$eval('iframe', (el, before) => el === before, inlineFrame) &&
-      await frame().evaluate(() => window.continuity) === continuity &&
-      await frame().getByLabel('Unsaved artifact input').inputValue() === 'Keep my work' &&
-      await page.$eval('[data-slot="inline-artifact"]', (el) => el.open && !el.matches(':modal')),
+    (await page.$eval(
+      ACTIVE_FRAME,
+      (el, before) => el === before,
+      inlineFrame,
+    )) &&
+      (await app.evaluate(() => window.continuity)) === continuity &&
+      (await app.getByLabel('Unsaved artifact input').inputValue()) ===
+        'Keep my work' &&
+      (await page.$eval(
+        '[data-slot="inline-artifact"]',
+        (el) => el.open && !el.matches(':modal'),
+      )),
   )
-  await frame().getByLabel('Unsaved artifact input').evaluate((el) => el.remove())
+  await app.getByLabel('Unsaved artifact input').evaluate((el) => el.remove())
   // Pointing at something in the App names the place in its source.
-  const stamp = await frame().$eval('tr[data-row-id="org:b"] td', (cell) =>
+  const stamp = await app.$eval('tr[data-row-id="org:b"] td', (cell) =>
     cell.getAttribute('data-theorem-source'),
   )
-  const beforeAsk = await page.$('iframe')
+  const beforeAsk = await frameElement()
   await page.getByRole('button', { name: 'Expand', exact: true }).click()
-  await frame().click('tr[data-row-id="org:b"] td')
+  await frameSettled()
+  await (await frame()).click('tr[data-row-id="org:b"] td')
   await page.click('button:has-text("Ask about selection")')
   const [pointed] = await page.evaluate(() => window.oracle.references())
   const selection = JSON.parse(pointed?.excerpt ?? '{}').selection
@@ -482,9 +568,18 @@ try {
   )
   check(
     'Ask in an expanded App returns to the composer and keeps the frame',
-    await page.$eval('[data-slot="inline-artifact"]', (el) => el.open && !el.matches(':modal')) &&
-      await page.$eval('iframe', (el, before) => el === before, beforeAsk) &&
-      await page.evaluate(() => document.activeElement?.matches('.aui-composer-input .ProseMirror')),
+    (await page.$eval(
+      '[data-slot="inline-artifact"]',
+      (el) => el.open && !el.matches(':modal'),
+    )) &&
+      (await page.$eval(
+        ACTIVE_FRAME,
+        (el, before) => el === before,
+        beforeAsk,
+      )) &&
+      (await page.evaluate(() =>
+        document.activeElement?.matches('.aui-composer-input .ProseMirror'),
+      )),
   )
   // What a check costs here, once the checker is loaded: its own clock and
   // the compiler's peak memory.
@@ -513,16 +608,26 @@ try {
   )
 
   await revise(GOOD)
+  // The problems clear while the next revision is still building. Wait for
+  // the revision that just built to be the one on screen before naming it as
+  // the frame a failed revision must keep.
+  await showing('Alder housing,Birch transit')
   await settled(0)
-  const running = await page.$('iframe')
+  const running = await frameElement()
   await revise(BROKEN)
   const broken = await settled(1)
+  const kept = await table(2)
   check(
     'a revision that does not build is listed, and the last one keeps running',
     broken[0].includes('Build') &&
       broken[0].includes('Table.tsx:20') &&
-      (await page.$eval('iframe', (el, before) => el === before, running)) &&
-      (await table(2)).length === 2 &&
+      (await page.$eval(
+        ACTIVE_FRAME,
+        (el, before) => el === before,
+        running,
+      )) &&
+      kept.length === 2 &&
+      kept.join() === 'Alder housing,Birch transit' &&
       (await page.textContent('[data-slot="app-problems"]')).includes(
         'Showing the last revision that built',
       ),
@@ -558,11 +663,13 @@ try {
   // The frame is replaced when the revision has built: ask whichever is there.
   let told = []
   for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
-    told = await frame()
-      .$$eval('table[aria-label="Organizations"] tr', (trs) =>
-        trs.map((tr) => tr.textContent),
-      )
-      .catch(() => [])
+    const app = await frame()
+    told =
+      (await app
+        ?.$$eval('table[aria-label="Organizations"] tr', (trs) =>
+          trs.map((tr) => tr.textContent),
+        )
+        .catch(() => [])) ?? []
     if (told.length === 2) break
     await page.waitForTimeout(100)
   }
@@ -576,7 +683,8 @@ try {
   // Pointing at an element and changing what its source writes as plain text.
   const heading = async (wanted) => {
     for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
-      const text = await frame()
+      const app = await frame()
+      const text = await app
         ?.$eval('h2', (h2) => `${h2.className}|${h2.textContent}`)
         .catch(() => undefined)
       if (text === wanted) return true
@@ -587,7 +695,7 @@ try {
   await revise(HEADED)
   await heading('title|Organizations')
   await settled(0)
-  await frame().click('h2')
+  await (await frame()).click('h2')
   await page.fill('[data-slot="app-element"] input[name="Text"]', 'Funders')
   await page.fill(
     '[data-slot="app-element"] input[name="className"]',
@@ -610,8 +718,9 @@ try {
 <style>@layer lib-base { button.lib { background-color: rgb(1, 2, 3); padding: 2px } }</style>
 <button class="plain">Plain</button><button class="own">Own</button><button class="lib">Lib</button><input>`)
   let cascade
-  for (const deadline = Date.now() + 30_000; Date.now() < deadline; ) {
-    cascade = await frame()
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+    const app = await frame()
+    cascade = await app
       ?.evaluate(() => {
         if (!document.querySelector('button.lib')) return undefined
         const of = (selector) => {

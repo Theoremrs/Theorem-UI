@@ -9,7 +9,7 @@
 // with the way out beside them.
 import { Puck, Render } from '@puckeditor/core'
 import type { Data } from '@puckeditor/core'
-import '@puckeditor/core/puck.css'
+import '@puckeditor/core/no-external.css'
 import { Pin, PinOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'

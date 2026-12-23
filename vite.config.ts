@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -25,19 +25,65 @@ const workerRouteTree = fileURLToPath(
   new URL('./.tanstack/routeTree.worker.gen.ts', import.meta.url),
 )
 
-// loro's base64 build compiles its wasm from bytes when it loads, which a
-// Worker refuses. Its bundler build imports the .wasm instead, and nitro hands
-// that to the Worker as a module (loro-dev/loro#440). The browser keeps base64.
-const loroForWorkers: Plugin = {
-  name: 'theorem:loro-for-workers',
+// Browser pages load the WASM asset by URL. The Bun desktop state owner
+// needs WASM too, but Nitro relocates the Node entry without its sibling
+// binary. Workers only render the shell and must not compile WASM bytes.
+const automerge: Plugin = {
+  name: 'theorem:automerge',
   enforce: 'pre',
-  applyToEnvironment: (environment) => environment.name !== 'client',
   resolveId(id, importer) {
-    if (id === 'loro-crdt/base64')
-      return this.resolve('loro-crdt/bundler', importer, { skipSelf: true })
+    if (id === 'loro-crdt' || id.startsWith('loro-crdt/'))
+      this.error(`Loro is only for legacy fixtures, imported by ${importer}`)
+    if (id !== '@automerge/automerge') return
+    if (this.environment.name === 'client')
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/browser.ts', import.meta.url),
+      )
+    if (!cloudflare)
+      return fileURLToPath(
+        new URL('./src/lib/sync/automerge/bun.ts', import.meta.url),
+      )
+    return this.resolve('@automerge/automerge/slim', importer, {
+      skipSelf: true,
+    })
   },
 }
 const serverOnlyPackages = ['trash', '@rustyreddb/node']
+
+// The Worker serves the shell, not the App compiler or code editors. Lazy
+// imports still count toward the isolate's module memory, and Nitro can
+// include the raw App libraries in both the SSR and server chunks.
+const workerEditorBoundary: Plugin = {
+  name: 'theorem:worker-editor-boundary',
+  enforce: 'pre',
+  applyToEnvironment: (environment) =>
+    cloudflare && environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'shiki/langs' || id === 'shiki/themes') return `\0theorem:${id}`
+  },
+  load(id) {
+    // The chat highlighter loads themes and grammars in browser effects.
+    if (id === '\0theorem:shiki/langs')
+      return 'export const bundledLanguages = {}'
+    if (id === '\0theorem:shiki/themes')
+      return 'export const bundledThemes = {}'
+    if (id.endsWith('/src/lib/code-classes.ts'))
+      return `
+        export const languageOf = () => undefined
+        export const classedLines = () => { throw new Error('Tokenization requires the browser') }
+      `
+    if (id.endsWith('/src/lib/blocks/app-library-sources.ts'))
+      return `
+        export const librarySources = {}
+        export const libraryModule = () => { throw new Error('App bundling requires the browser') }
+        export const libraryModuleAt = libraryModule
+      `
+    if (id.endsWith('/src/lib/blocks/vendor/modules.ts'))
+      return 'export const vendorModules = {}'
+    if (id.endsWith('/src/lib/blocks/runtime-sources.ts'))
+      return 'export const runtimeSources = {}'
+  },
+}
 
 // Pierre's diffs build their wasm highlighter at import time, which no server
 // bundle here survives: the import throws before a request is answered. A
@@ -184,7 +230,9 @@ const siftServerStub: Plugin = {
     if (id === '@nteract/sift') return '\0theorem:sift'
     if (id === '@nteract/sift-csv') return '\0theorem:sift-csv'
     if (id.startsWith('@nteract/sift/') || id.startsWith('@nteract/sift-csv/'))
-      return `\0theorem:sift-asset:${id}`
+      // This module exports a URL string. Retaining the original .css
+      // suffix makes Vite send the JS stub through the CSS minifier.
+      return '\0theorem:sift-asset'
   },
   load(id) {
     if (id === '\0theorem:sift') {
@@ -208,7 +256,7 @@ export const predicateToEnglish = () => ''
 export const setWasmUrl = () => {}
 `
     }
-    if (id.startsWith('\0theorem:sift-asset:')) return `export default ''\n`
+    if (id === '\0theorem:sift-asset') return `export default ''\n`
   },
 }
 
@@ -349,10 +397,47 @@ const semanticQ8Dir = fileURLToPath(
 )
 const semanticQ8Staged = existsSync(`${semanticQ8Dir}/manifest.json`)
 
-// CADrs's Part Studio built for the browser (studio/build.sh): a part's worker loads it from
-// /studio when the part has a CADrs document. Without the build there is no /studio.
-const studioDir = fileURLToPath(new URL('./.studio/public', import.meta.url))
-const studioStaged = existsSync(`${studioDir}/theorem_studio.js`)
+// CADrs's Part Studio, prebuilt and released by scripts/cad (vendor/cad/releases.lock.json
+// selects one release). A part's worker loads it from /studio/v1/<release-id>/, which
+// src/server/cad-studio.ts streams from the private CAD release bucket on the Worker and from
+// .studio/v1 on Bun. The loader is built against the release scripts/cad/stage.mjs staged
+// (its receipt, .cad-release.json). The Worker build accepts only the deploy preflight's
+// receipt for the locked release and a configured bucket: a deployment never goes out
+// without its Studio.
+const cadBucket = process.env.THEOREM_CAD_R2_BUCKET?.trim()
+const cadLock = JSON.parse(
+  readFileSync(
+    new URL('./vendor/cad/releases.lock.json', import.meta.url),
+    'utf8',
+  ),
+) as { units: { studio: { releaseId: string | null } } }
+const cadReceiptPath = fileURLToPath(
+  new URL('./.cad-release.json', import.meta.url),
+)
+const cadReceipt = existsSync(cadReceiptPath)
+  ? (JSON.parse(readFileSync(cadReceiptPath, 'utf8')) as {
+      mode: string
+      units: { studio?: { releaseId: string } }
+    })
+  : null
+const studioRelease =
+  cadReceipt?.units.studio?.releaseId ??
+  cadLock.units.studio.releaseId ??
+  undefined
+if (cloudflare) {
+  if (!cadBucket)
+    throw new Error(
+      'THEOREM_CAD_R2_BUCKET is not set: the Worker cannot serve CADrs Part Studio',
+    )
+  if (
+    cadReceipt?.mode !== 'deploy' ||
+    !cadLock.units.studio.releaseId ||
+    studioRelease !== cadLock.units.studio.releaseId
+  )
+    throw new Error(
+      'The CAD releases are not staged by the deploy preflight (bun scripts/cad/stage.mjs --deploy)',
+    )
+}
 
 const config = defineConfig({
   // Oracle harnesses and their captured DOM are not application sources.
@@ -369,7 +454,18 @@ const config = defineConfig({
   // desktop routes, and cannot pre-bundle these for the browser: rolldown
   // cannot load a .node file, and trash's globby needs unicorn-magic's Node
   // build. The client never imports them, so they are left out.
-  optimizeDeps: { exclude: serverOnlyPackages },
+  optimizeDeps: {
+    exclude: [...serverOnlyPackages, '@automerge/automerge'],
+    // The initial route scan misses the dedicated database worker. Discovering
+    // its entry on the first Notes open otherwise reloads the active page.
+    include: ['@rustyreddb/browser/worker'],
+  },
+  // The Studio release the loader fetches (src/lib/patch/studio.ts).
+  define: {
+    'import.meta.env.VITE_THEOREM_STUDIO_RELEASE': JSON.stringify(
+      studioRelease ?? '',
+    ),
+  },
   // The composer's language detector imports its model weights (a .bin) as
   // an inlined asset in the chunk it loads on first use (chat/code-language).
   assetsInclude: ['**/*.bin'],
@@ -397,6 +493,15 @@ const config = defineConfig({
         ),
       },
       {
+        find: /^@theorem\/automerge-editorjs$/,
+        replacement: fileURLToPath(
+          new URL(
+            './packages/automerge-editorjs/src/index.ts',
+            import.meta.url,
+          ),
+        ),
+      },
+      {
         find: /^@nteract\/output-frame$/,
         replacement: fileURLToPath(
           new URL('./packages/output-frame/dist/host.js', import.meta.url),
@@ -420,7 +525,8 @@ const config = defineConfig({
     ],
   },
   plugins: [
-    cloudflare && loroForWorkers,
+    automerge,
+    workerEditorBoundary,
     diffsServerStub,
     rustyredServerStub,
     esbuildServerStub,
@@ -477,9 +583,14 @@ const config = defineConfig({
           // Also reachable at theorem-ui.<account>.workers.dev.
           workers_dev: true,
           vars: theoremVars,
-          ...(q8Bucket && {
+          ...((q8Bucket || cadBucket) && {
             r2_buckets: [
-              { binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket },
+              ...(q8Bucket
+                ? [{ binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket }]
+                : []),
+              ...(cadBucket
+                ? [{ binding: 'THEOREM_CAD_RELEASES', bucket_name: cadBucket }]
+                : []),
             ],
           }),
           // Workers Builds deploys other branches with `wrangler preview`,
@@ -488,9 +599,6 @@ const config = defineConfig({
         },
       },
       publicAssets: [
-        ...(studioStaged
-          ? [{ baseURL: '/studio', dir: studioDir, maxAge: 0 }]
-          : []),
         ...(semanticQ8Staged
           ? [
               ...['producer', 'transformers', 'runtime'].map((name) => ({
@@ -511,11 +619,16 @@ const config = defineConfig({
         '/semantic/q8/v1/models/**': {
           handler: './src/server/semantic-q8.ts',
         },
+        // CADrs's Part Studio releases, by release ID (src/server/cad-studio.ts).
+        '/studio/v1/**': { handler: './src/server/cad-studio.ts' },
         ...(cloudflare && {
-          '/api/files/v1/**': { handler: './src/server/files-proxy.ts' },
-          '/api/project-files/v1/**': {
-            handler: './src/server/files-proxy.ts',
-          },
+          // Native requests must not boot the SSR router. The exact
+          // dictation and terminal upgrade handlers below take precedence.
+          '/api/documents/v2/**': { handler: './src/server/api-proxy.ts' },
+          '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy

@@ -1,27 +1,23 @@
-// SOURCING: `isEditableNote` (lib/theorem/note-canonical: the one-paragraph
-// layout a note's Markdown is written into) over the note the document read
-// returned.
+// SOURCING: the note the document read returned (`Note.canonical`: the
+// `automerge/1` page bytes) and the block engine (note-engine-editor.tsx).
 //
-// Which editor a note opens in is one rule, not a per-note choice: a document
-// the Markdown editor can carry is edited as Markdown, and a document that is a
-// block tree it would flatten is edited by the block engine
-// (note-engine-editor.tsx). The rule is read off the document's own canonical
-// bytes, so a note written by any writer lands in the editor that can represent
-// it.
-import { isEditableNote } from '@/lib/theorem/note-canonical'
+// Which editor a note opens in is one rule, not a per-note choice: an ordinary
+// writable note is a page and always opens in the block editor. A saved
+// artifact, a legacy read-only document and an agent-encoded note are not
+// ordinary notes -- `Note.editable` is false for each -- and keep their own
+// paths. There is no Loro one-paragraph layout to detect any more.
 import type { Note } from '@/lib/theorem/notes'
 
 /**
  * Whether this note is the block engine's to edit.
  *
- * True for a writable note whose canonical document is not the one-paragraph
- * Markdown layout: a block tree, which the Markdown editor would flatten and
- * whose Markdown write would be refused.
+ * True for every writable note with inline page bytes. The Markdown editor
+ * would flatten a page's block tree, so an ordinary note never opens there.
  */
 export function isEngineNote(note: Note): boolean {
   if (!note.editable) return false
-  // No inline canonical (an artifact reference): nothing to read the layout
-  // from, so the Markdown editor keeps it.
+  // No inline canonical (an artifact reference): nothing to open as a page, so
+  // the artifact keeps the path it already had.
   if (note.canonical === undefined) return false
-  return !isEditableNote(note.canonical)
+  return true
 }

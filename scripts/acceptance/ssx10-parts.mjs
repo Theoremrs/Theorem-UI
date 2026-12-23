@@ -7,6 +7,7 @@
 // fenced picks are read from the product through `window.__theoremProductRuntime`
 // (src/lib/theorem/spatial-runtime-bridge.ts). Nothing here computes a pass or a fail, and
 // nothing stands in for the product: what cannot be observed is reported as such.
+import { deepStrictEqual, ok } from 'node:assert/strict'
 import { Matrix4, Vector4 } from 'three'
 
 /** A block with as many bosses on top as asked: a part with a face a later edit removes. */
@@ -47,8 +48,6 @@ const step = (name) => {
 }
 const NODE_WIDTH = 200
 const viewIdOf = (patchId) => `patch-view:${patchId}`
-const viewportKey = (patchId) =>
-  `theorem:canvas-view:v1:${encodeURIComponent(`patch:${patchId}`)}:${encodeURIComponent(viewIdOf(patchId))}`
 
 /** Column-major 4x4 times a 4-vector, as WebGL reads it. */
 function apply(m, v) {
@@ -91,8 +90,10 @@ async function readOwner(page, patchId, nodeId = NODE_ID) {
 async function openCanvas(h, page, patchId, { viewport } = {}) {
   if (viewport) {
     await page.evaluate(
-      ({ key, viewport }) => localStorage.setItem(key, JSON.stringify(viewport)),
-      { key: viewportKey(patchId), viewport },
+      ({ patchId, viewport }) => window.__theoremProductRuntime.world.seedViewport(
+        `patch:${patchId}`, `patch-view:${patchId}`, viewport,
+      ),
+      { patchId, viewport },
     )
   }
   await h.waitForProductRuntime(page, `/spaces?patch=${encodeURIComponent(patchId)}`)
@@ -672,9 +673,94 @@ async function viewRecord(page, made, spaceId) {
   }
 }
 
-async function mountId(page, patchId) {
-  const frame = await page.evaluate((v) => window.__theoremProductRuntime.world.drawnFrame(v), viewIdOf(patchId))
-  return frame ? frame.frameId.split(':')[0] : null
+function drawnCamera(frame) {
+  const orientation = [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => frame.view[i])
+  const p = frame.projection
+  const perspective = p[11] === -1 && p[15] === 0
+  ok(perspective || (p[11] === 0 && p[15] === 1), 'Unexpected drawn projection form')
+  // Remove the renderer's output size and screen-space pivot. The world
+  // camera uses the anchor height to choose its focal length and clip planes.
+  const anchorFraction = perspective ? 1 + p[9] : 1 - p[13]
+  const anchorHeight = frame.surface[3] * anchorFraction
+  ok(anchorHeight > 0, 'Missing drawn camera anchor')
+  return {
+    orientation,
+    projection: perspective
+      ? [p[11], p[15], p[0] * frame.surface[2] / anchorHeight, p[5] / anchorFraction, p[10], p[14] / anchorHeight]
+      : [p[11], p[15], p[0] * frame.surface[2], p[5] * frame.surface[3], p[10] * anchorHeight, p[14]],
+  }
+}
+
+function sameDrawnCamera(actual, expected, phase) {
+  for (const channel of ['orientation', 'projection']) {
+    ok(actual[channel].every((value, i) => Math.abs(value - expected[channel][i]) < 1e-5),
+      `Drawn ${channel} changed during ${phase}`)
+  }
+}
+
+async function observeOfflinePatchRead(context, page, patchId) {
+  const matches = (request) => {
+    if (request.method() !== 'POST' ||
+        new URL(request.url()).pathname !== '/api/environment/v1/tools/patch/call')
+      return false
+    const body = request.postDataJSON()
+    return body?.action === 'get' && body.patch_id === patchId
+  }
+  const failed = []
+  const responses = []
+  const onFailure = (request) => {
+    if (matches(request)) failed.push(request.failure()?.errorText)
+  }
+  const onResponse = (response) => {
+    if (matches(response.request())) responses.push(response.status())
+  }
+  await context.setOffline(true)
+  page.on('requestfailed', onFailure)
+  page.on('response', onResponse)
+  try {
+    const outcome = await page.evaluate(async (patchId) => {
+      try {
+        await window.__theoremProductRuntime.parts.sendPatch({ action: 'get', patch_id: patchId })
+        return { resolved: true }
+      } catch (error) {
+        return {
+          resolved: false,
+          offline: !navigator.onLine,
+          fetchFailure: error.name === 'TheoremError' &&
+            error.cause instanceof TypeError && error.cause.message === 'Failed to fetch',
+        }
+      }
+    }, patchId)
+    deepStrictEqual(outcome, { resolved: false, offline: true, fetchFailure: true })
+    deepStrictEqual(responses, [], 'Offline native read returned an HTTP response')
+    ok(failed.length && failed.every((code) => code === 'net::ERR_INTERNET_DISCONNECTED'),
+      `No matching offline native transport failure: ${JSON.stringify(failed)}`)
+    return { patchId, requestAction: 'get', failures: failed }
+  } finally {
+    page.off('requestfailed', onFailure)
+    page.off('response', onResponse)
+    await context.setOffline(false)
+  }
+}
+
+async function editViewPlacement(page, owner, edit) {
+  const response = await page.evaluate(
+    ({ owner, edit }) =>
+      window.__theoremProductRuntime.parts.command(
+        owner.patch_id, [{ ...edit, node_id: owner.node_id }], owner.patch_revision,
+      ),
+    { owner, edit },
+  )
+  if (response.result !== 'patch')
+    throw new Error(`Placement edit refused: ${JSON.stringify(response)}`)
+  return response.view.revision
+}
+
+async function storedModelKernelRuns(page, trace, phase) {
+  // This is the current document's CAD kernel, not a durable execution ledger.
+  const runs = await page.evaluate(() => window.__theoremProductRuntime.parts.runs())
+  trace.add('stored-model-kernel-runs', { phase, runs })
+  deepStrictEqual(runs, [], `Unexpected CAD execution while observing stored OBJ (${phase})`)
 }
 
 async function viewIsolation(h, request) {
@@ -687,32 +773,74 @@ async function viewIsolation(h, request) {
       await h.waitForProductRuntime(page, '/spaces')
       const { spaceId } = await projectSpace(page)
       const child = await page.evaluate((sid) => window.__theoremProductRuntime.createChildSpace(sid, 'SSX10-A03 second space'), spaceId)
-      const a = await createPartCanvas(page, { title: 'SSX10-A03 canvas A', spaceId, part: probePart(), at: { x: 0, y: 0 }, width: NODE_WIDTH, nodeId: NODE_ID })
-      const b = await createPartCanvas(page, { title: 'SSX10-A03 canvas B', spaceId: child.spaceId, part: probePart(), at: { x: 40, y: 20 }, width: NODE_WIDTH, nodeId: NODE_ID })
-      trace.add('create-canvases', { a: a.patchId, b: b.patchId, spaceA: spaceId, spaceB: child.spaceId, note: 'A part is held inline by one canvas node; canvas B holds its own copy of the same source.' })
+      // One native media upload, referenced by two input nodes. Creating
+      // two inline FeatureScript parts would test forks, not placements.
+      const { model, url, digest } = await page.evaluate(async () => {
+        const rt = window.__theoremProductRuntime
+        const obj = [
+          'v 0 0 0', 'v 4 0 0', 'v 0 3 0', 'v 0 0 2',
+          'f 1 3 2', 'f 1 2 4', 'f 1 4 3', 'f 2 3 4', '',
+        ].join('\n')
+        const model = await rt.parts.upload(new File([obj], 'pyramid.obj', { type: 'model/obj' }))
+        if (model.body.at !== 'ref' || !model.body.uri.startsWith('asset:'))
+          throw new Error('Expected a stored model reference')
+        return { model, url: rt.parts.assetUrl(model.body.uri), digest: rt.sha256Hex(obj) }
+      })
+      const placement = { model, width: NODE_WIDTH, nodeId: NODE_ID }
+      const a = await createPartCanvas(page, { ...placement, title: 'SSX10-A03 canvas A', spaceId, at: { x: 0, y: 0 } })
+      const b = await createPartCanvas(page, { ...placement, title: 'SSX10-A03 canvas B', spaceId: child.spaceId, at: { x: 40, y: 20 } })
+      trace.add('create-canvases', { a: a.patchId, b: b.patchId, spaceA: spaceId, spaceB: child.spaceId, model, digest })
+      const renderedModel = { tilted: true, revision: url }
 
       await openCanvas(h, page, a.patchId, { viewport: { x: 520, y: 260, zoom: 1 } })
       await focusCanvas(page)
       await page.keyboard.press('Alt+KeyH')
-      await settledFrame(page, a.patchId, { tilted: true })
+      await settledFrame(page, a.patchId, renderedModel)
       const aBefore = await viewRecord(page, a, spaceId)
       trace.add('a-before', aBefore)
+      await storedModelKernelRuns(page, trace, 'a-before')
 
       await openCanvas(h, page, b.patchId, { viewport: { x: 480, y: 240, zoom: 1 } })
       await focusCanvas(page)
       await page.keyboard.press('Alt+KeyS')
-      await settledFrame(page, b.patchId, { tilted: true })
+      await settledFrame(page, b.patchId, renderedModel)
       const bBefore = await viewRecord(page, b, child.spaceId)
       trace.add('b-before', bBefore)
+      await storedModelKernelRuns(page, trace, 'b-before')
+      for (const owner of [aBefore, bBefore]) {
+        if (owner.object_id !== model.body.uri || owner.source_sha256 !== digest)
+          throw new Error('Stored placement does not resolve to the uploaded model bytes and ID')
+      }
 
       await openCanvas(h, page, a.patchId)
-      await settledFrame(page, a.patchId, { tilted: true })
-      const mountBefore = await mountId(page, a.patchId)
+      const beforeOrbit = await settledFrame(page, a.patchId, renderedModel)
+      const mountBefore = beforeOrbit.frameId.split(':')[0]
       const ground = await emptyGround(page)
       await orbitWithMouse(page, ground, c.orbit_degrees)
-      await settledFrame(page, a.patchId, { tilted: true })
+      const orbitedFrame = await settledFrame(page, a.patchId, renderedModel)
+      const orbitedCamera = drawnCamera(orbitedFrame)
+      ok(drawnCamera(beforeOrbit).orientation.some(
+        (value, i) => Math.abs(value - orbitedCamera.orientation[i]) > 1e-3,
+      ), 'Orbit did not change the rendered orientation')
+      trace.add('drawn-orbit', { before: beforeOrbit, after: orbitedFrame })
       const aAfter = await viewRecord(page, a, spaceId)
       trace.add('a-orbited', aAfter)
+      const beforeMove = await readOwner(page, a.patchId)
+      const bBeforeMove = await readOwner(page, b.patchId)
+      const movedUi = { ...beforeMove.ui, x: beforeMove.ui.x + 24, y: beforeMove.ui.y + 16 }
+      const moveRevision = await editViewPlacement(page, beforeMove, { edit: 'set_ui', ui: movedUi })
+      const afterMove = await readOwner(page, a.patchId)
+      deepStrictEqual(afterMove, {
+        ...beforeMove,
+        patch_revision: moveRevision,
+        updated_at: afterMove.updated_at,
+        placement: [movedUi.x, movedUi.y],
+        ui: movedUi,
+      })
+      deepStrictEqual(await readOwner(page, b.patchId), bBeforeMove)
+      trace.add('move-a-placement', { before: beforeMove, after: afterMove, untouched: bBeforeMove })
+      await storedModelKernelRuns(page, trace, 'a-moved')
+
       // The explicit save: a camera bookmark for A's view, written to the server.
       const saved = await page.evaluate(
         ({ spaceId, viewId }) => {
@@ -739,53 +867,91 @@ async function viewIsolation(h, request) {
       )
       trace.add('save-camera-bookmark', { revision: saved.record.revision, bookmark: saved.saved })
 
-      // B, untouched, read from its own view state.
-      const bAfter = await page.evaluate(
-        ({ viewId }) => {
-          const rt = window.__theoremProductRuntime
-          const camera = rt.world.camera(viewId)
-          return { camera, lens: rt.world.lensOf(camera), view: rt.world.viewState(viewId) }
-        },
-        { viewId: viewIdOf(b.patchId) },
-      )
-      const bAfterRecord = {
-        ...bBefore,
-        camera_angles: [bAfter.camera.yawDeg, bAfter.camera.pitchDeg],
-        projection: bAfter.camera.projection,
-        lens_degrees: bAfter.lens,
-        selection: bAfter.view ? bAfter.view.selection : bBefore.selection,
-      }
+      // Read the other placement back through its own mounted canvas. The
+      // first navigation may have disposed its scoped selection store.
+      await openCanvas(h, page, b.patchId)
+      await settledFrame(page, b.patchId, renderedModel)
+      const bAfterRecord = await viewRecord(page, b, child.spaceId)
       trace.add('b-after', bAfterRecord)
+      await storedModelKernelRuns(page, trace, 'b-after')
 
-      // Destroy A's mount, forget its camera on this device, then reopen A on its saved view.
       await h.waitForProductRuntime(page, '/spaces')
-      await page.evaluate((v) => window.__theoremProductRuntime.world.forgetCamera(v), viewIdOf(a.patchId))
-      trace.add('unmount-a-and-forget-local-camera', { viewId: viewIdOf(a.patchId) })
+      // Prime the signed-in session in this document so the offline read
+      // reaches the native patch transport instead of failing at bootstrap.
+      deepStrictEqual(await readOwner(page, a.patchId), afterMove)
+      const offline = await observeOfflinePatchRead(context, page, a.patchId)
+      trace.add('native-owner-read-unavailable-offline', offline)
+      const reconnected = await readOwner(page, a.patchId)
+      deepStrictEqual(reconnected, afterMove)
+      trace.add('reconnected-owner-read', reconnected)
+
+      // openCanvas navigates to a new document, preserving origin storage.
+      // Observe the product's own camera restoration before any bridge setter.
       await openCanvas(h, page, a.patchId)
+      const localFrame = await settledFrame(page, a.patchId, renderedModel)
+      const mountAfter = localFrame.frameId.split(':')[0]
+      ok(mountAfter !== mountBefore, 'Local restoration did not remount A')
+      sameDrawnCamera(drawnCamera(localFrame), orbitedCamera, 'local camera restoration')
+      const aReopened = await viewRecord(page, a, spaceId)
+      deepStrictEqual(aReopened, aAfter)
+      trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter, frame: localFrame })
+      await storedModelKernelRuns(page, trace, 'a-restored-locally')
+
+      // Clear the local camera and remount again to distinguish explicit
+      // application of a named server bookmark from local restoration.
+      await page.evaluate((v) => window.__theoremProductRuntime.world.forgetCamera(v), viewIdOf(a.patchId))
+      await openCanvas(h, page, a.patchId)
+      const clearedFrame = await settledFrame(page, a.patchId, renderedModel)
+      ok(drawnCamera(clearedFrame).orientation.some(
+        (value, i) => Math.abs(value - orbitedCamera.orientation[i]) > 1e-3,
+      ), 'Cleared local camera still rendered the orbited orientation')
       const reopenedFrom = await page.evaluate(
         async ({ spaceId, viewId }) => {
           const rt = window.__theoremProductRuntime
+          const applyCamera = rt.world.bindCameraSetter(viewId)
           const record = await rt.fetchSpaceSavedViews(spaceId)
           const bookmark = record.bookmarks[viewId]
           if (!bookmark) return { found: false, revision: record.revision }
           const saved = rt.cameraFromBookmark(bookmark)
-          rt.world.setCamera(viewId, {
+          applyCamera({
             yawDeg: saved.yawDeg,
             pitchDeg: saved.pitchDeg,
             projection: saved.projection,
             fovDeg: saved.fovYDeg,
           })
-          return { found: true, revision: record.revision, bookmark }
+          return { found: true, revision: record.revision, bookmark, defaultBookmarkId: record.defaultView?.bookmarkId }
         },
         { spaceId, viewId: viewIdOf(a.patchId) },
       )
-      trace.add('reopen-saved-view-from-server', reopenedFrom)
-      await settledFrame(page, a.patchId, { tilted: true })
-      const aReopened = await viewRecord(page, a, spaceId)
-      const mountAfter = await mountId(page, a.patchId)
-      trace.add('a-reopened', { ...aReopened, mountBefore, mountAfter })
+      if (!reopenedFrom.found) throw new Error('Saved camera is missing after remount')
+      deepStrictEqual(reopenedFrom.bookmark, saved.saved)
+      ok(reopenedFrom.defaultBookmarkId !== reopenedFrom.bookmark.bookmarkId, 'Named bookmark unexpectedly became the default')
+      const bookmarkFrame = await settledFrame(page, a.patchId, renderedModel)
+      sameDrawnCamera(drawnCamera(bookmarkFrame), orbitedCamera, 'explicit bookmark application')
+      deepStrictEqual(await viewRecord(page, a, spaceId), aAfter)
+      trace.add('apply-named-server-bookmark', { ...reopenedFrom, clearedFrame, bookmarkFrame })
 
+      await storedModelKernelRuns(page, trace, 'a-reopened')
       const png = await page.screenshot({ type: 'png' })
+      deepStrictEqual(await readOwner(page, a.patchId), afterMove)
+      const removedOwner = await readOwner(page, b.patchId)
+      deepStrictEqual(removedOwner, bBeforeMove)
+      const removalRevision = await editViewPlacement(page, removedOwner, { edit: 'remove_node' })
+      const afterRemoval = await page.evaluate(
+        (patchId) => window.__theoremProductRuntime.parts.sendPatch({ action: 'get', patch_id: patchId }),
+        b.patchId,
+      )
+      if (afterRemoval.result !== 'patch' || afterRemoval.view.revision !== removalRevision ||
+          afterRemoval.view.patch.nodes.some((node) => node.id === NODE_ID))
+        throw new Error('Removed placement still present or removal revision not visible')
+      const survivingOwner = await readOwner(page, a.patchId)
+      deepStrictEqual(survivingOwner, afterMove)
+      await storedModelKernelRuns(page, trace, 'b-removed')
+      trace.add('remove-b-placement', {
+        removed: removedOwner,
+        revision: removalRevision,
+        surviving: survivingOwner,
+      })
       const ev = evidence(h, request, c.case_id)
       ev.write(
         'measurement.json',
@@ -804,7 +970,8 @@ async function viewIsolation(h, request) {
         'owner-readback.json',
         {
           a: await readOwner(page, a.patchId),
-          b: await readOwner(page, b.patchId),
+          b: removedOwner,
+          after_removal: { a: survivingOwner, b: afterRemoval.view },
           saved_views: await page.evaluate((sid) => window.__theoremProductRuntime.fetchSpaceSavedViews(sid), spaceId),
         },
         'owner-readback',
@@ -1152,6 +1319,28 @@ async function keyboardSelectPart(page) {
   }
   await page.keyboard.press('Enter')
   await page.waitForTimeout(150)
+}
+
+/** Mount the same persisted patch and model layer the spatial scenarios inspect. */
+export async function openProfilePart(page, waitForProductRuntime, title) {
+  await waitForProductRuntime(page, '/spaces')
+  const { spaceId } = await projectSpace(page)
+  const made = await createPartCanvas(page, {
+    title, spaceId, part: probePart(), at: { x: 0, y: 0 }, width: NODE_WIDTH, nodeId: NODE_ID,
+  })
+  await openCanvas({ waitForProductRuntime }, page, made.patchId, {
+    viewport: { x: 520, y: 260, zoom: 1 },
+  })
+  await focusCanvas(page)
+  await page.keyboard.press('Alt+KeyH')
+  await settledFrame(page, made.patchId, { tilted: true })
+  await keyboardSelectPart(page)
+  const viewId = viewIdOf(made.patchId)
+  await page.waitForFunction(
+    ({ viewId, nodeId }) => window.__theoremProductRuntime.world.viewState(viewId)?.selection.includes(nodeId),
+    { viewId, nodeId: NODE_ID },
+  )
+  return { patchId: made.patchId, nodeId: NODE_ID, viewId }
 }
 
 async function fallbackState(page, made, owner, draft) {

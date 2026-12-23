@@ -16,6 +16,7 @@ import type {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -36,6 +37,7 @@ import {
   readPersistedViewport,
   useScopedCanvasViews,
 } from '@/lib/canvas/scoped-views'
+import { useScopedCdfProfile } from '@/components/ui/cdf-profile-scope'
 import { upload } from '@/lib/patch/assets'
 import { isCadFile, newPartItem, partItemFrom } from '@/lib/patch/part-item'
 import { combineInputs } from '@/lib/patch/combine'
@@ -201,7 +203,7 @@ export type PatchCanvasHandle = {
 function Canvas({
   store,
   title,
-  handle,
+  handle: canvasHandle,
 }: {
   store: PatchStore
   title: string
@@ -209,6 +211,7 @@ function Canvas({
 }) {
   const flow = useReactFlow<CanvasFlowNode, PatchFlowEdge>()
   const wrapper = useRef<HTMLElement | null>(null)
+  const cdfProfile = useScopedCdfProfile()
   const surface = useRef<HTMLDivElement | null>(null)
   const patch = usePatch((state) => state.view?.patch)
   const status = usePatch((state) => state.view?.status)
@@ -369,6 +372,7 @@ function Canvas({
 
   // A canvas nobody has looked at yet opens with everything in sight. It waits until
   // every node has been measured, so the fit is to the real picture and not to a guess.
+  const viewportOwner = useScopedCanvasViews((state) => state.owner)
   const opening = useRef<{ id: string; pending: boolean }>(undefined)
   const allMeasured =
     nodes.length > 0 && nodes.every((node) => node.measured?.width)
@@ -380,12 +384,12 @@ function Canvas({
         id: patchId,
         pending:
           hasNodes &&
-          !readPersistedViewport(`patch:${patchId}`, `patch-view:${patchId}`),
+          !readPersistedViewport(`patch:${patchId}`, `patch-view:${patchId}`, viewportOwner),
       }
     if (!opening.current.pending || !allMeasured) return
     opening.current.pending = false
     void flow.fitView(FIT)
-  }, [patchId, hasNodes, allMeasured, flow])
+  }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(
@@ -681,7 +685,7 @@ function Canvas({
         })
       }
     },
-    [connect, flow, placeList, specFor, store],
+    [connect, placeList, specFor, store, toFlow],
   )
 
   /** A wire drawn on a tilted canvas, let go: as React Flow would end it. */
@@ -765,64 +769,6 @@ function Canvas({
     [edit, store],
   )
 
-  // An object made from nothing: an input holding an empty part, opened on its features.
-  const partStarts = (place: PaletteState) => {
-    const input = catalog.find((spec) => spec.id === INPUT_OPERATOR)
-    if (!input) return []
-    return [
-      {
-        key: 'part',
-        title: 'New object',
-        spec: input,
-        onPick: () => {
-          addHeld([newPartItem()], place.flow, { open: true })
-          setPalette(undefined)
-        },
-      },
-    ]
-  }
-
-  const openPaletteAt = useCallback(
-    (clientX: number, clientY: number) => {
-      setPalette({
-        at: placeList(clientX, clientY),
-        flow: toFlow({ x: clientX, y: clientY }),
-      })
-    },
-    [flow, placeList],
-  )
-
-  useImperativeHandle(
-    handle,
-    () => ({
-      openNodeList: () => {
-        const bounds = wrapper.current?.getBoundingClientRect()
-        const clientX = (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2 - 144
-        const clientY = (bounds?.top ?? 0) + (bounds?.height ?? 400) / 3
-        // No pointer says where the node goes, so it goes where nothing is.
-        const taken = flow.getNodes().map((drawn) => ({
-          ...drawn.position,
-          w: drawn.measured?.width ?? STEP_WIDTH,
-          h: drawn.measured?.height ?? NODE_HEIGHT,
-        }))
-        setPalette({
-          at: placeList(clientX, clientY),
-          flow: clearBelow(
-            toFlow({ x: clientX, y: clientY }),
-            { w: STEP_WIDTH, h: NODE_HEIGHT },
-            taken,
-          ),
-        })
-      },
-      toggleOutline: () => {
-        const views = useScopedCanvasViews.getState()
-        const viewId = `patch-view:${patchId}`
-        views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
-      },
-    }),
-    [flow, placeList, patchId],
-  )
-
   const addHeld = useCallback(
     (items: Array<Item>, at: Point, options: { focus?: boolean; open?: boolean } = {}) => {
       const current = store.getState().view?.patch
@@ -847,6 +793,64 @@ function Canvas({
       ])
     },
     [edit, store],
+  )
+
+  // An object made from nothing: an input holding an empty part, opened on its features.
+  const partStarts = (place: PaletteState) => {
+    const input = catalog.find((spec) => spec.id === INPUT_OPERATOR)
+    if (!input) return []
+    return [
+      {
+        key: 'part',
+        title: 'New object',
+        spec: input,
+        onPick: () => {
+          addHeld([newPartItem()], place.flow, { open: true })
+          setPalette(undefined)
+        },
+      },
+    ]
+  }
+
+  const openPaletteAt = useCallback(
+    (clientX: number, clientY: number) => {
+      setPalette({
+        at: placeList(clientX, clientY),
+        flow: toFlow({ x: clientX, y: clientY }),
+      })
+    },
+    [placeList, toFlow],
+  )
+
+  useImperativeHandle(
+    canvasHandle,
+    () => ({
+      openNodeList: () => {
+        const bounds = wrapper.current?.getBoundingClientRect()
+        const clientX = (bounds?.left ?? 0) + (bounds?.width ?? 600) / 2 - 144
+        const clientY = (bounds?.top ?? 0) + (bounds?.height ?? 400) / 3
+        // No pointer says where the node goes, so it goes where nothing is.
+        const taken = flow.getNodes().map((drawn) => ({
+          ...drawn.position,
+          w: drawn.measured?.width ?? STEP_WIDTH,
+          h: drawn.measured?.height ?? NODE_HEIGHT,
+        }))
+        setPalette({
+          at: placeList(clientX, clientY),
+          flow: clearBelow(
+            toFlow({ x: clientX, y: clientY }),
+            { w: STEP_WIDTH, h: NODE_HEIGHT },
+            taken,
+          ),
+        })
+      },
+      toggleOutline: () => {
+        const views = useScopedCanvasViews.getState()
+        if (!viewId) return
+        views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
+      },
+    }),
+    [flow, placeList, toFlow, viewId],
   )
 
   const addFilesAt = useCallback(
@@ -971,12 +975,13 @@ function Canvas({
         for (const next of fed) void state.run(next)
       },
     }),
-    [addHeld, edit, flow, nodes, placeList, specFor, store],
+    [addHeld, edit, nodes, placeList, specFor, store, toFlow],
   )
 
+  const viewKey = world.viewKey
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
-      if (world.viewKey(event)) return
+      if (viewKey(event)) return
       const action = keyAction(event.nativeEvent)
       if (!action) return
       const state = store.getState()
@@ -1112,7 +1117,7 @@ function Canvas({
       selectedEdges,
       selection,
       store,
-      world,
+      viewKey,
     ],
   )
 
@@ -1139,7 +1144,7 @@ function Canvas({
         edit(copyNodes(current, clipboard, { x: 60, y: 60 }))
       }
     },
-    [addFilesAt, addHeld, edit, flow, store],
+    [addFilesAt, addHeld, edit, store, toFlow],
   )
 
   const onDrop = useCallback(
@@ -1158,7 +1163,7 @@ function Canvas({
       const dropped = itemForText(text)
       if (dropped) addHeld([dropped], at)
     },
-    [addFilesAt, addHeld, flow],
+    [addFilesAt, addHeld, toFlow],
   )
 
   const onSelectionChange: OnSelectionChangeFunc<
@@ -1176,11 +1181,9 @@ function Canvas({
     })
   }, [])
 
-  worldHandlers.current = {
-    nodesChange: onNodesChange,
-    dragStop: onNodeDragStop,
-    wireDrop,
-  }
+  useLayoutEffect(() => {
+    worldHandlers.current = { nodesChange: onNodesChange, dragStop: onNodeDragStop, wireDrop }
+  }, [onNodesChange, onNodeDragStop, wireDrop])
 
   if (!patch || !patchId) return null
 
@@ -1189,6 +1192,10 @@ function Canvas({
       <WorldViewContext.Provider value={viewId}>
       <div
         ref={surface}
+        data-cdf-role-surface="graph"
+        data-cdf-role="surface"
+        data-cdf-profile={cdfProfile.profileId}
+        data-cdf-profile-revision={cdfProfile.profileRevision}
         // Focusable so that a click on empty canvas, or deleting the node that had the
         // keyboard, leaves the keyboard with the canvas.
         tabIndex={-1}

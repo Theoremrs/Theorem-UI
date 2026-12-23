@@ -1,7 +1,7 @@
 // SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), the shared context menu (context-actions, coss Menu), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
 import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
-import { useParams } from '@tanstack/react-router'
+import { useParams, useRouterState } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
 import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
@@ -61,7 +61,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, Ref } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
@@ -161,6 +161,11 @@ function NavigationDrawer({
         <Drawer.Backdrop className="appearance-navigation-backdrop fixed inset-0 z-40 bg-black/30" />
         <Drawer.Viewport className="fixed inset-0 z-50 flex items-stretch justify-start">
           <Drawer.Popup
+            // Following a link is a choice made, even one to where the person already is.
+            onClick={(event) => {
+              if ((event.target as Element).closest('a[href]'))
+                onOpenChange(false)
+            }}
             data-appearance-part="drawer"
             data-surface-role="navigation"
             data-runtime-exclusion={open ? '' : undefined}
@@ -248,6 +253,75 @@ function DockView() {
   )
 }
 const PANEL = 'panel'
+export const SidebarVisible = createContext(true)
+
+/**
+ * Whether a control in the shell can currently be seen and focused. A
+ * collapsed sidebar slot carries `hidden` and `inert`, so both are checked as
+ * well as the browser's own visibility, for environments that do not follow
+ * a hidden ancestor.
+ */
+export function isShellControlVisible(element: HTMLElement): boolean {
+  if (element.closest('[hidden], [inert]')) return false
+  if (typeof element.checkVisibility === 'function')
+    return element.checkVisibility({ visibilityProperty: true })
+  return true
+}
+
+/**
+ * Moves keyboard focus off a navigation control that just left the screen,
+ * whether the sidebar collapsed beside the sheet or became the drawer on a
+ * narrow window. A hidden navigation command hands focus to its visible
+ * counterpart, otherwise to the drawer trigger (or the first visible command).
+ * Returns the control focused, or null when focus stays where it is.
+ */
+export function transferCollapsedNavigationFocus(
+  shell: Element | null | undefined,
+  previous: { element: HTMLElement; inShell: boolean } | null,
+  sidebarVisible: boolean,
+): HTMLElement | null {
+  if (!previous?.inShell) return null
+  const navigationHidden =
+    !sidebarVisible &&
+    Boolean(previous.element.closest('[data-appearance-part="navigation"]'))
+  if (!navigationHidden && isShellControlVisible(previous.element)) return null
+  if (
+    document.activeElement !== document.body &&
+    document.activeElement !== previous.element
+  )
+    return null
+  const controls = [
+    ...(shell?.querySelectorAll<HTMLElement>('button,a,[role="button"]') ?? []),
+  ].filter(isShellControlVisible)
+  const label = previous.element.getAttribute('aria-label')
+  const counterpart = controls.find(
+    (control) => label && control.getAttribute('aria-label') === label,
+  )
+  const trigger = controls.find(
+    (control) => control.getAttribute('aria-label') === 'Open sidebar',
+  )
+  const next = counterpart ?? trigger ?? controls[0] ?? null
+  next?.focus()
+  return next
+}
+
+/**
+ * The split slot the sidebar is placed in. A zero-width split can still
+ * expose its overflow to keyboard navigation, so while the sidebar is not
+ * visible the slot is `hidden` and `inert`, without unmounting its state.
+ */
+export function SidebarSlot({ ref }: { ref?: Ref<HTMLDivElement> }) {
+  const visible = useContext(SidebarVisible)
+  return (
+    <div
+      ref={ref}
+      hidden={!visible}
+      inert={!visible}
+      data-sidebar-slot=""
+      className="h-full w-full"
+    />
+  )
+}
 
 function DrawerGlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
@@ -272,8 +346,13 @@ function GlassPanel() {
   const writing = useWorkspaceRole((s) => s.role) === 'writing'
   const mode = useShellMode()
   const grounded = mode === 'notes' && writing
-  const hasFocusedArtifact = useArtifactRuntimes((s) => s.expanded !== undefined)
-  const floating = hasFocusedArtifact && mode === 'chat'
+  const hasFocusedArtifact = useArtifactRuntimes(
+    (s) => s.expanded !== undefined,
+  )
+  // A zero-width split can still expose its overflow to keyboard navigation.
+  // Hide the mounted slot and bring a floated card back into it on collapse.
+  const visible = useContext(SidebarVisible)
+  const floating = visible && hasFocusedArtifact && mode === 'chat'
   const float = useSidebarFloat()
   const slot = useRef<HTMLDivElement>(null)
   const [layer] = useState(() => {
@@ -293,7 +372,7 @@ function GlassPanel() {
 
   return (
     <>
-      <div ref={slot} data-sidebar-slot="" className="h-full w-full" />
+      <SidebarSlot ref={slot} />
       {createPortal(
         <FloatingCard grounded={grounded}>
           <ContextPanel />
@@ -395,46 +474,20 @@ function SheetSplit({
     setSplit(api)
   }
 
+  const sidebarVisible = panelOpen && !overlay
   useEffect(() => {
-    split?.getPanel(PANEL)?.api.setVisible(panelOpen && !overlay)
+    split?.getPanel(PANEL)?.api.setVisible(sidebarVisible)
     const element = host.current?.querySelector<HTMLElement>('.sheet-split')
     const frame = requestAnimationFrame(() => {
       if (element) split?.layout(element.clientWidth, element.clientHeight)
-      const previous = lastFocus.current
-      if (!previous?.inShell) return
-      const navigationHidden =
-        overlay &&
-        previous.element.closest('[data-appearance-part="navigation"]')
-      if (
-        !navigationHidden &&
-        previous.element.checkVisibility({ visibilityProperty: true })
+      transferCollapsedNavigationFocus(
+        host.current?.closest('.appearance-shell'),
+        lastFocus.current,
+        sidebarVisible,
       )
-        return
-      if (
-        document.activeElement !== document.body &&
-        document.activeElement !== previous.element
-      )
-        return
-      const shell = host.current?.closest('.appearance-shell')
-      const controls = [
-        ...(shell?.querySelectorAll<HTMLElement>('button,a,[role="button"]') ??
-          []),
-      ].filter((control) =>
-        control.checkVisibility({ visibilityProperty: true }),
-      )
-      // A hidden navigation command hands focus to its visible counterpart,
-      // otherwise to the drawer trigger (or the first docked rail command).
-      const label = previous.element.getAttribute('aria-label')
-      const counterpart = controls.find(
-        (control) => label && control.getAttribute('aria-label') === label,
-      )
-      const trigger = controls.find(
-        (control) => control.getAttribute('aria-label') === 'Open sidebar',
-      )
-      ;(counterpart ?? trigger ?? controls[0])?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [split, panelOpen, overlay])
+  }, [split, sidebarVisible, overlay])
 
   // The width a drag leaves the panel at is the width it reopens with, and an
   // external width update (such as the floated sash over a full-bleed stage)
@@ -457,7 +510,7 @@ function SheetSplit({
     }
   }, [split, preferredWidth])
 
-  const compactHeaderNeeded = overlay || !panelOpen
+  const compactHeaderNeeded = !sidebarVisible
   const handleCompactOpenSidebar = useCallback(() => {
     if (overlay) onOpenSidebar()
     else useShell.getState().setPanelOpen(panelMode, true)
@@ -512,13 +565,15 @@ function SheetSplit({
           </div>
         )}
         <div className="min-h-0 flex-1">
-          <SplitviewReact
-            className="sheet-split dockview-theme-theorem h-full w-full"
-            orientation={Orientation.HORIZONTAL}
-            proportionalLayout={false}
-            components={splitComponents}
-            onReady={onReady}
-          />
+          <SidebarVisible.Provider value={sidebarVisible}>
+            <SplitviewReact
+              className="sheet-split dockview-theme-theorem h-full w-full"
+              orientation={Orientation.HORIZONTAL}
+              proportionalLayout={false}
+              components={splitComponents}
+              onReady={onReady}
+            />
+          </SidebarVisible.Provider>
         </div>
       </div>
     </DockRouteContext.Provider>
@@ -606,7 +661,10 @@ function DesktopShell(route: DockRoute) {
   if ((requestedPlacement !== undefined || activitySlot) && !workbenchMounted)
     setWorkbenchMounted(true)
   const { documentId } = useParams({ strict: false })
-  const view = `${mode}:${route.threadId}:${documentId}`
+  // Going somewhere closes the drawer. Canvas graphs differ only in the search, so
+  // the history entry is counted too.
+  const entry = useRouterState({ select: (s) => s.location.state.__TSR_key })
+  const view = `${mode}:${route.threadId}:${documentId}:${entry}`
   const [drawerView, setDrawerView] = useState<string | null>(null)
   const drawerOpen = drawerView === view
   const setDrawerOpen = (open: boolean) => setDrawerView(open ? view : null)

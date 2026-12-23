@@ -1,12 +1,89 @@
-import { expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
+import { beforeAll, expect, test } from 'bun:test'
+import * as A from '@automerge/automerge'
 import { TheoremError } from '@theoremharness/sdk'
-import { AppDocument } from './apps'
-import { noteMarkdown } from './note-canonical'
+import type { PageRoot } from '@theorem/automerge-editorjs'
+import { fromBase64 } from '@/lib/sync/base64'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import { AppDocument, createAppDocument } from './apps'
+import { appMarkdown, noteMarkdown, readAppPage } from './note-canonical'
 import {
   appDocumentFixture as fixture,
   savedArtifactBody,
 } from '../../../test/blocks/app-documents'
+
+beforeAll(() => {
+  ;(
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL('http://localhost:3000/')
+})
+
+type AppDoc = PageRoot & {
+  appState?: Record<string, Record<string, unknown>>
+}
+
+const load = (bytes: Uint8Array) => A.load<AppDoc>(bytes)
+
+/** One App-state edit as the change bytes `pushState` accepts. */
+function stateChange(
+  canonical: Uint8Array,
+  collection: string,
+  key: string,
+  value: unknown,
+): Uint8Array {
+  const before = load(canonical)
+  const after = A.change(before, (draft) => {
+    const state = draft.appState ?? (draft.appState = {})
+    if (state[collection] === undefined) state[collection] = {}
+    // Re-read the map: a map just assigned is a plain object until Automerge
+    // hands back its proxy.
+    state[collection][key] = value
+  })
+  const [change] = A.getChanges(before, after)
+  if (!change) throw new Error('the state edit made no change')
+  return change
+}
+
+const stateValue = (canonical: Uint8Array, collection: string, key: string) =>
+  load(canonical).appState?.[collection]?.[key]
+
+test('a new App is a page with its source code block and appState map', async () => {
+  let body:
+    | {
+        body: {
+          canonical: { bytesBase64: string }
+          markdownProjection: string
+        }
+      }
+    | undefined
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+    'POST /api/documents/v2/documents': async (_params, request) => {
+      body = (await request.json()) as typeof body
+      return {
+        document: {
+          documentId: 'app-new',
+          title: 'New App',
+          revision: { position: 1, contentDigest: 'sha256:new' },
+          origin: { kind: 'user_authored' },
+        },
+      }
+    },
+  })
+  try {
+    const made = await createAppDocument('New App', '<p>Hello</p>')
+    expect(made.documentId).toBe('app-new')
+    const bytes = fromBase64(body!.body.canonical.bytesBase64)
+    expect(readAppPage(bytes)).toMatchObject({
+      source: '<p>Hello</p>',
+      form: 'html-app',
+    })
+    expect(A.load<AppDoc>(bytes).appState).toEqual({})
+    // The server projects the page; an empty projection asks it to.
+    expect(body!.body.markdownProjection).toBe('')
+  } finally {
+    restore()
+  }
+})
 
 test('editing an App persists the same document and survives a new view', async () => {
   const server = await fixture()
@@ -26,33 +103,31 @@ test('editing an App persists the same document and survives a new view', async 
   await expect(
     app.saveSource('stale editor', original.revision),
   ).rejects.toThrow()
-  expect(server.saved().markdownProjection).toBe('<p>Editable categories</p>')
+  expect(server.saved().markdownProjection).toBe(
+    appMarkdown('html-app', '<p>Editable categories</p>'),
+  )
 })
 
 test('App state merges into a newer source revision without replacing its HTML', async () => {
   const server = await fixture()
   const app = new AppDocument('app-document', server.api, server.change)
   const original = await app.load()
-  const local = LoroDoc.fromSnapshot(original.canonical)
-  const before = local.oplogVersion()
-  local.getMap('app-state:categories').set('row-1', 'Editable')
-  local.commit()
-  const update = local.export({ mode: 'update', from: before })
+  const update = stateChange(
+    original.canonical,
+    'categories',
+    'row-1',
+    'Editable',
+  )
   await server.remote('<p>New design</p>')
   await app.pushState(update)
   const saved = await app.load()
   expect(noteMarkdown(saved.canonical)).toBe('<p>New design</p>')
-  expect(
-    LoroDoc.fromSnapshot(saved.canonical)
-      .getMap('app-state:categories')
-      .get('row-1'),
-  ).toBe('Editable')
+  expect(stateValue(saved.canonical, 'categories', 'row-1')).toBe('Editable')
   expect(saved.revision.position).toBe(3)
   const count = server.writes.length
   await app.flush()
   expect(server.writes).toHaveLength(count)
 })
-
 
 test('a saved notebook reads as its form, and saving its state keeps what search reads', async () => {
   const notebook = {
@@ -70,26 +145,38 @@ test('a saved notebook reads as its form, and saving its state keeps what search
   expect(loaded.publication).toEqual(notebook as never)
   expect(loaded.unreadable).toBeUndefined()
 
-  const local = LoroDoc.fromSnapshot(loaded.canonical)
-  const before = local.oplogVersion()
-  local.getMap('app-state:notebook').set('saved', { params: { city: 'Austin' } })
-  local.commit()
-  await app.pushState(local.export({ mode: 'update', from: before }))
-  // The projection is the writer's reading of the notebook, not its JSON.
-  expect(server.saved().markdownProjection).toBe('# Rents\n\n```js\nrent = 1200\n```\n')
+  const update = stateChange(loaded.canonical, 'notebook', 'saved', {
+    params: { city: 'Austin' },
+  })
+  await app.pushState(update)
+  // The projection is the page's code block, which the server computes.
+  expect(server.saved().markdownProjection).toBe(
+    appMarkdown('observable', JSON.stringify(notebook)),
+  )
   expect(server.saved().summary.documentKind).toBe('theorem.app')
-  const reopened = await new AppDocument('app-document', server.api, server.change).load()
+  const reopened = await new AppDocument(
+    'app-document',
+    server.api,
+    server.change,
+  ).load()
   expect(reopened.form).toBe('observable')
   expect(reopened.publication).toEqual(notebook as never)
 
   // Its source is revised as a notebook, never replaced by a page.
-  await expect(app.saveSource('<p>page</p>', reopened.revision)).rejects.toThrow('observable')
+  await expect(
+    app.saveSource('<p>page</p>', reopened.revision),
+  ).rejects.toThrow('observable')
 })
 
 test('a saved artifact this build cannot read says why instead of passing as a page', async () => {
-  const doc = LoroDoc.fromSnapshot(savedArtifactBody({ form: 'observable', title: 'Half' }))
-  const server = await fixture({ canonical: doc.export({ mode: 'snapshot' }) })
-  const loaded = await new AppDocument('app-document', server.api, server.change).load()
+  const server = await fixture({
+    canonical: savedArtifactBody({ form: 'observable', title: 'Half' }),
+  })
+  const loaded = await new AppDocument(
+    'app-document',
+    server.api,
+    server.change,
+  ).load()
   expect(loaded.form).toBe('observable')
   expect(loaded.publication).toBeUndefined()
   expect(loaded.unreadable).toContain('observable notebook')
@@ -99,23 +186,16 @@ test('failed state saves report failure and retain the update for retry', async 
   const server = await fixture()
   const app = new AppDocument('app-document', server.api, server.change)
   const original = await app.load()
-  const local = LoroDoc.fromSnapshot(original.canonical)
-  const before = local.oplogVersion()
-  local.getMap('app-state:rows').set('one', 'kept')
-  local.commit()
+  const update = stateChange(original.canonical, 'rows', 'one', 'kept')
   server.fail(true)
-  await expect(
-    app.pushState(local.export({ mode: 'update', from: before })),
-  ).rejects.toThrow()
+  await expect(app.pushState(update)).rejects.toThrow()
   expect(app.getSnapshot()?.saveError).toContain('unavailable')
   expect(server.saved().summary.revision.position).toBe(1)
   server.fail(false)
   await app.flush()
   const saved = await app.load()
   expect(saved.saveError).toBeUndefined()
-  expect(
-    LoroDoc.fromSnapshot(saved.canonical).getMap('app-state:rows').get('one'),
-  ).toBe('kept')
+  expect(stateValue(saved.canonical, 'rows', 'one')).toBe('kept')
 })
 
 test.each([
@@ -158,18 +238,13 @@ test('state retries revision conflicts with a bounded number of fresh reads', as
   const server = await fixture()
   const app = new AppDocument('app-document', server.api, server.change)
   const original = await app.load()
-  const local = LoroDoc.fromSnapshot(original.canonical)
-  const before = local.oplogVersion()
-  local.getMap('app-state:rows').set('one', 'kept')
-  local.commit()
+  const update = stateChange(original.canonical, 'rows', 'one', 'kept')
   let attempts = 0
   server.api.revise = async () => {
     attempts++
     throw new TheoremError({ statusCode: 412, message: 'Revision conflict' })
   }
-  await expect(
-    app.pushState(local.export({ mode: 'update', from: before })),
-  ).rejects.toThrow()
+  await expect(app.pushState(update)).rejects.toThrow()
   expect(attempts).toBe(3)
   expect(server.saved().summary.revision.position).toBe(1)
 })
@@ -245,9 +320,7 @@ test('anywidget and module-view publications roundtrip and watchHead reloads on 
 
   const headErrors: unknown[] = []
   const unsub = app.watchHead((err) => headErrors.push(err))
-  await server.remote(
-    JSON.stringify({ ...widgetPub, title: 'Counter v2' }),
-  )
+  await server.remote(JSON.stringify({ ...widgetPub, title: 'Counter v2' }))
   for (const fn of listeners.get('document.head') ?? []) {
     fn({
       data: JSON.stringify({

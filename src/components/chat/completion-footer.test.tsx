@@ -52,7 +52,10 @@ function Harness({
     </QueryClientProvider>
   )
 }
-afterEach(cleanup)
+afterEach(async () => {
+  await cleanup()
+  useGenerationOverrides.setState({ byThread: {}, unsaved: {} })
+})
 beforeEach(() => useGenerationOverrides.setState({ byThread: {}, unsaved: {} }))
 // The running turn's thinking indicator splits its label into words, which waits on fonts; happy-dom has none.
 beforeAll(() => {

@@ -1,5 +1,6 @@
 // SOURCING: bun:test over the tools registry (notes-tools) and its defaults (notes-tool-defaults), with a stand-in for the part of dockview-core's DockviewApi that reconcileTools uses (panels, getPanel, addPanel, removePanel, a panel's group and moveTo). Paper reference 2026-11-28, artboards 02 to 04: the tools are their own group of tabs beside the document, in the registry's order, following the document in focus.
 import { afterEach, expect, test } from 'bun:test'
+import { createDockview } from 'dockview-core'
 import type { DockviewApi } from 'dockview-react'
 import { APP_KIND } from '@/lib/theorem/notes'
 import { DEFAULT_NOTES_TOOLS } from './notes-tool-defaults'
@@ -248,4 +249,45 @@ test('closing the tools leaves focus where it was when another pane has it', () 
   dock.api.getPanel('library:books')!.api.setActive()
   reconcileTools(dock.api, [], 'note:doc-1')
   expect(dock.api.activePanel?.id).toBe('library:books')
+})
+
+// Opening /notes once mounted Info though Outline was the tab in front.
+// Putting the tabs in the registry's order moved each tool with dockview's
+// moveTo, which makes the moved tab the group's active one, so every tool it
+// moved was shown for a moment (and the last one moved stayed in front). A tool
+// mounts the first time it is shown.
+test('putting the tool tabs in order shows none of them and keeps the one in front', () => {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const api = createDockview(element, {
+    createComponent: () => ({
+      element: document.createElement('div'),
+      init: () => {},
+    }),
+  })
+  api.layout(1440, 900)
+  api.addPanel({ id: 'note:doc-1', component: 'note' })
+  reconcileTools(api, [tool('insert', 10), tool('info', 40)])
+  const shown: string[] = []
+  for (const panel of api.panels)
+    panel.api.onDidVisibilityChange(({ isVisible }) => {
+      if (isVisible) shown.push(panel.id)
+    })
+
+  // Outline arrives later and sorts between them: it joins at the end and moves.
+  reconcileTools(api, [
+    tool('insert', 10),
+    tool('outline', 15),
+    tool('info', 40),
+  ])
+  const tools = api.getPanel(toolPaneId('insert'))!.group
+  expect(tools.panels.map((p) => p.id)).toEqual([
+    toolPaneId('insert'),
+    toolPaneId('outline'),
+    toolPaneId('info'),
+  ])
+  expect(tools.activePanel?.id).toBe(toolPaneId('insert'))
+  expect(shown).toEqual([])
+  expect(api.getPanel(toolPaneId('outline'))!.api.isVisible).toBe(false)
+  element.remove()
 })

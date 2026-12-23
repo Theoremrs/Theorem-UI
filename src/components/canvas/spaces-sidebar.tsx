@@ -23,7 +23,7 @@ import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { FolderPlus, SquarePen } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ThreadSearch,
   matchSearchQuery,
@@ -48,7 +48,10 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/coss/sidebar'
-import { FilesystemItem, FilesystemMarks } from '@/components/ui/filesystem-item'
+import {
+  FilesystemItem,
+  FilesystemMarks,
+} from '@/components/ui/filesystem-item'
 import { ContextHeader } from '@/components/shell/context-header'
 import type { ContextModel } from '@/components/shell/context-header'
 import { useActiveProject } from '@/components/shell/projects'
@@ -66,12 +69,13 @@ import { useOpenCanvas } from '@/lib/patch/open-canvas'
 import type { PatchSummary } from '@/lib/patch/types'
 import { ToolError } from '@/components/program/section'
 import {
+  captureSavedCanvasMutation,
   listSavedCanvases,
   mutateCanvasLifecycle,
   savedCanvasesKey,
 } from '@/lib/canvas/scoped-views'
 import type { SavedCanvasSummary } from '@/lib/canvas/scoped-views'
-import { listSessionGraphs, programKeys } from '@/lib/program/api'
+import { listPrograms, listSessionGraphs, programKeys } from '@/lib/program/api'
 import type { SessionGraphSummary } from '@/lib/program/api'
 import { useOrganization } from '@/lib/theorem/organization'
 import { scopeParam } from '@/lib/theorem/sessions'
@@ -80,14 +84,6 @@ import type { Theorem } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { SpaceNotes } from './space-notes'
 import { useCanvasView } from './canvas-view'
-
-type SpacesSearch = {
-  patch?: string
-  canvas?: string
-  space?: string
-  view?: string
-  sessions?: string
-}
 
 /** A row being dragged: a canvas on the creative engine. */
 type DraggedRow = PatchDragPayload
@@ -478,8 +474,70 @@ function FreeCanvasesSection({
   )
 }
 
+/** Media graphs open in the editor (?mediaGraph=); a ?program= link still opens read-only. */
+function SavedProgramsGroup() {
+  const search = useSearch({ strict: false })
+  const graphs = useQuery({
+    queryKey: programKeys.list(),
+    queryFn: listPrograms,
+  })
+  return (
+    <SidebarGroup className="p-0 pt-2">
+      <SidebarGroupLabel data-appearance-recipe="ui.section" className="px-2">
+        Saved graphs
+      </SidebarGroupLabel>
+      <SidebarGroupAction
+        aria-label="New media graph"
+        title="New media graph"
+        className="top-3 right-1"
+        render={
+          <Link
+            to="/spaces"
+            search={{
+              mediaGraph: 'new',
+              ...(search.space ? { space: search.space } : {}),
+            }}
+          />
+        }
+      >
+        <Icon.Add className="size-3.5" />
+      </SidebarGroupAction>
+      <SidebarGroupContent>
+        <ToolError error={graphs.error} />
+        <SidebarMenu>
+          {graphs.data?.map((graph) => (
+            <SidebarMenuItem key={graph.node_id}>
+              <SidebarMenuButton
+                className="data-[active=true]:bg-selected"
+                isActive={
+                  search.mediaGraph === graph.node_id ||
+                  search.program === graph.node_id
+                }
+                render={
+                  <Link to="/spaces" search={{ program: graph.node_id }} />
+                }
+              >
+                <span className="truncate">{graph.name}</span>
+              </SidebarMenuButton>
+              <SidebarMenuAction
+                aria-label={`Edit ${graph.name}`}
+                title="Edit graph"
+                render={
+                  <Link to="/spaces" search={{ mediaGraph: graph.node_id }} />
+                }
+              >
+                <Icon.Edit className="size-3.5" />
+              </SidebarMenuAction>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  )
+}
+
 function SessionGraphsGroup() {
-  const search = useSearch({ strict: false }) as SpacesSearch
+  const search = useSearch({ strict: false })
   const graphs = useQuery({
     queryKey: programKeys.sessionGraphs(),
     queryFn: listSessionGraphs,
@@ -534,7 +592,7 @@ const CANVASES = { one: 'canvas', many: 'canvases' }
 export function SpacesSidebar() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const search = useSearch({ strict: false }) as SpacesSearch
+  const search = useSearch({ strict: false })
   const {
     projects: rawProjects,
     project: activeProject,
@@ -549,7 +607,8 @@ export function SpacesSidebar() {
         .map((p) => p.projectId),
     )
     return rawProjects.filter(
-      (p) => !inboxIds.has(p.projectId) && !(p as { isInbox?: boolean }).isInbox,
+      (p) =>
+        !inboxIds.has(p.projectId) && !(p as { isInbox?: boolean }).isInbox,
     )
   }, [rawProjects, organization?.projects])
   const [creatingSpace, setCreatingSpace] = useState(false)
@@ -570,19 +629,34 @@ export function SpacesSidebar() {
   const patchActions = usePatchActions()
   const newCanvas = useNewCanvas()
 
+  const mounted = useRef(false)
+  const duplicateSequence = useRef(0)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  type SavedBoardIntent = {
+    canvas: SavedCanvasSummary
+    authority: ReturnType<typeof captureSavedCanvasMutation>
+  }
+
   const duplicateBoard = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
+    mutationFn: ({ canvas, authority }: SavedBoardIntent & { sequence: number }) =>
       mutateCanvasLifecycle({
         spaceId: canvas.id,
         action: 'duplicate',
         revision: canvas.revision,
+        authority,
         body: {
           title: `${canvas.title} (Copy)`,
           mode: 'shared_references',
         },
       }),
-    onSuccess: (created) => {
+    onSuccess: async (created, { authority, sequence }) => {
+      const scope = await authority
+      if (!mounted.current || !scope?.isCurrent()) return
       void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+      if (sequence !== duplicateSequence.current) return
       useCanvasView
         .getState()
         .switchTo({ spaceId: created.id, title: created.title })
@@ -594,16 +668,29 @@ export function SpacesSidebar() {
   })
 
   const archiveBoard = useMutation({
-    mutationFn: (canvas: SavedCanvasSummary) =>
+    mutationFn: ({ canvas, authority }: SavedBoardIntent) =>
       mutateCanvasLifecycle({
         spaceId: canvas.id,
         action: 'archive',
         revision: canvas.revision,
+        authority,
       }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+    onSuccess: async (_, { authority }) => {
+      const scope = await authority
+      if (mounted.current && scope?.isCurrent()) {
+        void queryClient.invalidateQueries({ queryKey: savedCanvasesKey(false) })
+      }
     },
   })
+
+  const duplicateSavedBoard = (canvas: SavedCanvasSummary) =>
+    duplicateBoard.mutate({
+      canvas,
+      authority: captureSavedCanvasMutation(),
+      sequence: ++duplicateSequence.current,
+    })
+  const archiveSavedBoard = (canvas: SavedCanvasSummary) =>
+    archiveBoard.mutate({ canvas, authority: captureSavedCanvasMutation() })
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -684,7 +771,9 @@ export function SpacesSidebar() {
     if (!payload || !target) return
     if (payload.fromProjectId === target.projectId) return
     if (target.projectId) {
-      useShell.getState().setOrganizeOpen(`space-tree:${target.projectId}`, true)
+      useShell
+        .getState()
+        .setOrganizeOpen(`space-tree:${target.projectId}`, true)
     }
     patchActions.move.mutate({
       patchId: payload.patchId,
@@ -743,8 +832,7 @@ export function SpacesSidebar() {
     ? projectOfPatch(openSummary, spaceIds)
     : undefined
   const shownSpace = spaces.find(
-    (space) =>
-      space.projectId === (search.space ?? activeProject?.projectId),
+    (space) => space.projectId === (search.space ?? activeProject?.projectId),
   )
   const board = search.canvas
     ? savedCanvasesQuery.data?.find((found) => found.id === search.canvas)
@@ -934,8 +1022,8 @@ export function SpacesSidebar() {
                       }
                       activeCanvasId={search.canvas}
                       onNewCanvas={handleNewSpaceCanvas}
-                      onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
-                      onArchiveBoard={(c) => archiveBoard.mutate(c)}
+                      onDuplicateBoard={duplicateSavedBoard}
+                      onArchiveBoard={archiveSavedBoard}
                       creatingCanvas={newCanvas.isPending}
                       dragging={dragging}
                     />
@@ -951,12 +1039,13 @@ export function SpacesSidebar() {
               freeBoards={grouped.freeBoards}
               allSpaces={spaces}
               activeCanvasId={search.canvas}
-              onDuplicateBoard={(c) => duplicateBoard.mutate(c)}
-              onArchiveBoard={(c) => archiveBoard.mutate(c)}
+              onDuplicateBoard={duplicateSavedBoard}
+              onArchiveBoard={archiveSavedBoard}
               dragging={dragging}
             />
 
             <SessionGraphsGroup />
+            <SavedProgramsGroup />
           </div>
 
           <DragOverlay dropAnimation={null}>

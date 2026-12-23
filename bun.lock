@@ -11,6 +11,7 @@
         "@assistant-ui/react-markdown": "^0.14.26",
         "@assistant-ui/react-mcp": "^0.1.28",
         "@assistant-ui/store": "^0.3.23",
+        "@automerge/automerge": "https://github.com/nteract/automerge/releases/download/js/automerge-3.5.0-nteract.1/automerge-automerge-3.5.0-nteract.1.tgz",
         "@base-ui/react": "^1.9.0",
         "@chenglou/pretext": "^1.0.0",
         "@codemirror/lang-html": "6.4.12",
@@ -129,7 +130,6 @@
         "leaflet": "^1.9.4",
         "liquid-gl": "3.0.0",
         "lodash-es": "4.18.1",
-        "loro-crdt": "1.19.1",
         "lru-cache": "^11.5.3",
         "lucide-react": "^1.59.0",
         "magic-string": "0.30.21",
@@ -164,6 +164,7 @@
         "react": "^19.2.0",
         "react-day-picker": "10.0.2",
         "react-dom": "^19.2.0",
+        "react-image-crop": "11.1.2",
         "react-json-view-lite": "2.5.0",
         "react-markdown": "^10.1.0",
         "react-pdf": "11.0.0",
@@ -236,6 +237,7 @@
         "eslint-plugin-react-hooks": "^7.1.1",
         "jimp": "0.14.0",
         "jsdom": "26.1.0",
+        "loro-crdt": "1.19.1",
         "micromark-util-types": "2.0.3",
         "nitro": "3.0.260903-beta",
         "obsidian": "1.14.4",
@@ -293,6 +295,8 @@
     "@astryxdesign/core": ["@astryxdesign/core@0.7.17", "", { "dependencies": { "intl-messageformat": "^11.2.9" }, "peerDependencies": { "@stylexjs/stylex": "^0.19.0", "react": ">=19.0.0", "react-dom": ">=19.0.0" } }, "sha512-MZ4A9a5pVqNeUbKRBAifk7PrGN80cKnghO+H+YXb2Rg0FG2PHwaXhlMkgLtlxqhP1N8us3USmRHNk/Re3dYv9A=="],
 
     "@astryxdesign/theme-neutral": ["@astryxdesign/theme-neutral@0.7.17", "", { "dependencies": { "lucide-react": "^1.66.0" }, "peerDependencies": { "@astryxdesign/core": "0.7.17", "react": ">=19" } }, "sha512-me7cPMuSx6dx9FxMoThW0qyBe7CQI/H+79Dh7ScTN4BFd3C+xiabD5elzi9udZj0AVtNrmHzxJUY/tsDJWPW2w=="],
+
+    "@automerge/automerge": ["@automerge/automerge@https://github.com/nteract/automerge/releases/download/js/automerge-3.5.0-nteract.1/automerge-automerge-3.5.0-nteract.1.tgz", {}, "sha512-WxMykgwiiHK8gg3mQZYPJ6/Vq8Z3CByO2NVfyKISkRCcTEP11UccQ9WwpDamN6QDOkoshqBXKF76NGq42PF3Ww=="],
 
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
 
@@ -2653,6 +2657,8 @@
     "react-dom": ["react-dom@19.3.1", "", { "dependencies": { "scheduler": "^0.28.0" }, "peerDependencies": { "react": "^19.3.1" } }, "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ=="],
 
     "react-hotkeys-hook": ["react-hotkeys-hook@4.6.2", "", { "peerDependencies": { "react": ">=16.8.1", "react-dom": ">=16.8.1" } }, "sha512-FmP+ZriY3EG59Ug/lxNfrObCnW9xQShgk7Nb83+CkpfkcCpfS95ydv+E9JuXA5cp8KtskU7LGlIARpkc92X22Q=="],
+
+    "react-image-crop": ["react-image-crop@11.1.2", "", { "peerDependencies": { "react": ">=16.13.1" } }, "sha512-+0Pc2fxpwKL4u4oLmdKBw8XSwUceFbXbKEHvFOlsl/MGB1OVNic4uBlAPmEHGXYgoJIq+b63xHbc/aJMG0AVkA=="],
 
     "react-json-view-lite": ["react-json-view-lite@2.5.0", "", { "peerDependencies": { "react": "^18.0.0 || ^19.0.0" } }, "sha512-tk7o7QG9oYyELWHL8xiMQ8x4WzjCzbWNyig3uexmkLb54r8jO0yH3WCWx8UZS0c49eSA4QUmG5caiRJ8fAn58g=="],
 

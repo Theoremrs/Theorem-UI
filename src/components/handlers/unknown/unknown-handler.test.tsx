@@ -8,7 +8,6 @@ import {
   beforeEach,
   describe,
   expect,
-  mock,
   test,
 } from 'bun:test'
 import { act } from 'react'
@@ -24,9 +23,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 
-void mock.module('@/components/icons', () => ({
-  Icon: new Proxy({}, { get: () => () => null }),
-}))
 const { UnknownCard, UnknownPanel } = await import('./unknown-handler')
 
 const MODIFIED = Date.UTC(2026, 9, 21, 14, 30)
@@ -122,6 +118,7 @@ describe('UnknownPanel', () => {
       'Canvas',
       'PDF',
       'Table',
+      'Parquet table',
       'JSON tree',
       'Image, audio or video',
       'Code editor',

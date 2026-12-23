@@ -42,3 +42,8 @@ nushell/target
 !packages/cables-runtime/dist/**
 !packages/luma-v10/dist/
 !packages/luma-v10/dist/**
+
+# What scripts/cad/stage.mjs staged for this build (vite.config.ts reads it).
+.cad-release.json
+# A unit being staged (scripts/cad/stage.mjs) before it is renamed into place.
+*.staging-*

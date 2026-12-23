@@ -25,6 +25,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { cadrsRevision, LOCK_FILE, lockProblems, readUnits } from '../cad/identity.mjs'
+import { verifyPackage } from '../cad/release.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(__dirname, '../..')
@@ -52,7 +54,6 @@ const ORIGIN = `http://localhost:${UI_PORT}`
 const DEFAULT_SERVER_BIN =
   '/Volumes/SSD Samsung/theorem-slots/slot-1/debug/rustyred-thg-server'
 const SERVER_BIN = process.env.E2E_SERVER_BIN || DEFAULT_SERVER_BIN
-const SERVER_REPO = '/Volumes/SSD Samsung/theorem-slots/slot-1'
 
 const CHROME_EXECUTABLE =
   process.env.E2E_CHROMIUM ||
@@ -343,11 +344,13 @@ async function captureProductReviewRenders(storageStatePath) {
       },
       { parts: RENDER_PARTS },
     )
-    const viewKey = `theorem:canvas-view:v1:${encodeURIComponent(`patch:${showcase.patchId}`)}:${encodeURIComponent(`patch-view:${showcase.patchId}`)}`
-    await widePage.evaluate(
-      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 480, y: 300, zoom: 1.4 })),
-      { key: viewKey },
+    const seedShowcaseViewport = (pg, viewport) => pg.evaluate(
+      ({ patchId, viewport }) => window.__theoremProductRuntime.world.seedViewport(
+        `patch:${patchId}`, `patch-view:${patchId}`, viewport,
+      ),
+      { patchId: showcase.patchId, viewport },
     )
+    await seedShowcaseViewport(widePage, { x: 480, y: 300, zoom: 1.4 })
     const openShowcase = async (pg) => {
       await pg.goto(`${ORIGIN}/spaces?patch=${encodeURIComponent(showcase.patchId)}`, {
         waitUntil: 'domcontentloaded',
@@ -478,10 +481,8 @@ async function captureProductReviewRenders(storageStatePath) {
     const narrowPage = await narrowCtx.newPage()
     await narrowPage.emulateMedia({ colorScheme: 'light' })
     await narrowPage.goto(`${ORIGIN}/spaces`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-    await narrowPage.evaluate(
-      ({ key }) => localStorage.setItem(key, JSON.stringify({ x: 40, y: 220, zoom: 0.8 })),
-      { key: viewKey },
-    )
+    await narrowPage.waitForFunction(() => !!window.__theoremProductRuntime?.world)
+    await seedShowcaseViewport(narrowPage, { x: 40, y: 220, zoom: 0.8 })
     await openShowcase(narrowPage)
     await narrowPage.screenshot({
       path: join(EVIDENCE_OUT_DIR, 'spaces-3d-narrow-light.png'),
@@ -558,13 +559,20 @@ async function main() {
       stdio: 'inherit',
     })
   }
-  if (!existsSync(join(REPO_ROOT, 'src/spatial-wasm/theorem_spatial_cadrs.js'))) {
-    process.stdout.write('Building CADrs spatial WASM bindings (spatial/build.sh)...\n')
-    execFileSync('sh', ['spatial/build.sh'], {
-      cwd: REPO_ROOT,
-      stdio: 'inherit',
-    })
+  // Qualify the exact staged release. Recompiling a missing package would
+  // measure different bytes under the published build's identity.
+  const problems = await lockProblems(REPO_ROOT)
+  if (problems.length) throw new Error(problems.map((p) => p.message).join('\n'))
+  const { units } = await readUnits(REPO_ROOT)
+  const { spatial } = JSON.parse(readFileSync(join(REPO_ROOT, LOCK_FILE), 'utf8')).units
+  const staged = join(REPO_ROOT, units.spatial.stage)
+  const manifest = readFileSync(join(staged, 'manifest.json'))
+  if (sha256Hex(manifest) !== spatial.manifestSha256) {
+    throw new Error('Staged spatial manifest does not match the CAD release lock')
   }
+  await verifyPackage(JSON.parse(manifest), units.spatial, 'spatial', (name) =>
+    readFileSync(join(staged, name)),
+  )
 
   const scratchDir =
     process.env.THEOREM_ACCEPTANCE_SCRATCH_DIR ||
@@ -649,27 +657,24 @@ async function main() {
         build_id: buildId,
       },
     ]
-    if (existsSync(join(SERVER_REPO, '.git'))) {
-      try {
-        const serverCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
-          cwd: SERVER_REPO,
-          encoding: 'utf-8',
-        }).trim()
-        if (/^[0-9a-f]{40}$/.test(serverCommit)) {
-          candidates.push({
-            repository: 'Theoremrs/Theorem',
-            commit: serverCommit,
-            build_id: `rustyred-thg-server-${serverCommit.slice(0, 12)}`,
-          })
-        }
-      } catch {
-        // single repo binding if server git metadata unavailable
+    // Bind the actual child server, never the source checkout of an
+    // unrelated build slot. An externally supplied UI may use a different API.
+    if (stackProc) {
+      const version = await fetch(`http://127.0.0.1:${API_PORT}/version`)
+      const { git } = await version.json()
+      if (!version.ok || !/^[0-9a-f]{40}$/.test(git?.sha ?? '')) {
+        throw new Error('Missing server revision for the signed-in probe')
       }
+      candidates.push({
+        repository: 'Theoremrs/Theorem',
+        commit: git.sha,
+        build_id: `rustyred-thg-server-${git.sha.slice(0, 12)}`,
+      })
     }
     candidates.push({
       repository: 'netrondev/cadrs',
-      commit: 'ac77606c3d56cc7627e1b77b8af6b73ee9eb49ec',
-      build_id: 'theorem-spatial-cadrs-wasm32-ac77606c3d56',
+      commit: await cadrsRevision(REPO_ROOT),
+      build_id: spatial.releaseId,
     })
 
     const chromeVersion = execFileSync(CHROME_EXECUTABLE, ['--version'], {
@@ -757,6 +762,7 @@ async function main() {
       env: {
         ...process.env,
         THEOREM_ACCEPTANCE_ORIGIN: ORIGIN,
+        THEOREM_ACCEPTANCE_DISPOSABLE_SCRIPTED: stackProc ? '1' : '0',
         THEOREM_ACCEPTANCE_STORAGE_STATE: storageStatePath,
         E2E_CHROMIUM: CHROME_EXECUTABLE,
       },

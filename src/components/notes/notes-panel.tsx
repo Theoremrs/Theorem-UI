@@ -125,6 +125,7 @@ import { EmptyTrashButton } from './history/confirm-removal'
 import { ExportMarkdownButton, notePath } from './io/export-actions'
 import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
+import { useWorkspaces } from '@/lib/workspace/workspaces'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
 import { useRecordAudio } from './media/record-audio'
@@ -381,12 +382,20 @@ const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 
 /** The notes marked in the list (Shift-click, or any click while some are marked), and what can be done to them. */
 function SidebarSelection({ order }: { order: NoteOrder }) {
+  const marked = useSelection((s) => s.refs.size > 0)
+  // Nothing marked reads nothing: the Files paths behind Export come from the
+  // vault's whole listing, which opening Notes must not wait on.
+  return marked ? <MarkedNotes order={order} /> : null
+}
+
+function MarkedNotes({ order }: { order: NoteOrder }) {
   const { registry } = useClassRegistry()
   const library = useNoteLibrary('', 'notes', order)
   const collections = useCollections(registry)
-  const marked = useSelection((s) => s.refs.size > 0)
   const refs = useSelection((s) => s.refs)
-  const paths = useNotePaths(useNotesVault())
+  const vault = useNotesVault()
+  const { vaultAbsence, vaultError } = useWorkspaces()
+  const paths = useNotePaths(vault)
   const entries = useMemo(
     () =>
       registry.native.page
@@ -400,13 +409,17 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
         : [],
     [library.data, registry],
   )
-  // The marked notes, each under its Files path so the export keeps its folders.
+  // The marked notes, each under its Files path so the export keeps its
+  // folders. A note is taken to be at the top only once the listing has come
+  // without it, or the account has no vault to list.
+  const filed = vault
+    ? paths.current
+    : vaultAbsence !== undefined && vaultAbsence !== 'failed'
   const exported = (library.data ?? [])
     .filter((note) => refs.has(note.opens))
     .map(
       (note) => paths.byDocument.get(note.opens)?.path ?? notePath(note.title),
     )
-  if (!marked) return null
   return (
     <div className="shrink-0 px-2 pb-2">
       <SelectionBar
@@ -419,7 +432,8 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
           <ExportMarkdownButton
             label="Export"
             filename="notes.zip"
-            scope={{ paths: exported }}
+            scope={filed ? { paths: exported } : undefined}
+            scopeError={vault ? paths.error : vaultError}
           />
         )}
       </SelectionBar>
@@ -1467,47 +1481,57 @@ function NoteList({
   order: NoteOrder
 }) {
   const library = useNoteLibrary(query, shelf, order)
-  if (library.isPending) return <Hint>Loading notes…</Hint>
-  if (library.isError)
+  const rows = () => {
+    if (library.isPending) return <Hint>Loading notes…</Hint>
+    if (library.isError)
+      return (
+        <Hint>
+          {describeError(library.error, 'document')}{' '}
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={library.isFetching}
+            onClick={() => void library.refetch()}
+          >
+            Try again
+          </Button>
+        </Hint>
+      )
+    if (!library.data.length)
+      return (
+        <Hint>{query.trim() ? 'Nothing matches.' : emptyShelf[shelf]}</Hint>
+      )
     return (
-      <Hint>
-        {describeError(library.error, 'document')}{' '}
-        <Button
-          variant="ghost"
-          size="xs"
-          disabled={library.isFetching}
-          onClick={() => void library.refetch()}
-        >
-          Try again
-        </Button>
-      </Hint>
+      <>
+        <ul className="flex flex-col">
+          {library.data.map((entry) => (
+            <NoteRow key={entry.documentId} entry={entry} />
+          ))}
+        </ul>
+        {library.hasNextPage && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className="mt-1 w-full"
+            disabled={library.isFetchingNextPage}
+            onClick={() => void library.fetchNextPage()}
+          >
+            {library.isFetchingNextPage ? 'Loading…' : 'Show more'}
+          </Button>
+        )}
+      </>
     )
-  if (!library.data.length)
-    return <Hint>{query.trim() ? 'Nothing matches.' : emptyShelf[shelf]}</Hint>
+  }
+  // The confirmation names the count, so it is offered only when the whole
+  // Trash is listed. It keeps its place whatever the list shows.
+  const whole =
+    !query.trim() && !library.isError && !library.hasNextPage
+      ? library.data?.length
+      : undefined
   return (
     <>
-      <ul className="flex flex-col">
-        {library.data.map((entry) => (
-          <NoteRow key={entry.documentId} entry={entry} />
-        ))}
-      </ul>
-      {/* The confirmation names the count, so it shows only when the whole Trash is listed. */}
-      {shelf === 'trash' && !query.trim() && !library.hasNextPage && (
-        <div className="mt-2 px-1">
-          <EmptyTrashButton count={library.data.length} />
-        </div>
-      )}
-      {library.hasNextPage && (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="mt-1 w-full"
-          disabled={library.isFetchingNextPage}
-          onClick={() => void library.fetchNextPage()}
-        >
-          {library.isFetchingNextPage ? 'Loading…' : 'Show more'}
-        </Button>
-      )}
+      {rows()}
+      {shelf === 'trash' && <EmptyTrashButton count={whole} />}
     </>
   )
 }

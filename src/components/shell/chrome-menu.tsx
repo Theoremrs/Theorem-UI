@@ -3,7 +3,8 @@ import { Menu } from '@base-ui/react/menu'
 import type { ComponentProps } from 'react'
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import {
-  useCdfPortalScopeStyle,
+  mergeCdfPortalStyle,
+  useCdfPortalAttributes,
   useScopedCdfProfile,
 } from '@/components/ui/cdf-profile-scope'
 import { cn } from '@/lib/utils'
@@ -37,22 +38,19 @@ export function ChromeMenuPopup({
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
   const profile = useScopedCdfProfile()
   // The popup is portaled out of any profile scope, so it carries the scope's values.
-  const scopeStyle = useCdfPortalScopeStyle()
+  const { dataAttributes, scopeStyle } = useCdfPortalAttributes()
   return (
     <Menu.Popup
+      data-slot="chrome-menu-popup"
       data-appearance-part="popover"
+      data-appearance-radius-role="field"
       data-cdf-profile={profile.profileId}
       data-cdf-profile-revision={profile.profileRevision}
+      {...dataAttributes}
       {...props}
-      style={
-        scopeStyle
-          ? typeof style === 'function'
-            ? (state) => ({ ...scopeStyle, ...style(state) })
-            : { ...scopeStyle, ...style }
-          : style
-      }
-      ref={attachGlass}
-      className={cn(glassClass, className)}
+      style={mergeCdfPortalStyle(scopeStyle, style)}
+      ref={scopeStyle ? undefined : attachGlass}
+      className={cn(scopeStyle ? menuPopup : glassClass, className)}
     />
   )
 }

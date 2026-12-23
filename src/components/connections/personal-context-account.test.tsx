@@ -1,0 +1,456 @@
+// Another tab can sign a different person in. Nothing read or typed for one
+// person may be shown to, or written for, the next.
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { act } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import { PersonalContextSection } from './personal-context'
+import {
+  AccountChanged,
+  listConflicts,
+  listNotes,
+  listRevisions,
+  ownerOf,
+  readNote,
+  readProfile,
+  readRevision,
+} from './personal-context-api'
+
+const ROOT = '/api/files/v1/personal-context/profiles/personal'
+type Person = 'alice' | 'bob'
+
+const personKeyOf = (person: Person) =>
+  `sha256:${(person === 'alice' ? 'a' : 'b').repeat(64)}`
+
+let restore: (() => void) | undefined
+const clients: QueryClient[] = []
+const originalUrl = window.location.href
+
+beforeEach(() => {
+  window.location.href = 'https://theorem.test/'
+})
+
+afterEach(async () => {
+  await cleanup()
+  clients.splice(0).forEach((client) => client.clear())
+  restore?.()
+  restore = undefined
+  window.location.href = originalUrl
+})
+
+/**
+ * One server, two people; `signedIn` is what the browser's cookie says. A new
+ * `token` is a refreshed sign-in, which changes `principalId`; with `personKey`
+ * the server also says who the person is, as a newer engine does.
+ */
+function serve(
+  refuseSave?: () => void,
+  { personKey }: { personKey?: (person: Person) => unknown } = {},
+) {
+  const state = { signedIn: 'alice' as Person, token: 1 }
+  const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
+  const fetch = spyOn(window, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const request = new Request(input, init)
+    const { pathname } = new URL(request.url)
+    const person = state.signedIn
+    if (pathname.endsWith('/bootstrap')) {
+      const token = state.token === 1 ? '' : `-${state.token}`
+      return Response.json({
+        csrfToken: `csrf-${person}${token}`,
+        tenantId: 'tenant',
+        principalId: `${person}${token}`,
+        ...(personKey && { personKey: personKey(person) }),
+      })
+    }
+    if (pathname === '/api/files/v1/archive/conflicts')
+      return Response.json({ conflicts: [] })
+    if (pathname === '/api/files/v1/entries')
+      return Response.json({
+        entries: ['one', 'two'].map((name) => ({
+          path: `${person}/${name}.md`,
+          document: {
+            documentId: `${person}-${name}`,
+            documentKind: 'authored',
+          },
+        })),
+      })
+    // Both people are at the same selection revision.
+    if (pathname === ROOT && request.method === 'GET')
+      return Response.json({ revision: 2, documentIds: [`${person}-one`] })
+    writes.push({
+      path: pathname,
+      by: person,
+      csrf: request.headers.get('x-csrf-token'),
+    })
+    if (pathname === ROOT && refuseSave) {
+      refuseSave()
+      return Response.json({ code: 'csrf' }, { status: 403 })
+    }
+    if (pathname === `${ROOT}/reviews`)
+      return Response.json({
+        digest: 'reviewed',
+        preview: [
+          {
+            oldPath: 'alice/one.md',
+            newPath: 'alice/one.md',
+            basePosition: 1,
+            before: 'Alice private before',
+            after: 'Alice private after',
+          },
+        ],
+        plan: {
+          edits: ['alice/one.md'],
+          creations: [],
+          deletions: [],
+          renames: {},
+          conflicts: [],
+        },
+      })
+    return Response.json({ revision: 3, documentIds: [] })
+  }) as typeof window.fetch)
+  restore = () => fetch.mockRestore()
+  return { state, writes }
+}
+
+async function settings() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  clients.push(client)
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <PersonalContextSection />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => container.querySelector('details'))
+  return container
+}
+
+/** Opens the notes and ticks the second one, without saving. */
+async function tickSecondNote(container: HTMLElement) {
+  await click(buttonNamed(container, 'Choose notes')!)
+  const boxes = await waitFor(() => {
+    const found = container.querySelectorAll<HTMLInputElement>('label input')
+    return found.length === 2 && found
+  })
+  await click(boxes[1]!)
+  await waitFor(() => container.textContent.includes('Selection not saved'))
+}
+
+async function reviewAnEdit(container: HTMLElement) {
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+  const file = new File(
+    [
+      JSON.stringify({
+        profileId: 'personal',
+        candidate: {
+          schema: 'theorem-personal-context/1',
+          profileRevision: 2,
+          reviewKey: 'alice-key',
+          archive: 'alice-edit',
+        },
+      }),
+    ],
+    'proposal.json',
+  )
+  Object.defineProperty(input, 'files', { value: [file], configurable: true })
+  await act(async () =>
+    input.dispatchEvent(new Event('change', { bubbles: true })),
+  )
+  await click(buttonNamed(container, 'Preview edit')!)
+  await waitFor(() => container.textContent.includes('Alice private after'))
+}
+
+const nothingOfAlices = (container: HTMLElement) => {
+  expect(container.textContent).not.toContain('Alice private')
+  expect(container.textContent).not.toContain('alice/')
+  expect(buttonNamed(container, 'Apply reviewed changes')).toBeUndefined()
+  expect(container.textContent).not.toContain('Selection not saved')
+}
+
+test('returning after someone else signed in clears the first person’s screen', async () => {
+  const { state, writes } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.signedIn = 'bob'
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+  await tickSecondNote(container)
+  expect(container.textContent).toContain('bob/two.md')
+  expect(writes.map((write) => write.by)).toEqual(['alice'])
+
+  // Back again: the first person's reads are still cached, so nothing but the
+  // owner tells the two screens apart.
+  state.signedIn = 'alice'
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  expect(container.textContent).not.toContain('bob/')
+  expect(container.textContent).not.toContain('Selection not saved')
+})
+
+test('a save made after an unnoticed switch is not sent', async () => {
+  const { state, writes } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+
+  state.signedIn = 'bob'
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+  expect(writes).toEqual([])
+})
+
+test('the resend after a 403 is not made under another account', async () => {
+  const server: ReturnType<typeof serve> = serve(() => {
+    server.state.signedIn = 'bob'
+  })
+  const container = await settings()
+  await tickSecondNote(container)
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  expect(server.writes).toEqual([
+    { path: ROOT, by: 'alice', csrf: 'csrf-alice' },
+  ])
+})
+
+test('the resend after a 403 is made for the same person', async () => {
+  const { writes } = serve(() => {})
+  const container = await settings()
+  await tickSecondNote(container)
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => writes.length === 2)
+  expect(writes.map((write) => write.by)).toEqual(['alice', 'alice'])
+})
+
+const returnToTheTab = () =>
+  act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+
+test('a refreshed sign-in keeps the ticks and the review', async () => {
+  const { state, writes } = serve(undefined, { personKey: personKeyOf })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.token = 2
+  await returnToTheTab()
+  expect(container.textContent).not.toContain('Your sign-in changed.')
+  expect(container.textContent).toContain('Alice private after')
+  expect(container.textContent).toContain('Selection not saved')
+  expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+
+  // The save goes out under the new token, with no second return to the tab.
+  state.token = 3
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => writes.some((write) => write.path === ROOT))
+  expect(writes.find((write) => write.path === ROOT)).toEqual({
+    path: ROOT,
+    by: 'alice',
+    csrf: 'csrf-alice-3',
+  })
+})
+
+test('with a person key, another person still clears the screen', async () => {
+  const { state } = serve(undefined, { personKey: personKeyOf })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.signedIn = 'bob'
+  await returnToTheTab()
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+})
+
+test('without a person key, a refreshed sign-in is still taken for a switch', async () => {
+  const { state } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+
+  state.token = 2
+  await returnToTheTab()
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  expect(container.textContent).not.toContain('Selection not saved')
+})
+
+/** Values that are no person's key, each the same for both accounts here. */
+const MALFORMED: Array<[string, unknown]> = [
+  ['blank', '  '],
+  ['true', true],
+  ['an object', {}],
+  ['a number', 7],
+  ['the word null', 'null'],
+  ['too short', `sha256:${'a'.repeat(63)}`],
+  ['too long', `sha256:${'a'.repeat(65)}`],
+  ['upper case', `sha256:${'A'.repeat(64)}`],
+  ['a list holding a key', [`sha256:${'a'.repeat(64)}`]],
+]
+
+test.each(MALFORMED)(
+  'a shared person key that is %s does not send a save as another account',
+  async (_, value) => {
+    const { state, writes } = serve(undefined, { personKey: () => value })
+    const container = await settings()
+    await tickSecondNote(container)
+
+    state.signedIn = 'bob'
+    await click(buttonNamed(container, 'Save selection')!)
+    await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+    expect(writes).toEqual([])
+  },
+)
+
+test.each(MALFORMED)(
+  'a shared person key that is %s does not keep a review on screen',
+  async (_, value) => {
+    const { state } = serve(undefined, { personKey: () => value })
+    const container = await settings()
+    await tickSecondNote(container)
+    await reviewAnEdit(container)
+
+    state.signedIn = 'bob'
+    await returnToTheTab()
+    await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+    await waitFor(() => container.textContent.includes('Selection saved'))
+    nothingOfAlices(container)
+  },
+)
+
+test('a person key never equals a principal id', () => {
+  const key = personKeyOf('alice')
+  const byKey = ownerOf({ tenantId: 't', principalId: 'a', personKey: key })
+  expect(byKey).not.toBe(ownerOf({ tenantId: 't', principalId: key }))
+  // The key names the person whatever the credential, within one tenant.
+  expect(ownerOf({ tenantId: 't', principalId: 'b', personKey: key })).toBe(
+    byKey,
+  )
+  expect(ownerOf({ tenantId: 'u', principalId: 'a', personKey: key })).not.toBe(
+    byKey,
+  )
+})
+
+/** Answers every read with the text of whoever is signed in as it arrives. */
+function serveReads() {
+  const state = { signedIn: 'alice' as Person, checkTakesMs: 0 }
+  const fetch = spyOn(window, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const { pathname } = new URL(new Request(input, init).url)
+    const person = state.signedIn
+    if (pathname.endsWith('/bootstrap')) {
+      await new Promise((resolve) => setTimeout(resolve, state.checkTakesMs))
+      return Response.json({
+        csrfToken: `csrf-${person}`,
+        tenantId: 'tenant',
+        principalId: person,
+      })
+    }
+    if (pathname === '/api/files/v1/archive/conflicts')
+      return Response.json({
+        conflicts: [
+          {
+            id: `${person}-held`,
+            path: `${person}/one.md`,
+            reason: 'canonical_changed',
+            detail: 'moved',
+            text: `${person} held text`,
+          },
+        ],
+      })
+    if (pathname === '/api/files/v1/content')
+      return Response.json({
+        entry: { path: `${person}/one.md` },
+        encoding: 'utf8',
+        data: `${person} current note`,
+      })
+    if (pathname === '/api/files/v1/entries')
+      return Response.json({ entries: [] })
+    if (pathname === ROOT)
+      return Response.json({ revision: 2, documentIds: [`${person}-one`] })
+    if (pathname.endsWith('/revisions')) return Response.json({ revisions: [] })
+    return Response.json({ markdown: `${person} revision` })
+  }) as typeof window.fetch)
+  restore = () => fetch.mockRestore()
+  return state
+}
+
+const alice = ownerOf({ tenantId: 'tenant', principalId: 'alice' })
+
+test('every read refuses an answer made for another account', async () => {
+  const state = serveReads()
+  const reads = () => [
+    readProfile(alice),
+    listNotes(alice),
+    readNote(alice, 'alice/one.md'),
+    listConflicts(alice),
+    listRevisions(alice, 'alice-one'),
+    readRevision(alice, 'alice-one', 1),
+  ]
+  expect(await Promise.all(reads())).toHaveLength(6)
+
+  state.signedIn = 'bob'
+  const answers = await Promise.allSettled(reads())
+  expect(
+    answers.map(
+      (answer) =>
+        answer.status === 'rejected' && answer.reason instanceof AccountChanged,
+    ),
+  ).toEqual([true, true, true, true, true, true])
+})
+
+test('a read answered for the next person is neither shown nor cached for the first', async () => {
+  const state = serveReads()
+  // The app's own query settings, which read again when the tab is returned to.
+  const client = new QueryClient()
+  clients.push(client)
+  const { container } = await render(
+    <QueryClientProvider client={client}>
+      <PersonalContextSection />
+    </QueryClientProvider>,
+  )
+  const cached = () =>
+    JSON.stringify(
+      client.getQueriesData({ queryKey: ['personal-context', alice] }),
+    )
+  await waitFor(() => container.textContent.includes('alice held text'))
+  await waitFor(() => container.textContent.includes('alice current note'))
+
+  // Another tab signs Bob in, and the account check answers slowly.
+  state.signedIn = 'bob'
+  state.checkTakesMs = 150
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+  expect(container.textContent).not.toContain('bob')
+  expect(cached()).not.toContain('bob')
+
+  await waitFor(() => container.textContent.includes('Your sign-in changed.'))
+  await waitFor(() => container.textContent.includes('bob held text'))
+  expect(container.textContent).not.toContain('alice')
+  // Nothing read for the earlier person is kept.
+  await waitFor(() => cached() === '[]')
+})
