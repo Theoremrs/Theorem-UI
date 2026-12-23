@@ -25,10 +25,20 @@ export const personalKeys = (owner: string) => ({
     ['personal-context', owner, 'revision', documentId, position] as const,
 })
 
-/** Who a session belongs to, as one comparable string. */
+/**
+ * Who a session belongs to, as one comparable string. `principalId` names the
+ * credential, so a token refresh changes it; `personKey` names the person and is
+ * used when the engine sends it.
+ */
 export const ownerOf = (
-  session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>>,
-) => JSON.stringify([session.tenantId ?? '', session.principalId ?? ''])
+  session: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>> & {
+    personKey?: string
+  },
+) =>
+  JSON.stringify([
+    session.tenantId ?? '',
+    session.personKey || session.principalId || '',
+  ])
 
 /** A write that never left this browser. */
 export class NotSent extends Error {}

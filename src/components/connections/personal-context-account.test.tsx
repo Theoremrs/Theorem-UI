@@ -41,9 +41,13 @@ afterEach(async () => {
   window.location.href = originalUrl
 })
 
-/** One server, two people; `signedIn` is what the browser's cookie says. */
-function serve(refuseSave?: () => void) {
-  const state = { signedIn: 'alice' as Person }
+/**
+ * One server, two people; `signedIn` is what the browser's cookie says. A new
+ * `token` is a refreshed sign-in, which changes `principalId`; with `personKeys`
+ * the server also says who the person is, as a newer engine does.
+ */
+function serve(refuseSave?: () => void, { personKeys = false } = {}) {
+  const state = { signedIn: 'alice' as Person, token: 1 }
   const writes: Array<{ path: string; by: Person; csrf: string | null }> = []
   const fetch = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
@@ -52,12 +56,15 @@ function serve(refuseSave?: () => void) {
     const request = new Request(input, init)
     const { pathname } = new URL(request.url)
     const person = state.signedIn
-    if (pathname.endsWith('/bootstrap'))
+    if (pathname.endsWith('/bootstrap')) {
+      const token = state.token === 1 ? '' : `-${state.token}`
       return Response.json({
-        csrfToken: `csrf-${person}`,
+        csrfToken: `csrf-${person}${token}`,
         tenantId: 'tenant',
-        principalId: person,
+        principalId: `${person}${token}`,
+        ...(personKeys && { personKey: `key-of-${person}` }),
       })
+    }
     if (pathname === '/api/files/v1/archive/conflicts')
       return Response.json({ conflicts: [] })
     if (pathname === '/api/files/v1/entries')
@@ -232,6 +239,64 @@ test('the resend after a 403 is made for the same person', async () => {
   await click(buttonNamed(container, 'Save selection')!)
   await waitFor(() => writes.length === 2)
   expect(writes.map((write) => write.by)).toEqual(['alice', 'alice'])
+})
+
+const returnToTheTab = () =>
+  act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+
+test('a refreshed sign-in keeps the ticks and the review', async () => {
+  const { state, writes } = serve(undefined, { personKeys: true })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.token = 2
+  await returnToTheTab()
+  expect(container.textContent).not.toContain('The signed-in account changed.')
+  expect(container.textContent).toContain('Alice private after')
+  expect(container.textContent).toContain('Selection not saved')
+  expect(buttonNamed(container, 'Apply reviewed changes')).toBeDefined()
+
+  // The save goes out under the new token, with no second return to the tab.
+  state.token = 3
+  await click(buttonNamed(container, 'Save selection')!)
+  await waitFor(() => writes.some((write) => write.path === ROOT))
+  expect(writes.find((write) => write.path === ROOT)).toEqual({
+    path: ROOT,
+    by: 'alice',
+    csrf: 'csrf-alice-3',
+  })
+})
+
+test('with a person key, another person still clears the screen', async () => {
+  const { state } = serve(undefined, { personKeys: true })
+  const container = await settings()
+  await tickSecondNote(container)
+  await reviewAnEdit(container)
+
+  state.signedIn = 'bob'
+  await returnToTheTab()
+  await waitFor(() =>
+    container.textContent.includes('The signed-in account changed.'),
+  )
+  await waitFor(() => container.textContent.includes('Selection saved'))
+  nothingOfAlices(container)
+})
+
+test('without a person key, a refreshed sign-in is still taken for a switch', async () => {
+  const { state } = serve()
+  const container = await settings()
+  await tickSecondNote(container)
+
+  state.token = 2
+  await returnToTheTab()
+  await waitFor(() =>
+    container.textContent.includes('The signed-in account changed.'),
+  )
+  expect(container.textContent).not.toContain('Selection not saved')
 })
 
 /** Answers every read with the text of whoever is signed in as it arrives. */
