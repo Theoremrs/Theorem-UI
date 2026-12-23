@@ -1542,23 +1542,61 @@ test('turning off does not make unsaved text look overtaken', async () => {
   await said(container, 'Generation 4 became active after you began')
 })
 
-test('a sign-in that names nobody shows nothing until it is read again', async () => {
-  const server = serve({ alice: ['Alice private.'], bob: ['Bob private.'] })
+test('a sign-in that names nobody cannot use the page, and returning rebuilds nothing', async () => {
+  const server = serve({ alice: ['Alice private.'] })
   server.state.unnamed = true
+  let reads = 0
+  server.state.onRead = () => {
+    reads++
+    return undefined
+  }
   const { container } = await settings()
-  await type(container, 'Alice private draft')
-  let answer = () => {}
-  server.state.slow = new Promise<void>((resolve) => (answer = resolve))
-  server.state.signedIn = 'bob'
+  await said(container, 'needs a sign-in that identifies you as a person')
+  const shown = buttonNamed(container, 'Check again')!
   await focusWindow()
   await pause()
-  expect(everythingShown(container)).not.toContain('Alice')
-  server.state.slow = undefined
-  await act(async () => answer())
-  await waitFor(() => written(container) === 'Bob private.')
-  expect(everythingShown(container)).not.toContain('Alice')
-  // The control: their own harness read again brings the text back.
-  server.state.signedIn = 'alice'
-  await focusWindow()
-  await waitFor(() => written(container) === 'Alice private draft')
+  // The same button: nothing was thrown away and built again.
+  expect(buttonNamed(container, 'Check again')).toBe(shown)
+  expect(reads).toBe(0)
+  expect(box(container)).toBeNull()
+  // The control: once the sign-in names a person, asking again shows the page.
+  server.state.unnamed = false
+  await click(shown)
+  await waitFor(() => written(container) === 'Alice private.')
 })
+
+test('unsaved text waits out a sign-in that names nobody', async () => {
+  const server = serve({ alice: ['First.'] })
+  const { container } = await settings()
+  await type(container, 'Held for later')
+  server.state.unnamed = true
+  await focusWindow()
+  await said(container, 'needs a sign-in that identifies you as a person')
+  expect(everythingShown(container)).not.toContain('Held for later')
+  server.state.unnamed = false
+  await focusWindow()
+  await waitFor(() => written(container) === 'Held for later')
+})
+
+for (const offFirst of [false, true])
+  test(`text refused for space is not offered for saving again${offFirst ? ' after turning off' : ''}`, async () => {
+    const server = serve({ alice: ['First.'] })
+    const { container } = await settings()
+    await type(container, 'Too much to keep')
+    server.state.onWrite = () => problem(409, 'harness_generation_history_full')
+    await confirm(container, 'Save', 'Save as Generation 3')
+    await said(container, 'no room for new instructions')
+    if (offFirst) {
+      await turnOff(container)
+      await said(container, 'Your instructions are off.')
+    }
+    server.state.renewal = '-renewed'
+    await focusWindow()
+    await said(container, 'Copy your text if you want to keep it.')
+    expect(written(container)).toBe('Too much to keep')
+    expect(container.textContent).not.toContain('Press Save again')
+    // Turning off is offered only while there is something to turn off.
+    expect(container.textContent.includes('turn your instructions off')).toBe(
+      !offFirst,
+    )
+  })

@@ -27,11 +27,11 @@ import {
   harnessKey,
   heldUnder,
   INSTRUCTIONS_MAX_BYTES,
+  noRoom,
   readHarness,
   sendChange,
   statusOf,
   unconfirmed,
-  viewOf,
 } from './harness-generations-api'
 import type { Change, HarnessState, Incumbent } from './harness-generations-api'
 import { useSessionOwner } from './harness-generations-owner'
@@ -51,6 +51,8 @@ type Draft = {
   sent: boolean
   /** Why the server refused the last save of it, if it said. */
   refused?: string
+  /** It was refused for want of room, so saving it again will be too. */
+  full?: boolean
 }
 /** The change being confirmed, and what was active when it was asked. */
 type Asked =
@@ -73,7 +75,7 @@ const UNAVAILABLE = {
 }
 
 const REACH =
-  'They also apply when Theorem works without you, such as scheduled work and work an agent starts. They can end up in web searches, so put no passwords or other secrets in them.'
+  'They also apply when Theorem works without you, such as on a task assigned to it or work an agent starts. They can end up in web searches, so put no passwords or other secrets in them.'
 
 const UNDER_WAY = 'Work already under way keeps the instructions it has.'
 
@@ -103,10 +105,7 @@ export function HarnessGenerationsSection() {
   /** Whether what is on screen is unsaved; undefined while nothing is. */
   const [onScreen, setOnScreen] = useState<boolean>()
   const unsaved = onScreen ?? [...drafts.values()].some((draft) => draft.dirty)
-  const view =
-    session.owner === undefined
-      ? undefined
-      : viewOf(session.owner, session.returns)
+  const view = session.owner
   // What was read for any other view is dropped, not only hidden.
   useEffect(() => {
     client.removeQueries({
@@ -122,9 +121,9 @@ export function HarnessGenerationsSection() {
           : ''}
       </p>
       <LeaveGuard dirty={unsaved} />
-      {session.owner !== undefined && view !== undefined ? (
+      {view !== undefined ? (
         // Nothing on screen outlives the person it was read for.
-        <OwnerContext.Provider key={view} value={session.owner}>
+        <OwnerContext.Provider key={view} value={view}>
           <Harness
             view={view}
             drafts={drafts}
@@ -257,9 +256,9 @@ function Harness({
     setNotice(undefined)
     const id = harnessId ?? ''
     /** Marks the held text as sent, or as not and why. */
-    const mark = (sent: boolean, refused?: string) => {
+    const mark = (sent: boolean, refused?: string, full?: boolean) => {
       if (change.kind === 'save')
-        hold(id, (held) => held && { ...held, sent, refused })
+        hold(id, (held) => held && { ...held, sent, refused, full })
     }
     const why = (error: unknown, state: HarnessState | undefined) =>
       explain(error, {
@@ -299,13 +298,20 @@ function Harness({
     } catch (error) {
       // The new owner is already published; this screen is about to go.
       if (error instanceof AccountChanged) return
-      if (!unconfirmed(error))
-        mark(
-          false,
-          codeOf(error) === 'harness_generation_stale'
-            ? 'The active generation had changed.'
-            : why(error, data),
-        )
+      if (!unconfirmed(error)) {
+        const code = codeOf(error)
+        // What can still be done about a full history is worked out when it is
+        // shown, since turning off may have happened by then.
+        if (code === 'harness_generation_history_full')
+          mark(false, undefined, true)
+        else
+          mark(
+            false,
+            code === 'harness_generation_stale'
+              ? 'The active generation had changed.'
+              : why(error, data),
+          )
+      }
       if (unconfirmed(error)) {
         const fresh = await reread()
         if (fresh && shows(fresh, change)) {
@@ -531,7 +537,12 @@ function Instructions({
                 : [
                     'Your sign-in changed. This is your unsaved text. Nothing was saved.',
                     ...(draft.refused ? [draft.refused] : []),
-                    'Press Save again to keep it.',
+                    ...(draft.full
+                      ? [
+                          noRoom({ kind: 'save', on: state.active !== '' }),
+                          'Copy your text if you want to keep it.',
+                        ]
+                      : ['Press Save again to keep it.']),
                   ].join(' ')}
             </p>
           )}

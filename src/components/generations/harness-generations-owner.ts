@@ -17,7 +17,6 @@ export function useSessionOwner() {
   const [owner, setOwner] = useState<string>()
   const [error, setError] = useState<unknown>()
   const [switched, setSwitched] = useState(false)
-  const [returns, setReturns] = useState(0)
   const seen = useRef<string>(undefined)
   const adopt = useCallback((next: string) => {
     if (seen.current !== undefined && seen.current !== next) setSwitched(true)
@@ -48,7 +47,6 @@ export function useSessionOwner() {
     })
     const returned = () => {
       if (document.visibilityState === 'hidden') return
-      setReturns((count) => count + 1)
       void check()
     }
     window.addEventListener('focus', returned)
@@ -59,5 +57,5 @@ export function useSessionOwner() {
       document.removeEventListener('visibilitychange', returned)
     }
   }, [adopt, check])
-  return { owner, returns, error, switched, retry: check }
+  return { owner, error, switched, retry: check }
 }

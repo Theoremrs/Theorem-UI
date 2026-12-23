@@ -76,15 +76,6 @@ export const HARNESS_QUERIES = 'harness-generations'
 export const harnessKey = (view: string) => [HARNESS_QUERIES, view] as const
 
 /**
- * What one screen of this page may show. A sign-in that names no person cannot
- * show that it is still the same one, so each return to the window starts anew.
- */
-export function viewOf(owner: string, returns: number) {
-  const [, principal] = JSON.parse(owner) as [string, string]
-  return principal ? owner : `${owner}#${returns}`
-}
-
-/**
  * The server refuses a request that names one person and arrives signed in as
  * another. This holds for a resend the transport makes on its own, too.
  */
@@ -136,7 +127,7 @@ export const unconfirmed = (error: unknown) => {
 export type Refused = { kind: Change['kind']; on: boolean }
 
 /** Room for new instructions runs out before room to restore does. */
-function noRoom(refused: Refused | undefined) {
+export function noRoom(refused: Refused | undefined) {
   return [
     refused?.kind === 'restore'
       ? 'This history has no room to restore an earlier generation, so nothing was changed.'
@@ -199,7 +190,12 @@ class Unserved extends Error {}
  * tab signed someone else in is answered with their cookie.
  */
 export async function readHarness(owner: string): Promise<HarnessState> {
-  const state = await answered(owner)
+  // A sign-in that names no person cannot be shown to be the same one later, so
+  // nothing is read or changed under it.
+  const [, principal] = JSON.parse(owner) as [string, string]
+  const state: HarnessState = principal
+    ? await answered(owner)
+    : { kind: 'person' }
   await sessionOf(owner, 'The signed-in account changed.')
   return state
 }
