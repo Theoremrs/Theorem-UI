@@ -8,6 +8,7 @@ import {
   RELEASES_REFRESH_MS,
   UI,
   isRefused,
+  isWebLink,
   useReleaseStatus,
 } from '@/lib/theorem/releases'
 import type {
@@ -129,7 +130,9 @@ function Table({
 }
 
 export function ReleasesPage() {
-  const { data, error, isFetching, refetch } = useReleaseStatus()
+  const { data: read, error, isFetching, refetch } = useReleaseStatus()
+  // What was read before a refusal is no longer this person's to see.
+  const data = isRefused(error) ? undefined : read
   return (
     <SettingsPage
       title="Releases"
@@ -187,6 +190,12 @@ export function ReleasesPage() {
   )
 }
 
+/** Who did not answer, and from when the release service's words on the page are. */
+const silence = (error: unknown, readAt: string | undefined) =>
+  `${hasStatus(error, 503) ? 'Theorem' : 'The release service'} did not answer${
+    readAt ? `; this is what the release service said at ${when(readAt)}` : ''
+  }`
+
 function Failure({
   error,
   readAt,
@@ -212,9 +221,7 @@ function Failure({
       title={
         hasStatus(error, 404)
           ? 'No release status here'
-          : readAt
-            ? `The release service did not answer; this is what it said at ${when(readAt)}`
-            : 'The release service did not answer'
+          : silence(error, readAt)
       }
       action={
         <Button variant="outline" size="sm" onClick={onRetry}>
@@ -594,7 +601,7 @@ function Links({
         {given.map(([kind, to]) => (
           <li key={kind + to}>
             {kind}:{' '}
-            {/^https?:\/\//.test(to) ? (
+            {isWebLink(to) ? (
               <a href={to} className={link}>
                 {to}
               </a>
@@ -646,7 +653,8 @@ function Main({ main }: { main: ReleaseStatus['main'] }) {
 /** Observe's way in. Nothing at all where there is no release service, or it is not this person's to read. */
 export function ReleasesSummary() {
   const { data, error } = useReleaseStatus()
-  if (isRefused(error) || (!data && !error)) return null
+  // Only a 502 comes after Theorem said this person may read it.
+  if (isRefused(error) || (!data && !hasStatus(error, 502))) return null
   return (
     <SettingsSection
       title="Releases"
@@ -657,12 +665,7 @@ export function ReleasesSummary() {
       }
     >
       <SettingsBox>
-        {error && (
-          <EmptyRow>
-            The release service did not answer
-            {data && `; this is what it said at ${when(data.generated_at)}`}
-          </EmptyRow>
-        )}
+        {error && <EmptyRow>{silence(error, data?.generated_at)}</EmptyRow>}
         {Object.values(data?.environments ?? {}).map((item) => (
           <Row key={item.name} label={TITLES[item.name] ?? item.name}>
             <Reported

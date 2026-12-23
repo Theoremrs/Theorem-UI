@@ -146,7 +146,7 @@ const status = {
       },
       links: {
         [ENGINE]: {
-          sessions: ['thread-one'],
+          sessions: ['thread-one', 'http://elsewhere.test/t'],
           pulls: ['https://github.com/x/y/pull/8'],
           previews: [],
           merged,
@@ -205,17 +205,21 @@ async function show(node: React.ReactNode, answer: () => Response) {
   return container
 }
 let queries: QueryClient
-/** The colour of a state's mark: what `Tone` gives it, or an outline. */
-const marks = (container: HTMLElement) =>
-  Object.fromEntries(
-    [...container.querySelectorAll('[aria-hidden="true"].size-2')].map(
-      (mark) => [
-        mark.nextElementSibling?.textContent,
-        mark.className.match(/bg-(\w[\w-]*)|border-ink-faint/)?.[1] ??
-          'outline',
-      ],
-    ),
+/** The colours of each state's marks: what `Tone` gives them, or an outline. */
+const marks = (container: HTMLElement) => {
+  const found: Record<string, Array<string>> = {}
+  for (const mark of container.querySelectorAll(
+    '[aria-hidden="true"].size-2',
+  )) {
+    const colours = (found[mark.nextElementSibling?.textContent ?? ''] ??= [])
+    const colour =
+      mark.className.match(/bg-(\w[\w-]*)|border-ink-faint/)?.[1] ?? 'outline'
+    if (!colours.includes(colour)) colours.push(colour)
+  }
+  return Object.fromEntries(
+    Object.entries(found).map(([word, colours]) => [word, colours.join()]),
   )
+}
 const links = (container: HTMLElement) =>
   [...container.querySelectorAll('a')].map((item) => item.getAttribute('href'))
 const refusal = (code: number) =>
@@ -233,6 +237,7 @@ test('the page shows what runs, what is being built and what is still open', asy
     'someone, any password',
     'ssh -N -L 18400:127.0.0.1:18400 host',
     'Session: thread-one',
+    'again every 10 s',
     'its digest changed',
     'main was never fetched',
     '41 pull requests. Merged since',
@@ -256,12 +261,18 @@ test('the page shows what runs, what is being built and what is still open', asy
       `https://github.com/${ENGINE}/commit/${sha('d')}`,
     ]),
   )
+  expect(links(container)).not.toContain('thread-one')
+  expect(links(container)).not.toContain('http://elsewhere.test/t')
+  const newest = [...container.querySelectorAll('details')].find((item) =>
+    item.textContent.startsWith('b-one'),
+  )
+  expect(newest?.open).toBe(true)
   const gates = container.textContent
   expect(gates.indexOf('review.independent')).toBeLessThan(
     gates.indexOf('build.integrity'),
   )
   expect(marks(container)).toEqual({
-    Running: 'ochre',
+    Running: 'teal,ochre', // An environment that serves, then a build at work.
     Waiting: 'ochre',
     Stalled: 'ochre',
     Blocked: 'ochre',
@@ -309,6 +320,33 @@ test('a refused read says so and shows no state', async () => {
   expect(container.textContent).not.toContain('Environments')
 })
 
+test('a refusal takes away what was read before it', async () => {
+  for (const [code, words] of [
+    [401, 'Sign in to see releases'],
+    [403, 'did not answer'],
+    [404, 'No release status here'],
+  ] as const) {
+    let answer = () => Response.json(status)
+    const container = await show(<ReleasesPage />, () => answer())
+    await waitFor(() => container.textContent.includes('Release r-one'))
+    answer = () => refusal(code)
+    await act(() => queries.refetchQueries())
+    await waitFor(() => container.textContent.includes(words))
+    for (const gone of ['Environments', 'ssh -N', 'again every'])
+      expect(container.textContent).not.toContain(gone)
+    await cleanup()
+  }
+})
+
+test('an answer that breaks off is not taken for another version', async () => {
+  const container = await show(
+    <ReleasesPage />,
+    () => new Response(JSON.stringify(status).slice(0, 500)),
+  )
+  await waitFor(() => container.textContent.includes('did not arrive whole'))
+  expect(container.textContent).not.toContain('different versions')
+})
+
 test('only a refusal that will not change ends the reads', () => {
   const { refetchInterval } = releaseStatusQuery()
   const after = (code?: number) =>
@@ -323,18 +361,18 @@ test('only a refusal that will not change ends the reads', () => {
   expect([undefined, 502, 503].map(after)).toEqual([10_000, 10_000, 10_000])
 })
 
-test('another version of the status, or an address that is no web link, is not shown', async () => {
+test('another version of the status, no time of writing, or an address it may not link to is not shown', async () => {
+  const at = (url: string) => ({
+    ...status,
+    environments: { production: { ...status.environments.production, url } },
+  })
   for (const changed of [
     { ...status, schema: 'theorem.release-status/2' },
-    {
-      ...status,
-      environments: {
-        production: {
-          ...status.environments.production,
-          url: 'javascript:alert(1)',
-        },
-      },
-    },
+    { ...status, generated_at: 'some day' },
+    at('javascript:alert(1)'),
+    at('http://elsewhere.test/'),
+    at('http://localhost.elsewhere.test/'),
+    at('http://localhost:1@elsewhere.test/'),
   ]) {
     const container = await show(<ReleasesPage />, () => Response.json(changed))
     await waitFor(() => container.textContent.includes('different versions'))
@@ -354,6 +392,13 @@ test('Observe links to the page only for someone who may read it', async () => {
   })
   await waitFor(() => asked === 1)
   expect(refused.textContent).toBe('')
+  await cleanup()
+  let answer = () => Response.json(status)
+  const later = await show(<ReleasesSummary />, () => answer())
+  await waitFor(() => later.textContent.includes('Not deployed'))
+  answer = () => refusal(404)
+  await act(() => queries.refetchQueries())
+  await waitFor(() => later.textContent === '')
 })
 
 test('Observe keeps its way in when the service stops answering', async () => {
@@ -368,4 +413,14 @@ test('Observe keeps its way in when the service stops answering', async () => {
   const never = await show(<ReleasesSummary />, () => refusal(502))
   await waitFor(() => never.textContent.includes('did not answer'))
   expect(links(never)).toEqual(['/settings/observe/releases'])
+  await cleanup()
+  // Theorem's own failure: whether this person may read it is not known.
+  let asked = 0
+  const unsure = await show(<ReleasesSummary />, () => {
+    asked += 1
+    return refusal(503)
+  })
+  await waitFor(() => asked === 1)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(unsure.textContent).toBe('')
 })

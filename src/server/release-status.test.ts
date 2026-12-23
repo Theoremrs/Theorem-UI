@@ -25,6 +25,7 @@ afterAll(() => {
 
 let calls: Array<{ url: string; bearer: string | null }>
 let redirects: Array<RequestInit['redirect']>
+let signals: Array<AbortSignal | null | undefined>
 let theorem: () => Response
 let tenant: string
 let service: () => Response
@@ -32,6 +33,7 @@ beforeEach(() => {
   Object.assign(process.env, settings)
   calls = []
   redirects = []
+  signals = []
   tenant = 'operator'
   theorem = () => Response.json({ tenantId: tenant })
   service = () => Response.json({ schema: 'theorem.release-status/1' })
@@ -39,6 +41,7 @@ beforeEach(() => {
     const url = String(input)
     calls.push({ url, bearer: new Headers(init?.headers).get('authorization') })
     redirects.push(init?.redirect)
+    signals.push(init?.signal)
     return url === 'https://theorem.test/api/chat/v1/bootstrap'
       ? theorem()
       : service()
@@ -46,8 +49,8 @@ beforeEach(() => {
 })
 
 const app = new H3().all('/api/releases/v1/status', releaseStatus)
-async function read(signedIn = true) {
-  const session = await sealData(
+const sealed = () =>
+  sealData(
     {
       accessToken: 'person-token',
       scope:
@@ -56,6 +59,8 @@ async function read(signedIn = true) {
     },
     { password: settings.THEOREM_SESSION_SECRET },
   )
+async function read(signedIn = true) {
+  const session = await sealed()
   const answer = await app.fetch(
     new Request('https://ui.test/api/releases/v1/status', {
       headers: signedIn ? { cookie: `theorem_session=${session}` } : {},
@@ -86,22 +91,23 @@ test('a listed tenant reads the service, which gets its own token and never the 
   expect(redirects).toEqual(['manual', 'manual'])
 })
 
-test('only Theorem saying no is a no: its failure is a 502', async () => {
+test('only Theorem saying no is a no: its failure is a 503 that names no release service', async () => {
   const seen: Record<number, number> = {}
   for (const code of [401, 403, 404, 429, 500, 503, 302]) {
     theorem = () => new Response('private detail', { status: code })
     const answer = await read()
     expect(answer.body).not.toContain('private')
+    if (answer.status === 503) expect(answer.body).not.toContain('release')
     seen[code] = answer.status
   }
   expect(seen).toEqual({
     401: 401,
     403: 404,
     404: 404,
-    429: 502,
-    500: 502,
-    503: 502,
-    302: 502,
+    429: 503,
+    500: 503,
+    503: 503,
+    302: 503,
   })
   theorem = () => Response.json({ tenantId: null })
   expect((await read()).status).toBe(404)
@@ -152,4 +158,43 @@ test('a refusal or a dead service is a 502 that repeats none of its answer', asy
   const dead = await read()
   expect([refused.status, dead.status]).toEqual([502, 502])
   expect(refused.body + dead.body).not.toContain('private')
+})
+
+test('a wait ends when the person leaves or after 15 seconds, not when Bun loses patience', async () => {
+  const realTimeout = AbortSignal.timeout
+  const patience: Array<number> = []
+  const late = new AbortController()
+  AbortSignal.timeout = (ms) => {
+    patience.push(ms)
+    return late.signal
+  }
+  try {
+    const session = await sealed()
+    const silence: Array<number> = []
+    const left = new AbortController()
+    const ask = async (signal?: AbortSignal) => {
+      const request = new Request('https://ui.test/api/releases/v1/status', {
+        headers: { cookie: `theorem_session=${session}` },
+        signal,
+      })
+      const bun = {
+        server: {
+          timeout: (_: Request, seconds: number) => silence.push(seconds),
+        },
+      }
+      await app.fetch(Object.assign(request, { runtime: { bun } }))
+    }
+    await ask(left.signal)
+    expect(signals.map((signal) => signal?.aborted)).toEqual([false, false])
+    left.abort()
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, true])
+    signals = []
+    await ask()
+    late.abort()
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, true])
+    expect(patience).toEqual([15_000, 15_000])
+    expect(silence).toEqual([0, 0])
+  } finally {
+    AbortSignal.timeout = realTimeout
+  }
 })

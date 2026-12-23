@@ -8,6 +8,7 @@ import { defineHandler } from 'nitro'
 import { getCookie, setCookie } from 'nitro/h3'
 import { oauthConfigured } from './theorem-auth'
 import { problem, resolveTheoremBearer } from './theorem-proxy'
+import type { ServerRequest } from 'srvx'
 import type { SessionCookies } from './theorem-auth'
 
 const PATIENCE_MS = 15_000
@@ -27,6 +28,10 @@ const unreachable = (detail: string) =>
     'The release service did not answer',
     detail,
   )
+
+/** Another reply than `unreachable`, because it can go to someone who may not read the status. */
+const theoremSilent = (detail: string) =>
+  problem(503, 'theorem_unreachable', 'Theorem did not answer', detail)
 
 /** Whose session this is, as Theorem says, or the reply when it does not. */
 async function tenantOf(
@@ -55,7 +60,7 @@ async function tenantOf(
       )
     return answer.status === 403 || answer.status === 404
       ? absent()
-      : unreachable(`Theorem answered ${answer.status} for this session.`)
+      : theoremSilent(`Theorem answered ${answer.status} for this session.`)
   }
   const { tenantId } = (await answer.json()) as { tenantId?: unknown }
   return typeof tenantId === 'string' ? tenantId : absent()
@@ -81,6 +86,9 @@ export async function releaseStatus(
     return absent()
   const bearer = await resolveTheoremBearer(cookies)
   if (bearer instanceof Response) return bearer
+  // Bun.serve closes a connection that is silent for 10 seconds; the signal
+  // below bounds the wait instead, as in ./theorem-proxy.
+  ;(request as ServerRequest).runtime?.bun?.server.timeout(request, 0)
   const signal = AbortSignal.any([
     request.signal,
     AbortSignal.timeout(PATIENCE_MS),
@@ -89,7 +97,7 @@ export async function releaseStatus(
   try {
     tenant = await tenantOf(bearer, signal)
   } catch {
-    return unreachable('Theorem did not say whose session this is.')
+    return theoremSilent('Theorem did not say whose session this is.')
   }
   if (tenant instanceof Response) return tenant
   if (!allowed.includes(tenant)) return absent()

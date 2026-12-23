@@ -8,8 +8,10 @@ export const ENGINE = 'Theoremrs/Theorem'
 export const UI = 'Theoremrs/Theorem-UI'
 
 const text = z.string().nullish()
-/** An address the page may link to. */
-const web = z.string().regex(/^https?:\/\//)
+/** An address the page may link to: https, or http on this computer. */
+export const isWebLink = (address: string) =>
+  /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$))/.test(address)
+const web = z.string().refine(isWebLink)
 /** A commit for each repository. */
 const sourceShape = z.record(z.string(), z.string())
 
@@ -120,7 +122,7 @@ const unreadableShape = z.object({
 
 const statusShape = z.object({
   schema: z.literal('theorem.release-status/1'),
-  generated_at: z.string(),
+  generated_at: z.string().refine((at) => !Number.isNaN(Date.parse(at))),
   main: z.record(
     z.string(),
     z.object({
@@ -163,9 +165,17 @@ export async function readReleaseStatus(
     headers: { accept: 'application/json' },
     signal,
   })
-  const body: unknown = await response.json().catch(() => undefined)
   if (!response.ok)
-    throw new TheoremError({ statusCode: response.status, body })
+    throw new TheoremError({
+      statusCode: response.status,
+      body: await response.json().catch(() => undefined),
+    })
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    throw new Error('The answer did not arrive whole.')
+  }
   const parsed = statusShape.safeParse(body)
   if (!parsed.success)
     throw new Error(
