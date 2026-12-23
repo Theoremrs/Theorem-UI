@@ -98,17 +98,113 @@ function inlineLinks(input: PasteInput, focusedId: string | null): PasteDecision
 /** The marks a copied page's markup may bring in: the ones every text block of this page can hold. */
 const PASTED_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link'])
 
+/** One property of an element's `style` attribute (the last given), lower-cased, or undefined. */
+function styled(element: Element, property: string): string | undefined {
+  const style = element.getAttribute('style')
+  if (style === null) return undefined
+  let found: string | undefined
+  for (const declaration of style.split(';')) {
+    const colon = declaration.indexOf(':')
+    if (colon > 0 && declaration.slice(0, colon).trim().toLowerCase() === property) {
+      found = declaration.slice(colon + 1).trim().toLowerCase()
+    }
+  }
+  return found
+}
+
+const weightSays = (weight: string | undefined): boolean | undefined => {
+  if (weight === undefined) return undefined
+  if (weight === 'bold' || weight === 'bolder' || Number(weight) >= 600) return true
+  if (weight === 'normal' || weight === 'lighter' || Number(weight) < 600) return false
+  return undefined
+}
+const slantSays = (slant: string | undefined): boolean | undefined =>
+  slant === 'italic' || slant === 'oblique' ? true : slant === 'normal' ? false : undefined
+const lineSays = (element: Element, line: string): boolean | undefined => {
+  const lines = `${styled(element, 'text-decoration-line') ?? ''} ${styled(element, 'text-decoration') ?? ''}`
+  return lines.includes(line) ? true : /\bnone\b/.test(lines) ? false : undefined
+}
+
+/** Tags a style may speak for as a mark, and the ones that are replaced by the marks it asks for (the rest keep their element). */
+const MARK_TAGS: Record<string, string> = { B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's' }
+const REPLACED = new Set([...Object.keys(MARK_TAGS), 'SPAN', 'FONT'])
+
+/**
+ * Bold, italic, underline and strike as the copy's own styles say them, as the tags `fromElement` reads. Docs,
+ * Word and web pages mark them with `font-weight`, `font-style` and `text-decoration` on a span, and Docs wraps
+ * every copy in a `<b>` that a style makes normal. Only those three properties are read, and only where an
+ * element has one: where a style says nothing, its tag stands.
+ */
+function tagStyles(root: Element): void {
+  for (const element of [...root.querySelectorAll('*')]) {
+    const weight = weightSays(styled(element, 'font-weight'))
+    const slant = slantSays(styled(element, 'font-style'))
+    const under = lineSays(element, 'underline')
+    const strike = lineSays(element, 'line-through')
+    if (weight === undefined && slant === undefined && under === undefined && strike === undefined) continue
+    const own = MARK_TAGS[element.tagName]
+    const wants = [
+      (weight ?? own === 'b') ? 'b' : '',
+      (slant ?? own === 'i') ? 'i' : '',
+      (under ?? own === 'u') ? 'u' : '',
+      (strike ?? own === 's') ? 's' : '',
+    ].filter((tag) => tag !== '')
+    const replaced = REPLACED.has(element.tagName)
+    if (!replaced && element.tagName !== 'A' && element.tagName !== 'P' && element.tagName !== 'DIV') continue
+    // The element's children go into the marks its style asks for, outermost first.
+    const doc = element.ownerDocument
+    let outer: Element | null = null
+    let inner: Element | null = null
+    for (const tag of wants) {
+      const wrapper = doc.createElement(tag)
+      if (inner === null) outer = wrapper
+      else inner.appendChild(wrapper)
+      inner = wrapper
+    }
+    if (outer === null) {
+      // Nothing is asked for: a mark's own tag that a style undoes (`<b style="font-weight:normal">`) is just its content.
+      if (replaced) {
+        const content = doc.createDocumentFragment()
+        while (element.firstChild !== null) content.appendChild(element.firstChild)
+        element.replaceWith(content)
+      }
+      continue
+    }
+    while (element.firstChild !== null) inner!.appendChild(element.firstChild)
+    if (replaced) element.replaceWith(outer)
+    else element.appendChild(outer)
+  }
+}
+
+/** An address a pasted link may keep: whole, with a host (or the address of a mail or a phone), and no space in it. */
+function pastedAddress(href: string): string | null {
+  const address = safeHref(href)
+  if (address === null || /\s/.test(address)) return null
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if (url.protocol === 'http:' || url.protocol === 'https:') return url.hostname === '' ? null : address
+  if (url.protocol === 'mailto:') return /[^\s@]+@[^\s@]+/.test(decodeURIComponent(url.pathname)) ? address : null
+  if (url.protocol === 'tel:') return /\d/.test(url.pathname) ? address : null
+  return null
+}
+
 /**
  * One line copied with its formatting (the clipboard carries `text/html` beside the plain text): its words and the marks
- * it carried that this block can hold. A link is kept only when its address is one the page may follow. Nothing
- * from the markup but those marks is read: not a class, a style or an attribute. Undefined when there is no such mark
- * to keep, or the markup says other words than the plain text does (then the plain text is what was meant).
+ * it carried that this block can hold: from its tags and from the `font-weight`, `font-style` and
+ * `text-decoration` of its styles, and nothing else of it (not a class, an id or any other style). A link is kept
+ * only as a whole address with a host that the page may follow. Undefined when there is no such mark to keep,
+ * or the markup says other words than the plain text does (then the plain text is what was meant).
  */
 function richLine(input: PasteInput, focusedId: string | null, kind: string): PasteDecision | undefined {
   const html = input.html
   if (html === undefined || html === '' || focusedId === null || /[\r\n]/.test(input.plain.trim())) return undefined
   const allowed = new Set((input.capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
   const body = new DOMParser().parseFromString(html, 'text/html').body
+  tagStyles(body)
   const parsed = fromElement(body)
   const text = parsed.text.trim()
   if (text !== input.plain.trim().replace(/\u00a0/g, ' ')) return undefined
@@ -116,7 +212,7 @@ function richLine(input: PasteInput, focusedId: string | null, kind: string): Pa
   const marks: MarkSpan[] = []
   for (const mark of parsed.marks) {
     if (!PASTED_MARKS.has(mark.name) || !allowed.has(mark.name)) continue
-    const value = mark.name === 'link' ? safeHref(mark.value) : true
+    const value = mark.name === 'link' ? pastedAddress(String(mark.value)) : true
     if (value === null) continue
     const start = Math.max(0, mark.start - lead)
     const end = Math.min(text.length, mark.end - lead)

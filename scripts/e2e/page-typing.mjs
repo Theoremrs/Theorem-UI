@@ -115,6 +115,7 @@ const SCENES = [
   { name: 'slash-heading', scene: 'plain', keys: [T('/heading'), K('Enter')], first: 'heading' },
   { name: 'paste-rich', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<meta charset="utf-8"><b>bold</b> and <i>it</i> <a href="https://example.com/a">link</a>', plain: 'bold and it link' } }, literal: ['x bold and it link'], marked: 'bold 2-6, italic 11-13, link 14-18' },
   { name: 'table-cell-undo', scene: 'plain', setup: [T('/table'), K('Enter'), { click: 'table input' }], keys: [T('abc')], then: { steps: ['ControlOrMeta+Z', 'ControlOrMeta+Shift+Z'], type: 'Z' }, fields: '"rows":[["abcZ"' },
+  { name: 'paste-docs', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b"><span style="font-weight:400;">plain and </span><span style="font-weight:700;">bold</span></b>', plain: 'plain and bold' } }, literal: ['x plain and bold'], marked: 'bold 12-16' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 

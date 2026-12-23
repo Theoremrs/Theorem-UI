@@ -97,6 +97,57 @@ describe('what a paste means', () => {
     expect(rich('<b>over</b>', 'over', range(2, 5))).toMatchObject({ kind: 'rich', over: { start: 2, end: 5 } })
   })
 
+  describe('a copy from Docs, Word or a web page', () => {
+    const rich = (html: string, plain: string, selection: SelectionTarget | null = caret(0)) =>
+      decidePaste({ plain, html, selection, focusedId: 'p1', page, capabilities })
+    const marksOf = (decision: ReturnType<typeof rich>) => (decision.kind === 'rich' ? decision.marks : [])
+
+    test("Google Docs' wrapper, bold by tag and not by look, does not bold the line", () => {
+      const docs =
+        '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1234"><span style="font-weight:400">plain words here</span></b>'
+      expect(rich(docs, 'plain words here').kind).toBe('native')
+      // The same wrapper round a real bold and a real italic word.
+      const mixed =
+        '<b style="font-weight:normal;" id="docs-internal-guid-9"><span style="font-weight:400">some </span><span style="font-weight:700">bold</span><span style="font-weight:400"> and </span><span style="font-style:italic">slanted</span></b>'
+      expect(marksOf(rich(mixed, 'some bold and slanted'))).toEqual([
+        { name: 'bold', value: true, start: 5, end: 9 },
+        { name: 'italic', value: true, start: 14, end: 21 },
+      ])
+    })
+
+    test('a style that says bold, italic, underline or struck through is those marks, where no tag does', () => {
+      const marks = (html: string, plain: string) => marksOf(rich(html, plain)).map((m) => `${m.name} ${m.start}-${m.end}`)
+      expect(marks('<span style="font-weight:bold">ab</span>', 'ab')).toEqual(['bold 0-2'])
+      expect(marks('<span style="font-weight: 600">ab</span>', 'ab')).toEqual(['bold 0-2'])
+      expect(marks('<span style="font-style: italic">ab</span>', 'ab')).toEqual(['italic 0-2'])
+      expect(marks('<span style="text-decoration:underline">ab</span>', 'ab')).toEqual(['underline 0-2'])
+      expect(marks('<span style="text-decoration-line:line-through">ab</span>', 'ab')).toEqual(['strike 0-2'])
+      // A tag and its own style: a style that undoes the tag wins; one that agrees changes nothing.
+      expect(marks('<b style="font-weight:bold">ab</b>', 'ab')).toEqual(['bold 0-2'])
+      expect(marks('<i style="font-style:normal">ab</i>cd', 'abcd')).toEqual([])
+      expect(marks('<span style="font-weight:400">ab</span>', 'ab')).toEqual([])
+    })
+
+    test('a link is kept only as a whole address with a host, the words always stay', () => {
+      const links = (href: string) => marksOf(rich(`<a href="${href}">link</a>`, 'link')).filter((m) => m.name === 'link').map((m) => m.value)
+      for (const good of ['https://example.com/a?b=1#c', 'HTTP://X.COM', 'mailto:a@b.co', 'tel:+15551234567']) {
+        expect(links(good)).toEqual([good])
+      }
+      for (const bad of ['https://', 'https:///', 'http://exa mple.com/a b', 'https://ex ample', '//evil.example', 'mailto:', '/relative', '#frag', 'javascript:alert(1)', ' java\nscript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'blob:x', '']) {
+        const decision = rich(`<a href="${bad.replace(/\n/g, '&#10;')}">link</a>`, 'link')
+        expect(marksOf(decision).filter((m) => m.name === 'link')).toEqual([])
+        // The words are still pasted as they were (the editor's plain paste, with none of the markup).
+        expect(decision.kind).toBe('native')
+      }
+    })
+
+    test('links typed and wiki links are not narrowed by that', () => {
+      const typed = decide('see [[Road|the road]] #trip', caret(3))
+      expect(typed).toMatchObject({ kind: 'inline' })
+      expect(decide('https://example.com/a', caret(3)).kind).toBe('link')
+    })
+  })
+
   test('one line of text with Markdown marks in it is left to the editor', () => {
     expect(decide('hello **world**', caret(0)).kind).toBe('native')
   })
