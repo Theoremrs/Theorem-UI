@@ -1,10 +1,11 @@
 'use client'
 
-import { useId } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
+import { useIsomorphicLayoutEffect } from '../utils/useIsomorphicLayoutEffect'
 import { field, ghostButton, inkButton, liveEnter, mono } from './surfaces'
 import { useReceiptFocus } from './receipt-focus'
 
@@ -14,6 +15,76 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
   running: 'Approved, running',
   done: 'Finished',
   denied: 'Denied',
+}
+
+/** Past this length, or with a line break, a title is a text to read, not a heading. */
+const LONG_TITLE = 120
+
+/**
+ * A long request in full, as plain text, scrolling in place so the buttons stay
+ * close, and saying when part of it is still out of sight.
+ */
+function RequestText({ text }: { text: string }) {
+  const boxRef = useRef<HTMLDivElement>(null)
+  const textRef = useRef<HTMLParagraphElement>(null)
+  const [rest, setRest] = useState<'none' | 'below' | 'seen'>('none')
+
+  const measure = useCallback(() => {
+    const box = boxRef.current
+    if (!box) return
+    // A pixel of slack: zoomed pages report fractional scroll positions.
+    const hidden = box.scrollHeight - box.clientHeight
+    setRest(
+      hidden <= 1 ? 'none' : hidden - box.scrollTop > 1 ? 'below' : 'seen',
+    )
+  }, [])
+
+  useIsomorphicLayoutEffect(() => {
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    // The box changes with the window, the text inside it with its width and fonts.
+    for (const element of [boxRef.current, textRef.current])
+      if (element) observer.observe(element)
+    return () => observer.disconnect()
+  }, [measure, text])
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div
+        ref={boxRef}
+        tabIndex={0}
+        role="region"
+        aria-label="Full request"
+        data-slot="approval-card-request"
+        onScroll={measure}
+        className={cn(
+          field,
+          'max-h-[min(12rem,35dvh)] overflow-y-auto rounded-xl px-3.5 py-2.5 outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+        )}
+      >
+        <p
+          ref={textRef}
+          className="text-foreground text-sm leading-normal [overflow-wrap:anywhere] whitespace-pre-wrap"
+        >
+          {text}
+        </p>
+      </div>
+      {rest === 'none' ? null : (
+        // Hidden rather than removed at the end, so the buttons do not move.
+        <p
+          data-slot="approval-card-more"
+          className={cn(
+            'text-foreground flex items-center gap-1 text-xs font-medium',
+            rest === 'seen' && 'invisible',
+          )}
+        >
+          <Icon.ChevronDown aria-hidden className="size-3.5" />
+          More below, scroll to read it all
+        </p>
+      )}
+    </div>
+  )
 }
 
 export function ApprovalCard({
@@ -71,6 +142,7 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
+  const long = title.length > LONG_TITLE || title.trim().includes('\n')
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
 
   return (
@@ -89,10 +161,12 @@ export function ApprovalCard({
       {/* The Alert places a direct <svg> or painted mark child; every mark passed here is one. */}
       {icon ?? <Icon.Key aria-hidden />}
       <AlertTitle id={titleId} className="text-sm font-medium">
-        {title}
+        {long ? 'Review this request' : title}
       </AlertTitle>
       <AlertDescription className="flex flex-col gap-3">
         <p className="text-ink-muted text-xs">{subtitle}</p>
+
+        {long ? <RequestText text={title} /> : null}
 
         {description ? (
           <p id={descriptionId} className="text-foreground/60 text-sm">
