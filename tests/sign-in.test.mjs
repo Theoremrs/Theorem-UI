@@ -1,14 +1,25 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
 import { sealData, unsealData } from 'iron-session'
 import { safeReturnTo } from '../src/lib/theorem/auth-navigation.ts'
 
 const cookies = new Map()
 let cookieOptions
+/** What the browser does with a Set-Cookie. */
+const store = (name, value, options) => {
+  if (options?.maxAge === 0) cookies.delete(name)
+  else cookies.set(name, value)
+  cookieOptions = options
+}
+// A request answered later (see `later`) carries the cookies of when it was
+// sent, and the browser stores its answer's cookies only when that arrives.
+const inFlight = new AsyncLocalStorage()
 mock.module('@tanstack/react-start/server', () => ({
-  getCookie: (name) => cookies.get(name),
-  setCookie: (name, value, options) => {
-    cookies.set(name, value)
-    cookieOptions = options
+  getCookie: (name) => (inFlight.getStore()?.sent ?? cookies).get(name),
+  setCookie: (...write) => {
+    const request = inFlight.getStore()
+    if (request) request.received.push(write)
+    else store(...write)
   },
 }))
 const password = 'local-test-session-secret-with-at-least-32-characters'
@@ -22,8 +33,35 @@ let grantedScope
 let issued = 0
 // Set to have the fake issuer's token carry no refresh token.
 let withoutRefreshToken
+// Who the fake issuer's next token is for.
+let person
+// Set by `later`: the issuer's next token answer waits for it.
+let held
+// The device code the fake issuer hands out next.
+let deviceCode
 // What the fake issuer answers a device code poll with.
 let deviceAnswer = 'authorization_pending'
+const tokenAnswer = () => {
+  if (
+    lastGrant.get('grant_type') ===
+      'urn:ietf:params:oauth:grant-type:device_code' &&
+    deviceAnswer !== 'approved'
+  )
+    return deviceAnswer === 'down'
+      ? new Response('upstream unavailable', { status: 503 })
+      : Response.json({ error: deviceAnswer }, { status: 400 })
+  if (lastGrant.get('code') === 'expired-code')
+    return Response.json({ error: 'invalid_grant' }, { status: 400 })
+  return Response.json({
+    access_token: `${person}-access`,
+    refresh_token: withoutRefreshToken
+      ? undefined
+      : `${person}-refresh-${++issued}`,
+    token_type: 'Bearer',
+    expires_in: 3600,
+    scope: grantedScope,
+  })
+}
 // Theorem's own issuer, answering where production does: its OpenID provider
 // document (src/server/theorem-auth.ts reads Theorem's issuer there).
 const issuer = Bun.serve({
@@ -48,7 +86,7 @@ const issuer = Bun.serve({
     if (url.pathname === '/device/code') {
       lastDeviceRequest = new URLSearchParams(await request.text())
       return Response.json({
-        device_code: 'device-secret',
+        device_code: deviceCode,
         user_code: 'BCDF-GHJK',
         verification_uri: issuer.url.origin + '/device',
         verification_uri_complete:
@@ -60,25 +98,11 @@ const issuer = Bun.serve({
     if (url.pathname === '/token') {
       exchanges++
       lastGrant = new URLSearchParams(await request.text())
-      if (
-        lastGrant.get('grant_type') ===
-          'urn:ietf:params:oauth:grant-type:device_code' &&
-        deviceAnswer !== 'approved'
-      )
-        return deviceAnswer === 'down'
-          ? new Response('upstream unavailable', { status: 503 })
-          : Response.json({ error: deviceAnswer }, { status: 400 })
-      if (lastGrant.get('code') === 'expired-code')
-        return Response.json({ error: 'invalid_grant' }, { status: 400 })
-      return Response.json({
-        access_token: 'test-access',
-        refresh_token: withoutRefreshToken
-          ? undefined
-          : `test-refresh-${++issued}`,
-        token_type: 'Bearer',
-        expires_in: 3600,
-        scope: grantedScope,
-      })
+      const answer = tokenAnswer()
+      const wait = held
+      held = undefined
+      await wait?.()
+      return answer
     }
     return new Response(null, { status: 404 })
   },
@@ -117,6 +141,7 @@ const {
   signInOptions,
   startCodeSignIn,
   pollCodeSignIn,
+  signOut,
 } = await import('../src/server/theorem-auth.ts')
 beforeEach(() => {
   cookies.clear()
@@ -125,6 +150,9 @@ beforeEach(() => {
   lastDeviceRequest = undefined
   grantedScope = undefined
   withoutRefreshToken = false
+  person = 'test'
+  deviceCode = 'device-secret'
+  held = undefined
   deviceAnswer = 'authorization_pending'
   process.env.THEOREM_API_URL = issuer.url.origin
   process.env.THEOREM_OAUTH_ISSUER = issuer.url.origin
@@ -157,6 +185,17 @@ const callback = (authorization, extras = { code: 'valid-code' }) =>
   )
 const failure = (response) =>
   new URL(response.headers.get('location'), 'https://theorem.rs')
+
+const sessionCookie = () => {
+  const id = cookies.get('theorem_session.current')
+  return id ? `theorem_session.${id}` : 'theorem_session'
+}
+const stored = () => unsealData(cookies.get(sessionCookie()), { password })
+/** The poll that sees the approval, then the one that finishes it. */
+const finishCodeSignIn = async () => {
+  expect(await pollCodeSignIn()).toEqual({ status: 'pending', interval: 1 })
+  return pollCodeSignIn()
+}
 
 test('return paths reject external, backslash, and auth-loop destinations', () => {
   for (const value of [
@@ -392,7 +431,7 @@ test('a code sign-in keeps its device code sealed and signs in once approved', a
   deviceAnswer = 'slow_down'
   expect(await pollCodeSignIn()).toEqual({ status: 'pending', interval: 10 })
   deviceAnswer = 'approved'
-  expect(await pollCodeSignIn()).toEqual({
+  expect(await finishCodeSignIn()).toEqual({
     status: 'signed_in',
     returnTo: '/c/thread?view=chat',
   })
@@ -406,14 +445,14 @@ test('a code sign-in keeps its device code sealed and signs in once approved', a
 const signInWithCode = async () => {
   await startCodeSignIn('/')
   deviceAnswer = 'approved'
-  expect((await pollCodeSignIn()).status).toBe('signed_in')
+  expect((await finishCodeSignIn()).status).toBe('signed_in')
 }
 
 /** Ages the sealed session so the next request refreshes it. */
 const expireAccess = async () => {
-  const data = await unsealData(cookies.get('theorem_session'), { password })
+  const data = await stored()
   data.expiresAt = 1
-  cookies.set('theorem_session', await sealData(data, { password }))
+  cookies.set(sessionCookie(), await sealData(data, { password }))
 }
 
 for (const [name, configured] of [
@@ -428,9 +467,7 @@ for (const [name, configured] of [
       grantedScope = named
       await signInWithCode()
       expect(lastDeviceRequest.get('scope')).toBe('run:read graph:read')
-      const held = await unsealData(cookies.get('theorem_session'), {
-        password,
-      })
+      const held = await stored()
       expect(held.scope).toBe('run:read graph:read')
       expect(await personBearer()).toBe('test-access')
       await expireAccess()
@@ -474,7 +511,7 @@ test('a browser sign-in over a code session is held to all of the scope', async 
   const { authorization } = await begin()
   await signInCallback(callback(authorization))
   expect(await personBearer()).toBe('test-access')
-  const data = await unsealData(cookies.get('theorem_session'), { password })
+  const data = await stored()
   expect(data.scope).toBe('run:read execute')
   expect(data.fromCode).toBeUndefined()
 })
@@ -517,7 +554,7 @@ test('a refresh that names no scope keeps the session’s list', async () => {
   await expireAccess()
   expect(await personBearer()).toBe('test-access')
   expect(lastGrant.get('grant_type')).toBe('refresh_token')
-  const data = await unsealData(cookies.get('theorem_session'), { password })
+  const data = await stored()
   expect(data.scope).toBe('run:read')
 })
 
@@ -528,7 +565,10 @@ test('a code outlives a Theorem that cannot be reached', async () => {
   deviceAnswer = 'temporarily_unavailable'
   expect(await pollCodeSignIn()).toEqual({ status: 'unavailable', interval: 5 })
   deviceAnswer = 'approved'
-  expect(await pollCodeSignIn()).toEqual({ status: 'signed_in', returnTo: '/' })
+  expect(await finishCodeSignIn()).toEqual({
+    status: 'signed_in',
+    returnTo: '/',
+  })
 })
 
 test('a refused code says so and forgets the device code', async () => {
@@ -537,4 +577,119 @@ test('a refused code says so and forgets the device code', async () => {
   expect(await pollCodeSignIn()).toEqual({ status: 'denied' })
   expect(await pollCodeSignIn()).toEqual({ status: 'expired' })
   expect(await personBearer()).toBeUndefined()
+})
+
+const signInAs = async (name) => {
+  person = name
+  const { authorization } = await begin()
+  await signInCallback(callback(authorization))
+}
+
+/**
+ * Sends `request` now and holds the issuer's answer to it. The function
+ * returned lets it arrive: the browser then stores that answer's cookies.
+ */
+const later = async (request) => {
+  const reached = Promise.withResolvers()
+  const answer = Promise.withResolvers()
+  held = () => {
+    reached.resolve()
+    return answer.promise
+  }
+  const received = []
+  const response = inFlight.run({ sent: new Map(cookies), received }, request)
+  await reached.promise
+  return async () => {
+    answer.resolve()
+    const result = await response
+    for (const write of received) store(...write)
+    return result
+  }
+}
+
+test('a code refused after another sign-in leaves that one alone', async () => {
+  await signInAs('ada')
+  await startCodeSignIn('/')
+  deviceAnswer = 'access_denied'
+  const arrive = await later(pollCodeSignIn)
+  await signInAs('grace')
+  expect(await arrive()).toEqual({ status: 'denied' })
+  expect(await personBearer()).toBe('grace-access')
+})
+
+test('a refresh that lands after another sign-in leaves that one alone', async () => {
+  await signInAs('ada')
+  await expireAccess()
+  const arrive = await later(() => personBearer())
+  await signInAs('grace')
+  // The request that was waiting is still answered as the person who sent it.
+  expect(await arrive()).toBe('ada-access')
+  expect(await personBearer()).toBe('grace-access')
+})
+
+test('a duplicate callback refused late leaves the sign-in alone', async () => {
+  await signInAs('ada')
+  person = 'grace'
+  const { authorization } = await begin()
+  const arrive = await later(() =>
+    signInCallback(callback(authorization, { code: 'expired-code' })),
+  )
+  await signInCallback(callback(authorization))
+  expect(failure(await arrive()).searchParams.get('signin_error')).toBe(
+    'invalid_grant',
+  )
+  expect(await personBearer()).toBe('grace-access')
+})
+
+test('a code approved after another sign-in does not replace it', async () => {
+  await signInAs('ada')
+  await startCodeSignIn('/')
+  deviceAnswer = 'approved'
+  person = 'code'
+  const arrive = await later(pollCodeSignIn)
+  await signInAs('grace')
+  expect(await arrive()).toEqual({ status: 'pending', interval: 1 })
+  expect(await pollCodeSignIn()).toEqual({ status: 'expired' })
+  expect(await personBearer()).toBe('grace-access')
+})
+
+test('an approval set aside does not finish a newer code', async () => {
+  await startCodeSignIn('/')
+  deviceAnswer = 'approved'
+  expect(await pollCodeSignIn()).toEqual({ status: 'pending', interval: 1 })
+  deviceCode = 'another-device-secret'
+  await startCodeSignIn('/')
+  deviceAnswer = 'authorization_pending'
+  expect(await pollCodeSignIn()).toEqual({ status: 'pending', interval: 5 })
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('a refresh that lands after sign-out does not sign back in', async () => {
+  await signInAs('ada')
+  await expireAccess()
+  const arrive = await later(() => personBearer())
+  await signOut()
+  expect(await arrive()).toBe('ada-access')
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('a session from before sessions had ids is read, refreshed and replaced', async () => {
+  const sealed = await sealData(
+    {
+      accessToken: 'earlier-access',
+      refreshToken: `earlier-refresh-${++issued}`,
+      scope:
+        'run:read run:write models:invoke graph:read graph:write agency:approve',
+      expiresAt: 1,
+    },
+    { password },
+  )
+  cookies.set('theorem_session', sealed)
+  expect(await personBearer()).toBe('test-access')
+  expect([...cookies.keys()]).toEqual(['theorem_session'])
+  expect(cookies.get('theorem_session')).not.toBe(sealed)
+
+  await signInAs('grace')
+  expect(cookies.has('theorem_session')).toBe(false)
+  expect(await personBearer()).toBe('grace-access')
 })

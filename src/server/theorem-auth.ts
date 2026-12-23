@@ -283,24 +283,86 @@ const callbackUrl = (request: Request) =>
 
 export type SessionCookies = { read: typeof getCookie; write: typeof setCookie }
 
-function session(
+const requestCookies = (): SessionCookies => ({
+  read: getCookie,
+  write: setCookie,
+})
+
+const cookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax' as const,
+  path: '/',
+})
+
+// Cookies are kept per host, not per port, so a local stack beside another on
+// localhost names its own cookie (scripts/e2e/stack.mjs).
+const cookieName = () => process.env.THEOREM_SESSION_COOKIE || 'theorem_session'
+
+/**
+ * A request that waits on the issuer answers with cookies as they were when it
+ * started, and may answer after someone else has signed in. So each sign-in
+ * keeps its session in a cookie of its own, `<name>.<id>`, and `<name>.current`
+ * holds the id in use. Only a finished sign-in and sign-out write that one, so
+ * a late write lands in a cookie nothing reads. Without it the session is in
+ * `<name>`, where sessions from before this are.
+ */
+const currentIdCookie = () => `${cookieName()}.current`
+
+function sessionName(cookies: SessionCookies): string {
+  const id = cookies.read(currentIdCookie())
+  return id && /^[0-9a-f]{8}$/.test(id) ? `${cookieName()}.${id}` : cookieName()
+}
+
+// Short, because the name counts against the browser's 4096 bytes a cookie.
+const newSessionId = () => crypto.randomUUID().slice(0, 8)
+
+function sealedCookie<T extends object>(
   { password }: Config,
-  cookies: SessionCookies = { read: getCookie, write: setCookie },
+  name: string,
+  ttl: number,
+  cookies: SessionCookies = requestCookies(),
 ) {
-  return getIronSession<Session>(cookies, {
-    // Cookies are kept per host, not per port, so a local stack beside
-    // another on localhost names its own cookie (scripts/e2e/stack.mjs).
-    cookieName: process.env.THEOREM_SESSION_COOKIE || 'theorem_session',
+  return getIronSession<T>(cookies, {
+    cookieName: name,
     password,
-    ttl: 30 * 24 * 60 * 60,
-    cookieOptions: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    },
+    ttl,
+    cookieOptions: cookieOptions(),
   })
 }
+
+function session(
+  settings: Config,
+  cookies: SessionCookies = requestCookies(),
+  name = sessionName(cookies),
+) {
+  return sealedCookie<Session>(settings, name, 30 * 24 * 60 * 60, cookies)
+}
+
+/** Makes `id` the current session and expires the one it replaces. */
+function switchSession(id: string, previous: { destroy: () => void }) {
+  // Longer than any session, which each refresh extends and this does not.
+  setCookie(currentIdCookie(), id, {
+    ...cookieOptions(),
+    maxAge: 400 * 24 * 60 * 60,
+  })
+  previous.destroy()
+}
+
+/**
+ * A code sign-in that a poll saw approved, kept for the next poll to finish.
+ */
+type Approved = {
+  deviceCode?: string
+  tokens?: oauth.TokenEndpointResponse
+}
+
+const approvedCode = (settings: Config) =>
+  sealedCookie<Approved>(
+    settings,
+    `${sessionName(requestCookies())}.approved`,
+    10 * 60,
+  )
 
 /** A response that names no scope granted what was asked (RFC 6749, 5.1). */
 function keep(
@@ -317,22 +379,26 @@ function keep(
 }
 
 /**
- * A new sign-in: nothing an earlier one was granted carries over, and any
- * other sign-in still in progress is dropped. A request already in flight can
- * still write the older session back.
+ * A new sign-in, in a session of its own: nothing an earlier one was granted,
+ * or had in progress, carries over.
  */
-function begin(
-  target: Session,
+async function begin(
+  settings: Config,
+  previous: { destroy: () => void },
   tokens: oauth.TokenEndpointResponse,
   asked: string,
   fromCode?: true,
 ) {
-  target.scope = undefined
-  target.refreshToken = undefined
-  target.fromCode = fromCode
-  target.pending = undefined
-  target.device = undefined
-  keep(target, tokens, asked)
+  const id = newSessionId()
+  const next = await session(
+    settings,
+    requestCookies(),
+    `${cookieName()}.${id}`,
+  )
+  keep(next, tokens, asked)
+  next.fromCode = fromCode
+  await next.save()
+  switchSession(id, previous)
 }
 
 const redirect = (location: string) =>
@@ -450,7 +516,8 @@ export async function signInCallback(request: Request) {
         ...httpOptions(new URL(as.token_endpoint!)),
       },
     )
-    begin(
+    await begin(
+      settings,
       current,
       await oauth.processAuthorizationCodeResponse(
         as,
@@ -482,14 +549,14 @@ export async function signInCallback(request: Request) {
       : 'failed'
     return redirect(loginFailureHref(publicCode, pending.returnTo))
   }
-  await current.save()
   return redirect(safeReturnTo(pending.returnTo))
 }
 
 export async function signOut() {
   const settings = config()
   if (typeof settings === 'string') return unconfigured(settings)
-  ;(await session(settings)).destroy()
+  // To a new, empty id, so a refresh still in flight cannot sign back in.
+  switchSession(newSessionId(), await session(settings))
   return new Response(null, { status: 204 })
 }
 
@@ -549,6 +616,21 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
     }
     return { status: 'expired' }
   }
+  // The token request takes a while, and another sign-in may finish during it.
+  // So a poll only sets an approval aside, and the next one, which waits on
+  // nothing, finishes it if this session is still the current one.
+  const approved = await approvedCode(settings)
+  if (approved.tokens && approved.deviceCode === device.deviceCode) {
+    await begin(
+      settings,
+      current,
+      approved.tokens,
+      codeScope(settings.scope),
+      true,
+    )
+    approved.destroy()
+    return { status: 'signed_in', returnTo: device.returnTo }
+  }
   let tokens: oauth.TokenEndpointResponse
   try {
     const as = await authorizationServer(settings)
@@ -591,10 +673,17 @@ export async function pollCodeSignIn(): Promise<CodeSignInStatus> {
         }
     }
   }
-  current.device = undefined
-  begin(current, tokens, codeScope(settings.scope), true)
-  await current.save()
-  return { status: 'signed_in', returnTo: device.returnTo }
+  const { access_token, token_type, refresh_token, scope, expires_in } = tokens
+  approved.deviceCode = device.deviceCode
+  approved.tokens = {
+    access_token,
+    token_type,
+    refresh_token,
+    scope,
+    expires_in,
+  }
+  await approved.save()
+  return { status: 'pending', interval: 1 }
 }
 
 // Theorem rotates refresh tokens, so two requests refreshing with the same
