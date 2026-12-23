@@ -474,3 +474,114 @@ describe('a remote import that moves the heads and draws nothing', () => {
     expect(transacts(here)).toBe(0)
   })
 })
+
+describe('a last write the browser cannot take', () => {
+  test('does not delete the earlier one it did take', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    hang(where)
+    type(document, ' X')
+    // The first last-write fits.
+    expect(document.keepForLeaving()).toBe(true)
+    expect(leaving.values.size).toBe(1)
+    const [key, value] = [...leaving.values.entries()][0]!
+    // More is typed; the page is hidden again and the browser's store is now full.
+    type(document, 'Y')
+    leaving.full = true
+    expect(document.keepForLeaving()).toBe(false)
+    // The earlier record still holds " X": it must not be thrown away because a larger one did not fit.
+    expect(leaving.values.get(key)).toBe(value)
+  })
+
+  test('leaves the next open what the first write held', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    hang(where)
+    type(document, ' X')
+    expect(document.keepForLeaving()).toBe(true)
+    type(document, 'Y')
+    leaving.full = true
+    document.keepForLeaving()
+    // The page is killed with the browser's store still full (the dispose at reload cannot write either).
+    await reload(where)
+    leaving.full = false
+    const second = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    expect(text(second)).toContain(' X')
+  })
+
+  test('switching account with edits only in memory leaves them for that account, and not for the other', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    const other: SyncScope = { account: 't2:p2', tenant: 't2' }
+    const stranger = await openEngineDocument(DOCUMENT, mounted(here, device(), leaving, other).deps)
+    expect(text(stranger)).not.toContain('X')
+    expect([...leaving.values.keys()].some((key) => key.includes(encodeURIComponent('t1:p1')))).toBe(true)
+    await closeEngineDocuments()
+    await reload(where)
+    const back = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    expect(text(back)).toBe('Body X')
+  })
+})
+
+describe('what a record left behind may put back', () => {
+  test('a record whose batch waits for history this device lacks is kept, applies nothing, and the chip says error', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    const afterFirst = first.session.heads()
+    type(first, 'Y')
+    const onlySecond = first.session.exportSince(afterFirst)
+    leaving.full = true // the reload below cannot write its own record
+    await reload(where)
+    leaving.full = false
+    leaving.values.clear()
+    const key = `theorem-note-leaving/${encodeURIComponent(SCOPE.account)}/${encodeURIComponent(SCOPE.tenant)}/${encodeURIComponent(DOCUMENT)}/crafted`
+    leaving.values.set(
+      key,
+      JSON.stringify({ v: 1, account: SCOPE.account, tenant: SCOPE.tenant, documentId: DOCUMENT, batches: [{ id: 'b2', payload: toBase64(onlySecond) }] }),
+    )
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    expect(text(second)).toBe('Body')
+    expect(leaving.values.has(key)).toBe(true)
+    expect(note.statuses.at(-1)).toBe('error')
+  })
+
+  test('a record under this account\'s key that says another account or note is not applied, and is left alone', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    expect(first.keepForLeaving()).toBe(true)
+    const [key, value] = [...leaving.values.entries()][0]!
+    for (const [field, other] of [['account', 'someone-else'], ['tenant', 'other-tenant'], ['documentId', 'other-note']] as const) {
+      await closeEngineDocuments()
+      leaving.full = true
+      await reload(where)
+      leaving.full = false
+      leaving.values.clear()
+      leaving.values.set(key, JSON.stringify({ ...JSON.parse(value), [field]: other }))
+      const reopened = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+      expect(text(reopened)).toBe('Body')
+      expect(leaving.values.has(key)).toBe(true)
+    }
+  })
+})

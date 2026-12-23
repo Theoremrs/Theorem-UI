@@ -687,8 +687,10 @@ export class NoteEngineDocument {
       this.keptForLeaving = true
       return true
     } catch {
-      // A full or refused browser store: nothing is kept, and the page says so by still saying `saving`.
-      this.forgetLeaving()
+      // A full or refused browser store leaves what it already holds as it was: an earlier record of this tab
+      // still has the batches it kept, and is only dropped once the device has them. The newest work is not
+      // kept, so the page says so by still asking before it goes.
+      this.keptForLeaving = false
       return false
     }
   }
