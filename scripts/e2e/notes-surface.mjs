@@ -913,6 +913,48 @@ async function wideTable(size, scheme) {
   await shot('7-wide-table', size, scheme)
 }
 
+/** A block an agent changed and a block with a task: the page's own hooks put a class and a badge on them (page-agent-edits, page-tasks); the same DOM is put on blocks here. */
+async function agentAndTaskMarks(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const id = await seededPage('Marks', [
+    ['p', { kind: 'paragraph', text: 'A paragraph an agent changed, with its marker beside it, long enough to wrap onto a second line.' }],
+    ['ck', { kind: 'checklist', text: 'Ship the release, which has a task attached to it\nA finished task', attrs: { checked: [false, true] } }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('.ce-block[data-id="ck"]:visible').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(2000)
+  await look(size, scheme)
+  const seen = await page.evaluate(() => {
+    const shown = (id) => [...document.querySelectorAll(`.ce-block[data-id="${id}"]`)].find((e) => e.getClientRects().length > 0)
+    const put = (id, cls, words) => { const b = shown(id); const c = b.querySelector('.ce-block__content'); const btn = document.createElement('button'); btn.type = 'button'; btn.dataset.pageAside = ''; btn.className = cls; btn.textContent = words; c.append(btn); return b }
+    put('p', 'note-agent-badge', 'Agent edit').classList.add('note-agent-edited')
+    put('ck', 'note-task-chip', 'open')
+    const over = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    const linesOf = (el) => { const out = []; const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n = walker.nextNode(); n; n = walker.nextNode()) { if (n.nodeValue.trim() === '') continue; const r = document.createRange(); r.selectNodeContents(n); out.push(...r.getClientRects()) } return out }
+    const result = {}
+    for (const [id, badge] of [['p', 'note-agent-badge'], ['ck', 'note-task-chip']]) {
+      const b = shown(id); const chip = b.querySelector(`.${badge}`).getBoundingClientRect(); const text = b.querySelector('[contenteditable]')
+      result[id] = { covers: linesOf(text).some((l) => over(l, chip)), badgeRight: Math.round(chip.right), paneRight: Math.round(b.closest('[data-note-engine]').getBoundingClientRect().right) }
+    }
+    // The upload status the page puts under its blocks (page-paste-drop): in the text's own margin.
+    const root = shown('p').closest('[data-note-engine]')
+    const status = document.createElement('p'); status.setAttribute('role', 'status'); status.className = 'text-xs text-muted-foreground'; status.textContent = 'Uploading notes.txt…'; root.append(status)
+    const sr = document.createRange(); sr.selectNodeContents(status)
+    const pr = document.createRange(); pr.selectNodeContents(shown('p').querySelector('[contenteditable]'))
+    result.status = { offset: Math.round(sr.getClientRects()[0].left - pr.getClientRects()[0].left) }
+    status.remove()
+    const p = shown('p'); const content = p.querySelector('.ce-block__content'); const before = getComputedStyle(content, '::before')
+    const text = p.querySelector('[contenteditable]'); const range = document.createRange(); range.selectNodeContents(text)
+    const barX = content.getBoundingClientRect().left + parseFloat(before.left)
+    result.bar = { width: parseFloat(before.width), painted: before.backgroundColor !== 'rgba(0, 0, 0, 0)', gap: Math.round(range.getClientRects()[0].left - barX), position: before.position }
+    return result
+  })
+  check(`14 an agent's badge and a task's chip are not over the text of their block (${tag})`, !seen.p.covers && !seen.ck.covers && seen.p.badgeRight <= seen.p.paneRight - 2 && seen.ck.badgeRight <= seen.ck.paneRight - 2, JSON.stringify(seen))
+  check(`14 a block an agent changed has a painted bar close beside its text, not at the page's edge (${tag})`, seen.bar.position === 'absolute' && seen.bar.width >= 2 && seen.bar.painted && seen.bar.gap > 0 && seen.bar.gap <= 16, JSON.stringify(seen.bar))
+  check(`14 the upload status stands where the text does, not at the pane's edge (${tag})`, Math.abs(seen.status.offset) <= 1, JSON.stringify(seen.status))
+  await shot('14-agent-and-task', size, scheme)
+}
+
 /** The find bar stays inside its pane at every width, with room left to type in. */
 async function findBarFits(size, scheme) {
   const tag = `${size.name} ${scheme}`
@@ -951,6 +993,7 @@ async function looks() {
       for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
       await phoneChecklistHandle(size, scheme)
       await wideTable(size, scheme)
+      await agentAndTaskMarks(size, scheme)
       await findBarFits(size, scheme)
     }
   }

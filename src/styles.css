@@ -3192,21 +3192,27 @@
   color: inherit;
 }
 
-.note-page-holder .ce-block.note-agent-edited .ce-block__content {
-  padding-inline-start: 0.5rem;
-  border-inline-start: 2px solid color-mix(in oklab, var(--ink-muted) 45%, transparent);
+/* A block an agent changed has a bar beside its text (half a rem off it, in the page's margin), not a border
+   at the edge of the page's column: the text keeps its place. */
+.note-page-holder .ce-block.note-agent-edited .ce-block__content::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--note-gutter-start, 0px) - 0.5rem);
+  inline-size: 2px;
+  background: var(--line-control);
 }
 
 .note-page-holder .note-task-chip,
 .note-page-holder .note-agent-badge {
   position: absolute;
-  inset-inline-end: 0;
+  inset-inline-end: 4px;
   inset-block-start: 0.2em;
   display: inline-flex;
   align-items: center;
   height: 1.35rem;
   padding-inline: 0.45rem;
-  border: 1px solid var(--line-separator);
+  border: 1px solid var(--line-control);
   border-radius: 9999px;
   background: var(--surface-raised);
   color: var(--ink-muted);
@@ -3220,6 +3226,18 @@
 .note-page-holder .note-agent-badge {
   inline-size: max-content;
   white-space: nowrap;
+}
+
+/* What the page says under its blocks (an upload in progress, a refused paste) stands where the text does. */
+.note-page-editor > :is(p[role='status'], p[role='alert']):not([class*='px-']) {
+  padding-inline-start: var(--note-gutter-start, 0px);
+}
+
+/* In a narrow pane the badge would stand on the end of the first line: the block keeps room for it. */
+@container (max-width: 32rem) {
+  .theorem-note.note-page.note-engine .ce-block__content:has(> .note-task-chip, > .note-agent-badge) {
+    padding-inline-end: 5rem;
+  }
 }
 
 .note-page-holder .note-task-chip:hover,
