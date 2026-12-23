@@ -7,8 +7,10 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { TheoremError } from '@theoremharness/sdk'
+import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/blocks/render'
-import { ENGINE, UI } from '@/lib/theorem/releases'
+import { ENGINE, UI, releaseStatusQuery } from '@/lib/theorem/releases'
 import { ReleasesPage, ReleasesSummary } from './releases-page'
 
 const page = (
@@ -26,7 +28,7 @@ const sha = (letter: string) => letter.repeat(40)
 const source = { [ENGINE]: sha('a'), [UI]: sha('b') }
 const merged = {
   basis: 'Merged since the recorded live revision',
-  count: 1,
+  count: 41,
   items: [
     { number: 7, title: 'Seventh', url: 'https://github.com/x/y/pull/7' },
   ],
@@ -49,13 +51,19 @@ const status = {
     },
     [UI]: { revision: null, message: 'main was never fetched' },
   },
+  policy: { basis: 'main', revision: sha('f') },
   environments: {
     development: {
       name: 'development',
       url: 'http://localhost:18400/',
       state: 'running',
       message: null,
-      deployed: { source, release: 'r-one' },
+      observed_at: '20261223T180000Z',
+      deployed: {
+        source,
+        release: 'r-one',
+        identity: { release: 'r-one', server_sha256: '9'.repeat(64) },
+      },
     },
     integration: {
       name: 'integration',
@@ -69,7 +77,12 @@ const status = {
       url: 'https://theorem.rs',
       state: 'recorded',
       message: 'From a record. Not observed since.',
-      deployed: { source: { [ENGINE]: sha('d'), [UI]: sha('e') } },
+      deployed: {
+        source: { [ENGINE]: sha('d'), [UI]: sha('e') },
+        identity: { worker_version: 'worker-seven', promotion: null },
+        by: 'an operator',
+        at: '2026-12-19',
+      },
     },
   },
   holds: [
@@ -114,16 +127,20 @@ const status = {
         [UI]: {
           revision: sha('b'),
           subject: 'A UI change',
-          main: { state: 'current', behind: 0 },
+          main: { state: 'reverted', behind: 1 },
         },
       },
       gates: {
         production: {
           passed: 1,
-          total: 2,
+          total: 6,
           items: [
             gate('build.integrity', 'passed', '2026-12-23T17:41:00Z'),
             gate('review.independent', 'not_run'),
+            gate('source.range', 'failed'),
+            gate('holds', 'blocked'),
+            gate('live.identity', 'stale'),
+            gate('live.recovery', 'a_new_state'),
           ],
         },
       },
@@ -144,6 +161,25 @@ const status = {
           tunnel: 'ssh -N -L 18400:127.0.0.1:18400 host',
         },
       ],
+      updated_at: '2026-12-23T17:45:00Z',
+      steps: { 'check.pair': { state: 'running' } },
+      progress: { running: true, active: ['check.pair'] },
+    },
+    {
+      id: 'r-three',
+      state: 'ready for approval',
+      created_at: 'some day long ago',
+      updated_at: null,
+      origin: { run: { id: 5, conclusion: 'failure' } },
+      source: {},
+      gates: {},
+      links: {},
+      previews: [],
+      steps: {
+        'check.types': { state: 'failed', message: 'Not enough space' },
+        'check.pair': { state: 'interrupted' },
+      },
+      progress: { running: false, active: [] },
     },
     { id: 'r-two', state: 'unreadable', message: 'its digest changed' },
   ],
@@ -165,8 +201,21 @@ async function show(node: React.ReactNode, answer: () => Response) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  queries = client
   return container
 }
+let queries: QueryClient
+/** The colour of a state's mark: what `Tone` gives it, or an outline. */
+const marks = (container: HTMLElement) =>
+  Object.fromEntries(
+    [...container.querySelectorAll('[aria-hidden="true"].size-2')].map(
+      (mark) => [
+        mark.nextElementSibling?.textContent,
+        mark.className.match(/bg-(\w[\w-]*)|border-ink-faint/)?.[1] ??
+          'outline',
+      ],
+    ),
+  )
 const links = (container: HTMLElement) =>
   [...container.querySelectorAll('a')].map((item) => item.getAttribute('href'))
 const refusal = (code: number) =>
@@ -177,16 +226,25 @@ test('the page shows what runs, what is being built and what is still open', asy
   await waitFor(() => container.textContent.includes('Release r-one'))
   for (const words of [
     'Waiting for the owning team',
-    'Interrupted', // The queued request whose process is gone.
+    'Stalled', // The queued request whose process is gone.
     '2 min 15 s',
     'main is 3 ahead',
-    '1 of 2 gates passed',
+    '1 of 6 gates passed',
     'someone, any password',
     'ssh -N -L 18400:127.0.0.1:18400 host',
     'Session: thread-one',
     'its digest changed',
     'main was never fetched',
-    '1 pull request. Merged since',
+    '41 pull requests. Merged since',
+    'Showing the first 1.',
+    'server sha256999999999999…',
+    'Asked 20261223T180000Z', // No date it can read, so as written.
+    'worker versionworker-seven',
+    'Recorded by an operator, 2026-12-19',
+    'Checks run on this release: running check.pair · last update',
+    'Checks run on this release: 2 run, 1 failed, 1 interrupted',
+    'Not enough space',
+    'Added some day long ago',
   ])
     expect(container.textContent).toContain(words)
   expect(links(container)).toEqual(
@@ -202,12 +260,67 @@ test('the page shows what runs, what is being built and what is still open', asy
   expect(gates.indexOf('review.independent')).toBeLessThan(
     gates.indexOf('build.integrity'),
   )
+  expect(marks(container)).toEqual({
+    Running: 'ochre',
+    Waiting: 'ochre',
+    Stalled: 'ochre',
+    Blocked: 'ochre',
+    Stale: 'ochre',
+    Recorded: 'ochre',
+    Interrupted: 'ochre',
+    Passed: 'teal',
+    'Ready for approval': 'teal',
+    Failed: 'destructive',
+    Reverted: 'destructive',
+    'Not run': 'outline',
+    'Not deployed': 'outline',
+    'A new state': 'outline',
+  })
+  // Nothing runs in one environment; what another runs is not known.
+  const row = (name: string) =>
+    [...container.querySelectorAll('tr')].find((item) =>
+      item.textContent.startsWith(name),
+    )?.textContent
+  expect(row('Integration')).toContain('NoneNone')
+  expect(container.textContent).not.toContain('unreviewed policy')
+})
+
+test('a stopped environment has no known commit, and an unreviewed policy says so', async () => {
+  const container = await show(<ReleasesPage />, () =>
+    Response.json({
+      ...status,
+      policy: { basis: 'not on main yet', revision: null },
+      environments: {
+        integration: {
+          ...status.environments.integration,
+          state: 'stopped',
+        },
+      },
+    }),
+  )
+  await waitFor(() => container.textContent.includes('unreviewed policy'))
+  expect(container.textContent).toContain('The policy is not on main yet.')
+  expect(container.textContent).toContain('StoppedUnknownUnknown')
 })
 
 test('a refused read says so and shows no state', async () => {
   const container = await show(<ReleasesPage />, () => refusal(404))
   await waitFor(() => container.textContent.includes('No release status here'))
   expect(container.textContent).not.toContain('Environments')
+})
+
+test('only a refusal that will not change ends the reads', () => {
+  const { refetchInterval } = releaseStatusQuery()
+  const after = (code?: number) =>
+    (refetchInterval as (query: unknown) => number | false)({
+      state: {
+        error: code
+          ? new TheoremError({ statusCode: code, body: undefined })
+          : null,
+      },
+    })
+  expect([401, 403, 404].map(after)).toEqual([false, false, false])
+  expect([undefined, 502, 503].map(after)).toEqual([10_000, 10_000, 10_000])
 })
 
 test('another version of the status, or an address that is no web link, is not shown', async () => {
@@ -241,4 +354,18 @@ test('Observe links to the page only for someone who may read it', async () => {
   })
   await waitFor(() => asked === 1)
   expect(refused.textContent).toBe('')
+})
+
+test('Observe keeps its way in when the service stops answering', async () => {
+  let answer = () => Response.json(status)
+  const container = await show(<ReleasesSummary />, () => answer())
+  await waitFor(() => container.textContent.includes('Not deployed'))
+  answer = () => refusal(502)
+  await act(() => queries.refetchQueries())
+  await waitFor(() => container.textContent.includes('did not answer; this is'))
+  expect(container.textContent).toContain('Not deployed')
+  await cleanup()
+  const never = await show(<ReleasesSummary />, () => refusal(502))
+  await waitFor(() => never.textContent.includes('did not answer'))
+  expect(links(never)).toEqual(['/settings/observe/releases'])
 })

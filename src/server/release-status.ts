@@ -6,6 +6,7 @@
 // same 404 as a deployment without one.
 import { defineHandler } from 'nitro'
 import { getCookie, setCookie } from 'nitro/h3'
+import { oauthConfigured } from './theorem-auth'
 import { problem, resolveTheoremBearer } from './theorem-proxy'
 import type { SessionCookies } from './theorem-auth'
 
@@ -27,8 +28,11 @@ const unreachable = (detail: string) =>
     detail,
   )
 
-/** Whose session this is, as Theorem says; undefined when it does not say. */
-async function tenantOf(bearer: string, signal: AbortSignal) {
+/** Whose session this is, as Theorem says, or the reply when it does not. */
+async function tenantOf(
+  bearer: string,
+  signal: AbortSignal,
+): Promise<string | Response> {
   const answer = await fetch(
     new URL('/api/chat/v1/bootstrap', process.env.THEOREM_API_URL),
     {
@@ -40,9 +44,21 @@ async function tenantOf(bearer: string, signal: AbortSignal) {
       signal,
     },
   )
-  if (!answer.ok) return undefined
+  if (!answer.ok) {
+    await answer.body?.cancel()
+    if (answer.status === 401)
+      return problem(
+        401,
+        'theorem_signed_out',
+        'Sign in to Theorem',
+        'Theorem no longer accepts this session.',
+      )
+    return answer.status === 403 || answer.status === 404
+      ? absent()
+      : unreachable(`Theorem answered ${answer.status} for this session.`)
+  }
   const { tenantId } = (await answer.json()) as { tenantId?: unknown }
-  return typeof tenantId === 'string' ? tenantId : undefined
+  return typeof tenantId === 'string' ? tenantId : absent()
 }
 
 export async function releaseStatus(
@@ -54,7 +70,14 @@ export async function releaseStatus(
     .split(',')
     .map((name) => name.trim())
     .filter(Boolean)
-  if (!service || !process.env.THEOREM_API_URL || allowed.length === 0)
+  // Without sign-in every visitor shares the deployment's own token, so there
+  // is nobody to tell apart.
+  if (
+    !service ||
+    !process.env.THEOREM_API_URL ||
+    allowed.length === 0 ||
+    !oauthConfigured()
+  )
     return absent()
   const bearer = await resolveTheoremBearer(cookies)
   if (bearer instanceof Response) return bearer
@@ -62,13 +85,14 @@ export async function releaseStatus(
     request.signal,
     AbortSignal.timeout(PATIENCE_MS),
   ])
-  let tenant: string | undefined
+  let tenant: string | Response
   try {
     tenant = await tenantOf(bearer, signal)
   } catch {
     return unreachable('Theorem did not say whose session this is.')
   }
-  if (tenant === undefined || !allowed.includes(tenant)) return absent()
+  if (tenant instanceof Response) return tenant
+  if (!allowed.includes(tenant)) return absent()
   // The release service gets its own token, never the person's.
   const token = process.env.THEOREM_RELEASE_STATUS_TOKEN
   try {

@@ -24,18 +24,23 @@ afterAll(() => {
 })
 
 let calls: Array<{ url: string; bearer: string | null }>
+let redirects: Array<RequestInit['redirect']>
+let theorem: () => Response
 let tenant: string
 let service: () => Response
 beforeEach(() => {
   Object.assign(process.env, settings)
   calls = []
+  redirects = []
   tenant = 'operator'
+  theorem = () => Response.json({ tenantId: tenant })
   service = () => Response.json({ schema: 'theorem.release-status/1' })
   globalThis.fetch = (async (input, init) => {
     const url = String(input)
     calls.push({ url, bearer: new Headers(init?.headers).get('authorization') })
+    redirects.push(init?.redirect)
     return url === 'https://theorem.test/api/chat/v1/bootstrap'
-      ? Response.json({ tenantId: tenant })
+      ? theorem()
       : service()
   }) as typeof fetch
 })
@@ -59,6 +64,7 @@ async function read(signedIn = true) {
   const body = await answer.text()
   return {
     status: answer.status,
+    cache: answer.headers.get('cache-control'),
     body: body.replace(/"correlationId":"[^"]+",/, ''),
   }
 }
@@ -66,6 +72,7 @@ async function read(signedIn = true) {
 test('a listed tenant reads the service, which gets its own token and never the person’s', async () => {
   expect(await read()).toEqual({
     status: 200,
+    cache: 'no-store',
     body: '{"schema":"theorem.release-status/1"}',
   })
   expect(calls).toEqual([
@@ -75,6 +82,43 @@ test('a listed tenant reads the service, which gets its own token and never the 
     },
     { url: 'https://releases.test/v1/status', bearer: 'Bearer service-token' },
   ])
+  // A redirect would carry a token to another address.
+  expect(redirects).toEqual(['manual', 'manual'])
+})
+
+test('only Theorem saying no is a no: its failure is a 502', async () => {
+  const seen: Record<number, number> = {}
+  for (const code of [401, 403, 404, 429, 500, 503, 302]) {
+    theorem = () => new Response('private detail', { status: code })
+    const answer = await read()
+    expect(answer.body).not.toContain('private')
+    seen[code] = answer.status
+  }
+  expect(seen).toEqual({
+    401: 401,
+    403: 404,
+    404: 404,
+    429: 502,
+    500: 502,
+    503: 502,
+    302: 502,
+  })
+  theorem = () => Response.json({ tenantId: null })
+  expect((await read()).status).toBe(404)
+  expect(calls.some(({ url }) => url.startsWith('https://releases'))).toBe(
+    false,
+  )
+})
+
+test('without sign-in nobody can be told apart, so nobody reads it', async () => {
+  delete process.env.THEOREM_OAUTH_CLIENT_ID
+  process.env.THEOREM_API_TOKEN = 'deployment-token'
+  try {
+    expect((await read()).status).toBe(404)
+  } finally {
+    delete process.env.THEOREM_API_TOKEN
+  }
+  expect(calls).toEqual([])
 })
 
 test('another tenant gets the answer of a deployment without the service', async () => {

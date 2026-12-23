@@ -131,7 +131,7 @@ App declaration reads are labeled as reads. App inspections report build, type, 
 
 ## Release status
 
-Settings > Observe links to a Releases page when `THEOREM_RELEASE_STATUS_URL` is set and the signed-in tenant is listed in `THEOREM_RELEASE_STATUS_TENANTS`. It shows what the release service (`scripts/release/theorem-release serve` in Theorem) reports: previews, integration and production, holds, builds and the open gates of each release. The page is read-only. Anyone else gets the answer of a deployment without the service. The service listens on the build host's loopback only, so a deployment elsewhere needs a private route to it; without one the page says that the service did not answer.
+Settings > Observe links to a Releases page when `THEOREM_RELEASE_STATUS_URL` is set and the signed-in tenant is listed in `THEOREM_RELEASE_STATUS_TENANTS`. It shows what the release service (`scripts/release/theorem-release serve` in Theorem) reports: previews, integration and production, holds, builds and the open gates of each release. The page is read-only. Anyone else gets the answer of a deployment without the service, and so does everyone where sign-in is off (`THEOREM_OAUTH_CLIENT_ID` unset). The service listens on the build host's loopback only, so a deployment elsewhere needs a private route to it that sends `Host: 127.0.0.1`: the service refuses any other name. Without a route the page says that the service did not answer.
 
 ## Layout
 

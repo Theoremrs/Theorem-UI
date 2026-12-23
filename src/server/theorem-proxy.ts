@@ -69,7 +69,12 @@ function endOnUpstreamError<T>(
   })
 }
 
-export function problem(status: number, code: string, title: string, detail: string) {
+export function problem(
+  status: number,
+  code: string,
+  title: string,
+  detail: string,
+) {
   return Response.json(
     {
       type: 'about:blank',

@@ -7,6 +7,7 @@ import {
   ENGINE,
   RELEASES_REFRESH_MS,
   UI,
+  isRefused,
   useReleaseStatus,
 } from '@/lib/theorem/releases'
 import type {
@@ -14,6 +15,7 @@ import type {
   ReleaseBuild,
   ReleaseEnvironment,
   ReleaseStatus,
+  ReleaseSteps,
   UnreadableRelease,
 } from '@/lib/theorem/releases'
 import { formatSpan } from '@/lib/theorem/observe'
@@ -48,6 +50,7 @@ const TONES: Partial<Record<string, Tone>> = {
   waiting: 'attention',
   blocked: 'attention',
   stale: 'attention',
+  stalled: 'attention',
   behind: 'attention',
   recorded: 'attention',
   interrupted: 'attention',
@@ -65,18 +68,26 @@ function Reported({ state, tone }: { state: string; tone?: Tone }) {
   )
 }
 
-/** The service gives a day alone when that is all that was recorded. */
-const when = (at: string | null | undefined) =>
-  at ? (at.length > 10 ? clock(Date.parse(at)) : at) : '—'
+/**
+ * A moment on this person's clock. The service gives a day alone when that is
+ * all that was recorded; that, and anything that is no date, stays as written.
+ */
+function when(at: string | null | undefined) {
+  if (!at) return '—'
+  const ms = at.length > 10 ? Date.parse(at) : NaN
+  return Number.isNaN(ms) ? at : clock(ms)
+}
 
 function Commit({
   repository,
   revision,
+  missing = 'Unknown',
 }: {
   repository: string
   revision: string | null | undefined
+  missing?: string
 }) {
-  if (!revision) return <span className="text-ink-muted">None</span>
+  if (!revision) return <span className="text-ink-muted">{missing}</span>
   return (
     <a
       href={`https://github.com/${repository}/commit/${revision}`}
@@ -128,7 +139,7 @@ export function ReleasesPage() {
           readAtMs={data && Date.parse(data.generated_at)}
           reading={isFetching}
           everySeconds={RELEASES_REFRESH_MS / 1_000}
-          paused={hasStatus(error, 401, 403, 404)}
+          paused={isRefused(error)}
           onRead={() => void refetch()}
         />
       }
@@ -142,6 +153,11 @@ export function ReleasesPage() {
       )}
       {data ? (
         <>
+          {data.policy.basis !== 'main' && (
+            <Notice title="These gates follow an unreviewed policy">
+              The policy is {data.policy.basis}.
+            </Notice>
+          )}
           <Environments environments={data.environments} />
           <Holds holds={data.holds} />
           <Builds builds={data.builds} />
@@ -222,7 +238,9 @@ function Environments({
       description="A preview or integration is asked what it serves. Production is what an operator last recorded or a promotion observed."
     >
       <SettingsBox>
-        <Table heads={['Environment', 'State', 'Theorem', 'Theorem UI', '']}>
+        <Table
+          heads={['Environment', 'State', 'Theorem', 'Theorem UI', 'Note']}
+        >
           {Object.values(environments).map((item) => (
             <Environment key={item.name} item={item} />
           ))}
@@ -256,11 +274,51 @@ function Environment({ item }: { item: ReleaseEnvironment }) {
           <Commit
             repository={repository}
             revision={item.deployed?.source[repository]}
+            missing={item.state === 'not_deployed' ? 'None' : undefined}
           />
         </td>
       ))}
-      <td className={cn(prose, 'text-ink-muted')}>{item.message}</td>
+      <td className={cn(prose, 'text-ink-muted')}>
+        {item.message}
+        <Identity item={item} />
+      </td>
     </tr>
+  )
+}
+
+/** Exactly what serves there, and who said so when. */
+function Identity({ item }: { item: ReleaseEnvironment }) {
+  const { deployed, observed_at: asked } = item
+  if (!deployed) return asked ? <p>Asked {when(asked)}</p> : null
+  const parts = Object.entries({
+    release: deployed.release,
+    ...deployed.identity,
+  }).filter((part): part is [string, string] => typeof part[1] === 'string')
+  return (
+    <>
+      {parts.length > 0 && (
+        <dl className="flex flex-wrap gap-x-3">
+          {parts.map(([name, value]) => (
+            <div key={name} className="flex items-baseline gap-1.5">
+              <dt>{name.replaceAll('_', ' ')}</dt>
+              <dd title={value} className="font-mono text-xs text-ink">
+                {value.length > 16 ? `${value.slice(0, 12)}…` : value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {asked ? (
+        <p>Asked {when(asked)}</p>
+      ) : (
+        deployed.by && (
+          <p>
+            {item.state === 'observed' ? 'Observed' : 'Recorded'} by{' '}
+            {deployed.by}, {when(deployed.at)}
+          </p>
+        )
+      )}
+    </>
   )
 }
 
@@ -297,7 +355,7 @@ function Builds({ builds }: { builds: ReleaseStatus['builds'] }) {
       <SettingsBox>
         {waiting && (
           <Row label="Next">
-            <Reported state={waiting.stalled ? 'interrupted' : 'waiting'} />{' '}
+            <Reported state={waiting.stalled ? 'stalled' : 'waiting'} />{' '}
             <Pair source={waiting.source} />
           </Row>
         )}
@@ -339,22 +397,58 @@ function Build({ build, open }: { build: ReleaseBuild; open: boolean }) {
         </span>
       </p>
       {build.message && <p className="mt-1">{build.message}</p>}
-      <Table heads={['Step', 'State', 'Took', '']}>
-        {Object.entries(build.steps).map(([name, step]) => (
-          <tr key={name}>
-            <td className={cn(td, 'font-mono text-xs')}>{name}</td>
-            <td className={td}>
-              <Reported state={step.state} />
-            </td>
-            <td className={cn(td, num)}>
-              {formatSpan(step.seconds == null ? null : step.seconds * 1_000)}
-            </td>
-            <td className={cn(prose, 'text-ink-muted')}>
-              {step.message ?? (step.reused ? 'From an earlier run' : '')}
-            </td>
-          </tr>
-        ))}
-      </Table>
+      <Steps steps={build.steps} />
+    </details>
+  )
+}
+
+function Steps({ steps }: { steps: ReleaseSteps }) {
+  return (
+    <Table heads={['Step', 'State', 'Took', 'Note']}>
+      {Object.entries(steps).map(([name, step]) => (
+        <tr key={name}>
+          <td className={cn(td, 'font-mono text-xs')}>{name}</td>
+          <td className={td}>
+            <Reported state={step.state} />
+          </td>
+          <td className={cn(td, num)}>
+            {formatSpan(step.seconds == null ? null : step.seconds * 1_000)}
+          </td>
+          <td className={cn(prose, 'text-ink-muted')}>
+            {step.message ?? (step.reused ? 'From an earlier run' : '')}
+          </td>
+        </tr>
+      ))}
+    </Table>
+  )
+}
+
+/** The checks run on a release itself: what runs now, or how the last run ended. */
+function Checks({ release }: { release: Release }) {
+  const { steps, progress } = release
+  const states = Object.values(steps)
+  if (states.length === 0) return null
+  const failed = states.filter(({ state }) => state === 'failed').length
+  const stopped = states.filter(({ state }) => state === 'interrupted').length
+  return (
+    <details open={progress.running} className="px-3 py-2 text-sm">
+      <summary className="cursor-pointer rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+        Checks run on this release:{' '}
+        {progress.running
+          ? `running ${progress.active.join(', ') || 'now'}`
+          : [
+              `${states.length} run`,
+              failed > 0 && `${failed} failed`,
+              stopped > 0 && `${stopped} interrupted`,
+            ]
+              .filter(Boolean)
+              .join(', ')}
+        <span className="text-ink-muted">
+          {' '}
+          · last update {when(release.updated_at)}
+        </span>
+      </summary>
+      <Steps steps={steps} />
     </details>
   )
 }
@@ -407,16 +501,19 @@ function ReleaseSection({ release }: { release: Release }) {
                   <span className="text-ink-muted">
                     {' '}
                     ·{' '}
-                    {source.main.state === 'behind'
-                      ? `main is ${source.main.behind} ahead`
-                      : source.main.state === 'current'
-                        ? 'current main'
-                        : source.main.state}
+                    {source.main.state === 'behind' ? (
+                      `main is ${source.main.behind} ahead`
+                    ) : source.main.state === 'current' ? (
+                      'current main'
+                    ) : (
+                      <Reported state={source.main.state} />
+                    )}
                   </span>
                 </Row>,
               ]
             : []
         })}
+        <Checks release={release} />
         {Object.entries(release.gates).map(([environment, gates]) => (
           <Gates key={environment} environment={environment} gates={gates} />
         ))}
@@ -448,7 +545,7 @@ function Gates({
         </span>{' '}
         gates passed
       </summary>
-      <Table heads={['Gate', 'State', '', 'When']}>
+      <Table heads={['Gate', 'State', 'Summary', 'When']}>
         {items.map((gate) => (
           <tr key={gate.id}>
             <td className={cn(td, 'font-mono text-xs')}>{gate.id}</td>
@@ -509,6 +606,9 @@ function Links({
             {pull.title}
           </li>
         ))}
+        {count != null && count > items.length && (
+          <li className="text-ink-muted">Showing the first {items.length}.</li>
+        )}
       </ul>
     </details>
   )
@@ -540,8 +640,8 @@ function Main({ main }: { main: ReleaseStatus['main'] }) {
 
 /** Observe's way in. Nothing at all where there is no release service, or it is not this person's to read. */
 export function ReleasesSummary() {
-  const { data } = useReleaseStatus()
-  if (!data) return null
+  const { data, error } = useReleaseStatus()
+  if (isRefused(error) || (!data && !error)) return null
   return (
     <SettingsSection
       title="Releases"
@@ -552,7 +652,13 @@ export function ReleasesSummary() {
       }
     >
       <SettingsBox>
-        {Object.values(data.environments).map((item) => (
+        {error && (
+          <EmptyRow>
+            The release service did not answer
+            {data && `; this is what it said at ${when(data.generated_at)}`}
+          </EmptyRow>
+        )}
+        {Object.values(data?.environments ?? {}).map((item) => (
           <Row key={item.name} label={TITLES[item.name] ?? item.name}>
             <Reported
               state={item.state}

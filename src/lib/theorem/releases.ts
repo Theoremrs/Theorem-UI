@@ -26,7 +26,17 @@ const environmentShape = z.object({
   url: web.nullish(),
   state: z.string(),
   message: text,
-  deployed: z.object({ source: sourceShape, release: text }).nullish(),
+  observed_at: text,
+  deployed: z
+    .object({
+      source: sourceShape,
+      release: text,
+      /** What serves there: the server's digest, the Worker's version. */
+      identity: z.record(z.string(), z.unknown()).nullish(),
+      by: text,
+      at: text,
+    })
+    .nullish(),
 })
 
 const stepShape = z.object({
@@ -96,6 +106,9 @@ const releaseShape = z.object({
   ),
   links: z.record(z.string(), linksShape),
   previews: z.array(previewShape),
+  updated_at: text,
+  steps: z.record(z.string(), stepShape),
+  progress: z.object({ running: z.boolean(), active: z.array(z.string()) }),
 })
 
 /** A release whose record or parts could not be read. It says why. */
@@ -126,6 +139,7 @@ const statusShape = z.object({
       at: z.string(),
     }),
   ),
+  policy: z.object({ basis: z.string() }),
   builds: z.object({
     waiting: z
       .object({ source: sourceShape, stalled: z.boolean().nullish() })
@@ -137,6 +151,7 @@ const statusShape = z.object({
 
 export type ReleaseStatus = z.infer<typeof statusShape>
 export type ReleaseEnvironment = z.infer<typeof environmentShape>
+export type ReleaseSteps = Record<string, z.infer<typeof stepShape>>
 export type ReleaseBuild = z.infer<typeof buildShape>
 export type Release = z.infer<typeof releaseShape>
 export type UnreadableRelease = z.infer<typeof unreadableShape>
@@ -159,15 +174,17 @@ export async function readReleaseStatus(
   return parsed.data
 }
 
+/** A refusal that asking again will not change. It ends the reads. */
+export const isRefused = (error: unknown) => hasStatus(error, 401, 403, 404)
+
 export const RELEASES_REFRESH_MS = 10_000
 
 export const releaseStatusQuery = () =>
   queryOptions({
     queryKey: ['theorem', 'releases'],
     queryFn: ({ signal }) => readReleaseStatus(signal),
-    // A refusal that asking again will not change ends the reads.
     refetchInterval: ({ state }) =>
-      hasStatus(state.error, 401, 403, 404) ? false : RELEASES_REFRESH_MS,
+      isRefused(state.error) ? false : RELEASES_REFRESH_MS,
     retry: false,
   })
 
