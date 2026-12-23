@@ -38,6 +38,7 @@ import { Route as SettingsAppearanceRouteImport } from './routes/settings/appear
 import { Route as SettingsCanvasRouteImport } from './routes/settings/canvas'
 import { Route as SettingsCompanionsRouteImport } from './routes/settings/companions'
 import { Route as SettingsConnectionsRouteImport } from './routes/settings/connections'
+import { Route as SettingsGenerationsRouteImport } from './routes/settings/generations'
 import { Route as SettingsImportRouteImport } from './routes/settings/import'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as SettingsPluginsRouteImport } from './routes/settings/plugins'
@@ -71,6 +72,7 @@ import { Route as ApiComputeV1SplatRouteImport } from './routes/api/compute/v1/$
 import { Route as ApiDocumentsV2SplatRouteImport } from './routes/api/documents/v2/$'
 import { Route as ApiEnvironmentV1SplatRouteImport } from './routes/api/environment/v1/$'
 import { Route as ApiFilesV1SplatRouteImport } from './routes/api/files/v1/$'
+import { Route as ApiGenerationsV1SplatRouteImport } from './routes/api/generations/v1/$'
 import { Route as ApiLinkPreviewV1SplatRouteImport } from './routes/api/link-preview/v1/$'
 import { Route as ApiMediaV1SplatRouteImport } from './routes/api/media/v1/$'
 import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$'
@@ -255,6 +257,11 @@ const SettingsConnectionsRoute = SettingsConnectionsRouteImport.update({
   path: '/connections',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsGenerationsRoute = SettingsGenerationsRouteImport.update({
+  id: '/generations',
+  path: '/generations',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsImportRoute = SettingsImportRouteImport.update({
   id: '/import',
   path: '/import',
@@ -419,6 +426,11 @@ const ApiEnvironmentV1SplatRoute = ApiEnvironmentV1SplatRouteImport.update({
 const ApiFilesV1SplatRoute = ApiFilesV1SplatRouteImport.update({
   id: '/api/files/v1/$',
   path: '/api/files/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGenerationsV1SplatRoute = ApiGenerationsV1SplatRouteImport.update({
+  id: '/api/generations/v1/$',
+  path: '/api/generations/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLinkPreviewV1SplatRoute = ApiLinkPreviewV1SplatRouteImport.update({
@@ -667,6 +679,7 @@ export interface FileRoutesByFullPath {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/generations': typeof SettingsGenerationsRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -701,6 +714,7 @@ export interface FileRoutesByFullPath {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/generations/v1/$': typeof ApiGenerationsV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -766,6 +780,7 @@ export interface FileRoutesByTo {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/generations': typeof SettingsGenerationsRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -801,6 +816,7 @@ export interface FileRoutesByTo {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/generations/v1/$': typeof ApiGenerationsV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -869,6 +885,7 @@ export interface FileRoutesById {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/generations': typeof SettingsGenerationsRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -904,6 +921,7 @@ export interface FileRoutesById {
   '/api/documents/v2/$': typeof ApiDocumentsV2SplatRoute
   '/api/environment/v1/$': typeof ApiEnvironmentV1SplatRoute
   '/api/files/v1/$': typeof ApiFilesV1SplatRoute
+  '/api/generations/v1/$': typeof ApiGenerationsV1SplatRoute
   '/api/link-preview/v1/$': typeof ApiLinkPreviewV1SplatRoute
   '/api/media/v1/$': typeof ApiMediaV1SplatRoute
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
@@ -973,6 +991,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/generations'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1007,6 +1026,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/generations/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
     | '/api/observe/v1/$'
@@ -1072,6 +1092,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/generations'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1107,6 +1128,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/generations/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
     | '/api/observe/v1/$'
@@ -1174,6 +1196,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/generations'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1209,6 +1232,7 @@ export interface FileRouteTypes {
     | '/api/documents/v2/$'
     | '/api/environment/v1/$'
     | '/api/files/v1/$'
+    | '/api/generations/v1/$'
     | '/api/link-preview/v1/$'
     | '/api/media/v1/$'
     | '/api/observe/v1/$'
@@ -1285,6 +1309,7 @@ export interface RootRouteChildren {
   ApiDocumentsV2SplatRoute: typeof ApiDocumentsV2SplatRoute
   ApiEnvironmentV1SplatRoute: typeof ApiEnvironmentV1SplatRoute
   ApiFilesV1SplatRoute: typeof ApiFilesV1SplatRoute
+  ApiGenerationsV1SplatRoute: typeof ApiGenerationsV1SplatRoute
   ApiLinkPreviewV1SplatRoute: typeof ApiLinkPreviewV1SplatRoute
   ApiMediaV1SplatRoute: typeof ApiMediaV1SplatRoute
   ApiObserveV1SplatRoute: typeof ApiObserveV1SplatRoute
@@ -1529,6 +1554,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsConnectionsRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/generations': {
+      id: '/settings/generations'
+      path: '/generations'
+      fullPath: '/settings/generations'
+      preLoaderRoute: typeof SettingsGenerationsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/import': {
       id: '/settings/import'
       path: '/import'
@@ -1758,6 +1790,13 @@ declare module '@tanstack/react-router' {
       path: '/api/files/v1/$'
       fullPath: '/api/files/v1/$'
       preLoaderRoute: typeof ApiFilesV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/generations/v1/$': {
+      id: '/api/generations/v1/$'
+      path: '/api/generations/v1/$'
+      fullPath: '/api/generations/v1/$'
+      preLoaderRoute: typeof ApiGenerationsV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/link-preview/v1/$': {
@@ -2089,6 +2128,7 @@ interface SettingsRouteChildren {
   SettingsCanvasRoute: typeof SettingsCanvasRoute
   SettingsCompanionsRoute: typeof SettingsCompanionsRoute
   SettingsConnectionsRoute: typeof SettingsConnectionsRoute
+  SettingsGenerationsRoute: typeof SettingsGenerationsRoute
   SettingsImportRoute: typeof SettingsImportRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   SettingsPluginsRoute: typeof SettingsPluginsRoute
@@ -2107,6 +2147,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsCanvasRoute: SettingsCanvasRoute,
   SettingsCompanionsRoute: SettingsCompanionsRoute,
   SettingsConnectionsRoute: SettingsConnectionsRoute,
+  SettingsGenerationsRoute: SettingsGenerationsRoute,
   SettingsImportRoute: SettingsImportRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   SettingsPluginsRoute: SettingsPluginsRoute,
@@ -2160,6 +2201,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDocumentsV2SplatRoute: ApiDocumentsV2SplatRoute,
   ApiEnvironmentV1SplatRoute: ApiEnvironmentV1SplatRoute,
   ApiFilesV1SplatRoute: ApiFilesV1SplatRoute,
+  ApiGenerationsV1SplatRoute: ApiGenerationsV1SplatRoute,
   ApiLinkPreviewV1SplatRoute: ApiLinkPreviewV1SplatRoute,
   ApiMediaV1SplatRoute: ApiMediaV1SplatRoute,
   ApiObserveV1SplatRoute: ApiObserveV1SplatRoute,
