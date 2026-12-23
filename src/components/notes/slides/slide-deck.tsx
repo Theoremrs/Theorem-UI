@@ -148,6 +148,8 @@ export function SlideDeck({
                       : { slideBlock: anchors[index] }
                   }
                   autoFocus
+                  // A gutter for the block handle: it never goes left of the editor, so with none it sat on the text.
+                  className="pr-6 pl-16"
                 />
               </div>
             ) : (

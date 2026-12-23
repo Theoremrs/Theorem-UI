@@ -69,6 +69,8 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
     await waitFor(() => editor.querySelector('[contenteditable="true"]'))
     expect(editor.textContent).toContain('Second slide.')
     expect(editor.textContent).not.toContain('bold')
+    // The block handle never goes left of the editor: it has a gutter to stand in, not the first letters.
+    expect(editor.querySelector('[data-note-page]')?.classList.contains('pl-16')).toBe(true)
 
     const doc = await openEngineDocument('talk')
     const line = [...editor.querySelectorAll<HTMLElement>('[contenteditable="true"]')].find((el) =>
