@@ -15,7 +15,7 @@ use crate::model::Model;
 use crate::panel::{Panel, ViewCtx};
 use crate::panels::PickerPanel;
 use crate::theme::Theme;
-use theorem_workbench_text::visible::{hidden, joins_emoji};
+use theorem_workbench_text::visible::{hidden, shapes_emoji};
 
 const CLOSE: &str = "\u{00d7}";
 /// Tabs are scrolled out of the strip on this side.
@@ -110,17 +110,17 @@ fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
 /// (a bidi override, a zero-width mark), whichever panel wrote it. `Buffer`
 /// drops controls from a string itself, but a zero-width joiner or non-joiner
 /// is appended to the previous cell's symbol, and `set_symbol` and `set_char`
-/// take anything. What is left of a symbol keeps its combining marks and
-/// variation selectors; a symbol with nothing left is a blank cell. The one
-/// hidden character that stays is the joiner inside an emoji sequence: without
-/// it a family or a flag would fall apart into several glyphs in one cell.
+/// take anything. What is left of a symbol keeps its combining marks; a symbol
+/// with nothing left is a blank cell. The hidden characters that stay are the
+/// ones [`shapes_emoji`]: without them a family would fall apart into several
+/// glyphs in one cell and a heart would draw as text.
 fn strip_unsafe(buf: &mut Buffer) {
     let unsafe_char = |c: char| c.is_control() || hidden(c);
     for cell in &mut buf.content {
         if cell.symbol().chars().any(unsafe_char) {
             let chars: Vec<char> = cell.symbol().chars().collect();
             let kept: String = (0..chars.len())
-                .filter(|&i| !unsafe_char(chars[i]) || joins_emoji(&chars, i))
+                .filter(|&i| !unsafe_char(chars[i]) || shapes_emoji(&chars, i))
                 .map(|i| chars[i])
                 .collect();
             cell.set_symbol(if kept.is_empty() { " " } else { &kept });

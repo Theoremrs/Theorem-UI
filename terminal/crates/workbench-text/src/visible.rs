@@ -10,41 +10,119 @@
 //! `\u{9}`. The list below is the set it would have to be filtered down to.
 
 /// A character a terminal or a reader would act on or hide, beyond the
-/// control characters: bidirectional overrides and isolates, zero-width and
-/// joiner marks, the soft hyphen, the BOM and the line and paragraph
-/// separators. The standard library has no test for the Unicode format
-/// category, so the ranges are listed.
+/// control characters: everything Unicode calls default ignorable (the
+/// bidirectional overrides and isolates, zero-width and joiner marks, soft
+/// hyphen, BOM, variation selectors, fillers and tags among them), the line and
+/// paragraph separators, the other invisible format marks and the blank braille
+/// cell. The standard library has no test for these, so the ranges are listed.
+/// A selector or joiner that shapes an emoji is kept: see [`shapes_emoji`].
 pub fn hidden(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
+            | '\u{34f}'
+            | '\u{600}'..='\u{605}'
             | '\u{61c}'
-            | '\u{180e}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8e2}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffc}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
-/// Whether the character at `i` is the joiner of an emoji sequence (a family,
-/// a flag, a profession): U+200D with a pictograph on both sides. The reader
-/// sees the sequence as one emoji, so its joiner is neither spelled out nor
-/// dropped. A pictograph here is anything that is not a letter, a digit, a
-/// control or hidden: the standard library has no emoji property, and a
-/// joiner between two symbols can neither reorder nor hide text.
-pub fn joins_emoji(chars: &[char], i: usize) -> bool {
-    let pictograph = |c: &char| !c.is_control() && !hidden(*c) && !c.is_alphanumeric();
-    chars[i] == '\u{200d}'
+/// Unicode's Extended_Pictographic, by block: the standard library has no emoji
+/// property. Flag letters and skin tones are not among them.
+fn emoji(c: char) -> bool {
+    matches!(
+        c,
+        '\u{a9}'
+            | '\u{ae}'
+            | '\u{203c}'
+            | '\u{2049}'
+            | '\u{2122}'
+            | '\u{2139}'
+            | '\u{2194}'..='\u{2199}'
+            | '\u{21a9}'..='\u{21aa}'
+            | '\u{231a}'..='\u{231b}'
+            | '\u{2328}'
+            | '\u{23cf}'
+            | '\u{23e9}'..='\u{23f3}'
+            | '\u{23f8}'..='\u{23fa}'
+            | '\u{24c2}'
+            | '\u{25aa}'..='\u{25ab}'
+            | '\u{25b6}'
+            | '\u{25c0}'
+            | '\u{25fb}'..='\u{25fe}'
+            | '\u{2600}'..='\u{27bf}'
+            | '\u{2934}'..='\u{2935}'
+            | '\u{2b05}'..='\u{2b07}'
+            | '\u{2b1b}'..='\u{2b1c}'
+            | '\u{2b50}'
+            | '\u{2b55}'
+            | '\u{3030}'
+            | '\u{303d}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1f000}'..='\u{1f1e5}'
+            | '\u{1f200}'..='\u{1f3fa}'
+            | '\u{1f400}'..='\u{1faff}'
+            | '\u{1fc00}'..='\u{1fffd}'
+    )
+}
+
+/// Whether the character at `i` is U+FE0F asking for the emoji form of what is
+/// before it: an emoji, or the digit of a keycap.
+pub fn selects_emoji(chars: &[char], i: usize) -> bool {
+    chars[i] == '\u{fe0f}'
         && i > 0
-        && pictograph(&chars[i - 1])
-        && chars.get(i + 1).is_some_and(pictograph)
+        && (emoji(chars[i - 1])
+            || (matches!(chars[i - 1], '0'..='9' | '#' | '*')
+                && chars.get(i + 1) == Some(&'\u{20e3}')))
+}
+
+/// Whether the character at `i` is the joiner of an emoji sequence (a family,
+/// a profession): U+200D with an emoji on both sides, the one before it perhaps
+/// followed by its selector or skin tone. Beside anything else it is spelled
+/// out, so that `.` U+200D `./` cannot read as `../`.
+pub fn joins_emoji(chars: &[char], i: usize) -> bool {
+    if chars[i] != '\u{200d}' || !chars.get(i + 1).is_some_and(|&c| emoji(c)) {
+        return false;
+    }
+    let mut before = chars[..i].iter().rev();
+    match before.next() {
+        Some('\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}') => before.next().is_some_and(|&c| emoji(c)),
+        Some(&c) => emoji(c),
+        None => false,
+    }
+}
+
+/// Whether the hidden character at `i` only shapes the emoji it stands next to,
+/// and so is neither spelled out nor dropped.
+pub fn shapes_emoji(chars: &[char], i: usize) -> bool {
+    selects_emoji(chars, i) || joins_emoji(chars, i)
 }
 
 /// `text` with every control or hidden character spelled out as `\u{..}`;
 /// everything else, quotes and backslashes included, is left as it is, and so
-/// is the joiner inside an emoji sequence ([`joins_emoji`]).
+/// are the joiner and selector of an emoji ([`shapes_emoji`]).
 pub fn visible(text: &str) -> String {
     if !text.chars().any(|c| c.is_control() || hidden(c)) {
         return text.to_owned();
@@ -52,7 +130,7 @@ pub fn visible(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     for (i, &c) in chars.iter().enumerate() {
-        if (c.is_control() || hidden(c)) && !joins_emoji(&chars, i) {
+        if (c.is_control() || hidden(c)) && !shapes_emoji(&chars, i) {
             out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
         } else {
             out.push(c);
@@ -62,40 +140,14 @@ pub fn visible(text: &str) -> String {
 }
 
 /// What shows as nothing or as a blank in a request a person is asked to
-/// approve: [`hidden`], every space but the plain one, what Unicode calls
-/// default ignorable (variation selectors and tags among them), the other
-/// invisible format marks and the blank braille cell. Wider than [`hidden`],
-/// which panels that take typing share.
+/// approve: [`hidden`] and every space but the plain one. Panels that take
+/// typing keep those spaces.
 pub fn unseen(c: char) -> bool {
-    hidden(c)
-        || (c != ' ' && !c.is_control() && c.is_whitespace())
-        || matches!(
-            c,
-            '\u{34f}'
-                | '\u{600}'..='\u{605}'
-                | '\u{6dd}'
-                | '\u{70f}'
-                | '\u{890}'..='\u{891}'
-                | '\u{8e2}'
-                | '\u{115f}'..='\u{1160}'
-                | '\u{17b4}'..='\u{17b5}'
-                | '\u{180b}'..='\u{180f}'
-                | '\u{2800}'
-                | '\u{3164}'
-                | '\u{fe00}'..='\u{fe0f}'
-                | '\u{ffa0}'
-                | '\u{fff0}'..='\u{fffc}'
-                | '\u{110bd}'
-                | '\u{110cd}'
-                | '\u{13430}'..='\u{1343f}'
-                | '\u{1bca0}'..='\u{1bca3}'
-                | '\u{1d173}'..='\u{1d17a}'
-                | '\u{e0000}'..='\u{e0fff}'
-        )
+    hidden(c) || (c != ' ' && !c.is_control() && c.is_whitespace())
 }
 
 /// [`visible`] for a request to approve: every control and [`unseen`]
-/// character spelled out, but for the joiner of an emoji.
+/// character spelled out, but for what [`shapes_emoji`].
 pub fn visible_request(text: &str) -> String {
     spell_request(text, false)
 }
@@ -107,17 +159,11 @@ pub fn escaped_request(text: &str) -> String {
 
 fn spell_request(text: &str, layout: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
-    // An emoji joiner stands between two pictographs, and none of those is ASCII.
-    let pictograph = |i: usize| {
-        chars.get(i).is_some_and(|&c| {
-            !c.is_ascii() && !c.is_control() && !unseen(c) && !c.is_alphanumeric()
-        })
-    };
     let mut out = String::with_capacity(text.len());
     for (i, &c) in chars.iter().enumerate() {
         let kept = !(c.is_control() || unseen(c))
             || (layout && matches!(c, '\n' | '\t'))
-            || (c == '\u{200d}' && i > 0 && pictograph(i - 1) && pictograph(i + 1));
+            || shapes_emoji(&chars, i);
         if kept {
             out.push(c);
         } else {
@@ -205,6 +251,23 @@ mod tests {
     }
 
     #[test]
+    fn a_selector_or_joiner_stays_only_where_it_shapes_an_emoji() {
+        for kept in [
+            "\u{2764}\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "\u{1f468}\u{200d}\u{1f469}",
+            "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}",
+        ] {
+            assert_eq!(visible(kept), kept);
+            assert_eq!(visible_request(kept), kept);
+        }
+        // `.`, a joiner and `./` must not read as `../`; nor a dot leader beside one.
+        assert_eq!(visible_request(".\u{200d}./"), ".\\u{200d}./");
+        assert_eq!(visible_request("\u{2024}\u{200d}./"), "\u{2024}\\u{200d}./");
+        assert_eq!(visible("a\u{fe0f} 1\u{fe0f}"), "a\\u{fe0f} 1\\u{fe0f}");
+    }
+
+    #[test]
     fn a_request_spells_every_character_that_draws_nothing() {
         for c in [
             '\u{34f}',
@@ -261,6 +324,16 @@ mod tests {
                 format!("\\u{{{:x}}}", u32::from(c))
             );
         }
-        assert!(!hidden('a') && !hidden('\u{2070}') && !hidden('\u{fffc}'));
+        for c in [
+            '\u{34f}',
+            '\u{3164}',
+            '\u{fe01}',
+            '\u{fe0f}',
+            '\u{2800}',
+            '\u{e0041}',
+        ] {
+            assert!(hidden(c), "{c:?}");
+        }
+        assert!(!hidden('a') && !hidden('\u{2070}') && !hidden('\u{a0}'));
     }
 }

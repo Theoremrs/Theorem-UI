@@ -2267,7 +2267,12 @@ impl TheoPanel {
     /// then the command or change when the call carries one.
     fn approval_text(&self, approval: &OwnerApproval, width: u16) -> Vec<(String, Color)> {
         let p = palette();
-        let asked = self.owner.asked_whole(approval);
+        // Only the summary carries the run's wrap points: in the call's own
+        // words a zero-width space is spelled out like anything else unseen.
+        let asked = self
+            .owner
+            .asked_whole(approval)
+            .map(|asked| escaped_request(&asked.replace("\r\n", "\n")));
         let mut parts = vec![(approval.summary.trim_end(), p.ink)];
         if let Some(asked) = &asked {
             parts.push((asked, p.sage));

@@ -635,13 +635,11 @@ mod tests {
         assert_eq!(stand_in("\u{1f}"), Some('\u{241f}'));
         assert_eq!(stand_in("\u{7f}"), Some('\u{2421}'));
         for c in [
-            '\u{80}', '\u{85}', '\u{9f}', '\u{ad}', '\u{200b}', '\u{202e}', '\u{feff}',
+            '\u{80}', '\u{85}', '\u{9f}', '\u{ad}', '\u{200b}', '\u{202e}', '\u{feff}', '\u{fe0f}',
         ] {
             assert_eq!(stand_in(&c.to_string()), Some('\u{25af}'), "{c:?}");
         }
-        for plain in [
-            "a", "\n", "\t", "\r\n", " ", "\u{a0}", "\u{4e2d}", "\u{fe0f}",
-        ] {
+        for plain in ["a", "\n", "\t", "\r\n", " ", "\u{a0}", "\u{4e2d}"] {
             assert_eq!(stand_in(plain), None, "{plain:?}");
         }
     }

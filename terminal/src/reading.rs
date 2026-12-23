@@ -263,8 +263,7 @@ mod tests {
                 assert!(cells(row).iter().all(|(_, wide)| *wide > 0), "{row:?}");
             }
             if width >= 2 {
-                let spelled = said.replace('\u{fe0f}', "\\u{fe0f}");
-                assert_eq!(text(&out).concat(), spelled, "{width}");
+                assert_eq!(text(&out).concat(), said, "{width}");
             }
         }
     }

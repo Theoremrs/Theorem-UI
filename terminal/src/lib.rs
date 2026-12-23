@@ -4376,9 +4376,7 @@ mod tests {
                 s.set_state(&asking("a", &summary)).unwrap();
                 assert_eq!(
                     read_until_allowed(&mut s, width, height),
-                    format!("shell{summary}")
-                        .replace(' ', "")
-                        .replace('\u{fe0f}', "\\u{fe0f}"),
+                    format!("shell{summary}").replace(' ', ""),
                     "{width}x{height}"
                 );
             }
