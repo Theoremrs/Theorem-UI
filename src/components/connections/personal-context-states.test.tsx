@@ -322,6 +322,99 @@ test('incoming text can be copied and is never written into the note', async () 
   copy.mockRestore()
 })
 
+test('a held edit is given the commands for one attempt at a time', async () => {
+  conflictServer()
+  const container = await mount()
+  await says(container, '1 edit is held for review')
+  await button(container, 'Start over with new names')
+
+  /** The held edit's two commands, which have to name one folder. */
+  const steps = () => {
+    const [project, prepare] = [...container.querySelectorAll('code')]
+      .map((code) => code.textContent)
+      .filter((text) => / (project|prepare) /.test(text))
+      .slice(-2)
+    const folder =
+      /^theorem vault personal project personal --revision 2 \.\/personal-context-(\S+)$/.exec(
+        project ?? '',
+      )?.[1]
+    expect(folder).toBeDefined()
+    expect(prepare).toBe(
+      `theorem vault personal prepare ./personal-context-${folder} --review-key edit-${folder} --candidate-out proposal-${folder}.json`,
+    )
+    return folder!
+  }
+  const previewFile = async (reviewKey: string) => {
+    const input = container.querySelector<HTMLInputElement>('input[type=file]')!
+    const file = new File(
+      [JSON.stringify({ profileId: 'other', candidate: { reviewKey } })],
+      'proposal.json',
+    )
+    Object.defineProperty(input, 'files', {
+      value: [file],
+      configurable: true,
+    })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click(await button(container, 'Preview edit'))
+    await says(container, 'This proposal is for another selection')
+  }
+
+  const first = steps()
+  // Another file leaves them alone, while they are being followed.
+  await previewFile('edit-another')
+  expect(steps()).toBe(first)
+
+  // Once their own file is previewed, a second attempt needs other names.
+  await previewFile(`edit-${first}`)
+  await waitFor(() => steps() !== first)
+  const second = steps()
+  // Previewing the same file again is not a further attempt.
+  await previewFile(`edit-${first}`)
+  expect(steps()).toBe(second)
+
+  const startOver = await button(container, 'Start over with new names')
+  expect(startOver.getAttribute('aria-label')).toBe(
+    `Start over with new names for ${NOTE}, held edit 1`,
+  )
+  const announced = () =>
+    [...container.querySelectorAll('[role="status"]')]
+      .map((status) => status.textContent)
+      .filter((text) => text.startsWith('The commands above now use'))
+  // Nothing is announced for a change the person did not ask for.
+  expect(announced()).toEqual([])
+  await click(startOver)
+  expect([first, second]).not.toContain(steps())
+  expect(announced()).toEqual([
+    `The commands above now use review key edit-${steps()}.`,
+  ])
+})
+
+test('two held edits of one note have buttons told apart by name', async () => {
+  serve((call) =>
+    call.path === CONFLICTS
+      ? Response.json({
+          conflicts: [held, { ...held, id: 'second', text: 'Another text.' }],
+        })
+      : call.path === '/api/files/v1/content'
+        ? Response.json(content('The current text.'))
+        : undefined,
+  )
+  const container = await mount()
+  await says(container, '2 edits are held for review')
+  for (const heading of container.querySelectorAll<HTMLElement>('li summary'))
+    await click(heading)
+  const names = await waitFor(() => {
+    const found = [...container.querySelectorAll('button[aria-label^="Start"]')]
+    return (
+      found.length === 2 &&
+      found.map((control) => control.getAttribute('aria-label'))
+    )
+  })
+  expect(new Set(names).size).toBe(2)
+})
+
 test('a conflict that could not be closed stays listed', async () => {
   const sent = conflictServer(() => problem(503, 'unavailable'))
   const container = await mount()

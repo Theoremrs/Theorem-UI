@@ -38,6 +38,7 @@ import {
   Compare,
   ConfirmAction,
   Panel,
+  projectCommand,
   useProposalCommand,
 } from './personal-context-parts'
 import type { ProposalCommand } from './personal-context-parts'
@@ -62,7 +63,7 @@ export function PersonalContextSection() {
     >
       <p role="status" className={session.switched ? 'text-sm' : 'sr-only'}>
         {session.switched
-          ? 'The signed-in account changed. What was on screen for the earlier account has been cleared.'
+          ? 'Your sign-in changed. What was on screen under the earlier sign-in has been cleared.'
           : ''}
       </p>
       {session.owner !== undefined ? (
@@ -167,6 +168,10 @@ function Journey({
   })
   // One key and file for the next proposal, wherever its command is printed.
   const proposal = useProposalCommand()
+  // Review keys a held edit's steps must not offer again.
+  const [spent, setSpent] = useState<ReadonlySet<string>>(() => new Set())
+  const spend = (reviewKey: string) =>
+    setSpent((previous) => new Set(previous).add(reviewKey))
   // The server replays a save by its key and body. Saving the same thing again
   // after a lost reply then answers with what was saved, not a stale revision.
   const lastSave = useRef<{ body: string; key: string }>(undefined)
@@ -374,8 +379,7 @@ function Journey({
               Theorem as yourself. Choose your own folder path.
             </p>
             <code className="wrap-anywhere">
-              theorem vault personal project personal --revision{' '}
-              {profile?.revision} {proposal.folder}
+              {projectCommand(profile?.revision, proposal.folder)}
             </code>
           </div>
         )}
@@ -393,7 +397,13 @@ function Journey({
                 : undefined
         }
       >
-        {profile && <ReviewFile profile={profile} proposal={proposal} />}
+        {profile && (
+          <ReviewFile
+            profile={profile}
+            proposal={proposal}
+            onPreviewed={spend}
+          />
+        )}
         <h3 className="font-medium">Held conflicts</h3>
         {conflicts.error && isUnserved(conflicts.error) ? (
           <p>This Theorem server does not keep a list of held conflicts.</p>
@@ -401,6 +411,9 @@ function Journey({
           <HeldConflicts
             conflicts={conflicts}
             documentIds={profile?.documentIds ?? []}
+            revision={profile?.revision}
+            spent={spent}
+            onSpent={spend}
           />
         )}
       </Panel>
@@ -445,12 +458,21 @@ function Choice({
   )
 }
 
+/** The review no longer says what would be written. */
+const isStale = (error: unknown) => [409, 412].includes(statusOf(error) ?? 0)
+
+/** An apply that was sent and got no answer, so it may have happened. */
+const isLost = (error: unknown) =>
+  !(error instanceof NotSent) && !((statusOf(error) ?? 500) < 500)
+
 function ReviewFile({
   profile,
   proposal,
+  onPreviewed,
 }: {
   profile: Profile
   proposal: ProposalCommand
+  onPreviewed: (reviewKey: string) => void
 }) {
   const client = useQueryClient()
   const owner = useOwner()
@@ -471,6 +493,9 @@ function ReviewFile({
         throw new Error('This file is not a personal context review file.')
       }
       const candidate = bundle?.candidate
+      // Whatever becomes of this file, its review key is not offered again.
+      if (typeof candidate?.reviewKey === 'string')
+        onPreviewed(candidate.reviewKey)
       const profileId = bundle?.profileId
       if (typeof profileId === 'string' && profileId !== 'personal')
         throw new Error(
@@ -503,9 +528,17 @@ function ReviewFile({
     // Whatever the answer, another proposal needs another key and file.
     onSettled: () => proposal.next(),
   })
+  // Set while an apply has gone unanswered. A later try that fails says nothing
+  // about that one.
+  const [unanswered, setUnanswered] = useState(false)
   const approved = useMutation({
     mutationFn: ({ checked, answer }: NonNullable<typeof reviewed.data>) =>
       applyProposal(owner, checked, answer.digest),
+    onSuccess: () => setUnanswered(false),
+    onError: (error) => {
+      if (isLost(error)) setUnanswered(true)
+      else if (isStale(error)) setUnanswered(false)
+    },
     // A refusal can follow a partial effect, so the lists are read again
     // either way.
     onSettled: () =>
@@ -519,23 +552,21 @@ function ReviewFile({
   })
   // A refused apply leaves a review that no longer says what would be written,
   // so it is not shown or offered again. A lost reply keeps it, to be retried.
-  const stale = [409, 412].includes(statusOf(approved.error) ?? 0)
+  const stale = isStale(approved.error)
   const previewEdit = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (stale) previewEdit.current?.focus()
   }, [stale])
   // A lost reply: the result is unknown and the same apply can be sent again.
-  const lost =
-    !!approved.error &&
-    !(approved.error instanceof NotSent) &&
-    !((statusOf(approved.error) ?? 500) < 500)
+  const lost = !!approved.error && isLost(approved.error)
+  const unknown = lost || (unanswered && !!approved.error && !stale)
   // The buttons pressed are gone or were disabled, so focus is put on the answer.
   useEffect(() => {
     if (approved.data) result.current?.focus()
   }, [approved.data])
   useEffect(() => {
-    if (lost) unconfirmed.current?.focus()
-  }, [lost])
+    if (unknown) unconfirmed.current?.focus()
+  }, [unknown])
   const review = stale ? undefined : reviewed.data
   const plan = review?.answer.plan
   const changes = plan
@@ -548,11 +579,15 @@ function ReviewFile({
   // Nothing is applied unless every change it would apply could be shown.
   const complete = !changes || !!review?.answer.preview?.length
   const busy = reviewed.isPending || approved.isPending
+  const forgetApply = () => {
+    approved.reset()
+    setUnanswered(false)
+  }
   const discard = () => {
     setFile(undefined)
     if (picker.current) picker.current.value = ''
     reviewed.reset()
-    approved.reset()
+    forgetApply()
     picker.current?.focus()
   }
   return (
@@ -580,7 +615,7 @@ function ReviewFile({
           onChange={(event) => {
             setFile(event.currentTarget.files?.[0])
             reviewed.reset()
-            approved.reset()
+            forgetApply()
           }}
         />
         <Button
@@ -589,7 +624,7 @@ function ReviewFile({
           variant="outline"
           disabled={!file || busy}
           onClick={() => {
-            approved.reset()
+            forgetApply()
             if (file) reviewed.mutate(file)
           }}
         >
@@ -612,10 +647,12 @@ function ReviewFile({
       )}
       {/* The server resumes an application by its review digest, so a lost
           reply is retried with the same one. */}
-      {lost && (
+      {unknown && (
         <p ref={unconfirmed} tabIndex={-1}>
-          Theorem did not confirm the result. Choose Apply again: the same
-          reviewed change is not applied twice.
+          {lost
+            ? 'Theorem did not confirm the result.'
+            : 'The result of your earlier attempt is still unknown.'}{' '}
+          Choose Apply again: the same reviewed change is not applied twice.
         </p>
       )}
       {/* Once applied or held, the result below and the lists replace the plan. */}

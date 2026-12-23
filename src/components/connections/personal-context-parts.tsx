@@ -205,6 +205,19 @@ export function ConfirmAction({
 
 const proposalKey = () => crypto.randomUUID().slice(0, 8)
 
+const proposalFor = (key: string) => {
+  const folder = `./personal-context-${key}`
+  return {
+    folder,
+    reviewKey: `edit-${key}`,
+    command: `theorem vault personal prepare ${folder} --review-key edit-${key} --candidate-out proposal-${key}.json`,
+  }
+}
+
+/** Writes the saved selection into the folder a proposal is prepared from. */
+export const projectCommand = (revision: number | undefined, folder: string) =>
+  `theorem vault personal project personal --revision ${revision} ${folder}`
+
 /**
  * The folder and command for one proposal. The server keeps one proposal per
  * review key and the CLI never overwrites a file, so each proposal gets its own
@@ -214,10 +227,18 @@ export type ProposalCommand = ReturnType<typeof useProposalCommand>
 
 export function useProposalCommand() {
   const [key, setKey] = useState(proposalKey)
-  const folder = `./personal-context-${key}`
-  return {
-    folder,
-    command: `theorem vault personal prepare ${folder} --review-key edit-${key} --candidate-out proposal-${key}.json`,
-    next: () => setKey(proposalKey()),
-  }
+  return { ...proposalFor(key), next: () => setKey(proposalKey()) }
+}
+
+/**
+ * The names for a held edit's current attempt. An attempt is spent once a file
+ * with its review key is previewed, or when the person gives it up. Until then
+ * the names do not move.
+ */
+export function useAttemptCommand(spent: ReadonlySet<string>) {
+  const [base] = useState(proposalKey)
+  let proposal = proposalFor(base)
+  for (let attempt = 2; spent.has(proposal.reviewKey); attempt += 1)
+    proposal = proposalFor(`${base}-${attempt}`)
+  return proposal
 }

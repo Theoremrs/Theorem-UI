@@ -115,15 +115,25 @@ let forgetsOnLeave = false
 let bootstrapGeneration = 0
 let authoritativeBootstrap: Theorem.Bootstrap | undefined
 
-type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
+type SessionOwner = Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'> & {
+  /**
+   * The same for one person across sign-ins, which `principalId` is not. An
+   * engine may not send it, and the vendored SDK does not type it yet.
+   */
+  personKey?: string
+}
+
+function sessionOwner(session: Theorem.Bootstrap): SessionOwner | null {
+  const { tenantId, principalId, personKey } =
+    session as Theorem.Bootstrap & SessionOwner
+  return tenantId && principalId ? { tenantId, principalId, personKey } : null
+}
+
 const sessionOwnerListeners = new Set<(owner: SessionOwner | null) => void>()
 
 export function subscribeSessionOwner(listener: (owner: SessionOwner | null) => void): () => void {
   sessionOwnerListeners.add(listener)
-  if (authoritativeBootstrap) {
-    const { tenantId, principalId } = authoritativeBootstrap
-    listener(tenantId && principalId ? { tenantId, principalId } : null)
-  }
+  if (authoritativeBootstrap) listener(sessionOwner(authoritativeBootstrap))
   return () => { sessionOwnerListeners.delete(listener) }
 }
 
@@ -169,8 +179,7 @@ export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
         if (generation === bootstrapGeneration) {
           authoritativeBootstrap = session
           latestCsrfToken = session.csrfToken
-          const { tenantId, principalId } = session
-          publishSessionOwner(tenantId && principalId ? { tenantId, principalId } : null)
+          publishSessionOwner(sessionOwner(session))
         }
         return session
       })
