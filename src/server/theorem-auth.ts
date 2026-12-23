@@ -318,7 +318,8 @@ function keep(
 
 /**
  * A new sign-in: nothing an earlier one was granted carries over, and any
- * other sign-in still in progress is dropped, so none can replace this one.
+ * other sign-in still in progress is dropped. A request already in flight can
+ * still write the older session back.
  */
 function begin(
   target: Session,
