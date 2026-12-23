@@ -198,7 +198,7 @@ describe('code copied from an editor or a terminal', () => {
     ])
     // Plain text editors say no language; one line is words.
     expect(asCode(decidePaste({ plain: 'a\n  b', html, vscodeMode: 'plaintext', selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([['code', 'a\n  b', undefined]])
-    expect(decidePaste({ plain: 'one line', html: html.replace(/<div><span>  if[^]*<\/div><\/div>$/, '</div>'), vscodeMode: 'typescript', selection: caret(0), focusedId: 'p1', page, capabilities }).kind).toBe('native')
+    expect(decidePaste({ plain: 'one line', html: html.replace(/<div><span> {2}if[^]*<\/div><\/div>$/, '</div>'), vscodeMode: 'typescript', selection: caret(0), focusedId: 'p1', page, capabilities }).kind).toBe('native')
     // Code that looks like Markdown is still code.
     expect(asCode(decidePaste({ plain: '# comment\n- item\n', html, vscodeMode: 'python', selection: caret(0), focusedId: 'p1', page, capabilities }))[0]).toEqual(['code', '# comment\n- item', { language: 'python' }])
   })
