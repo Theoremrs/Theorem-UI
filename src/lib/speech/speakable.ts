@@ -127,7 +127,7 @@ export function speakable(markdown: string): string {
     // Headings, quotes, rules, list marks.
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+(.*)$/gm, (_, title: string) => {
       let end = title.length
-      while (end > 0 && ' \t#'.includes(title[end - 1])) end -= 1
+      while (end > 0 && ' \t#'.includes(title.charAt(end - 1))) end -= 1
       return `${title.slice(0, end)}.`
     })
     .replace(/^[ \t]*>[ \t]?/gm, '')
