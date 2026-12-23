@@ -7,6 +7,7 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import typescript from 'shiki/langs/typescript.mjs'
 import vitesseDark from 'shiki/themes/vitesse-dark.mjs'
 import vitesseLight from 'shiki/themes/vitesse-light.mjs'
+import { referenceTokens } from './code-reference.mjs'
 import { launchReviewBrowser, reviewOutput } from './review-browser.mjs'
 
 const origin = process.env.ORACLE_BASE ?? 'http://127.0.0.1:3117'
@@ -38,10 +39,7 @@ async function vitesseFidelity(observed) {
     themes: [vitesseLight, vitesseDark],
   })
   const highlighter = await referenceHighlighter
-  const reference = highlighter.codeToTokens(observed.base.text, {
-    lang: 'typescript',
-    theme: theme.name,
-  })
+  const reference = referenceTokens(highlighter, observed.base.text, theme.name)
   const expected = reference.tokens.flatMap((line, index) => [
     ...(index ? [{ text: '\n', foreground: reference.fg }] : []),
     ...line.map((token) => ({
