@@ -3230,7 +3230,7 @@
 
 /* What the page says under its blocks (an upload in progress, a refused paste) stands where the text does. */
 .note-page-editor > :is(p[role='status'], p[role='alert']):not([class*='px-']) {
-  padding-inline-start: var(--note-gutter-start, 0px);
+  padding-inline-start: calc(max(0px, (100% - var(--note-measure, 100%)) / 2) + var(--note-gutter-start, 0px));
 }
 
 /* In a narrow pane the badge would stand on the end of the first line: the block keeps room for it. */
