@@ -484,6 +484,23 @@ export interface ModuleValues {
   inputs: Record<string, unknown>
 }
 
+const READ_ONLY_COMPUTE_ACTIONS = new Set([
+  'list',
+  'status',
+  'inspect',
+  'targets',
+  'capabilities',
+  'get',
+  'read',
+])
+
+/** Whether a `compute.call` request only reads. */
+export function isComputeReadOnly(request: unknown): boolean {
+  if (!request || typeof request !== 'object') return false
+  const action = (request as { action?: unknown }).action
+  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
+}
+
 /** The largest snapshot a frame may send, in characters. */
 export const MAX_SNAPSHOT = 512 * 1024
 
@@ -506,6 +523,8 @@ export interface PlaceField {
   checked?: boolean
   selected?: Array<string>
   focused?: boolean
+  /** What it is shown with; a field shown with other words is left alone. */
+  text?: string
   selection?: {
     start: number
     end: number
@@ -643,9 +662,12 @@ export interface SandboxMethods {
   }
   /** The person's place in this frame, read from the one being replaced. */
   'frame.read_place': { params: Record<string, never>; result: PlaceView }
-  /** Writes that place into the replacement, before it is shown. */
+  /**
+   * Writes that place into the replacement, before it is shown, and answers
+   * once it is written or `within` ms have passed; nothing is written after.
+   */
   'frame.restore_place': {
-    params: { place: PlaceView; before?: PlaceView }
+    params: { place: PlaceView; before?: PlaceView; within?: number }
     result: null
   }
   /** Puts the keyboard where it was, once the replacement has the page's focus. */
