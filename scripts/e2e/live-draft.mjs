@@ -63,7 +63,14 @@ const SHARDS = {
     'switchAndReload',
     'patchSaves',
   ],
-  session: ['patchHandoff', 'patchPlain', 'patchLate', 'patchFails', 'looks'],
+  session: [
+    'patchHandoff',
+    'patchPlain',
+    'patchLate',
+    'patchStalled',
+    'patchFails',
+    'looks',
+  ],
 }
 // The most one scenario may take, in seconds: about twice what CI takes.
 const LIMIT_SECONDS = 90
@@ -72,6 +79,7 @@ const LIMITS = {
   patchHandoff: 120,
   patchPlain: 120,
   patchLate: 180,
+  patchStalled: 120,
   switchAndReload: 120,
   patchSaves: 240,
   looks: 240,
@@ -1558,6 +1566,66 @@ scenarios.patchLate = async () => {
     )
     await end(threadId)
   }
+}
+
+// A revision that never reports ready. Nothing swaps it in by itself: the person
+// is told, goes on with the one running, and opens the new one if they choose.
+scenarios.patchStalled = async () => {
+  const threadId = 'patch-stalled'
+  const documentId = await written(threadId, { handoff: true })
+  await touch()
+  const first = await running()
+  await first.frame.locator('#note').fill('dunes at dawn')
+  await ask(threadId, 'Make the dunes blue')
+  // Gated: it says it is ready only when the test lets it, and it never does.
+  await save(documentId, appHtml('v2', { handoff: true, gated: true }))
+  await emit(
+    threadId,
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+    ...acceptedEdit(documentId, 2),
+  )
+  await end(threadId)
+  const NOT_READY = '[data-slot="revision-not-ready"]'
+  await there(NOT_READY, APP_PATIENCE)
+  check(
+    `${threadId}: the person is told the new version is not ready`,
+    /isn’t ready yet\. The current one is still running\..*may lose your progress/.test(
+      await words(NOT_READY),
+    ),
+    await words(NOT_READY),
+  )
+  await touch()
+  await sleep(3000)
+  const before = (await running()).session
+  check(
+    `${threadId}: the running version stays, and takes input`,
+    before.version === 'v1' && before.clicks === 2,
+    `${before.version}, ${before.clicks} clicks`,
+  )
+  await shot(`${threadId}-1-not-ready`)
+  await page
+    .getByRole('button', { name: 'Open the new version anyway' })
+    .click()
+  await until(
+    'the new version to open',
+    async () => (await running())?.session.version === 'v2',
+    APP_PATIENCE,
+  )
+  await gone(NOT_READY)
+  const { frame } = await running()
+  await until(
+    'the note to arrive',
+    async () => (await frame.locator('#note').inputValue()) !== '',
+    10_000,
+  ).catch(() => live())
+  const after = (await running()).session
+  const note = await frame.locator('#note').inputValue()
+  check(
+    `${threadId}: opened anyway, it still gets what can be carried`,
+    after.clicks === 2 && note === 'dunes at dawn',
+    `${after.clicks} clicks, note ${JSON.stringify(note)}`,
+  )
+  await shot(`${threadId}-2-opened`)
 }
 
 scenarios.patchFails = async () => {

@@ -44,6 +44,7 @@ import { BlockMessage } from './block-status'
 import { StandbySwapController } from './standby-swap-controller'
 import type {
   ReadinessSource,
+  StalledStandby,
   StandbyFailure,
   SwapStatusSnapshot,
   VisibleActivationReceipt,
@@ -51,6 +52,7 @@ import type {
 
 export type {
   ReadinessSource,
+  StalledStandby,
   StandbyFailure,
   SwapStatusSnapshot,
   VisibleActivationReceipt,
@@ -105,6 +107,9 @@ export function detectExplicitReadinessPolicy(
   }
   return undefined
 }
+
+/** How long the handoff may take when the person asks for an unready revision. */
+const FORCED_HANDOFF_MS = 4000
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -604,12 +609,22 @@ export function BlockFrame({
         handle: placeholderHandle,
         dispose: disposeSlot,
         readinessPolicy,
-        verifyReady: async (signal, active) => {
+        verifyReady: async (signal, active, options) => {
           if (!connectionRef) {
             return { ok: false, reason: 'Frame connection unavailable' }
           }
           const from = active?.handle.connection
           const before = from && (await readPlace(from))
+          if (options?.forced) {
+            // The person asked for it: carry what goes across in time.
+            await withTimeout(
+              handoffStandbyState(connectionRef, from),
+              FORCED_HANDOFF_MS,
+              () => ({ ok: true }),
+            ).catch(() => {})
+            if (from) await carryPlace(from, connectionRef, before)
+            return { ok: true }
+          }
           const handedOff = await handoffStandbyState(connectionRef, from)
           if (!handedOff.ok) return handedOff
           if (verifyReadyRef.current) {

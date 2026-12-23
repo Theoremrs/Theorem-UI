@@ -5,6 +5,8 @@
 // - candidate generation supersession (N+2 ready discards slow N+1)
 // - safe swap deferral across active pointer drags and text composition
 // - immediate abort on standby startup crash or incompatible state migration
+// - a standby that does not report ready is said to be stalled, and replaces the
+//   active owner without its readiness only when the person asks
 // - cancellation fencing of late standby completions and late old-owner writes
 // - revision-bound VisibleActivationReceipt that never misreports hidden/collapsed
 import type { AuthorityGate } from '@/lib/blocks/bridge'
@@ -35,7 +37,20 @@ export interface VisibleActivationReceipt {
   activatedAtMs: number
 }
 
+/** How long a replacement may take before the person is told it is not ready. */
+export const STANDBY_STALL_MS = 10_000
+
+/** A replacement that has taken too long, while the active owner keeps running. */
+export interface StalledStandby {
+  revision?: number
+  /** The person asked for it, and it is being opened. */
+  opening: boolean
+  /** Replaces the active owner without waiting for readiness. */
+  openAnyway: () => void
+}
+
 export interface SwapStatusSnapshot {
+  stalled?: StalledStandby
   preparing: boolean
   deferringForInteraction: boolean
   activeRevision?: number
@@ -59,9 +74,14 @@ export interface StandbyCandidateSpec<THandle> {
   dispose: () => void
   /** Initial readiness policy (e.g. detected statically for 3D/procedural scenes). */
   readinessPolicy?: FrameReadinessPolicy
+  /**
+   * `forced`: the person asked for this candidate before it was ready, so the
+   * handoff carries what it can in bounded time and refuses nothing.
+   */
   verifyReady?: (
     signal?: FrameReadySignal,
     active?: { id: number; src: string; revision?: number; handle: THandle },
+    options?: { forced: boolean },
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
 }
 
@@ -79,10 +99,10 @@ interface SlotRecord<THandle> {
   verified: boolean
   verifying: boolean
   errors: Array<FrameError>
-  verifyReady?: (
-    signal?: FrameReadySignal,
-    active?: { id: number; src: string; revision?: number; handle: THandle },
-  ) => Promise<{ ok: true } | { ok: false; reason: string }>
+  stallTimer?: ReturnType<typeof setTimeout>
+  stalled: boolean
+  forced: boolean
+  verifyReady?: StandbyCandidateSpec<THandle>['verifyReady']
 }
 
 export interface SwapControllerCallbacks<THandle> {
@@ -91,6 +111,7 @@ export interface SwapControllerCallbacks<THandle> {
   isVisible: () => boolean
   isHidden: () => boolean
   now?: () => number
+  stallAfterMs?: number
   onPromote: (
     next: { id: number; generation: number; src: string; revision?: number; handle: THandle },
     previous: { id: number; generation: number; src: string; revision?: number; handle: THandle } | undefined,
@@ -99,6 +120,8 @@ export interface SwapControllerCallbacks<THandle> {
   onStandbyFailed?: (failure: StandbyFailure) => void
   onStatusChange?: (status: SwapStatusSnapshot) => void
 }
+
+const passed = () => ({ ok: true as const })
 
 /**
  * Coordinates atomic single-owner swaps between an active frame and at most one
@@ -203,6 +226,8 @@ export class StandbySwapController<THandle> {
       verified: false,
       verifying: false,
       errors: [],
+      stalled: false,
+      forced: false,
       verifyReady: spec.verifyReady,
     }
 
@@ -215,12 +240,13 @@ export class StandbySwapController<THandle> {
     }
 
     // Supersession: dispose any slower older standby so at most 1 standby exists.
-    if (this.standbySlot) {
-      const superseded = this.standbySlot
-      this.standbySlot = undefined
-      superseded.dispose()
-    }
+    if (this.standbySlot) this.dropStandby()
     this.standbySlot = record
+    record.stallTimer = setTimeout(() => {
+      if (this.standbySlot !== record) return
+      record.stalled = true
+      this.emitStatus()
+    }, this.callbacks.stallAfterMs ?? STANDBY_STALL_MS)
     this.failedReason = undefined
     this.emitStatus()
     return { slotId, generation, role: 'standby' }
@@ -261,7 +287,9 @@ export class StandbySwapController<THandle> {
   markReadySignal(slotId: number, signal: FrameReadySignal): void {
     const slot = this.findSlot(slotId)
     if (!slot || this.disposed) return
-    slot.readySignal = signal
+    // A later bare `readyForInteraction()` does not take back what an earlier
+    // call showed, such as a scene's two readiness flags.
+    slot.readySignal = { ...slot.readySignal, ...signal }
     this.maybeAdvance(slot)
   }
 
@@ -282,6 +310,22 @@ export class StandbySwapController<THandle> {
       return true
     }
     return false
+  }
+
+  /**
+   * The person asked for the stalled candidate as it is. Nothing else calls
+   * this: a candidate that never reports ready is never swapped in by itself.
+   */
+  openAnyway(generation: number): void {
+    const slot = this.standbySlot
+    if (this.disposed || this.cancelled || !slot) return
+    if (slot.generation !== generation || slot.forced) return
+    slot.forced = true
+    // A handoff already under way is left behind: it may never finish.
+    slot.verified = false
+    slot.verifying = false
+    this.emitStatus()
+    this.maybeAdvance(slot)
   }
 
   /**
@@ -323,11 +367,7 @@ export class StandbySwapController<THandle> {
   cancel(): void {
     if (this.cancelled) return
     this.cancelled = true
-    if (this.standbySlot) {
-      const pending = this.standbySlot
-      this.standbySlot = undefined
-      pending.dispose()
-    }
+    if (this.standbySlot) this.dropStandby()
     this.emitStatus()
   }
 
@@ -341,12 +381,23 @@ export class StandbySwapController<THandle> {
   /** Dispose both active and standby slots cleanly. */
   dispose(): void {
     this.disposed = true
-    const standby = this.standbySlot
+    if (this.standbySlot) this.dropStandby()
     const active = this.activeSlot
-    this.standbySlot = undefined
     this.activeSlot = undefined
-    standby?.dispose()
     active?.dispose()
+  }
+
+  /** The standby slot is empty afterwards and its stall timer is gone. */
+  private takeStandby(): SlotRecord<THandle> | undefined {
+    const slot = this.standbySlot
+    if (!slot) return undefined
+    clearTimeout(slot.stallTimer)
+    this.standbySlot = undefined
+    return slot
+  }
+
+  private dropStandby(): void {
+    this.takeStandby()?.dispose()
   }
 
   private findSlot(slotId: number): SlotRecord<THandle> | undefined {
@@ -413,12 +464,11 @@ export class StandbySwapController<THandle> {
     if (this.standbySlot?.id !== slot.id) return
     // Generation supersession guard.
     if (slot.generation !== this.latestGeneration) {
-      this.standbySlot = undefined
-      slot.dispose()
+      this.dropStandby()
       this.emitStatus()
       return
     }
-    if (!this.isSlotReadyToVerify(slot)) return
+    if (!slot.forced && !this.isSlotReadyToVerify(slot)) return
 
     // Defer BEFORE running live state handoff (`verifyReady`) when the user is
     // actively dragging or composing inside the active frame, so handoff
@@ -442,48 +492,58 @@ export class StandbySwapController<THandle> {
               handle: this.activeSlot.handle,
             }
           : undefined
-        void slot
-          .verifyReady(slot.readySignal, currentActive)
-          .then(
-            (outcome) => {
-              slot.verifying = false
-              if (
-                this.disposed ||
-                this.cancelled ||
-                this.standbySlot?.id !== slot.id ||
-                slot.generation !== this.latestGeneration
-              ) {
-                if (this.standbySlot?.id === slot.id) {
-                  this.standbySlot = undefined
-                  slot.dispose()
-                  this.emitStatus()
-                }
-                return
-              }
-              if (slot.errors.length > 0) return
-              if (!outcome.ok) {
-                this.abortStandby(outcome.reason)
-                return
-              }
-              // If the user began interacting while async verification ran,
-              // defer and re-run handoff once the interaction ends so no edit is lost.
-              if (this.isUserInteracting) {
-                slot.verified = false
+        const forced = slot.forced
+        const verification = slot.verifyReady(slot.readySignal, currentActive, {
+          forced,
+        })
+        void (
+          forced
+            ? // The person chose it: what the handoff says stops nothing.
+              verification.then(passed, passed)
+            : verification
+        ).then(
+          (outcome) => {
+            // Superseded by the person asking for it as it is.
+            if (slot.forced !== forced) return
+            slot.verifying = false
+            if (
+              this.disposed ||
+              this.cancelled ||
+              this.standbySlot?.id !== slot.id ||
+              slot.generation !== this.latestGeneration
+            ) {
+              if (this.standbySlot?.id === slot.id) {
+                this.dropStandby()
                 this.emitStatus()
                 return
               }
-              slot.verified = true
-              this.maybeAdvance(slot)
-            },
-            (err: unknown) => {
-              slot.verifying = false
-              if (this.standbySlot?.id === slot.id) {
-                this.abortStandby(
-                  err instanceof Error ? err.message : String(err),
-                )
-              }
-            },
-          )
+              return
+            }
+            if (slot.errors.length > 0) return
+            if (!outcome.ok) {
+              this.abortStandby(outcome.reason)
+              return
+            }
+            // If the user began interacting while async verification ran,
+            // defer and re-run handoff once the interaction ends so no edit is lost.
+            if (this.isUserInteracting) {
+              slot.verified = false
+              this.emitStatus()
+              return
+            }
+            slot.verified = true
+            this.maybeAdvance(slot)
+          },
+          (err: unknown) => {
+            if (slot.forced !== forced) return
+            slot.verifying = false
+            if (this.standbySlot?.id === slot.id) {
+              this.abortStandby(
+                err instanceof Error ? err.message : String(err),
+              )
+            }
+          },
+        )
         return
       }
     }
@@ -498,7 +558,7 @@ export class StandbySwapController<THandle> {
     // Flip activeSlot FIRST so old owner's AuthorityGate immediately returns
     // false and new owner's AuthorityGate returns true in one synchronous turn.
     const previous = this.activeSlot
-    this.standbySlot = undefined
+    this.takeStandby()
     this.activeSlot = slot
     this.iframePointerActive = false
     this.iframeCompositionActive = false
@@ -530,9 +590,8 @@ export class StandbySwapController<THandle> {
   }
 
   private abortStandby(reason: string, error?: FrameError): void {
-    const failed = this.standbySlot
+    const failed = this.takeStandby()
     if (!failed) return
-    this.standbySlot = undefined
     this.failedReason = reason
     failed.dispose()
     this.callbacks.onStandbyFailed?.({
@@ -552,6 +611,8 @@ export class StandbySwapController<THandle> {
     const hidden = this.callbacks.isHidden()
     const visible = !hidden && this.callbacks.isVisible()
     const collapsedOrHidden = !visible
+    // Opened on the person's word: claim nothing the candidate did not show.
+    const unproven = slot.forced && !this.isSlotReadyToVerify(slot)
     const readinessSource: ReadinessSource = slot.readySignal
       ? slot.readySignal.firstSubjectRendered === true ||
         slot.readySignal.kind === 'procedural' ||
@@ -571,13 +632,16 @@ export class StandbySwapController<THandle> {
       candidateGeneration: slot.generation,
       ownerEpoch,
       built: true,
-      hydrated: slot.readySignal?.hydrated ?? true,
-      stateRestored: slot.readySignal?.stateRestored ?? Boolean(slot.readySignal),
+      hydrated: slot.readySignal?.hydrated ?? !unproven,
+      stateRestored:
+        slot.readySignal?.stateRestored ??
+        (!unproven && Boolean(slot.readySignal)),
       subjectRendered: slot.readySignal?.subjectRendered ?? slot.layoutReady,
       ...(slot.readySignal?.firstSubjectRendered !== undefined && {
         firstSubjectRendered: slot.readySignal.firstSubjectRendered,
       }),
-      interactionReady: slot.readySignal?.interactionReady ?? true,
+      interactionReady:
+        !unproven && (slot.readySignal?.interactionReady ?? true),
       readinessSource,
       visibleActive: visible,
       collapsedOrHidden,
@@ -585,8 +649,24 @@ export class StandbySwapController<THandle> {
     }
   }
 
+  private stalledStandby(): StalledStandby | undefined {
+    const slot = this.standbySlot
+    if (!slot?.stalled) return undefined
+    // Ready and waiting only for the person to finish dragging or composing.
+    if (this.isUserInteracting && this.isSlotReadyToVerify(slot))
+      return undefined
+    const { generation, revision, forced } = slot
+    return {
+      revision,
+      opening: forced,
+      openAnyway: () => this.openAnyway(generation),
+    }
+  }
+
   private emitStatus(): void {
+    const stalled = this.stalledStandby()
     this.callbacks.onStatusChange?.({
+      ...(stalled && { stalled }),
       preparing: this.standbySlot !== undefined,
       deferringForInteraction:
         this.standbySlot !== undefined &&

@@ -24,6 +24,7 @@ import {
 } from '../../../test/blocks/render'
 import { typescriptApp } from '../../../test/blocks/typescript-app'
 import { DocumentAppView } from './document-app'
+import { STANDBY_STALL_MS } from './standby-swap-controller'
 
 const originalHosted = hosted.hostedAppDocument
 const library = checkLibraryFromDisk()
@@ -171,6 +172,43 @@ test('a revision that does not build keeps the last one running and says why', a
   } finally {
     standby.close()
   }
+}, 90_000)
+
+test('a revision that never reports ready says so and opens only when asked', async () => {
+  const view = await running(GOOD)
+  const { container } = view
+  const frame = await waitFor(() => container.querySelector('iframe'), 20_000)
+  // The ten seconds are fired by hand.
+  const real = globalThis.setTimeout
+  const stalls: Array<() => void> = []
+  const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
+    ...args: Parameters<typeof setTimeout>
+  ) => {
+    if (args[1] === STANDBY_STALL_MS) stalls.push(args[0])
+    return real(...args)
+  }) as typeof setTimeout)
+  try {
+    await revise(view, GOOD.replace('Hello', 'Hello again'))
+    await waitFor(() => stalls.length > 0, 20_000)
+  } finally {
+    timers.mockRestore()
+  }
+  const notice = () =>
+    container.querySelector('[data-slot="revision-not-ready"]')
+  expect(notice()).toBeNull()
+  await act(async () => stalls.at(-1)!())
+  expect(notice()!.textContent).toContain(
+    'The new version isn’t ready yet. The current one is still running.',
+  )
+  expect(notice()!.textContent).toContain('may lose your progress')
+  expect(frame.isConnected).toBe(true)
+
+  await click(buttonNamed(container, 'Open the new version anyway')!)
+  await waitFor(() => !frame.isConnected, 20_000)
+  expect(notice()).toBeNull()
+  expect(
+    container.querySelector('[data-slot="block-frame-active"] iframe'),
+  ).not.toBeNull()
 }, 90_000)
 
 test('a plain HTML revision does not keep an earlier revision on screen', async () => {
