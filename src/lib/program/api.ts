@@ -1,7 +1,16 @@
 // SOURCING: @tanstack/react-query (the cache over Theorem's programmable_graph
-// tool); calls go through the generated SDK in ../theorem/native.ts. The action
+// tool); calls go through the generated SDK in ../theorem/native.ts, and a person's
+// approvals and grants through ../theorem/route.ts (routes, not agent tools). The action
 // names and payloads are Theorem's own, typed by the generated contracts.
+import { describeError } from '@/lib/theorem/client'
 import { callTool } from '@/lib/theorem/native'
+import { getRoute, postJson } from '@/lib/theorem/route'
+import type {
+  EffectQuote,
+  OperationDescriptor,
+  RunResult,
+  RunStatus,
+} from './media-contracts'
 import type {
   CatalogEntry,
   ColumnContract,
@@ -13,6 +22,7 @@ import type {
   ProgramRunReceipt,
   JsonValue,
   SchemaMismatch,
+  ProgramRefusal,
 } from './contracts'
 
 /** Node positions and per-canvas state. Layout never enters a program's content id. */
@@ -29,8 +39,15 @@ export type ProgramLayout = {
   groups?: Array<CanvasGroup>
   /** Waypoints an edge is routed through, in canvas coordinates. */
   reroutes?: Record<string, Array<Waypoint>>
-  /** The latest run, so reopening the program picks it back up. */
+  /** Where graphs saved before `latest_run` kept their run. Read only. */
   last_run_id?: string
+}
+
+/** The run Theorem recorded on the saved program when it was started with its `node_id`. */
+export type LatestRun = {
+  run_id: string
+  program_id: string
+  started_at_ms: number
 }
 
 export type Waypoint = { x: number; y: number }
@@ -94,7 +111,12 @@ export type LoadedProgram = {
   content_id: string
   layout: ProgramLayout | null
   status?: string
+  latest_run?: LatestRun | null
 }
+
+/** The run to pick back up: Theorem's record of it, else what an older graph kept. */
+export const runPointer = (loaded: LoadedProgram | undefined) =>
+  loaded?.latest_run?.run_id ?? loaded?.layout?.last_run_id
 
 export type EdgeVerdict = {
   status: 'compatible' | 'undetermined' | 'mismatch'
@@ -120,6 +142,8 @@ export const programKeys = {
   triggers: () => ['programs', 'triggers'] as const,
   approvals: (programId: string | undefined) =>
     ['programs', 'approvals', programId] as const,
+  result: (runId: string | undefined) =>
+    ['programs', 'run-result', runId] as const,
   streams: () => ['programs', 'streams'] as const,
   grants: () => ['programs', 'grants'] as const,
   /** The one run this browser is starting or following. */
@@ -255,7 +279,7 @@ export const listStarters = () =>
 
 export const loadCatalog = () =>
   read<{
-    catalog: { entries: Array<CatalogEntry> }
+    catalog: { entries: Array<OperationDescriptor> }
     published_blocks: Array<CatalogEntry>
   }>({ action: 'catalog' }).then((answer) => answer.catalog.entries)
 
@@ -445,17 +469,29 @@ export type AgencyProposalRow = {
   expires_at_ms: number
   authoritative_state: string | null
   trigger_refs: Array<string>
+  /** What the run would send and could cost, when the program has external operations. */
+  effects?: Array<EffectQuote>
 }
 
+/**
+ * Theorem lists every program's requests, seven at a time and soonest to expire first,
+ * whatever it is asked to filter by: so ask for all it will give and keep this program's.
+ */
 export const listProgramApprovals = (programId: string) =>
   callTool<{ proposals: Array<AgencyProposalRow> }>('agency_proposals', {
     program_id: programId,
-  }).then((answer) => answer.proposals)
+    limit: 100,
+  }).then((answer) =>
+    answer.proposals.filter((proposal) => proposal.program_id === programId),
+  )
 
-/** The signature is the signed-in person's own session; Theorem reads it from the call. */
-export const approveProposal = (proposalId: string, expiresAtMs: number) =>
-  callTool<{ approval_receipt_id: string; verified_principal_id: string }>(
-    'agency_approve',
+const APPROVALS_ROUTE = '/api/environment/v1/program-approvals'
+const GRANTS_ROUTE = '/api/environment/v1/program-grants'
+
+/** A person's decision, never an agent tool: Theorem signs it from this session. */
+export const approveProposal = (proposalId: string, expiresAtMs?: number) =>
+  postJson<{ approval_receipt_id: string; proposal_id: string }>(
+    APPROVALS_ROUTE,
     { proposal_id: proposalId, expires_at_ms: expiresAtMs },
   )
 
@@ -469,29 +505,38 @@ export type AgencyGrant = {
   expires_at_ms: number
   suspended: boolean
   program_executions?: number
+  maximum_cost_micro_usd?: number
+  spent_micro_usd?: number
+  /** Held for runs that have been admitted and not yet billed. */
+  reserved_micro_usd?: number
 }
 
 export const listGrants = () =>
-  callTool<{ grants: Array<AgencyGrant> }>('agency_grants', {}).then(
+  getRoute<{ grants: Array<AgencyGrant> }>(GRANTS_ROUTE).then(
     (answer) => answer.grants,
   )
 
 /** Every version of a named program falls inside this scope. */
 export const programGrantScope = (name: string) => `program:${name}:`
 
-export const issueGrant = (
-  targetScope: string,
-  maximumFrequency: number,
-  expiresAtMs: number,
-) =>
-  callTool<{ grant_id: string }>('agency_grant_issue', {
-    target_scope: targetScope,
-    maximum_frequency: maximumFrequency,
-    expires_at_ms: expiresAtMs,
+/** A grant repeats one proposal's quote: that many runs, up to that much money. */
+export const issueGrant = (grant: {
+  proposalId: string
+  maximumFrequency: number
+  maximumCostMicroUsd: number
+  expiresAtMs: number
+}) =>
+  postJson<{ grant_id: string }>(GRANTS_ROUTE, {
+    proposal_id: grant.proposalId,
+    maximum_frequency: grant.maximumFrequency,
+    maximum_cost_micro_usd: grant.maximumCostMicroUsd,
+    expires_at_ms: grant.expiresAtMs,
   })
 
 export const suspendGrant = (grantId: string, suspended: boolean) =>
-  callTool<unknown>('agency_grant_suspend', { grant_id: grantId, suspended })
+  postJson<unknown>(`${GRANTS_ROUTE}/${encodeURIComponent(grantId)}/suspend`, {
+    suspended,
+  })
 
 export type StreamEvent = {
   id?: string
@@ -514,6 +559,51 @@ export const readProgramStreams = (limit: number) =>
 
 export const loadRunReceipt = (runId: string) =>
   read<ProgramRunReceipt>({ action: 'run_receipt', run_id: runId })
+
+/** Starts an interrupted run again, as Theorem kept its first start; answers as a start does. */
+export const resumeRun = (runId: string) =>
+  postJson<{ run_id: string; started: boolean }>(
+    `/api/environment/v1/program-runs/${encodeURIComponent(runId)}/resume`,
+    {},
+  )
+
+/** A run's named outputs from durable records: the same answer for any client, any day. */
+export const runResult = (runId: string) =>
+  read<RunResult>({ action: 'run_result', run_id: runId })
+
+/** How a person settles a provider request that is still open. It never sends anything. */
+export type EffectResolution =
+  | { resolution: 'check_invoice' }
+  | { resolution: 'not_carried_out' }
+  | { resolution: 'charged'; amount_micro_usd: number }
+
+export const resolveProgramEffect = (
+  effectId: string,
+  resolution: EffectResolution,
+) =>
+  postJson<unknown>(
+    `/api/environment/v1/program-effects/${encodeURIComponent(effectId)}/resolve`,
+    resolution,
+  )
+
+/** A run that had ended takes no cancel: the answer says so, and how it ended (C15). */
+export type CancelAnswer = {
+  run_id: string
+  cancel_requested: boolean
+  status?: RunStatus
+}
+
+/** Asks Theorem to stop the run itself; following it is separate. */
+export const cancelRun = (runId: string) =>
+  apply<CancelAnswer>({ action: 'cancel_run', run_id: runId }).catch(
+    (error: unknown) => {
+      // Theorem's words alone do not say what became of the run.
+      throw new Error(
+        `Could not cancel the run, so it may still be running. Theorem answered: ${describeError(error)}`,
+        { cause: error },
+      )
+    },
+  )
 
 /** A compound change saves the exterior again: over a draft in place, else as a new draft. */
 export type CompoundChange = { node_id: string; content_id: string }
@@ -574,11 +664,21 @@ export const extractSubgraph = (
     name,
   })
 
-export const forkProgram = (
+/**
+ * A copy of a program under its own name. Engine 2485ab93 answers with the Rust result
+ * still around it (`{ Ok }` or `{ Err }`), which saved as it stands is no program.
+ */
+export async function forkProgram(
   program: ProgramDefinition,
   name: string,
   intent: string,
-) => read<ProgramDefinition>({ action: 'fork', program, name, intent })
+): Promise<ProgramDefinition> {
+  const answer = await read<
+    ProgramDefinition | { Ok: ProgramDefinition } | { Err: ProgramRefusal }
+  >({ action: 'fork', program, name, intent })
+  if ('Err' in answer) throw new Error(answer.Err.message)
+  return 'Ok' in answer ? answer.Ok : answer
+}
 
 export type PendingProposal = {
   proposal_id: string

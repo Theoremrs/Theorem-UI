@@ -49,6 +49,7 @@ import {
   readMixedArtifactPart,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import { ProgramRunPart } from '@/components/chat/program-run-part'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
 import { ContextManifestPart } from '@/components/crm/context-manifest-part'
@@ -135,6 +136,8 @@ const ArtifactPart: DataMessagePartComponent = ({ data }) => {
 
 const MixedArtifactPart: DataMessagePartComponent = ({ data }) => {
   const parsed = readMixedArtifactPart(data)
+  if (parsed?.kind === 'mixed')
+    return <ArtifactMessage key={parsed.revision} artifact={parsed} />
   return parsed ? (
     <div className="my-2">
       <LiveMixedArtifact
@@ -1319,6 +1322,7 @@ const RENDERERS = (
   [
     [ARTIFACT_PART, ArtifactPart],
     [MIXED_ARTIFACT_PART, MixedArtifactPart],
+    ['theorem-program_run', ProgramRunPart],
     [SCENE_PART, ScenePart],
     ['theorem-review_answer', ReviewAnswerPart],
     ['theorem-reasoning_summary', ReasoningSummaryPart],

@@ -3,6 +3,8 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 type CanvasSearch = {
   /** An existing programmable graph, opened read-only. */
   program?: string
+  /** A media graph open in the editor (see /spaces). */
+  mediaGraph?: string
   /** The node id of a saved session graph. */
   view?: string
   /** A session graph not saved yet: `project:<id>` or `tree:<any chat of it>` (lib/theorem/sessions). */
@@ -15,7 +17,7 @@ type CanvasSearch = {
 export const Route = createFileRoute('/_chat/canvas')({
   validateSearch: (search: Record<string, unknown>): CanvasSearch => {
     const out: CanvasSearch = {}
-    for (const key of ['view', 'sessions', 'program'] as const) {
+    for (const key of ['view', 'sessions', 'program', 'mediaGraph'] as const) {
       const value = search[key]
       if (typeof value === 'string' && value) out[key] = value
     }
