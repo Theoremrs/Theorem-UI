@@ -19,6 +19,7 @@
     "patches/@paper-design%2Fshaders@0.0.82.patch",
     "patches/@pierre%2Fdiffs@1.6.1.patch",
     "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch",
+    "patches/@editorjs%2Feditorjs@2.31.7.patch",
     "patches/nitro@3.0.260903-beta.patch",
     "vendor/rustyreddb-browser-0.2.0.tgz",
     "vendor/theoremharness-sdk-0.6.0-alpha.22.tgz"

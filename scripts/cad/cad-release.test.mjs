@@ -558,7 +558,7 @@ describe('publication (AC05)', () => {
     const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
     const paths = [...Object.values(pkg.patchedDependencies),
       ...Object.values(pkg.dependencies).filter((value) => value.startsWith('file:')).map((value) => value.slice(5))]
-    assert.equal(paths.length, 6)
+    assert.equal(paths.length, 7)
     const publishers = [publish]
     if (process.env.CAD_BOOTSTRAP_TEST_ROOT)
       publishers.push((await import(join(process.env.CAD_BOOTSTRAP_TEST_ROOT, 'scripts/cad/publish.mjs'))).publish)
