@@ -18,6 +18,7 @@
     "e2e:notes-port": "node scripts/e2e/notes-port.mjs",
     "e2e:document-engine": "node scripts/e2e/document-engine.mjs",
     "e2e:composer": "node scripts/e2e/composer.mjs",
+    "e2e:automatic-runs": "node scripts/e2e/automatic-runs.mjs",
     "e2e:composer-live": "node scripts/e2e/composer-live.mjs",
     "e2e:two-subjects": "node scripts/e2e/two-subjects.mjs",
     "e2e:plan-graph": "node scripts/e2e/plan-graph.mjs",
