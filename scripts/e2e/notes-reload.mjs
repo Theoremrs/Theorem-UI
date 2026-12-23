@@ -39,7 +39,26 @@ const PARAGRAPH = '[data-note-engine]:visible .note-engine__holder:not([inert]) 
 
 /** The page side of the probe: the store worker's gate, and what the chip says (read from the page, as a person reads it). */
 const INSTRUMENT = () => {
-  window.__f7 = { storeHold: false, held: [] }
+  window.__f7 = { storeHold: false, held: [], syncWorkers: [] }
+  // The account's sync store is the worker that was asked to open a `theorem-sync-automerge.*` directory. `faultNow` makes the
+  // newest of them answer every commit as an engine whose file was cut off in the middle of one does (`graph_tree_chunk_missing`).
+  const send = Worker.prototype.postMessage
+  Worker.prototype.postMessage = function (...args) {
+    const message = args[0]
+    if (message?.op === 'open' && typeof message.name === 'string' && message.name.startsWith('theorem-sync-automerge.')) {
+      window.__f7.syncWorkers.push({ worker: this, name: message.name })
+    }
+    if (this.__faulty && message?.op === 'call' && message.method === 'mutate') {
+      setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: { id: message.id, ok: false, error: { code: 'graph_tree_chunk_missing', message: 'Prolly tree chunk sha256:injected is missing' } } })), 0)
+      return undefined
+    }
+    return send.apply(this, args)
+  }
+  window.__f7.faultNow = () => {
+    const newest = [...window.__f7.syncWorkers].sort((a, b) => b.name.length - a.name.length).at(0)
+    if (newest) newest.worker.__faulty = true
+    return newest?.name ?? null
+  }
   const LABELS = { Saved: 'saved', Edited: 'pending', 'Saving…': 'saving', 'Changed elsewhere': 'conflict', 'Not saved': 'error' }
   window.__f7.chip = () => {
     for (const span of document.querySelectorAll('span.shrink-0.text-xs')) {
@@ -53,6 +72,7 @@ const INSTRUMENT = () => {
 const chip = (page) => page.evaluate(() => window.__f7?.chip?.() ?? '?').catch(() => '?')
 
 /** `RELOAD_KEEP_DEVICE=1`: the device is never emptied, so what one reload leaves behind is what the next one meets. */
+const FAULT = process.env.RELOAD_FAULT === '1'
 const KEEP_DEVICE = process.env.RELOAD_KEEP_DEVICE === '1'
 
 async function worker(index, jobs, results) {
@@ -247,6 +267,8 @@ async function worker(index, jobs, results) {
           window.__f7.storeHold = true
         })
       }
+      // `RELOAD_FAULT=1`: the store's file is cut off just before the edit, as a page killed in the middle of a commit leaves it.
+      if (FAULT) row.faulted = await page.evaluate(() => window.__f7.faultNow())
       if (stage === 'logged' || stage === 'sent') gate.mode = 'hold'
       if (stage === 'lost') gate.mode = 'lose'
       const seen = gate.seen
