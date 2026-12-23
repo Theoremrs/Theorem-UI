@@ -341,6 +341,10 @@ function explainStorageCapacity(
   ) {
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
   }
+  // A refused removal from the Trash answers 429, or 500 on an older server.
+  if (detail?.startsWith('tenant memory quota exceeded:')) {
+    return 'Your storage is full, so Theorem could not finish this. Try again once there is more space.'
+  }
   return detail
 }
 

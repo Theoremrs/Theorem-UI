@@ -116,6 +116,23 @@ test('tenant memory admission failure explains the data budget and retains its r
   expect(message).not.toMatch(/model|upstream|disk|message was (?:not )?saved/)
 })
 
+test.each([429, 500])(
+  'a note removal refused for want of room says storage is full (%i)',
+  (statusCode) => {
+    const error = new TheoremError({
+      statusCode,
+      body: {
+        code: 'projection_mismatch',
+        detail: 'tenant memory quota exceeded: projected 10 > quota 9',
+        correlationId: 'doc-full',
+      },
+    })
+    expect(describeError(error, 'document')).toBe(
+      'Your storage is full, so Theorem could not finish this. Try again once there is more space. Reference: doc-full',
+    )
+  },
+)
+
 test('Files failures name their own service and payload', () => {
   expect(describeError(new TheoremError({ statusCode: 503 }), 'Files')).toBe(
     'The Files service is unavailable. Try again shortly.',

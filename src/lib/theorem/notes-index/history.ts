@@ -94,6 +94,7 @@ export function useEmptyTrash() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: emptyTrash,
-    onSuccess: () => void refreshLibrary(queryClient),
+    // A refusal can come partway: the notes already removed have to leave the list.
+    onSettled: () => void refreshLibrary(queryClient),
   })
 }
