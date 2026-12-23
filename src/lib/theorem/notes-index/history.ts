@@ -68,7 +68,16 @@ export const useRevisionContent = (documentId: string, revision?: number) =>
     enabled: revision !== undefined,
   })
 
-export function useRestoreRevision(documentId: string) {
+/**
+ * How a page is edited from outside its editor: the page note's own `editPageNote`, which a test replaces with
+ * one that opens the note over a fake authority.
+ */
+export type EditPage = typeof editPageNote
+
+export function useRestoreRevision(
+  documentId: string,
+  edit: EditPage = editPageNote,
+) {
   const queryClient = useQueryClient()
   return useMutation({
     // A page is restored as page operations on its live blocks, which keep their ids, so history only
@@ -80,7 +89,7 @@ export function useRestoreRevision(documentId: string) {
       if (!isPageNote(note) || !content.canonical)
         throw new Error('This revision cannot be restored here.')
       const old = A.load<PageRoot>(content.canonical)
-      await editPageNote(documentId, 'restore', (session, capabilities) =>
+      await edit(documentId, 'restore', (session, capabilities) =>
         restorePage(session, old, capabilities),
       )
     },
