@@ -17,7 +17,7 @@ import type {
   NoteEngineDocument as NotePageDocument,
 } from '../engine/document'
 import { editPageNote } from './page-edit'
-import { decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
+import { clipboardHasFiles, decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
 import {
   endOfText,
   pasteBlocks,
@@ -165,8 +165,14 @@ export function usePagePasteDrop({
     (event: ClipboardEvent<HTMLDivElement>) => {
       const doc = documentRef.current
       if (!doc || !note.editable) return
+      // A paste into a field of the page (a table cell, a caption, an address box) belongs to the field.
+      const into = event.target instanceof Element ? event.target : null
+      if (into?.closest('input, textarea, select') != null) return
+      const plain = event.clipboardData.getData('text/plain')
+      const html = event.clipboardData.getData('text/html')
       const files = Array.from(event.clipboardData.files)
-      if (files.length > 0) {
+      // Excel, Word and PowerPoint put a picture of the copy beside its text: the text is what was meant.
+      if (files.length > 0 && clipboardHasFiles({ files: files.length, plain, html })) {
         event.preventDefault()
         event.stopPropagation()
         void handleFiles(
@@ -184,10 +190,21 @@ export function usePagePasteDrop({
         focusedBlockOf(selection) ??
         controller?.getState().focusedBlockId ??
         eventBlockId
+      const types = Array.from(event.clipboardData.types as readonly string[] | undefined ?? [])
+      let vscodeMode: string | undefined
+      if (types.includes('vscode-editor-data')) {
+        try {
+          const mode = (JSON.parse(event.clipboardData.getData('vscode-editor-data')) as { mode?: unknown }).mode
+          vscodeMode = typeof mode === 'string' ? mode : ''
+        } catch {
+          vscodeMode = ''
+        }
+      }
       const decision = decidePaste({
-        plain: event.clipboardData.getData('text/plain'),
-        html: event.clipboardData.getData('text/html'),
-        own: Array.from(event.clipboardData.types as readonly string[] | undefined ?? []).includes('application/x-editor-js'),
+        plain,
+        html,
+        ...(vscodeMode === undefined ? {} : { vscodeMode }),
+        own: types.includes('application/x-editor-js'),
         selection,
         focusedId,
         page: doc.session.doc,

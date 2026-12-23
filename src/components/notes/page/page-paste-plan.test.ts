@@ -8,6 +8,7 @@ import { seedPage } from '@/lib/sync/automerge/test-pages'
 import type { NoteEngineDocument } from '../engine/document'
 import { noteHrefForTag, noteHrefForTarget } from '@/lib/pages/inline-syntax'
 import {
+  clipboardHasFiles,
   decidePaste,
   focusedBlockOf,
   isEmptyTextLine,
@@ -168,6 +169,44 @@ describe('what a paste means', () => {
     expect(
       decidePaste({ plain: '# Title\n\nbody', selection: null, focusedId: 'k', page: code, capabilities }).kind,
     ).toBe('native')
+  })
+})
+
+describe('files beside text on the clipboard', () => {
+  const table = '<table><tr><td>1</td><td>2</td></tr></table>'
+  test('Excel, Word and PowerPoint put a picture of the copy beside its text: the text wins', () => {
+    expect(clipboardHasFiles({ files: 1, plain: '1\t2', html: table })).toBe(false)
+    expect(clipboardHasFiles({ files: 1, plain: 'Words', html: '<p>Words</p><img src="file:///tmp/x.png">' })).toBe(false)
+  })
+  test('a copied picture or file is a file: HTML that is only an image, no HTML, or a file copied in the Finder', () => {
+    expect(clipboardHasFiles({ files: 1, plain: '', html: '<meta charset="utf-8"><img src="https://a.example/x.png">' })).toBe(true)
+    expect(clipboardHasFiles({ files: 1, plain: '', html: '' })).toBe(true)
+    // The Finder names the file as text and has no markup.
+    expect(clipboardHasFiles({ files: 1, plain: 'photo.png', html: '' })).toBe(true)
+    expect(clipboardHasFiles({ files: 0, plain: 'x', html: '<p>x</p>' })).toBe(false)
+  })
+})
+
+describe('code copied from an editor or a terminal', () => {
+  const asCode = (decision: ReturnType<typeof decidePaste>) =>
+    decision.kind === 'blocks' ? decision.specs.map((spec) => [spec.kind, spec.text, spec.attrs]) : decision.kind
+  const code = 'function f() {\n  if (x) {\n    return 1\n  }\n}\n'
+  test('more than one line from VS Code or Cursor is a code block with its language and its spaces', () => {
+    const html = '<meta charset=\'utf-8\'><div style="color:#ccc;font-family:Menlo, Monaco, monospace;white-space:pre;"><div><span>function f() {</span></div><div><span>  if (x) {</span></div></div>'
+    expect(asCode(decidePaste({ plain: code, html, vscodeMode: 'typescript', selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([
+      ['code', 'function f() {\n  if (x) {\n    return 1\n  }\n}', { language: 'typescript' }],
+    ])
+    // Plain text editors say no language; one line is words.
+    expect(asCode(decidePaste({ plain: 'a\n  b', html, vscodeMode: 'plaintext', selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([['code', 'a\n  b', undefined]])
+    expect(decidePaste({ plain: 'one line', html: html.replace(/<div><span>  if[^]*<\/div><\/div>$/, '</div>'), vscodeMode: 'typescript', selection: caret(0), focusedId: 'p1', page, capabilities }).kind).toBe('native')
+    // Code that looks like Markdown is still code.
+    expect(asCode(decidePaste({ plain: '# comment\n- item\n', html, vscodeMode: 'python', selection: caret(0), focusedId: 'p1', page, capabilities }))[0]).toEqual(['code', '# comment\n- item', { language: 'python' }])
+  })
+  test('a preformatted monospace copy that is that alone is a code block too', () => {
+    const html = '<div style="font-family: Consolas, monospace; white-space: pre-wrap;"><div>$ ls</div><div>  total 4</div></div>'
+    expect(asCode(decidePaste({ plain: '$ ls\n  total 4', html, selection: caret(0), focusedId: 'p1', page, capabilities }))).toEqual([['code', '$ ls\n  total 4', undefined]])
+    // A paragraph of prose in a pre-wrap box is not code.
+    expect(decidePaste({ plain: 'some words\nmore words', html: '<div style="white-space:pre-wrap">some words\nmore words</div>', selection: caret(0), focusedId: 'p1', page, capabilities }).kind).not.toBe('blocks')
   })
 })
 

@@ -146,7 +146,53 @@ function richBlocks(input: PasteInput, focusedId: string | null): PasteDecision 
   return { kind: 'blocks', specs, after: focusedId, over: selectedSpan(input.selection) }
 }
 
+/**
+ * Whether the files on a clipboard are what was copied. Excel, Word and PowerPoint put a picture of the copy beside its
+ * text and markup, and that text is what was meant; a copied picture (markup that is only an image, or none) and a file
+ * copied in the Finder (named as text, with no markup) are files.
+ */
+export function clipboardHasFiles(input: { readonly files: number; readonly plain: string; readonly html: string }): boolean {
+  if (input.files === 0) return false
+  if (input.html.trim() === '') return true
+  const body = new DOMParser().parseFromString(input.html, 'text/html').body
+  for (const noise of body.querySelectorAll('script,style,img,picture,svg,canvas,video,audio,iframe')) noise.remove()
+  const real = body.textContent.trim() !== '' || body.querySelector('table,pre,hr,ul,ol') !== null
+  return !real
+}
+
+const MONOSPACE = /\b(?:monospace|menlo|monaco|consolas|courier|mono|fira code|source code|jetbrains|sf mono|cascadia)\b/i
+
+/** Lines of code copied as a code block when the clipboard says it is code: VS Code's own data, or one preformatted monospace box. */
+function copiedCode(input: PasteInput): PasteDecision | undefined {
+  const plain = input.plain.replace(/\r\n?/g, '\n')
+  if (!/\S[^]*\n[^]*\S/.test(plain.replace(/\n+$/, ''))) return undefined
+  let language: string | undefined
+  if (input.vscodeMode !== undefined) {
+    language = input.vscodeMode === '' || input.vscodeMode === 'plaintext' ? undefined : input.vscodeMode
+  } else {
+    const html = input.html
+    if (html === undefined || html === '') return undefined
+    const body = new DOMParser().parseFromString(html, 'text/html').body
+    const boxes = [...body.children].filter((child) => child.tagName !== 'META' && child.tagName !== 'STYLE')
+    const box = boxes.length === 1 ? boxes[0] : undefined
+    const style = box?.getAttribute('style') ?? ''
+    if (box === undefined || !/white-space\s*:\s*pre/i.test(style) || !MONOSPACE.test(style)) return undefined
+    if (body.textContent.replace(/\s+/g, '') !== plain.replace(/\s+/g, '')) return undefined
+  }
+  const focusedId = input.focusedId
+  if (focusedId === null || !input.capabilities.kinds.has('code')) return undefined
+  const text = plain.replace(/\n+$/, '')
+  return {
+    kind: 'blocks',
+    specs: [{ kind: 'code', text, ...(language === undefined ? {} : { attrs: { language } }) }],
+    after: focusedId,
+    over: selectedSpan(input.selection),
+  }
+}
+
 export interface PasteInput {
+  /** `vscode-editor-data`'s `mode` when the clipboard carries it (VS Code, Cursor): the language of the code copied, '' when none. */
+  readonly vscodeMode?: string
   /** The clipboard is the editor's own (Editor.js's format): its own paste handles it. */
   readonly own?: boolean
   /** `text/html` of the clipboard, when it carries some. */
@@ -177,6 +223,9 @@ export function decidePaste(input: PasteInput): PasteDecision {
       ? { kind: 'link-selection', span, url: trimmed }
       : { kind: 'link', blockId: focusedId, url: trimmed }
   }
+  // Code is code whatever it looks like (a comment line is not a heading).
+  const copied = copiedCode(input)
+  if (copied !== undefined) return copied
   if (!looksLikeStructuredMarkdown(input.plain)) {
     return inlineLinks(input, focusedId) ?? richLine(input, focusedId, focusedKind) ?? richBlocks(input, focusedId) ?? { kind: 'native' }
   }

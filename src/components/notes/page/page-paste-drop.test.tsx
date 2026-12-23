@@ -329,6 +329,46 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     expect(kinds).toContain('paragraph')
   })
 
+  test('a paste into a field of the page belongs to the field, and a copy with a picture beside its text pastes the text', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro') })
+    const uploaded: string[] = []
+    const { container } = await render(
+      <NotePageEditor
+        note={noteOf(server)}
+        deps={depsFor(server)}
+        pasteDeps={{ projectId: 'proj-1', upload: async (_pid, file) => (uploaded.push(file.name), `upl_${file.name}`) }}
+      />,
+    )
+    const content = await waitFor(() => container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'))
+    placeCaretAtStart(content)
+    // An address pasted into an input of the page (a table cell, an Address box): the field's, not the page's.
+    const field = document.createElement('input')
+    content.closest('.ce-block')!.appendChild(field)
+    const seen = await act(async () => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { files: [new File(['png'], 'x.png', { type: 'image/png' })], getData: (type: string) => (type === 'text/plain' ? 'https://example.com/a' : '') },
+      })
+      field.dispatchEvent(paste)
+      return paste.defaultPrevented
+    })
+    expect(seen).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(uploaded).toEqual([])
+    expect(blockView(server.doc, 'p1').text).toBe('Intro')
+    // Excel's copy: a picture of the cells beside their text and markup. The cells are what was copied.
+    await pasteInto(
+      content,
+      { 'text/plain': 'a\tb\nc\td', 'text/html': '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>' },
+      [new File(['png'], 'cells.png', { type: 'image/png' })],
+    )
+    await waitFor(
+      () => outline(server.doc).ordered.some(([id]) => blockView(server.doc, id).kind === 'table'),
+      { timeout: 5000 },
+    )
+    expect(uploaded).toEqual([])
+  }, 30000)
+
   test('a file whose note was closed while it uploaded is still added to that note', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))

@@ -128,6 +128,9 @@ const SCENES = [
   { name: 'paste-docs-blocks', scene: 'plain', keys: [T('x')], setupPaste: true, then: { paste: { html: '<meta charset=\'utf-8\'><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1a2b\"><h1 dir=\"ltr\"><span style=\"font-size:20pt;font-weight:700;\">Plan</span></h1><p dir=\"ltr\"><span style=\"font-weight:400;\">Start with </span><span style=\"font-weight:700;\">care</span><span style=\"font-weight:400;\"> and </span><span style=\"font-style:italic;\">speed</span><span>, see </span><a href=\"https://example.com/x\"><span style=\"text-decoration:underline;\">the notes</span></a><span>.</span></p><ul><li><p><span>one</span></p></li><ul><li><p><span>nested</span></p></li></ul><li><p><span>two</span></p></li></ul></b>', plain: 'Plan\nStart with care and speed, see the notes.\none\nnested\ntwo' } }, rows: ['paragraph:x', 'heading:Plan', 'paragraph:Start with care and speed, see the notes. [bold 11-15, italic 20-25, link 31-40]', 'list:one\nnested\ntwo'] },
   { name: 'paste-sheet', scene: 'plain', keys: [], then: { paste: { html: '<google-sheets-html-origin><table cellspacing=\"0\" cellpadding=\"0\" dir=\"ltr\" border=\"1\"><tbody><tr><td>q1</td><td>10</td></tr><tr><td>q2</td><td>20</td></tr></tbody></table>', plain: 'q1\t10\nq2\t20' } }, rows: ['table: {"rows":[["q1","10"],["q2","20"]],"with_headings":false}'] },
   { name: 'paste-markdown-rendered', scene: 'plain', keys: [], then: { paste: { html: '<h2>Code</h2><pre><code class=\"language-ts\">const a = 1\nlet b = 2\n</code></pre><ul class=\"contains-task-list\"><li><input type=\"checkbox\" checked disabled> done</li><li><input type=\"checkbox\" disabled> todo</li></ul>', plain: 'Code\nconst a = 1\nlet b = 2\ndone\ntodo' } }, rows: ['heading:Code', 'code:const a = 1\nlet b = 2', 'checklist:done\ntodo [ticked x-]'] },
+  { name: 'paste-excel-picture', scene: 'plain', keys: [], then: { paste: { image: true, html: '<table><tr><td>q1</td><td>10</td></tr><tr><td>q2</td><td>20</td></tr></table>', plain: 'q1\t10\nq2\t20' } }, rows: ['table: {"rows":[["q1","10"],["q2","20"]],"with_headings":false}'] },
+  { name: 'paste-into-cell', scene: 'plain', setup: [T('/table'), K('Enter')], keys: [], then: { pasteClick: 'table input', paste: { html: '<span>https://example.com/a</span>', plain: 'https://example.com/a' } }, fields: '"rows":[["https://example.com/a"' },
+  { name: 'paste-code-box', scene: 'plain', keys: [], then: { paste: { html: '<div style="font-family:Menlo, monospace;white-space:pre;"><div>function f() {</div><div>  return 1</div><div>}</div></div>', plain: 'function f() {\n  return 1\n}\n' } }, rows: ['code:function f() {\n  return 1\n}'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -304,12 +307,20 @@ async function run(context, spec, mode) {
   }
   const selected = spec.keepsSelection === true ? await page.evaluate(() => getSelection().toString()) : undefined
   if (spec.then?.paste !== undefined) {
-    // What a copy from a web page puts on the clipboard (the page's own markup and the plain words), pasted by key.
+    // What a copy puts on the clipboard (the page's own markup and the plain words, and a picture of the copy when
+    // `image` is set, as Excel and Word do), pasted by key where the caret is or after a click.
     await settled(page)
-    await page.evaluate(async ({ html, plain }) => {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) })])
-    }, spec.then.paste)
+    if (spec.then.pasteClick !== undefined) await page.locator(spec.then.pasteClick).first().click()
+    await page.evaluate(async ({ html, plain, image }) => {
+      const items = { 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) }
+      if (image) {
+        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))
+        items['image/png'] = new Blob([png], { type: 'image/png' })
+      }
+      await navigator.clipboard.write([new ClipboardItem(items)])
+    }, { image: false, ...spec.then.paste })
     await page.keyboard.press('ControlOrMeta+V')
+    await sleep(1500)
   }
   if (spec.then?.click !== undefined) {
     await settled(page)
