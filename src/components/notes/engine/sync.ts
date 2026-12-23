@@ -17,12 +17,8 @@ import { accountKey } from '@/lib/workbench/account'
 import { RECORD_LABELS } from '@/lib/sync/records'
 import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
 import type { LocalStore } from '@/lib/workbench/layout/checkpoint'
-import {
-  repairingStore,
-  storedGenerations
-  
-} from './store-repair'
-import type {StoreReplaced} from './store-repair';
+import { repairingStore, storedGenerations } from './store-repair'
+import type { StoreReplaced } from './store-repair'
 
 /**
  * One account's sync records, in the origin private file system. The account is

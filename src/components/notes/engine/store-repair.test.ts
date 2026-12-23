@@ -11,6 +11,9 @@ import { memoryGenerations, repairingStore, storedGenerations  } from './store-r
 import type {StoreReplaced} from './store-repair';
 
 const LABELS = ['Head', 'Segment'] as const
+/** The records a store holds, without the mark that says a copy is whole. */
+const held = (database: MemoryDatabase) =>
+  [...database.nodes.keys()].filter((id) => id !== 'theorem-store-copy').sort()
 const damaged = () =>
   Object.assign(new Error('Prolly tree chunk sha256:ab12 is missing'), {
     code: 'graph_tree_chunk_missing',
@@ -58,10 +61,10 @@ describe('a store the engine cannot commit to', () => {
     expect(await device.write('Segment', 's2', { payload: 'bb' })).toMatchObject({ outcome: 'accepted' })
 
     expect(generations.read()).toBe(1)
-    expect([...database('dir.1').nodes.keys()].sort()).toEqual(['h1', 's1', 's2'])
+    expect(held(database('dir.1'))).toEqual(['h1', 's1', 's2'])
     expect(replaced).toEqual([{ from: 0, to: 1, copied: 2, complete: true }])
     // What was set aside is left as it was: never deleted.
-    expect([...database('dir.0').nodes.keys()].sort()).toEqual(['h1', 's1'])
+    expect(held(database('dir.0'))).toEqual(['h1', 's1'])
     expect(await device.read('s1')).toEqual({ outcome: 'accepted', value: { payload: 'aa' } })
   })
 
@@ -81,7 +84,7 @@ describe('a store the engine cannot commit to', () => {
     await device.write('Segment', 's1', { payload: 'aa' })
     database('dir.0').failWrite = damaged()
     await device.writeBatch({ delete: ['s1'], upsert: [{ label: 'Segment', id: 's2', properties: { payload: 'bb' } }] })
-    expect([...database('dir.1').nodes.keys()]).toEqual(['s2'])
+    expect(held(database('dir.1'))).toEqual(['s2'])
   })
 
   test('is not carried over for another account: its records stay out of the copy', async () => {
@@ -99,7 +102,7 @@ describe('a store the engine cannot commit to', () => {
     await device.write('Head', 'mine', { n: 1 })
     database('dir.0').failWrite = damaged()
     await device.write('Head', 'mine', { n: 2 })
-    expect([...database('dir.1').nodes.keys()]).toEqual(['mine'])
+    expect(held(database('dir.1'))).toEqual(['mine'])
   })
 
   test('writers that find it together repair it once', async () => {
@@ -115,7 +118,7 @@ describe('a store the engine cannot commit to', () => {
     expect(done.map(({ outcome }) => outcome)).toEqual(['accepted', 'accepted', 'accepted'])
     expect(replaced).toHaveLength(1)
     expect(opened.filter((directory) => directory === 'dir.1')).toHaveLength(1)
-    expect([...database('dir.1').nodes.keys()].sort()).toEqual(['h1', 's1', 's2', 's3'])
+    expect(held(database('dir.1'))).toEqual(['h1', 's1', 's2', 's3'])
   })
 
   test('is repaired by another tab: this one moves to the copy when told, and does not repair it again', async () => {
@@ -131,7 +134,7 @@ describe('a store the engine cannot commit to', () => {
     // and finds the copy already there.
     expect(await here.write('Head', 'h2', { n: 3 })).toMatchObject({ outcome: 'accepted' })
     expect(replaced).toHaveLength(1)
-    expect([...database('dir.1').nodes.keys()].sort()).toEqual(['h1', 'h2'])
+    expect(held(database('dir.1'))).toEqual(['h1', 'h2'])
   })
 
   test('a tab told of the move reads and writes the copy at once, and lets the old file go', async () => {
@@ -182,7 +185,7 @@ describe('a store the engine cannot commit to', () => {
     expect(await device.write('Head', 'h2', { n: 2 })).toMatchObject({ outcome: 'accepted' })
     expect(replaced).toEqual([{ from: 0, to: 1, copied: 0, complete: false }])
     expect(generations.read()).toBe(1)
-    expect([...database('dir.1').nodes.keys()]).toEqual(['h2'])
+    expect(held(database('dir.1'))).toEqual(['h2'])
   })
 })
 
@@ -221,16 +224,93 @@ describe('a store that is only busy, full, denied or failing for another reason'
     expect(generations.read()).toBe(0)
     expect(replaced).toEqual([])
   })
+})
 
-  test('a copy that is damaged as well is not repaired again by the same write', async () => {
-    const { database, store, generations } = setup()
+describe('a copy that is itself cut off, or half made', () => {
+  const stamped = (id: string, label: string, properties: Record<string, string | number | boolean>) => ({
+    id,
+    labels: [label],
+    properties: { ...properties, accountId: 'a1' },
+  })
+
+  test('a target the engine cannot commit to is set aside too, and the next number is tried', async () => {
+    const { database, store, generations, replaced } = setup()
     const device = store()
     await device.write('Head', 'h1', { n: 1 })
     database('dir.0').failWrite = damaged()
     database('dir.1').failWrite = damaged()
-    const done = await device.write('Head', 'h1', { n: 2 })
+
+    expect(await device.write('Head', 'h2', { n: 2 })).toMatchObject({ outcome: 'accepted' })
+
+    expect(generations.read()).toBe(2)
+    expect(replaced).toEqual([{ from: 0, to: 2, copied: 1, complete: true }])
+    expect(held(database('dir.2'))).toContain('h1')
+    // What was set aside is left as it was.
+    expect(held(database('dir.0'))).toEqual(['h1'])
+    expect(database('dir.1').nodes.has('h2')).toBe(false)
+  })
+
+  test('is tried a bounded number of times, and the pointer stays where it was', async () => {
+    const { database, store, generations, opened } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    for (let generation = 1; generation <= 8; generation += 1) database(`dir.${generation}`).failWrite = damaged()
+
+    const done = await device.write('Head', 'h2', { n: 2 })
+
     expect(done).toMatchObject({ outcome: 'failed', code: 'store_damaged' })
-    expect(generations.read()).toBeLessThanOrEqual(1)
+    expect(generations.read()).toBe(0)
+    expect(opened.some((directory) => directory === 'dir.6')).toBe(false)
+  })
+
+  test('a target that is only full is not skipped: nothing is replaced and the next number is not tried', async () => {
+    const { database, store, generations, opened } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    database('dir.1').failWrite = domError('QuotaExceededError')
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).not.toBe('accepted')
+    expect(generations.read()).toBe(0)
+    expect(opened).not.toContain('dir.2')
+  })
+
+  test('a target that holds part of an earlier copy is completed, and what it already holds is not overwritten', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    await device.write('Segment', 's1', { payload: 'old' })
+    await device.write('Segment', 's2', { payload: 'two' })
+    database('dir.0').failWrite = damaged()
+    // A page was killed while it copied: one record is there, and a later write had changed it.
+    database('dir.1').nodes.set('s1', stamped('s1', 'Segment', { payload: 'newer' }))
+
+    await device.write('Head', 'h3', { n: 3 })
+
+    expect(generations.read()).toBe(1)
+    expect(await device.read('s1')).toEqual({ outcome: 'accepted', value: { payload: 'newer' } })
+    expect(await device.read('s2')).toEqual({ outcome: 'accepted', value: { payload: 'two' } })
+    expect(await device.read('h1')).toEqual({ outcome: 'accepted', value: { n: 1 } })
+  })
+
+  test('a target that a whole copy was made into is taken as it is, not copied over again', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    await device.write('Head', 'h2', { n: 2 })
+    database('dir.0').failWrite = damaged()
+    // A tab with no pointer to go by repaired, and wrote on: h1 is newer there, and h2 was removed.
+    await device.write('Head', 'h3', { n: 3 })
+    const copied = database('dir.1')
+    copied.nodes.set('h1', stamped('h1', 'Head', { n: 9 }))
+    copied.nodes.delete('h2')
+    generations.write(0)
+
+    const other = store(memoryGenerations())
+    expect(await other.write('Head', 'h4', { n: 4 })).toMatchObject({ outcome: 'accepted' })
+
+    expect(await other.read('h1')).toEqual({ outcome: 'accepted', value: { n: 9 } })
+    expect(copied.nodes.has('h2')).toBe(false)
   })
 })
 

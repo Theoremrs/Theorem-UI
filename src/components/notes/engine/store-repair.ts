@@ -8,7 +8,6 @@
 import type { Outcome } from '@/lib/workbench/environment/result'
 import type {
   LocalStore,
-  StoreBatch,
   StoreWrite,
 } from '@/lib/workbench/layout/checkpoint'
 
@@ -44,6 +43,13 @@ export interface RepairingStoreOptions {
 /** Records are carried across in commits of this many. */
 const BATCH = 40
 
+/** How many numbers a repair tries when the stores it moves to are themselves damaged. */
+const ATTEMPTS = 5
+
+/** Written last into a replacement: its presence says the copy is whole. */
+const COPY_LABEL = 'TheoremStoreCopy'
+const COPY_ID = 'theorem-store-copy'
+
 const isDamaged = (done: Outcome<unknown>) =>
   done.outcome === 'failed' && done.code === 'store_damaged'
 
@@ -72,6 +78,32 @@ export function repairingStore(options: RepairingStoreOptions): LocalStore {
     stopListening ??= generations.listen((next) => moveTo(next))
   }
 
+  /**
+   * Fills the store of generation `to` from what the old file read. `damaged` means the target itself cannot be
+   * committed to (it is set aside and the next number is tried); `false` means nothing can be done now (full, busy).
+   */
+  async function fill(
+    next: LocalStore,
+    from: number,
+    records: StoreWrite[],
+  ): Promise<'whole' | 'damaged' | false> {
+    const had = await next.scan([...labels, COPY_LABEL])
+    if (had.outcome !== 'accepted') return isDamaged(had) ? 'damaged' : false
+    // A copy that was made whole is taken as it is: whatever was written to it since is newer than the old file.
+    if (had.value.some((record) => record.id === COPY_ID)) return 'whole'
+    // A part of an earlier copy stays as it is (it holds what the old file held, or something newer); the rest is added.
+    const present = new Set(had.value.map((record) => record.id))
+    const missing = records.filter((record) => !present.has(record.id))
+    for (let at = 0; at < missing.length; at += BATCH) {
+      const done = await next.writeBatch({ upsert: missing.slice(at, at + BATCH) })
+      if (done.outcome !== 'accepted') return isDamaged(done) ? 'damaged' : false
+    }
+    // Written last: the copy is whole only once this is there.
+    const done = await next.write(COPY_LABEL, COPY_ID, { from, count: records.length })
+    if (done.outcome !== 'accepted') return isDamaged(done) ? 'damaged' : false
+    return 'whole'
+  }
+
   async function replace(at: number): Promise<boolean> {
     // Another tab may have done it while this one waited its turn.
     const written = generations.read()
@@ -80,40 +112,42 @@ export function repairingStore(options: RepairingStoreOptions): LocalStore {
       return true
     }
     if (generation > at) return true
-    const damaged = current
-    const to = at + 1
-    const next = options.make(options.directory(to))
-    const scanned = await damaged.scan(labels)
-    let copied = 0
+    const scanned = await current.scan(labels)
+    let records: StoreWrite[] = []
     let complete = true
     if (scanned.outcome === 'accepted') {
-      for (let from = 0; from < scanned.value.length; from += BATCH) {
-        const upsert: StoreWrite[] = scanned.value.slice(from, from + BATCH)
-        const done = await next.writeBatch({ upsert } satisfies StoreBatch)
-        if (done.outcome !== 'accepted') {
-          // The copy cannot be made now (full, busy): nothing is replaced, and the write stays refused.
-          void next.dispose().catch(() => {})
-          return false
-        }
-      }
-      copied = scanned.value.length
+      records = scanned.value
     } else if (isDamaged(scanned)) {
       // The old file cannot be read either: a fresh one, and the caller is told what it lost.
       complete = false
     } else {
-      void next.dispose().catch(() => {})
       return false
     }
-    // In memory first, then the account's pointer, with nothing awaited between: no write can reach the new
-    // store before every tab can be told of it.
-    moveTo(to, next)
-    try {
-      generations.write(to)
-    } catch {
-      // The pointer could not be kept: this tab is on the new store; another tab will find the damage itself.
+    // A target that is damaged itself is set aside like the first, and the next number is tried.
+    for (let to = at + 1; to <= at + ATTEMPTS; to += 1) {
+      const next = options.make(options.directory(to))
+      const filled = await fill(next, at, records)
+      if (filled === 'damaged') {
+        void next.dispose().catch(() => {})
+        continue
+      }
+      if (filled === false) {
+        // The copy cannot be made now (full, busy): nothing is replaced, and the write stays refused.
+        void next.dispose().catch(() => {})
+        return false
+      }
+      // In memory first, then the account's pointer, with nothing awaited between: no write can reach the new
+      // store before every tab can be told of it.
+      moveTo(to, next)
+      try {
+        generations.write(to)
+      } catch {
+        // The pointer could not be kept: this tab is on the new store; another tab will find the damage itself.
+      }
+      options.onReplaced?.({ from: at, to, copied: records.length, complete })
+      return true
     }
-    options.onReplaced?.({ from: at, to, copied, complete })
-    return true
+    return false
   }
 
   function repair(at: number): Promise<boolean> {
