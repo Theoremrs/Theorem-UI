@@ -255,6 +255,7 @@
   ],
   "patchedDependencies": {
     "nitro@3.0.260903-beta": "patches/nitro@3.0.260903-beta.patch",
+    "@editorjs/editorjs@2.31.7": "patches/@editorjs%2Feditorjs@2.31.7.patch",
     "@paper-design/shaders@0.0.82": "patches/@paper-design%2Fshaders@0.0.82.patch",
     "@pierre/diffs@1.6.1": "patches/@pierre%2Fdiffs@1.6.1.patch",
     "@vscode/vscode-languagedetection@1.0.23": "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch",
