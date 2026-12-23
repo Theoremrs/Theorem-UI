@@ -3788,14 +3788,29 @@
   letter-spacing: var(--sidebar-text-sm-tracking);
 }
 
-/* A table's row and column tools are for a table being used: a floating toolbar on the app's popover
-   surface while the pointer is over the table or the caret is in it, never a row of text under it. */
+/* A table's row and column tools are for a table being used: a toolbar on the app's popover surface while
+   the pointer is over the table or the caret is in it. The block keeps a gap for it below the table, so it
+   is never over a line of text (the line above stays clickable, and a table may be the first block); a
+   narrow pane wraps it onto a second row and keeps room for that. */
 .page-kind[data-kind='table'] {
   position: relative;
 }
+.page-kind[data-kind='table']:has(.page-table-tools) {
+  padding-block-end: 2.25rem;
+}
+@container (max-width: 32rem) {
+  .page-kind[data-kind='table']:has(.page-table-tools) {
+    padding-block-end: 4.25rem;
+  }
+}
+@container (max-width: 22rem) {
+  .page-kind[data-kind='table']:has(.page-table-tools) {
+    padding-block-end: 5.75rem;
+  }
+}
 .page-kind[data-kind='table'] .page-table-tools {
   position: absolute;
-  inset-block-end: 100%;
+  inset-block-end: 0;
   inset-inline-start: 0;
   max-inline-size: 100%;
   flex-wrap: wrap;

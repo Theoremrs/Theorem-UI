@@ -580,6 +580,7 @@ async function seededPage(title, blocks) {
   let doc = createPage('looks')
   doc = A.change(doc, (d) => {
     for (const [id, block, parent] of blocks) createBlock(d, id, block, parent ?? null, { at: 'last' })
+    if (d.blocks.marks === undefined) return
     A.mark(d, ['blocks', 'marks', 'richText'], { start: 6, end: 10, expand: 'none' }, 'code', true)
     A.mark(d, ['blocks', 'marks', 'richText'], { start: 15, end: 24, expand: 'none' }, 'highlight', true)
     A.mark(d, ['blocks', 'marks', 'richText'], { start: 31, end: 35, expand: 'none' }, 'link', 'https://example.com/page')
@@ -594,6 +595,54 @@ async function seededPage(title, blocks) {
   })
   const body = await made.json()
   return (body.document ?? body.summary ?? body).documentId
+}
+
+/** A table's tools, shown: is any painted text under them? Once with the table first on the page, once with a line above it. */
+const tableIds = {}
+async function tableToolsCoverNoText(size, scheme, first) {
+  const tag = `${size.name} ${scheme}, ${first ? 'table first' : 'line above'}`
+  tableIds[first] ??= await seededPage(first ? 'Table first' : 'Table after a line', [
+    ...(first ? [] : [['before', { kind: 'paragraph', text: 'The line right above the table, which must stay clickable.' }]]),
+    ['t', { kind: 'table', attrs: { rows: [['Name', 'Role'], ['Ana', 'Lead']], with_headings: true } }],
+    ['after', { kind: 'paragraph', text: 'The line right after the table, which must stay clickable.' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(tableIds[first])}`, { waitUntil: 'domcontentloaded' })
+  const cell = page.locator('.ce-block[data-id="t"] table input').first()
+  await cell.waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(1500)
+  await look(size, scheme)
+  await cell.click()
+  const tools = page.locator('.ce-block[data-id="t"] .page-table-tools')
+  await tools.waitFor({ state: 'visible', timeout: 6000 })
+  const covered = await page.evaluate(() => {
+    const barEl = document.querySelector('.ce-block[data-id="t"] .page-table-tools')
+    const bar = barEl.getBoundingClientRect()
+    const hits = []
+    // Every painted line of text the toolbar's box overlaps, anywhere on the page: it covers it if the toolbar is what answers there.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.nodeValue.trim() === '' || barEl.contains(node)) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      for (const line of range.getClientRects()) {
+        const left = Math.max(line.left, bar.left)
+        const right = Math.min(line.right, bar.right)
+        const top = Math.max(line.top, bar.top)
+        const bottom = Math.min(line.bottom, bar.bottom)
+        if (right - left < 1 || bottom - top < 1) continue
+        if (barEl.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) hits.push(node.nodeValue.trim().slice(0, 30))
+      }
+    }
+    const lineAfter = document.querySelector('.ce-block[data-id="after"] [contenteditable]').getBoundingClientRect()
+    const above = document.querySelector('.ce-block[data-id="before"] [contenteditable]')?.getBoundingClientRect()
+    const free = (r) => r === undefined || !barEl.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2))
+    // And the toolbar stays in the gap: below the last row, not over its cells.
+    const grid = barEl.closest('.page-kind').querySelector('table').getBoundingClientRect()
+    return { hits, clickable: free(lineAfter) && free(above), belowTable: bar.top >= grid.bottom - 1, bar: [bar.left, bar.top, bar.right, bar.bottom].map(Math.round), table: [grid.top, grid.bottom].map(Math.round) }
+  })
+  check(`7 a table's tools cover no text (${tag})`, covered.hits.length === 0, JSON.stringify(covered))
+  check(`7 the lines beside the table can be clicked while its tools show, and the tools are below the last row (${tag})`, covered.clickable && covered.belowTable, JSON.stringify(covered))
+  await shot(`7-table-${first ? 'first' : 'below-a-line'}`, size, scheme)
 }
 
 let looksId
@@ -667,6 +716,56 @@ async function blockLooks(size, scheme) {
   await shot('9-looks', size, scheme)
 }
 
+/** The slide editor: its block handle stands in the gutter, left of the line it belongs to, however the deck is scaled to the screen. */
+async function slideHandle(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const id = await seededPage('Deck', [
+    ['t', { kind: 'heading', text: 'Deck title', attrs: { level: 1 } }],
+    ['i', { kind: 'paragraph', text: 'intro words' }],
+    ['a', { kind: 'heading', text: 'Slide A heading', attrs: { level: 2 } }],
+    ['ab', { kind: 'paragraph', text: 'slide a body' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('.ce-block[data-id="i"]').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(2000)
+  await look(size, scheme)
+  const line = page.getByText('intro words', { exact: true }).locator('visible=true').first()
+  const at = await line.boundingBox()
+  await page.mouse.dblclick(at.x + 8, at.y + at.height / 2)
+  await page.waitForTimeout(500)
+  await page.mouse.click(at.x + 8, at.y + at.height / 2, { button: 'right' })
+  await page.waitForTimeout(900)
+  await page.getByRole('menuitem', { name: 'Present' }).click()
+  await page.waitForTimeout(2500)
+  // The choice to edit is kept between presentations: press it only when it is not already on.
+  const editSlides = page.getByRole('button', { name: 'Edit slides' }).locator('visible=true').first()
+  if ((await editSlides.getAttribute('aria-pressed')) !== 'true') await editSlides.click()
+  await page.waitForTimeout(1800)
+  const deck = await page.evaluate(() => { const r = document.querySelector('.reveal').getBoundingClientRect(); return { top: r.top, left: r.left, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight } })
+  check(`10 the presentation covers the window (${tag})`, Math.abs(deck.top) < 1 && Math.abs(deck.left) < 1 && Math.abs(deck.width - deck.vw) < 1 && Math.abs(deck.height - deck.vh) < 1, JSON.stringify(deck))
+  const lines = page.locator('.reveal [contenteditable=true]').locator('visible=true')
+  const count = await lines.count()
+  check(`10 the slide editor shows the slide's lines (${tag})`, count >= 2, String(count))
+  for (let index = 0; index < Math.min(count, 2); index++) {
+    await lines.nth(index).hover()
+    await page.waitForTimeout(700)
+    const placed = await page.evaluate((n) => {
+      const text = [...document.querySelectorAll('.reveal [contenteditable=true]')].filter((e) => e.getClientRects().length > 0)[n]
+      const handle = document.querySelector('.reveal .ec-block-handle')
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const first = range.getClientRects()[0]
+      const h = handle?.getBoundingClientRect()
+      return h && { handleRight: Math.round(h.right), textLeft: Math.round(first.left), handleLeft: Math.round(h.left), vw: innerWidth }
+    }, index)
+    check(`10 the block handle of slide line ${index + 1} is left of its text, on screen (${tag})`, placed !== null && placed.handleRight <= placed.textLeft + 1 && placed.handleLeft >= 0, JSON.stringify(placed))
+  }
+  await shot('10-slide-handle', size, scheme)
+  // Out of the presentation, as a person leaves it: the next run starts on the note.
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(500)
+}
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 async function widths() {
   // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
@@ -681,6 +780,7 @@ async function widths() {
       if (wanted('handles')) await handles(size, scheme)
       if (wanted('cards')) await blockCards(size, scheme)
       if (wanted('looks')) await blockLooks(size, scheme)
+      if (wanted('looks')) for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
     }
   }
 }
@@ -883,6 +983,7 @@ async function typingReachesTheServer() {
 }
 
 // The canvas first (it keeps its own pans and zooms), the phone width last.
+if (wanted('slides')) { await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' }); await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 }); for (const scheme of SCHEMES) await slideHandle(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme) }
 if (wanted('canvas')) await canvasCards()
 if (wanted('typing')) await typingReachesTheServer()
 if (['toolbar', 'focus', 'handles', 'cards', 'looks'].some(wanted)) await widths()
