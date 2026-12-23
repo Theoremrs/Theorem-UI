@@ -403,17 +403,15 @@ async function blockCards(size, scheme) {
   await shot('3-collection', size, scheme)
   const gallery = page.locator('[data-note-engine]:visible [data-collection-block]').getByRole('button', { name: 'Gallery', exact: true })
   if ((await gallery.count()) > 0) {
-    // A person who closes the tab once the page has stopped saving has the change: wait for the writes to settle, not for a fixed time.
-    let lastWrite = Date.now()
-    const onWrite = (r) => { if (r.request().method() === 'POST' && /\/documents\/[^/]+\/transactions/.test(r.url())) lastWrite = Date.now() }
-    page.on('response', onWrite)
+    // A person who closes the tab once the note says Saved has the change: wait for what they wait for, not for the network to go quiet
+    // (a push is not the whole of saving, and a quiet moment between two pushes is not the end of it).
+    const saved = () => [...document.querySelectorAll('span.shrink-0.text-xs')].some((el) => el.textContent.trim() === 'Saved' && el.getClientRects().length > 0)
     await gallery.click()
     await page.waitForTimeout(800)
     const pressed = await gallery.getAttribute('aria-pressed')
     check(`3 Gallery is pressed after it is pressed (${tag})`, pressed === 'true', String(pressed))
-    const clicked = Date.now()
-    for (let waited = 0; waited < 40_000 && !(lastWrite > clicked && Date.now() - lastWrite > 3000); waited += 500) await page.waitForTimeout(500)
-    page.off('response', onWrite)
+    const wasSaved = await page.waitForFunction(saved, null, { timeout: 90_000, polling: 250 }).then(() => true, () => false)
+    check(`3 the note says Saved once the view is kept (${tag})`, wasSaved)
     // What the server holds now: the collection and its Gallery view, whatever the page shows.
     const held = await (await s.context.request.get(`${UI}/api/documents/v2/documents/${encodeURIComponent(id)}?schema=theorem-document/2`, READ)).json().then((body) => JSON.stringify(A.toJS(A.load(new Uint8Array(Buffer.from(body.canonical.bytesBase64, 'base64'))))), () => '')
     const stored = { bytes: held.length, collections: (held.match(/collection/gi) ?? []).length, gallery: /gallery/i.test(held), embeds: (held.match(/embed/gi) ?? []).length, mermaid: (held.match(/mermaid/gi) ?? []).length }
