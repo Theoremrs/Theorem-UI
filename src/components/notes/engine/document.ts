@@ -215,6 +215,8 @@ export class NoteEngineDocument {
   private unapplied = 0
   /** The device's store was replaced by an empty one: what it held for this note, unsent, is not known to be anywhere. */
   private deviceLost = false
+  /** Records of an earlier page that were put back and wait for the device to have what they held. */
+  private readonly recovered: string[] = []
   private stopReplaced: (() => void) | undefined
   /** The last write of this page's memory-only batches is in localStorage. */
   private keptForLeaving = false
@@ -622,7 +624,10 @@ export class NoteEngineDocument {
       this.schedule()
     }
     // A page that has been let go keeps its record: the batches it held are the record's now.
-    if (!this.disposed && this.pending.length === 0) this.forgetLeaving()
+    if (!this.disposed && this.pending.length === 0) {
+      this.forgetLeaving()
+      this.releaseRecovered()
+    }
   }
 
   /**
@@ -751,7 +756,7 @@ export class NoteEngineDocument {
           wanted.push({ id: batch.id, bytes: fromBase64(batch.payload) })
         }
       }
-      if (readable) applied.push(record.key)
+      if (readable && record.whole) applied.push(record.key)
     }
     // What applied is on the page now, so it is made durable like any edit; a record that did not apply stays
     // where it is, and the note does not say saved while it does.
@@ -760,10 +765,15 @@ export class NoteEngineDocument {
     if (this.unapplied > 0) this.report('error')
     await this.drainPending()
     // Forgotten only once the device has them (or they were already in the page).
-    if (this.pending.length > 0) return
-    for (const key of applied) {
+    this.recovered.push(...applied)
+    if (this.pending.length === 0) this.releaseRecovered()
+  }
+
+  /** The records put back are not needed once the device has what they held. */
+  private releaseRecovered(): void {
+    for (const key of this.recovered.splice(0)) {
       try {
-        storage.removeItem(key)
+        this.deps.sync.leaving?.removeItem(key)
       } catch {
         // Read again next time, and skipped.
       }
@@ -1089,6 +1099,8 @@ const headsKey = (heads: readonly string[]): string => [...heads].sort().join(',
 interface LeftBehind {
   readonly key: string
   readonly batches: ReadonlyArray<{ id: string; payload: string }>
+  /** Every batch the record lists could be read as one; a record that lists others is kept, not used up. */
+  readonly whole: boolean
 }
 
 /**
@@ -1134,7 +1146,7 @@ function leftBehind(
         (batch): batch is { id: string; payload: string } =>
           typeof batch?.id === 'string' && typeof batch?.payload === 'string',
       )
-      found.push({ key, batches })
+      found.push({ key, batches, whole: batches.length === record.batches.length })
     } catch {
       // A record this version cannot read is not this version's to use or to delete.
     }

@@ -585,3 +585,202 @@ describe('what a record left behind may put back', () => {
     }
   })
 })
+
+describe('the page without a browser store to keep things in', () => {
+  test('cannot keep anything, says so, and is still saved through the device', async () => {
+    const here = authority()
+    const where = device()
+    const note = mounted(here, where, undefined)
+    const document = await openEngineDocument(DOCUMENT, note.deps)
+    document.retain()
+    const unhang = hang(where)
+    type(document, ' X')
+    expect(document.keepForLeaving()).toBe(false)
+    unhang()
+    await document.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(note.statuses.at(-1)).toBe('saved')
+  })
+
+  test('a note that was closed keeps nothing and says it holds nothing exposed', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    const release = document.retain()
+    await release()
+    expect(document.keepForLeaving()).toBe(true)
+    expect(leaving.values.size).toBe(0)
+  })
+})
+
+describe('what the device has not taken yet', () => {
+  test('two batches waiting for a busy device go as one write, not two', async () => {
+    const here = authority()
+    const where = device()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, storage()).deps)
+    document.retain()
+    slow(where, 30)
+    const before = segmentWrites(where)
+    type(document, 'a')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    type(document, 'b')
+    type(document, 'c')
+    await document.flush()
+    expect(segmentWrites(where) - before).toBe(2)
+    expect(serverText(here)).toBe('Bodyabc')
+  })
+
+  test('a note with nothing unwritten is not exposed, and says so after its record was forgotten', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    expect(document.exposed).toBe(false)
+    const unhang = hang(where)
+    type(document, ' X')
+    expect(document.keepForLeaving()).toBe(true)
+    unhang()
+    await document.flush()
+    expect(leaving.values.size).toBe(0)
+    // The record is gone and the work is the device's: a later edit the browser cannot keep is exposed again.
+    hang(where)
+    type(document, ' Y')
+    leaving.full = true
+    expect(document.keepForLeaving()).toBe(false)
+    expect(document.exposed).toBe(false)
+  })
+})
+
+describe('a record put back while the device will not take it', () => {
+  async function leftOne(here: { server: PagesServer }, where: Device, leaving: Storage) {
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    first.keepForLeaving()
+    const [key] = [...leaving.values.keys()]
+    await reload(where)
+    return key!
+  }
+
+  test('stays where it is until the device has its batches, and the note says it is not saved', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const key = await leftOne(here, where, leaving)
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    expect(text(second)).toBe('Body X')
+    expect(leaving.values.has(key)).toBe(true)
+    expect(note.statuses.at(-1)).toBe('error')
+    where.database.failWrite = undefined
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(leaving.values.has(key)).toBe(false)
+    expect(note.statuses.at(-1)).toBe('saved')
+  })
+
+  test('is read as a record only when it is one, whatever else the browser keeps', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const key = await leftOne(here, where, leaving)
+    const value = leaving.values.get(key)!
+    const prefix = key.replace(/[^/]+$/, '')
+    leaving.values.set('unrelated', 'not json at all')
+    leaving.values.set(`${prefix}null`, 'null')
+    leaving.values.set(`${prefix}old-version`, JSON.stringify({ ...JSON.parse(value), v: 2 }))
+    leaving.values.set(`${prefix}no-batches`, JSON.stringify({ ...JSON.parse(value), batches: 'none' }))
+    leaving.values.set(
+      `${prefix}half`,
+      JSON.stringify({ ...JSON.parse(value), batches: [{ id: 'x' }, { payload: 'y' }, null] }),
+    )
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    expect(leaving.values.has(key)).toBe(false)
+    // None of the others was this version's to use, so none was applied or deleted: a record that lists a
+    // batch this version cannot read is kept whole, and the note says so.
+    for (const other of ['unrelated', `${prefix}null`, `${prefix}old-version`, `${prefix}no-batches`, `${prefix}half`]) {
+      expect(leaving.values.has(other)).toBe(true)
+    }
+    expect(note.statuses.at(-1)).toBe('error')
+  })
+
+  test('applied records leave the note saved, not in error', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    await leftOne(here, where, leaving)
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    await second.flush()
+    expect(note.statuses.at(-1)).toBe('saved')
+    expect(note.statuses).not.toContain('error')
+  })
+})
+
+describe('whether the page may go without asking', () => {
+  test('work the device refused and the browser could not keep either is exposed again', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    type(document, ' X')
+    await document.flush()
+    expect(document.keepForLeaving()).toBe(true)
+    expect(document.exposed).toBe(false)
+    type(document, 'Y')
+    await document.flush()
+    leaving.full = true
+    expect(document.keepForLeaving()).toBe(false)
+    // The earlier record is still there, and the newest work is in no store: the page asks.
+    expect(leaving.values.size).toBe(1)
+    expect(document.exposed).toBe(true)
+  })
+
+  test('work the device later refuses is exposed even after an earlier record was kept and given up', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const document = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    document.retain()
+    const unhang = hang(where)
+    type(document, ' X')
+    expect(document.keepForLeaving()).toBe(true)
+    unhang()
+    await document.flush()
+    expect(leaving.values.size).toBe(0)
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    type(document, 'Y')
+    await document.flush()
+    expect(document.exposed).toBe(true)
+  })
+})
+
+describe('a record whose batch holds no changes at all', () => {
+  test('is not used up: it applies nothing, is kept, and the note says it is not saved', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const first = await openEngineDocument(DOCUMENT, mounted(here, where, leaving).deps)
+    first.retain()
+    hang(where)
+    type(first, ' X')
+    first.keepForLeaving()
+    const [key, value] = [...leaving.values.entries()][0]!
+    await reload(where)
+    leaving.values.set(key, JSON.stringify({ ...JSON.parse(value), batches: [{ id: 'empty', payload: toBase64(new Uint8Array()) }] }))
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    expect(text(second)).toBe('Body')
+    expect(leaving.values.has(key)).toBe(true)
+    expect(note.statuses.at(-1)).toBe('error')
+  })
+})
