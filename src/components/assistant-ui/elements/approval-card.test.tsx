@@ -221,6 +221,21 @@ test('hidden and reordering characters are written out everywhere', () => {
   expect(said).not.toMatch(/\u00ad|\u200b|\u200d|\u202e|\u2066|\u2069|\r/)
 })
 
+test('characters that draw nothing are written out, tags and selectors too', () => {
+  const unseen = [
+    0x34f, 0x115f, 0x180b, 0x2800, 0x3164, 0xfe00, 0xfe0f, 0xffa0, 0xfffc, 0xa0,
+    0x3000, 0x1d173, 0xe0000, 0xe0041, 0xe007f, 0xe0100, 0xe01ef,
+  ]
+  render(`a${unseen.map((c) => String.fromCodePoint(c)).join('a')}a`)
+  expect(request()!.textContent).toBe(
+    `a${unseen.map((c) => `\\u{${c.toString(16)}}`).join('a')}a`,
+  )
+  // A joiner that would hide beside one of them, or between plain marks.
+  rerender('\u{1F468}\u{e0041}\u200d\u{1F469} -\u200d-')
+  // Short, so it is the heading.
+  expect(name()).toBe('\u{1F468}\\u{e0041}\\u{200d}\u{1F469} -\\u{200d}-')
+})
+
 test('only a wrap point stays a zero-width space, and emoji stay whole', () => {
   const family = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}'
   const wrapped = `${'x'.repeat(40)}\u200b${'y'.repeat(40)}\u200bz ${family}\r\n`
