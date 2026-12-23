@@ -795,6 +795,61 @@ async function phoneChecklistHandle(size, scheme) {
   await shot('11-checklist-handle', size, scheme)
 }
 
+// ── Diagrams: what a person writes is drawn, redrawn after an edit, kept through an error and a reload ──────
+const drawnWords = () => page.evaluate(() => [...document.querySelectorAll('.page-code-block svg text, .page-code-block svg tspan')].map((t) => t.textContent.trim()).filter(Boolean))
+const diagramNotice = () => page.evaluate(() => [...document.querySelectorAll('.page-code-preview')].map((e) => e.textContent).find((t) => t.includes('could not be drawn')) ?? null)
+const drawnWith = (words) => page.waitForFunction((want) => { const got = [...document.querySelectorAll('.page-code-block svg text, .page-code-block svg tspan')].map((t) => t.textContent.trim()); return want.every((w) => got.includes(w)) }, words, { timeout: 15_000 }).then(() => true, () => false)
+
+async function diagrams() {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await look(SIZES.find((size) => size.name === '1440') ?? SIZES[0], 'light')
+  const { id, editable } = await newNote()
+  await editable.click()
+  // The product's own invitation is written the way ordinary Mermaid is written, a ; between statements.
+  await page.keyboard.type('/diagram', { delay: 40 })
+  await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ state: 'visible', timeout: 6000 })
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(800)
+  await page.keyboard.type('graph TD; A --> B', { delay: 30 })
+  check('12 a diagram written on one line with ; is drawn', await drawnWith(['A', 'B']), JSON.stringify(await drawnWords()))
+  await page.keyboard.type('; B --> C', { delay: 30 })
+  check('12 an edit redraws it', await drawnWith(['A', 'B', 'C']), JSON.stringify(await drawnWords()))
+  // Half a header is an error to read, not a crash or a blank, and writing on mends it.
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type('graph', { delay: 30 })
+  await page.waitForFunction(() => [...document.querySelectorAll('.page-code-preview')].some((e) => e.textContent.includes('could not be drawn')), undefined, { timeout: 15_000 }).catch(() => {})
+  check('12 an unfinished diagram says it could not be drawn', (await diagramNotice()) !== null, String(await diagramNotice()))
+  await page.keyboard.type(' LR', { delay: 30 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Start --> Stop', { delay: 30 })
+  check('12 writing on draws it again', await drawnWith(['Start', 'Stop']), JSON.stringify(await drawnWords()))
+  await serverHolds(id, (json) => json.includes('Start --> Stop'))
+  await reloadNote(id)
+  check('12 and after a reload', await drawnWith(['Start', 'Stop']), JSON.stringify(await drawnWords()))
+
+  // The other kinds of diagram, and a formula and code with their lines, in a page written by another writer.
+  const kinds = await seededPage('Diagram kinds', [
+    ['flow', { kind: 'mermaid', text: 'flowchart LR\n  Alpha --> Beta\n  Beta --> Gamma' }],
+    ['seq', { kind: 'mermaid', text: 'sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi' }],
+    ['state', { kind: 'mermaid', text: 'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy' }],
+    ['cls', { kind: 'mermaid', text: 'classDiagram\n  class Animal {\n    +String name\n  }\n  Animal <|-- Dog' }],
+    ['er', { kind: 'mermaid', text: 'erDiagram\n  CUSTOMER ||--o{ ORDER : places' }],
+    ['code', { kind: 'code', text: 'line one\nline two\nline three', attrs: { language: 'text' } }],
+    ['math', { kind: 'math', text: 'x = 1 \\\\\ny = 2' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(kinds)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('.ce-block[data-id="er"]').waitFor({ timeout: 120_000 })
+  const words = { flow: ['Alpha', 'Beta', 'Gamma'], seq: ['Alice', 'Bob'], state: ['Idle', 'Busy'], cls: ['Animal', 'Dog'], er: ['CUSTOMER', 'ORDER'] }
+  for (const [block, want] of Object.entries(words)) {
+    const drawn = await page.waitForFunction(([id, wanted]) => { const got = [...document.querySelectorAll(`.ce-block[data-id="${id}"] svg text, .ce-block[data-id="${id}"] svg tspan`)].map((t) => t.textContent.trim()); return wanted.every((w) => got.includes(w)) }, [block, want], { timeout: 15_000 }).then(() => true, () => false)
+    check(`12 a ${block} diagram is drawn`, drawn)
+  }
+  const kept = await page.evaluate(() => ({ code: document.querySelector('.ce-block[data-id="code"] pre')?.innerText.split('\n').length, math: document.querySelector('.ce-block[data-id="math"] pre')?.innerText.split('\n').length, formula: document.querySelectorAll('.ce-block[data-id="math"] .katex-display').length }))
+  check('12 code and a formula keep their line breaks, and the formula is drawn', kept.code === 3 && kept.math === 2 && kept.formula === 1, JSON.stringify(kept))
+  await shot('12-diagrams', SIZES[0], 'light')
+}
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 async function widths() {
   // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
@@ -1013,6 +1068,7 @@ async function typingReachesTheServer() {
 }
 
 // The canvas first (it keeps its own pans and zooms), the phone width last.
+if (wanted('diagram')) await diagrams()
 if (wanted('slides')) { await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' }); await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 }); for (const scheme of SCHEMES) await slideHandle(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme) }
 if (wanted('canvas')) await canvasCards()
 if (wanted('typing')) await typingReachesTheServer()
