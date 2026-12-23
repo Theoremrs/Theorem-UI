@@ -1,8 +1,8 @@
 // SOURCING: @tanstack/react-query over Theorem's standing-program doors
 // (programmable_graph triggers, materialize, set_trigger_paused, agency_proposals,
-// agency_approve, stream_read), coss ui NumberField and Frame, and ui Button. Theorem's
-// runner fires programs and its agency kernel holds approvals; everything shown here is
-// what those said.
+// stream_read, and the person-only program approval and grant routes), coss ui NumberField
+// and Frame, ui Button and ./effect-quotes. Theorem's runner fires programs and its agency
+// kernel holds approvals; everything shown here is what those said.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type {
@@ -21,7 +21,6 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   activateProgram,
-  approveProposal,
   dismissProposal,
   issueGrant,
   listGrants,
@@ -34,7 +33,14 @@ import {
   setTriggerPaused,
   suspendGrant,
 } from '@/lib/program/api'
+import {
+  authorizationFrom,
+  openGraph,
+  openRunOptions,
+  startProgramRun,
+} from '@/lib/program/run'
 import { useProgramDoc } from '@/lib/program/store'
+import { DOLLAR_DIGITS, EffectQuotes, dollars } from './effect-quotes'
 import { formatDisplayLabel } from '@/lib/program/parameters'
 import { Choice, Labeled, Section, ToolError } from './section'
 
@@ -179,6 +185,9 @@ export function ScheduleStatus() {
   const state = triggers.data?.find(
     (candidate) => candidate.program_id === contentId,
   )
+  // A program a person starts has nothing for the runner to fire, pause or activate.
+  if (program.trigger.kind === 'manual')
+    return <p className="text-xs text-ink-muted">Started by you</p>
   const replaces = triggers.data?.some(
     (candidate) =>
       candidate.name === program.name &&
@@ -254,17 +263,39 @@ export function ScheduleStatus() {
 }
 
 function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
+  // Theorem reads grants only for a program that runs within them; in the other two
+  // modes a grant would allow nothing, so none is offered.
+  const withinGrants = useProgramDoc(
+    (doc) => doc.program?.approval.mode === 'preapproved_within_grants',
+  )
   const client = useQueryClient()
+  // The request is for the saved graph; unsaved edits are not what it would send.
+  const program = useProgramDoc((doc) => doc.program)
+  const tweaks = useProgramDoc((doc) => doc.tweaks)
+  const edited = useProgramDoc(
+    (doc) => doc.definitionRevision !== doc.savedDefinition,
+  )
   const refresh = () => {
     void client.invalidateQueries({
       queryKey: programKeys.approvals(proposal.program_id),
     })
     void client.invalidateQueries({ queryKey: programKeys.triggers() })
   }
+  // A triggered request resumes on its own once approved; a person's own run is started
+  // here. Theorem files that one under `manual:<when>`.
+  const manual = proposal.trigger_refs.every((ref) => ref.startsWith('manual:'))
   const approve = useMutation({
-    mutationFn: () => approveProposal(proposal.id, proposal.expires_at_ms),
-    onSuccess: () => {
-      useProgramDoc.getState().setRunFailure(undefined)
+    mutationFn: async () => {
+      // The graph as approved: it is the one that runs, even if closed meanwhile.
+      const graph = openGraph()
+      const options = openRunOptions()
+      const authorization = await authorizationFrom(
+        proposal.id,
+        proposal.expires_at_ms,
+      )
+      if (graph?.still()) useProgramDoc.getState().setRunFailure(undefined)
+      // The run is followed by the graph from here on, not by this card.
+      if (manual) void startProgramRun(options, authorization, graph)
     },
     onSettled: refresh,
   })
@@ -276,6 +307,10 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
     <li>
       <FramePanel className="flex flex-col gap-2 border-separator bg-raised p-2">
         <p className="text-ink">{proposal.what_changed}</p>
+        <EffectQuotes
+          quotes={proposal.effects ?? []}
+          quoted={program && !edited ? { program, tweaks } : undefined}
+        />
         {proposal.disclosures.map((disclosure) => (
           <p key={disclosure.id}>{disclosure.text}</p>
         ))}
@@ -294,7 +329,7 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
             disabled={approve.isPending}
             onClick={() => approve.mutate()}
           >
-            Approve
+            {manual ? 'Approve and run' : 'Approve'}
           </Button>
           <Button
             size="xs"
@@ -305,6 +340,7 @@ function ApprovalRow({ proposal }: { proposal: AgencyProposalRow }) {
             Decline
           </Button>
         </div>
+        {withinGrants && <GrantForm proposal={proposal} />}
       </FramePanel>
     </li>
   )
@@ -354,15 +390,24 @@ function Count({
   unit,
   value,
   onChange,
+  step,
 }: {
   label: string
   unit: string
   value: number | null
   onChange: (next: number | null) => void
+  step?: 'any'
 }) {
   return (
     <Labeled label={label}>
-      <NumberField size="sm" value={value} onValueChange={onChange}>
+      <NumberField
+        size="sm"
+        step={step}
+        // A dollar field takes what a quote can say.
+        format={step === 'any' ? DOLLAR_DIGITS : undefined}
+        value={value}
+        onValueChange={onChange}
+      >
         <NumberFieldGroup>
           <NumberFieldDecrement aria-label={`Fewer ${unit}`} />
           <NumberFieldInput />
@@ -373,32 +418,46 @@ function Count({
   )
 }
 
-function GrantForm({ scope }: { scope: string }) {
+/** Repeats this request's quote without asking again, within a count and a money limit. */
+function GrantForm({ proposal }: { proposal: AgencyProposalRow }) {
   const approval = useProgramDoc((doc) => doc.program!.approval)
   const client = useQueryClient()
+  const quotes = proposal.effects ?? []
+  const priced = quotes.every((quote) => quote.maxCostMicroUsd !== null)
+  const perRun = quotes.reduce(
+    (sum, quote) => sum + (quote.maxCostMicroUsd ?? 0),
+    0,
+  )
   const [runs, setRuns] = useState<number | null>(10)
   const [days, setDays] = useState<number | null>(30)
+  const [limit, setLimit] = useState<number | null>(null)
+  const dollarsLimit =
+    limit ?? (priced ? (perRun * Number(runs)) / 1_000_000 : null)
   const issue = useMutation({
     mutationFn: () =>
-      issueGrant(scope, Number(runs), Date.now() + Number(days) * DAY_MS),
-    onSuccess: ({ grant_id }) => {
+      issueGrant({
+        proposalId: proposal.id,
+        maximumFrequency: Number(runs),
+        maximumCostMicroUsd: Math.round(Number(dollarsLimit) * 1_000_000),
+        expiresAtMs: Date.now() + Number(days) * DAY_MS,
+      }),
+    onSuccess: ({ grant_id }) =>
       useProgramDoc.getState().setApproval({
         ...approval,
         grant_ids: [...approval.grant_ids, grant_id],
-      })
-    },
+      }),
     onSettled: () =>
       client.invalidateQueries({ queryKey: programKeys.grants() }),
   })
   return (
     <form
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-2 border-t border-separator pt-2"
       onSubmit={(event) => {
         event.preventDefault()
         issue.mutate()
       }}
     >
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-3 gap-2">
         <Count
           label="Runs allowed"
           unit="runs"
@@ -406,16 +465,28 @@ function GrantForm({ scope }: { scope: string }) {
           onChange={setRuns}
         />
         <Count label="For days" unit="days" value={days} onChange={setDays} />
+        <Count
+          label="Up to (USD)"
+          unit="dollars"
+          // A price is rarely whole dollars; a step of one would refuse the form.
+          step="any"
+          value={dollarsLimit}
+          onChange={setLimit}
+        />
       </div>
       <ToolError error={issue.error} />
       <Button
         type="submit"
-        size="sm"
+        size="xs"
         variant="outline"
-        disabled={issue.isPending || !(Number(runs) > 0 && Number(days) > 0)}
+        disabled={
+          issue.isPending ||
+          !(Number(runs) > 0 && Number(days) > 0 && dollarsLimit !== null)
+        }
       >
-        Sign a grant
+        Allow repeats without asking
       </Button>
+      {issue.data && <p role="status">Allowed. Manage it under Permission.</p>}
     </form>
   )
 }
@@ -473,9 +544,16 @@ export function PermissionSection() {
           <ul className="flex flex-col gap-1">
             {mine?.map((grant) => (
               <li key={grant.id} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1 break-words">
                   {grant.program_executions ?? 0} of {grant.maximum_frequency}{' '}
                   runs, until {when(grant.expires_at_ms)}
+                  {grant.maximum_cost_micro_usd !== undefined && (
+                    <span className="block text-ink">
+                      {dollars(grant.spent_micro_usd ?? 0)} spent and{' '}
+                      {dollars(grant.reserved_micro_usd ?? 0)} reserved of{' '}
+                      {dollars(grant.maximum_cost_micro_usd)}
+                    </span>
+                  )}
                 </span>
                 <Button
                   size="xs"
@@ -493,7 +571,10 @@ export function PermissionSection() {
               </li>
             ))}
           </ul>
-          <GrantForm scope={scope} />
+          {/* Only a list that loaded can be called empty. */}
+          {mine?.length === 0 && (
+            <p>Approve a run to allow repeats of it without asking.</p>
+          )}
         </>
       )}
     </Section>

@@ -9,6 +9,8 @@ export type SpacesSearch = {
   space?: string
   /** An existing programmable graph, opened read-only. */
   program?: string
+  /** A media graph open in the editor: a saved program's node id, or `new` for the starter chooser. */
+  mediaGraph?: string
   /** The node id of a saved session graph. */
   view?: string
   /** A session graph not saved yet: `project:<id>` or `tree:<any chat of it>` (lib/theorem/sessions). */
@@ -27,6 +29,7 @@ export const Route = createFileRoute('/_chat/spaces')({
       'view',
       'sessions',
       'program',
+      'mediaGraph',
     ] as const) {
       const value = search[key]
       if (typeof value === 'string' && value) out[key] = value

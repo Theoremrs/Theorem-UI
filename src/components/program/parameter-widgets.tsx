@@ -2,7 +2,7 @@
 // kit. Rows generate from the parameters the node's contract declares; one component
 // covers every block, per the spec's one-renderer law.
 import { useQuery } from '@tanstack/react-query'
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { FolderOpen, ImagePlus, Replace, X } from 'lucide-react'
 import { Input } from '@/components/coss/input'
 import {
@@ -29,9 +29,15 @@ import { Switch } from '@/components/coss/switch'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { ProgramNode } from '@/lib/program/contracts'
-import { declaredParameters, isLongParameter } from '@/lib/program/parameters'
+import {
+  declaredParameters,
+  isLongParameter,
+  wiredParameters,
+} from '@/lib/program/parameters'
 import type { Parameter } from '@/lib/program/parameters'
 import { useProgramDoc } from '@/lib/program/store'
+import { prepareImageForUpload } from '@/lib/media/prepare-image-upload'
+import { uploadImage } from '@/lib/program/media-api'
 import { createTrackerClient } from '@/lib/tracker/api'
 import { describeError } from '@/lib/theorem/client'
 
@@ -86,6 +92,7 @@ export function ImageUploadControl({
   onChange: (next: string) => void
 }) {
   const inputId = useId()
+  const fileInput = useRef<HTMLInputElement>(null)
   const client = useMemo(() => createTrackerClient(), [])
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -125,10 +132,15 @@ export function ImageUploadControl({
     setUploading(true)
     setErrorText(null)
     try {
-      const uploaded = await client.uploadMediaAsset(file, {
-        filename: file.name,
-      })
-      onChange(uploaded.asset.assetId)
+      // Valid images go untouched and the rest become PNG; the route is Theorem's own,
+      // with this session's CSRF and idempotency, as every media write is.
+      const prepared = await prepareImageForUpload(file, file.name)
+      const uploaded = await uploadImage(
+        new File([prepared.blob], prepared.filename ?? file.name, {
+          type: prepared.contentType,
+        }),
+      )
+      onChange(uploaded.assetId)
       if (nextLocalUrl && typeof URL.revokeObjectURL === 'function') {
         URL.revokeObjectURL(nextLocalUrl)
       }
@@ -163,6 +175,7 @@ export function ImageUploadControl({
     >
       <input
         id={inputId}
+        ref={fileInput}
         type="file"
         accept="image/*,.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.svg,.heic,.heif"
         disabled={uploading}
@@ -212,22 +225,27 @@ export function ImageUploadControl({
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor={inputId}
+          <div
             className={
               dragging
-                ? 'flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-focus bg-hover/70 px-3 py-3 text-center text-xs text-ink'
-                : 'flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-separator bg-sheet/60 px-3 py-3 text-center text-xs text-ink-muted transition-colors hover:border-ink-faint hover:bg-hover/40 hover:text-ink'
+                ? 'flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-focus bg-hover/70 px-3 py-3 text-center text-xs text-ink'
+                : 'flex min-h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-separator bg-sheet/60 px-3 py-3 text-center text-xs text-ink-muted'
             }
           >
             <ImagePlus aria-hidden="true" className="size-5 opacity-75" />
-            <span className="font-medium">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={uploading}
+              onClick={() => fileInput.current?.click()}
+            >
               {uploading ? 'Uploading image…' : 'Upload image'}
-            </span>
+            </Button>
             <span className="text-[11px] text-ink-faint">
               Click or drop an image
             </span>
-          </label>
+          </div>
           <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
             <PopoverTrigger
               render={
@@ -593,17 +611,49 @@ export function WidgetRow({
   parameter,
   value,
   compact = true,
+  onPort = false,
 }: {
   nodeId: string
   parameter: Parameter
   value: unknown
   compact?: boolean
+  /** The node has an input port of this name, wired or not. */
+  onPort?: boolean
 }) {
   const setParameter = useProgramDoc((doc) => doc.setParameter)
   const promote = useProgramDoc((doc) => doc.promoteParameter)
+  const demote = useProgramDoc((doc) => doc.demoteParameter)
   const shown = value ?? parameter.defaultValue
-  const commit = (next: unknown) => setParameter(nodeId, parameter.name, next)
+  // A cleared control goes back to its default, which is what it then shows. An empty
+  // default is left unset: Theorem would read an empty value ahead of a wired one.
+  const commit = (next: unknown) =>
+    setParameter(
+      nodeId,
+      parameter.name,
+      next ??
+        (parameter.defaultValue === '' ? undefined : parameter.defaultValue),
+    )
   const { title } = parameter
+  const portLabel = onPort
+    ? `Stop feeding ${title} from a port`
+    : `Feed ${title} from a port`
+  const portToggle = parameter.portShape ? (
+    <Button
+      type="button"
+      size="icon-xs"
+      variant="ghost"
+      aria-label={portLabel}
+      aria-pressed={onPort}
+      title={portLabel}
+      onClick={() =>
+        onPort
+          ? demote(nodeId, parameter.name)
+          : promote(nodeId, parameter.name, parameter.portShape!)
+      }
+    >
+      <Icon.Link className="size-3" />
+    </Button>
+  ) : null
 
   if (parameter.control === 'image_upload') {
     const assetId = typeof shown === 'string' ? shown.trim() : ''
@@ -627,13 +677,19 @@ export function WidgetRow({
             : 'flex flex-col gap-1 font-sans text-xs'
         }
       >
-        <span className="font-sans text-xs font-medium text-ink-muted" title={title}>
-          {title}
+        <span className="flex items-center justify-between gap-1">
+          <span
+            className="font-sans text-xs font-medium text-ink-muted"
+            title={title}
+          >
+            {title}
+          </span>
+          {portToggle}
         </span>
         <TextareaControl
           label={title}
           value={typeof shown === 'string' ? shown : ''}
-          onCommit={(next) => commit(next)}
+          onCommit={(next) => commit(next || undefined)}
         />
       </li>
     )
@@ -691,18 +747,7 @@ export function WidgetRow({
           />
         )}
       </span>
-      {parameter.portShape && (
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label={`Feed ${title} from a port`}
-          title={`Feed ${title} from a port`}
-          onClick={() => promote(nodeId, parameter.name, parameter.portShape!)}
-        >
-          <Icon.Link className="size-3" />
-        </Button>
-      )}
+      {portToggle}
     </span>
   )
 
@@ -733,7 +778,8 @@ export function WidgetRow({
 /**
  * Renders contract parameters right on the node (or in the Inspector).
  * A parameter is only hidden when an incoming wire is ACTUALLY connected to its
- * input port — unconnected ports still show their editable widget (e.g. Prompt).
+ * input port and the node holds no value of its own — unconnected ports still show
+ * their editable widget (e.g. Prompt).
  */
 export function ParameterWidgets({
   node,
@@ -747,26 +793,26 @@ export function ParameterWidgets({
   exclude?: Array<string>
 }) {
   const edges = useProgramDoc((doc) => doc.program?.edges)
-  const wiredInputs = useMemo(() => {
-    const set = new Set<string>()
-    if (connected) {
-      for (const entry of connected) {
-        if (entry.startsWith('in:')) set.add(entry.slice(3))
-      }
-    }
-    if (edges) {
-      for (const edge of edges) {
-        if (edge.to_node === node.id) set.add(edge.to_port)
-      }
-    }
-    return set
-  }, [connected, edges, node.id])
+  // A parameter a wire feeds shows as that port, so its widget steps aside; a port with
+  // nothing on it feeds nothing, and a value the node holds still runs ahead of a wire's.
+  const wired = useMemo(
+    () =>
+      wiredParameters(
+        node,
+        (name) =>
+          Boolean(connected?.includes(`in:${name}`)) ||
+          Boolean(
+            edges?.some((edge) => edge.to_node === node.id && edge.to_port === name),
+          ),
+      ),
+    [connected, edges, node],
+  )
 
   const excludeSet = useMemo(() => new Set(exclude ?? []), [exclude])
   const rows = declaredParameters(node).filter(
     (parameter) =>
       !isLongParameter(parameter) &&
-      !wiredInputs.has(parameter.name) &&
+      !wired.has(parameter.name) &&
       !excludeSet.has(parameter.name),
   )
   if (rows.length === 0) return null
@@ -785,6 +831,7 @@ export function ParameterWidgets({
           parameter={parameter}
           value={node.parameters?.[parameter.name]}
           compact={compact}
+          onPort={node.inputs.some((port) => port.id === parameter.name)}
         />
       ))}
     </ul>

@@ -24,6 +24,7 @@ import type {
 } from './api'
 import { validateEdge } from './api'
 import { nodeIdFor } from './flow'
+import { sinkEffect } from './operations'
 import { computeNodeInputSignatures } from './freshness'
 import type { RunBasis } from './freshness'
 import { declaredParameters } from './parameters'
@@ -153,6 +154,8 @@ type ProgramDoc = {
   setTrigger: (trigger: ProgramDefinition['trigger']) => void
   setApproval: (approval: ProgramDefinition['approval']) => void
   setAuthority: (authority: ProgramDefinition['authority']) => void
+  /** Replaces the definition with an edited copy of it. */
+  adopt: (program: ProgramDefinition) => void
   setDiagnostics: (diagnostics: Record<string, Array<LintDiagnostic>>) => void
   attach: (nodeId: string, attachment: NodeAttachment) => void
   detach: (nodeId: string, attachmentId: string) => void
@@ -162,6 +165,9 @@ type ProgramDoc = {
   runStarted: (runId: string) => void
   runEvent: (event: LiveRunEvent) => void
   runSettled: (failure?: string, failureNode?: string) => void
+  runDetached: () => void
+  /** Contact was lost: the run keeps its pointer and can be followed again. */
+  runLost: (failure: string) => void
   setRunFailure: (failure: string | undefined) => void
   forgetRun: () => void
   setLiveness: (nodeId: string, liveness: ProcessLiveness) => void
@@ -349,6 +355,8 @@ export type LiveRun = {
   failure?: string
   /** The node Theorem named when it refused the run. */
   failureNode?: string
+  /** This page stopped watching; the run itself may still be going. */
+  detached?: boolean
 }
 
 export const useProgramDoc = create<ProgramDoc>((set, get) => ({
@@ -934,6 +942,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
     set((doc) =>
       doc.program ? edited(doc, { ...doc.program, authority }) : doc,
     ),
+  adopt: (program) => set((doc) => (doc.program ? edited(doc, program) : doc)),
   setDiagnostics: (diagnostics) => set({ diagnostics }),
   attach: (nodeId, attachment) =>
     set((doc) => ({
@@ -1012,11 +1021,7 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
       outcomes: {},
     })),
   runStarted: (runId) =>
-    set((doc) => ({
-      run: doc.run && { ...doc.run, runId },
-      layout: { ...doc.layout, last_run_id: runId },
-      revision: doc.revision + 1,
-    })),
+    set((doc) => ({ run: doc.run && { ...doc.run, runId } })),
   runEvent: (event) =>
     set((doc) => {
       if (!doc.run) return {}
@@ -1039,6 +1044,19 @@ export const useProgramDoc = create<ProgramDoc>((set, get) => ({
   runSettled: (failure, failureNode) =>
     set((doc) => ({
       run: doc.run && { ...doc.run, active: false, failure, failureNode },
+    })),
+  runDetached: () =>
+    set((doc) => ({
+      run: doc.run && { ...doc.run, active: false, detached: true },
+    })),
+  runLost: (failure) =>
+    set((doc) => ({
+      run: doc.run && {
+        ...doc.run,
+        active: false,
+        detached: true,
+        failure,
+      },
     })),
   setRunFailure: (failure) =>
     set((doc) => ({
@@ -1122,12 +1140,9 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
         target_derivation_id: '',
       }
     case 'rule':
-      return {
-        kind,
-        expression_root: entry.id.startsWith('theorem.')
-          ? `expr:sha256:${entry.id}`
-          : '',
-      }
+      // A catalog rule is named by its block, as Theorem's own starters name it.
+      // An empty root is refused by every validation.
+      return { kind, expression_root: `expr:sha256:${entry.id}` }
     case 'verify':
       return { kind, verifier_id: entry.id }
     case 'fold':
@@ -1143,11 +1158,7 @@ function kindFields(entry: CatalogEntry): Record<string, unknown> {
         kind,
         sink_id: entry.id,
         asserts: false,
-        effect: entry.contract?.capabilities.some(
-          (capability) => capability.has_side_effects,
-        )
-          ? 'external'
-          : 'advisory',
+        effect: sinkEffect(entry),
       }
     case 'compound':
       return {
@@ -1167,16 +1178,22 @@ export function nodeFromEntry(
   entry: CatalogEntry,
 ): ProgramNode {
   const id = nodeIdFor(program, entry.class_name ?? entry.id)
-  const defaultParameters: Record<string, JsonValue> = {}
-  if (entry.contract) {
-    const tempNode = { contract: entry.contract } as ProgramNode
-    for (const parameter of declaredParameters(tempNode)) {
-      if (parameter.defaultValue !== undefined) {
-        defaultParameters[parameter.name] = parameter.defaultValue as JsonValue
-      }
-    }
-  }
+  // A new block carries the defaults its controls show, so what a person reads is
+  // what runs; an operation may read a missing value from elsewhere.
+  const declared = entry.contract
+    ? declaredParameters({ contract: entry.contract })
+    : []
+  // An empty default is not written: Theorem reads a node's own value ahead of a wired
+  // one, so an empty prompt here would silence the wire.
+  const defaults = declared.flatMap((parameter) =>
+    parameter.defaultValue === undefined ||
+    parameter.defaultValue === null ||
+    parameter.defaultValue === ''
+      ? []
+      : [[parameter.name, parameter.defaultValue]],
+  )
   return {
+    ...(defaults.length > 0 && { parameters: Object.fromEntries(defaults) }),
     id,
     block_id: entry.id,
     contract: entry.contract,
@@ -1184,9 +1201,6 @@ export function nodeFromEntry(
     outputs: entry.output_ports,
     bypassed: false,
     muted: false,
-    ...(Object.keys(defaultParameters).length > 0
-      ? { parameters: defaultParameters }
-      : {}),
     ...kindFields(entry),
     // A monitor sentinel records its conclusion under a target of its own.
     ...(entry.node_kind === 'sentinel' && entry.group === 'monitor'
@@ -1203,6 +1217,26 @@ export type Placement = {
 }
 
 /**
+ * The first of a block's ports Theorem lets this wire use, with its verdict. A block
+ * can take several kinds of input, and the one that fits need not be listed first;
+ * when none fits, the refusal is about the first.
+ */
+async function firstThatFits(
+  ports: Array<ProgramPort>,
+  judge: (port: ProgramPort) => Promise<EdgeVerdict>,
+): Promise<{ port: ProgramPort; verdict: EdgeVerdict } | undefined> {
+  let fallback: { port: ProgramPort; verdict: EdgeVerdict } | undefined
+  for (const port of ports) {
+    const verdict = await judge(port)
+    if (verdict.status === 'compatible') return { port, verdict }
+    if (verdict.status === 'undetermined' && fallback?.verdict.status !== 'undetermined')
+      fallback = { port, verdict }
+    fallback ??= { port, verdict }
+  }
+  return fallback
+}
+
+/**
  * The connections a placement would make, judged by Theorem. All of them land or none
  * do: a refused splice leaves the wire it would have replaced in place.
  */
@@ -1216,76 +1250,37 @@ async function judgeEdges(
   const stamp = crypto.randomUUID().slice(0, 8)
   const edges: Array<ProgramEdge> = []
   const verdicts: Record<string, EdgeVerdict> = {}
-  if (connect.from && node.inputs.length > 0) {
-    let matchedPort: ProgramPort | undefined
-    let matchedVerdict: EdgeVerdict | undefined
-    let fallbackVerdict: EdgeVerdict | undefined
-    for (const candidate of node.inputs) {
-      const verdict = await validateEdge(connect.from.port, candidate)
-      if (verdict.status === 'compatible') {
-        matchedPort = candidate
-        matchedVerdict = verdict
-        break
-      }
-      if (!matchedPort && verdict.status === 'undetermined') {
-        matchedPort = candidate
-        matchedVerdict = verdict
-      } else if (!fallbackVerdict) {
-        fallbackVerdict = verdict
-      }
-    }
-    if (!matchedPort || !matchedVerdict) {
-      return {
-        refused: {
-          message: fallbackVerdict ?? { status: 'mismatch' },
-          at: 'from',
-        },
-      }
-    }
-    const id = `${connect.from.node}-${node.id}-${stamp}`
-    verdicts[id] = matchedVerdict
+  const { from, to } = connect
+  const entry =
+    from &&
+    (await firstThatFits(node.inputs, (port) => validateEdge(from.port, port)))
+  if (from && entry) {
+    if (entry.verdict.status === 'mismatch')
+      return { refused: { message: entry.verdict, at: 'from' } }
+    const id = `${from.node}-${node.id}-${stamp}`
+    verdicts[id] = entry.verdict
     edges.push({
       id,
-      from_node: connect.from.node,
-      from_port: connect.from.port.id,
+      from_node: from.node,
+      from_port: from.port.id,
       to_node: node.id,
-      to_port: matchedPort.id,
+      to_port: entry.port.id,
     })
   }
-  if (connect.to && node.outputs.length > 0) {
-    let matchedPort: ProgramPort | undefined
-    let matchedVerdict: EdgeVerdict | undefined
-    let fallbackVerdict: EdgeVerdict | undefined
-    for (const candidate of node.outputs) {
-      const verdict = await validateEdge(candidate, connect.to.port)
-      if (verdict.status === 'compatible') {
-        matchedPort = candidate
-        matchedVerdict = verdict
-        break
-      }
-      if (!matchedPort && verdict.status === 'undetermined') {
-        matchedPort = candidate
-        matchedVerdict = verdict
-      } else if (!fallbackVerdict) {
-        fallbackVerdict = verdict
-      }
-    }
-    if (!matchedPort || !matchedVerdict) {
-      return {
-        refused: {
-          message: fallbackVerdict ?? { status: 'mismatch' },
-          at: 'to',
-        },
-      }
-    }
-    const id = `${node.id}-${connect.to.node}-${stamp}`
-    verdicts[id] = matchedVerdict
+  const exit =
+    to &&
+    (await firstThatFits(node.outputs, (port) => validateEdge(port, to.port)))
+  if (to && exit) {
+    if (exit.verdict.status === 'mismatch')
+      return { refused: { message: exit.verdict, at: 'to' } }
+    const id = `${node.id}-${to.node}-${stamp}`
+    verdicts[id] = exit.verdict
     edges.push({
       id,
       from_node: node.id,
-      from_port: matchedPort.id,
-      to_node: connect.to.node,
-      to_port: connect.to.port.id,
+      from_port: exit.port.id,
+      to_node: to.node,
+      to_port: to.port.id,
     })
   }
   return { edges, verdicts }
