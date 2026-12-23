@@ -65,4 +65,28 @@ describe('a code block preview', () => {
     expect(session.heads()).toEqual(heads)
     expect(blockView(session.doc, 'c').text).toBe('graph TD; A-->B')
   })
+
+  test('is given the lines of a multi-line source, as the page holds them, not the text with the breaks run together', async () => {
+    const source = 'graph TD\nA[Start] --> B{Choice}\nB --> C[End]'
+    const session = new PageSession(
+      A.change(createPage('host'), (doc) => {
+        createBlock(doc, 'c', { kind: 'mermaid', text: source }, null, { at: 'last' })
+        createBlock(doc, 'm', { kind: 'math', text: 'a\\\\\nb' }, null, { at: 'last' })
+      }),
+    )
+    const calls: Array<[string, string]> = []
+    const preview: CodePreview = (language, text) => {
+      calls.push([language, text])
+    }
+    const holder = document.createElement('div')
+    document.body.append(holder)
+    mounted = await mountPage({
+      session,
+      holder,
+      EditorJS: EditorJS as unknown as EditorFactory,
+      tools: { pageMermaid: { config: { preview } }, pageMath: { config: { preview } } },
+    })
+    expect(calls).toContainEqual(['mermaid', source])
+    expect(calls).toContainEqual(['math', 'a\\\\\nb'])
+  })
 })

@@ -76,6 +76,46 @@ export function svgNode(markup: string): Element | null {
   return document.importNode(root, true)
 }
 
+const OPENING = '[({'
+const CLOSING = '])}'
+
+/** One line's statements: `;` ends one unless it is inside a quote or a label's brackets. */
+function statements(line: string): string[] {
+  const found: string[] = []
+  let start = 0
+  let depth = 0
+  let quoted = false
+  for (let at = 0; at < line.length; at++) {
+    const char = line[at]!
+    if (char === '"') quoted = !quoted
+    else if (quoted) continue
+    else if (OPENING.includes(char)) depth++
+    else if (CLOSING.includes(char)) depth = Math.max(0, depth - 1)
+    else if (char === ';' && depth === 0) {
+      found.push(line.slice(start, at))
+      start = at + 1
+    }
+  }
+  found.push(line.slice(start))
+  return found
+}
+
+/**
+ * Mermaid with each statement on a line of its own. Mermaid itself takes `;` as the end of a statement
+ * (`graph TD; A --> B`); the renderer here reads only newlines, so a line with a `;` is split, and a line
+ * without one, a comment, and a diagram written one statement to a line are as they were.
+ */
+export function oneStatementPerLine(code: string): string {
+  return code
+    .split('\n')
+    .flatMap((line) => {
+      if (line.trimStart().startsWith('%%')) return [line]
+      const found = statements(line)
+      return found.length === 1 ? [line] : found.map((part) => part.trim()).filter((part) => part !== '')
+    })
+    .join('\n')
+}
+
 /** Draws a Mermaid diagram beside a `mermaid` block; any other language shows nothing. */
 export function mermaidPreview(
   render: (code: string) => Promise<string> = renderMermaidSvg,
@@ -84,7 +124,7 @@ export function mermaidPreview(
     language: MERMAID,
     className: 'page-code-preview--diagram',
     failure: 'This diagram could not be drawn',
-    draw: async (code) => svgNode(await render(code)),
+    draw: async (code) => svgNode(await render(oneStatementPerLine(code))),
   })
 }
 

@@ -2,7 +2,7 @@
 // that could run taken out, and only the latest draw of a box lands.
 import { describe, expect, test } from 'bun:test'
 import { renderMermaidSvg } from '@/components/assistant-ui/elements/mermaid-diagram'
-import { mathPreview, mermaidPreview, svgNode } from './code-preview'
+import { mathPreview, mermaidPreview, oneStatementPerLine, svgNode } from './code-preview'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -167,5 +167,33 @@ describe('the formula preview', () => {
   test('a command that would link out or run draws no link', async () => {
     const box = await drawn('\\href{javascript:alert(1)}{x} \\includegraphics{https://example.com/a.png}')
     expect(box.querySelector('a, img, script')).toBeNull()
+  })
+})
+
+describe('Mermaid written with semicolons', () => {
+  test('is split into one statement per line, as Mermaid reads it', () => {
+    expect(oneStatementPerLine('graph TD; A --> B')).toBe('graph TD\nA --> B')
+    expect(oneStatementPerLine('graph TD; A-->B; B-->C;')).toBe('graph TD\nA-->B\nB-->C')
+    expect(oneStatementPerLine('sequenceDiagram; Alice->>Bob: Hi; Bob-->>Alice: Hello')).toBe(
+      'sequenceDiagram\nAlice->>Bob: Hi\nBob-->>Alice: Hello',
+    )
+  })
+
+  test('keeps a semicolon inside a label, a quote or a comment, and leaves a diagram that has none as it is', () => {
+    expect(oneStatementPerLine('graph TD; A["a; b"] --> B[c; d]; B --> C')).toBe('graph TD\nA["a; b"] --> B[c; d]\nB --> C')
+    expect(oneStatementPerLine('graph TD\n%% one; two\nA --> B;')).toBe('graph TD\n%% one; two\nA --> B')
+    const plain = 'flowchart LR\n  A --> B\n\n  B --> C'
+    expect(oneStatementPerLine(plain)).toBe(plain)
+  })
+
+  test('is what the renderer is given', async () => {
+    const seen: string[] = []
+    const box = document.createElement('div')
+    mermaidPreview((code) => {
+      seen.push(code)
+      return Promise.resolve('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    })('mermaid', 'graph TD; A --> B', box)
+    await settle()
+    expect(seen).toEqual(['graph TD\nA --> B'])
   })
 })

@@ -4,6 +4,8 @@
 // `contenteditable` element holding the block's text (or none, for a divider), so the binding reads and
 // patches every editable kind the same way.
 
+import { fromElement } from './html.ts'
+
 /** The Editor.js tool names this binding registers, one per page kind it edits. */
 export type EditorTool =
   | 'paragraph'
@@ -218,7 +220,8 @@ export class CodeTool {
     let drawn: string | null = null
     const draw = () => {
       const language = this.element.dataset.language ?? ''
-      const text = this.element.textContent ?? ''
+      // The page's own reading of the element: a line break is a `<br>`, which `textContent` runs together.
+      const text = fromElement(this.element).text
       if (drawn === `${language}\u0000${text}`) return
       drawn = `${language}\u0000${text}`
       preview(language, text, box)
