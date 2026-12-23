@@ -217,8 +217,14 @@ export async function startStandIns() {
 /**
  * Starts the provider, the engine and the UI, and sets UI_ORIGIN: import media-lib after
  * this. Every line the script prints from here on is labelled. All stop when it exits.
+ *
+ * `outbound` is for a script that sends the engine's traffic through a proxy of its own
+ * (media-guard.mjs): `proxy` is its address, `noProxy` the hosts that skip it, and `host`
+ * the name the stand-ins are reached by. With `live` the engine is given a real provider
+ * instead of the stand-ins: `live.env` goes to the engine and to no other process, and
+ * `live.chat` is the catalog row (and `live.chatModel` its `provider/model`) it chats with.
  */
-export async function startStack({ name, serverPort, uiPort, chat }) {
+export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
   const say = console.log
   const label = chat
     ? 'stand-in provider and chat model |'
@@ -267,6 +273,9 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
     throw new Error(`nothing answers at ${url}; see ${home}`)
   }
 
+  const live = outbound?.live
+  const host = outbound?.host ?? '127.0.0.1'
+  const proxyUrl = outbound?.proxy ?? `http://127.0.0.1:${proxyPort}`
   const serverEnv = {
     PATH: '/usr/bin:/bin',
     HOME: join(home, 'home'),
@@ -277,26 +286,34 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
     RUSTY_RED_DATA_DIR: join(home, 'data'),
     RUSTY_RED_REQUIRE_AUTH: 'true',
     RUSTY_RED_API_TOKENS: `${token}=tenant:media-standin|tenant:read|tenant:write|graph:read|graph:write|models:invoke`,
-    THEOREM_IMAGE_ENDPOINT: `http://127.0.0.1:${providerPort}/api/v1/chat/completions`,
-    THEOREM_IMAGE_API_KEY: 'test-key',
+    ...(live
+      ? {}
+      : {
+          THEOREM_IMAGE_ENDPOINT: `http://${host}:${providerPort}/api/v1/chat/completions`,
+          THEOREM_IMAGE_API_KEY: 'test-key',
+        }),
     THEOREM_DISABLE_KEYCHAIN: '1',
-    HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
-    HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
-    NO_PROXY: '127.0.0.1,localhost',
+    HTTPS_PROXY: proxyUrl,
+    HTTP_PROXY: proxyUrl,
+    NO_PROXY: outbound?.noProxy ?? '127.0.0.1,localhost',
+    ...live?.env,
   }
   // A chat model the deployment points at its own address: a user catalog row, pinned.
   if (chat) {
     const catalog = join(home, 'models.json')
+    const row = live?.chat ?? {
+      provider: CHAT.provider,
+      model_id: CHAT.model,
+      endpoint: `http://${host}:${chatPort}/v1`,
+      credential_ref: 'env:STANDIN_CHAT_KEY',
+    }
     writeFileSync(
       catalog,
       JSON.stringify({
         models: {
-          [CHAT.provider]: {
-            [CHAT.model]: {
-              provider: CHAT.provider,
-              model_id: CHAT.model,
-              endpoint: `http://127.0.0.1:${chatPort}/v1`,
-              credential_ref: 'env:STANDIN_CHAT_KEY',
+          [row.provider]: {
+            [row.model_id]: {
+              ...row,
               request_shape: 'openai_chat_completions',
               // Without it the engine offers the model no tools.
               native_tools: true,
@@ -309,8 +326,9 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
     )
     Object.assign(serverEnv, {
       THEOREM_MODELS_JSON: catalog,
-      THEOREMWEB_CHAT_MODEL: `${CHAT.provider}/${CHAT.model}`,
-      STANDIN_CHAT_KEY: 'test-key',
+      THEOREMWEB_CHAT_MODEL:
+        live?.chatModel ?? `${CHAT.provider}/${CHAT.model}`,
+      ...(live ? {} : { STANDIN_CHAT_KEY: 'test-key' }),
     })
   }
   const startServer = async () => {
@@ -342,6 +360,8 @@ export async function startStack({ name, serverPort, uiPort, chat }) {
   await answering(`${process.env.UI_ORIGIN}/`)
 
   return {
+    /** Where the engine's and the UI's logs are kept. */
+    home,
     /** Kills the engine where it stands, as a crash would; its data stays. */
     killServer: () => server.kill('SIGKILL'),
     async startServer() {
