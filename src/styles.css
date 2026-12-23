@@ -2535,38 +2535,38 @@
   color: var(--notes-body);
   font-family: var(--font-notes-body);
 }
-.theorem-note.note-engine [data-kind='heading'] {
+.theorem-note.note-engine :is([data-kind='heading'], .ce-header) {
   color: var(--notes-ink);
   font-family: var(--font-notes-display);
   font-weight: 750;
   letter-spacing: -0.025em;
   line-height: 1.25;
 }
-.theorem-note.note-engine [data-kind='heading'][data-level='1'] {
+.theorem-note.note-engine :is([data-kind='heading'], .ce-header)[data-level='1'] {
   margin-block: 24px 0;
   font-size: 2.375em;
   line-height: 1.184;
   letter-spacing: -0.04em;
 }
-.theorem-note.note-engine [data-kind='heading'][data-level='2'] {
+.theorem-note.note-engine :is([data-kind='heading'], .ce-header)[data-level='2'] {
   padding-top: 8px;
   color: var(--notes-strong);
   font-size: 1.5625em;
   line-height: 1.28;
 }
-.theorem-note.note-engine [data-kind='heading'][data-level='3'] {
+.theorem-note.note-engine :is([data-kind='heading'], .ce-header)[data-level='3'] {
   color: var(--notes-strong);
   font-size: 1.25em;
   font-weight: 700;
   letter-spacing: -0.015em;
 }
-.theorem-note.note-engine [data-kind='quote'] {
+.theorem-note.note-engine :is([data-kind='quote'], .page-quote) {
   margin-block: 8px;
   border-inline-start: 3px solid var(--line-separator);
   padding-inline-start: 16px;
   color: var(--ink-muted);
 }
-.theorem-note.note-engine [data-kind='code'] {
+.theorem-note.note-engine :is([data-kind='code'], .page-code) {
   white-space: pre-wrap;
   border-radius: var(--radius-md);
   background: var(--surface-frame);
@@ -2574,12 +2574,59 @@
   font-family: var(--font-mono);
   font-size: 0.875em;
 }
-.theorem-note.note-engine [data-kind='divider'] {
+.theorem-note.note-engine :is([data-kind='divider'], .page-divider) {
   padding-block: 12px;
 }
-.theorem-note.note-engine [data-kind='divider'] hr {
+.theorem-note.note-engine :is([data-kind='divider'], .page-divider) hr {
   border: 0;
   border-top: 1px solid var(--line-separator);
+}
+/* The page's own blocks (Editor.js's header, the page's lists) in the same faces. Editor.js pads a header
+   and Tailwind's reset sizes it as text, so a level takes its step here: a heading belongs to what follows
+   it, with more room above than below, and none above the first block. */
+.note-page-holder .ce-header {
+  margin: 0;
+  padding: 0;
+}
+.theorem-note.note-engine .ce-header[data-level='1'] {
+  margin-block-start: 24px;
+}
+.theorem-note.note-engine .ce-header[data-level='2'] {
+  margin-block-start: 16px;
+}
+.theorem-note.note-engine .ce-header[data-level='3'] {
+  margin-block-start: 12px;
+}
+.theorem-note.note-engine .ce-header:is([data-level='4'], [data-level='5'], [data-level='6']) {
+  margin-block-start: 8px;
+  color: var(--notes-strong);
+  font-family: var(--font-notes-display);
+  font-size: 1.0625em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.5;
+}
+.note-page-holder .ce-block:first-child .ce-header {
+  margin-block-start: 0;
+}
+/* A list of the page: the browser's own markers, in the composer's quiet ink, hung in the margin of the
+   text rather than stored in it. */
+.theorem-note.note-engine .page-list {
+  margin-block: 0;
+  padding-inline-start: 1.5em;
+}
+.theorem-note.note-engine ul.page-list {
+  list-style: disc outside;
+}
+.theorem-note.note-engine ol.page-list {
+  list-style: decimal outside;
+}
+.theorem-note.note-engine .page-list > li {
+  padding-inline-start: 0.25em;
+}
+.theorem-note.note-engine .page-list > li::marker {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
 }
 /* A list's lines are one block: the newline between items is the model's own
    line break, and the marker is drawn rather than stored. */
@@ -2628,19 +2675,19 @@
 .theorem-note.note-engine [data-mark~='strike'] {
   text-decoration: line-through;
 }
-.theorem-note.note-engine [data-mark~='code'] {
+.theorem-note.note-engine :is([data-mark~='code'], code.inline-code) {
   border-radius: 3px;
   background: var(--surface-frame);
   padding: 0.1em 0.3em;
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
-.theorem-note.note-engine [data-mark~='highlight'] {
+.theorem-note.note-engine :is([data-mark~='highlight'], mark) {
   border-radius: 3px;
   background: var(--redwood-container);
   color: var(--redwood-ink);
 }
-.theorem-note.note-engine [data-mark~='link'] {
+.theorem-note.note-engine :is([data-mark~='link'], .note-page-holder [contenteditable='true'] a[href]) {
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -2969,6 +3016,10 @@
 /* A wide formula or diagram scrolls in its own box, never the note. */
 .page-code-preview {
   overflow-x: auto;
+}
+/* Code, a formula's source and a diagram's source are boxes: two in a row do not touch (a callout has the same 4px). */
+.page-code-block {
+  margin-block: 4px;
 }
 
 /* A live object (a collection, a saved query, an embedded page) is its card, never the JSON that holds it.

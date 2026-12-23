@@ -6,6 +6,8 @@
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as A from '@automerge/automerge'
+import { createHash } from 'node:crypto'
+import { createBlock, createPage } from '../../packages/automerge-editorjs/src/page.ts'
 import { UI } from './config.mjs'
 import { check, finish, open, READ, SHOTS } from './lib.mjs'
 
@@ -571,6 +573,100 @@ async function canvasCards() {
 
 
 
+
+// ── How the blocks look: a page with every text kind, measured by what is painted ───────────────────────
+/** A page made through the documents API, as another writer's would be: the page itself, not what a person types. */
+async function seededPage(title, blocks) {
+  let doc = createPage('looks')
+  doc = A.change(doc, (d) => {
+    for (const [id, block, parent] of blocks) createBlock(d, id, block, parent ?? null, { at: 'last' })
+    A.mark(d, ['blocks', 'marks', 'richText'], { start: 6, end: 10, expand: 'none' }, 'code', true)
+    A.mark(d, ['blocks', 'marks', 'richText'], { start: 15, end: 24, expand: 'none' }, 'highlight', true)
+    A.mark(d, ['blocks', 'marks', 'richText'], { start: 31, end: 35, expand: 'none' }, 'link', 'https://example.com/page')
+  })
+  const bytes = A.save(doc)
+  const bootstrap = await (await s.context.request.get(`${UI}/api/chat/v1/bootstrap`, READ)).json()
+  const key = crypto.randomUUID()
+  const made = await s.context.request.post(`${UI}/api/documents/v2/documents`, {
+    headers: { 'content-type': 'application/json', 'X-CSRF-Token': bootstrap.csrfToken, 'Idempotency-Key': key },
+    data: { schema: 'theorem-document/2', idempotencyKey: key, body: { title, documentKind: 'authored', canonical: { placement: 'inline', bytesBase64: Buffer.from(bytes).toString('base64'), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` }, markdownProjection: '' } },
+    ...READ,
+  })
+  const body = await made.json()
+  return (body.document ?? body.summary ?? body).documentId
+}
+
+let looksId
+async function blockLooks(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  looksId ??= await seededPage('Block looks', [
+    ...[1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, { kind: 'heading', text: `Heading ${level}`, attrs: { level } }]),
+    ['marks', { kind: 'paragraph', text: 'Plain code and highlight, then link words follow on.' }],
+    ['ul', { kind: 'list', text: 'First bullet\nSecond bullet', attrs: { style: 'unordered' } }],
+    ['nested', { kind: 'list', text: 'A nested bullet', attrs: { style: 'unordered' } }, 'ul'],
+    ['ol', { kind: 'list', text: 'First step\nSecond step', attrs: { style: 'ordered' } }],
+    ['q', { kind: 'quote', text: 'A quoted line that is long enough to wrap onto a second line when the column is narrow, so the rule shows.' }],
+    ['cd', { kind: 'code', text: 'const x = 1\nconsole.log(x)', attrs: { language: 'js' } }],
+    ['ma', { kind: 'math', text: 'a\\\\\nb' }],
+    ['mm', { kind: 'mermaid', text: 'graph TD\nA[Start] --> B{Choice}\nB --> C[End]' }],
+    ['dv', { kind: 'divider' }],
+    ['after', { kind: 'paragraph', text: 'After the divider.' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(looksId)}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('[data-note-engine]:visible .ce-block').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(2500)
+  await look(size, scheme)
+  const painted = await page.evaluate(() => {
+    // The seeded blocks are found by the ids they were made with: another open note has none of them.
+    const root = document.querySelector('.ce-block[data-id="h1"]')?.closest('[data-note-engine]') ?? document
+    const one = (selector) => root.querySelector(selector)
+    const style = (el) => getComputedStyle(el)
+    const rect = (el) => el.getBoundingClientRect()
+    const opaque = (colour) => !/^rgba?\(\d+, \d+, \d+, 0\)$|^transparent$/.test(colour)
+    const text = (el) => { const range = document.createRange(); range.selectNodeContents(el.firstChild.nodeType === 3 ? el.firstChild : el); return range.getBoundingClientRect() }
+    const at = (id) => root.querySelector(`.ce-block[data-id="${id}"]`)
+    const px = (el, property) => parseFloat(style(el)[property])
+    const para = at('after')?.querySelector('[contenteditable]')
+    const heading = (n) => at(`h${n}`)?.querySelector('[contenteditable]')
+    const li = at('ul')?.querySelector('li')
+    const nestedLi = at('nested')?.querySelector('li')
+    const olLi = at('ol')?.querySelector('li')
+    const quote = at('q')?.querySelector('blockquote')
+    const codes = [...root.querySelectorAll('pre')]
+    const divider = at('dv')?.querySelector('hr')
+    const inlineCode = at('marks')?.querySelector('code')
+    const mark = at('marks')?.querySelector('mark')
+    const link = at('marks')?.querySelector('a')
+    return {
+      sizes: [1, 2, 3, 4, 5, 6].map((n) => heading(n) && px(heading(n), 'fontSize')),
+      body: para && px(para, 'fontSize'),
+      bulletType: li && style(li).listStyleType,
+      bulletStart: li && text(li).left - text(para).left,
+      numberType: olLi && style(olLi).listStyleType,
+      nestedIndent: nestedLi && text(nestedLi).left - text(li).left,
+      quoteRule: quote && { width: px(quote, 'borderInlineStartWidth'), painted: style(quote).borderInlineStartStyle !== 'none' && opaque(style(quote).borderInlineStartColor), inset: text(quote).left - text(para).left },
+      codeGround: codes.map((el) => ({ painted: opaque(style(el).backgroundColor), pad: px(el, 'paddingLeft'), font: style(el).fontFamily })),
+      codeGap: codes.length > 1 ? rect(codes[1]).top - rect(codes[0]).bottom : null,
+      dividerRule: divider && px(divider, 'borderTopWidth'),
+      inlineCode: inlineCode && opaque(style(inlineCode).backgroundColor),
+      highlight: mark && style(mark).backgroundColor,
+      link: link && style(link).textDecorationLine,
+      diagram: [...root.querySelectorAll('svg text, svg tspan')].map((t) => t.textContent.trim()).filter(Boolean),
+      sourceLines: codes.map((el) => el.innerText.split('\n').length),
+    }
+  })
+  check(`9 headings step down from level 1 to 4 and a level 4 is larger than the text (${tag})`, painted.sizes.slice(0, 4).every((v, i, all) => i === 0 || v < all[i - 1]) && painted.sizes[3] > painted.body, JSON.stringify(painted.sizes))
+  check(`9 a bullet list is drawn with a marker, set in from the text edge (${tag})`, painted.bulletType === 'disc' && painted.bulletStart >= 16, `${painted.bulletType}, text ${painted.bulletStart}px in`)
+  check(`9 a numbered list is drawn with numbers (${tag})`, painted.numberType === 'decimal', String(painted.numberType))
+  check(`9 a block nested under a list steps in (${tag})`, painted.nestedIndent >= 16, `${painted.nestedIndent}px`)
+  check(`9 a quote has a painted rule and its text stands in from it (${tag})`, painted.quoteRule?.painted && painted.quoteRule.width >= 2 && painted.quoteRule.inset >= 12, JSON.stringify(painted.quoteRule))
+  check(`9 code, a formula's source and a diagram's source each have a ground, in a monospace face, not touching one another (${tag})`, painted.codeGround.length === 3 && painted.codeGround.every((c) => c.painted && c.pad >= 8 && /mono/i.test(c.font)) && painted.codeGap >= 2, JSON.stringify([painted.codeGround, painted.codeGap]))
+  check(`9 a divider draws a rule (${tag})`, painted.dividerRule >= 1, String(painted.dividerRule))
+  check(`9 inline code has a ground, a highlight is not the browser's yellow, a link is underlined (${tag})`, painted.inlineCode && painted.highlight !== 'rgb(255, 255, 0)' && painted.link === 'underline', JSON.stringify([painted.inlineCode, painted.highlight, painted.link]))
+  check(`9 a three-line diagram and a two-line formula keep their lines, and the diagram is drawn (${tag})`, painted.sourceLines[2] === 3 && painted.sourceLines[1] === 2 && ['Start', 'Choice', 'End'].every((word) => painted.diagram.includes(word)), JSON.stringify([painted.sourceLines, painted.diagram]))
+  await shot('9-looks', size, scheme)
+}
+
 // Widths in order, the phone last: the shell keeps the layout it was given at 390 when it is made wide again.
 async function widths() {
   // A note nobody has written in, on a desktop (a phone's toolbar has no New on screen: the shell's part).
@@ -584,6 +680,7 @@ async function widths() {
       if (wanted('focus')) await writtenTextHasNoRing(size, scheme)
       if (wanted('handles')) await handles(size, scheme)
       if (wanted('cards')) await blockCards(size, scheme)
+      if (wanted('looks')) await blockLooks(size, scheme)
     }
   }
 }
@@ -788,6 +885,6 @@ async function typingReachesTheServer() {
 // The canvas first (it keeps its own pans and zooms), the phone width last.
 if (wanted('canvas')) await canvasCards()
 if (wanted('typing')) await typingReachesTheServer()
-if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()
+if (['toolbar', 'focus', 'handles', 'cards', 'looks'].some(wanted)) await widths()
 
 await finish(s)
