@@ -487,7 +487,7 @@ test('a refused Empty Trash that removed every note still says why', async () =>
       .querySelector('nav[aria-label="Trash"]')
       ?.textContent.includes('The Trash is empty.'),
   )
-  expect(document.querySelector('[role="alert"]')?.textContent).toStartWith(
-    'Some notes may already be gone. Theorem has reached its storage limit',
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Theorem reported that it has reached its storage limit, but the Trash was emptied.',
   )
 })

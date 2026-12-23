@@ -357,6 +357,12 @@ test.each([
     trash: [listed('doc:1')],
     gone: false,
   },
+  {
+    name: 'fails to read for another reason and is not listed',
+    read: () => Response.json({ title: 'Unavailable' }, { status: 503 }),
+    trash: [listed('doc:2')],
+    gone: false,
+  },
 ])(
   'after a refused Delete forever, a note that $name is treated accordingly',
   async ({ read, trash, gone }) => {
@@ -431,7 +437,12 @@ test.each([
       expect(dialog.textContent).toContain(
         offered ? 'Notes still in the Trash' : 'Nothing is left in the Trash.',
       )
-      expect(dialog.querySelector('[role=alert]')).toBeTruthy()
+      // No "try again" beside a dialog that says there is nothing left.
+      const alert = dialog.querySelector('[role=alert]')!.textContent
+      expect(alert.includes('try again')).toBe(offered)
+      expect(dialog.querySelector('[aria-live=polite]')?.textContent).toContain(
+        offered ? 'Notes still in the Trash' : 'Nothing is left in the Trash.',
+      )
     } finally {
       restore()
     }

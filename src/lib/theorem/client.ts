@@ -365,7 +365,7 @@ function explainStorageCapacity(
     return 'The server ran out of storage while processing this request. Retry after server storage capacity is restored. Code: chat_store_error / chunk_store_journal_io.'
   }
   if (detail && STORAGE_LIMIT_DETAIL.test(detail)) {
-    return 'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES and restart the server.'
+    return "Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. If you run it yourself, the limit is the memory allowed to each account: raise RUSTY_RED_TENANT_MEMORY_QUOTA_BYTES, or the account's own limit in RUSTY_RED_TENANT_CONFIG_PATH or RUSTY_RED_TENANT_CONFIG_JSON if it has one, which wins. Then restart the server."
   }
   return detail
 }

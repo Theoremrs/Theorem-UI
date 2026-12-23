@@ -18,6 +18,13 @@ import {
   useEmptyTrash,
 } from '@/lib/theorem/notes-index/history'
 
+/** Why the request was refused, when nothing is left to try it on. */
+function spentError(error: unknown) {
+  return isStorageLimit(error)
+    ? 'Theorem reported that it has reached its storage limit, but the Trash was emptied.'
+    : 'The server reported an error, but the Trash was emptied.'
+}
+
 function Confirm({
   open,
   onOpenChange,
@@ -48,11 +55,15 @@ function Confirm({
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{children}</AlertDialogDescription>
+          {/* Polite, so the change to "nothing is left" is read out. */}
+          <AlertDialogDescription aria-live="polite">
+            {children}
+          </AlertDialogDescription>
           {Boolean(error) && (
             <p role="alert" className="text-xs text-error-ink">
-              {isStorageLimit(error) && `${partial} `}
-              {describeError(error, 'document')}
+              {spent
+                ? spentError(error)
+                : `${isStorageLimit(error) ? `${partial} ` : ''}${describeError(error, 'document')}`}
             </p>
           )}
         </AlertDialogHeader>
