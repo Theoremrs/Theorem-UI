@@ -13,7 +13,7 @@
 import { safeHref } from '@theorem/automerge-editorjs'
 import type { HeldEdit } from '@theorem/automerge-editorjs'
 import mime from 'mime'
-import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ExecuteResult } from 'editorjs-cn/controller'
@@ -134,6 +134,12 @@ const text = (value: unknown): string =>
  * Enter, and when the page is flushed: only when it changed. It tells the page about its text while it holds
  * some not yet written (`page-hold-edit`), so the page counts it as unsaved and writes it with the rest.
  */
+/**
+ * The field the person was typing in when the page redrew its block (an undo, another writer): Editor.js draws
+ * the block again, which makes a new input, and the caret goes back to the one that stands for it.
+ */
+let returning: string | null = null
+
 function FieldInput({
   value,
   label,
@@ -166,6 +172,20 @@ function FieldInput({
       latest.current.onCommit(next)
     },
   })
+  // A field made while the person was in its twin (same label) takes their place and caret.
+  useEffect(() => {
+    const field = input.current
+    if (returning !== label || field === null) return
+    const active = document.activeElement
+    if (active !== null && active !== document.body) return
+    returning = null
+    const timer = setTimeout(() => {
+      if (!field.isConnected) return
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [label])
   return (
     <input
       ref={input}
@@ -182,13 +202,25 @@ function FieldInput({
         )
       }
       onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Enter') {
+          returning = null
+          event.currentTarget.blur()
+        }
         if (event.key === 'Escape') {
+          returning = null
           event.currentTarget.value = value
           event.currentTarget.blur()
         }
       }}
-      onBlur={() => source.current.flush()}
+      onFocus={() => {
+        returning = label
+      }}
+      onBlur={(event) => {
+        // Left for another field or control: not coming back. (A block redrawn under the person drops the focus
+        // with nothing taking it, as does a click on the page's blank.)
+        if (event.relatedTarget !== null) returning = null
+        source.current.flush()
+      }}
     />
   )
 }

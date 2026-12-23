@@ -114,6 +114,7 @@ const SCENES = [
   { name: 'slash-diagram', scene: 'plain', keys: [T('/diagram'), K('Enter')], first: 'mermaid' },
   { name: 'slash-heading', scene: 'plain', keys: [T('/heading'), K('Enter')], first: 'heading' },
   { name: 'paste-rich', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<meta charset="utf-8"><b>bold</b> and <i>it</i> <a href="https://example.com/a">link</a>', plain: 'bold and it link' } }, literal: ['x bold and it link'], marked: 'bold 2-6, italic 11-13, link 14-18' },
+  { name: 'table-cell-undo', scene: 'plain', setup: [T('/table'), K('Enter'), { click: 'table input' }], keys: [T('abc')], then: { steps: ['ControlOrMeta+Z', 'ControlOrMeta+Shift+Z'], type: 'Z' }, fields: '"rows":[["abcZ"' },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -268,6 +269,15 @@ async function run(context, spec, mode) {
       }
     }, spec.then.word)
     await page.locator(`[data-item-name="${spec.then.button}"]`).first().click()
+  }
+  if (spec.then?.steps !== undefined) {
+    // Keys pressed after the page has written what was typed, one at a time, each given time to be written.
+    for (const step of spec.then.steps) {
+      await settled(page)
+      await page.keyboard.press(step)
+      await sleep(1500)
+    }
+    if (spec.then.type !== undefined) await page.keyboard.type(spec.then.type, { delay: 30 })
   }
   if (spec.then?.paste !== undefined) {
     // What a copy from a web page puts on the clipboard (the page's own markup and the plain words), pasted by key.

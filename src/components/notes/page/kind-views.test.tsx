@@ -197,6 +197,42 @@ describe("Notes' own kinds in the page editor", () => {
     await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[0] === 'Grace', { timeout: 5000 })
   })
 
+  test('a cell follows the page once what was typed in it is written, keeps the caret, and the text of a neighbour survives another writer', async () => {
+    const { server, container, deps } = await open()
+    const opened = await openPageDocument(DOCUMENT, deps)
+    const cells = () => [...view(container, 'tbl')!.querySelectorAll<HTMLInputElement>('td input')]
+    const type = async (cell: HTMLInputElement, text: string) =>
+      act(async () => {
+        cell.focus()
+        cell.value = text
+        cell.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    await type(cells()[0]!, 'a')
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[0] === 'a', { timeout: 5000 })
+    // Another writer (another tab, an undo) makes it "b": the field shows that, and its blur writes nothing back.
+    const other = (cell: number, text: string) =>
+      opened.owner.edit('another writer', (session) => {
+        const grid = tableRows(blockView(session.doc, 'tbl').attrs.rows).map((line) => [...line])
+        grid[1]![cell] = text
+        session.setAttrs('tbl', { rows: grid }, opened.capabilities)
+      })
+    act(() => void other(0, 'b'))
+    await waitFor(() => cells()[0]!.value === 'b', { timeout: 5000 })
+    // The field was being typed in: the page's change (an undo) redraws it, and the caret is still in it.
+    await waitFor(() => document.activeElement === cells()[0], { timeout: 5000 })
+    act(() => cells()[0]!.blur())
+    await new Promise((done) => setTimeout(done, 100))
+    expect(tableRows(blockView(opened.session.doc, 'tbl').attrs.rows)[1]).toEqual(['b', '36'])
+    // A neighbour's text, once written, is in the grid another writer changes: it is never put back as it was.
+    await type(cells()[1]!, 'x')
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[1] === 'x', { timeout: 5000 })
+    act(() => void other(0, 'c'))
+    await waitFor(() => cells()[0]!.value === 'c', { timeout: 5000 })
+    await waitFor(() => tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]?.[0] === 'c', { timeout: 5000 })
+    expect(tableRows(blockView(server.doc, 'tbl').attrs.rows)[1]).toEqual(['c', 'x'])
+    expect(cells()[1]!.value).toBe('x')
+  }, 20000)
+
   test('adding a row builds on the grid the page holds, not the one first drawn', async () => {
     const { server, container, deps } = await open()
     // The editor's own open page: what another writer in this tab (a highlight, a restore) changes.
