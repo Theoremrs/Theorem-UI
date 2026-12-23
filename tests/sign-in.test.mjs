@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test'
-import { sealData, unsealData } from 'iron-session'
+import { getIronSession, sealData, unsealData } from 'iron-session'
 import { safeReturnTo } from '../src/lib/theorem/auth-navigation.ts'
 
 const cookies = new Map()
@@ -33,6 +33,8 @@ let grantedScope
 let issued = 0
 // Set to have the fake issuer's token carry no refresh token.
 let withoutRefreshToken
+// Makes the fake issuer's access tokens longer.
+let padding
 // Who the fake issuer's next token is for.
 let person
 // Set by `later`: the issuer's next token answer waits for it.
@@ -53,7 +55,7 @@ const tokenAnswer = () => {
   if (lastGrant.get('code') === 'expired-code')
     return Response.json({ error: 'invalid_grant' }, { status: 400 })
   return Response.json({
-    access_token: `${person}-access`,
+    access_token: `${person}-access${padding}`,
     refresh_token: withoutRefreshToken
       ? undefined
       : `${person}-refresh-${++issued}`,
@@ -151,6 +153,7 @@ beforeEach(() => {
   grantedScope = undefined
   withoutRefreshToken = false
   person = 'test'
+  padding = ''
   deviceCode = 'device-secret'
   held = undefined
   deviceAnswer = 'authorization_pending'
@@ -571,11 +574,12 @@ test('a code outlives a Theorem that cannot be reached', async () => {
   })
 })
 
-test('a refused code says so and forgets the device code', async () => {
+test('a refused code says so and writes nothing', async () => {
   await startCodeSignIn('/')
+  const held = cookies.get('theorem_session')
   deviceAnswer = 'access_denied'
   expect(await pollCodeSignIn()).toEqual({ status: 'denied' })
-  expect(await pollCodeSignIn()).toEqual({ status: 'expired' })
+  expect(cookies.get('theorem_session')).toBe(held)
   expect(await personBearer()).toBeUndefined()
 })
 
@@ -690,6 +694,141 @@ test('a session from before sessions had ids is read, refreshed and replaced', a
   expect(cookies.get('theorem_session')).not.toBe(sealed)
 
   await signInAs('grace')
-  expect(cookies.has('theorem_session')).toBe(false)
+  // `<name>` now only marks which id holds. A version before ids reads it as
+  // signed out.
+  const marker = await unsealData(cookies.get('theorem_session'), { password })
+  expect(marker).toEqual({
+    markerFor: cookies.get('theorem_session.current'),
+  })
   expect(await personBearer()).toBe('grace-access')
+})
+
+/**
+ * A version from before session ids: it reads and writes `theorem_session`
+ * alone, keeps fields it does not know, sets an access token on sign-in and
+ * drops the cookie on sign-out.
+ */
+const olderSession = () =>
+  getIronSession(
+    { read: (name) => cookies.get(name), write: store },
+    { cookieName: 'theorem_session', password, ttl: 30 * 24 * 60 * 60 },
+  )
+const olderSignIn = async (name, expiresAt = Date.now() / 1000 + 3600) => {
+  const older = await olderSession()
+  Object.assign(older, {
+    accessToken: `${name}-access`,
+    refreshToken: `${name}-refresh-${++issued}`,
+    scope:
+      'run:read run:write models:invoke graph:read graph:write agency:approve',
+    expiresAt: Math.floor(expiresAt),
+  })
+  await older.save()
+}
+const olderSignOut = async () => (await olderSession()).destroy()
+
+test('rolled back with no sign-in or sign-out, the session is kept', async () => {
+  await signInAs('alice')
+  expect((await olderSession()).accessToken).toBeUndefined()
+  expect(await personBearer()).toBe('alice-access')
+})
+
+test('after a rollback, the older version’s sign-in is the one kept', async () => {
+  await signInAs('alice')
+  await olderSignIn('bob')
+  expect(await personBearer()).toBe('bob-access')
+})
+
+test('after a rollback, the older version’s sign-out holds', async () => {
+  await signInAs('alice')
+  await olderSignOut()
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('after a rollback, a sign-in and sign-out on the older version hold', async () => {
+  await signInAs('alice')
+  await olderSignIn('bob')
+  await olderSignOut()
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('a session from the older version does not come back over a later sign-in', async () => {
+  await signInAs('alice')
+  await olderSignIn('bob', 1)
+  person = 'bob'
+  const arrive = await later(() => personBearer())
+  await signInAs('grace')
+  expect(await arrive()).toBe('bob-access')
+  expect(await personBearer()).toBe('grace-access')
+})
+
+/** A refresh from before any id, landing after Grace signed in. */
+const lateRefreshBeforeIds = async () => {
+  await olderSignIn('ada', 1)
+  person = 'ada'
+  const arrive = await later(() => personBearer())
+  await signInAs('grace')
+  await arrive()
+}
+
+test('a late write over the marker hides no older version’s sign-in', async () => {
+  await lateRefreshBeforeIds()
+  expect(await personBearer()).toBe('grace-access')
+  await olderSignIn('bob')
+  expect(await personBearer()).toBe('bob-access')
+})
+
+test('a code sign-in keeps an access token of 2,650 characters', async () => {
+  // Near the most a browser sign-in can keep in one cookie. The issuer names
+  // what it granted, and its device code is as long as a real one.
+  padding = 'x'.repeat(2650 - 'test-access'.length)
+  grantedScope =
+    'run:read run:write models:invoke graph:read graph:write agency:approve'
+  deviceCode = `device_${'d'.repeat(32)}`
+  await signInWithCode()
+  expect((await personBearer()).length).toBe(2650)
+})
+
+for (const order of ['approved', 'refused'])
+  test(`two code tabs, the ${order} poll answered first, still sign in`, async () => {
+    await startCodeSignIn('/')
+    person = 'code'
+    deviceAnswer = 'approved'
+    const approved = await later(pollCodeSignIn)
+    deviceAnswer = 'invalid_grant'
+    const refused = await later(pollCodeSignIn)
+    for (const arrive of order === 'approved'
+      ? [approved, refused]
+      : [refused, approved])
+      await arrive()
+    expect(await pollCodeSignIn()).toEqual({
+      status: 'signed_in',
+      returnTo: '/',
+    })
+    expect(await personBearer()).toBe('code-access')
+  })
+
+test('pointing `current` back after sign-out selects no leftover session', async () => {
+  await signInAs('ada')
+  const id = cookies.get('theorem_session.current')
+  await expireAccess()
+  const arrive = await later(() => personBearer())
+  await signOut()
+  await arrive()
+  expect(cookies.has(`theorem_session.${id}`)).toBe(true)
+  cookies.set('theorem_session.current', id)
+  expect(await personBearer()).toBeUndefined()
+})
+
+test('an id no sign-in made selects no cookie', async () => {
+  // What is in `<name>` after this would be trusted with any id.
+  await lateRefreshBeforeIds()
+  cookies.set(
+    'theorem_session.made-up',
+    await sealData(
+      { ...(await stored()), accessToken: 'made-up-access' },
+      { password },
+    ),
+  )
+  cookies.set('theorem_session.current', 'made-up')
+  expect(await personBearer()).toBe('ada-access')
 })
