@@ -146,6 +146,8 @@ interface Returning {
   readonly input: HTMLInputElement
   start: number
   end: number
+  /** The caret was at the end of the text: it is at the end of what the field shows next (an undo, a redo). */
+  atEnd: boolean
   /** When the person's focus went (null while the field still has it). */
   lostAt: number | null
 }
@@ -291,7 +293,8 @@ function FieldInput({
       forgetReturning()
       field.focus()
       const at = (n: number) => Math.min(n, field.value.length)
-      field.setSelectionRange(at(lost.start), at(lost.end))
+      if (lost.atEnd) field.setSelectionRange(field.value.length, field.value.length)
+      else field.setSelectionRange(at(lost.start), at(lost.end))
     }
     timer = setTimeout(place, 0)
     return () => clearTimeout(timer)
@@ -338,6 +341,7 @@ function FieldInput({
           input: field,
           start: field.selectionStart ?? field.value.length,
           end: field.selectionEnd ?? field.value.length,
+          atEnd: (field.selectionEnd ?? field.value.length) >= field.value.length,
           lostAt: null,
         }
       }}
@@ -349,6 +353,7 @@ function FieldInput({
         else if (returning?.input === field) {
           returning.start = field.selectionStart ?? field.value.length
           returning.end = field.selectionEnd ?? field.value.length
+          returning.atEnd = returning.end >= field.value.length
           returning.lostAt = Date.now()
         }
         source.current.flush()
