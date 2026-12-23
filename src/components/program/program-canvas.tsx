@@ -988,7 +988,7 @@ function Flow({
         />
       )}
       {children}
-      <SelectionBar />
+      <SelectionBar belowHeader={Boolean(children)} />
       <ProposalReview />
       <Palette />
       <ConnectionToasts />
