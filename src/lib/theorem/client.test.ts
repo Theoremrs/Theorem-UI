@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { TheoremError } from '@theoremharness/sdk'
-import { describeError, describeRunFailure } from './client'
+import { describeError, describeRunFailure, isStorageLimit } from './client'
 
 test('an API refusal shows its explanation and reference, not the SDK dump', () => {
   const error = new TheoremError({
@@ -128,8 +128,28 @@ test.each([429, 500])(
       },
     })
     expect(describeError(error, 'document')).toBe(
-      'Your storage is full, so Theorem could not finish this. Try again once there is more space. Reference: doc-full',
+      'Theorem has reached its storage limit, so it refused this. Deleting notes may not help. Ask whoever runs your Theorem server to raise the limit, then try again. Reference: doc-full',
     )
+    expect(isStorageLimit(error)).toBe(true)
+  },
+)
+
+test.each([429, 500])(
+  'a note removal refused for another reason keeps its own wording (%i)',
+  (statusCode) => {
+    const detail = 'the document store is busy'
+    const error = new TheoremError({
+      statusCode,
+      body: {
+        code: 'projection_mismatch',
+        detail,
+        correlationId: 'doc-busy',
+      },
+    })
+    expect(describeError(error, 'document')).toBe(
+      `${detail} Reference: doc-busy`,
+    )
+    expect(isStorageLimit(error)).toBe(false)
   },
 )
 

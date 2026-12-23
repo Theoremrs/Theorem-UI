@@ -263,40 +263,56 @@ test('Empty Trash names the count and posts only after confirming', async () => 
   }
 })
 
-test.each([429, 500])(
-  'an Empty Trash refused partway (%i) refreshes the library and says why',
-  async (status) => {
-    const client = new QueryClient()
-    const invalidate = spyOn(client, 'invalidateQueries')
-    const restore = installFakeTheorem({
-      ...base,
-      'POST /api/documents/v2/trash/emptying': () =>
-        Response.json(
-          {
-            code: 'projection_mismatch',
-            detail: 'tenant memory quota exceeded: projected 10 > quota 9',
-          },
-          { status },
-        ),
-    })
-    try {
-      await render(
-        <QueryClientProvider client={client}>
-          <EmptyTrashButton count={3} />
-        </QueryClientProvider>,
-      )
-      await click(buttons('Empty Trash')[0])
-      await click(buttons('Empty Trash').at(-1))
-      await settle()
-      expect(document.querySelector('[role=alert]')?.textContent).toStartWith(
-        'Your storage is full',
-      )
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: noteLibraryKey })
-    } finally {
-      restore()
-    }
+const removals = [
+  {
+    name: 'Empty Trash',
+    route: 'POST /api/documents/v2/trash/emptying',
+    button: <EmptyTrashButton count={3} />,
+    press: 'Empty Trash',
+    partial: 'Some notes may already be gone.',
   },
-)
+  {
+    name: 'Delete forever',
+    route: 'DELETE /api/documents/v2/documents/:id',
+    button: <DeleteForeverButton documentId="doc:1" title="Groceries" />,
+    press: 'Delete forever',
+    partial: 'The note may already be gone.',
+  },
+]
+
+for (const { name, route, button, press, partial } of removals)
+  test.each([429, 500])(
+    `a ${name} refused for want of room (%i) refreshes the library and says why`,
+    async (status) => {
+      const client = new QueryClient()
+      const invalidate = spyOn(client, 'invalidateQueries')
+      const restore = installFakeTheorem({
+        ...base,
+        [route]: () =>
+          Response.json(
+            {
+              code: 'projection_mismatch',
+              detail: 'tenant memory quota exceeded: projected 10 > quota 9',
+            },
+            { status },
+          ),
+      })
+      try {
+        await render(
+          <QueryClientProvider client={client}>{button}</QueryClientProvider>,
+        )
+        await click(buttons(press)[0])
+        await click(buttons(press).at(-1))
+        await settle()
+        expect(document.querySelector('[role=alert]')?.textContent).toStartWith(
+          `${partial} Theorem has reached its storage limit`,
+        )
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: noteLibraryKey })
+      } finally {
+        restore()
+      }
+    },
+  )
 
 test('applying an import refreshes the library and the notes index, so imported notes appear without a reload (NP-IO-01, NP-IO-02)', async () => {
   const client = new QueryClient()

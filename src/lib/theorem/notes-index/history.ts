@@ -83,10 +83,10 @@ export function useDeleteForever() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: deleteForever,
-    onSuccess: (_r, documentId) => {
-      queryClient.removeQueries({ queryKey: noteKey(documentId) })
-      void refreshLibrary(queryClient)
-    },
+    onSuccess: (_r, documentId) =>
+      queryClient.removeQueries({ queryKey: noteKey(documentId) }),
+    // A request that reports a refusal can still have removed the note.
+    onSettled: () => void refreshLibrary(queryClient),
   })
 }
 
