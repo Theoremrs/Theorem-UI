@@ -1,5 +1,6 @@
 'use client'
 
+import { trim } from 'lodash-es'
 import { useCallback, useId, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Icon } from '@/components/icons'
@@ -162,7 +163,9 @@ export function ApprovalCard({
   const descriptionId = useId()
   // The request and its names come from a model or a program: nothing in them
   // may hide or reorder what a person is about to allow.
-  const said = spelledOut(title.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))
+  // Not a pattern: `[ \t\r\n]+$` takes quadratic time on a long run of blanks.
+  // The title is the server's summary, which carries its own wrap points.
+  const said = spelledOut(trim(title, ' \t\r\n'), { wrapPoints: true })
   const long = said.length > LONG_TITLE || said.includes('\n')
   const argued = command ? spelledOut(command) : undefined
   const tall =
@@ -230,6 +233,7 @@ export function ApprovalCard({
             className={cn(
               field,
               'text-foreground/70 rounded-xl px-3.5 py-2.5 font-mono text-xs',
+              '[overflow-wrap:anywhere] whitespace-pre-wrap',
             )}
           >
             {argued}

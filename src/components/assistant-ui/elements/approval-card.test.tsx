@@ -281,3 +281,43 @@ test('long arguments scroll in place; short ones look as before', () => {
   ).toBeNull()
   expect(card().textContent).toContain('ls -la')
 })
+
+test('a joiner or a selector stays only where it shapes an emoji', () => {
+  // A red heart, a keycap, a family, a technician with a skin tone.
+  const kept =
+    '\u2764\ufe0f 1\ufe0f\u20e3 \u{1f468}\u200d\u{1f469} \u{1f469}\u{1f3fd}\u200d\u{1f4bb}'
+  render(kept)
+  expect(name()).toBe(kept)
+  // `.`, a joiner and `./` must not read as `../`; nor a dot leader beside one.
+  rerender('.\u200d./ \u2024\u200d./ a\ufe0f 1\ufe0f')
+  expect(name()).toBe('.\\u{200d}./ \u2024\\u{200d}./ a\\u{fe0f} 1\\u{fe0f}')
+})
+
+test('only the summary has wrap points; anywhere else a zero-width space is written out', () => {
+  const sent = `${'x'.repeat(40)}\u200by`
+  const spelled = `${'x'.repeat(40)}\\u{200b}y`
+  render('Allow this?', {
+    command: sent,
+    description: sent,
+    allowOnceLabel: sent,
+    details: [{ label: 'path', value: sent }],
+  })
+  expect(card().textContent.split(spelled)).toHaveLength(5)
+  expect(card().textContent).not.toContain('\u200b')
+})
+
+test('short arguments keep their repeated spaces', () => {
+  render('Allow this command?', { command: 'rm  -rf   build' })
+  const argued = [...card().querySelectorAll('div')].find(
+    (box) => box.textContent === 'rm  -rf   build',
+  )!
+  expect(argued.className).toContain('whitespace-pre-wrap')
+})
+
+test('a long run of blanks in a title does not freeze the card', () => {
+  const began = performance.now()
+  render(`Run a${' '.repeat(128_000)}b`)
+  // A pattern anchored at the end takes many seconds here.
+  expect(performance.now() - began).toBeLessThan(5000)
+  expect(request()!.textContent).toHaveLength('Run ab'.length + 128_000)
+}, 20_000)
