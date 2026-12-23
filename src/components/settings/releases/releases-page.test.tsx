@@ -39,7 +39,7 @@ const gate = (id: string, state: string, at: string | null = null) => ({
   summary: `About ${id}`,
   at,
 })
-/** Made up, in the shape `theorem-release status --json` writes. */
+/** Made up, in the shape `theorem-release --json status` writes. */
 const status = {
   schema: 'theorem.release-status/1',
   generated_at: '2026-12-23T18:00:00Z',

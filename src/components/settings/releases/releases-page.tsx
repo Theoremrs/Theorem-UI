@@ -251,10 +251,11 @@ function Environments({
 }
 
 function Environment({ item }: { item: ReleaseEnvironment }) {
+  const cell = cn(td, 'py-1.5 align-baseline')
   const title = TITLES[item.name] ?? item.name
   return (
     <tr>
-      <td className={td}>
+      <td className={cell}>
         {item.url ? (
           <a href={item.url} className={link}>
             {title}
@@ -263,14 +264,14 @@ function Environment({ item }: { item: ReleaseEnvironment }) {
           title
         )}
       </td>
-      <td className={td}>
+      <td className={cell}>
         <Reported
           state={item.state}
           tone={item.state === 'running' ? 'ok' : undefined}
         />
       </td>
       {REPOSITORIES.map((repository) => (
-        <td key={repository} className={td}>
+        <td key={repository} className={cell}>
           <Commit
             repository={repository}
             revision={item.deployed?.source[repository]}
@@ -278,7 +279,7 @@ function Environment({ item }: { item: ReleaseEnvironment }) {
           />
         </td>
       ))}
-      <td className={cn(prose, 'text-ink-muted')}>
+      <td className={cn(prose, 'min-w-80 text-ink-muted')}>
         {item.message}
         <Identity item={item} />
       </td>
@@ -471,7 +472,11 @@ function ReleaseSection({ release }: { release: Release }) {
           ? `Unapproved import of run ${run.id}, which ended in ${run.conclusion ?? 'an unrecorded result'}. Added ${when(release.created_at)}.`
           : `Built here ${when(release.created_at)}.`
       }
-      action={<Reported state={release.state} />}
+      action={
+        <span className="text-sm">
+          <Reported state={release.state} />
+        </span>
+      }
     >
       <SettingsBox>
         {release.previews.map((preview) => (
