@@ -283,6 +283,18 @@ export const loadCatalog = () =>
     published_blocks: Array<CatalogEntry>
   }>({ action: 'catalog' }).then((answer) => answer.catalog.entries)
 
+/**
+ * The content ids of the versions this signed-in person has published. Theorem lists no
+ * one else's publications here, and none of them says whether host access was held.
+ */
+export const publishedVersions = () =>
+  read<{ published_blocks?: Array<CatalogEntry> }>({ action: 'catalog' }).then(
+    (answer) =>
+      (answer.published_blocks ?? []).flatMap((block) =>
+        block.published_program_id ? [block.published_program_id] : [],
+      ),
+  )
+
 export const loadProgram = (nodeId: string) =>
   read<LoadedProgram>({ action: 'load', node_id: nodeId })
 

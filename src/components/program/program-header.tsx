@@ -32,6 +32,7 @@ import { useProgramDoc } from '@/lib/program/store'
 import { freeName } from './new-graph'
 import { AddNoteMenu } from './program-annotations'
 import { usePalette } from './palette'
+import { usePublishDialog, usePublished } from './publish-dialog'
 import { ToolError } from './section'
 import { freeSpot } from '@/lib/free-spot'
 
@@ -43,6 +44,8 @@ export function ProgramHeader() {
   const setIdentity = useProgramDoc((doc) => doc.setIdentity)
   const openPalette = usePalette((palette) => palette.openAt)
   const flow = useReactFlow()
+  const openPublish = usePublishDialog((state) => state.setOpen)
+  const published = usePublished()
   const store = useStoreApi()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -192,6 +195,31 @@ export function ProgramHeader() {
             <Icon.Fork className="size-4" />
           </TooltipTrigger>
           <TooltipPopup>Fork this graph</TooltipPopup>
+        </Tooltip>
+        <GroupSeparator />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={program.nodes.length === 0}
+                onClick={() => openPublish(true)}
+              />
+            }
+          >
+            {published ? (
+              <Icon.Check className="size-4" />
+            ) : (
+              <Icon.Share className="size-4" />
+            )}
+            <span className="max-sm:sr-only">
+              {published ? 'Published' : 'Publish'}
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup>
+            {published ? 'You published this version' : 'Publish this version'}
+          </TooltipPopup>
         </Tooltip>
       </Group>
     </Panel>
