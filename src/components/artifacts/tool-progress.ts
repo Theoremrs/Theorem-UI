@@ -297,6 +297,7 @@ function claimed(
   at: number,
   others: ReadonlyArray<ToolProgress>,
   own: ContentPart | undefined,
+  toolName: string,
 ): boolean {
   const call = content
     .slice(0, at)
@@ -305,6 +306,9 @@ function claimed(
   // A script's App follows the script's call, and says nothing of the others.
   if (call.toolName !== 'write_app' && call.toolName !== 'patch_app')
     return false
+  // A write's App is not a patch's, nor the other way round. An older engine's
+  // patch part can stand ahead of the write's call, in the place it took.
+  if (call.toolName !== toolName) return true
   const id = call.providerCallId ?? call.toolCallId
   return others.some((one) => one.callId === id)
 }
@@ -325,7 +329,8 @@ function revised(
     .filter((one) => one.partId !== progress.partId)
   return content.slice(from + 1).some((part, offset) => {
     if (part.type !== 'data' || part.name !== 'theorem-artifact') return false
-    if (claimed(content, from + 1 + offset, others, own)) return false
+    if (claimed(content, from + 1 + offset, others, own, progress.toolName))
+      return false
     const artifact = readArtifact(part.data)
     if (!artifact) return false
     if (progress.documentId) return artifact.documentId === progress.documentId

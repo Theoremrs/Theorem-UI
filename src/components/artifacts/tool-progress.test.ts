@@ -305,6 +305,19 @@ test('a partId used again is read as the later call, not the finished one', () =
   ).toBe('settled')
 })
 
+test('an App written before a patch is not proof that the patch saved', () => {
+  // An older engine reuses one partId across steps, so in the saved reply the
+  // patch's part stands where the write's did: ahead of the write's call and App.
+  const write = [call({ toolCallId: 'w1', result: {} }), artifact('doc')]
+  const patch = (extra: Record<string, unknown> = {}) => [
+    old({ toolName: 'patch_app', documentId: 'doc', ...extra }),
+    ...write,
+  ]
+  expect(stateOf(patch(), false)).toBe('interrupted')
+  expect(stateOf(patch(received), false)).toBe('unsaved')
+  expect(stateOf(patch(received))).toBe('checking')
+})
+
 test('calls that name nothing answer the parts of their tool in order', () => {
   const content = [
     old({ ...received, partId: 'a' }),
