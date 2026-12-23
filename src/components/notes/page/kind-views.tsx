@@ -608,7 +608,7 @@ function TableView({
                     <Cell
                       key={c}
                       className={cn(
-                        'border border-control px-2 py-1 text-left align-top',
+                        'min-w-28 border border-control px-2 py-1 text-left align-top',
                         Cell === 'th' && 'font-medium',
                       )}
                     >
@@ -697,7 +697,7 @@ function TableButton({
       type="button"
       variant="ghost"
       size="sm"
-      className="h-6 px-2 text-xs"
+      className="h-6 px-1.5 text-xs"
       // The click is the table's, not a reason for Editor.js to move the caret.
       onMouseDown={(event) => event.preventDefault()}
       {...props}

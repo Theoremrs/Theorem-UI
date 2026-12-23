@@ -3842,23 +3842,12 @@
 
 /* A table's row and column tools are for a table being used: a toolbar on the app's popover surface while
    the pointer is over the table or the caret is in it. The block keeps a gap for it below the table, so it
-   is never over a line of text (the line above stays clickable, and a table may be the first block); a
-   narrow pane wraps it onto a second row and keeps room for that. */
+   is never over a line of text (the line above stays clickable, and a table may be the first block). */
 .page-kind[data-kind='table'] {
   position: relative;
 }
 .page-kind[data-kind='table']:has(.page-table-tools) {
   padding-block-end: 2.25rem;
-}
-@container (max-width: 32rem) {
-  .page-kind[data-kind='table']:has(.page-table-tools) {
-    padding-block-end: 4.25rem;
-  }
-}
-@container (max-width: 22rem) {
-  .page-kind[data-kind='table']:has(.page-table-tools) {
-    padding-block-end: 5.75rem;
-  }
 }
 .page-kind[data-kind='table'] .page-table-tools {
   position: absolute;
@@ -3875,6 +3864,17 @@
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: 0 4px 14px rgb(var(--shadow-tint) / 0.2);
+}
+/* In a narrow pane the toolbar is one row that scrolls sideways, so the gap it needs is the same height. */
+@container (max-width: 32rem) {
+  .page-kind[data-kind='table'] .page-table-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .page-kind[data-kind='table'] .page-table-tools > * {
+    flex-shrink: 0;
+  }
 }
 .page-kind[data-kind='table']:is(:hover, :focus-within) .page-table-tools {
   display: flex;

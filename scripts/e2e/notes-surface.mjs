@@ -613,7 +613,7 @@ async function tableToolsCoverNoText(size, scheme, first) {
   await cell.waitFor({ timeout: 120_000 })
   await page.waitForTimeout(1500)
   await look(size, scheme)
-  await cell.click()
+  await cell.click({ timeout: 8000 }).catch((error) => { throw new Error(`click: ${String(error.message).split('\n').slice(0, 8).join(' / ')}`) })
   const tools = block.locator('.page-table-tools')
   await tools.waitFor({ state: 'visible', timeout: 6000 })
   const covered = await page.evaluate(() => {
@@ -672,7 +672,7 @@ async function blockLooks(size, scheme) {
     ['tail', { kind: 'paragraph', text: 'After the divider.' }],
   ])
   await page.goto(`${UI}/notes/${encodeURIComponent(looksId)}`, { waitUntil: 'domcontentloaded' })
-  await page.locator('.ce-block[data-id="tail"] [contenteditable]').waitFor({ timeout: 120_000 })
+  await page.locator('.ce-block[data-id="tail"]:visible [contenteditable]').first().waitFor({ timeout: 120_000 })
   await page.waitForTimeout(2500)
   await look(size, scheme)
   await page.locator('[data-transclusion-live] [contenteditable]', { hasText: 'is quoted' }).first().waitFor({ timeout: 30_000 }).catch(() => {})
@@ -713,7 +713,7 @@ async function blockLooks(size, scheme) {
       highlight: mark && style(mark).backgroundColor,
       link: link && style(link).textDecorationLine,
       diagram: [...root.querySelectorAll('svg text, svg tspan')].map((t) => t.textContent.trim()).filter(Boolean),
-      sourceLines: codes.map((el) => el.innerText.split('\n').length),
+      sourceLines: codes.map((el) => Math.max(el.querySelectorAll('br').length + 1, el.textContent.split('\n').length)),
       lines: (() => {
         // The colour a line is painted in, over what is behind it, against the page it stands on.
         const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/) ?? c.match(/color\(srgb ([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); const scale = c.startsWith('color(') ? 255 : 1; return [p[0] * scale, p[1] * scale, p[2] * scale, p[3] ?? 1] }
@@ -886,6 +886,60 @@ async function diagrams() {
   await shot('12-diagrams', SIZES[0], 'light')
 }
 
+/** A table with more columns than the pane is wide: each column keeps room to read, and the table scrolls in its own box. */
+async function wideTable(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const cols = ['Name', 'Role', 'Team', 'Location', 'Start date', 'Manager', 'Notes', 'Status']
+  const id = await seededPage('Wide table', [
+    ['wt', { kind: 'table', attrs: { rows: [cols, ...[1, 2].map((i) => cols.map((c) => `${c} ${i} with some words`))], with_headings: true } }],
+    ['wafter', { kind: 'paragraph', text: 'After the wide table.' }],
+  ])
+  await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+  const block = page.locator('.ce-block[data-id="wt"]:visible').first()
+  await block.locator('table input').first().waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(1500)
+  await look(size, scheme)
+  await block.locator('table input').first().click()
+  await page.waitForTimeout(500)
+  const fit = await block.evaluate((el) => {
+    const table = el.querySelector('table')
+    const box = table.parentElement
+    const cells = [...table.querySelectorAll('td, th')].map((c) => c.getBoundingClientRect().width)
+    const bar = el.querySelector('.page-table-tools').getBoundingClientRect()
+    const own = el.querySelector('.page-kind').getBoundingClientRect()
+    return { narrowest: Math.round(Math.min(...cells)), scrolls: box.scrollWidth > box.clientWidth + 1, pageScrolls: document.documentElement.scrollWidth > innerWidth + 1, barInBlock: bar.bottom <= own.bottom + 1 && bar.top >= own.top }
+  })
+  check(`7 a table wider than the pane keeps 90px a column, scrolls in its own box (not the page), and its tools stay in the block (${tag})`, fit.narrowest >= 90 && fit.scrolls && !fit.pageScrolls && fit.barInBlock, JSON.stringify(fit))
+  await shot('7-wide-table', size, scheme)
+}
+
+/** The find bar stays inside its pane at every width, with room left to type in. */
+async function findBarFits(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const id = await seededPage('Find me', [['f', { kind: 'paragraph', text: 'Find the needle in this line, and another needle.' }]])
+  await page.goto(`${UI}/notes/${encodeURIComponent(id)}`, { waitUntil: 'domcontentloaded' })
+  const line = page.locator('.ce-block[data-id="f"]:visible [contenteditable]').first()
+  await line.waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(1500)
+  await look(size, scheme)
+  await line.click()
+  await page.keyboard.press('ControlOrMeta+F')
+  await page.keyboard.type('needle', { delay: 30 })
+  await page.waitForTimeout(600)
+  const bar = page.locator('[data-note-find-bar]:visible').first()
+  await bar.waitFor({ timeout: 6000 })
+  const fit = await bar.evaluate((el) => {
+    const pane = el.offsetParent.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const input = el.querySelector('input').getBoundingClientRect()
+    const last = [...el.querySelectorAll('button')].at(-1).getBoundingClientRect()
+    return { bar: [r.left, r.right].map(Math.round), pane: [pane.left, pane.right].map(Math.round), input: Math.round(input.width), lastButtonRight: Math.round(last.right) }
+  })
+  check(`13 the find bar is inside its pane, its field has room to type and its last button is in the bar (${tag})`, fit.bar[0] >= fit.pane[0] - 1 && fit.bar[1] <= fit.pane[1] + 1 && fit.input >= 80 && fit.lastButtonRight <= fit.bar[1], JSON.stringify(fit))
+  await shot('13-find-bar', size, scheme)
+  await page.keyboard.press('Escape')
+}
+
 /** The blocks' looks: each on notes made for it, so they go on their own, before the widths (the phone's checks use the note those build). */
 async function looks() {
   await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
@@ -896,6 +950,8 @@ async function looks() {
       await blockLooks(size, scheme)
       for (const first of [true, false]) await tableToolsCoverNoText(size, scheme, first)
       await phoneChecklistHandle(size, scheme)
+      await wideTable(size, scheme)
+      await findBarFits(size, scheme)
     }
   }
 }
