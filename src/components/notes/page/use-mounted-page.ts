@@ -398,7 +398,15 @@ function watchTyping(element: HTMLElement, binding: PageBinding, document: NoteE
       return
     }
     if (binding.hasPendingEdits()) binding.flush()
+    // Text a field keeps until it is left (an address) is still the person's, not the page's: the note is
+    // saving until it is written, and the field being left settles it again (`left`).
+    if (binding.hasPendingEdits()) return
     document.setEditing(false)
+  }
+  const left = () => {
+    clearTimeout(timer)
+    tries = 0
+    timer = setTimeout(settle, TYPING_SETTLES_MS)
   }
   const typed = () => {
     tries = 0
@@ -418,10 +426,12 @@ function watchTyping(element: HTMLElement, binding: PageBinding, document: NoteE
     timer = setTimeout(settle, TYPING_SETTLES_MS)
   }
   element.addEventListener('input', typed, true)
+  element.addEventListener('focusout', left, true)
   element.addEventListener('compositionstart', startComposing, true)
   element.addEventListener('compositionend', endComposing, true)
   return () => {
     element.removeEventListener('input', typed, true)
+    element.removeEventListener('focusout', left, true)
     element.removeEventListener('compositionstart', startComposing, true)
     element.removeEventListener('compositionend', endComposing, true)
     clearTimeout(timer)
