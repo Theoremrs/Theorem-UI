@@ -260,7 +260,9 @@ describe('the checklist box without host styles', () => {
     // The box is an empty span; without a size it is invisible and cannot be pressed in a browser.
     expect(css).toContain(':where(.page-checklist .page-check){display:inline-block')
     expect(css).toContain('width:1em;height:1em')
-    expect(css).toContain(':where(.page-checklist .page-check[aria-checked="true"])::after{content:"\\2713"}')
+    // The mark outranks Editor.js's blank in an empty editable (a zero-specificity rule lost to it), and a
+    // host can change it with a property.
+    expect(css).toContain('.page-checklist .page-check[aria-checked="true"][aria-checked]::after{content:var(--page-check-mark,"\\2713")')
   })
 
   test('the mark is drawn by the stylesheet, so a ticked item reads back with its text alone', () => {
