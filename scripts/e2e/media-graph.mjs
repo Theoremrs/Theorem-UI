@@ -21,6 +21,7 @@ import {
   runToEnd,
   served,
   shot,
+  showControls,
   sizeOf,
   upload,
 } from './media-lib.mjs'
@@ -231,6 +232,7 @@ const run = startedRun.body.run_id
 await page.getByRole('button', { name: 'Stop following' }).waitFor()
 streams.length = 0
 await page.reload({ waitUntil: 'commit' })
+await showControls(page, 'image')
 await node(page, 'image').locator('img').waitFor({ timeout: 120_000 })
 await page.getByRole('tab', { name: 'Run' }).click()
 await page.waitForTimeout(3000)
@@ -259,11 +261,11 @@ await phone
   .getByRole('button', { name: 'Open sidebar' })
   .tap({ timeout: 120_000 })
 const drawer = phone.getByRole('dialog', { name: 'Navigation' })
-await drawer.getByRole('link', { name: new RegExp(`^${NAME}`) }).tap()
+await drawer.getByRole('link', { name: new RegExp(`^Edit ${NAME}`) }).tap()
 await drawer.waitFor({ state: 'hidden', timeout: 10_000 })
 check('the drawer closes after picking a graph', true)
 await phone.getByRole('button', { name: 'Open sidebar' }).tap()
-await drawer.getByRole('link', { name: new RegExp(`^${NAME}`) }).tap()
+await drawer.getByRole('link', { name: new RegExp(`^Edit ${NAME}`) }).tap()
 await drawer.waitFor({ state: 'hidden', timeout: 10_000 })
 check('and after picking the one already open', true)
 await phone.getByRole('button', { name: 'Fork' }).waitFor()

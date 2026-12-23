@@ -120,7 +120,7 @@ function Parked({ park }: { park: ProgramRunPark }) {
 }
 
 export function RunRail() {
-  const receipt = useProgramDoc((doc) => doc.receipt)
+  const lastReceipt = useProgramDoc((doc) => doc.receipt)
   const select = useProgramDoc((doc) => doc.select)
   const run = useProgramDoc((doc) => doc.run)
   const client = useQueryClient()
@@ -142,12 +142,15 @@ export function RunRail() {
   const unapproved = program ? needsApproval(program, operations) : false
   const external = program ? externalNodes(program, operations) : []
   const cancel = useMutation({ mutationFn: cancelRun })
+  // The canvas keeps the previous success during a rerun. Until the new run
+  // has an id, neither its controls nor its poll may target that earlier run.
+  const runId = run ? run.runId : lastReceipt?.run_id
+  const receipt = lastReceipt?.run_id === runId ? lastReceipt : undefined
   const park = receipt?.parked
   // Token chunks stream into the node; the list keeps what happened to it.
   const events = (receipt?.events ?? run?.events ?? []).filter(
     (event) => event.kind !== 'node_token_chunk',
   )
-  const runId = receipt?.run_id ?? run?.runId
   // The run's durable record: what is made before there is a receipt, and what its
   // requests left open. Read again when following ends, so what was true mid-run is
   // never left standing. Stopping watching stops reading.

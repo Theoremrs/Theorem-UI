@@ -37,8 +37,8 @@ import { loadCatalog, programKeys, validNext } from '@/lib/program/api'
 import {
   capabilityNodeToCatalogEntry,
   fetchCapabilityGraphPalette,
-  type CapabilityGraphNode,
 } from '@/lib/program/capability-graph'
+import type { CapabilityGraphNode } from '@/lib/program/capability-graph'
 import { insertNode, useProgramDoc, wireEnds } from '@/lib/program/store'
 import type { Placement } from '@/lib/program/store'
 import { formatDisplayLabel } from '@/lib/program/parameters'
@@ -168,7 +168,7 @@ export function Palette() {
   const scoped = Boolean(boundary.from || boundary.to)
   const entries = useQuery({
     enabled: Boolean(anchor),
-    queryKey: placementsKey(boundary),
+    queryKey: scoped ? placementsKey(boundary) : programKeys.catalog(),
     queryFn: (): Promise<Array<CatalogEntry>> =>
       scoped ? placementsOn(boundary) : loadCatalog(),
   })
@@ -210,6 +210,9 @@ export function Palette() {
           (entry as OperationDescriptor).availability !== undefined,
       )
     }
+    // A quick capability response may arrive before the richer catalog. Never
+    // save a synthesized contract while the authoritative one is still loading.
+    if (entries.isPending) return []
     const byId = new Map<string, CatalogEntry>()
     for (const capNode of capabilityGraph.data.nodes) {
       if (!capNode.executable) continue
@@ -687,7 +690,9 @@ export function Palette() {
                           {capNode.title}
                         </span>
                         <span className="shrink-0 rounded bg-artifact px-1.5 py-0.5 font-sans text-[10px] font-medium text-ink-faint">
-                          {capNode.availability === 'authorable_only'
+                          {(typeof capNode.availability === 'string'
+                            ? capNode.availability
+                            : capNode.availability.state) === 'authorable_only'
                             ? 'No adapter'
                             : 'Reference only'}
                         </span>

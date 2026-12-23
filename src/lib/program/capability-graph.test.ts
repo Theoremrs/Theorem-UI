@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import {
   capabilityNodeToCatalogEntry,
-  type CapabilityGraphNode,
 } from './capability-graph'
+import type { CapabilityGraphNode } from './capability-graph'
 import { PORT_COLOR, portClass } from './flow'
 
 describe('capability-graph UI adapter & ComfyUI port colors', () => {
@@ -54,6 +54,35 @@ describe('capability-graph UI adapter & ComfyUI port colors', () => {
     expect(compEntry).toBeDefined()
     expect(compEntry?.node_kind).toBe('compound')
     expect(compEntry?.contract?.capabilities[0]?.name).toBe('artifact_studio_pipeline')
+  })
+
+  test('media effects follow the engine descriptor even without a legacy effectClass', () => {
+    const source: CapabilityGraphNode = {
+      id: 'theorem.media.image_input',
+      title: 'Image',
+      role: 'source',
+      family: 'media',
+      summary: 'Read an uploaded image',
+      owner: 'api::media_generation',
+      executable: true,
+      availability: { state: 'executable' },
+      authorized: true,
+      requiredScopes: ['graph:read'],
+      inputs: [],
+      outputs: [{ id: 'asset', shapeId: 'theorem.media.asset.v1' }],
+    }
+    for (const effect of ['none', 'local', 'external'] as const) {
+      const entry = capabilityNodeToCatalogEntry({ ...source, effect })
+      expect(entry?.contract?.capabilities[0]?.has_side_effects).toBe(
+        effect === 'external',
+      )
+      expect(entry?.effect).toBe(effect)
+      expect(entry?.availability).toEqual({ state: 'executable' })
+    }
+    expect(
+      capabilityNodeToCatalogEntry(source)?.contract?.capabilities[0]
+        ?.has_side_effects,
+    ).toBe(true)
   })
 
   test('strictly refuses non-executing authoring aids and runtime renderers', () => {

@@ -13,7 +13,8 @@ import type {
   DurableMediaSlot,
   MixedEditableArtifactModel,
 } from '@/components/artifacts/mixed-artifact-surface'
-import { createTrackerClient, type MixedArtifactWire } from '@/lib/tracker/api'
+import type { MixedArtifactWire } from '@/lib/tracker/api'
+import { createTrackerClient } from '@/lib/tracker/api'
 import { embedFence } from '@/lib/theorem/embeds'
 import { noteHolding } from '@/lib/theorem/note-kinds'
 import { createNote, primeNote } from '@/lib/theorem/notes'
@@ -54,24 +55,24 @@ export function wireToMixedArtifactModel(
     }
   }
 
-  const mediaSlots: DurableMediaSlot[] = Object.values(
-    wire.mediaSlots ?? {},
-  ).map((slot) => ({
-    slotId: slot.slotId,
-    label: titleCaseSlot(slot.slotId),
-    assetId: slot.assetId,
-    contentUrl:
-      (slot as { contentUrl?: string }).contentUrl ??
-      `/api/media/v1/assets/${encodeURIComponent(slot.assetId)}`,
-    mediaType: 'image/png',
-    prompt: slot.prompt,
-    modelId: DEFAULT_IMAGE_MODEL_ID,
-    generationId: slot.generationId,
-    originAssetId: originByAsset.get(slot.assetId),
-  }))
+  const mediaSlots: DurableMediaSlot[] = Object.values(wire.mediaSlots).map(
+    (slot) => ({
+      slotId: slot.slotId,
+      label: titleCaseSlot(slot.slotId),
+      assetId: slot.assetId,
+      contentUrl:
+        (slot as { contentUrl?: string }).contentUrl ??
+        `/api/media/v1/assets/${encodeURIComponent(slot.assetId)}`,
+      mediaType: 'image/png',
+      prompt: slot.prompt,
+      modelId: DEFAULT_IMAGE_MODEL_ID,
+      generationId: slot.generationId,
+      originAssetId: originByAsset.get(slot.assetId),
+    }),
+  )
 
   const parameters: Record<string, string | number> = {}
-  for (const [key, value] of Object.entries(wire.parameters ?? {})) {
+  for (const [key, value] of Object.entries(wire.parameters)) {
     if (typeof value === 'string' || typeof value === 'number') {
       parameters[key] = value
     } else if (typeof value === 'boolean') {

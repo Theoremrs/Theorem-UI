@@ -667,7 +667,11 @@ export const ProgramNodeView = memo(function ProgramNodeView({
           <ParameterWidgets
             node={node}
             connected={connected}
-            exclude={['artifact_id', 'artifactId']}
+            exclude={
+              node.block_id === 'theorem.artifact.compose_mixed'
+                ? undefined
+                : ['artifact_id', 'artifactId']
+            }
           />
         )}
       </BaseNodeContent>
@@ -1321,7 +1325,9 @@ export const SchemaNodeView = memo(function SchemaNodeView({
     Boolean(connected?.includes(`in:${name}`)),
   )
   // An upload block takes its image from the person, not from a table of this tenant.
-  const uploads = parameters.some((entry) => entry.control === 'image_upload')
+  const uploads = parameters.some(
+    (entry) => entry.control === 'image_upload' || entry.control === 'media_assets',
+  )
   return (
     <NodeFrame
       id={id}
@@ -1354,7 +1360,9 @@ export const SchemaNodeView = memo(function SchemaNodeView({
         {node.kind === 'compound' && <StackRows nodeId={id} />}
       </DatabaseSchemaNodeBody>
       <ChosenAffordance node={node} />
-      {zoomTier === 'near' && <ParameterWidgets node={node} />}
+      {(zoomTier === 'near' || (uploads && zoomTier === 'normal')) && (
+        <ParameterWidgets node={node} connected={connected} />
+      )}
     </NodeFrame>
   )
 })

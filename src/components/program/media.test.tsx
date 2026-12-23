@@ -344,6 +344,43 @@ test('a result of an earlier revision is labelled and leaves the edited draft al
   )
 })
 
+test('cancel and results follow the rerun even while the canvas keeps its earlier receipt', async () => {
+  const cancelled: unknown[] = []
+  const read: unknown[] = []
+  fake = installMediaFake({
+    tools: {
+      ...catalog({ state: 'executable' }),
+      run_result: ({ run_id }) => {
+        read.push(run_id)
+        return { run_id, status: 'running', effects: [], outputs: [] }
+      },
+      cancel_run: ({ run_id }) => {
+        cancelled.push(run_id)
+        return { cancel_requested: true, status: 'running' }
+      },
+    },
+  })
+  open(program('authorization_commit', 'external'))
+  const doc = useProgramDoc.getState()
+  doc.report({
+    run_id: 'old-run',
+    program_id: 'content-1',
+    events: [],
+    inspections: {},
+    final_liveness: {},
+  } as never)
+  doc.beginRun()
+  const { container } = await view(<RunRail />)
+  const beforeStart = Boolean(buttonNamed(container, 'Cancel run'))
+  await act(async () => doc.runStarted('new-run'))
+  await click(buttonNamed(container, 'Cancel run')!)
+  await waitFor(() => cancelled.length > 0 && read.length > 0)
+  expect(cancelled).toEqual(['new-run'])
+  expect(new Set(read)).toEqual(new Set(['new-run']))
+  expect(beforeStart).toBe(false)
+  expect(useProgramDoc.getState().receipt?.run_id).toBe('old-run')
+})
+
 test('the canvas shows what a run has made while it is still running', async () => {
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))

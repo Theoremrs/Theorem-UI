@@ -242,13 +242,31 @@ export async function wire(page, from, block) {
   await fit(page)
 }
 
+// Fit View may put a wide graph into its overview, where the canvas
+// deliberately hides inline controls. Zoom back in before editing a node.
+export async function showControls(page, id) {
+  const frame = node(page, id).locator('[data-zoom-tier]').first()
+  await frame.waitFor({ timeout: 120_000 })
+  await page.waitForTimeout(500)
+  for (
+    let i = 0;
+    i < 9 && (await frame.getAttribute('data-zoom-tier')) === 'far';
+    i++
+  ) {
+    await page.getByRole('button', { name: 'Zoom In', exact: true }).click()
+    await page.waitForTimeout(400)
+  }
+}
+
 /** Image, Transform and Compose Mixed, wired from the palette on a blank canvas. */
 export async function buildPrintGraph(page, name) {
   await startFrom(page, 'New graph')
   await rename(page, name)
   await page.getByRole('button', { name: 'Add to canvas' }).click()
   await page.getByRole('option').first().waitFor()
-  await page.getByPlaceholder('Add objects, documents, programs, or artifacts…').fill('Image')
+  await page
+    .getByPlaceholder('Add objects, documents, programs, or artifacts…')
+    .fill('Image')
   await page
     .getByRole('option', { name: /^Image/ })
     .first()
@@ -256,6 +274,7 @@ export async function buildPrintGraph(page, name) {
   await node(page, 'image').waitFor()
   await wire(page, 'image', 'Transform Image')
   await wire(page, 'transform-image', 'Compose Mixed Artifact')
+  await showControls(page, 'image')
 }
 
 /** A synthetic picture: red block top left, a grid, a level word. */

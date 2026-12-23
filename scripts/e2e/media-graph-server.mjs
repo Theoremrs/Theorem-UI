@@ -22,6 +22,7 @@ import {
   runToEnd,
   served,
   shot,
+  showControls,
   sizeOf,
   startFrom,
   upload,
@@ -60,6 +61,7 @@ await page.waitForFunction(
   undefined,
   { timeout: 60_000 },
 )
+await showControls(page, 'image')
 await node(page, 'image').locator('img').waitFor()
 await runToEnd(page)
 const second = await printOf()
