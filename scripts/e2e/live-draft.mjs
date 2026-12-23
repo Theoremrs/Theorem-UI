@@ -849,7 +849,7 @@ async function patchRun(threadId, documentId, outcome) {
   const before = (await running()).session
   const stamps = [(await touch()).at]
   const latencies = []
-  const use = async (times) => {
+  const press = async (times) => {
     for (let i = 0; i < times; i++) {
       const { at, latency } = await touch()
       stamps.push(at)
@@ -862,7 +862,7 @@ async function patchRun(threadId, documentId, outcome) {
       threadId,
       patching(documentId, { step: 2, bytesStreamed: bytes }),
     )
-    await use(3)
+    await press(3)
   }
   await there(NOTICE)
   const during = (await running()).session
@@ -879,7 +879,7 @@ async function patchRun(threadId, documentId, outcome) {
   )
   room.push(await appRoom())
   await shot(`${threadId}-1-patching`)
-  await outcome(use)
+  await outcome(press)
   room.push(await appRoom())
   timings[`${threadId}AppRoom`] = room
   check(
@@ -903,7 +903,7 @@ const acceptedEdit = (documentId, step) => [
 
 const accept =
   (threadId, documentId, handoff, { drafts = true } = {}) =>
-  async (use) => {
+  async (press) => {
     await save(documentId, appHtml('v2', { handoff }))
     const progressed = patching(documentId, {
       step: 2,
@@ -923,7 +923,7 @@ const accept =
         const app = await running()
         if (app?.session.version === 'v2' && app.session.readyAt) return true
         if (app?.session.version === 'v1' && old < 3) {
-          await use(1)
+          await press(1)
           old++
         }
       },
@@ -974,7 +974,7 @@ scenarios.patchFails = async () => {
   const { before, clicks } = await patchRun(
     'patch-fails',
     documentId,
-    async (use) => {
+    async (press) => {
       await emit(
         'patch-fails',
         patching(documentId, { step: 2, status: 'complete', streaming: false }),
@@ -985,7 +985,7 @@ scenarios.patchFails = async () => {
       await until('the failure notice', async () =>
         /not applied/.test(await words(NOTICE)),
       )
-      await use(2)
+      await press(2)
       await end('patch-fails')
     },
   )
@@ -1008,7 +1008,7 @@ scenarios.patchFails = async () => {
 
 scenarios.patchRetry = async () => {
   const documentId = await written('patch-retried', { handoff: true })
-  await patchRun('patch-retried', documentId, async (use) => {
+  await patchRun('patch-retried', documentId, async (press) => {
     await emit(
       'patch-retried',
       patching(documentId, { step: 2, status: 'complete', streaming: false }),
@@ -1018,7 +1018,7 @@ scenarios.patchRetry = async () => {
     await until('the failure notice', async () =>
       /not applied/.test(await words(NOTICE)),
     )
-    await use(1)
+    await press(1)
     await save(documentId, appHtml('v2', { handoff: true }))
     await emit(
       'patch-retried',
@@ -1046,7 +1046,7 @@ scenarios.patchCheckRefused = async () => {
   const { before, clicks } = await patchRun(
     'patch-check',
     documentId,
-    async (use) => {
+    async (press) => {
       await emit(
         'patch-check',
         patching(documentId, { step: 2, status: 'complete', streaming: false }),
@@ -1060,7 +1060,7 @@ scenarios.patchCheckRefused = async () => {
       await until('the failure notice', async () =>
         /not applied/.test(await words(NOTICE)),
       )
-      await use(2)
+      await press(2)
       await end('patch-check')
     },
   )
@@ -1086,13 +1086,13 @@ scenarios.patchInterrupted = async () => {
   const { before, clicks } = await patchRun(
     'patch-stopped',
     documentId,
-    async (use) => {
+    async (press) => {
       // The last update still says it is streaming: the run's end decides.
       await end('patch-stopped', 'RUN.CANCELLED')
       await until('the stopped notice', async () =>
         /stopped/.test(await words(NOTICE)),
       )
-      await use(2)
+      await press(2)
     },
   )
   const after = (await running()).session

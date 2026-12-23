@@ -45,6 +45,7 @@ import {
   presentationNow,
   whenPresentationRead,
 } from './presentation'
+import { keepPlace } from './place'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
 
 type ModuleListener = (values: ModuleValues) => void
@@ -117,6 +118,9 @@ const readMetaReadinessPolicy = (): FrameReadinessPolicy | undefined => {
   return undefined
 }
 
+// Listening from before the App's scripts run, to know what the person changed.
+const place = keepPlace(document)
+
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
   const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
@@ -168,6 +172,15 @@ const context = connectToPage().then((port) => {
   })
   serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () => listControls())
   serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => actOnControl(act))
+  serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () => place.read())
+  serve<SandboxMethods, 'frame.restore_place'>(rpc, 'frame.restore_place', (params) => {
+    place.restore(params.place, params.before)
+    return null
+  })
+  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', () => {
+    place.focus()
+    return null
+  })
   serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => {
     if (!handoffExporter) return null
     return await handoffExporter()
@@ -176,6 +189,8 @@ const context = connectToPage().then((port) => {
     rpc,
     'frame.adopt_state',
     async ({ snapshot }) => {
+      // What the fields hold before the App restores its own state into them.
+      place.remember()
       if (!handoffAdopter) {
         return snapshot.required
           ? {
@@ -697,8 +712,20 @@ const theorem = {
     )
   },
   /**
-   * Live state handoff hooks for preserving simulation, procedural graph,
-   * timeline, and camera state across double-buffered standby replacement.
+   * Keeps what an App holds in script when the person or the agent changes its
+   * source. The new revision runs in a new frame, hidden until it is ready, and
+   * replaces the old one; a patch that fails leaves the old frame as it was.
+   *
+   * The host carries the person's place in the App's form fields by itself: the
+   * fields they changed (by `id`, else `name`, else position), the focused
+   * field, caret and scroll. It never reads password, file or hidden inputs.
+   * Everything else starts again: canvas and game state, a camera, a score, a
+   * timeline, the open tab, anything in JavaScript variables. Register an
+   * exporter and an adopter to keep it. The exporter runs in the old frame
+   * just before the swap and returns `{ schema, payload }` (JSON only) or null.
+   * The adopter runs in the new frame before it is shown, applies the payload
+   * and returns `{ ok: true }`; `{ ok: false, reason }` keeps the old frame
+   * running. Set `required: true` to refuse a revision that cannot adopt.
    */
   handoff: {
     registerExporter: (exporter: HandoffExporter): (() => void) => {

@@ -15,10 +15,10 @@ export function noteProviderCall(calls: ProviderCalls, part: unknown): void {
 }
 
 /** `content` with each tool call also carrying its provider's id. */
-export function withProviderCalls<Part extends { type: string }>(
-  content: ReadonlyArray<Part>,
+export function withProviderCalls<TPart extends { type: string }>(
+  content: ReadonlyArray<TPart>,
   calls: ReadonlyMap<string, string>,
-): Part[] {
+): TPart[] {
   return content.map((part) => {
     const { toolCallId } = part as { toolCallId?: string }
     const providerCallId =

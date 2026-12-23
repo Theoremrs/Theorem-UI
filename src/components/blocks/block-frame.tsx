@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { Button } from '@/components/ui/button'
 import { createAuthoritativeHost } from '@/lib/blocks/bridge'
+import { carryPlace, focusPlace, readPlace } from '@/lib/blocks/carried-place'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import type { CompiledCell } from '@/lib/blocks/compile'
 import { FrameConnection, openFrame } from '@/lib/blocks/executor'
@@ -393,6 +394,9 @@ export function BlockFrame({
 
         if (previous) {
           const prevSlot = previous.handle
+          // Asked before `inert` blurs it: the keyboard follows only if it was
+          // in the old frame, never out of the composer or another field.
+          const hadFocus = document.activeElement === prevSlot.frame
           prevSlot.wrapper.inert = true
           prevSlot.wrapper.setAttribute('inert', '')
           prevSlot.wrapper.dataset.slotState = 'retiring'
@@ -401,6 +405,10 @@ export function BlockFrame({
           prevSlot.undo?.()
           prevSlot.undo = undefined
           nextSlot.undo = connect.current?.(nextSlot.connection)
+          if (hadFocus) {
+            nextSlot.frame.focus({ preventScroll: true })
+            focusPlace(nextSlot.connection)
+          }
         }
         presenting.current = nextSlot.presented
         resize.current = nextSlot.resize
@@ -571,18 +579,20 @@ export function BlockFrame({
           if (!connectionRef) {
             return { ok: false, reason: 'Frame connection unavailable' }
           }
-          const handedOff = await handoffStandbyState(
-            connectionRef,
-            active?.handle.connection,
-          )
+          const from = active?.handle.connection
+          const before = from && (await readPlace(from))
+          const handedOff = await handoffStandbyState(connectionRef, from)
           if (!handedOff.ok) return handedOff
           if (verifyReadyRef.current) {
-            return verifyReadyRef.current(
+            const checked = await verifyReadyRef.current(
               connectionRef,
               signal,
-              active?.handle.connection,
+              from,
             )
+            if (!checked.ok) return checked
           }
+          // Last, so it holds the person's place as it is at the swap.
+          if (from) await carryPlace(from, connectionRef, before)
           return { ok: true }
         },
       },

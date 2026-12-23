@@ -490,6 +490,38 @@ export const MAX_SNAPSHOT = 512 * 1024
 /** The largest outline of a page a frame may send, in characters. */
 export const MAX_OUTLINE = 128 * 1024
 
+/** The most fields, and characters in one and in all, a frame's place holds. */
+export const MAX_PLACE_FIELDS = 200
+export const MAX_PLACE_VALUE = 20_000
+export const MAX_PLACE = 256 * 1024
+
+/** One field the person changed, or holds the keyboard in (place.ts). */
+export interface PlaceField {
+  /** What the field is known by, strongest first. */
+  keys: Array<string>
+  kind: string
+  /** Whether the person changed it; only then is a value carried. */
+  changed: boolean
+  value?: string
+  checked?: boolean
+  selected?: Array<string>
+  focused?: boolean
+  selection?: {
+    start: number
+    end: number
+    direction: 'forward' | 'backward' | 'none'
+  }
+  scroll?: { top: number; left: number }
+}
+
+/** The person's place in a frame, for the revision that replaces it. */
+export interface PlaceView {
+  fields: Array<PlaceField>
+  /** A focused element that is not a field. */
+  focus?: { id: string; tag: string }
+  scroll?: { top: number; left: number }
+}
+
 /** Where a frame is shown: in a reply, in the side panel, or expanded over the page. */
 export type PresentationMode = 'inline' | 'panel' | 'expanded'
 
@@ -609,6 +641,15 @@ export interface SandboxMethods {
     params: { captureId: string; scheme?: 'light' | 'dark'; canvas?: string }
     result: unknown
   }
+  /** The person's place in this frame, read from the one being replaced. */
+  'frame.read_place': { params: Record<string, never>; result: PlaceView }
+  /** Writes that place into the replacement, before it is shown. */
+  'frame.restore_place': {
+    params: { place: PlaceView; before?: PlaceView }
+    result: null
+  }
+  /** Puts the keyboard where it was, once the replacement has the page's focus. */
+  'frame.focus_place': { params: Record<string, never>; result: null }
   /** Export live simulation/procedural/camera state for standby replacement handoff. */
   'frame.export_state': {
     params: Record<string, never>

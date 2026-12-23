@@ -357,6 +357,16 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   Everything the page reaches is checked against the entry page's
   declarations.
 
+- **A new revision.** An artifact's App whose source is changed runs again in a
+  new frame, hidden until ready, which then takes the old one's place; a change
+  that fails leaves the old frame as it was. The page relays the person's place
+  in form fields from the old frame to the new one (changed fields, focus,
+  caret, scroll; never password, file or hidden inputs), reading only its shape
+  and size. Everything else the App holds, canvas and game state included,
+  starts again unless it registers `theorem.handoff.registerExporter` and
+  `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
+  `library:@theorem/ui`, section `revisions`).
+
 - **Running.** An app runs when it is opened: opening it counts as the Run.
   A change to any file in its folder reloads it.
 - **One page.** An app is one page. Following a link to another of its pages
