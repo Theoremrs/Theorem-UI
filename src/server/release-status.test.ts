@@ -182,7 +182,9 @@ test('a wait ends when the person leaves or after 15 seconds, not when Bun loses
           timeout: (_: Request, seconds: number) => silence.push(seconds),
         },
       }
-      await app.fetch(Object.assign(request, { runtime: { bun } }))
+      // Only the part of srvx's request that names its Bun server.
+      Object.assign(request, { runtime: { bun } })
+      await app.fetch(request)
     }
     await ask(left.signal)
     expect(signals.map((signal) => signal?.aborted)).toEqual([false, false])
