@@ -55,7 +55,7 @@ use theorem_workbench_core::{
     semantics::{Node, NodeAction, Role},
     stale::Binding,
 };
-use theorem_workbench_text::visible::{escaped_request, visible, visible_request};
+use theorem_workbench_text::visible::{escaped_request, visible, visible_request, wrap_pieces};
 
 use crate::blocks::{Activity, BlockKind};
 use crate::reading::{self, Reading};
@@ -560,6 +560,13 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
     }
 }
 
+/// An approval's summary without the run's own wrap points, which would otherwise be written
+/// out as hidden characters in any long path or address. Only summaries carry them: a
+/// zero-width space in a call's own words stays.
+fn unwrapped(summary: &str) -> String {
+    wrap_pieces(summary).concat()
+}
+
 /// A part as the transcript draws it: an answered approval adds its receipt before the call
 /// that asked.
 fn parts_of(part: &OwnerPart) -> Vec<Part> {
@@ -575,6 +582,7 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
             let asked = approval_summary
                 .clone()
                 .filter(|s| !s.trim().is_empty())
+                .map(|summary| unwrapped(&summary))
                 .unwrap_or_else(|| {
                     format!(
                         "{name} {}",
@@ -4296,6 +4304,7 @@ impl Panel for TheoPanel {
                     let asked = approval_summary
                         .clone()
                         .filter(|s| !s.trim().is_empty())
+                        .map(|summary| unwrapped(&summary))
                         .unwrap_or_else(|| format!("{name} {args}"));
                     let answer = match outcome.as_str() {
                         "approved" => "Allowed",
@@ -4537,7 +4546,7 @@ impl Panel for TheoPanel {
                 &format!(
                     "{} needs approval: {}",
                     visible_request(&approval.tool_name),
-                    escaped_request(&approval.summary)
+                    escaped_request(&unwrapped(&approval.summary))
                 ),
                 at(region),
             );
@@ -8696,6 +8705,65 @@ mod tests {
                 "Denied: shell rm -rf build"
             ]
         );
+    }
+
+    /// A summary as the run sends it: a wrap point after forty characters of a long path, and
+    /// the call's own zero-width space, which is no wrap point.
+    fn wrapped_summary() -> (String, String) {
+        let (long, rest) = ("a".repeat(40), "bbbb");
+        (
+            format!("Open {long}\u{200b}{rest} x\u{200b}y"),
+            format!("Open {long}{rest} x\\u{{200b}}y"),
+        )
+    }
+
+    fn answered(summary: &str) -> Rig {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "messages": [user("m1", "open it"), assistant("a1", json!([
+                    {"type": "tool", "id": "call-1", "name": "shell", "args": "ls",
+                     "status": "complete", "result": "a", "approvalId": "ap-1",
+                     "approvalOutcome": "approved", "approvalSummary": summary}
+                ]), "complete")],
+            }),
+        );
+        r
+    }
+
+    #[test]
+    fn a_waiting_requests_wrap_points_are_not_read_out() {
+        let (summary, shown) = wrapped_summary();
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "running"},
+                "approval": {"runId": "run-1", "approvalId": "ap-1", "toolName": "shell", "summary": summary},
+            }),
+        );
+        let _ = r.drawn();
+        let label = format!("shell needs approval: {shown}");
+        assert!(r.node(&label).is_some(), "{:?}", r.tree().nodes);
+    }
+
+    #[test]
+    fn an_answered_requests_wrap_points_are_not_read_out() {
+        let (summary, shown) = wrapped_summary();
+        let r = answered(&summary);
+        let _ = r.drawn();
+        let label = format!("Allowed: {shown}");
+        assert!(r.node(&label).is_some(), "{:?}", r.tree().nodes);
+    }
+
+    #[test]
+    fn an_answered_requests_wrap_points_are_not_drawn() {
+        let (summary, shown) = wrapped_summary();
+        let drawn = answered(&summary).drawn();
+        assert!(drawn.contains(&format!("Allowed: {shown}")), "{drawn}");
     }
 
     fn models_for(r: &mut Rig) {
