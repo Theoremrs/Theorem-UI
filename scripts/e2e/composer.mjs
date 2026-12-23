@@ -314,12 +314,36 @@ try {
   await page.keyboard.type('```c++')
   await page.keyboard.press('Enter')
   await page.keyboard.type('a / b')
+  const blockCount = () =>
+    page.locator('[data-note-engine] [data-block-id]').count()
+  const inCodeView = () =>
+    page.evaluate(() => document.activeElement?.closest('.cm-editor') !== null)
+  const blocksInCode = await blockCount()
   await page.keyboard.press('Tab')
   check(
     'a punctuated fence enters code and Tab indents it',
-    (await sent()) === '0' && (await draft()).includes('```c++\n  a / b\n'),
+    (await sent()) === '0' &&
+      (await draft()).includes('```c++\n  a / b\n') &&
+      (await blockCount()) === blocksInCode,
     await draft(),
   )
+
+  // The view keeps Tab for indentation, so Escape is the way out of a code block, forwards and backwards. The
+  // block editor reads the same Tab on the block's holder and, at the end of the draft, would add a paragraph
+  // and cancel the key: Tab itself may not add one, and neither way out may be closed.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  const outForwards = !(await inCodeView())
+  await code.click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Shift+Tab')
+  const outBackwards = !(await inCodeView())
+  check(
+    'Escape then Tab, and Escape then Shift+Tab, leave a code block without adding a block',
+    outForwards && outBackwards && (await blockCount()) === blocksInCode,
+    { outForwards, outBackwards, blocksInCode, blocks: await blockCount() },
+  )
+  await code.click()
 
   await page.keyboard.press('Alt+ArrowDown')
   check('Alt+Down leaves code in the composer', await caretInInput())
