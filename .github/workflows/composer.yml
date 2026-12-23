@@ -47,6 +47,8 @@ on:
       - 'src/components/organize/**'
       - 'src/components/review/**'
       - 'src/components/artifacts/**'
+      - 'src/components/blocks/**'
+      - 'src/lib/blocks/**'
       - 'src/components/coss/**'
       - 'src/components/ui/**'
       - 'src/components/life/**'
@@ -165,14 +167,6 @@ jobs:
           bun run oracle:touch
           STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/responses" node scripts/story-oracle.mjs interact response-evidence
           STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/responses" node scripts/story-oracle.mjs interact settings-appearance
-      - name: Watch an app being written
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
-        timeout-minutes: 12
-        env:
-          E2E_DATA_DIR: ${{ runner.temp }}/appearance-review/live-draft-run
-          E2E_VITE_CACHE_DIR: ${{ runner.temp }}/live-draft-vite
-          E2E_BROWSER_DIR: ${{ runner.temp }}/live-draft-profile
-        run: node scripts/e2e/live-draft.mjs
       - name: Show appearance server diagnostics on failure
         if: ${{ failure() }}
         run: |
@@ -183,4 +177,45 @@ jobs:
         with:
           name: appearance-review
           path: ${{ runner.temp }}/appearance-review
+          if-no-files-found: ignore
+
+  # The browser scenarios over a live app, in shards with a server each. The
+  # script fails if this matrix and its shards differ in number, or if a
+  # scenario is in no shard. It needs no WebAssembly builds.
+  live-app:
+    name: Watch an app being written (${{ matrix.shard }} of 3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build pinned output frame imports and declarations
+        run: bun run build:output-frame
+      - name: Install the browser
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Watch an app being written
+        timeout-minutes: 12
+        env:
+          E2E_SHARD: ${{ strategy.job-index }}
+          E2E_SHARDS: ${{ strategy.job-total }}
+          E2E_DATA_DIR: ${{ runner.temp }}/live-draft-run
+          E2E_VITE_CACHE_DIR: ${{ runner.temp }}/live-draft-vite
+          E2E_BROWSER_DIR: ${{ runner.temp }}/live-draft-profile
+        run: node scripts/e2e/live-draft.mjs
+      - name: Upload browser review evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: live-app-review-${{ matrix.shard }}
+          path: ${{ runner.temp }}/live-draft-run
           if-no-files-found: ignore

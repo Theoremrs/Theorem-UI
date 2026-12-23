@@ -514,6 +514,68 @@ test('a patch leaves the running app and its state alone, and says what became o
   expect(document.querySelector('[data-for]')).toBe(counter)
 })
 
+test('a program run and a print beside a call change neither its draft nor its outcome', async () => {
+  const beside = [
+    {
+      partId: 'run-1',
+      type: 'program_run',
+      payload: {
+        partId: 'run-1',
+        nodeId: 'graph-1',
+        programId: 'program-1',
+        state: 'awaiting_approval',
+      },
+    },
+    {
+      partId: 'print-1',
+      type: 'mixed_artifact',
+      payload: { partId: 'print-1', artifactId: 'mixed:1', revision: 2 },
+    },
+  ] as unknown as StoredPart[]
+  // Both reach the message, so the draft below is judged beside them.
+  const read = messagesOf({ parts: beside })[0]!.content as ReadonlyArray<{
+    name?: string
+  }>
+  expect(read.map((part) => part.name)).toContain('theorem-program_run')
+  expect(read.map((part) => part.name)).toContain('theorem-mixed_artifact')
+  const { rerender } = await render(
+    <App reply={{ parts: [progress(), ...beside] }} />,
+  )
+  const draft = await waitFor(stageNode)
+
+  // A print's slot replaced while the source streams: the same draft stays.
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          progress({ bytesStreamed: 4096 }),
+          beside[0]!,
+          {
+            ...beside[1]!,
+            payload: { partId: 'print-1', artifactId: 'mixed:1', revision: 3 },
+          } as unknown as StoredPart,
+        ],
+      }}
+    />,
+  )
+  expect(stageNode()).toBe(draft)
+
+  await rerender(
+    <App
+      reply={{
+        parts: [
+          progress({ status: 'complete' }),
+          call,
+          ...beside,
+          result('failed'),
+        ],
+      }}
+    />,
+  )
+  await waitFor(() => !stageNode())
+  expect(isWorkspaceStageOpen(state())).toBeFalse()
+})
+
 test('focus moves off what the draft covers and back, and stays in the composer', async () => {
   const idle: Reply = { id: 'idle', parts: [], running: false }
   const { rerender } = await render(<App reply={idle} />)

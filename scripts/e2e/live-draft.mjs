@@ -12,9 +12,11 @@
 // screenshots and results.json go, E2E_VITE_CACHE_DIR a Vite cache of its own,
 // E2E_CHROMIUM an installed Chromium, LIVE_DRAFT_ONLY a comma list of
 // scenario names, E2E_SLOW_HOST a number to stretch the time limits by on a
-// busy machine. Each scenario has a page and a time limit of its own, so one
-// that fails leaves the rest theirs. Exits non-zero when a check fails, when
-// the page throws or reloads on its own, or when no scenario ran.
+// busy machine. E2E_SHARD (from 0) runs one of the SHARDS below and E2E_SHARDS
+// says how many jobs there are, as CI's matrix does. Each scenario has a page
+// and a time limit of its own, so a slow one is named and leaves the rest
+// theirs. Exits non-zero when a check fails, when the page throws or reloads on
+// its own, when a scenario is in no shard or two, or when one given did not run.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -37,13 +39,40 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const PATIENCE = 60_000
 const APP_PATIENCE = 120_000
 const SLOW_HOST = Math.max(1, Number(process.env.E2E_SLOW_HOST) || 1)
-// Past this, the scenarios left are failed as not run, so that results and
-// screenshots are still written when a caller's own time limit is near.
-const BUDGET_MS = SLOW_HOST * 10 * 60_000
-// The most one scenario may take, and what is held back for each one after it.
-const SCENARIO_MS = SLOW_HOST * 150_000
-const RESERVED_MS = 20_000
-const started = Date.now()
+// Every scenario is in exactly one shard, which the run checks.
+const SHARDS = {
+  drafts: [
+    'write',
+    'wholeStage',
+    'cancel',
+    'rejected',
+    'unsaved',
+    'interrupted',
+    'dismiss',
+    'noProgress',
+    'oldShape',
+  ],
+  recovery: [
+    'patchRetry',
+    'patchCheckRefused',
+    'patchInterrupted',
+    'patchNeverRan',
+    'patchOneOfTwo',
+    'patchRepeated',
+    'switchAndReload',
+  ],
+  session: ['patchHandoff', 'patchPlain', 'patchLate', 'patchFails', 'looks'],
+}
+// The most one scenario may take, in seconds: about twice what CI takes.
+const LIMIT_SECONDS = 90
+const LIMITS = {
+  write: 120,
+  patchHandoff: 120,
+  patchPlain: 120,
+  patchLate: 180,
+  switchAndReload: 120,
+  looks: 240,
+}
 // A scenario that ran over keeps its promises: they must not drive the next one.
 const scope = new AsyncLocalStorage()
 function live() {
@@ -130,7 +159,14 @@ log('dev server on', UI)
  * typed and pointed at, and an id made when it booted. With `handoff` it hands
  * that session to the revision that replaces it.
  */
-function appHtml(version, { handoff = false, aware = false } = {}) {
+function appHtml(
+  version,
+  { handoff = false, aware = false, gated = false } = {},
+) {
+  // A revision that says it is ready only when the test lets it.
+  const gate = gated
+    ? 'await new Promise((release) => { (window as any).__release = release })'
+    : ''
   // An app that keeps clear of the host's overlays itself asks where they are.
   const asks = aware
     ? 'const forget = (window as any).theorem.presentation.onChange(() => {})'
@@ -180,6 +216,8 @@ const session = {
   canvas: 0,
   drawn: 0,
   readyAt: 0,
+  note: '',
+  wind: false,
 }
 Object.assign(window, { __session: session })
 const host = (window as any).theorem
@@ -187,6 +225,8 @@ const host = (window as any).theorem
 function App() {
   const canvas = useRef<HTMLCanvasElement | null>(null)
   const [, redraw] = useState(0)
+  const [note, setNote] = useState('')
+  const [wind, setWind] = useState(false)
   useEffect(() => {
     const onKey = () => {
       session.keys++
@@ -208,7 +248,7 @@ function App() {
       preferredBackend: 'webgl2',
       preserveDrawingBuffer: true,
       enableDefaultLight: true,
-    }).then((made) => {
+    }).then(async (made) => {
       if (disposed) return made.dispose()
       provider = made
       made.resize(960, 540, 1)
@@ -232,6 +272,7 @@ function App() {
         }],
       })
       session.drawn = receipt.drawnPrimitives
+      ${gate}
       session.readyAt = Date.now()
       void host.readyForInteraction({
         kind: 'scene',
@@ -259,6 +300,13 @@ function App() {
           Add dune ({session.clicks})
         </button>
         <span>keys {session.keys}</span>
+        <input id="note" aria-label="Note" value={note}
+          onChange={(e) => { session.note = e.target.value; setNote(e.target.value) }} />
+        <label><input type="checkbox" name="wind" checked={wind}
+          onChange={(e) => { session.wind = e.target.checked; setWind(e.target.checked) }} />Wind</label>
+        <input name="twin" aria-label="First twin" />
+        <input name="twin" aria-label="Second twin" />
+        <input type="password" name="secret" aria-label="Secret" />
       </div>
     </>
   )
@@ -630,6 +678,75 @@ async function covered() {
 }
 
 /** A new app on a new thread, written and accepted: the starting point. */
+/**
+ * A plain App with no readiness tag, slow to start as one that fetches first:
+ * it registers its handoff half a second after it mounts, and renders its
+ * fields after a second and a half.
+ */
+function lateAppHtml(version, { handoff }) {
+  const keep = handoff
+    ? `setTimeout(() => {
+      host.handoff.registerExporter(() => ({ schema: 'e2e.late/1', payload: { clicks: session.clicks } }))
+      host.handoff.registerAdopter((snapshot: any) => {
+        session.clicks = snapshot.payload.clicks
+        redraw((n) => n + 1)
+        return { ok: true }
+      })
+    }, 500)`
+    : ''
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dune notes</title>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+
+const session = { boot: Math.random().toString(36).slice(2), version: '${version}', clicks: 0, note: '', pick: 'one', readyAt: 0 }
+Object.assign(window, { __session: session })
+const host = (window as any).theorem
+
+function App() {
+  const [, redraw] = useState(0)
+  const [fields, setFields] = useState(false)
+  const [note, setNote] = useState('')
+  const [pick, setPick] = useState('one')
+  useEffect(() => {
+    ${keep}
+    setTimeout(() => {
+      setFields(true)
+      session.readyAt = Date.now()
+    }, 1500)
+  }, [])
+  return (
+    <div>
+      <button data-add onClick={() => { session.clicks++; redraw((n) => n + 1) }}>
+        Add dune ({session.clicks})
+      </button>
+      {fields && (
+        <>
+          <input id="note" aria-label="Note" value={note}
+            onChange={(e) => { session.note = e.target.value; setNote(e.target.value) }} />
+          <select id="pick" aria-label="Pick" value={pick}
+            onChange={(e) => { session.pick = e.target.value; setPick(e.target.value) }}>
+            <option>one</option>
+            <option>two</option>
+          </select>
+        </>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)
+</script>
+</body>
+</html>`
+}
+
 async function written(
   threadId,
   { handoff = false, aware = false, draft = true, ends = true } = {},
@@ -932,13 +1049,107 @@ const accept =
     await end(threadId)
   }
 
+/** A frame of the new revision, built and waiting to be let say it is ready. */
+async function held() {
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame() || frame.isDetached()) continue
+    const waiting = await frame
+      .evaluate(() => Boolean(window.__release))
+      .catch(() => false)
+    if (waiting) return frame
+  }
+}
+
+/**
+ * A successful edit that arrives while the person is in a field: they go on
+ * typing while the new revision is prepared, then it takes over.
+ */
+const acceptInField = (threadId, documentId, handoff) => async (press) => {
+  await press(1)
+  const { frame } = await running()
+  await frame.locator('[aria-label="First twin"]').fill('which one')
+  await frame.locator('[name=secret]').fill('hunter2')
+  await frame.locator('[name=wind]').check()
+  await frame.locator('#note').click()
+  await page.keyboard.type('dunes at dusk')
+  await save(documentId, appHtml('v2', { handoff, gated: true }))
+  await emit(
+    threadId,
+    patching(documentId, { step: 2, status: 'complete', streaming: false }),
+    ...acceptedEdit(documentId, 2),
+  )
+  const next = await until(
+    'the new revision to be prepared',
+    held,
+    APP_PATIENCE,
+  )
+  await page.keyboard.type(' now')
+  await frame.locator('#note').evaluate((node) => node.setSelectionRange(2, 7))
+  await next.evaluate(() => window.__release())
+  await usable('v2')
+  await end(threadId)
+}
+
+/** What the new revision holds of the person's place, after `acceptInField`. */
+async function keptPlace(threadId) {
+  const { frame } = await usable('v2')
+  const look = () =>
+    frame.evaluate(() => {
+      const value = (selector) => document.querySelector(selector).value
+      const active = document.activeElement
+      return {
+        focused: active?.id,
+        selection: [active?.selectionStart, active?.selectionEnd],
+        note: value('#note'),
+        wind: document.querySelector('[name=wind]').checked,
+        app: [window.__session.note, window.__session.wind],
+        twins: [...document.querySelectorAll('[name=twin]')].map(
+          (node) => node.value,
+        ),
+        secret: value('[name=secret]'),
+      }
+    })
+  await until(
+    'the keyboard to arrive',
+    async () => (await look()).focused === 'note',
+    10_000,
+  ).catch(() => live())
+  const found = await look()
+  check(
+    `${threadId}: the focused field keeps its text, caret and the keyboard`,
+    found.focused === 'note' && found.selection.join() === '2,7',
+    `${found.focused} ${found.selection}`,
+  )
+  check(
+    `${threadId}: what was typed while the new revision was prepared is kept`,
+    found.note === 'dunes at dusk now' && found.app[0] === found.note,
+    JSON.stringify([found.note, found.app[0]]),
+  )
+  check(
+    `${threadId}: a ticked box stays ticked, and the app knows it`,
+    found.wind && found.app[1] === true,
+  )
+  check(
+    `${threadId}: a field with a twin takes nothing, nor does a password`,
+    found.twins.join('') === '' && found.secret === '',
+    JSON.stringify([found.twins, found.secret.length]),
+  )
+  await page.keyboard.type('X')
+  const after = await look()
+  check(
+    `${threadId}: the next key goes where the caret was`,
+    after.note === 'duXt dusk now',
+    after.note,
+  )
+}
+
 scenarios.patchHandoff = async () => {
   const documentId = await written('patch-kept', { handoff: true })
   await touch()
   const { before } = await patchRun(
     'patch-kept',
     documentId,
-    accept('patch-kept', documentId, true),
+    acceptInField('patch-kept', documentId, true),
   )
   const after = (await usable('v2')).session
   await gone(NOTICE)
@@ -947,6 +1158,7 @@ scenarios.patchHandoff = async () => {
     after.boot !== before.boot && after.clicks >= before.clicks + 10,
     `clicks ${before.clicks} before the edit, ${after.clicks} in the new revision`,
   )
+  await keptPlace('patch-kept')
   await touch()
   await shot('patch-kept-2-new-revision')
 }
@@ -957,7 +1169,7 @@ scenarios.patchPlain = async () => {
   const { before, clicks } = await patchRun(
     'patch-plain',
     documentId,
-    accept('patch-plain', documentId, false),
+    acceptInField('patch-plain', documentId, false),
   )
   const after = (await usable('v2')).session
   // One click may land on the new revision as it takes over; none carries over.
@@ -966,7 +1178,81 @@ scenarios.patchPlain = async () => {
     after.boot !== before.boot && after.clicks <= 1 && after.keys === 0,
     `${clicks} clicks before, ${after.clicks} after`,
   )
+  await keptPlace('patch-plain')
   await shot('patch-plain-2-new-revision')
+}
+
+// A revision that is slow to start: its handoff and its fields arrive after it
+// has first laid out.
+scenarios.patchLate = async () => {
+  for (const handoff of [true, false]) {
+    const threadId = handoff ? 'late-kept' : 'late-plain'
+    const documentId = `doc-${threadId}`
+    await openThread(threadId)
+    await ask(threadId, 'Make an interactive dune scene')
+    await save(documentId, lateAppHtml('v1', { handoff }))
+    await emit(
+      threadId,
+      toolCall(`call-${documentId}`, 'write_app'),
+      artifact(documentId, 1),
+      toolResult(`call-${documentId}`, 'write_app'),
+    )
+    await end(threadId)
+    const { frame } = await usable('v1')
+    await frame.locator('[data-add]').click()
+    await frame.locator('[data-add]').click()
+    await frame.locator('#note').fill('dunes at dawn')
+    // By key, as a person would: a script's choice is not the person's.
+    await frame.locator('#pick').press('ArrowDown')
+    check(
+      `${threadId}: the App holds the choice before the edit`,
+      (await frame.evaluate(() => window.__session.pick)) === 'two',
+    )
+    await ask(threadId, 'Make the dunes blue')
+    await save(documentId, lateAppHtml('v2', { handoff }))
+    const began = Date.now()
+    await emit(
+      threadId,
+      patching(documentId, {
+        step: 2,
+        status: 'complete',
+        streaming: false,
+      }),
+      ...acceptedEdit(documentId, 2),
+    )
+    const next = await usable('v2')
+    timings[`${threadId}SwapMs`] = Date.now() - began
+    const look = () =>
+      next.frame.evaluate(() => ({
+        note: document.querySelector('#note').value,
+        pick: document.querySelector('#pick').value,
+        app: [window.__session.note, window.__session.pick],
+        clicks: window.__session.clicks,
+      }))
+    await until(
+      'the late fields to be filled',
+      async () => (await look()).note !== '',
+      10_000,
+    ).catch(() => live())
+    // Another render: React must hold what was put in, or it is undone here.
+    await next.frame.locator('[data-add]').click()
+    const found = await look()
+    check(
+      `${threadId}: fields rendered late get what the person typed and chose`,
+      found.note === 'dunes at dawn' &&
+        found.pick === 'two' &&
+        found.app.join() === 'dunes at dawn,two',
+      JSON.stringify(found),
+    )
+    check(
+      handoff
+        ? `${threadId}: a handoff registered late still gets the state`
+        : `${threadId}: with no handoff the new revision starts over`,
+      found.clicks === (handoff ? 3 : 1),
+      `${found.clicks} clicks`,
+    )
+    await end(threadId)
+  }
 }
 
 scenarios.patchFails = async () => {
@@ -1020,6 +1306,9 @@ scenarios.patchRetry = async () => {
     )
     await press(1)
     await save(documentId, appHtml('v2', { handoff: true }))
+    // The person has gone to the composer before the edit lands.
+    await composer().click()
+    await page.keyboard.type('and then')
     await emit(
       'patch-retried',
       patching(documentId, { step: 3, status: 'complete', streaming: false }),
@@ -1027,6 +1316,16 @@ scenarios.patchRetry = async () => {
       text('The dunes are blue now.'),
     )
     await usable('v2')
+    await page.keyboard.type(' dusk')
+    check(
+      'a swap never takes the keyboard from the composer',
+      await composer().evaluate(
+        (node) =>
+          node === document.activeElement &&
+          /and then dusk/.test(node.value ?? node.textContent),
+      ),
+    )
+    await composer().fill('')
     await gone(NOTICE)
     await end('patch-retried')
   })
@@ -1621,21 +1920,37 @@ try {
     if (!Object.hasOwn(scenarios, name))
       check(`${name} is a scenario`, false, 'no such name')
   }
-  const chosen = Object.entries(scenarios).filter(
-    ([name]) => !only || only.includes(name),
+  const shards = Object.values(SHARDS)
+  const assigned = shards.flat()
+  const misplaced = [
+    ...Object.keys(scenarios).filter((name) => !assigned.includes(name)),
+    ...assigned.filter((name) => !Object.hasOwn(scenarios, name)),
+    ...assigned.filter((name, at) => assigned.indexOf(name) !== at),
+  ]
+  check(
+    'every scenario is in exactly one shard',
+    misplaced.length === 0,
+    misplaced.join(', '),
   )
-  for (const [index, [name, scenario]] of chosen.entries()) {
-    const allowed = Math.min(
-      SCENARIO_MS,
-      BUDGET_MS -
-        (Date.now() - started) -
-        RESERVED_MS * (chosen.length - index - 1),
+  const { E2E_SHARD: shard, E2E_SHARDS: jobs } = process.env
+  if (jobs !== undefined)
+    check(
+      'there is a job for every shard',
+      Number(jobs) === shards.length,
+      `${jobs} jobs for ${shards.length} shards`,
     )
-    // Too little left to say anything about the scenario.
-    if (allowed < RESERVED_MS) {
-      check(`scenario ${name} ran`, false, 'out of time')
-      continue
-    }
+  if (shard !== undefined)
+    check(`shard ${shard} exists`, shards[Number(shard)] !== undefined)
+  const given =
+    only ??
+    (shard === undefined
+      ? Object.keys(scenarios)
+      : (shards[Number(shard)] ?? []))
+  const chosen = Object.entries(scenarios).filter(([name]) =>
+    given.includes(name),
+  )
+  for (const [name, scenario] of chosen) {
+    const allowed = SLOW_HOST * (LIMITS[name] ?? LIMIT_SECONDS) * 1000
     log('scenario', name)
     const began = Date.now()
     const thrown = problems.length
@@ -1691,6 +2006,11 @@ try {
     record()
   }
   check('at least one scenario ran', ran.length > 0, `${ran.length} ran`)
+  check(
+    'every scenario given to this run ran',
+    ran.length === given.length,
+    `${ran.length} of ${given.length}`,
+  )
 } finally {
   const state = await control('state').catch(() => ({}))
   log('not answered by the stand-in:', JSON.stringify(state.unknown))
