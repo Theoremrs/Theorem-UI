@@ -314,6 +314,161 @@ describe('a copy that is itself cut off, or half made', () => {
   })
 })
 
+/** How many commits a database was asked for, whatever it answered. */
+function counting(database: MemoryDatabase): { calls: () => number } {
+  const real = database.mutate.bind(database)
+  let calls = 0
+  database.mutate = (batch) => {
+    calls += 1
+    return real(batch)
+  }
+  return { calls: () => calls }
+}
+
+describe('a repair that cannot go through', () => {
+  test('is not retried by the write that found it, and the damaged store is asked once', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    const asked = counting(database('dir.0'))
+    // A target that is busy: nothing can be carried across.
+    database('dir.1').failRead = domError('NoModificationAllowedError', 'another open Access Handle')
+
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).toBe('failed')
+
+    expect(asked.calls()).toBe(1)
+    expect(generations.read()).toBe(0)
+  })
+
+  test('a damaged file that is only busy to read is not replaced, and is asked once', async () => {
+    const { database, store, generations, opened } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    database('dir.0').failRead = domError('NoModificationAllowedError', 'another open Access Handle')
+    const asked = counting(database('dir.0'))
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).not.toBe('accepted')
+    expect(asked.calls()).toBe(1)
+    expect(generations.read()).toBe(0)
+    expect(opened).toEqual(['dir.0'])
+  })
+
+  test('the mark that says a copy is whole is the last thing written: a target that cannot take it is not used', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    const real = database('dir.1').mutate.bind(database('dir.1'))
+    database('dir.1').mutate = (batch) =>
+      (batch.upsertNodes ?? []).some((node) => node.id === 'theorem-store-copy')
+        ? Promise.reject(domError('QuotaExceededError'))
+        : real(batch)
+    const asked = counting(database('dir.0'))
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).not.toBe('accepted')
+    expect(generations.read()).toBe(0)
+    expect(asked.calls()).toBe(1)
+  })
+
+  test('a mark that cannot be committed to sets the target aside, like a record that cannot', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    const real = database('dir.1').mutate.bind(database('dir.1'))
+    database('dir.1').mutate = (batch) =>
+      (batch.upsertNodes ?? []).some((node) => node.id === 'theorem-store-copy') ? Promise.reject(damaged()) : real(batch)
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).toBe('accepted')
+    expect(generations.read()).toBe(2)
+  })
+
+  test('a target whose contents cannot be read because it is damaged is set aside', async () => {
+    const { database, store, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    database('dir.1').failRead = damaged()
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).toBe('accepted')
+    expect(generations.read()).toBe(2)
+  })
+
+  test('tries each of five numbers once, and never the damaged store itself', async () => {
+    const { database, store, opened, generations } = setup()
+    const device = store()
+    await device.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    for (let generation = 1; generation <= 6; generation += 1) database(`dir.${generation}`).failWrite = damaged()
+    const asked = counting(database('dir.0'))
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).toBe('failed')
+    for (const directory of ['dir.1', 'dir.2', 'dir.3', 'dir.4', 'dir.5']) expect(opened).toContain(directory)
+    expect(opened.filter((directory) => directory === 'dir.0')).toHaveLength(1)
+    expect(asked.calls()).toBe(1)
+    expect(generations.read()).toBe(0)
+  })
+
+  test('a copy that throws is a refused write, not a retry', async () => {
+    const { database, make, generations } = setup()
+    const asked = counting(database('dir.0'))
+    const real = make('dir.0')
+    await real.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    const device = repairingStore({
+      account: 'a1',
+      directory: (generation) => `dir.${generation}`,
+      make: (directory) => {
+        const made = make(directory)
+        return directory === 'dir.0' ? { ...made, scan: () => Promise.reject(new Error('the worker stopped')) } : made
+      },
+      generations,
+      labels: LABELS,
+    })
+    const before = asked.calls()
+    expect((await device.write('Head', 'h2', { n: 2 })).outcome).toBe('failed')
+    expect(asked.calls() - before).toBe(1)
+    expect(generations.read()).toBe(0)
+  })
+
+  test('works with no one listening for a replacement, and is let go with nothing asked of it', async () => {
+    const { database, make, generations } = setup()
+    const first = repairingStore({ account: 'a1', directory: (g) => `dir.${g}`, make, generations, labels: LABELS })
+    await first.write('Head', 'h1', { n: 1 })
+    database('dir.0').failWrite = damaged()
+    expect(await first.write('Head', 'h2', { n: 2 })).toMatchObject({ outcome: 'accepted' })
+    await first.dispose()
+    const unused = repairingStore({ account: 'a1', directory: (g) => `dir.${g}`, make, generations, labels: LABELS })
+    await unused.dispose()
+  })
+
+  test('is told by the account’s pointer alone: a tab that never heard of the move reads it before it repairs', async () => {
+    const disk = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => disk.get(key) ?? null,
+      setItem: (key: string, value: string) => void disk.set(key, value),
+    }
+    const { database, make, replaced } = setup()
+    const tab = () =>
+      repairingStore({
+        account: 'a1',
+        directory: (g) => `dir.${g}`,
+        make,
+        generations: storedGenerations('a1', storage, undefined),
+        labels: LABELS,
+        onReplaced: (event) => replaced.push(event),
+      })
+    const here = tab()
+    const there = tab()
+    await here.write('Head', 'h1', { n: 1 })
+    await there.read('h1')
+    database('dir.0').failWrite = damaged()
+    await here.write('Head', 'h2', { n: 2 })
+    expect(replaced).toHaveLength(1)
+    // `there` was not told: its next write fails, finds the pointer ahead, moves, and does not copy again.
+    expect(await there.write('Head', 'h3', { n: 3 })).toMatchObject({ outcome: 'accepted' })
+    expect(replaced).toHaveLength(1)
+    expect(held(database('dir.1'))).toEqual(['h1', 'h2', 'h3'])
+  })
+})
+
 describe('the generation an account is on', () => {
   const storage = () => {
     const held = new Map<string, string>()
@@ -340,6 +495,21 @@ describe('the generation an account is on', () => {
     expect(storedGenerations('a1', disk, undefined).read()).toBe(0)
     storedGenerations('a1', disk, undefined).write(3)
     expect(storedGenerations('a1', disk, undefined).read()).toBe(3)
+  })
+
+  test('is the first when a kept generation is not a whole number above zero', async () => {
+    const disk = storage()
+    disk.setItem('theorem-note-store/a1', '1.5')
+    expect(storedGenerations('a1', disk, undefined).read()).toBe(0)
+    disk.setItem('theorem-note-store/a1', '1')
+    expect(storedGenerations('a1', disk, undefined).read()).toBe(1)
+  })
+
+  test('is the first, and written to memory only, when the device has no storage at all', async () => {
+    const generations = storedGenerations('a1', undefined, undefined)
+    expect(generations.read()).toBe(0)
+    generations.write(2)
+    expect(generations.read()).toBe(2)
   })
 
   test('is each account’s own', async () => {
