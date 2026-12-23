@@ -683,6 +683,25 @@ describe('a record put back while the device will not take it', () => {
     expect(note.statuses.at(-1)).toBe('saved')
   })
 
+  test('is not removed when its own tab wrote something new under the same key while this page was still draining', async () => {
+    const here = authority()
+    const where = device()
+    const leaving = storage()
+    const key = await leftOne(here, where, leaving)
+    where.database.failWrite = domError('QuotaExceededError', 'quota')
+    const note = mounted(here, where, leaving)
+    const second = await openEngineDocument(DOCUMENT, note.deps)
+    expect(text(second)).toBe('Body X')
+    // The tab that wrote the record is alive after all, and writes again under the same key.
+    const next = JSON.stringify({ ...JSON.parse(leaving.values.get(key)!), batches: [] , again: 'a later write' })
+    leaving.values.set(key, next)
+    where.database.failWrite = undefined
+    await second.flush()
+    expect(serverText(here)).toBe('Body X')
+    // What this page read has been used; what it did not read is left for its own tab or the next open.
+    expect(leaving.values.get(key)).toBe(next)
+  })
+
   test('is read as a record only when it is one, whatever else the browser keeps', async () => {
     const here = authority()
     const where = device()

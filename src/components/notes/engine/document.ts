@@ -216,7 +216,7 @@ export class NoteEngineDocument {
   /** The device's store was replaced by an empty one: what it held for this note, unsent, is not known to be anywhere. */
   private deviceLost = false
   /** Records of an earlier page that were put back and wait for the device to have what they held. */
-  private readonly recovered: string[] = []
+  private readonly recovered: Array<{ key: string; raw: string }> = []
   private stopReplaced: (() => void) | undefined
   /** The last write of this page's memory-only batches is in localStorage. */
   private keptForLeaving = false
@@ -732,7 +732,7 @@ export class NoteEngineDocument {
     const found = leftBehind(storage, this.scope, this.documentId)
     if (found.length === 0) return
     const wanted: Array<{ id: string; bytes: Uint8Array }> = []
-    const applied: string[] = []
+    const applied: Array<{ key: string; raw: string }> = []
     for (const record of found) {
       // One record that cannot be read holds back neither the batches before it nor any other record.
       let readable = true
@@ -756,7 +756,7 @@ export class NoteEngineDocument {
           wanted.push({ id: batch.id, bytes: fromBase64(batch.payload) })
         }
       }
-      if (readable && record.whole) applied.push(record.key)
+      if (readable && record.whole) applied.push({ key: record.key, raw: record.raw })
     }
     // What applied is on the page now, so it is made durable like any edit; a record that did not apply stays
     // where it is, and the note does not say saved while it does.
@@ -769,11 +769,16 @@ export class NoteEngineDocument {
     if (this.pending.length === 0) this.releaseRecovered()
   }
 
-  /** The records put back are not needed once the device has what they held. */
+  /**
+   * The records put back are not needed once the device has what they held. A record is removed only while it
+   * still says what was read: its own tab may have written again under the same key since, and that is not this
+   * page's to delete.
+   */
   private releaseRecovered(): void {
-    for (const key of this.recovered.splice(0)) {
+    const storage = this.deps.sync.leaving
+    for (const { key, raw } of this.recovered.splice(0)) {
       try {
-        this.deps.sync.leaving?.removeItem(key)
+        if (storage?.getItem(key) === raw) storage.removeItem(key)
       } catch {
         // Read again next time, and skipped.
       }
@@ -1098,6 +1103,8 @@ const headsKey = (heads: readonly string[]): string => [...heads].sort().join(',
 
 interface LeftBehind {
   readonly key: string
+  /** The text that was read under the key: a record is released only while it still says this. */
+  readonly raw: string
   readonly batches: ReadonlyArray<{ id: string; payload: string }>
   /** Every batch the record lists could be read as one; a record that lists others is kept, not used up. */
   readonly whole: boolean
@@ -1125,7 +1132,8 @@ function leftBehind(
   const found: LeftBehind[] = []
   for (const key of keys) {
     try {
-      const record = JSON.parse(storage.getItem(key) ?? 'null') as {
+      const raw = storage.getItem(key) ?? 'null'
+      const record = JSON.parse(raw) as {
         v?: unknown
         account?: unknown
         tenant?: unknown
@@ -1146,7 +1154,7 @@ function leftBehind(
         (batch): batch is { id: string; payload: string } =>
           typeof batch?.id === 'string' && typeof batch?.payload === 'string',
       )
-      found.push({ key, batches, whole: batches.length === record.batches.length })
+      found.push({ key, raw, batches, whole: batches.length === record.batches.length })
     } catch {
       // A record this version cannot read is not this version's to use or to delete.
     }
