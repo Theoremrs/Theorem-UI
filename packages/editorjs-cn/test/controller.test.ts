@@ -32,6 +32,23 @@ describe('reference Editor.js controller', () => {
     expect(warned.filter((line) => line.includes('no block with id'))).toEqual([])
   })
 
+  test('a selection in a long page finds its block without making a handle for every block before it', async () => {
+    mounted = await mount(Array.from({ length: 300 }, (_, index) => paragraph(`Line ${index}`)))
+    const { controller, editor, select } = mounted
+    let made = 0
+    const blocks = editor.blocks
+    const original = blocks.getBlockByIndex.bind(blocks)
+    blocks.getBlockByIndex = (index: number) => {
+      made += 1
+      return original(index)
+    }
+    select(299, 2)
+    const target = controller.captureSelection()
+    blocks.getBlockByIndex = original
+    expect(target).toMatchObject({ kind: 'caret', at: { blockId: 'b299', offset: 2 } })
+    expect(made).toBeLessThan(10)
+  })
+
   test('captures a logical range, not DOM nodes', async () => {
     mounted = await mount([paragraph('Hello brave world')])
     mounted.select(0, 6, 11)

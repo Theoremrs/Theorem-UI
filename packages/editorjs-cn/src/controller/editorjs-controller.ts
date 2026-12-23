@@ -638,33 +638,30 @@ export class EditorJsController implements EditorController {
 
   /**
    * The block with this id, or null. Editor.js logs a warning for an id it does not have, and a menu or a
-   * handle describing a block that was just removed asks for one: the blocks are looked through instead.
+   * handle describing a block that was just removed asks for one: the page's own block holders say first
+   * whether the id is there. Editor.js then finds it by id; walking the blocks by index would make a handle
+   * for each block before it, on every key.
    */
   #block(id: string): EditorJsBlock | null {
-    const { blocks } = this.#editor
-    for (let index = 0, count = blocks.getBlocksCount(); index < count; index += 1) {
-      const block = blocks.getBlockByIndex(index)
-      if (block?.id === id) return block
-    }
-    return null
+    if (!this.#holderOf(id)) return null
+    return this.#editor.blocks.getById(id) ?? null
   }
 
   /** The block's place among the editor's, or -1 (which Editor.js would also log a warning for). */
   #indexOf(id: string): number {
-    const { blocks } = this.#editor
-    for (let index = 0, count = blocks.getBlocksCount(); index < count; index += 1) {
-      if (blocks.getBlockByIndex(index)?.id === id) return index
-    }
-    return -1
+    if (!this.#holderOf(id)) return -1
+    return this.#editor.blocks.getBlockIndex(id) ?? -1
+  }
+
+  #holderOf(id: string): boolean {
+    return this.root.querySelector(`.ce-block[data-id="${CSS.escape(id)}"]`) !== null
   }
 
   #blockByHolder(holder: HTMLElement): EditorJsBlock | null {
-    const count = this.#editor.blocks.getBlocksCount()
-    for (let index = 0; index < count; index += 1) {
-      const block = this.#editor.blocks.getBlockByIndex(index)
-      if (block?.holder === holder) return block
-    }
-    return null
+    const id = holder.dataset.id
+    if (id === undefined) return null
+    const block = this.#block(id)
+    return block?.holder === holder ? block : null
   }
 
   captureSelection(): SelectionTarget | null {
