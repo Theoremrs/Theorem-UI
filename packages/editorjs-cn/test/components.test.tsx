@@ -334,6 +334,26 @@ describe('components over a real Editor.js mount', () => {
     expect(inserted.holder.textContent).toBe('')
   })
 
+  test('a bare trigger that Editor.js puts in by itself, with no input event, still opens the menu', async () => {
+    // Editor.js takes a `/` typed on an empty line (it inserts the character in script and fires no `input`).
+    mounted = await mount([paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu />
+      </Editorcn>,
+    )
+    const input = mounted.input(0)
+    await act(async () => {
+      input.textContent = '/'
+      mounted!.select(0, 1)
+      input.dispatchEvent(
+        new KeyboardEvent('keyup', { key: '/', bubbles: true }),
+      )
+      await settle()
+    })
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0)
+  })
+
   test('an IME confirming Enter is not taken by the insert menu', async () => {
     mounted = await mount([paragraph('')])
     await render(

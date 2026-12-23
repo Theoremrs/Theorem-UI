@@ -393,15 +393,23 @@ export function InsertMenu({
     const onSelection = () => {
       if (state !== null) refresh()
     }
+    // Editor.js takes a `/` typed on an empty line: it puts the character in itself and fires no `input`,
+    // so the key coming up is the one moment the menu can see it. A text key read twice is read the same.
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== trigger.slice(-1)) return
+      refresh()
+    }
     root.addEventListener('input', onInput)
+    root.addEventListener('keyup', onKeyUp)
     root.addEventListener('compositionend', refresh)
     document.addEventListener('selectionchange', onSelection)
     return () => {
       root.removeEventListener('input', onInput)
+      root.removeEventListener('keyup', onKeyUp)
       root.removeEventListener('compositionend', refresh)
       document.removeEventListener('selectionchange', onSelection)
     }
-  }, [controller, refresh, state])
+  }, [controller, refresh, state, trigger])
 
   const visible = shown !== null && (!hideWhenEmpty || options.length > 0)
 

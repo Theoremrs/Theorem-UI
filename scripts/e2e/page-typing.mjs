@@ -108,13 +108,14 @@ const SCENES = [
   { name: 'checklist-italic-word', scene: 'plain', keys: [T('[ ] alpha one'), K('Enter'), T('beta two'), K('Enter'), T('gamma three')], then: { word: 'beta', button: 'italic' }, literal: ['alpha one\nbeta two\ngamma three'], marked: 'italic 10-14' },
   // A table cell holds its own text: typed with real keys, it is written after the pause, with no blur.
   { name: 'table-cell', scene: 'plain', setup: [T('/table'), K('Enter'), { click: 'table input' }], keys: [T('cell text')], fields: '"rows":[["cell text"' },
+  { name: 'slash-bare', scene: 'plain', keys: [T('/')], literal: ['/'], menu: true },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
 const VK = { Enter: 13, Backspace: 8, Delete: 46, Tab: 9, Home: 36, End: 35, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
 /** The keys of a US keyboard that the scenarios type: [code, windowsVirtualKeyCode]. A shifted character is typed as a real keyboard sends it. */
 const PUNCTUATION = {
-  ' ': ['Space', 32], '#': ['Digit3', 51], '>': ['Period', 190], '-': ['Minus', 189], '[': ['BracketLeft', 219],
+  ' ': ['Space', 32], '/': ['Slash', 191], '#': ['Digit3', 51], '>': ['Period', 190], '-': ['Minus', 189], '[': ['BracketLeft', 219],
   ']': ['BracketRight', 221], '.': ['Period', 190], ',': ['Comma', 188], '*': ['Digit8', 56], '`': ['Backquote', 192],
 }
 const keyOf = (character) => {
@@ -287,10 +288,12 @@ async function run(context, spec, mode) {
       return { content: style.content, color: style.color, background }
     })) })
   }
+  // The block menu a bare `/` opens (Editor.js puts that one in itself, with no input event to tell the menu).
+  const options = spec.menu === true ? await page.locator('[role="option"]').count() : undefined
   const log = await page.evaluate(() => window.__typing.log)
   const dom = await page.evaluate(() => [...document.querySelectorAll('.ce-block')].map((block) => block.querySelector('[contenteditable]')?.innerHTML.replace(/<span class="page-check"[^>]*><\/span>/g, '[]').replace(/ data-[a-z]+="[^"]*"/g, '') ?? '').join(' || '))
   await page.close()
-  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted }
+  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted, options }
 }
 
 try {
@@ -307,6 +310,10 @@ try {
         failures.push(`${spec.name}: the ticked box does not show its mark in ${look.scheme}`)
         console.log(`FAIL ${failures.at(-1)}`)
       }
+    }
+    if (spec.menu === true && !(slow.options > 0)) {
+      failures.push(`${spec.name}: typing a bare / opened no menu (${slow.options} options)`)
+      console.log(`FAIL ${failures.at(-1)}`)
     }
     const expected = slow.rows
     console.log(`${spec.name}: slow run stored ${JSON.stringify(expected)}`)
