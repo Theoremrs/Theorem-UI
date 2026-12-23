@@ -21,6 +21,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { bootstrap } from '@/lib/theorem/client'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import {
@@ -194,6 +195,7 @@ beforeEach(() => {
     goal: '',
     limits: { ...DEFAULT_LIMITS },
     owner: undefined,
+    notice: undefined,
   })
 })
 afterEach(async () => {
@@ -552,6 +554,36 @@ test('a stop after another tab changed accounts sends nothing', async () => {
   await settle(50)
   expect(theorem.state.stops).toBe(0)
   expect(stored().runId).toBeUndefined()
+  // The run view is gone, so the list has to say what became of the stop.
+  expect(text()).toContain('so the stop is not confirmed')
+  expect(text()).not.toContain('Count the files')
+  await closeDialog()
+  await openDialog()
+  await waitFor(() => text().includes('No runs yet.'))
+  expect(text()).not.toContain('so the stop is not confirmed')
+})
+
+test('the open runs named by a limit refusal leave with their account', async () => {
+  const theorem = engine()
+  theorem.state.refuse = new Response(
+    JSON.stringify({
+      code: 'automatic_run_limit',
+      openRuns: [{ id: 'automatic-run:1', title: 'Private title' }],
+    }),
+    { status: 429 },
+  )
+  await mount(theorem.routes)
+  await openDialog()
+  await typeGoal('Count the files')
+  await submit()
+  await waitFor(() => text().includes('Private title'))
+  theorem.state.session = other
+  // Any request of the page that reads the session again shows the change.
+  await act(async () => {
+    await bootstrap(true)
+  })
+  await waitFor(() => stored().owner === 'tenant/other')
+  expect(text()).not.toContain('Private title')
 })
 
 test('a refreshed sign-in of the same person keeps the goal and starts', async () => {
@@ -755,6 +787,20 @@ test('a link in an answer opens away from this page', async () => {
   expect(link.rel).toBe('noreferrer noopener')
 })
 
+/** Every element focus lands on, in order, until stopped. */
+function recordFocus() {
+  const seen: Array<string> = []
+  const note = (event: Event) =>
+    seen.push((event.target as HTMLElement).textContent.trim())
+  document.addEventListener('focus', note, true)
+  return {
+    stop: () => {
+      document.removeEventListener('focus', note, true)
+      return seen
+    },
+  }
+}
+
 test('focus on Stop goes to the run’s title when the run ends by itself', async () => {
   const theorem = engine([run()])
   await mount(theorem.routes)
@@ -763,9 +809,11 @@ test('focus on Stop goes to the run’s title when the run ends by itself', asyn
   const stop = await waitFor(() => button('Stop run'))
   await act(async () => stop.focus())
   expect(document.activeElement).toBe(stop)
+  const moved = recordFocus()
   theorem.state.runs[0]!.state = 'done'
   await waitFor(() => !button('Stop run'), 4_000)
   expect(document.activeElement?.textContent).toBe('Count the files')
+  expect(moved.stop()).toContain('Count the files')
 }, 10_000)
 
 test('a run that ends by itself leaves focus where it was', async () => {
@@ -776,7 +824,10 @@ test('a run that ends by itself leaves focus where it was', async () => {
   await waitFor(() => button('Stop run'))
   const back = button('All runs')!
   await act(async () => back.focus())
+  const moved = recordFocus()
   theorem.state.runs[0]!.state = 'done'
   await waitFor(() => !button('Stop run'), 4_000)
   expect(document.activeElement).toBe(back)
+  // Not even to the title and back, which a screen reader would read out.
+  expect(moved.stop()).toEqual([])
 }, 10_000)

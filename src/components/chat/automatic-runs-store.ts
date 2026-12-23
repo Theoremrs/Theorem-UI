@@ -14,6 +14,9 @@ type State = {
   limits: LimitDraft
   /** Whose run and goal these are. */
   owner: string | undefined
+  /** Said on the list: an account change takes away the view that asked. */
+  notice: string | undefined
+  setNotice: (notice: string | undefined) => void
   setOpen: (open: boolean) => void
   show: (runId: string | undefined) => void
   back: () => void
@@ -33,9 +36,16 @@ export const useAutomaticRunsDialog = create<State>()(
       goal: '',
       limits: { ...DEFAULT_LIMITS },
       owner: undefined,
+      notice: undefined,
+      setNotice: (notice) => set({ notice }),
       setOpen: (open) =>
-        set(open ? { open } : { open, returnedFrom: undefined }),
-      show: (runId) => set({ runId, returnedFrom: undefined }),
+        set(
+          open
+            ? { open }
+            : { open, returnedFrom: undefined, notice: undefined },
+        ),
+      show: (runId) =>
+        set({ runId, returnedFrom: undefined, notice: undefined }),
       back: () =>
         set(({ runId }) => ({ runId: undefined, returnedFrom: runId })),
       setGoal: (goal) => set({ goal }),
@@ -51,6 +61,7 @@ export const useAutomaticRunsDialog = create<State>()(
                   owner,
                   runId: undefined,
                   returnedFrom: undefined,
+                  notice: undefined,
                   goal: '',
                   limits: { ...DEFAULT_LIMITS },
                 },

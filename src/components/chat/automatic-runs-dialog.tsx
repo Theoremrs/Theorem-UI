@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog'
 import { Icon } from '@/components/icons'
 import {
+  ACCOUNT_CHANGED,
   LIMIT_BOUNDS,
   accountOf,
   automaticRunQuery,
@@ -125,7 +126,7 @@ function SignedIn() {
   return runId ? (
     <RunDetail key={`${account} ${runId}`} account={account} id={runId} />
   ) : (
-    <RunsHome account={account} />
+    <RunsHome key={account} account={account} />
   )
 }
 
@@ -133,16 +134,28 @@ function SignedIn() {
 const stillOf = (account: string) => () =>
   useAutomaticRunsDialog.getState().owner === account
 
+// The request may have reached Theorem before the change was seen.
+const STOP_UNCONFIRMED =
+  'The account signed in here changed, so the stop is not confirmed. The run may still be working for the earlier account: sign in to it to check.'
+
+/** An account change takes away the view that asked, so the list says it. */
+function noteAccountChange(error: unknown, notice: string) {
+  if (error instanceof Error && error.message === ACCOUNT_CHANGED)
+    useAutomaticRunsDialog.getState().setNotice(notice)
+}
+
 function RunsHome({ account }: { account: string }) {
   const list = useQuery(automaticRunsQuery(account))
   const missing = list.error !== null && automaticRunsMissing(list.error)
   const refused = list.error !== null && hasStatus(list.error, 401, 403)
+  const notice = useAutomaticRunsDialog((state) => state.notice)
   return (
     <>
       <DialogHeader>
         <DialogTitle>Automatic runs</DialogTitle>
         <DialogDescription>{INTRO}</DialogDescription>
       </DialogHeader>
+      {notice && <p role="alert">{notice}</p>}
       {missing ? (
         <p role="alert">This Theorem server does not offer automatic runs.</p>
       ) : refused ? (
@@ -210,6 +223,7 @@ function StartForm({ account }: { account: string }) {
     const text = goal.trim()
     if (!text || sending.current) return
     sending.current = true
+    useAutomaticRunsDialog.getState().setNotice(undefined)
     try {
       const run = await start.mutateAsync({
         goal: text,
@@ -224,8 +238,9 @@ function StartForm({ account }: { account: string }) {
       // Closed or elsewhere by now: the run is in the list, and nothing moves.
       const now = useAutomaticRunsDialog.getState()
       if (now.open && now.owner === account) show(run.id)
-    } catch {
-      // Shown below from the mutation.
+    } catch (error) {
+      // Otherwise shown below, from the mutation.
+      noteAccountChange(error, ACCOUNT_CHANGED)
     } finally {
       sending.current = false
     }
@@ -500,7 +515,13 @@ function RunBody({
       {!final && !signedOut && (
         <StopButton
           stopping={stopping}
-          onStop={() => stop.mutate()}
+          onStop={() => {
+            stop
+              .mutateAsync()
+              .catch((error: unknown) =>
+                noteAccountChange(error, STOP_UNCONFIRMED),
+              )
+          }}
           heading={heading}
         />
       )}
