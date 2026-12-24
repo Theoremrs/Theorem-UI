@@ -4,9 +4,9 @@
 //
 // What a paste or a drop writes into the page. Every function answers with what happened, never throws for
 // a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
-import { blockView } from '@theorem/automerge-editorjs'
+import { blockView, outline } from '@theorem/automerge-editorjs'
 import type { PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
-import type { PasteDecision } from './page-paste-plan'
+import type { Across, PasteDecision } from './page-paste-plan'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
@@ -85,6 +85,81 @@ export function pasteBlocks(
   return result.status === 'refused'
     ? { error: result.message }
     : { anchor: last }
+}
+
+/** The ids of the live blocks in reading order. */
+function liveOrder(page: PageDocument): string[] {
+  return outline(page).ordered.map(([id]) => id).filter((id) => !blockView(page, id).trashed)
+}
+
+/** A lone paragraph of plain words, which a paste into the middle of a line joins to its words. */
+function loneLine(specs: readonly BlockSpec[]): BlockSpec | null {
+  const only = specs.length === 1 ? specs[0]! : undefined
+  return only && only.kind === 'paragraph' && !only.children?.length && !only.text.includes('\n') ? only : null
+}
+
+/**
+ * `specs` pasted over a selection that spans several blocks, as one step (one undo gives the selection back).
+ * Whole selected blocks go and `specs` stand where they were. A range from the middle of one block to the middle
+ * of another loses what it covered: one line of words joins what is left of the two blocks around them; blocks
+ * stand between what is left of the first and of the last (a part left empty goes).
+ */
+export function pasteAcross(
+  doc: NotePageDocument,
+  across: Across,
+  specs: readonly BlockSpec[],
+): Placed {
+  let last: string | null = null
+  const result = doc.owner.edit('paste over blocks', (session) => {
+    const order = liveOrder(session.doc)
+    if (across.kind === 'blocks') {
+      // A drag marks the blocks it starts and ends in: what lies between them was dragged over too.
+      const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
+      if (marked.length === 0) return
+      const ids = order.slice(marked[0], marked.at(-1)! + 1)
+      const end = ids.at(-1)!
+      const created = insertBlockSpecsInSession(session, specs, doc.capabilities, {
+        parent: blockView(session.doc, end).parent,
+        after: end,
+      })
+      for (const id of ids) {
+        if (!blockView(session.doc, id).trashed) session.trashBlock(id)
+      }
+      last = created.at(-1) ?? null
+      return
+    }
+    let { from, to } = across
+    if (order.indexOf(from.blockId) > order.indexOf(to.blockId)) [from, to] = [to, from]
+    const first = blockView(session.doc, from.blockId)
+    const lastView = blockView(session.doc, to.blockId)
+    const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
+    for (const id of between) {
+      if (!blockView(session.doc, id).trashed) session.trashBlock(id)
+    }
+    const at = Math.min(from.offset, first.text.length)
+    if (first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
+    const upto = Math.min(to.offset, lastView.text.length)
+    if (upto > 0) session.deleteText(to.blockId, 0, upto)
+    const line = loneLine(specs)
+    if (line !== null) {
+      session.joinBlocks(to.blockId, from.blockId, doc.capabilities)
+      session.insertText(from.blockId, at, line.text)
+      for (const mark of line.marks ?? []) {
+        session.setMark(from.blockId, at + mark.start, at + mark.end, mark.mark, mark.value as string | true | null, 'none')
+      }
+      last = from.blockId
+      return
+    }
+    const created = insertBlockSpecsInSession(session, specs, doc.capabilities, {
+      parent: first.parent,
+      after: from.blockId,
+    })
+    for (const id of [from.blockId, to.blockId]) {
+      if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) session.trashBlock(id)
+    }
+    last = created.at(-1) ?? from.blockId
+  })
+  return result.status === 'refused' ? { error: result.message } : { anchor: last }
 }
 
 /** A Markdown file, imported as blocks after `anchor`; nothing to do for an empty one. */

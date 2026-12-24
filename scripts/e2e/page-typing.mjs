@@ -138,6 +138,9 @@ const SCENES = [
   { name: 'paste-list-alone', scene: 'plain', keys: [], then: { paste: { html: '<ul><li>one</li><li>two</li><li>three</li></ul>', plain: 'one\ntwo\nthree' } }, rows: ['list:one\ntwo\nthree'] },
   { name: 'paste-checklist-alone', scene: 'plain', keys: [], then: { paste: { html: '<ul><li><input type=\"checkbox\">a</li><li><input type=\"checkbox\" checked>b</li></ul>', plain: 'a\nb' } }, rows: ['checklist:a\nb [ticked -x]'] },
   { name: 'paste-one-item', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<ul><li>just words</li></ul>', plain: 'just words' } }, rows: ['paragraph:x just words'] },
+  // A paste over a selection dragged across blocks replaces what is selected, as one step.
+  { name: 'paste-over-blocks', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'A1\nA2' } }, rows: ['paragraph:A1', 'paragraph:A2'] },
+  { name: 'paste-over-blocks-line', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'ONE' } }, rows: ['paragraph:ONE'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -313,6 +316,18 @@ async function run(context, spec, mode) {
     await sleep(500)
   }
   const selected = spec.keepsSelection === true ? await page.evaluate(() => getSelection().toString()) : undefined
+  if (spec.then?.drag !== undefined) {
+    // A drag with the mouse from inside one line to inside another (Editor.js then selects the blocks across), as a person does.
+    await settled(page)
+    const [from, to] = spec.then.drag
+    const a = await page.locator('.ce-block').nth(from).locator('[contenteditable]').first().boundingBox()
+    const b = await page.locator('.ce-block').nth(to).locator('[contenteditable]').first().boundingBox()
+    await page.mouse.move(a.x + 12, a.y + a.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(b.x + 25, b.y + b.height / 2, { steps: 8 })
+    await page.mouse.up()
+    await sleep(500)
+  }
   if (spec.then?.paste !== undefined) {
     // What a copy puts on the clipboard (the page's own markup and the plain words, and a picture of the copy when
     // `image` is set, as Excel and Word do), pasted by key where the caret is or after a click.

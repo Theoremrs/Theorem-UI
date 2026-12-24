@@ -268,6 +268,66 @@ export function decidePaste(input: PasteInput): PasteDecision {
   }
 }
 
+/** What a drag across blocks selected: a native range from one block to another, or whole blocks the editor marked. */
+export type Across =
+  | {
+      readonly kind: 'range'
+      readonly from: { readonly blockId: string; readonly offset: number }
+      readonly to: { readonly blockId: string; readonly offset: number }
+    }
+  | { readonly kind: 'blocks'; readonly ids: readonly string[] }
+
+/**
+ * The selection when it spans blocks, else null: a native range that starts and ends in different blocks, or the
+ * blocks Editor.js marked as selected (its own cross-block selection leaves the native selection collapsed).
+ */
+export function acrossOf(
+  selection: SelectionTarget | null | undefined,
+  markedIds: readonly string[],
+): Across | null {
+  if (selection?.kind === 'range' && selection.start.blockId !== selection.end.blockId) {
+    return {
+      kind: 'range',
+      from: { blockId: selection.start.blockId, offset: selection.start.offset },
+      to: { blockId: selection.end.blockId, offset: selection.end.offset },
+    }
+  }
+  const ids = selection?.kind === 'block' ? selection.blockIds : markedIds
+  return ids.length > 0 ? { kind: 'blocks', ids } : null
+}
+
+/**
+ * What a decision writes when it goes over a selection that spans blocks: always blocks (one line of words is one
+ * paragraph, with its marks and links), so that one step can replace the selection with it. Empty for a
+ * clipboard with nothing to paste.
+ */
+export function acrossSpecs(decision: PasteDecision, plain: string): BlockSpec[] {
+  if (decision.kind === 'blocks') return [...decision.specs]
+  if (decision.kind === 'rich') {
+    return [
+      {
+        kind: 'paragraph',
+        text: decision.text,
+        marks: decision.marks.map((mark) => ({ start: mark.start, end: mark.end, mark: mark.name, value: mark.value })),
+      },
+    ]
+  }
+  if (decision.kind === 'inline') {
+    let text = ''
+    const marks: { start: number; end: number; mark: string; value: unknown }[] = []
+    for (const piece of decision.pieces) {
+      const words = typeof piece === 'string' ? piece : piece.display
+      if (typeof piece !== 'string') marks.push({ start: text.length, end: text.length + words.length, mark: 'link', value: piece.href })
+      text += words
+    }
+    return [{ kind: 'paragraph', text, marks }]
+  }
+  return plain
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((text) => ({ kind: 'paragraph', text }))
+}
+
 /** What a dropped or pasted file becomes in this page. */
 export type FilePlacement = 'markdown' | 'image' | 'attachment' | 'embed'
 

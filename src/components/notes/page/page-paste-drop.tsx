@@ -17,9 +17,17 @@ import type {
   NoteEngineDocument as NotePageDocument,
 } from '../engine/document'
 import { editPageNote } from './page-edit'
-import { clipboardHasFiles, decidePaste, focusedBlockOf, placementOf } from './page-paste-plan'
+import {
+  acrossOf,
+  acrossSpecs,
+  clipboardHasFiles,
+  decidePaste,
+  focusedBlockOf,
+  placementOf,
+} from './page-paste-plan'
 import {
   endOfText,
+  pasteAcross,
   pasteBlocks,
   pasteInline,
   pasteRich,
@@ -200,16 +208,55 @@ export function usePagePasteDrop({
           vscodeMode = ''
         }
       }
+      const own = types.includes('application/x-editor-js')
+      // A selection that spans blocks (dragged across them) is replaced by what is pasted, as one step.
+      const marked = Array.from(
+        holderRef.current?.querySelectorAll<HTMLElement>('.ce-block--selected[data-id]') ?? [],
+        (element) => element.dataset.id ?? '',
+      ).filter((id) => id !== '')
+      const across = own ? null : acrossOf(selection, marked)
       const decision = decidePaste({
         plain,
         html,
         ...(vscodeMode === undefined ? {} : { vscodeMode }),
-        own: types.includes('application/x-editor-js'),
-        selection,
-        focusedId,
+        own,
+        selection: across === null ? selection : null,
+        focusedId:
+          across === null
+            ? focusedId
+            : across.kind === 'range'
+              ? across.from.blockId
+              : (across.ids[0] ?? focusedId),
         page: doc.session.doc,
         capabilities: doc.capabilities,
       })
+      // The caret belongs after what was pasted, so typing goes on from there.
+      const caretAfter = (last: string | null) => {
+        const offset = endOfText(doc, last)
+        if (controller && last && offset !== null && selection) {
+          // The blocks are drawn first; the caret goes into the last one once it is.
+          setTimeout(() => {
+            controller.focus({
+              kind: 'caret',
+              documentId: selection.documentId,
+              revision: controller.getState().revision,
+              unit: 'utf16',
+              at: { blockId: last, offset },
+            })
+          }, 0)
+        }
+      }
+      if (across !== null) {
+        const specs = acrossSpecs(decision, plain)
+        if (specs.length === 0) return
+        event.preventDefault()
+        event.stopPropagation()
+        setPasteError(undefined)
+        const placed = pasteAcross(doc, across, specs)
+        settled(placed, null)
+        if ('anchor' in placed) caretAfter(placed.anchor)
+        return
+      }
       if (decision.kind === 'native') return
       event.preventDefault()
       event.stopPropagation()
@@ -220,24 +267,7 @@ export function usePagePasteDrop({
           targetBlockForDrop(holderRef.current, controller, doc)
         const placed = pasteBlocks(doc, decision.specs, after, decision.over)
         settled(placed, after)
-        // The caret belongs after what was pasted, so typing goes on from there.
-        if ('anchor' in placed) {
-          const last = placed.anchor
-          const offset = endOfText(doc, last)
-          const at = selection?.kind === 'caret' ? selection : null
-          if (controller && last && offset !== null && at) {
-            // The blocks are drawn first; the caret goes into the last one once it is.
-            setTimeout(() => {
-              controller.focus({
-                kind: 'caret',
-                documentId: at.documentId,
-                revision: controller.getState().revision,
-                unit: 'utf16',
-                at: { blockId: last, offset },
-              })
-            }, 0)
-          }
-        }
+        if ('anchor' in placed && selection?.kind === 'caret') caretAfter(placed.anchor)
         return
       }
       const caretAt = selection?.kind === 'caret' ? selection.at.offset : null
