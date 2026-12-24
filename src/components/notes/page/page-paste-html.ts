@@ -208,14 +208,14 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
       return { ordered, viaClass: false }
     }
     if (!MSO_LIST_CLASS.test(element.getAttribute('class') ?? '')) return null
-    const text = element.textContent ?? ''
+    const text = element.textContent
     if (MSO_ORDERED_PREFIX.test(text)) return { ordered: true, viaClass: true }
     if (MSO_BULLET_PREFIX.test(text)) return { ordered: false, viaClass: true }
     return null
   }
 
   const stripLeadingMarker = (copy: Element, ordered: boolean): void => {
-    const match = (ordered ? MSO_ORDERED_PREFIX : MSO_BULLET_PREFIX).exec(copy.textContent ?? '')
+    const match = (ordered ? MSO_ORDERED_PREFIX : MSO_BULLET_PREFIX).exec(copy.textContent)
     if (match === null) return
     let remaining = match[0].length
     const walker = copy.ownerDocument.createTreeWalker(copy, 4 /* SHOW_TEXT */)
