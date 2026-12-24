@@ -464,7 +464,13 @@ if (part('windows')) {
 }
 
 if (part('chrome')) {
-  // The panel beside the graph, arranged by the person while the graph's own run is going.
+  // The panel beside the graph, arranged by the person while the graph's own run is going
+  // AND an unsaved wire sits on the graph canvas (S02 + S03).
+  const chromeGraph = await saveQuickProgram(at, `Chrome ${Date.now().toString(36)}`, 1)
+  await page.goto(`${ORIGIN}/spaces?mediaGraph=${encodeURIComponent(chromeGraph.nodeId)}`)
+  await page.locator('.react-flow__node[data-id=copy0]').waitFor()
+  await page.locator('.react-flow').first().evaluate((flow) => (flow.dataset.mark = 'here'))
+  await page.getByRole('tab', { name: 'Interface' }).click()
   const side = page.locator('[data-slot=sidebar]').last()
   const parts = () => side.locator('[data-studio-region]').evaluateAll((all) => all.map((one) => one.dataset.studioRegion))
   const viewport = () => page.locator('.react-flow__viewport').first().evaluate((one) => one.style.transform)
@@ -480,22 +486,62 @@ if (part('chrome')) {
   check('the graph is still used as before', await chosen())
   await shot(page, 'studio-17-own-panel')
 
-  await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Run program' }).click()
-  await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Running' }).waitFor()
-  await side.getByRole('button', { name: 'Arrange', exact: true }).click()
-  await side.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Runs and results/ }).first().click()
-  await side.getByRole('button', { name: 'Up', exact: true }).click()
-  await side.getByRole('button', { name: 'Up', exact: true }).click()
-  check('S02 its parts change places while the graph runs', JSON.stringify(await parts()) === '["run.history","command.bar","selection.inspector"]', JSON.stringify(await parts()))
-  await side.getByRole('button', { name: 'Run program' }).first().waitFor({ timeout: 60_000 })
-  check('S02 one start, the same canvas, viewport and choice', starts.length === 1 && (await marked()) === 1 && (await viewport()) === stood && (await chosen()), `${starts.length} starts`)
-  await side.getByRole('button', { name: 'Undo', exact: true }).click()
-  check('S03 a move is one step back, and the graph’s own history is not touched', JSON.stringify(await parts()) === '["command.bar","run.history","selection.inspector"]' && (await side.getByRole('button', { name: 'Undo graph' }).isDisabled()))
-  await side.getByRole('button', { name: 'Redo', exact: true }).click()
-  await side.getByRole('button', { name: 'Save', exact: true }).click()
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=sidebar] button')].some((one) => one.textContent === 'Save' && one.disabled))
+  // Hold autosave so the wire drawn below stays genuinely unsaved through the chrome edit and run.
+  const holdSaves = async (route) => {
+    const body = route.request().postDataJSON?.()
+    if (body?.action === 'save') return route.abort()
+    return route.continue()
+  }
+  await page.route('**/api/environment/v1/tools/programmable_graph_apply/call', holdSaves)
+  try {
+    const srcHandle = page.locator('.react-flow__node[data-id=copy0] .react-flow__handle.source').first()
+    const dstHandle = page.locator('.react-flow__node[data-id=quick] .react-flow__handle.target').first()
+    const [fromBox, toBox] = [await srcHandle.boundingBox(), await dstHandle.boundingBox()]
+    await page.mouse.move(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(toBox.x + toBox.width / 2, toBox.y + toBox.height / 2, { steps: 10 })
+    await page.mouse.up()
+    await page.locator('.react-flow__edge').first().waitFor({ timeout: 10_000 })
+    await node.click({ position: { x: 90, y: 20 } })
+    const startsBefore = starts.length
+
+    await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Run program' }).click()
+    await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Running' }).waitFor()
+    await side.getByRole('button', { name: 'Arrange', exact: true }).click()
+    await side.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Runs and results/ }).first().click()
+    await side.getByRole('button', { name: 'Up', exact: true }).click()
+    await side.getByRole('button', { name: 'Up', exact: true }).click()
+    check('S02 its parts change places while the graph runs', JSON.stringify(await parts()) === '["run.history","command.bar","selection.inspector"]', JSON.stringify(await parts()))
+    await side.getByRole('button', { name: 'Run program' }).first().waitFor({ timeout: 60_000 })
+    const savedNow = await at.tool('programmable_graph', { action: 'load', node_id: chromeGraph.nodeId })
+    const edgeCount = await page.locator('.react-flow__edge').count()
+    const undoGraphEnabled = await side.getByRole('button', { name: 'Undo graph' }).isEnabled()
+    check(
+      'S02 one start, the same canvas, viewport, choice, saved content_id, and unsaved wire preserved',
+      starts.length === startsBefore + 1 &&
+        (await marked()) === 1 &&
+        (await viewport()) === stood &&
+        (await chosen()) &&
+        savedNow.content_id === chromeGraph.contentId &&
+        edgeCount === 1 &&
+        undoGraphEnabled,
+      `${starts.length - startsBefore} starts, edges=${edgeCount}, undoGraph=${undoGraphEnabled}, content=${savedNow.content_id === chromeGraph.contentId}`,
+    )
+    await side.getByRole('button', { name: 'Undo', exact: true }).click()
+    check(
+      'S03 a move is one step back, and the graph’s own history and unsaved wire are not touched',
+      JSON.stringify(await parts()) === '["command.bar","run.history","selection.inspector"]' &&
+        (await page.locator('.react-flow__edge').count()) === 1 &&
+        (await side.getByRole('button', { name: 'Undo graph' }).isEnabled()),
+    )
+    await side.getByRole('button', { name: 'Redo', exact: true }).click()
+    await side.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=sidebar] button')].some((one) => one.textContent === 'Save' && one.disabled))
+  } finally {
+    await page.unroute('**/api/environment/v1/tools/programmable_graph_apply/call', holdSaves)
+  }
   await page.reload()
-  await side.locator('[data-studio-region]').first().waitFor()
+  await side.locator('[data-slot=studio-region], [data-studio-region]').first().waitFor()
   check('it opens again as it was left', JSON.stringify(await parts()) === '["run.history","command.bar","selection.inspector"]', JSON.stringify(await parts()))
   await shot(page, 'studio-18-own-panel-saved')
   const back = side.getByRole('button', { name: 'Standard panels' })
@@ -503,6 +549,10 @@ if (part('chrome')) {
   await page.keyboard.press('Enter')
   await page.getByRole('tab', { name: 'Run', exact: true }).waitFor()
   check('the keyboard alone brings the standard panels back', (await page.getByRole('tab').count()) >= 4 && (await side.locator('[data-studio-region]').count()) === 0)
+  // Return to the primary graph for any subsequent parts.
+  await page.goto(GRAPH)
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await panel.waitFor()
 }
 
 if (part('patch')) {
@@ -723,22 +773,170 @@ if (part('arrange')) {
 }
 
 if (part('places')) {
-  // One interface in two places. The one that was used is taken off the page mid-run,
-  // while the person is in the other.
+  // S07: linked placements, fork one copy, promote one setting, update definition while
+  // unrelated overrides and filled layout slots survive; then S12: close running placement
+  // while second placement has focus, and revoke access live.
   if (await place()) {
     const path = pagePath
     const read = async () => (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(path)}`)).json()
     const first = await read()
     const source = first.page.layout.content[0].props
-    const twin = { ...source, id: `${source.id}-twin` }
-    await at.post('/api/pages/v1/patch', { path, expectedRevision: first.revision, ops: [{ op: 'insert', index: 1, component: { type: first.page.layout.content[0].type, props: twin } }, { op: 'insert', index: 2, component: { type: 'theorem.text', props: { id: 'theorem.text-e2e', v: 1, text: 'A note beside them' } } }] })
+    const sharedInstance = `s07-${Date.now().toString(36)}`
+    const linkedB = { ...source, id: `${source.id}-linked-b`, instance: sharedInstance, heading: 'Linked B' }
+    const linkedC = { ...source, id: `${source.id}-linked-c`, instance: sharedInstance, heading: 'Linked C' }
+    const slotted = {
+      ...source,
+      id: `${source.id}-slotted`,
+      heading: 'Slotted custom',
+      defaults: JSON.stringify({ value: 55 }),
+    }
+    // Put a Split layout container with filled slots (Slotted custom + wired Answer module)
+    // alongside the linked placements so S07 verifies filled slots and unrelated overrides survive.
+    const patched = await at.post('/api/pages/v1/patch', {
+      path,
+      expectedRevision: first.revision,
+      ops: [
+        { op: 'set_props', componentId: source.id, props: { instance: sharedInstance, heading: 'Linked A' } },
+        { op: 'insert', index: 1, component: { type: first.page.layout.content[0].type, props: linkedB } },
+        { op: 'insert', index: 2, component: { type: first.page.layout.content[0].type, props: linkedC } },
+        {
+          op: 'insert',
+          index: 3,
+          component: {
+            type: 'theorem.split',
+            props: {
+              id: 'split-s07',
+              v: 1,
+              direction: 'row',
+              ratio: 50,
+              fixed: 'none',
+              size: 400,
+              fold: false,
+              height: 560,
+              first: [{ type: first.page.layout.content[0].type, props: slotted }],
+              second: [
+                {
+                  type: 'theorem.value',
+                  props: {
+                    id: 'theorem.value-s07',
+                    v: 1,
+                    title: 'Slotted Answer',
+                    bind: { value: { from: slotted.id, port: 'result' } },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    })
+    check('S07 page patched with linked placements and filled Split slots', patched.status === 200, `${patched.status}`)
+    await page.reload()
+    const regionNamed = (label) => page.locator(`[data-slot=studio-region][aria-label="${label}"]:visible`)
+    await regionNamed('Slotted custom').getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+
+    // 1. Linked placements A, B, C see one live instance (inputs AND run output).
+    const regA = regionNamed('Linked A')
+    const regB = regionNamed('Linked B')
+    const regC = regionNamed('Linked C')
+    const regSlotted = regionNamed('Slotted custom')
+    await set('Value', 40, regA)
+    await set('Increment', 2, regA)
+    check(
+      'S07 linked placements see one instance for inputs',
+      (await field('Value', regB).inputValue()) === '40' &&
+        (await field('Increment', regB).inputValue()) === '2' &&
+        (await field('Increment', regC).inputValue()) === '2' &&
+        (await field('Value', regSlotted).inputValue()) === '55',
+      `B=${await field('Value', regB).inputValue()}/${await field('Increment', regB).inputValue()} slotted=${await field('Value', regSlotted).inputValue()}`,
+    )
+    const linkedRuns = await run(regA)
+    check(
+      'S07 linked placements share one run result',
+      linkedRuns === 1 && (await said(regA)) === '42' && (await said(regB)) === '42' && (await said(regC)) === '42' && (await said(regSlotted)) === 'Not run yet',
+      `A=${await said(regA)} B=${await said(regB)} C=${await said(regC)}`,
+    )
+
+    // 2. Fork Linked C into an independent copy: retains 40/2, diverges when Linked A changes.
+    const wrapA = regionNamed('Linked A').locator('xpath=ancestor::div[contains(@class,"flex min-w-0 flex-col")][1]')
+    const wrapC = regionNamed('Linked C').locator('xpath=ancestor::div[contains(@class,"flex min-w-0 flex-col")][1]')
+    const wrapSlotted = regionNamed('Slotted custom').locator('xpath=ancestor::div[contains(@class,"flex min-w-0 flex-col")][1]')
+    await wrapC.getByRole('button', { name: 'Fork copy', exact: true }).click()
+    await wrapC.getByRole('button', { name: 'Fork copy', exact: true }).waitFor({ state: 'detached' })
+    check(
+      'S07 forked copy retains its values on detach',
+      (await field('Value', regC).inputValue()) === '40' && (await field('Increment', regC).inputValue()) === '2',
+    )
+    await set('Increment', 7, regA)
+    check(
+      'S07 linked A & B stay synchronized while forked C retains independent state',
+      (await field('Increment', regB).inputValue()) === '7' && (await field('Increment', regC).inputValue()) === '2',
+      `A=7 B=${await field('Increment', regB).inputValue()} C=${await field('Increment', regC).inputValue()}`,
+    )
+
+    // 3. Promote Increment (7) on Linked A -> new definition revision saved without rewriting page.
+    await wrapA.getByRole('button', { name: 'Save Increment as default', exact: true }).click()
+    await wrapSlotted.getByRole('button', { name: 'Use it on this page', exact: true }).waitFor({ timeout: 30_000 })
+    const beforeUpgrade = await read()
+    check(
+      'S07 promoting a setting offers an update without silently rewriting placements',
+      beforeUpgrade.page.layout.content[0].props.revision === source.revision,
+    )
+
+    // 4. Update definition on Slotted custom: untouched Increment updates to 7, while unrelated
+    // Value override (55), heading override ("Slotted custom"), forked copy C (2), and filled
+    // Split slots + wired Answer module all survive!
+    await wrapSlotted.getByRole('button', { name: 'Use it on this page', exact: true }).click()
+    await page.waitForFunction(() => {
+      const reg = document.querySelector('[data-slot=studio-region][aria-label="Slotted custom"]')
+      if (!reg) return false
+      const inputs = [...reg.querySelectorAll('input')].filter((one) => one.type !== 'range')
+      return inputs.some((one) => one.value === '7')
+    })
+    const slottedRuns = await run(regSlotted)
+    const slottedAnswer = page.getByRole('region', { name: 'Slotted Answer', exact: true })
+    await slottedAnswer.getByText('62').waitFor({ timeout: 10_000 }).catch(() => {})
+    check(
+      'S07 upgraded placement adopts promoted default (7), keeps unrelated overrides (55, heading), forked state (2), and filled Split slot wiring (55+7=62)',
+      slottedRuns === 1 &&
+        (await field('Value', regSlotted).inputValue()) === '55' &&
+        (await field('Increment', regSlotted).inputValue()) === '7' &&
+        (await field('Increment', regC).inputValue()) === '2' &&
+        (await said(regSlotted)) === '62' &&
+        /\b62\b/.test(await slottedAnswer.innerText()),
+      `slotted=${await field('Value', regSlotted).inputValue()}+${await field('Increment', regSlotted).inputValue()}=${await said(regSlotted)} answer=${(await slottedAnswer.innerText()).replace(/\s+/g, ' ')} C=${await field('Increment', regC).inputValue()}`,
+    )
+    // Save the upgraded page draft so the Split slots and forked placement persist cleanly.
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.getByText('Not saved').waitFor({ state: 'detached' }).catch(() => {})
+    await page.waitForTimeout(800)
+
+    // Now test independent two-place close-while-running + live access revocation (S12).
+    const nowState = await read()
+    const twinA = { ...source, id: `${source.id}-ind-a`, instance: '', heading: '' }
+    const twinB = { ...source, id: `${source.id}-ind-b`, instance: '', heading: '' }
+    await at.post('/api/pages/v1/save', {
+      path,
+      expectedRevision: nowState.revision,
+      page: {
+        ...nowState.page,
+        layout: {
+          root: { props: {} },
+          content: [
+            { type: first.page.layout.content[0].type, props: twinA },
+            { type: first.page.layout.content[0].type, props: twinB },
+            { type: 'theorem.text', props: { id: 'theorem.text-e2e', v: 1, text: 'A note beside them' } },
+          ],
+        },
+      },
+    })
     await page.reload()
     const both = page.locator('[data-slot=studio-region]:visible')
     await both.nth(1).getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
     const [used, other] = [both.nth(0), both.nth(1)]
     await set('Value', 7, other)
     await set('Increment', 1, other)
-    check('S07 two places keep values of their own', (await field('Value', used).inputValue()) !== '7')
+    check('S07 two unlinked places keep values of their own', (await field('Value', used).inputValue()) !== '7')
     await set('Value', 40, used)
     await set('Increment', 2, used)
     await other.evaluate((one) => (one.dataset.mark = 'other'))
@@ -753,7 +951,7 @@ if (part('places')) {
     const answered = await (await started).json()
     const runId = answered.run_id ?? answered.runId ?? answered.id
     await field('Value', other).focus()
-    const removed = await at.post('/api/pages/v1/patch', { path, expectedRevision: (await read()).revision, ops: [{ op: 'remove', componentId: source.id }] })
+    const removed = await at.post('/api/pages/v1/patch', { path, expectedRevision: (await read()).revision, ops: [{ op: 'remove', componentId: twinA.id }] })
     // The page says there is a newer one, and changes when the person says so.
     await page.evaluate(() => dispatchEvent(new Event('visibilitychange')))
     await page.getByRole('button', { name: 'Show it' }).click()
@@ -766,6 +964,42 @@ if (part('places')) {
     const receipt = await at.tool('programmable_graph', { action: 'run_receipt', run_id: runId }).catch((error) => String(error).slice(0, 200))
     check('S12 the run went on to its end with its owner', JSON.stringify(receipt).includes('"value":42'), `${runId} ${JSON.stringify(receipt).slice(0, 160)}`)
     await shot(page, 'studio-21-places')
+
+    // S12: revoke access live -> reads and writes stop (403) and cached private content is cleared from DOM.
+    const revokedResponses = []
+    const revokeApi = async (route) => {
+      revokedResponses.push({ method: route.request().method(), url: route.request().url() })
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'forbidden', detail: 'Access revoked.' }),
+      })
+    }
+    await page.route('**/api/**', revokeApi)
+    try {
+      const beforeRevokeRuns = (await at.tool('programmable_graph', { action: 'load', node_id: saved.nodeId })).latest_run?.run_id
+      // Attempt a write (Run) after live revocation -> refused 403, cached interface DOM cleared immediately.
+      await kept.getByRole('button', { name: 'Run', exact: true }).click()
+      await page.getByRole('alert').filter({ hasText: /Access revoked|could not be opened/ }).first().waitFor({ timeout: 15_000 })
+      const regionsAfterRevoke = await page.locator('[data-slot=studio-region]').count()
+      const inputsAfterRevoke = await page.locator('[data-slot=studio-region] input').count()
+      // Attempt a read (Try again) while still revoked -> still refused 403, cached content stays cleared.
+      const readCountBefore = revokedResponses.length
+      await page.getByRole('button', { name: 'Try again', exact: true }).first().click()
+      await page.waitForTimeout(600)
+      const afterRevokeRuns = (await at.tool('programmable_graph', { action: 'load', node_id: saved.nodeId })).latest_run?.run_id
+      check(
+        'S12 live access revocation stops reads and writes and clears cached private DOM',
+        regionsAfterRevoke === 0 &&
+          inputsAfterRevoke === 0 &&
+          revokedResponses.length > readCountBefore &&
+          afterRevokeRuns === beforeRevokeRuns,
+        `regions=${regionsAfterRevoke}, revokedCalls=${revokedResponses.length}, sameLatestRun=${afterRevokeRuns === beforeRevokeRuns}`,
+      )
+      await shot(page, 'studio-21b-revoked')
+    } finally {
+      await page.unroute('**/api/**', revokeApi)
+    }
   }
 }
 
@@ -1348,6 +1582,9 @@ if (part('canvas')) {
     const post = MessagePort.prototype.postMessage
     MessagePort.prototype.postMessage = function (message, ...rest) {
       const { id, method, args } = message ?? {}
+      if (method === 'open' || method === 'apply_shared' || method === 'follow_selection') {
+        window.__canvasPort = this
+      }
       if (method === 'open' || method === 'apply_shared') said.push({ way: method, text: String(args[0]) })
       if (method === 'snapshot') {
         if (!asked.has(this)) {
@@ -1495,6 +1732,128 @@ if (part('canvas')) {
     comparison.unedited.length === 0 && comparison.reopened.length === 0 && comparison['read back'].length === 0 && comparison.edited.length === 1 && comparison.edited[0].to === 'Summer',
     JSON.stringify(comparison).slice(0, 700),
   )
+
+  // S06: real OP Studio WASM component reorder, nested virtual selection, and detach.
+  // Seed a reusable component + ref instance into the open interface draft so InterfacePanel
+  // compiles it with compilePlan and hands the real `.op` design to OP Studio WASM.
+  await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Summer Words$/ }).click()
+  await panel.getByRole('textbox', { name: 'Words', exact: true }).fill('Summer S06')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(200)
+  const injected = await page.evaluate(() => {
+    const entry = Object.entries(localStorage).find(([key]) => key.startsWith('theorem.studio.draft.'))
+    if (!entry) return false
+    const [key, raw] = entry
+    const draft = JSON.parse(raw)
+    const board = draft.held.design.children.find((one) => one.id === draft.held.artboard)
+    if (!board) return false
+    draft.held.design.children.push({
+      type: 'frame',
+      id: 'badge-comp',
+      name: 'Badge Component',
+      reusable: true,
+      x: 440,
+      y: 0,
+      width: 200,
+      height: 36,
+      layout: 'horizontal',
+      alignItems: 'center',
+      padding: [0, 8],
+      children: [
+        {
+          type: 'text',
+          id: 'badge-text',
+          name: 'Detached badge',
+          content: 'Detached badge',
+          width: 'fit_content',
+          height: 'fit_content',
+          fontFamily: 'Inter',
+          fontSize: 13,
+          fontWeight: 500,
+          lineHeight: 1.4,
+          textGrowth: 'auto',
+          fill: [{ type: 'solid', color: '$ink' }],
+        },
+      ],
+    })
+    board.children.push({
+      type: 'ref',
+      id: 'badge-copy',
+      name: 'Badge copy',
+      ref: 'badge-comp',
+      width: 'fill_container',
+      height: 36,
+    })
+    localStorage.setItem(key, JSON.stringify(draft))
+    return true
+  })
+  check('S06 reusable component and ref instance added to interface draft', injected)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await region.waitFor()
+  await tool('Design').click()
+  await panel.getByText('Drawn differently on a page').waitFor()
+  const refLimitText = await panel.getByText(/A page does not draw a copy of a component/).innerText()
+  check(
+    'S06 InterfacePanel flags ref instance under Drawn differently on a page',
+    refLimitText.includes('Badge copy') && refLimitText.includes('Detach it in the canvas'),
+    refLimitText,
+  )
+
+  await openCanvas()
+  const s06Frame = await canvas.locator('iframe').boundingBox()
+  // Reorder the component instance layer and confirm all controls stay mapped.
+  await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Badge copy Component copy$/ }).click()
+  await panel.getByRole('button', { name: 'Up', exact: true }).click()
+  await says('Everything is applied').waitFor()
+  await page.waitForTimeout(500)
+
+  // Double-click the rendered "Detached badge" text inside the ref instance on the real OP Studio
+  // canvas to drill into its nested virtual child (`badge-copy__badge-text`).
+  const badgeSpot = { x: s06Frame.x + 165, y: s06Frame.y + 532 }
+  await page.mouse.dblclick(badgeSpot.x, badgeSpot.y)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await panel.getByText('What you chose is inside a component, or is not applied yet. Change it in the canvas.').waitFor({ timeout: 10_000 })
+  const hasMutationButtonsForVirtual = await panel.getByRole('button', { name: 'Up', exact: true }).count()
+  check(
+    'S06 selecting a nested virtual child inside a ref reports component-only notice with no mutation controls',
+    hasMutationButtonsForVirtual === 0,
+    `mutationButtons=${hasMutationButtonsForVirtual}`,
+  )
+
+  // Select the ref instance (`badge-copy`), then click Detach instance in OP Studio WASM's real right rail.
+  await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Badge copy Component copy$/ }).click()
+  await page.waitForTimeout(500)
+  await shot(page, 'studio-s06-before-detach')
+  // PropertyPanel right rail geometry (1 component -> no Swap row):
+  // TOP_BAR(40) + TAB(36) + HEADER(30) + PAD(8) + GoTo(36) + Detach center(15) = 165px.
+  await page.mouse.click(s06Frame.x + s06Frame.width - 140, s06Frame.y + 165)
+  await says('Not applied yet').waitFor({ timeout: 10_000 })
+  await shot(page, 'studio-s06-after-detach')
+  await bar('Apply').click()
+  await says('Everything is applied').waitFor({ timeout: 15_000 })
+  await bar('Close canvas').click()
+  await canvas.waitFor({ state: 'detached' })
+  await tool('Save').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled))
+  const limitsAfterDetach = await panel.getByText(/A page does not draw a copy of a component/).count()
+  const detachedWordsVisible = await region.getByText('Detached badge', { exact: true }).count()
+  check(
+    'S06 real OP Studio WASM detach materializes layers, clears component limit, and renders detached words',
+    limitsAfterDetach === 0 && detachedWordsVisible === 1,
+    `limits=${limitsAfterDetach} detachedWords=${detachedWordsVisible}`,
+  )
+  await tool('Use').click()
+  await set('Value', 40)
+  await set('Increment', 2)
+  const s06Run = await run()
+  check(
+    'S06 all bound controls keep stable mappings and run to 42 after reorder and detach',
+    s06Run === 1 && (await said()) === '42',
+    `${s06Run} runs, result=${await said()}`,
+  )
+  await tool('Design').click()
 
   // S14: again and again, one frame at a time and none left.
   const heap = async () => {
