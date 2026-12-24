@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fromElement, markEdits, textEdit, toHtml } from '../src/html.ts'
+import { fromElement, markEdits, settleSpaces, textEdit, toHtml } from '../src/html.ts'
 
 const parse = (html: string) => {
   const div = document.createElement('div')
@@ -134,5 +134,60 @@ describe('diffs', () => {
       { name: 'bold', start: 2, end: 4, value: null },
       { name: 'link', start: 1, end: 3, value: 'u' },
     ])
+  })
+})
+
+describe('a typed space becomes an ordinary one once nothing needs it to be non-breaking', () => {
+  // A browser types a space it would otherwise lose as `&nbsp;`, and after a bold or italic word it keeps every
+  // later space in that run non-breaking: a line of them is one word the width cannot wrap, so it breaks inside
+  // a word. Only a space at an edge of a line or beside another space is kept as it is.
+  const settled = (html: string) => {
+    const div = document.createElement('div')
+    div.innerHTML = html
+    const changed = settleSpaces(div)
+    return { html: div.innerHTML.replace(/\u00a0/g, '&nbsp;'), changed }
+  }
+
+  test('spaces after a mark, between words, are ordinary', () => {
+    expect(settled('<b>existing</b>&nbsp;customers&nbsp;want&nbsp;more')).toEqual({
+      html: '<b>existing</b> customers want more',
+      changed: 3,
+    })
+    expect(settled('<i>a</i>&nbsp;<code>b</code>&nbsp;c').html).toBe('<i>a</i> <code>b</code> c')
+  })
+
+  test('a space before a mark, and one inside a mark, are ordinary', () => {
+    expect(settled('foo&nbsp;<b>bar</b>').html).toBe('foo <b>bar</b>')
+    expect(settled('<b>one&nbsp;two</b>').html).toBe('<b>one two</b>')
+  })
+
+  test('a space at the end or start of the text, at a line break, or beside another space stays as it is', () => {
+    expect(settled('trailing&nbsp;')).toEqual({ html: 'trailing&nbsp;', changed: 0 })
+    expect(settled('&nbsp;leading').html).toBe('&nbsp;leading')
+    expect(settled('a<br>&nbsp;b').html).toBe('a<br>&nbsp;b')
+    expect(settled('a&nbsp;<br>b').html).toBe('a&nbsp;<br>b')
+    expect(settled('a&nbsp; b&nbsp;&nbsp;c').html).toBe('a&nbsp; b&nbsp;&nbsp;c')
+    expect(settled('<b>a</b>&nbsp;').html).toBe('<b>a</b>&nbsp;')
+  })
+
+  test('each item of a list is a line of its own', () => {
+    expect(settled('<li>a&nbsp;</li><li>&nbsp;b&nbsp;c</li>').html).toBe('<li>a&nbsp;</li><li>&nbsp;b c</li>')
+  })
+
+  test('what the page reads is the same before and after', () => {
+    const html = '<b>existing</b>&nbsp;customers&nbsp;want&nbsp;<i>more</i>&nbsp;'
+    const div = document.createElement('div')
+    div.innerHTML = html
+    const before = fromElement(div)
+    settleSpaces(div)
+    expect(fromElement(div)).toEqual(before)
+  })
+
+  test('a text with no non-breaking space is not touched', () => {
+    const div = document.createElement('div')
+    div.innerHTML = 'plain <b>text</b> here'
+    const first = div.firstChild
+    expect(settleSpaces(div)).toBe(0)
+    expect(div.firstChild).toBe(first)
   })
 })

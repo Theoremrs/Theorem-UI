@@ -36,7 +36,7 @@ import type { PageChange, PageSession } from './session.ts'
 import { idleCatch } from './idle.ts'
 import { DEFAULT_HEADING_LEVEL, blockView, checkedFlags, marksOf, outline, scalar } from './page.ts'
 import type { PageDocument, Placement } from './page.ts'
-import { fromElement, fromItems, itemsHtml, markEdits, normalize, textEdit, toHtml } from './html.ts'
+import { fromElement, fromItems, itemsHtml, markEdits, normalize, settleSpaces, textEdit, toHtml } from './html.ts'
 import type { ParsedText } from './html.ts'
 import { editorBlock, toolOf } from './projection.ts'
 import { scopePlace, sectionBlocks, sliceRoot, sliceWriter, stepRefusal, subtreeBlocks } from './slice.ts'
@@ -1486,7 +1486,14 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   holder.addEventListener('beforeinput', onBeforeInput, true)
   // After what was typed, pasted or dictated: the check box goes back before the text it was typed past.
   const onInput = (event: Event) => {
-    if (!readOnly && !(event as InputEvent).isComposing) boxFirst()
+    if (readOnly || (event as InputEvent).isComposing || composing) return
+    boxFirst()
+    // A space the browser typed as non-breaking is an ordinary one as soon as a letter follows it.
+    const host = event.target instanceof Element ? event.target.closest<HTMLElement>('[contenteditable="true"]') : null
+    const id = host === null ? null : blockOf(host)
+    if (host === null || id === null || !known(id)) return
+    const tool = toolOf(blockView(session.doc, id), hosted)
+    if (tool !== 'pageUnknown' && !literalTool(tool) && !kindTool(tool)) settleSpaces(host)
   }
   holder.addEventListener('input', onInput)
   // A checklist box is a discrete action: written now, not on the next reported edit.

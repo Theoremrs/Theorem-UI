@@ -57,6 +57,58 @@ const unseenSpace = (text: string, at: number): boolean =>
     text[at + 1] === ' ' ||
     text[at + 1] === '\n')
 
+const LINE_TAGS = new Set(['LI', 'DIV', 'P', 'UL', 'OL', 'PRE', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
+
+/**
+ * Turn a non-breaking space the browser typed into an ordinary one where nothing needs it. A browser types a
+ * space it would otherwise lose as `&nbsp;`, and after a bold or italic word keeps every later space of that run
+ * non-breaking: a line of them is one word the width cannot wrap, so it breaks inside a word. Only a space at an
+ * edge of a line or beside another space is one the browser would hide, so only that stays (`unseenSpace` draws
+ * the same ones). A line is the text, a `<br>`, or an item of a list. The text a person reads, and the page,
+ * are the same before and after (`fromElement` reads both as a space). Returns how many were turned.
+ *
+ * The caret keeps its place: an ordinary space is put in before the old one and the old one removed, so a caret
+ * after it stays after.
+ */
+export function settleSpaces(root: Element): number {
+  if (!(root.textContent ?? '').includes('\u00a0')) return 0
+  // The text as a browser lays it out: each character with its node, and a line break where a line ends.
+  const chars: Array<{ char: string; node: Text | null; offset: number }> = []
+  const lineBreak = () => {
+    if (chars.length > 0 && chars[chars.length - 1]!.node !== null) chars.push({ char: '\n', node: null, offset: 0 })
+  }
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      const value = (node as Text).data
+      for (let offset = 0; offset < value.length; offset += 1) chars.push({ char: value[offset]!, node: node as Text, offset })
+      return
+    }
+    if (node.nodeType !== 1) return
+    const element = node as Element
+    if (element.tagName === 'BR') {
+      chars.push({ char: '\n', node: null, offset: 0 })
+      return
+    }
+    const line = LINE_TAGS.has(element.tagName)
+    if (line) lineBreak()
+    for (const child of element.childNodes) walk(child)
+    if (line) lineBreak()
+  }
+  for (const child of root.childNodes) walk(child)
+  const hides = (char: string | undefined) => char === undefined || char === '\n' || char === ' ' || char === '\u00a0'
+  const turn: Array<{ node: Text; offset: number }> = []
+  chars.forEach((entry, at) => {
+    if (entry.char !== '\u00a0' || entry.node === null) return
+    if (!hides(chars[at - 1]?.char) && !hides(chars[at + 1]?.char)) turn.push({ node: entry.node, offset: entry.offset })
+  })
+  // Later offsets first, so an earlier change never moves a later one (each is one character for one).
+  for (const { node, offset } of turn.reverse()) {
+    node.insertData(offset, ' ')
+    node.deleteData(offset + 1, 1)
+  }
+  return turn.length
+}
+
 /** Markup for `whole.slice(from, to)`: escaped, line breaks as `<br>`, and the spaces a browser would hide kept. */
 function escapeText(whole: string, from: number, to: number): string {
   let html = ''
