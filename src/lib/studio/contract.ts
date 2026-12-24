@@ -22,6 +22,13 @@ export const controlId = z
 const owned = z.string().min(1).max(300)
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/)
 
+/**
+ * A part of the app a design gives a place to and never owns: the app draws it, keeps
+ * its state and decides what it may do.
+ */
+export const HOST_REGIONS = ['command.bar', 'selection.inspector', 'run.history', 'life', 'graph.interface'] as const
+export type HostRegion = (typeof HOST_REGIONS)[number]
+
 /** What a control sets, asks for or shows, by its owner's address. */
 export const controlTarget = z.discriminatedUnion('kind', [
   /** A value of one run, laid over a node. The saved program keeps its own. */
@@ -54,6 +61,7 @@ export const controlTarget = z.discriminatedUnion('kind', [
     engine: z.literal('graphene'),
     documentId: owned,
   }),
+  z.strictObject({ kind: z.literal('hostRegion'), region: z.enum(HOST_REGIONS) }),
 ])
 export type ControlTarget = z.infer<typeof controlTarget>
 
@@ -66,6 +74,7 @@ export const CONTROL_KINDS = [
   'action',
   'output',
   'artwork',
+  'region',
 ] as const
 export type ControlKind = (typeof CONTROL_KINDS)[number]
 
@@ -105,6 +114,7 @@ const KINDS_OF: Record<ControlTarget['kind'], ReadonlyArray<ControlKind>> = {
   runOutput: ['output'],
   nativeInput: ['number', 'boolean', 'point'],
   nativeRender: ['artwork'],
+  hostRegion: ['region'],
 }
 
 export const studioBindings = z
@@ -183,7 +193,7 @@ export function valueProblem(
 
 /** Whether a control is one the person gives a value to. */
 export const takesValue = ({ kind }: Pick<Control, 'kind'>) =>
-  kind !== 'action' && kind !== 'output' && kind !== 'artwork'
+  kind !== 'action' && kind !== 'output' && kind !== 'artwork' && kind !== 'region'
 
 /** Whether a control belongs to a native document, and so to none of the graph's runs. */
 export const isNative = ({ target }: Pick<Control, 'target'>) =>

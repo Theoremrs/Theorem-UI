@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDebouncedValue } from '@tanstack/react-pacer'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
 import { lintProgram } from '@/lib/program/compute'
@@ -22,6 +23,7 @@ import { NativeToolError } from '@/lib/theorem/native'
 import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { useChromeLayout } from '@/lib/studio/chrome'
 import { useStudioPart } from '@/lib/studio/settings'
 import { setCanvasSlot } from '@/lib/studio/slot'
 import { GraphPointing } from '@/components/studio/graph-pointing'
@@ -35,12 +37,14 @@ import {
   SidebarProvider,
 } from '@/components/coss/sidebar'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
+import { Button } from '@/components/ui/button'
+import { CommandStrip } from './command-strip'
 import { LifePanel } from './life-panel'
 import { NodeInspector } from './node-inspector'
 import { ProgramCanvas } from './program-canvas'
 import { ProgramHeader } from './program-header'
 import { RunRail } from './run-rail'
-import { ToolError } from './section'
+import { Section, ToolError } from './section'
 
 /** Loaded when its tab is opened: a graph without an interface fetches nothing of it. */
 const InterfacePanel = lazy(() =>
@@ -48,6 +52,8 @@ const InterfacePanel = lazy(() =>
     default: module.InterfacePanel,
   })),
 )
+
+const GraphChrome = lazy(() => import('@/components/studio/graph-chrome'))
 
 /** What one save writes, taken when it is asked for. */
 type SaveSnapshot = {
@@ -356,6 +362,98 @@ function SidePanel() {
   const shown = tab === 'interface' && !interfaces ? 'run' : tab
   const [opened, setOpened] = useState(false)
   if (shown === 'interface' && !opened) setOpened(true)
+  const own = useChromeLayout((layout) => layout.program) && interfaces
+  const opening = (
+    <p role="status" className="p-4 text-sm text-ink-muted">
+      Opening the interface…
+    </p>
+  )
+  if (own)
+    return (
+      <SidePanelFrame>
+        <Suspense fallback={opening}>
+          <GraphChrome
+            of="program"
+            parts={{
+              'command.bar': <CommandStrip />,
+              'selection.inspector': <NodeInspector />,
+              'run.history': <RunRail />,
+              life: <LifePanel />,
+              'graph.interface': (
+                <Suspense fallback={opening}>
+                  <InterfacePanel />
+                </Suspense>
+              ),
+            }}
+          />
+        </Suspense>
+      </SidePanelFrame>
+    )
+  return (
+    <SidePanelFrame>
+      <Tabs
+        value={shown}
+        onValueChange={(next) => setTab(String(next))}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <SidebarHeader className="border-b border-separator p-0 px-1.5">
+          <TabsList
+            variant="underline"
+            // The shell's own button stands over the end of this row.
+            className={interfaces ? 'w-full pe-10' : 'w-full'}
+          >
+            <TabsTab value="node">Node</TabsTab>
+            <TabsTab value="run">Run</TabsTab>
+            <TabsTab value="life">Life</TabsTab>
+            {interfaces && <TabsTab value="interface">Interface</TabsTab>}
+          </TabsList>
+        </SidebarHeader>
+        <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <NodeInspector />
+          </SidebarContent>
+        </TabsPanel>
+        <TabsPanel value="run" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <RunRail />
+          </SidebarContent>
+        </TabsPanel>
+        <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
+          <SidebarContent className="gap-0">
+            <LifePanel />
+          </SidebarContent>
+        </TabsPanel>
+        {interfaces && (
+          // Kept while another tab is shown: a run and unsaved values stay.
+          <TabsPanel
+            value="interface"
+            keepMounted
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <SidebarContent className="gap-0">
+              <Suspense fallback={opening}>
+                {(shown === 'interface' || opened) && <InterfacePanel />}
+              </Suspense>
+              <Section title="These panels">
+                <p className="text-ink-muted">Put the parts of this panel in your own order. The standard panels stay one press away.</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="self-start"
+                  onClick={() => useChromeLayout.setState({ program: true })}
+                >
+                  Use my own panel
+                </Button>
+              </Section>
+            </SidebarContent>
+          </TabsPanel>
+        )}
+      </Tabs>
+    </SidePanelFrame>
+  )
+}
+
+function SidePanelFrame({ children }: { children: ReactNode }) {
   return (
     <SidebarProvider className="min-h-0 w-96 shrink-0 max-md:h-1/2 max-md:w-full">
       <Sidebar
@@ -363,59 +461,7 @@ function SidePanel() {
         collapsible="none"
         className="w-full border-l border-separator bg-artifact max-md:border-t max-md:border-l-0"
       >
-        <Tabs
-          value={shown}
-          onValueChange={(next) => setTab(String(next))}
-          className="min-h-0 flex-1 gap-0"
-        >
-          <SidebarHeader className="border-b border-separator p-0 px-1.5">
-            <TabsList
-              variant="underline"
-              // The shell's own button stands over the end of this row.
-              className={interfaces ? 'w-full pe-10' : 'w-full'}
-            >
-              <TabsTab value="node">Node</TabsTab>
-              <TabsTab value="run">Run</TabsTab>
-              <TabsTab value="life">Life</TabsTab>
-              {interfaces && <TabsTab value="interface">Interface</TabsTab>}
-            </TabsList>
-          </SidebarHeader>
-          <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <NodeInspector />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="run" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <RunRail />
-            </SidebarContent>
-          </TabsPanel>
-          <TabsPanel value="life" className="flex min-h-0 flex-1 flex-col">
-            <SidebarContent className="gap-0">
-              <LifePanel />
-            </SidebarContent>
-          </TabsPanel>
-          {interfaces && (
-            // Kept while another tab is shown: a run and unsaved values stay.
-            <TabsPanel
-              value="interface"
-              keepMounted
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <SidebarContent className="gap-0">
-                <Suspense
-                  fallback={
-                    <p role="status" className="p-4 text-sm text-ink-muted">
-                      Opening the interface…
-                    </p>
-                  }
-                >
-                  {(shown === 'interface' || opened) && <InterfacePanel />}
-                </Suspense>
-              </SidebarContent>
-            </TabsPanel>
-          )}
-        </Tabs>
+        {children}
       </Sidebar>
     </SidebarProvider>
   )

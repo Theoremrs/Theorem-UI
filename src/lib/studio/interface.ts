@@ -63,20 +63,21 @@ const column = (
 })
 
 /**
- * What the editor paints for the palette's roles. A page follows the palette in
- * use instead (plan.ts ROLE_TOKENS).
+ * What the editor paints for the palette's roles: the first palette's own light
+ * values, so a design looks there as it will here. A page follows the palette in use
+ * instead (plan.ts ROLE_TOKENS).
  */
 const VARIABLES: Design['variables'] = Object.fromEntries(
   Object.entries({
-    ink: '#1C1B1A',
-    'ink-muted': '#5F5B57',
-    surface: '#FFFFFF',
-    raised: '#F7F5F2',
-    separator: '#E3DFD9',
-    line: '#8B857E',
-    accent: '#1F6F6B',
+    ink: '#24292D',
+    'ink-muted': '#586069',
+    surface: '#F8F9FA',
+    raised: '#FFFFFF',
+    separator: '#E1E4E8',
+    line: '#808892',
+    accent: '#3379B3',
     'accent-ink': '#FFFFFF',
-    danger: '#A3261B',
+    danger: '#8F4549',
   }).map(([name, value]) => [name, { type: 'color', value }]),
 )
 
@@ -121,11 +122,11 @@ function standIn(control: Pick<Control, 'id' | 'kind' | 'limits'>, label: string
     alignItems: 'center',
     padding: [0, 10],
     cornerRadius: 8,
-    ...(control.kind === 'output' || control.kind === 'artwork'
-      ? { fill: [{ type: 'solid', color: '$surface' }], height: control.kind === 'artwork' ? 240 : 36 }
+    ...(control.kind === 'output' || control.kind === 'artwork' || control.kind === 'region'
+      ? { fill: [{ type: 'solid', color: control.kind === 'region' ? '$raised' : '$surface' }], height: control.kind === 'output' ? 36 : control.kind === 'artwork' ? 240 : 160 }
       : { stroke: { thickness: 1, fill: [{ type: 'solid', color: '$line' }] } }),
     children: [
-      text(`${control.id}-words`, control.kind === 'output' ? '—' : '', {
+      text(`${control.id}-words`, control.kind === 'output' ? '—' : control.kind === 'region' ? label : '', {
         width: 'fit_content',
         textGrowth: 'auto',
         fill: [INK],
@@ -170,7 +171,8 @@ export interface NewControl {
 export function addControl(held: StudioInterface, wanted: NewControl): StudioInterface {
   const id = freeControlId(held, wanted.label)
   const { label, ...rest } = wanted
-  const named = wanted.kind !== 'action'
+  // The app's own parts say what they are.
+  const named = wanted.kind !== 'action' && wanted.kind !== 'region'
   const control: Control = {
     id,
     node: `${id}-layer`,

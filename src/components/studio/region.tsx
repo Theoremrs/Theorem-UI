@@ -24,7 +24,7 @@ import { Switch } from '@/components/coss/switch'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { isNative } from '@/lib/studio/contract'
-import type { Control } from '@/lib/studio/contract'
+import type { Control, HostRegion } from '@/lib/studio/contract'
 import { nativeValue } from '@/lib/studio/native'
 import type { Native } from '@/lib/studio/native'
 import type { Paint, PlanNode, RenderPlan, Size, TextStyle } from '@/lib/studio/plan'
@@ -283,6 +283,8 @@ export interface RegionProps {
   runner: Runner
   /** The native documents its controls read and set, by id. */
   natives?: ReadonlyMap<string, Native>
+  /** The app's own parts a design may give a place to, where there are any. */
+  regions?: Partial<Record<HostRegion, ReactNode>>
   /** Drawn to be compared: nothing in it can be set, run or applied. */
   still?: boolean
   /** Why each control cannot be used, by its id: a node or field the graph no longer has. */
@@ -302,6 +304,7 @@ export function StudioRegion({
   controls,
   runner,
   natives,
+  regions,
   still = false,
   broken = {},
   held,
@@ -431,6 +434,21 @@ export function StudioRegion({
             </div>
           )
         const native = 'documentId' in control.target ? natives?.get(control.target.documentId) : undefined
+        if (control.target.kind === 'hostRegion')
+          return (
+            <div
+              key={node.id}
+              {...box}
+              data-studio-region={control.target.region}
+              className="flex w-full min-w-0 flex-col"
+              // The layer's own ground stands for the part in the canvas. The app paints it here.
+              style={sizeStyle(node.width, 'fit', along)}
+            >
+              {regions?.[control.target.region] ?? (
+                <p className="p-3 text-xs text-ink-muted">{node.text || 'This part'} is not here.</p>
+              )}
+            </div>
+          )
         if (control.kind === 'artwork')
           return (
             <div key={node.id} {...box} className="flex min-w-0" style={{ ...sizeStyle(node.width, 'fit', along), ...paintStyle(node.paint) }}>
