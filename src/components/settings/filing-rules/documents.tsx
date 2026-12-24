@@ -12,10 +12,11 @@ import {
   useCorrectFiling,
   useFilingRuleDocuments,
 } from '@/components/index/queries'
+import { useOwner } from '@/components/connections/personal-context-owner'
 import { ChromeMenuPopup, menuItem } from '@/components/shell/chrome-menu'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
-import { SignInAgain } from './sign-in'
+import { AfterRefusal } from './sign-in'
 import { day, moveFailureOf, problemOf } from './words'
 
 /** One document a rule filed, with the way to move it somewhere else. */
@@ -23,23 +24,29 @@ function FiledDocument({
   document,
   collections,
   onMoved,
+  onFolderGone,
 }: {
   document: FilingRuleDocument
   collections: Collection[] | undefined
   /** Reads the list again, so the row shows where the document is now. */
   onMoved: () => unknown
+  /** Reads the folders again, after one that was offered was not there. */
+  onFolderGone: () => unknown
 }) {
+  const owner = useOwner()
   const correct = useCorrectFiling()
-  const [movedTo, setMovedTo] = useState('')
+  // The folder's name, '' for no folder, and nothing before a move.
+  const [movedTo, setMovedTo] = useState<string>()
   const outcome = useRef<HTMLParagraphElement>(null)
   const failure = correct.error ? moveFailureOf(correct.error) : undefined
   const gone = document.status === 'no-longer-exists'
   const name = document.title || document.documentId
   const receiptId = gone ? undefined : document.currentReceiptId
   const folder = gone ? undefined : document.folder
-  const elsewhere = collections?.filter(
-    (c) => c.collectionId !== (folder?.id ?? document.destination),
-  )
+  // `null` is in no folder; only a server that does not say leaves it unknown.
+  const inNone = folder === null
+  const current = folder === undefined ? document.destination : folder?.id
+  const elsewhere = collections?.filter((c) => c.collectionId !== current)
 
   // The menu's button is disabled while moving, so focus is put on the answer.
   const settled = correct.isSuccess || correct.isError
@@ -47,10 +54,14 @@ function FiledDocument({
     if (settled) outcome.current?.focus()
   }, [settled])
 
-  const move = (to: Collection) => {
-    setMovedTo('')
+  const move = (to: { collectionId: string; name: string }) => {
+    setMovedTo(undefined)
     correct.mutate(
-      { receiptId: receiptId!, destinationCollectionId: to.collectionId },
+      {
+        receiptId: receiptId!,
+        destinationCollectionId: to.collectionId,
+        owner,
+      },
       {
         onSuccess: (receipt) => {
           setMovedTo(to.name)
@@ -66,7 +77,9 @@ function FiledDocument({
           void onMoved()
         },
         onError: (error) => {
-          if (moveFailureOf(error).reread) void onMoved()
+          const { reread, folders } = moveFailureOf(error)
+          if (reread) void onMoved()
+          if (folders) void onFolderGone()
         },
       },
     )
@@ -85,7 +98,7 @@ function FiledDocument({
             search={{ item: document.documentId }}
             className="min-w-0 underline underline-offset-2 wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus"
           >
-            {name}
+            <bdi>{name}</bdi>
           </Link>
         )}
         {typeof document.filedAtMs === 'number' && (
@@ -94,20 +107,29 @@ function FiledDocument({
           </span>
         )}
       </div>
-      {(folder || receiptId) && (
+      {(folder !== undefined || receiptId) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-ink-muted wrap-anywhere">
+            {inNone && 'In no folder'}
             {folder &&
-              (folder.name
-                ? `In ${folder.name}`
-                : 'In a folder that no longer exists')}
+              (folder.name ? (
+                <>
+                  In <bdi>{folder.name}</bdi>
+                </>
+              ) : (
+                'In a folder that no longer exists'
+              ))}
           </span>
           {receiptId && (
             <Menu.Root>
               <Menu.Trigger
                 render={<Button variant="outline" size="xs" />}
                 aria-label={`Move to… ${name}`}
-                disabled={correct.isPending || !elsewhere?.length}
+                disabled={
+                  correct.isPending ||
+                  !elsewhere ||
+                  (inNone && !elsewhere.length)
+                }
               >
                 Move to…
               </Menu.Trigger>
@@ -125,9 +147,17 @@ function FiledDocument({
                         className={menuItem}
                         onClick={() => move(collection)}
                       >
-                        <span className="truncate">{collection.name}</span>
+                        <bdi className="truncate">{collection.name}</bdi>
                       </Menu.Item>
                     ))}
+                    {!inNone && (
+                      <Menu.Item
+                        className={menuItem}
+                        onClick={() => move({ collectionId: '', name: '' })}
+                      >
+                        No folder
+                      </Menu.Item>
+                    )}
                   </ChromeMenuPopup>
                 </Menu.Positioner>
               </Menu.Portal>
@@ -142,7 +172,7 @@ function FiledDocument({
           tabIndex={-1}
           className="text-error-ink focus-visible:outline-2 focus-visible:outline-focus"
         >
-          {failure.text} {failure.signIn && <SignInAgain />}
+          {failure.text} {failure.signIn && <AfterRefusal />}
         </p>
       ) : (
         // Present before anything is said in it, so that it is announced.
@@ -152,7 +182,15 @@ function FiledDocument({
           tabIndex={-1}
           className="text-ink-muted empty:sr-only focus-visible:outline-2 focus-visible:outline-focus"
         >
-          {correct.isPending ? 'Moving…' : movedTo && `Moved to ${movedTo}.`}
+          {correct.isPending ? (
+            'Moving…'
+          ) : movedTo === undefined ? null : movedTo ? (
+            <>
+              Moved to <bdi>{movedTo}</bdi>.
+            </>
+          ) : (
+            'Moved out of its folder.'
+          )}
         </p>
       )}
     </li>
@@ -169,8 +207,9 @@ export function RuleDocuments({
 }) {
   const [open, setOpen] = useState(false)
   const list = useId()
-  const documents = useFilingRuleDocuments(ruleId, open)
-  const collections = useCollections()
+  const owner = useOwner()
+  const documents = useFilingRuleDocuments(ruleId, open, owner)
+  const collections = useCollections(owner)
   return (
     <div className="flex flex-col gap-1">
       <Button
@@ -217,6 +256,7 @@ export function RuleDocuments({
                   document={document}
                   collections={collections.data}
                   onMoved={() => documents.refetch()}
+                  onFolderGone={() => collections.refetch()}
                 />
               ))}
             </ul>

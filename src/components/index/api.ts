@@ -1,7 +1,7 @@
 // SOURCING: platform fetch for the Index workspace and document filing routes (the SDK has no client for them yet), the shared CSRF/idempotency helper from lib/theorem/client, @theoremharness/sdk for document reads
 import { TheoremError } from '@theoremharness/sdk'
 import { mutate, theorem } from '@/lib/theorem/client'
-import type { MutationHeaders } from '@/lib/theorem/client'
+import type { MutationGuard, MutationHeaders } from '@/lib/theorem/client'
 import { readTheoremJson } from '@/lib/theorem/passthrough'
 import { DOCUMENT_SCHEMA, scopeParams } from './contract'
 import type {
@@ -57,21 +57,24 @@ async function send<T>(
   extraHeaders?: Record<string, string>,
   keepalive = false,
   params?: Record<string, string>,
+  guard?: MutationGuard,
 ): Promise<T> {
-  return mutate(async (headers) =>
-    readTheoremJson<T>(
-      await fetch(url(path, params), {
-        method,
-        credentials: 'same-origin',
-        keepalive,
-        headers: {
-          ...(body && { 'content-type': 'application/json' }),
-          ...headers,
-          ...extraHeaders,
-        },
-        body: body && JSON.stringify(body(headers)),
-      }),
-    ),
+  return mutate(
+    async (headers) =>
+      readTheoremJson<T>(
+        await fetch(url(path, params), {
+          method,
+          credentials: 'same-origin',
+          keepalive,
+          headers: {
+            ...(body && { 'content-type': 'application/json' }),
+            ...headers,
+            ...extraHeaders,
+          },
+          body: body && JSON.stringify(body(headers)),
+        }),
+      ),
+    guard,
   )
 }
 
@@ -297,29 +300,60 @@ export const listFilingRules = () => get<FilingRuleList>(`${DOCUMENTS}/rules`)
 export const filingRuleDocuments = (ruleId: string) =>
   get<FilingRuleDocument[]>(`${rulePath(ruleId)}/documents`)
 
-export const turnOnFilingRule = (ruleId: string, expectedVersion: number) =>
-  send<FilingRule>('POST', `${rulePath(ruleId)}/turn-on`, () => ({
-    expectedVersion,
-  }))
+/** A rule write, sent only for the account `guard` names. */
+const sendRule = <T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body: Record<string, unknown> | undefined,
+  guard: MutationGuard | undefined,
+  params?: Record<string, string>,
+) =>
+  send<T>(method, path, body && (() => body), undefined, false, params, guard)
 
-export const pauseFilingRule = (ruleId: string, expectedVersion: number) =>
-  send<FilingRule>('POST', `${rulePath(ruleId)}/pause`, () => ({
-    expectedVersion,
-  }))
+export const turnOnFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<FilingRule>(
+    'POST',
+    `${rulePath(ruleId)}/turn-on`,
+    { expectedVersion },
+    guard,
+  )
+
+export const pauseFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<FilingRule>(
+    'POST',
+    `${rulePath(ruleId)}/pause`,
+    { expectedVersion },
+    guard,
+  )
 
 export const changeFilingRule = (
   ruleId: string,
   expectedVersion: number,
   edit: FilingRuleEdit,
+  guard?: MutationGuard,
 ) =>
-  send<FilingRule>('PATCH', rulePath(ruleId), () => ({
-    expectedVersion,
-    ...edit,
-  }))
+  sendRule<FilingRule>(
+    'PATCH',
+    rulePath(ruleId),
+    { expectedVersion, ...edit },
+    guard,
+  )
 
 /** Deletes a rule, or turns down a proposal. */
-export const deleteFilingRule = (ruleId: string, expectedVersion: number) =>
-  send<void>('DELETE', rulePath(ruleId), undefined, undefined, false, {
+export const deleteFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<void>('DELETE', rulePath(ruleId), undefined, guard, {
     expectedVersion: String(expectedVersion),
   })
 
@@ -348,6 +382,7 @@ export const fileDocument = (
 export const correctFiling = (
   receiptId: string,
   destinationCollectionId: string,
+  guard?: MutationGuard,
 ) =>
   send<CorrectionReceipt>(
     'POST',
@@ -358,6 +393,10 @@ export const correctFiling = (
       receiptId,
       destinationCollectionId,
     }),
+    undefined,
+    false,
+    undefined,
+    guard,
   )
 
 /** The records a document is about: the links now, every receipt, every correction. */

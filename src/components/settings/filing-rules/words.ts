@@ -1,5 +1,6 @@
 // SOURCING: none — the plain-language wording of a filing rule, its order on the page and what a refusal means
 import { TheoremError } from '@theoremharness/sdk'
+import { NotSent } from '@/components/connections/personal-context-api'
 import type {
   FilingRule,
   FilingRulePredicate,
@@ -66,9 +67,57 @@ export function conditionText(predicate: FilingRulePredicate): string {
 export const folderName = (rule: FilingRule) =>
   rule.destinationName ?? 'a folder that no longer exists'
 
-/** A short name for a rule, for headings and button labels. */
-export const ruleName = (rule: FilingRule) => `File into ${folderName(rule)}`
+/** A rule's name; `folder` is apart so that it can be isolated from the words round it. */
+export type RuleName = {
+  before: string
+  folder?: string
+  after: string
+  text: string
+}
 
+const named = (before: string, folder?: string, after = ''): RuleName => ({
+  before,
+  folder,
+  after,
+  text: `${before}${folder ?? ''}${after}`,
+})
+
+/**
+ * A name for each rule, for headings and button labels. Rules that file into
+ * the same folder are told apart by their conditions, then by a number.
+ */
+export function ruleNames(rules: FilingRule[]): Map<string, RuleName> {
+  const plain = rules.map((rule) =>
+    rule.destinationName === null
+      ? named('Folder no longer exists')
+      : named('File into ', rule.destinationName),
+  )
+  const shared = (names: RuleName[], at: number) =>
+    names.filter((name) => name.text === names[at]!.text).length > 1
+  const told = plain.map((name, at) =>
+    shared(plain, at)
+      ? named(
+          name.before,
+          name.folder,
+          ` (${rules[at]!.predicates.map(conditionText).join('; ')})`,
+        )
+      : name,
+  )
+  return new Map(
+    told.map((name, at) => {
+      if (!shared(told, at)) return [rules[at]!.id, name]
+      const number = told
+        .slice(0, at + 1)
+        .filter((other) => other.text === name.text).length
+      return [
+        rules[at]!.id,
+        named(name.before, name.folder, `${name.after}, ${number}`),
+      ]
+    }),
+  )
+}
+
+/** Who proposed or wrote a rule. An agent's name is added by the card. */
 export function proposerText(rule: FilingRule): string {
   const actor = rule.proposedBy
   if (actor) {
@@ -76,9 +125,7 @@ export function proposerText(rule: FilingRule): string {
       case 'human':
         return 'Proposed by a person'
       case 'agent':
-        return actor.id
-          ? `Proposed by the agent ${actor.id}`
-          : 'Proposed by an agent'
+        return actor.id ? 'Proposed by the agent' : 'Proposed by an agent'
       case 'external':
         return 'Proposed by a connected app'
       case 'engine':
@@ -115,27 +162,40 @@ export const problemOf = (error: unknown) => {
 /** The server has no filing rule routes, as against having no such rule. */
 export const rulesNotServed = (error: unknown) =>
   hasStatus(error, 405) ||
-  (hasStatus(error, 404) && problemOf(error).code !== 'rule_not_found')
+  (hasStatus(error, 404) &&
+    !['rule_not_found', 'collection_not_found'].includes(
+      problemOf(error).code ?? '',
+    ))
 
 export type Failure = {
   text: string
   /** The person has to sign in again before anything can change. */
   signIn?: boolean
-  /** What is on screen is out of date and was read again. */
+  /** What is on screen is out of date and is to be read again. */
   reread?: boolean
+  /** A folder that was offered is gone, so the folders are read again. */
+  folders?: boolean
+  /** The rule had moved on; what to add depends on what the reread shows. */
+  conflict?: boolean
 }
 
 export function failureOf(error: unknown): Failure {
   const { code, detail } = problemOf(error)
+  if (error instanceof NotSent)
+    return { text: `Nothing was changed. ${error.message}` }
   if (hasStatus(error, 401, 403))
-    return {
-      text: 'Nothing was changed. Sign in again, then try again.',
-      signIn: true,
-    }
+    return { text: 'Nothing was changed.', signIn: true }
   if (code === 'rule_version_conflict')
     return {
-      text: 'Nothing was changed: this rule was changed somewhere else. Its latest version is shown now. Check it, then try again.',
+      text: 'Nothing was changed: this rule was changed somewhere else.',
       reread: true,
+      conflict: true,
+    }
+  if (hasStatus(error, 404) && code === 'collection_not_found')
+    return {
+      text: 'Nothing was changed: that folder is no longer there. Choose another with Edit.',
+      reread: true,
+      folders: true,
     }
   if (hasStatus(error, 409))
     return {
@@ -163,11 +223,15 @@ export function failureOf(error: unknown): Failure {
 
 /** What a refused or unanswered move of a filed document means. */
 export function moveFailureOf(error: unknown): Failure {
-  const { detail } = problemOf(error)
+  const { code, detail } = problemOf(error)
+  if (error instanceof NotSent)
+    return { text: `Nothing was moved. ${error.message}` }
   if (hasStatus(error, 401, 403))
+    return { text: 'Nothing was moved.', signIn: true }
+  if (hasStatus(error, 404) && code === 'collection_not_found')
     return {
-      text: 'Nothing was moved. Sign in again, then try again.',
-      signIn: true,
+      text: 'Nothing was moved: that folder is no longer there.',
+      folders: true,
     }
   if (hasStatus(error, 409))
     return {

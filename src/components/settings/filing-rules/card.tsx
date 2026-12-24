@@ -10,16 +10,10 @@ import { SettingsBox } from '@/components/settings/settings-frame'
 import { ConfirmAction } from '@/components/settings/styles/confirm-action'
 import { Button } from '@/components/ui/button'
 import { RuleDocuments } from './documents'
-import { RuleEditor } from './editor'
-import { SignInAgain } from './sign-in'
-import {
-  conditionText,
-  filedText,
-  folderName,
-  proposerText,
-  ruleName,
-} from './words'
-import type { Failure } from './words'
+import { RuleEditor, changesTo } from './editor'
+import { AfterRefusal } from './sign-in'
+import { conditionText, filedText, folderName, proposerText } from './words'
+import type { Failure, RuleName } from './words'
 
 export type Action = 'turn-on' | 'pause' | 'save' | 'delete'
 
@@ -30,6 +24,8 @@ export type Action = 'turn-on' | 'pause' | 'save' | 'delete'
 export type RuleState = {
   /** Present while the rule is being edited: what has been typed. */
   draft?: FilingRuleEdit
+  /** The rule the draft was made against. */
+  base?: FilingRule
   busy?: Action
   notice?: string
   failure?: Failure
@@ -45,8 +41,17 @@ export const BUSY: Record<Action, string> = {
 export const cardId = (ruleId: string) => `filing-rule-${ruleId}`
 export const failureId = (ruleId: string) => `filing-rule-${ruleId}-failure`
 
+const Named = ({ name }: { name: RuleName }) => (
+  <>
+    {name.before}
+    {name.folder !== undefined && <bdi>{name.folder}</bdi>}
+    {name.after}
+  </>
+)
+
 export function RuleCard({
   rule,
+  name,
   state,
   collections,
   collectionsFailed,
@@ -56,20 +61,28 @@ export function RuleCard({
   onAct,
 }: {
   rule: FilingRule
+  name: RuleName
   state: RuleState
   collections: Collection[] | undefined
   collectionsFailed: boolean
   onRetryCollections: () => void
-  onDraft: (draft: FilingRuleEdit) => void
+  onDraft: (draft: FilingRuleEdit, base: FilingRule) => void
   onClose: () => void
   onAct: (action: Action, edit?: FilingRuleEdit) => void
 }) {
   const conditions = useId()
   const missing = useId()
   const proposal = rule.state === 'pending-consent'
-  const name = ruleName(rule)
   const busy = !!state.busy
   const gone = rule.destinationName === null
+  const base = state.base ?? rule
+  // The rule changed under something the person has typed, so both are shown.
+  const movedOn =
+    !!state.draft &&
+    base.version !== rule.version &&
+    Object.keys(changesTo(base, state.draft)).length > 0
+  const editing = movedOn ? base : rule
+  const proposer = rule.proposedBy
 
   return (
     <SettingsBox>
@@ -84,16 +97,19 @@ export function RuleCard({
             tabIndex={-1}
             className="text-sm font-medium wrap-anywhere focus-visible:outline-2 focus-visible:outline-focus"
           >
-            {gone ? 'Folder no longer exists' : name}
+            <Named name={name} />
           </h3>
           {rule.urgent && <Badge variant="warning">Urgent</Badge>}
         </div>
 
         {state.draft ? (
           <RuleEditor
-            rule={rule}
+            rule={editing}
+            current={movedOn ? rule : undefined}
             draft={state.draft}
-            onDraft={onDraft}
+            onDraft={(draft) => onDraft(draft, editing)}
+            onKeep={() => onDraft(state.draft!, rule)}
+            onDiscard={() => onDraft({}, rule)}
             collections={collections}
             collectionsFailed={collectionsFailed}
             onRetryCollections={onRetryCollections}
@@ -116,11 +132,24 @@ export function RuleCard({
               </ul>
             </div>
             <p className="text-sm text-ink-muted wrap-anywhere">
-              {proposerText(rule)}.{rule.reason && ` Why: ${rule.reason}`}
+              {proposerText(rule)}
+              {proposer?.kind === 'agent' && proposer.id && (
+                <>
+                  {' '}
+                  <bdi>{proposer.id}</bdi>
+                </>
+              )}
+              .
+              {rule.reason && (
+                <>
+                  {' '}
+                  Why: “<bdi>{rule.reason}</bdi>”
+                </>
+              )}
             </p>
             <p className="text-sm text-ink-muted">{filedText(rule)}.</p>
             {!!rule.filedCount && (
-              <RuleDocuments ruleId={rule.id} name={name} />
+              <RuleDocuments ruleId={rule.id} name={name.text} />
             )}
             {gone && rule.state !== 'active' && (
               <p id={missing} className="text-sm text-ink-muted">
@@ -132,7 +161,7 @@ export function RuleCard({
                 <Button
                   size="xs"
                   disabled={busy}
-                  aria-label={`Pause: ${name}`}
+                  aria-label={`Pause: ${name.text}`}
                   aria-describedby={conditions}
                   onClick={() => onAct('pause')}
                 >
@@ -142,7 +171,7 @@ export function RuleCard({
                 <Button
                   size="xs"
                   disabled={busy || gone}
-                  aria-label={`Turn on: ${name}`}
+                  aria-label={`Turn on: ${name.text}`}
                   aria-describedby={
                     gone ? `${missing} ${conditions}` : conditions
                   }
@@ -155,22 +184,27 @@ export function RuleCard({
                 size="xs"
                 variant="outline"
                 disabled={busy}
-                aria-label={`Edit: ${name}`}
+                aria-label={`Edit: ${name.text}`}
                 aria-describedby={conditions}
-                onClick={() => onDraft({})}
+                onClick={() => onDraft({}, rule)}
               >
                 Edit
               </Button>
               <ConfirmAction
                 label={proposal ? 'Turn down' : 'Delete'}
-                ariaLabel={`${proposal ? 'Turn down' : 'Delete'}: ${name}`}
+                ariaLabel={`${proposal ? 'Turn down' : 'Delete'}: ${name.text}`}
                 title={
                   proposal ? 'Turn down this proposal?' : 'Delete this rule?'
                 }
                 description={
-                  proposal
-                    ? `The proposal to file into ${folderName(rule)} is removed, and files nothing.`
-                    : 'Theorem stops filing with this rule. Documents it already filed stay where they are.'
+                  proposal ? (
+                    <>
+                      The proposal to file into <bdi>{folderName(rule)}</bdi> is
+                      removed, and files nothing.
+                    </>
+                  ) : (
+                    'Theorem stops filing with this rule. Documents it already filed stay where they are.'
+                  )
                 }
                 confirmLabel={proposal ? 'Turn down' : 'Delete rule'}
                 destructive
@@ -196,7 +230,7 @@ export function RuleCard({
             tabIndex={-1}
             className="text-sm text-error-ink focus-visible:outline-2 focus-visible:outline-focus"
           >
-            {state.failure.text} {state.failure.signIn && <SignInAgain />}
+            {state.failure.text} {state.failure.signIn && <AfterRefusal />}
           </p>
         )}
       </article>

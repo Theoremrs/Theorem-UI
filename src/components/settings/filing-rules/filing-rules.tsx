@@ -1,8 +1,13 @@
 // SOURCING: @tanstack/react-query mutation over components/index/api, coss ui Empty, ui/button and ui/skeleton in the settings frame's sections
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
+import {
+  OwnerContext,
+  useSessionOwner,
+} from '@/components/connections/personal-context-owner'
+import { asOwner } from '@/components/index/account'
 import * as api from '@/components/index/api'
 import type {
   FilingRule,
@@ -11,6 +16,7 @@ import type {
 } from '@/components/index/contract'
 import {
   filingRulesKey,
+  forgetFilingRules,
   useCollections,
   useFilingRules,
 } from '@/components/index/queries'
@@ -18,14 +24,16 @@ import { SettingsSection } from '@/components/settings/settings-frame'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { describeError, hasStatus } from '@/lib/theorem/client'
+import type { MutationGuard } from '@/lib/theorem/client'
+import { useSignInConfigured } from '@/lib/theorem/sign-in'
 import { BUSY, RuleCard, cardId, failureId } from './card'
 import type { Action, RuleState } from './card'
 import { SignInAgain } from './sign-in'
 import {
   GROUPS,
   failureOf,
-  folderName,
   problemOf,
+  ruleNames,
   rulesNotServed,
 } from './words'
 
@@ -39,20 +47,19 @@ const DONE: Record<Action, string> = {
 }
 
 /** The rule as the server now holds it, or nothing when it was removed. */
-async function write({
-  rule,
-  action,
-  edit,
-}: Change): Promise<FilingRule | undefined> {
+async function write(
+  { rule, action, edit }: Change,
+  guard: MutationGuard,
+): Promise<FilingRule | undefined> {
   switch (action) {
     case 'turn-on':
-      return api.turnOnFilingRule(rule.id, rule.version)
+      return api.turnOnFilingRule(rule.id, rule.version, guard)
     case 'pause':
-      return api.pauseFilingRule(rule.id, rule.version)
+      return api.pauseFilingRule(rule.id, rule.version, guard)
     case 'save':
-      return api.changeFilingRule(rule.id, rule.version, edit!)
+      return api.changeFilingRule(rule.id, rule.version, edit!, guard)
     case 'delete':
-      await api.deleteFilingRule(rule.id, rule.version)
+      await api.deleteFilingRule(rule.id, rule.version, guard)
       return undefined
   }
 }
@@ -70,11 +77,89 @@ const Unavailable = ({
   </Empty>
 )
 
+const Reading = () => (
+  <div role="status">
+    <span className="sr-only">Reading your filing rules…</span>
+    <Skeleton className="h-28 w-full rounded-lg" />
+  </div>
+)
+
+/** A read that was refused, or failed for another reason. */
+function NotRead({
+  error,
+  signIn,
+  onRetry,
+}: {
+  error: unknown
+  signIn: boolean
+  onRetry: () => void
+}) {
+  if (hasStatus(error, 401, 403))
+    return signIn ? (
+      <Unavailable title="Sign in again to see your filing rules">
+        <SignInAgain />
+      </Unavailable>
+    ) : (
+      <Unavailable title="Theorem refused to show your filing rules">
+        This deployment has no sign-in. Ask whoever runs it to check its access.
+      </Unavailable>
+    )
+  return (
+    <Unavailable title="Theorem did not read your filing rules">
+      {describeError(error)}{' '}
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Try again
+      </Button>
+    </Unavailable>
+  )
+}
+
 /** The person's filing rules. `linked` is the rule a link asked for. */
 export function FilingRules({ linked }: { linked?: string }) {
   const client = useQueryClient()
-  const rules = useFilingRules()
-  const collections = useCollections()
+  const session = useSessionOwner()
+  const signIn = useSignInConfigured()
+  const { owner } = session
+
+  // Another account's rules, folders and drafts do not stay on the screen.
+  const held = useRef<string>(undefined)
+  useEffect(() => {
+    if (held.current !== undefined && held.current !== owner)
+      forgetFilingRules(client, held.current)
+    held.current = owner
+  }, [client, owner])
+
+  return (
+    <OwnerContext.Provider value={owner ?? ''}>
+      <div className="flex flex-col gap-4">
+        <p role="status" className="text-sm text-ink-muted empty:sr-only">
+          {owner &&
+            session.switched &&
+            'Your sign-in changed. These are the filing rules of the account signed in now.'}
+        </p>
+        {owner ? (
+          <Rules key={owner} owner={owner} linked={linked} />
+        ) : session.error ? (
+          <NotRead
+            error={session.error}
+            signIn={signIn}
+            onRetry={() => void session.retry()}
+          />
+        ) : (
+          <Reading />
+        )}
+      </div>
+    </OwnerContext.Provider>
+  )
+}
+
+/** One account's rules; it is made anew when the account changes. */
+function Rules({ owner, linked }: { owner: string; linked?: string }) {
+  const client = useQueryClient()
+  const signIn = useSignInConfigured()
+  const rules = useFilingRules(owner)
+  const collections = useCollections(owner)
+  const rulesKey = [...filingRulesKey, owner]
   const [states, setStates] = useState<Record<string, RuleState>>({})
   // Said aloud as it changes; a card can move to another group and take focus with it.
   const [status, setStatus] = useState('')
@@ -86,12 +171,15 @@ export function FilingRules({ linked }: { linked?: string }) {
     setStates((all) => ({ ...all, [ruleId]: { ...all[ruleId], ...next } }))
 
   const change = useMutation({
-    mutationFn: write,
+    mutationFn: (input: Change) =>
+      asOwner(owner, (guard) => write(input, guard)),
     onSuccess: async (saved, { rule, action }) => {
       // A read already under way could answer with the rule as it was.
-      await client.cancelQueries({ queryKey: filingRulesKey })
+      await client.cancelQueries({ queryKey: rulesKey })
+      // Named as the card was, or is now, so two rules in one folder differ.
+      const before = client.getQueryData<FilingRuleList>(rulesKey)
       client.setQueryData<FilingRuleList>(
-        filingRulesKey,
+        rulesKey,
         (list) =>
           list && {
             ...list,
@@ -104,17 +192,38 @@ export function FilingRules({ linked }: { linked?: string }) {
         ...all,
         [rule.id]: { notice: DONE[action] },
       }))
-      setStatus(`${DONE[action]} File into ${folderName(saved || rule)}.`)
+      const listed = (saved
+        ? client.getQueryData<FilingRuleList>(rulesKey)
+        : before
+      )?.rules ?? [saved || rule]
+      setStatus(`${DONE[action]} ${ruleNames(listed).get(rule.id)?.text}.`)
       setFocus({ id: saved ? cardId(rule.id) : 'filing-rules-status' })
     },
-    onError: async (error, { rule }) => {
+    onError: async (error, { rule, action }) => {
       let failure = failureOf(error)
+      if (failure.folders) void collections.refetch()
       if (failure.reread) {
         try {
           await client.refetchQueries(
-            { queryKey: filingRulesKey },
+            { queryKey: rulesKey },
             { throwOnError: true },
           )
+          if (failure.conflict) {
+            const now = client
+              .getQueryData<FilingRuleList>(rulesKey)
+              ?.rules.find((old) => old.id === rule.id)
+            // Only a version that was read is said to be shown.
+            failure = {
+              ...failure,
+              text: `${failure.text} ${
+                !now || now.version === rule.version
+                  ? 'Try again.'
+                  : action === 'save'
+                    ? 'Its current values are shown beside your changes.'
+                    : 'Its latest version is shown now. Check it, then try again.'
+              }`,
+            }
+          }
         } catch {
           failure = {
             ...failure,
@@ -123,7 +232,7 @@ export function FilingRules({ linked }: { linked?: string }) {
         }
       }
       setStatus('')
-      const list = client.getQueryData<FilingRuleList>(filingRulesKey)
+      const list = client.getQueryData<FilingRuleList>(rulesKey)
       if (list && !list.rules.some((old) => old.id === rule.id)) {
         setOrphaned(failure.text)
         setStates((all) => ({ ...all, [rule.id]: {} }))
@@ -163,38 +272,34 @@ export function FilingRules({ linked }: { linked?: string }) {
     )
   if (hasStatus(rules.error, 401, 403))
     return (
-      <Unavailable title="Sign in again to see your filing rules">
-        <SignInAgain />
-      </Unavailable>
+      <NotRead
+        error={rules.error}
+        signIn={signIn}
+        onRetry={() => void rules.refetch()}
+      />
     )
   if (problemOf(rules.error).code === 'rule_not_found')
-    return (
+    return signIn ? (
       <Unavailable title="This sign-in cannot see filing rules">
         They belong to the person who signed in. <SignInAgain />
       </Unavailable>
+    ) : (
+      <Unavailable title="Filing rules belong to a signed-in person">
+        This deployment has no sign-in, so there are none to show.
+      </Unavailable>
     )
-  if (rules.isPending)
-    return (
-      <div role="status">
-        <span className="sr-only">Reading your filing rules…</span>
-        <Skeleton className="h-28 w-full rounded-lg" />
-      </div>
-    )
+  if (rules.isPending) return <Reading />
   if (!rules.data)
     return (
-      <Unavailable title="Theorem did not read your filing rules">
-        {describeError(rules.error)}{' '}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void rules.refetch()}
-        >
-          Try again
-        </Button>
-      </Unavailable>
+      <NotRead
+        error={rules.error}
+        signIn={signIn}
+        onRetry={() => void rules.refetch()}
+      />
     )
 
   const { rules: all, unreadable = [] } = rules.data
+  const names = ruleNames(all)
   return (
     <div className="flex flex-col gap-6">
       <p
@@ -255,15 +360,20 @@ export function FilingRules({ linked }: { linked?: string }) {
                 <RuleCard
                   key={rule.id}
                   rule={rule}
+                  name={names.get(rule.id)!}
                   state={states[rule.id] ?? {}}
                   collections={collections.data}
                   collectionsFailed={!collections.data && !!collections.error}
                   onRetryCollections={() => void collections.refetch()}
-                  onDraft={(draft) =>
-                    patch(rule.id, { draft, notice: undefined })
+                  onDraft={(draft, base) =>
+                    patch(rule.id, { draft, base, notice: undefined })
                   }
                   onClose={() => {
-                    patch(rule.id, { draft: undefined, failure: undefined })
+                    patch(rule.id, {
+                      draft: undefined,
+                      base: undefined,
+                      failure: undefined,
+                    })
                     setFocus({ id: cardId(rule.id) })
                   }}
                   onAct={(action, edit) => act(rule, action, edit)}
@@ -276,11 +386,15 @@ export function FilingRules({ linked }: { linked?: string }) {
       {!!unreadable.length && (
         <SettingsSection
           title="Could not be read"
-          description="These stored rules file nothing."
+          description={
+            unreadable.length === 1
+              ? '1 stored rule is withheld and files nothing.'
+              : `${unreadable.length} stored rules are withheld and file nothing.`
+          }
         >
           <ul className="list-disc pl-5 text-sm wrap-anywhere">
-            {unreadable.map((why) => (
-              <li key={why}>{why}</li>
+            {unreadable.map((why, index) => (
+              <li key={index}>{why}</li>
             ))}
           </ul>
         </SettingsSection>

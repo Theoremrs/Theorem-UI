@@ -58,6 +58,11 @@ let documents: unknown[]
 let sent: Request[]
 /** Answers one request instead of the store, when it returns something. */
 let intercept: (request: Request) => Response | Promise<Response> | undefined
+/** Who the session answers as, and whether this deployment has sign-in. */
+let account: { principalId: string; personKey?: string }
+let signIn: boolean
+let folderReads: number
+let foldersWait: Promise<void> | undefined
 
 const clients: QueryClient[] = []
 let restore: () => void
@@ -70,6 +75,10 @@ beforeEach(() => {
   documents = []
   sent = []
   intercept = () => undefined
+  account = { principalId: 'p' }
+  signIn = true
+  folderReads = 0
+  foldersWait = undefined
   const spy = spyOn(window, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
     init?: RequestInit,
@@ -81,9 +90,11 @@ beforeEach(() => {
       return Response.json({
         csrfToken: 'test-csrf',
         tenantId: 't',
-        principalId: 'p',
+        ...account,
       })
-    if (url.pathname.endsWith('/collections'))
+    if (url.pathname.endsWith('/collections')) {
+      folderReads += 1
+      await foldersWait
       return Response.json({
         collections: [
           {
@@ -100,6 +111,7 @@ beforeEach(() => {
           },
         ],
       })
+    }
     if (url.pathname.endsWith('/filings'))
       return Response.json({
         receipts: [
@@ -181,6 +193,7 @@ async function show(ui: ReactNode) {
     defaultOptions: { queries: { retryDelay: 0 } },
   })
   clients.push(client)
+  client.setQueryData(['theorem', 'sign-in-configured'], signIn)
   const router = createRouter({
     routeTree: createRootRoute({ component: () => ui }),
     history: createMemoryHistory(),
@@ -290,7 +303,7 @@ describe('reading', () => {
       'Its file type is “application/pdf”',
       'Its subject contains “invoice”',
       'It is in the mailbox “inbox”',
-      'Proposed by the agent codex. Why: these all go to Receipts',
+      'Proposed by the agent codex. Why: “these all go to Receipts”',
       'No filed documents to show',
     ])
       expect(proposal).toContain(words)
@@ -527,10 +540,10 @@ describe('filed documents', () => {
   test('moving corrects the current receipt, shows busy and then where it went', async () => {
     documents = [row()]
     let answer!: () => void
-    const held = new Promise<void>((resolve) => (answer = resolve))
+    const gate = new Promise<void>((resolve) => (answer = resolve))
     intercept = (request) =>
       request.method === 'POST'
-        ? held.then(() => undefined as never)
+        ? gate.then(() => undefined as never)
         : undefined
     const container = await open()
     await chooseFolder('Travel')
@@ -612,10 +625,10 @@ describe('changing', () => {
   test('turning on shows it is busy, then moves the rule and says so', async () => {
     rules = [rule({ id: 'new', state: 'pending-consent', version: 4 })]
     let answer!: () => void
-    const held = new Promise<void>((resolve) => (answer = resolve))
+    const gate = new Promise<void>((resolve) => (answer = resolve))
     intercept = (request) =>
       request.method === 'POST'
-        ? held.then(() => undefined as never)
+        ? gate.then(() => undefined as never)
         : undefined
     const container = await screen()
     await press(await waitFor(() => buttonNamed(container, 'Turn on')))
@@ -866,8 +879,18 @@ describe('editing', () => {
     expect(fieldLabelled(container, 'Why this rule exists').value).toBe(
       'tax season',
     )
-    // The field the person left alone shows what the server holds now.
+    expect(alerts(container)).toContain(
+      'Its current values are shown beside your changes.',
+    )
+    // The server's values are set out, and saving waits for a choice.
+    const now = container.querySelector('ul[aria-label="The rule now"]')!
+    expect(text(now)).toContain('Folder: Travel')
+    expect(buttonNamed(container, 'Save changes')!.disabled).toBe(true)
+    await press(buttonNamed(container, 'Keep my changes')!)
+    expect(container.querySelector('ul[aria-label="The rule now"]')).toBeNull()
+    // The field the person left alone now follows the server.
     expect(folder(container).value).toBe('c-travel')
+    await waitFor(() => document.activeElement?.textContent === 'Save changes')
     await press(buttonNamed(container, 'Save changes')!)
     await waitFor(() => status(container)?.startsWith('Changes saved.'))
     expect(sent[1]!.body).toEqual({ expectedVersion: 2, reason: 'tax season' })
@@ -895,6 +918,396 @@ describe('editing', () => {
     expect(text(container)).toContain('File into Receipts')
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
+})
+
+const settle = () =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+/** An answer that is sent when the test says. */
+function held() {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => (release = resolve))
+  return { promise, release: () => act(async () => release()) }
+}
+
+const PERSON_A = `sha256:${'a'.repeat(64)}`
+const PERSON_B = `sha256:${'b'.repeat(64)}`
+
+const editOn = async (container: ParentNode) => {
+  await press(await waitFor(() => labelled('Edit: File into Receipts')))
+  await waitFor(() => container.querySelector('form'))
+}
+const why = (container: ParentNode) =>
+  fieldLabelled(container, 'Why this rule exists')
+const writes = () => sent.filter((request) => request.method !== 'GET')
+
+describe('a rule that moves on under a draft', () => {
+  const movedOn = () => [
+    rule({
+      id: 'on',
+      version: 2,
+      destination: 'c-travel',
+      destinationName: 'Travel',
+      urgent: true,
+    }),
+  ]
+
+  test('a background read shows the new values and holds the save', async () => {
+    rules = [rule({ id: 'on' })]
+    const container = await screen()
+    await editOn(container)
+    await type(why(container), 'tax season')
+    rules = movedOn()
+    await act(() => clients[0]!.refetchQueries())
+    await waitFor(() => text(container).includes('changed somewhere else'))
+    const now = container.querySelector('ul[aria-label="The rule now"]')!
+    expect(text(now)).toContain('Folder: Travel')
+    expect(text(now)).toContain('Urgent: yes')
+    expect(why(container).value).toBe('tax season')
+    expect(buttonNamed(container, 'Save changes')!.disabled).toBe(true)
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(writes()).toEqual([])
+    await press(buttonNamed(container, 'Discard my changes')!)
+    expect(why(container).value).toBe('')
+    expect(text(container)).not.toContain('changed somewhere else')
+  })
+})
+
+describe('while a save is out', () => {
+  test('the fields take no typing that would be thrown away', async () => {
+    rules = [rule({ id: 'on' })]
+    const answer = held()
+    intercept = (request) =>
+      request.method === 'PATCH'
+        ? answer.promise.then(() => undefined as never)
+        : undefined
+    const container = await screen()
+    await editOn(container)
+    await type(why(container), 'tax season')
+    expect(why(container).closest('fieldset[disabled]')).toBeNull()
+    await press(buttonNamed(container, 'Save changes')!)
+    await waitFor(() => status(container) === 'Saving…')
+    for (const field of container.querySelectorAll('input, select, textarea'))
+      expect(field.closest('fieldset[disabled]')).not.toBeNull()
+    await answer.release()
+    await waitFor(() => status(container)?.startsWith('Changes saved.'))
+  })
+
+  test('a read begun before a change cannot undo it on the screen', async () => {
+    rules = [rule({ id: 'on' })]
+    const container = await screen()
+    await waitFor(() => card(container, 'on'))
+    const before = structuredClone(rules)
+    const late = held()
+    let holding = true
+    intercept = (request) => {
+      if (request.method !== 'GET' || !holding) return undefined
+      holding = false
+      return late.promise.then(() => Response.json({ rules: before }))
+    }
+    await act(async () => void clients[0]!.refetchQueries())
+    await press(buttonNamed(container, 'Pause')!)
+    await waitFor(() => status(container)?.startsWith('Paused.'))
+    await late.release()
+    await settle()
+    expect([...container.querySelectorAll('h2')].map(text)).toEqual(['Paused'])
+  })
+})
+
+describe('when the account changes', () => {
+  test('a refused change is not sent again as someone else', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    intercept = (request) => {
+      if (request.method !== 'POST') return undefined
+      account = { principalId: 'q', personKey: PERSON_B }
+      rules = [rule({ id: 'theirs', destinationName: 'Travel' })]
+      return problem(403, 'refused', 'no')
+    }
+    const container = await screen()
+    await press(await waitFor(() => buttonNamed(container, 'Pause')))
+    await waitFor(() => text(container).includes('Your sign-in changed.'))
+    await waitFor(() => card(container, 'theirs'))
+    await settle()
+    expect(writes()).toHaveLength(1)
+    expect(container.querySelector('#filing-rule-on')).toBeNull()
+  })
+
+  test('the same person with a renewed credential is asked to try again', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    intercept = (request) => {
+      if (request.method !== 'POST') return undefined
+      account = { principalId: 'p2', personKey: PERSON_A }
+      return problem(403, 'refused', 'no')
+    }
+    const container = await screen()
+    await press(await waitFor(() => buttonNamed(container, 'Pause')))
+    await waitFor(() =>
+      alerts(container).includes(
+        'Nothing was changed. Your sign-in was renewed. Try again.',
+      ),
+    )
+    expect(writes()).toHaveLength(1)
+  })
+
+  test('coming back as someone else clears the list and what was typed', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on' })]
+    const container = await screen()
+    await editOn(container)
+    await type(why(container), 'mine')
+    account = { principalId: 'q', personKey: PERSON_B }
+    rules = [rule({ id: 'on', reason: 'theirs' })]
+    await act(async () => void window.dispatchEvent(new Event('focus')))
+    await waitFor(() => text(container).includes('Your sign-in changed.'))
+    await waitFor(() => text(container).includes('“theirs”'))
+    expect(container.querySelector('form')).toBeNull()
+    expect(text(container)).not.toContain('mine')
+  })
+
+  test('a move is not sent again as someone else', async () => {
+    account = { principalId: 'p', personKey: PERSON_A }
+    rules = [rule({ id: 'on', filedCount: 1 })]
+    documents = [
+      {
+        documentId: 'd1',
+        receiptId: 'a',
+        currentReceiptId: 'now',
+        title: 'March invoice',
+        folder: { id: 'c-receipts', name: 'Receipts' },
+      },
+    ]
+    intercept = (request) => {
+      if (request.method !== 'POST') return undefined
+      account = { principalId: 'q', personKey: PERSON_B }
+      return problem(403, 'refused', 'no')
+    }
+    const container = await screen()
+    await press(
+      await waitFor(() => labelled('Show filed documents: File into Receipts')),
+    )
+    await press(await waitFor(() => labelled('Move to… March invoice')))
+    await press(
+      await waitFor(() =>
+        [...document.body.querySelectorAll('[role="menuitem"]')].find(
+          (item) => item.textContent === 'Travel',
+        ),
+      ),
+    )
+    await waitFor(() => text(container).includes('Your sign-in changed.'))
+    await settle()
+    expect(writes()).toHaveLength(1)
+  })
+})
+
+describe('folders', () => {
+  const filed = (folder: unknown) => [
+    {
+      documentId: 'd1',
+      receiptId: 'a',
+      currentReceiptId: 'now',
+      destination: 'c-receipts',
+      title: 'March invoice',
+      folder,
+    },
+  ]
+  const openMenu = async (folder: unknown) => {
+    rules = [rule({ id: 'on', filedCount: 1 })]
+    documents = filed(folder)
+    const container = await screen()
+    await press(
+      await waitFor(() => labelled('Show filed documents: File into Receipts')),
+    )
+    await press(
+      await waitFor(() => {
+        // Not there until the filed documents have been read.
+        const move = document.body.querySelector<HTMLButtonElement>(
+          'button[aria-label="Move to… March invoice"]',
+        )
+        return move && !move.disabled && move
+      }),
+    )
+    await waitFor(() => document.body.querySelector('[role="menuitem"]'))
+    return container
+  }
+  const items = () => [
+    ...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  ]
+
+  test('a document in no folder says so and can go to any folder', async () => {
+    const container = await openMenu(null)
+    expect(text(container)).toContain('In no folder')
+    expect(items().map(text)).toEqual(['Receipts', 'Travel'])
+  })
+
+  test('a document can be taken out of its folder', async () => {
+    const container = await openMenu({ id: 'c-receipts', name: 'Receipts' })
+    expect(items().map(text)).toEqual(['Travel', 'No folder'])
+    documents = filed(null)
+    await press(items()[1]!)
+    await waitFor(
+      () =>
+        text(container).includes('Moved out of its folder.') &&
+        text(container).includes('In no folder'),
+    )
+    expect(writes()[0]!.body).toMatchObject({ destinationCollectionId: '' })
+  })
+
+  test('a move into a folder that is gone says so and reads the folders', async () => {
+    intercept = (request) =>
+      request.method === 'POST'
+        ? problem(404, 'collection_not_found', 'no such collection')
+        : undefined
+    const container = await openMenu({ id: 'c-receipts', name: 'Receipts' })
+    const reads = folderReads
+    await press(items()[0]!)
+    await waitFor(() =>
+      alerts(container).includes(
+        'Nothing was moved: that folder is no longer there.',
+      ),
+    )
+    await waitFor(() => folderReads > reads)
+  })
+
+  test('a save into a folder that is gone says so and reads the folders', async () => {
+    rules = [rule({ id: 'on' })]
+    intercept = (request) =>
+      request.method === 'PATCH'
+        ? problem(404, 'collection_not_found', 'no such collection')
+        : undefined
+    const container = await screen()
+    await editOn(container)
+    await waitFor(() => container.querySelector('option[value="c-travel"]'))
+    const reads = folderReads
+    await type(
+      container.querySelector(
+        'select[aria-label="Folder"]',
+      ) as HTMLSelectElement,
+      'c-travel',
+    )
+    await press(buttonNamed(container, 'Save changes')!)
+    await waitFor(() =>
+      alerts(container).includes('that folder is no longer there'),
+    )
+    expect(text(container)).not.toContain('not available on this server')
+    await waitFor(() => folderReads > reads)
+  })
+})
+
+describe('a deployment without sign-in', () => {
+  test('a refused read does not ask for a sign-in', async () => {
+    signIn = false
+    intercept = () => problem(401, 'refused', 'no')
+    const container = await screen()
+    await waitFor(() =>
+      text(container).includes('Theorem refused to show your filing rules'),
+    )
+    expect(text(container)).not.toContain('Sign in again')
+    expect(container.querySelector('a')).toBeNull()
+  })
+
+  test('a refused change does not ask for a sign-in', async () => {
+    signIn = false
+    rules = [rule({ id: 'on' })]
+    intercept = (request) =>
+      request.method === 'POST'
+        ? problem(403, 'rule_person_required', 'x')
+        : undefined
+    const container = await screen()
+    await press(await waitFor(() => buttonNamed(container, 'Pause')))
+    await waitFor(() => alerts(container).includes('has no sign-in'))
+    expect(text(container)).not.toContain('Sign in again')
+  })
+})
+
+describe('telling rules apart', () => {
+  test('the number of withheld rules is said', async () => {
+    unreadable = ['it has no consent state', 'it has no consent state']
+    const container = await screen()
+    await waitFor(() => text(container).includes('2 stored rules are withheld'))
+    expect(container.querySelectorAll('li')).toHaveLength(2)
+  })
+
+  test('names are isolated from the words round them', async () => {
+    rules = [
+      rule({
+        id: 'new',
+        state: 'pending-consent',
+        proposedBy: { kind: 'agent', id: 'codex' },
+        reason: 'receipts',
+      }),
+    ]
+    const container = await screen()
+    await waitFor(() => card(container, 'new'))
+    expect(
+      [...card(container, 'new').querySelectorAll('bdi')].map(text),
+    ).toEqual(['Receipts', 'codex', 'receipts'])
+  })
+
+  test('two rules for one folder have different names', async () => {
+    rules = [
+      rule({ id: 'a' }),
+      rule({ id: 'b', predicates: [{ kind: 'source', source: 'save' }] }),
+      rule({ id: 'c' }),
+    ]
+    const container = await screen()
+    await waitFor(() => card(container, 'c'))
+    const headings = [...container.querySelectorAll('h3')].map(text)
+    expect(headings).toEqual([
+      'File into Receipts (It came in by mail), 1',
+      'File into Receipts (You saved it)',
+      'File into Receipts (It came in by mail), 2',
+    ])
+    for (const heading of headings)
+      expect(labelled(`Pause: ${heading}`)).toBeDefined()
+  })
+})
+
+describe('focus', () => {
+  const folderSelect = (container: ParentNode) =>
+    container.querySelector('select[aria-label="Folder"]') as HTMLSelectElement
+
+  test('Edit lands on the folder before the folders have been read', async () => {
+    rules = [rule({ id: 'on' })]
+    const folders = held()
+    foldersWait = folders.promise
+    const container = await screen()
+    await editOn(container)
+    expect(container.querySelector('option[value="c-travel"]')).toBeNull()
+    expect(folderSelect(container).disabled).toBe(false)
+    expect(document.activeElement).toBe(folderSelect(container))
+    await folders.release()
+  })
+
+  test.each([
+    [2, 'Condition 1: its subject contains'],
+    [3, 'Condition 2: its path starts with'],
+  ])(
+    'removing the last of %i conditions keeps focus in the form',
+    async (count, field) => {
+      rules = [
+        rule({
+          id: 'on',
+          predicates: [
+            { kind: 'subject_contains' as const, subject_contains: 'a' },
+            { kind: 'path_prefix' as const, path_prefix: 'b' },
+            { kind: 'mailbox_id' as const, mailbox_id: 'c' },
+          ].slice(0, count),
+        }),
+      ]
+      const container = await screen()
+      await editOn(container)
+      await press(labelled(`Remove condition ${count}`))
+      await waitFor(
+        () => document.activeElement === fieldLabelled(container, field),
+      )
+    },
+  )
 })
 
 describe('the inspector', () => {
