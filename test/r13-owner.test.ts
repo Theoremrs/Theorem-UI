@@ -1,5 +1,5 @@
 import { test, expect, beforeEach, afterEach } from 'bun:test'
-import { bootstrap, cachedCsrfToken } from '../src/lib/theorem/client'
+import { bootstrap, cachedCsrfToken, isCurrentBootstrap } from '../src/lib/theorem/client'
 import { invalidateCanvasViewportOwner as invalidate, startCanvasViewportOwner as start, useScopedCanvasViews } from '../src/lib/canvas/scoped-views'
 import { cameraOf, HOME, PLAN, useWorldCameras } from '../src/lib/patch/world'
 
@@ -210,5 +210,70 @@ for (const [eventName, oldFirst] of [
       held[0]!.resolve(response('a', 'old-stale'))
       held[1]!.resolve(response('b', 'new-confirmed'))
     }
+  })
+}
+
+test('transient 503 and network errors on refresh keep the verified owner and mounted views while clearing CSRF', async () => {
+  await start()
+  const initialSession = await bootstrap()
+  expect(isCurrentBootstrap(initialSession)).toBe(true)
+  state().openView(view, 'patch')
+  state().setViewport(view, viewport)
+  const currentView = state().views[view]
+  const epoch = state().epoch
+  expect(cachedCsrfToken()).toBe('synthetic')
+
+  const baseFetch = window.fetch
+  let mode: '503' | 'network' = '503'
+  window.fetch = Object.assign(async () => {
+    if (mode === 'network') throw new TypeError('Failed to fetch')
+    return new Response('{}', { status: 503 })
+  }, { preconnect: baseFetch.preconnect })
+
+  await expect(bootstrap(true)).rejects.toThrow()
+  expect(state().owner?.principalId).toBe('a')
+  expect(state().epoch).toBe(epoch)
+  expect(state().views[view]).toBe(currentView)
+  expect(cachedCsrfToken()).toBeUndefined()
+  expect(isCurrentBootstrap(initialSession)).toBe(false)
+
+  mode = 'network'
+  await expect(bootstrap(true)).rejects.toThrow()
+  expect(state().owner?.principalId).toBe('a')
+  expect(state().epoch).toBe(epoch)
+  expect(state().views[view]).toBe(currentView)
+  expect(cachedCsrfToken()).toBeUndefined()
+
+  // Focus-triggered refresh during transient 503 also preserves the owner and views.
+  mode = '503'
+  window.dispatchEvent(new Event('focus'))
+  await expect(bootstrap()).rejects.toThrow()
+  expect(state().owner?.principalId).toBe('a')
+  expect(state().epoch).toBe(epoch)
+  expect(state().views[view]).toBe(currentView)
+
+  // After pagehide, bfcache return has no verified owner and remains fail-closed on 503.
+  window.dispatchEvent(new Event('pagehide'))
+  await expect(bootstrap(true)).rejects.toThrow()
+  expect(state().owner).toBeNull()
+})
+
+for (const status of [401, 403] as const) {
+  test(`forced refresh failing with HTTP ${status} clears the owner, increments epoch, and drops views`, async () => {
+    await start()
+    state().openView(view, 'patch')
+    state().setViewport(view, viewport)
+    const epoch = state().epoch
+
+    const baseFetch = window.fetch
+    window.fetch = Object.assign(async () => new Response('{}', { status }), {
+      preconnect: baseFetch.preconnect,
+    })
+
+    await expect(bootstrap(true)).rejects.toThrow()
+    expect(state().owner).toBeNull()
+    expect(state().epoch).toBe(epoch + 1)
+    expect(state().views[view]).toBeUndefined()
+    expect(cachedCsrfToken()).toBeUndefined()
   })
 }
