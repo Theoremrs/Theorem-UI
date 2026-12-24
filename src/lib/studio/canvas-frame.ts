@@ -30,7 +30,8 @@ interface Methods {
   apply_shared: [text: string]
   follow_selection: [page: number, idsJson: string]
   set_theme: [dark: boolean]
-  fit: []
+  /** Frames the document in the room between the editor's own panels. */
+  fit_panel: [widthOnly: boolean, collapseLayers: boolean]
 }
 
 export interface CanvasHears {
@@ -141,7 +142,8 @@ const BUSY_WAIT_MS = 60
 const BUSY_TRIES = 20
 
 /** Opens the editor in `box`. Resolves when it can take a document, or says why it cannot start. */
-export function openCanvasFrame(box: HTMLElement, files: CanvasFiles, on: CanvasHears): Promise<CanvasPort> {
+/** The editor in a frame inside `box`, until its port is closed or `leaving` is told so: that may be before it opens. */
+export function openCanvasFrame(box: HTMLElement, files: CanvasFiles, on: CanvasHears, leaving: AbortSignal): Promise<CanvasPort> {
   const frame = document.createElement('iframe')
   frame.title = 'Design canvas'
   frame.setAttribute('sandbox', 'allow-scripts')
@@ -153,11 +155,16 @@ export function openCanvasFrame(box: HTMLElement, files: CanvasFiles, on: Canvas
   const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   let next = 0
   let ended: string | undefined
+  let fail: (error: Error) => void = () => {}
   const end = (why: string) => {
     if (ended !== undefined) return
     ended = why
     for (const { reject } of waiting.values()) reject(new Error(why))
     waiting.clear()
+    fail(new Error(why))
+    // Chrome keeps a port that was ever listened to, closed or not, with all its listener reaches.
+    port.onmessage = null
+    port.close()
   }
   const once = (method: string, args: ReadonlyArray<unknown>) =>
     new Promise<unknown>((resolve, reject) => {
@@ -180,11 +187,12 @@ export function openCanvasFrame(box: HTMLElement, files: CanvasFiles, on: Canvas
     focus: () => frame.contentWindow?.focus(),
     close() {
       end('The canvas was closed.')
-      port.close()
       frame.remove()
     },
   }
+  leaving.addEventListener('abort', canvas.close, { once: true })
   return new Promise((resolve, reject) => {
+    fail = reject
     port.onmessage = ({ data }: MessageEvent<Record<string, unknown>>) => {
       if ('id' in data) {
         const call = waiting.get(data.id as number)
@@ -198,7 +206,6 @@ export function openCanvasFrame(box: HTMLElement, files: CanvasFiles, on: Canvas
       else if ('gone' in data) {
         const why = String(data.gone)
         end(why)
-        reject(new Error(why))
         on.gone(why)
       }
     }

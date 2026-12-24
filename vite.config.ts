@@ -174,6 +174,21 @@ export default { init }
   },
 }
 
+// The design canvas's editor (17 MiB of wasm, with its fonts) is only ever opened in a
+// frame of the browser's, from the files lib/studio/canvas-files.ts names. The server keeps
+// the names, which say this build has it, and none of the bytes.
+const designCanvasServerStub: Plugin = {
+  name: 'theorem:design-canvas-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id.includes('/src/op-studio-wasm/')) return '\0theorem:design-canvas-file'
+  },
+  load(id) {
+    if (id === '\0theorem:design-canvas-file') return `export default ''\n`
+  },
+}
+
 // SceneryStack's kite/paper dependency calls canvas.getContext('2d') at import
 // time, which fails in SSR/Worker environments. Client bundles and authored Apps
 // always receive the real pinned scenerystack@3.0.0 package.
@@ -531,6 +546,7 @@ const config = defineConfig({
     rustyredServerStub,
     esbuildServerStub,
     rapierServerStub,
+    designCanvasServerStub,
     sceneryServerStub,
     siftServerStub,
     outputFrameServerStub,

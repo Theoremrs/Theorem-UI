@@ -24,8 +24,8 @@ export interface CanvasState {
   kept: boolean
 }
 
-/** Opens an editor and answers what to talk to it with. */
-export type OpenCanvas = (on: CanvasHears) => Promise<CanvasPort>
+/** Opens an editor and answers what to talk to it with. `leaving` ends one that is still opening too. */
+export type OpenCanvas = (on: CanvasHears, leaving: AbortSignal) => Promise<CanvasPort>
 
 const KEEP_MS = 700
 const stamp = ({ generation, revision }: CanvasStatus) => `${generation}/${revision}`
@@ -36,11 +36,16 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
   const store = createStore<CanvasState>(() => start)
   const { getState, setState } = store
   let port: CanvasPort | undefined
+  let here: AbortController | undefined
   let turn = 0
   let now: CanvasStatus | undefined
   const standing = () => now && stamp(now)
   /** The canvas's document as it was last the same as the session's. */
   let level: string | undefined
+  /** What the editor wrote then: its revision stands still while words are typed. */
+  let levelText: string | undefined
+  /** What the editor was last handed or last drew whole. */
+  let drawn: string | undefined
   /** The design the canvas was last given or last gave. */
   let shared: Design | undefined
   /** Set while a document is being put in: what its status says then is not the person's work. */
@@ -62,10 +67,29 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
     keeping = setTimeout(() => void keep(), KEEP_MS)
   }
 
+  /**
+   * Words are done. The editor's revision moved at their first letter only, and at the
+   * pin it draws its picture of that moment again. Handing the document back gives it a
+   * revision of its own: the words are drawn, and count as not applied.
+   */
+  async function wordsDone() {
+    if (!port) return
+    try {
+      const text = String(await port.call('snapshot'))
+      if (text === drawn || text === levelText) return
+      drawn = text
+      await port.call('apply_shared', text)
+    } catch {
+      // It stopped, which it says itself.
+    }
+  }
+
   const heard = (status: CanvasStatus) => {
     const moved = !now || stamp(now) !== stamp(status)
+    const done = now?.editing && !status.editing
     now = status
     if (placing) return
+    if (done) void wordsDone()
     const dirty = level === undefined || stamp(status) !== level
     if (dirty && moved) keepSoon()
     const before = getState()
@@ -89,6 +113,7 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
       await settle()
       shared = design
       level = standing()
+      drawn = levelText = String(await port.call('snapshot'))
       canvasWork.drop(session.id)
       setState({ dirty: false, behind: false, problem: undefined })
     } finally {
@@ -98,6 +123,8 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
 
   async function begin() {
     const mine = ++turn
+    here?.abort()
+    here = new AbortController()
     port?.close()
     port = undefined
     now = level = undefined
@@ -112,11 +139,13 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
         },
         save: () => mine === turn && void apply(),
         leave: () => mine === turn && leave(),
-      })
+      }, here.signal)
       if (mine !== turn) return opened.close()
       port = opened
       const work = canvasWork.read(session.id)
       await place(session.store.getState().held.design, 'open')
+      // The panel beside it lists the layers already, and the room is the design's.
+      await port.call('fit_panel', false, true).catch(() => {})
       if (mine !== turn) return
       let recovered = false
       if (work !== undefined)
@@ -140,7 +169,8 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
     if (!port || getState().status !== 'ready') return false
     try {
       const at = standing()
-      const design = readDesign(String(await port.call('snapshot')))
+      const text = String(await port.call('snapshot'))
+      const design = readDesign(text)
       // Set first: the session tells of the change as it is made.
       shared = design
       const put = session.apply((held) => ({ ...held, design }))
@@ -150,6 +180,7 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
         return false
       }
       level = at
+      levelText = text
       canvasWork.drop(session.id)
       // Drawn on while it was being read: that part is still not applied.
       setState({ dirty: standing() !== at, behind: false, recovered: false, problem: undefined })
@@ -184,7 +215,7 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
       await port.call('follow_selection', now.pageIndex, JSON.stringify(ids.filter((id) => known.has(id)))).catch(() => {})
     },
     dark: (on: boolean) => port?.call('set_theme', on).catch(() => {}),
-    fit: () => port?.call('fit').catch(() => {}),
+    fit: () => port?.call('fit_panel', false, false).catch(() => {}),
     focus: () => port?.focus(),
     /** Keeps what is not applied, then lets the editor go. */
     async close() {
@@ -192,6 +223,7 @@ export function createCanvas(session: Session, open: OpenCanvas, leave: () => vo
       await keep()
       turn++
       unhear()
+      here?.abort()
       port?.close()
       port = undefined
     },

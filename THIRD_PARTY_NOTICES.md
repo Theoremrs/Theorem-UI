@@ -120,8 +120,9 @@ it came under. Packages installed from a registry carry their own licences in
 - Licence: MIT. Copyright (c) 2026 ZSeven-W, for both
 - Where: `src/op-studio-wasm`, built and not committed. It is loaded only when a
   person opens the design canvas, into a frame of its own.
-- What: `op-host-web` built with its `portable-editor` feature, unmodified. No file
-  of it is copied into this repository, and there are no patches.
+- What: `op-host-web` built with its `portable-editor` feature from unmodified
+  source. No file of it is copied into this repository. One constant of the built
+  module is changed, the language its menus open in (`patches` in the pin).
 - Handed to it with their licences: Inter (SIL OFL 1.1, Copyright 2020 The Inter
   Project Authors), Roboto (Apache-2.0, Copyright 2011 Google Inc.), and its catalog
   of Lucide (ISC) and Feather (MIT) icons.

@@ -6,31 +6,45 @@
 // next: the bytes are handed over as copies, as each frame has its own.
 import type { CanvasFiles } from './canvas-frame'
 
-const staged = import.meta.glob<string>(
-  ['/src/op-studio-wasm/editor.*', '/src/op-studio-wasm/fonts/*.ttf', '/src/op-studio-wasm/iconify-catalog-core.json'],
-  { query: '?url', import: 'default' },
-)
 const ROOT = '/src/op-studio-wasm/'
+const files = import.meta.glob<string>(['/src/op-studio-wasm/editor.wasm', '/src/op-studio-wasm/fonts/*.ttf'], {
+  query: '?url',
+  import: 'default',
+})
+/** Text comes as a chunk of its own: a dev server answers no address for these. */
+const texts = import.meta.glob<string>(['/src/op-studio-wasm/editor.js.txt', '/src/op-studio-wasm/iconify-catalog-core.json'], {
+  query: '?raw',
+  import: 'default',
+})
 
 /** Whether this build has the editor. */
-export const canvasStaged = `${ROOT}editor.wasm` in staged && `${ROOT}editor.js.txt` in staged
+export const canvasStaged = `${ROOT}editor.wasm` in files && `${ROOT}editor.js.txt` in texts
 
 let read: Promise<CanvasFiles> | undefined
 
 export function canvasFiles(): Promise<CanvasFiles> {
   read ??= (async () => {
     const bytes = async (path: string) => {
-      const answer = await fetch(await staged[path]!())
+      const answer = await fetch(await files[path]!())
       if (!answer.ok) throw new Error('The design canvas could not be loaded.')
-      return answer
+      return answer.arrayBuffer()
     }
-    const names = Object.keys(staged).filter((path) => !path.startsWith(`${ROOT}editor.`))
-    const [js, wasm, ...assets] = await Promise.all([
-      bytes(`${ROOT}editor.js.txt`).then((answer) => answer.text()),
-      bytes(`${ROOT}editor.wasm`).then((answer) => answer.arrayBuffer()),
-      ...names.map((path) => bytes(path).then(async (answer) => [path.slice(ROOT.length), new Uint8Array(await answer.arrayBuffer())] as const)),
+    const named = (path: string) => path.slice(ROOT.length)
+    const [js, wasm, fonts, catalogs] = await Promise.all([
+      texts[`${ROOT}editor.js.txt`]!(),
+      bytes(`${ROOT}editor.wasm`),
+      Promise.all(
+        Object.keys(files)
+          .filter((path) => path.endsWith('.ttf'))
+          .map(async (path) => [named(path), new Uint8Array(await bytes(path))] as const),
+      ),
+      Promise.all(
+        Object.entries(texts)
+          .filter(([path]) => path.endsWith('.json'))
+          .map(async ([path, load]) => [named(path), new TextEncoder().encode(await load())] as const),
+      ),
     ])
-    return { js, wasm, assets: Object.fromEntries(assets) }
+    return { js, wasm, assets: Object.fromEntries([...fonts, ...catalogs]) }
   })()
   // A failed read is not what the next opening gets.
   read.catch(() => (read = undefined))

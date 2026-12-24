@@ -6,8 +6,9 @@
 #   OP_STUDIO_SRC=<checkout with its submodules> op-studio/build.sh
 #
 # OP_STUDIO_BUILT names an op_host_web.wasm already built from that checkout, so a
-# machine that queues its compiles can run them its own way. Nothing is patched: the
-# checkout has to be the pin exactly. OP_STUDIO_WASM_BINDGEN names the CLI.
+# machine that queues its compiles can run them its own way. The checkout has to be the
+# pin exactly; the one change this makes is to the built module, and is in the pin's
+# `patches`. OP_STUDIO_WASM_BINDGEN names the CLI.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="${OP_STUDIO_OUT:-$here/src/op-studio-wasm}"
@@ -33,7 +34,19 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-"$wasm_bindgen" --target web --out-dir "$work" "$built"
+# mount_portable takes no language and names Chinese in its own options. English is in
+# the module too, under a name as long, so the one is written over the other in place.
+node - "$built" "$work/op_host_web.wasm" <<'JS'
+const { readFileSync, writeFileSync } = require('node:fs')
+const [from, to] = process.argv.slice(2)
+const module = readFileSync(from)
+const was = Buffer.from('?embed=vscode&chat=host&locale=zh-CN')
+const at = module.indexOf(was)
+if (at < 0 || module.indexOf(was, at + 1) >= 0) throw new Error('The editor does not name its language once, as it did at this pin')
+Buffer.from('?embed=vscode&chat=host&locale=en-US').copy(module, at)
+writeFileSync(to, module)
+JS
+"$wasm_bindgen" --target web --out-dir "$work" "$work/op_host_web.wasm"
 if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int -Oz \
     "$work/op_host_web_bg.wasm" -o "$work/small.wasm" && mv "$work/small.wasm" "$work/op_host_web_bg.wasm"

@@ -63,10 +63,11 @@ function Editor({
   const back = useRef<HTMLButtonElement>(null)
   const [canvas, setCanvas] = useState<Canvas>()
   useEffect(() => {
-    const open: OpenCanvas = async (on) => {
+    const stage = box.current!
+    const open: OpenCanvas = async (on, leaving) => {
       const files = await canvasFiles()
-      if (!box.current) throw new Error('The canvas was closed.')
-      return openCanvasFrame(box.current, files, on)
+      leaving.throwIfAborted()
+      return openCanvasFrame(stage, files, on, leaving)
     }
     const made = createCanvas(session, open, () => back.current?.focus())
     setCanvas(made)
@@ -80,9 +81,16 @@ function Editor({
       className="absolute inset-0 z-20 flex flex-col bg-background"
     >
       {canvas && <Bar canvas={canvas} back={back} onClose={onClose} chosen={chosen} onChoose={onChoose} />}
-      <div ref={box} className="min-h-0 flex-1" />
+      <Stage canvas={canvas} box={box} />
     </section>
   )
+}
+
+/** Where the editor's frame is put. One that stopped is still seen, and plainly set aside. */
+function Stage({ canvas, box }: { canvas?: Canvas; box: React.RefObject<HTMLDivElement | null> }) {
+  const [gone, setGone] = useState(false)
+  useEffect(() => canvas?.store.subscribe(({ status }) => setGone(status === 'gone')), [canvas])
+  return <div ref={box} inert={gone} className="min-h-0 flex-1 inert:opacity-40 inert:grayscale" />
 }
 
 function Bar({
@@ -137,6 +145,8 @@ function Bar({
     <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 pe-12">
       <p
         role={status === 'gone' || problem || behind ? 'alert' : 'status'}
+        // The editor's own words, for whoever looks into why; they are not a person's to act on.
+        data-why={status === 'gone' ? problem : undefined}
         className="min-w-32 flex-1 text-xs text-ink-muted"
       >
         {says}
