@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { backend } from '../../../test/blocks/artifact-backend'
-import { buttonNamed, cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { buttonNamed, cleanup, click, render, waitFor as found } from '../../../test/blocks/render'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import { useProgramDoc } from '@/lib/program/store'
 import { useStudioSettings } from '@/lib/studio/settings'
@@ -24,6 +24,9 @@ const program = {
   edges: [],
   metadata: { code_nodes: { quick: { runtime: 'quick_js', source: 'return { value: input.value + tweak.increment };' } } },
 } as unknown as ProgramDefinition
+
+/** Long enough for a busy machine: what is waited for is whether it comes, not how soon. */
+const waitFor = <T,>(find: () => T | null | undefined | false) => found(find, 20_000)
 
 const real = { ...studioInterfaces }
 const parts = useStudioSettings.getState().on
@@ -53,9 +56,9 @@ const type = (container: HTMLElement, label: string, value: string) =>
 test('S05: coming back to a graph and saving again is not a change made somewhere else', async () => {
   // One cache for the whole visit, as the app has.
   const client = new QueryClient()
-  const panel = (
+  const panel = (place: string) => (
     <QueryClientProvider client={client}>
-      <InterfacePanel />
+      <InterfacePanel key={place} />
     </QueryClientProvider>
   )
   const save = async (container: HTMLElement, words: string) => {
@@ -65,14 +68,18 @@ test('S05: coming back to a graph and saving again is not a change made somewher
     await waitFor(() => buttonNamed(container, 'Save')?.disabled || container.querySelector('[role=alert]'))
     return container.querySelector('[role=alert]')?.textContent
   }
-  const first = await render(panel)
+  const first = await render(panel('beside'))
   await click(await waitFor(() => buttonNamed(first.container, 'Make interface')))
   await click(await waitFor(() => buttonNamed(first.container, 'Design')))
   expect(await save(first.container, 'Once')).toBeUndefined()
+  // Taken down and put up in another place in one step, as an own panel does.
+  await first.rerender(panel('own'))
+  await click(await waitFor(() => buttonNamed(first.container, 'Design')))
+  expect(await save(first.container, 'Again')).toBeUndefined()
   await first.unmount()
 
-  const again = await render(panel)
+  const again = await render(panel('beside'))
   await click(await waitFor(() => buttonNamed(again.container, 'Design')))
-  expect(again.container.querySelector('[data-slot="studio-region"]')!.textContent.includes('Once')).toBe(true)
+  expect(again.container.querySelector('[data-slot="studio-region"]')!.textContent.includes('Again')).toBe(true)
   expect(await save(again.container, 'Twice')).toBeUndefined()
-})
+}, 60_000)

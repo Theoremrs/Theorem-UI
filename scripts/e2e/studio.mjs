@@ -9,7 +9,7 @@
 //   UI_ORIGIN=http://127.0.0.1:3391 node scripts/e2e/studio.mjs [part ...]
 //
 // Parts: run, point, words, compare, windows, chrome, patch, page, newer, arrange, places, motion, wide, and all of these when none is named.
-// run and point call the app's own modules by their source, so they need the dev server.
+// run, point and compare call the app's own modules by their source, so they need the dev server.
 // native needs the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>.
 // canvas needs the editor, staged by op-studio/build.sh. dense times frames, so it wants a quiet machine.
 import { join } from 'node:path'

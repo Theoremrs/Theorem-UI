@@ -238,6 +238,16 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     pointButton.current?.focus()
   }, [])
 
+  // What is saved from here on is what this graph opens with next, even at once: the panel is
+  // taken down and put up again in one step when it is given another place.
+  useEffect(
+    () =>
+      session.store.subscribe(({ base, held }, before) => {
+        if (base !== before.base) client.setQueryData(studioKeys.head(record), { id: session.id, base, held })
+      }),
+    [client, record, session],
+  )
+
   const save = async () => {
     const at = await session.save()
     if (at) void client.invalidateQueries({ queryKey: studioKeys.head(session.id) })
