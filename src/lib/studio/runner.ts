@@ -70,7 +70,10 @@ export interface RunPort {
     authorization?: ProgramAuthorization,
   ) => Promise<string>
   /** Resolves when the run has settled; `failure` is why it did not finish. */
-  settled: (runId: string, signal: AbortSignal) => Promise<{ failure?: string }>
+  settled: (
+    runId: string,
+    signal: AbortSignal,
+  ) => Promise<{ failure?: string; code?: string }>
   receipt: (runId: string) => Promise<ProgramRunReceipt>
   /** Reads the durable run settlement record (status + external effect states). */
   settlement?: (runId: string) => Promise<MediaRunResult | undefined>
@@ -260,10 +263,39 @@ export function createRunner(
     values: Values,
     controller: AbortController,
     current: () => boolean,
+    requote?: { options: RunOptions; counts: boolean },
   ) => {
     try {
-      const { failure } = await port.settled(runId, controller.signal)
+      const { failure, code } = await port.settled(runId, controller.signal)
       if (!current()) return
+      if (
+        failure &&
+        requote &&
+        code &&
+        REQUOTE_CODES.has(code) &&
+        port.requestQuote
+      ) {
+        store.setState((s) => ({
+          starts: Math.max(0, s.starts - (requote.counts ? 1 : 0)),
+        }))
+        const fresh = await port.requestQuote(valuesOf(requote.options))
+        if (!current()) return
+        if (fresh.kind === 'approval') {
+          store.setState({
+            status: 'idle',
+            failure: undefined,
+            approval: {
+              proposal: fresh.proposal,
+              values,
+              options: valuesOf(requote.options),
+              program: fresh.program,
+            },
+          })
+          return
+        }
+        await run(requote.options, values, requote.counts, fresh.authorization, false)
+        return
+      }
       const settledRecord = port.settlement
         ? await port.settlement(runId).catch(() => undefined)
         : undefined
@@ -357,7 +389,13 @@ export function createRunner(
       })
       return
     }
-    await settleRun(runId, values, controller, current)
+    await settleRun(
+      runId,
+      values,
+      controller,
+      current,
+      allowRequote ? { options, counts } : undefined,
+    )
   }
 
   return {
@@ -461,11 +499,11 @@ export function createRunner(
     async decline(): Promise<void> {
       const { approval } = store.getState()
       if (!approval || approval.approving) return
+      store.setState({ approval: undefined, failure: undefined })
       try {
         await port.decline?.(approval.proposal)
-        store.setState({ approval: undefined, failure: undefined })
-      } catch (error) {
-        store.setState({ failure: words(error) })
+      } catch {
+        // Proposal may already have been approved, dismissed, or expired elsewhere.
       }
     },
     /** Re-reads the durable settlement record after a person resolves an uncertain effect. */

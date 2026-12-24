@@ -167,7 +167,13 @@ const programPort = (
           said.set(runId, `${event.node_id}: ${event.message}`)
       })
       return isFailedRun(settlement?.status)
-        ? { failure: said.get(runId) ?? settlement?.message ?? 'The run did not finish.' }
+        ? {
+            failure:
+              said.get(runId) ??
+              settlement?.message ??
+              'The run did not finish.',
+            ...(settlement?.code && { code: settlement.code }),
+          }
         : {}
     },
     receipt: loadRunReceipt,
