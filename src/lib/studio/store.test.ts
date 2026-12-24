@@ -1,0 +1,94 @@
+import { afterEach, expect, test } from 'bun:test'
+import { backend } from '../../../test/blocks/artifact-backend'
+import { designText, editLayer } from './design'
+import { addControl, newInterface } from './interface'
+import { InterfaceConflict, interfaceDrafts, interfaceStore } from './store'
+
+const held = () =>
+  addControl(newInterface('Print', { record: 'program-draft:a', content: 'program:sha256:a' }), {
+    label: 'Increment',
+    kind: 'number',
+    limits: { min: 0, max: 10, step: 1 },
+    initial: 2,
+    target: { kind: 'runTweak', nodeId: 'quick', field: 'increment' },
+  })
+
+const recolour = (one: ReturnType<typeof held>, content: string) => ({
+  ...one,
+  design: editLayer(one.design, 'interface-title', { content }),
+})
+
+afterEach(() => localStorage.clear())
+
+test('an interface saved, opened and saved again keeps the design it was given, and its earlier record', async () => {
+  const { store } = backend()
+  const interfaces = interfaceStore(store)
+  const first = held()
+  const saved = await interfaces.save('one', first)
+  const opened = await interfaces.edit(await interfaces.read(saved.digest))
+  expect(designText(opened.design)).toBe(designText(first.design))
+  expect(opened).toEqual(first)
+
+  const second = await interfaces.save('one', recolour(opened, 'Print setup'), saved)
+  expect(second.revision).not.toBe(saved.revision)
+  expect(await interfaces.head('one')).toEqual(second)
+  // What names the first record still draws it.
+  const before = await interfaces.read(saved.digest)
+  expect(before.title).toBe('Print')
+  expect(JSON.stringify(before.plan)).not.toContain('Print setup')
+  expect((await interfaces.read(second.digest)).parent).toBe(saved.digest)
+  // Restoring is a new revision that says what the first one said.
+  const restored = await interfaces.save('one', await interfaces.edit(before), second)
+  expect(JSON.stringify((await interfaces.read(restored.digest)).plan)).toBe(JSON.stringify(before.plan))
+})
+
+test('two people saving from one revision: the second is refused and loses nothing', async () => {
+  const { store } = backend()
+  const interfaces = interfaceStore(store)
+  const base = await interfaces.save('one', held())
+  const theirs = await interfaces.save('one', recolour(held(), 'Theirs'), base)
+  const refused = await interfaces
+    .save('one', recolour(held(), 'Mine'), base)
+    .catch((error: unknown) => error)
+  expect(refused).toBeInstanceOf(InterfaceConflict)
+  expect((refused as InterfaceConflict).current).toEqual(theirs)
+  expect(await interfaces.head('one')).toEqual(theirs)
+})
+
+test('a save whose answer was lost is found again, not refused as someone else’s', async () => {
+  const { store } = backend()
+  let lose = false
+  const interfaces = interfaceStore({
+    ...store,
+    putSourceHead: async (update) => {
+      const answer = await store.putSourceHead(update)
+      if (!lose) return answer
+      lose = false
+      throw new TypeError('Failed to fetch')
+    },
+  })
+  const base = await interfaces.save('one', held())
+  lose = true
+  const mine = recolour(held(), 'Mine')
+  expect(await interfaces.save('one', mine, base).catch(String)).toContain('Failed to fetch')
+  const again = await interfaces.save('one', mine, base)
+  expect(again).toEqual((await interfaces.head('one'))!)
+  expect(Number(again.revision)).toBe(Number(base.revision) + 1)
+})
+
+test('a design a page could not draw is refused before anything is written', async () => {
+  const { store, blobs } = backend()
+  const gone = { ...held(), artboard: 'not-there' }
+  expect(await interfaceStore(store).save('one', gone).catch(String)).toContain('not in the design')
+  expect(blobs.size).toBe(0)
+})
+
+test('work not saved is kept on the device and read back whole', () => {
+  const draft = { held: held(), base: { revision: '3', digest: 'sha256:x' } }
+  expect(interfaceDrafts.keep('one', draft)).toBe(true)
+  expect(interfaceDrafts.read('one')).toMatchObject(draft)
+  interfaceDrafts.drop('one')
+  expect(interfaceDrafts.read('one')).toBeUndefined()
+  localStorage.setItem('theorem.studio.draft.two', '{"held":{"design":{}}}')
+  expect(interfaceDrafts.read('two')).toBeUndefined()
+})

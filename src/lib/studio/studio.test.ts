@@ -1,0 +1,268 @@
+import { describe, expect, test } from 'bun:test'
+import type { ProgramDefinition, ProgramNode, ProgramRunReceipt } from '@/lib/program/contracts'
+import { BINDINGS_SCHEMA, studioBindings, valueProblem } from './contract'
+import { designText, editLayer, findLayer, readDesign, shiftLayer } from './design'
+import { bindingProblems, exposables, readFields } from './expose'
+import { bindingsOf, makeInterface, removeControl } from './interface'
+import type { StudioInterface } from './interface'
+import { compilePlan, drawnControls, undrawnControls } from './plan'
+import { createRunner, isStale, shownOutput } from './runner'
+import type { RunOptions, RunPort } from './runner'
+
+const SOURCE = `sha256:${'a'.repeat(64)}`
+
+/** The engine's own QuickJS case: 40 and 2 answer 42. */
+const quick = (source = 'return { value: input.value + tweak.increment };') =>
+  ({
+    name: 'sandboxed quickjs',
+    nodes: [
+      {
+        id: 'quick',
+        block_id: 'theorem.code.quickjs',
+        contract: { id: 'c', name: 'QuickJS', version: '1', description: '', capabilities: [] },
+        inputs: [{ id: 'value', shape_id: 'any' }],
+        outputs: [{ id: 'value', shape_id: 'any' }],
+        bypassed: false,
+        muted: false,
+        kind: 'stochastic',
+        affordance_id: 'theorem.code.quickjs',
+      } as ProgramNode,
+    ],
+    edges: [],
+    metadata: { code_nodes: { quick: { runtime: 'quick_js', source } } },
+  }) as unknown as ProgramDefinition
+
+const PROGRAM = { record: 'program-draft:quick', content: 'program:sha256:one' }
+
+function calculator(): StudioInterface {
+  const { offered } = exposables(quick())
+  const of = (key: string) => offered.find((one) => one.key === key)!
+  return makeInterface('Calculator', PROGRAM, [
+    { ...of('quick/input/value'), kind: 'number', initial: 40 },
+    { ...of('quick/tweak/increment'), kind: 'number', limits: { min: 0, max: 10, step: 1 }, initial: 2 },
+    { ...of('quick/output/value'), kind: 'output' },
+  ])
+}
+
+const planOf = (held: StudioInterface) => compilePlan(held.design, bindingsOf(held, SOURCE))
+
+/** An engine that adds, answering in whatever order the test settles it. */
+function engine() {
+  const asked: Array<RunOptions> = []
+  const waiting = new Map<string, () => void>()
+  const port: RunPort = {
+    start: async (options) => {
+      asked.push(options)
+      return `run-${options.invocation_id}`
+    },
+    settled: (runId) =>
+      new Promise((done) => waiting.set(runId, () => done({}))),
+    receipt: async (runId) => {
+      const options = asked.find((one) => `run-${one.invocation_id}` === runId)!
+      const value = Number(options.inputs.quick!.value) + Number(options.tweaks.quick!.increment)
+      return {
+        run_id: runId,
+        // The engine's receipt id names the program, not the run.
+        receipt_id: 'program-receipt:one',
+        inspections: { quick: { node_id: 'quick', outputs: { storage: 'inline', value: { value } }, pinned: false, stale: false } },
+      } as unknown as ProgramRunReceipt
+    },
+  }
+  const settle = async (at: number) => {
+    waiting.get(`run-${asked[at]!.invocation_id}`)!()
+    await new Promise((next) => setTimeout(next, 0))
+  }
+  return { port, asked, settle }
+}
+const tick = () => new Promise((next) => setTimeout(next, 0))
+
+describe('what a graph offers', () => {
+  test('a cell offers the fields it reads, however it reads them', () => {
+    expect(readFields("const { rate } = tweak; return input.a + tweak['b'] + tweak.rate + input[key]")).toEqual({
+      input: ['a'],
+      tweak: ['rate', 'b'],
+    })
+    expect(readFields('return {')).toEqual({ input: [], tweak: [] })
+  })
+
+  test('an input a wire feeds is shown with what feeds it, and never offered', () => {
+    const program = quick()
+    program.nodes.push({ ...program.nodes[0]!, id: 'before' })
+    program.edges = [{ id: 'e', from_node: 'before', from_port: 'value', to_node: 'quick', to_port: 'value' }]
+    const { offered, withheld } = exposables(program)
+    expect(offered.map(({ key }) => key)).not.toContain('quick/input/value')
+    expect(withheld).toContainEqual(
+      expect.objectContaining({ key: 'quick/input/value', reason: 'wired', source: 'before' }),
+    )
+    expect(program.edges).toHaveLength(1)
+  })
+
+  test('a control whose field, node or port is gone says so by its own id', () => {
+    const { controls } = calculator()
+    expect(bindingProblems(controls, quick())).toEqual([])
+    expect(bindingProblems(controls, quick('return { value: input.value + tweak.step };'))).toEqual([
+      expect.objectContaining({ controlId: 'increment', code: 'field_missing' }),
+    ])
+    const gone = quick()
+    gone.nodes[0]!.id = 'other'
+    expect(bindingProblems(controls, gone).map(({ code }) => code)).toEqual([
+      'node_missing',
+      'node_missing',
+      'node_missing',
+    ])
+  })
+})
+
+describe('the binding record', () => {
+  test('names owners and holds nothing else', () => {
+    const record = bindingsOf(calculator(), SOURCE)
+    expect(studioBindings.parse(record)).toEqual(record)
+    expect(record.schema).toBe(BINDINGS_SCHEMA)
+    const with_ = (over: object) =>
+      studioBindings.safeParse({ ...record, controls: [{ ...record.controls[0]!, ...over }] }).success
+    expect(with_({ onClick: 'alert(1)' })).toBe(false)
+    expect(with_({ target: { kind: 'runTweak', nodeId: 'quick', field: 'x', url: 'https://a' } })).toBe(false)
+    expect(with_({ kind: 'action' })).toBe(false)
+    expect(studioBindings.safeParse({ ...record, program: undefined }).success).toBe(false)
+    expect(
+      studioBindings.safeParse({ ...record, controls: [record.controls[0], record.controls[0]] }).success,
+    ).toBe(false)
+  })
+
+  test('a value outside what a control takes is refused in words', () => {
+    const [, increment] = calculator().controls
+    expect(valueProblem(increment!, 11)).toBe('The largest value is 10.')
+    expect(valueProblem(increment!, Number.NaN)).toBe('Enter a number.')
+    expect(valueProblem(increment!, 3)).toBeUndefined()
+  })
+})
+
+describe('the design', () => {
+  test('is drawn from its layers, in reading order, with its labels', () => {
+    const plan = planOf(calculator())
+    expect(drawnControls(plan.root)).toEqual(['value', 'increment', 'run', 'quickResult'])
+    expect(plan.limits).toEqual([])
+    expect(JSON.stringify(plan)).toContain('"labels":"increment"')
+    expect(JSON.stringify(plan)).toContain('var(--ink)')
+  })
+
+  test('moving, renaming and restyling a control changes neither its id nor what it is bound to', () => {
+    const held = calculator()
+    const field = findLayer(held.design, 'increment-layer')!.parent!
+    const moved = shiftLayer(held.design, field.id, -1)
+    const renamed = editLayer(moved, 'increment-label', { content: 'Schrittweite', name: 'anything' })
+    const next = { ...held, design: renamed }
+    expect(drawnControls(planOf(next).root)).toEqual(['increment', 'value', 'run', 'quickResult'])
+    expect(bindingsOf(next, SOURCE).controls).toEqual(bindingsOf(held, SOURCE).controls)
+  })
+
+  test('a layer deleted in the editor leaves its control unresolved, not bound to another', () => {
+    const held = calculator()
+    const design = readDesign(designText(held.design))
+    const field = findLayer(design, 'increment-field')!.layer
+    field.children = field.children!.filter(({ id }) => id !== 'increment-layer')
+    // Another layer with the same name is not a replacement for it.
+    field.children.push({ type: 'slider', id: 'drawn-later', name: 'Increment' })
+    const plan = planOf({ ...held, design })
+    expect(undrawnControls(plan, held.controls)).toEqual(['increment'])
+    expect(plan.limits).toEqual([
+      { layerId: 'drawn-later', name: 'Increment', what: 'A page does not draw a slider layer.' },
+    ])
+  })
+
+  test('what this app does not read of a design is kept as it was', () => {
+    const text = JSON.stringify({
+      version: '1.0.0',
+      editorMeta: { zoom: 2 },
+      children: [{ type: 'path', id: 'p', d: 'M0 0', animations: [{ a: 1 }] }],
+    })
+    expect(designText(readDesign(text))).toBe(text)
+    expect(() => readDesign('{"version":"1","children":[{"type":"a","id":"x"},{"type":"b","id":"x"}]}')).toThrow('share the id')
+  })
+
+  test('removing a control takes the layers made for it and nothing else', () => {
+    const held = removeControl(calculator(), 'increment')
+    expect(findLayer(held.design, 'increment-field')).toBeUndefined()
+    expect(drawnControls(planOf(held).root)).toEqual(['value', 'run', 'quickResult'])
+  })
+})
+
+describe('running', () => {
+  const answerOf = (runner: ReturnType<typeof createRunner>, held: StudioInterface) =>
+    shownOutput(held.controls.at(-1)!, runner.store.getState().result)
+
+  test('nothing runs until it is asked for, and each press is one run of its own', async () => {
+    const held = calculator()
+    const { port, asked, settle } = engine()
+    const runner = createRunner(() => held.controls, port)
+    // A drag through many values is a draft.
+    for (const value of [3, 4, 5, 2]) runner.set('increment', value)
+    expect(asked).toEqual([])
+
+    void runner.start()
+    void runner.start()
+    await tick()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ inputs: { quick: { value: 40 } }, tweaks: { quick: { increment: 2 } } })
+    await settle(0)
+    expect(answerOf(runner, held)).toEqual({ kind: 'value', value: 42 })
+
+    runner.set('increment', 3)
+    expect(isStale(runner.store.getState())).toBe(true)
+    void runner.start()
+    await tick()
+    await settle(1)
+    expect(answerOf(runner, held)).toEqual({ kind: 'value', value: 43 })
+    expect(asked[1]!.invocation_id).not.toBe(asked[0]!.invocation_id)
+    expect(runner.store.getState()).toMatchObject({ starts: 2 })
+    expect(isStale(runner.store.getState())).toBe(false)
+  })
+
+  test('a value a control does not take starts nothing', async () => {
+    const held = calculator()
+    const { port, asked } = engine()
+    const runner = createRunner(() => held.controls, port)
+    runner.set('increment', 99)
+    await runner.start()
+    expect(asked).toEqual([])
+  })
+
+  test('a start whose answer was lost is sent again as the same request', async () => {
+    const held = calculator()
+    const { port, asked, settle } = engine()
+    let lose = true
+    const runner = createRunner(() => held.controls, {
+      ...port,
+      start: async (options) => {
+        const id = await port.start(options)
+        if (lose) {
+          lose = false
+          throw new TypeError('Failed to fetch')
+        }
+        return id
+      },
+    })
+    await runner.start()
+    expect(runner.store.getState()).toMatchObject({ status: 'idle', failure: 'Failed to fetch', starts: 1 })
+    void runner.start()
+    await tick()
+    expect(asked[1]).toEqual(asked[0])
+    await settle(1)
+    expect(answerOf(runner, held)).toEqual({ kind: 'value', value: 42 })
+    expect(runner.store.getState().starts).toBe(1)
+  })
+
+  test('a failure keeps the last good result and marks it out of date', async () => {
+    const held = calculator()
+    const { port, settle } = engine()
+    const runner = createRunner(() => held.controls, port)
+    void runner.start()
+    await tick()
+    await settle(0)
+    const broken = createRunner(() => held.controls, { ...port, settled: async () => ({ failure: 'quick: it threw' }) })
+    broken.store.setState({ result: runner.store.getState().result })
+    await broken.start()
+    expect(answerOf(broken, held)).toEqual({ kind: 'value', value: 42 })
+    expect(isStale(broken.store.getState())).toBe(true)
+  })
+})

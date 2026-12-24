@@ -1,0 +1,229 @@
+// SOURCING: acorn (already here for the notebook cells) reads which fields a
+// QuickJS cell takes; lib/program/parameters.ts says what a node's contract
+// declares. The engine checks neither a tweak's field name nor its node
+// (`ProgramRunOptions`), so an address offered here is the only guard it has.
+import { parse } from 'acorn'
+import type { Expression, Super } from 'acorn'
+import { simple } from 'acorn-walk'
+import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
+import {
+  declaredParameters,
+  formatDisplayLabel,
+} from '@/lib/program/parameters'
+import type { ControlKind, ControlTarget, Limits } from './contract'
+
+/** Something on a graph that an interface can hold a control for. */
+export interface Exposable {
+  /** `quick/tweak/increment`: the same while the graph's own ids are. */
+  key: string
+  nodeId: string
+  label: string
+  kinds: ReadonlyArray<ControlKind>
+  target: ControlTarget
+  limits?: Limits
+}
+
+/** Something a person may look for here, and why it cannot be a control of a run. */
+export interface NotExposable {
+  key: string
+  nodeId: string
+  label: string
+  /** `wired`: a connection feeds it. `definition`: only the saved graph holds it. */
+  reason: 'wired' | 'definition'
+  /** The node to go to: what feeds it, or the node itself. */
+  source: string
+}
+
+interface CodeNode {
+  runtime?: string
+  source?: string
+}
+
+const codeOf = (program: ProgramDefinition, nodeId: string) =>
+  (program.metadata.code_nodes as Record<string, CodeNode> | undefined)?.[
+    nodeId
+  ]
+
+/**
+ * The fields a QuickJS cell reads off `input` and `tweak`, in the order it
+ * reads them: `tweak.increment`, `tweak['increment']` and
+ * `const { increment } = tweak`. A name it builds as it runs cannot be known.
+ */
+export function readFields(source: string): {
+  input: Array<string>
+  tweak: Array<string>
+} {
+  const found = { input: new Set<string>(), tweak: new Set<string>() }
+  const read = (from: Expression | Super | null | undefined) =>
+    from?.type === 'Identifier' && Object.hasOwn(found, from.name)
+      ? found[from.name as keyof typeof found]
+      : undefined
+  try {
+    simple(
+      parse(source, {
+        ecmaVersion: 'latest',
+        allowReturnOutsideFunction: true,
+        allowAwaitOutsideFunction: true,
+      }),
+      {
+        MemberExpression({ object, property, computed }) {
+          if (!computed && property.type === 'Identifier')
+            read(object)?.add(property.name)
+          else if (
+            property.type === 'Literal' &&
+            typeof property.value === 'string'
+          )
+            read(object)?.add(property.value)
+        },
+        VariableDeclarator({ id, init }) {
+          if (id.type !== 'ObjectPattern') return
+          for (const property of id.properties)
+            if (
+              property.type === 'Property' &&
+              !property.computed &&
+              property.key.type === 'Identifier'
+            )
+              read(init)?.add(property.key.name)
+        },
+      },
+    )
+  } catch {
+    // Code that does not parse does not run; it offers nothing until it does.
+  }
+  return { input: [...found.input], tweak: [...found.tweak] }
+}
+
+const VALUE_KINDS: ReadonlyArray<ControlKind> = [
+  'number',
+  'text',
+  'boolean',
+  'choice',
+]
+
+/**
+ * What a graph's nodes offer an interface. Only a QuickJS cell is known to read
+ * a run's `inputs` and `tweaks` by field, so only its fields are offered as
+ * values of a run. What another node declares is part of the saved graph, and
+ * says so instead of being offered and then ignored.
+ */
+export function exposables(program: ProgramDefinition): {
+  offered: Array<Exposable>
+  withheld: Array<NotExposable>
+} {
+  const offered: Array<Exposable> = []
+  const withheld: Array<NotExposable> = []
+  for (const node of program.nodes) {
+    const code = codeOf(program, node.id)
+    if (code?.runtime === 'quick_js' && code.source) {
+      const fields = readFields(code.source)
+      for (const field of fields.tweak)
+        offered.push({
+          key: `${node.id}/tweak/${field}`,
+          nodeId: node.id,
+          label: formatDisplayLabel(field),
+          kinds: VALUE_KINDS,
+          target: { kind: 'runTweak', nodeId: node.id, field },
+        })
+      for (const field of fields.input) {
+        const wire = program.edges.find(
+          (edge) => edge.to_node === node.id && edge.to_port === field,
+        )
+        const at = {
+          key: `${node.id}/input/${field}`,
+          nodeId: node.id,
+          label: formatDisplayLabel(field),
+        }
+        if (wire)
+          withheld.push({ ...at, reason: 'wired', source: wire.from_node })
+        else
+          offered.push({
+            ...at,
+            kinds: VALUE_KINDS,
+            target: { kind: 'runInput', nodeId: node.id, field },
+          })
+      }
+    }
+    for (const parameter of declaredParameters(node))
+      withheld.push({
+        key: `${node.id}/parameter/${parameter.name}`,
+        nodeId: node.id,
+        label: parameter.title,
+        reason: 'definition',
+        source: node.id,
+      })
+    for (const port of node.outputs)
+      offered.push({
+        key: `${node.id}/output/${port.id}`,
+        nodeId: node.id,
+        label: outputLabel(node, port.id),
+        kinds: ['output'],
+        target: { kind: 'runOutput', nodeId: node.id, port: port.id },
+      })
+  }
+  return { offered, withheld }
+}
+
+const outputLabel = (node: ProgramNode, port: string) =>
+  node.outputs.length === 1
+    ? `${formatDisplayLabel(node.id)} result`
+    : `${formatDisplayLabel(node.id)} ${port}`
+
+/** A control the graph no longer answers for, and what a person can do about it. */
+export interface BindingProblem {
+  controlId: string
+  code: 'node_missing' | 'field_missing' | 'port_missing' | 'wired'
+  message: string
+}
+
+/** The controls whose address on the graph is gone, moved or fed by a wire. */
+export function bindingProblems(
+  controls: ReadonlyArray<{ id: string; target: ControlTarget }>,
+  program: ProgramDefinition,
+): Array<BindingProblem> {
+  const { offered, withheld } = exposables(program)
+  const same = (a: ControlTarget, b: ControlTarget) =>
+    a.kind === b.kind &&
+    'nodeId' in a &&
+    'nodeId' in b &&
+    a.nodeId === b.nodeId &&
+    ('field' in a && 'field' in b
+      ? a.field === b.field
+      : 'port' in a && 'port' in b && a.port === b.port)
+  return controls.flatMap(({ id, target }): Array<BindingProblem> => {
+    if (!target.kind.startsWith('run') || !('nodeId' in target)) return []
+    if (offered.some((one) => same(one.target, target))) return []
+    if (!program.nodes.some((node) => node.id === target.nodeId))
+      return [
+        {
+          controlId: id,
+          code: 'node_missing',
+          message: `The graph no longer has the node "${target.nodeId}".`,
+        },
+      ]
+    if (target.kind === 'runOutput')
+      return [
+        {
+          controlId: id,
+          code: 'port_missing',
+          message: `"${target.nodeId}" no longer has the output "${target.port}".`,
+        },
+      ]
+    const field = 'field' in target ? target.field : ''
+    const wired = withheld.some(
+      (one) => one.reason === 'wired' && one.key === `${target.nodeId}/input/${field}`,
+    )
+    return [
+      wired
+        ? {
+            controlId: id,
+            code: 'wired',
+            message: `A connection now feeds "${field}" on "${target.nodeId}".`,
+          }
+        : {
+            controlId: id,
+            code: 'field_missing',
+            message: `"${target.nodeId}" no longer reads "${field}".`,
+          },
+    ]
+  })
+}
