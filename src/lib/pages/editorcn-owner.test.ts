@@ -55,11 +55,27 @@ function seedBytes(): Uint8Array {
 const VARIANTS = [
   { id: 'paragraph', kind: 'paragraph', tool: 'paragraph', label: 'Text', textBearing: true },
   {
+    id: 'heading-1',
+    kind: 'heading',
+    tool: 'header',
+    data: { level: 1 },
+    label: 'Heading 1',
+    textBearing: true,
+  },
+  {
     id: 'heading-2',
     kind: 'heading',
     tool: 'header',
     data: { level: 2 },
     label: 'Heading 2',
+    textBearing: true,
+  },
+  {
+    id: 'heading-3',
+    kind: 'heading',
+    tool: 'header',
+    data: { level: 3 },
+    label: 'Heading 3',
     textBearing: true,
   },
   // Registered, but this binding has no tool for it here: the owner refuses to insert it.
@@ -227,6 +243,25 @@ describe('block id -> the page kind (real session, real registration)', () => {
     })
     session.trashBlock('b')
     expect(policy({ id: 'b', tool: 'paragraph' })).toMatchObject({ kind: 'paragraph', editable: false })
+  })
+
+  test('same-kind variants (Heading 1 <-> Heading 2 <-> Heading 3) stay enabled in Turn into and undo in one step', async () => {
+    const opened = open()
+    const { session, controller, holder } = await mountAttached(opened, true)
+    select(holder, 'h', 1)
+    await settle()
+    expect(blockView(session.doc, 'h').kind).toBe('heading')
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 2 })
+    expect(action(controller, 'block:heading-1')?.enabled).toBe(true)
+    expect(action(controller, 'block:heading-3')?.enabled).toBe(true)
+    const turned = await controller.execute({
+      action: 'block:heading-3',
+      target: controller.captureSelection(),
+    })
+    expect(turned.status).toBe('accepted')
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 3 })
+    expect(session.undo()).toBe(true)
+    expect(blockView(session.doc, 'h').attrs).toMatchObject({ level: 2 })
   })
 
   test('the controller narrows its menus to the page: no kind or mark action on a read-only kind', async () => {

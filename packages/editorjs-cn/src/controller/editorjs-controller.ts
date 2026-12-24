@@ -1173,7 +1173,8 @@ export class EditorJsController implements EditorController {
         if (
           focusedCap.convertsTo !== undefined &&
           descriptor.pressed !== 'on' &&
-          (kind === undefined || !focusedCap.convertsTo.includes(kind))
+          (kind === undefined ||
+            (kind !== focusedCap.kind && !focusedCap.convertsTo.includes(kind)))
         ) {
           return disable(descriptor, 'This block cannot become that type')
         }
