@@ -1,11 +1,7 @@
 // SOURCING: none — bun:test over ./folder-trust-notice with the real folder-trust owner and environment, over ../../lib/workbench/trust/test-trust-host.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
-import {
-  held,
-  problem,
-  trustHost,
-} from '@/lib/workbench/trust/test-trust-host'
+import { held, problem, trustHost } from '@/lib/workbench/trust/test-trust-host'
 import type { TrustRecord } from '@/lib/workbench/trust/test-trust-host'
 import { PROBLEMS } from '@/lib/workbench/trust/folder-trust'
 import {
@@ -46,9 +42,7 @@ async function show(
 const words = (root: Element) => root.textContent.replace(/\s+/g, ' ')
 const press = (element: Element, key: string) =>
   act(async () => {
-    element.dispatchEvent(
-      new KeyboardEvent('keydown', { key, bubbles: true }),
-    )
+    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   })
 const paths = (root: Element) =>
   [...root.querySelectorAll('code')].map((code) => code.textContent)
@@ -62,9 +56,7 @@ describe('before an answer', () => {
     expect(words(container)).toContain(
       'Language help, run, tests, debug and source control are off.',
     )
-    expect(words(container)).toContain(
-      'can run code that comes with a folder.',
-    )
+    expect(words(container)).toContain('can run code that comes with a folder.')
     expect(paths(container)).toEqual([DEMO])
     expect(buttonNamed(container, 'Trust this folder')).toBeTruthy()
     expect(buttonNamed(container, 'Keep it restricted')).toBeTruthy()
@@ -145,9 +137,7 @@ describe('answering', () => {
     const made = host()
     const { container } = await show(made)
     await click(buttonNamed(container, 'Keep it restricted')!)
-    await waitFor(() =>
-      words(container).includes('This folder is restricted.'),
-    )
+    await waitFor(() => words(container).includes('This folder is restricted.'))
     expect(made.posts()[0]!.body).toEqual({ path: DEMO, trusted: false })
     await click(buttonNamed(container, 'Change trust')!)
     expect(buttonNamed(container, 'Keep it restricted')).toBeUndefined()
@@ -155,9 +145,7 @@ describe('answering', () => {
     await waitFor(() => words(container).includes('This folder is trusted.'))
     await click(buttonNamed(container, 'Change trust')!)
     await click(buttonNamed(container, 'Restrict this folder')!)
-    await waitFor(() =>
-      words(container).includes('This folder is restricted.'),
-    )
+    await waitFor(() => words(container).includes('This folder is restricted.'))
   })
 
   test('asks for the repository around the folder by its own path', async () => {
@@ -170,15 +158,22 @@ describe('answering', () => {
     const { container } = await show(made)
     expect(paths(container)).toEqual([DEMO, AROUND, `${DEMO}/vendor/lib`])
     expect(words(container)).toContain(
-      'need the repository around this folder to be trusted',
+      'Nothing starts until this folder and every repository around it are trusted.',
+    )
+    expect(words(container)).toContain(
+      'The repository around it needs an answer too.',
     )
     expect(words(container)).toContain('A repository inside this folder')
     const row = (path: string) =>
       container.querySelector(`[data-folder-path="${path}"]`)!
     await click(buttonNamed(row(DEMO), 'Trust this folder')!)
     await waitFor(() => words(row(DEMO)).includes('trusted'))
-    // The other path still waits, so the question stays open with focus on it.
-    expect(words(container)).toContain('Another folder needs your answer.')
+    // The repository around it still waits: nothing reads as ready to start.
+    expect(words(container)).toContain(
+      'The repository around this folder needs your answer.',
+    )
+    expect(words(container)).toContain('source control are off.')
+    expect(words(container)).not.toContain('This folder is trusted.')
     await waitFor(
       () => document.activeElement?.getAttribute('role') === 'group',
     )
@@ -233,6 +228,129 @@ describe('other hosts and failures', () => {
     expect(container.innerHTML).toBe('')
   })
 
+  test('a repository inside the folder does not say everything is off', async () => {
+    const made = host({
+      trust: 'trusted',
+      asked: [{ path: `${DEMO}/vendor/lib`, trust: 'unasked' }],
+    })
+    const { container } = await show(made, 'terminal')
+    expect(words(container)).toContain('Another folder needs your answer.')
+    expect(words(container)).toContain(
+      'What would run from there stays off until it is trusted.',
+    )
+    expect(words(container)).not.toContain('source control are off')
+  })
+
+  test('a restriction that could not be saved reads as restricted, warns, and saves again', async () => {
+    const made = host()
+    const { container } = await show(made)
+    made.on((call) => {
+      if (!call.body) return undefined
+      made.record.trust = 'restricted'
+      return problem(500, 'folder_restriction_unsaved')
+    })
+    await click(buttonNamed(container, 'Keep it restricted')!)
+    await waitFor(() => buttonNamed(container, 'Save again'))
+    expect(words(container)).toContain('This folder is restricted.')
+    expect(words(container)).toContain('may not survive a restart')
+    expect(words(container)).not.toContain('is trusted')
+    expect(words(container)).not.toContain('folder_restriction_unsaved')
+    // The warning stays when the question is closed.
+    await click(buttonNamed(container, 'Hide')!)
+    expect(words(container)).toContain('may not survive a restart')
+    await click(buttonNamed(container, 'Change trust')!)
+    made.on(() => undefined)
+    await click(buttonNamed(container, 'Save again')!)
+    await waitFor(() => !words(container).includes('may not survive a restart'))
+    expect(buttonNamed(container, 'Save again')).toBeFalsy()
+    expect(words(container)).toContain('This folder is restricted.')
+  })
+
+  test('a trust that could not be saved keeps the earlier state', async () => {
+    const made = host()
+    const { container } = await show(made)
+    made.on((call) =>
+      call.body ? problem(500, 'folder_trust_unavailable') : undefined,
+    )
+    await click(buttonNamed(container, 'Trust this folder')!)
+    await waitFor(() => words(container).includes(PROBLEMS.storage))
+    expect(words(container)).toContain('Do you trust this folder?')
+    expect(words(container)).not.toContain('may not survive a restart')
+    expect(buttonNamed(container, 'Save again')).toBeFalsy()
+  })
+
+  const OTHER = '/home/ada/elsewhere/other'
+  const NEUTRAL = 'Theorem asks about this folder too.'
+
+  test.each([
+    ['submodule_parent', 'This repository keeps the Git data of a submodule.'],
+    ['main_repository', 'A linked worktree belongs to this repository.'],
+    [
+      'git_directory',
+      'A folder\u2019s .git entry points to this Git directory.',
+    ],
+    ['starts_here', 'Something you tried to start would run in this folder.'],
+    [
+      'enclosing_repository',
+      'This repository is around another folder that needs trust.',
+    ],
+    [undefined, NEUTRAL],
+    ['a_reason_from_later', NEUTRAL],
+    ['toString', NEUTRAL],
+  ])('says why a folder listed as %s is asked about', async (reason, said) => {
+    const made = host({
+      trust: 'trusted',
+      asked: [{ path: OTHER, trust: 'unasked', reason }],
+    })
+    const { container } = await show(made)
+    const row = container.querySelector(`[data-folder-path="${OTHER}"]`)!
+    expect(words(row)).toContain(said)
+    if (reason) expect(words(container)).not.toContain(reason)
+    // The reason is read with the path by each button for that folder.
+    const button = buttonNamed(row, 'Trust this folder')!
+    const described = button
+      .getAttribute('aria-describedby')!
+      .split(' ')
+      .map((part) => document.getElementById(part)!.textContent)
+    expect(described).toEqual([OTHER, said])
+    // Only something known to run there lets the rest of the folder read as unaffected.
+    expect(words(container)).toContain(
+      reason === 'starts_here'
+        ? 'What would run from there stays off'
+        : 'Some things may stay off until it is trusted.',
+    )
+  })
+
+  test('a host that trusts every folder shows nothing to change', async () => {
+    const made = host({ trust: 'trusted', can_decide: false })
+    const { container } = await render(
+      <FolderTrustNotice trust={made.trust} surface="workspace" />,
+    )
+    await waitFor(() => made.trust.snapshot().status === 'ready')
+    expect(container.innerHTML).toBe('')
+  })
+
+  test('a workspace with no folder says so in plain words, once', async () => {
+    const made = trustHost()
+    open.push(made)
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(409, 'folder_unavailable')
+        : undefined,
+    )
+    const { container } = await show(made)
+    expect(words(container)).toContain(
+      'No folder is bound to this workspace yet',
+    )
+    expect(words(container)).not.toContain('folder_unavailable')
+    expect(container.querySelector('button')).toBeNull()
+    await cleanup()
+    const panel = await render(
+      <FolderTrustNotice trust={made.trust} surface="terminal" />,
+    )
+    expect(panel.container.innerHTML).toBe('')
+  })
+
   test('a failed read offers another go and claims nothing', async () => {
     const made = trustHost()
     open.push(made)
@@ -243,23 +361,21 @@ describe('other hosts and failures', () => {
     )
     made.on(() => undefined)
     await click(buttonNamed(container, 'Try again')!)
-    await waitFor(() =>
-      words(container).includes('Do you trust this folder?'),
-    )
+    await waitFor(() => words(container).includes('Do you trust this folder?'))
   })
 
   test('a refused start opens the question for the folder it names', async () => {
     const made = host({ trust: 'trusted' })
     const { container } = await show(made, 'terminal')
     expect(container.querySelector('[role="group"]')).toBeNull()
-    made.on((call) =>
-      call.url === '/api/start'
-        ? problem(409, 'folder_restricted', {
-            path: AROUND,
-            trust: 'unasked',
-          })
-        : undefined,
-    )
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
     await act(async () => {
       await made.sdkFetch()('/api/start', { method: 'POST' })
     })

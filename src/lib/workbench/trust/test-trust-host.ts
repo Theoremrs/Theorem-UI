@@ -1,5 +1,10 @@
 // SOURCING: none — a test double for the folder-trust route, behind the real environment owner and ../environment/test-host's stub SDK client.
-import { FakeLive, op, stubHost, testEnvironment } from '../environment/test-host'
+import {
+  FakeLive,
+  op,
+  stubHost,
+  testEnvironment,
+} from '../environment/test-host'
 import { createFolderTrust } from './folder-trust'
 import type { FolderEntry } from './folder-trust'
 
@@ -63,12 +68,15 @@ export function trustHost(
     if (instead) return instead
     if (!call.url.endsWith('/checkout/trust')) return Response.json({})
     if (call.body) {
-      const trust = call.body.trusted ? 'trusted' : 'restricted'
-      if (call.body.path === record.path) record.trust = trust
-      else
-        record.asked = record.asked.map((entry) =>
-          entry.path === call.body!.path ? { ...entry, trust } : entry,
+      const { path, trusted } = call.body
+      const trust = trusted ? 'trusted' : 'restricted'
+      if (path === record.path) record.trust = trust
+      else if (record.asked.some((entry) => entry.path === path))
+        // The host lists only what is still not trusted.
+        record.asked = record.asked.flatMap((entry) =>
+          entry.path !== path ? [entry] : trusted ? [] : [{ ...entry, trust }],
         )
+      else return problem(409, 'folder_changed', { path: record.path })
       return Response.json({ ...body(), language_server: null })
     }
     return Response.json(body())
@@ -95,8 +103,7 @@ export function trustHost(
     posts: () => calls.filter((call) => call.method === 'POST'),
     reads: () =>
       calls.filter(
-        (call) =>
-          call.method === 'GET' && call.url.endsWith('/checkout/trust'),
+        (call) => call.method === 'GET' && call.url.endsWith('/checkout/trust'),
       ),
     dispose() {
       trust.dispose()

@@ -15,9 +15,10 @@ export type TrustSurface =
 
 const OFF: Record<TrustSurface, string> = {
   workspace:
-    'Language help, run, tests, debug and source control are off. You can still open, read and edit.',
+    'Language help, run, tests, debug and source control are off. You can still open, read and edit, and use the terminal.',
   editor: 'Language help is off. You can still read and edit.',
-  terminal: 'Language help, run, tests, debug and source control are off.',
+  terminal:
+    'The terminal still works. Language help, run, tests, debug and source control are off.',
   review: 'Source control is off, so changes may be missing here.',
   diagnostics:
     'Language help is off, so an empty list does not mean there are no problems.',
@@ -27,6 +28,22 @@ const OFF: Record<TrustSurface, string> = {
 const WHY =
   'Language help, run, tests, debug and source control can run code that comes with a folder.'
 
+const UNSAVED =
+  'The restriction is in force, but it could not be saved and may not survive a restart.'
+
+/** Why a folder that was not opened is asked about. */
+const LISTED = new Map([
+  ['submodule_parent', 'This repository keeps the Git data of a submodule.'],
+  ['main_repository', 'A linked worktree belongs to this repository.'],
+  ['git_directory', 'A folder\u2019s .git entry points to this Git directory.'],
+  ['starts_here', 'Something you tried to start would run in this folder.'],
+  [
+    'enclosing_repository',
+    'This repository is around another folder that needs trust.',
+  ],
+])
+const LISTED_OTHERWISE = 'Theorem asks about this folder too.'
+
 /** A path as it is, with the characters that could hide or reorder part of it written out. */
 export const visiblePath = (path: string) =>
   path.replace(
@@ -34,14 +51,19 @@ export const visiblePath = (path: string) =>
     (character) => `\\u{${character.codePointAt(0)!.toString(16)}}`,
   )
 
+const slashed = (value: string) =>
+  value.replaceAll('\\', '/').replace(/\/+$/, '') + '/'
+
+/** Whether `path` holds the opened folder: what starts there needs it trusted too. */
+const isAround = (path: string, opened: string) =>
+  path !== opened && slashed(opened).startsWith(slashed(path))
+
+const isInside = (path: string, opened: string) => isAround(opened, path)
+
 function placeOf(path: string, opened: string): string {
-  const slashed = (value: string) =>
-    value.replaceAll('\\', '/').replace(/\/+$/, '') + '/'
   if (path === opened) return 'This folder'
-  if (slashed(opened).startsWith(slashed(path)))
-    return 'The repository around this folder'
-  if (slashed(path).startsWith(slashed(opened)))
-    return 'A repository inside this folder'
+  if (isAround(path, opened)) return 'The repository around this folder'
+  if (isInside(path, opened)) return 'A repository inside this folder'
   return 'Another folder'
 }
 
@@ -53,14 +75,24 @@ const STATE_WORDS = {
 
 type Ready = Extract<FolderTrustSnapshot, { status: 'ready' }>
 
+const aroundOf = (state: Ready) =>
+  state.asked.filter((entry) => isAround(entry.path, state.folder.path))
+
+/** The opened folder, then what is around it, then the rest. */
 const entriesOf = (state: Ready): FolderEntry[] => [
   state.folder,
-  ...state.asked,
+  ...aroundOf(state),
+  ...state.asked.filter((entry) => !isAround(entry.path, state.folder.path)),
 ]
 
 function headingOf(state: Ready): string {
   if (state.folder.trust === 'unasked') return 'Do you trust this folder?'
   if (state.folder.trust === 'restricted') return 'This folder is restricted.'
+  const around = aroundOf(state)
+  if (around.some((entry) => entry.trust === 'unasked'))
+    return 'The repository around this folder needs your answer.'
+  if (around.some((entry) => entry.trust === 'restricted'))
+    return 'The repository around this folder is restricted.'
   if (state.asked.some((entry) => entry.trust === 'unasked'))
     return 'Another folder needs your answer.'
   if (state.asked.some((entry) => entry.trust === 'restricted'))
@@ -145,6 +177,16 @@ function Notice({
   )
 
   if (state.status === 'loading' || state.status === 'unsupported') return null
+  // Said once, over the whole workspace; a panel's own rows say why they are empty.
+  if (state.status === 'none')
+    return surface === 'workspace' ? (
+      <div data-folder-trust="none" className={strip}>
+        <span role="status">
+          No folder is bound to this workspace yet, so there is nothing to
+          trust.
+        </span>
+      </div>
+    ) : null
   if (state.status === 'failed')
     return (
       <div
@@ -171,12 +213,28 @@ function Notice({
   const unanswered = entries.some((entry) => entry.trust === 'unasked')
   const open = chosen ?? (surface === 'workspace' && unanswered)
   const saving = state.saving !== undefined
-  const around = entries.some(
+  const around = aroundOf(state).filter((entry) => entry.trust !== 'trusted')
+  // Only the folder and what is around it hold everything back.
+  const blocked = state.folder.trust !== 'trusted' || around.length > 0
+  const alsoAround =
+    state.folder.trust !== 'trusted' && around.length > 0
+      ? around.length === 1
+        ? ' The repository around it needs an answer too.'
+        : ' The repositories around it need answers too.'
+      : ''
+  // A folder something would run in holds back only that. Any other may be one this folder depends on.
+  const onlyThere = entries.every(
     (entry) =>
-      entry.trust !== 'trusted' &&
-      placeOf(entry.path, state.folder.path) ===
-        'The repository around this folder',
+      entry.trust === 'trusted' ||
+      entry.reason === 'starts_here' ||
+      (!entry.reason && isInside(entry.path, state.folder.path)),
   )
+
+  const notSaved = (entry: FolderEntry) =>
+    entry.trust === 'restricted' && Boolean(state.unsaved?.includes(entry.path))
+
+  // Nothing to say or change: everything is trusted and this caller decides nothing.
+  if (!held && !state.canDecide) return null
 
   const close = () => {
     setChosen(false)
@@ -198,7 +256,7 @@ function Notice({
     const ready = now.status === 'ready' ? now : undefined
     if (!result.saved) {
       setProblem(result.problem)
-      setSaid(result.problem ?? '')
+      setSaid(now.unsaved?.includes(path) ? UNSAVED : (result.problem ?? ''))
       setChosen(true)
       if (here) setFocus({ on: 'question' })
       return
@@ -235,7 +293,14 @@ function Notice({
           <span id={`${id}-heading`} className={cn('font-medium', strong)}>
             {headingOf(state)}
           </span>{' '}
-          {held ? OFF[surface] : null}
+          {blocked
+            ? `${OFF[surface]}${alsoAround}`
+            : !held
+              ? null
+              : onlyThere
+                ? 'What would run from there stays off until it is trusted.'
+                : 'Some things may stay off until it is trusted.'}
+          {entries.some(notSaved) ? ` ${UNSAVED}` : null}
         </span>
         <Button
           ref={toggle}
@@ -268,15 +333,22 @@ function Notice({
           className="mt-1.5 flex flex-col gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-focus"
         >
           <p>{WHY}</p>
-          {around && (
+          {around.length > 0 && (
             <p>
-              Some of these also need the repository around this folder to be
-              trusted. It has its own answer.
+              Nothing starts until this folder and every repository around it
+              are trusted. Each has its own answer.
             </p>
           )}
           <ul className="flex flex-col gap-2">
             {entries.map((entry, index) => {
               const path = `${id}-path-${index}`
+              // The opened folder needs no reason; it comes first.
+              const listed =
+                index === 0
+                  ? undefined
+                  : (LISTED.get(entry.reason ?? '') ?? LISTED_OTHERWISE)
+              const why = listed ? `${id}-why-${index}` : undefined
+              const described = why ? `${path} ${why}` : path
               return (
                 <li key={entry.path} data-folder-path={entry.path}>
                   <p>
@@ -293,6 +365,7 @@ function Notice({
                   >
                     {visiblePath(entry.path)}
                   </code>
+                  {listed && <p id={why}>{listed}</p>}
                   {state.canDecide && (
                     <div className="mt-1 flex flex-wrap gap-2">
                       {entry.trust !== 'restricted' && (
@@ -301,7 +374,7 @@ function Notice({
                           size="xs"
                           variant="outline"
                           className={action}
-                          aria-describedby={path}
+                          aria-describedby={described}
                           disabled={saving}
                           focusableWhenDisabled
                           onClick={() => void answer(entry.path, false)}
@@ -311,13 +384,27 @@ function Notice({
                             : 'Restrict this folder'}
                         </Button>
                       )}
+                      {notSaved(entry) && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          className={action}
+                          aria-describedby={described}
+                          disabled={saving}
+                          focusableWhenDisabled
+                          onClick={() => void answer(entry.path, false)}
+                        >
+                          Save again
+                        </Button>
+                      )}
                       {entry.trust !== 'trusted' && (
                         <Button
                           type="button"
                           size="xs"
                           variant="outline"
                           className={action}
-                          aria-describedby={path}
+                          aria-describedby={described}
                           disabled={saving}
                           focusableWhenDisabled
                           onClick={() => void answer(entry.path, true)}

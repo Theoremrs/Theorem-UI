@@ -233,7 +233,10 @@ function createRuntimeEntry(
   const refreshAccount = () => {
     void watch.refresh()
     // Another tab or person may have answered since.
-    if (folderTrust.snapshot().status === 'ready') void folderTrust.refresh()
+    // Another tab may have answered, or bound a folder, meanwhile.
+    const { status } = folderTrust.snapshot()
+    if (status === 'ready' || status === 'none' || status === 'failed')
+      void folderTrust.refresh()
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('focus', refreshAccount)

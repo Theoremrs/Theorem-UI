@@ -11,6 +11,8 @@ export type Trust = 'unasked' | 'trusted' | 'restricted'
 export interface FolderEntry {
   path: string
   trust: Trust
+  /** Why a folder other than the opened one is listed. An older host sends none, and a newer one may send a value not known here. */
+  reason?: string
 }
 
 export type FolderTrustState =
@@ -20,11 +22,13 @@ export type FolderTrustState =
   | { status: 'unsupported' }
   /** The host has the route and the read failed, so nothing here may read as trusted. */
   | { status: 'failed' }
+  /** The workspace has no folder bound, so there is nothing to decide about. */
+  | { status: 'none' }
   | {
       status: 'ready'
       /** The folder that was opened. */
       folder: FolderEntry
-      /** Other folders a start was refused for, which can be answered too. */
+      /** Repositories around it, and other folders a start was refused for, still not trusted. */
       asked: readonly FolderEntry[]
       canDecide: boolean
     }
@@ -34,7 +38,9 @@ export type FolderTrustSnapshot = FolderTrustState & {
   saving?: string
   /** The folder the last refused start named; `count` moves on every refusal. */
   raised?: Restriction & { count: number }
-  /** Moves on every saved answer, so a panel can read again what it could not before. */
+  /** Paths that are restricted now although the choice could not be saved. */
+  unsaved?: readonly string[]
+  /** Moves whenever an answer takes effect, so a panel can read again what it could not before. */
   revision: number
 }
 
@@ -46,7 +52,9 @@ export const PROBLEMS = {
     'The folder changed before your answer was saved. Check the path and answer again.',
   unavailable: 'That folder is not available right now, so nothing was saved.',
   notAsked:
-    'That folder is no longer waiting for an answer, so nothing was saved.',
+    'This server does not take answers about folders, so nothing was saved.',
+  terminal:
+    'This was sent with a terminal\u2019s access, which cannot decide for you, so nothing was saved.',
   closed:
     'The workspace was closed before your answer was saved. Answer again.',
   storage: 'Your answer could not be saved. Try again later.',
@@ -63,10 +71,17 @@ const isTrust = (value: unknown): value is Trust =>
   value === 'unasked' || value === 'trusted' || value === 'restricted'
 
 function entryOf(value: unknown): FolderEntry | undefined {
-  const { path, trust } = (value ?? {}) as { path?: unknown; trust?: unknown }
-  return typeof path === 'string' && path && isTrust(trust)
-    ? { path, trust }
-    : undefined
+  const { path, trust, reason } = (value ?? {}) as {
+    path?: unknown
+    trust?: unknown
+    reason?: unknown
+  }
+  if (typeof path !== 'string' || !path || !isTrust(trust)) return undefined
+  return {
+    path,
+    trust,
+    ...(typeof reason === 'string' ? { reason } : {}),
+  }
 }
 
 function readyOf(body: unknown): FolderTrustState | undefined {
@@ -106,11 +121,14 @@ export function createFolderTrust(env: Source): FolderTrust {
   let state: FolderTrustState = { status: 'loading' }
   let saving: string | undefined
   let raised: FolderTrustSnapshot['raised']
+  let unsaved: readonly string[] = []
   let revision = 0
   let current: FolderTrustSnapshot = { ...state, revision }
   /** A newer read or answer makes an older one's result stale. */
   let turn = 0
   let disposed = false
+
+  const snapshot = () => current
 
   function publish() {
     if (disposed) return
@@ -119,17 +137,9 @@ export function createFolderTrust(env: Source): FolderTrust {
       revision,
       ...(saving === undefined ? {} : { saving }),
       ...(raised ? { raised } : {}),
+      ...(unsaved.length ? { unsaved } : {}),
     }
     for (const listener of [...listeners]) listener()
-  }
-
-  /** The folder a refusal named stays answerable even when the record does not list it. */
-  function withRaised(next: FolderTrustState): FolderTrustState {
-    if (next.status !== 'ready' || !raised) return next
-    const { path, trust } = raised
-    if (next.folder.path === path) return next
-    if (next.asked.some((entry) => entry.path === path)) return next
-    return { ...next, asked: [...next.asked, { path, trust }] }
   }
 
   async function call(init?: RequestInit): Promise<unknown> {
@@ -158,14 +168,47 @@ export function createFolderTrust(env: Source): FolderTrust {
         (status === 404 && codeOf(error) !== 'workspace_not_open')
       )
         next = { status: 'unsupported' }
+      else if (status === 409 && codeOf(error) === 'folder_unavailable')
+        next = { status: 'none' }
       // A sign-in or access refusal is the workspace's to say, not this notice's.
       else if (status === 401 || status === 403) next = { status: 'loading' }
       else next = { status: 'failed' }
     }
     // Disposal moves the turn on too, so a late answer is dropped either way.
     if (mine !== turn) return
-    state = withRaised(next)
+    state = next
+    if (next.status === 'ready') {
+      // One the record no longer holds restricted has nothing left to save.
+      const held = [next.folder, ...next.asked]
+      unsaved = unsaved.filter((path) =>
+        held.some(
+          (entry) => entry.path === path && entry.trust === 'restricted',
+        ),
+      )
+    }
     publish()
+  }
+
+  /** The host restricted the folder and could not save that. It is restricted all the same. */
+  async function restrictedUnsaved(path: string) {
+    unsaved = [...unsaved.filter((other) => other !== path), path]
+    if (state.status === 'ready') {
+      const marked = (entry: FolderEntry): FolderEntry =>
+        entry.path === path ? { ...entry, trust: 'restricted' } : entry
+      state = {
+        ...state,
+        folder: marked(state.folder),
+        asked: state.asked.map(marked),
+      }
+    }
+    revision += 1
+    const told = state
+    await refresh()
+    // A read that fails takes nothing back from what the host has already said.
+    if (snapshot().status === 'failed') {
+      state = told
+      publish()
+    }
   }
 
   /** What a refused or lost answer means; the record is read again wherever it may have moved. */
@@ -179,14 +222,17 @@ export function createFolderTrust(env: Source): FolderTrust {
       if (state.status === 'ready') state = { ...state, canDecide: false }
       return undefined
     }
-    if (code === 'folder_trust_not_asked' && raised?.path === path)
-      raised = undefined
+    if (code === 'folder_restriction_unsaved') {
+      await restrictedUnsaved(path)
+      return undefined
+    }
     await refresh()
     if (code === 'folder_changed') return PROBLEMS.changed
     if (code === 'folder_unavailable') return PROBLEMS.unavailable
     if (code === 'folder_trust_not_asked') return PROBLEMS.notAsked
     if (code === 'workspace_not_open') return PROBLEMS.closed
     if (code === 'folder_trust_unavailable') return PROBLEMS.storage
+    if (code === 'execution_context_refused') return PROBLEMS.terminal
     if (status === undefined || status >= 500 || status === 408)
       return PROBLEMS.uncertain
     return reason(error)
@@ -219,7 +265,8 @@ export function createFolderTrust(env: Source): FolderTrust {
       // A read started while the answer was on its way is older than the answer.
       turn += 1
       if (raised?.path === path) raised = undefined
-      state = withRaised(next)
+      unsaved = unsaved.filter((other) => other !== path)
+      state = next
       revision += 1
       return { saved: true }
     } catch (error) {
@@ -230,7 +277,7 @@ export function createFolderTrust(env: Source): FolderTrust {
     }
   }
 
-  /** A start was refused: keep its folder answerable, then read the record. */
+  /** A start was refused: show its folder at once, then read the record, which says what can be answered. */
   function raise(restriction: Restriction) {
     if (disposed) return
     raised = { ...restriction, count: (raised?.count ?? 0) + 1 }
@@ -239,11 +286,17 @@ export function createFolderTrust(env: Source): FolderTrust {
         entry.path === restriction.path
           ? { ...entry, trust: restriction.trust }
           : entry
-      state = withRaised({
+      const { path, trust } = restriction
+      const listed =
+        state.folder.path === path ||
+        state.asked.some((entry) => entry.path === path)
+      state = {
         ...state,
         folder: marked(state.folder),
-        asked: state.asked.map(marked),
-      })
+        asked: listed
+          ? state.asked.map(marked)
+          : [...state.asked, { path, trust }],
+      }
     }
     publish()
     void refresh()
@@ -264,7 +317,7 @@ export function createFolderTrust(env: Source): FolderTrust {
   })
 
   return {
-    snapshot: () => current,
+    snapshot,
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

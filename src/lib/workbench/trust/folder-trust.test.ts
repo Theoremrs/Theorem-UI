@@ -24,9 +24,7 @@ async function until(
   const start = Date.now()
   while (!holds(made.trust.snapshot())) {
     if (Date.now() - start > 2000)
-      throw new Error(
-        `never held: ${JSON.stringify(made.trust.snapshot())}`,
-      )
+      throw new Error(`never held: ${JSON.stringify(made.trust.snapshot())}`)
     await new Promise((resolve) => setTimeout(resolve, 2))
   }
   return made.trust.snapshot()
@@ -60,9 +58,9 @@ describe('reading', () => {
       made.on((call) =>
         call.url.endsWith('/checkout/trust') ? problem(status) : undefined,
       )
-      expect(
-        (await until(made, (s) => s.status !== 'loading')).status,
-      ).toBe('unsupported')
+      expect((await until(made, (s) => s.status !== 'loading')).status).toBe(
+        'unsupported',
+      )
     })
   }
 
@@ -76,6 +74,99 @@ describe('reading', () => {
       return problem(404, 'workspace_not_open')
     })
     expect((await ready(made)).status).toBe('ready')
+  })
+
+  test('a workspace with no folder has nothing to decide, until one is bound', async () => {
+    const made = trustHost()
+    open.push(made)
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(409, 'folder_unavailable')
+        : undefined,
+    )
+    expect((await until(made, (s) => s.status !== 'loading')).status).toBe(
+      'none',
+    )
+    made.on(() => undefined)
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('ready')
+  })
+
+  test('keeps the reason a folder is listed for, and drops one that is not words', async () => {
+    const made = host({
+      asked: [
+        { path: '/a', trust: 'unasked', reason: 'main_repository' },
+        { path: '/b', trust: 'unasked', reason: 7 as unknown as string },
+        { path: '/c', trust: 'unasked' },
+      ],
+    })
+    await ready(made)
+    const snapshot = made.trust.snapshot()
+    expect(snapshot.status === 'ready' && snapshot.asked).toStrictEqual([
+      { path: '/a', trust: 'unasked', reason: 'main_repository' },
+      { path: '/b', trust: 'unasked' },
+      { path: '/c', trust: 'unasked' },
+    ])
+  })
+
+  const unsavedAnswer = (made: ReturnType<typeof trustHost>) =>
+    made.on((call) => {
+      if (!call.body) return undefined
+      made.record.trust = 'restricted'
+      return problem(500, 'folder_restriction_unsaved')
+    })
+
+  test('a restriction that could not be saved is a restriction, and can be saved again', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    const before = made.trust.snapshot().revision
+    unsavedAnswer(made)
+    const path = made.record.path
+    expect(await made.trust.answer(path, false)).toEqual({
+      saved: false,
+      problem: undefined,
+    })
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'restricted' },
+      unsaved: [path],
+    })
+    expect(made.trust.snapshot().revision).toBeGreaterThan(before)
+    made.on(() => undefined)
+    expect(await made.trust.answer(path, false)).toEqual({ saved: true })
+    expect(made.trust.snapshot().unsaved).toBeUndefined()
+  })
+
+  test('a failed read after it does not take the restriction back', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) =>
+      problem(
+        500,
+        call.body ? 'folder_restriction_unsaved' : 'folder_trust_unavailable',
+      ),
+    )
+    await made.trust.answer(made.record.path, false)
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'restricted' },
+    })
+  })
+
+  test('a trust that could not be saved leaves the folder as it was', async () => {
+    const made = host({ trust: 'restricted' })
+    await ready(made)
+    made.on((call) =>
+      call.body ? problem(500, 'folder_trust_unavailable') : undefined,
+    )
+    expect(await made.trust.answer(made.record.path, true)).toEqual({
+      saved: false,
+      problem: PROBLEMS.storage,
+    })
+    expect(made.trust.snapshot()).toMatchObject({
+      folder: { trust: 'restricted' },
+    })
+    expect(made.trust.snapshot().unsaved).toBeUndefined()
   })
 
   test('a failed read is not a trusted folder, and reading again recovers', async () => {
@@ -183,6 +274,7 @@ describe('answering', () => {
     [409, 'folder_changed', PROBLEMS.changed],
     [409, 'folder_unavailable', PROBLEMS.unavailable],
     [409, 'folder_trust_not_asked', PROBLEMS.notAsked],
+    [401, 'execution_context_refused', PROBLEMS.terminal],
     [404, 'workspace_not_open', PROBLEMS.closed],
     [500, 'folder_trust_unavailable', PROBLEMS.storage],
     [502, undefined, PROBLEMS.uncertain],
@@ -244,7 +336,12 @@ describe('a refused start', () => {
   test('through the SDK transport raises the question for the folder it names', async () => {
     const made = host()
     await ready(made)
-    made.on((call) => (call.url === '/api/start' ? refused() : undefined))
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      // The host lists the folder it refused for.
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return refused()
+    })
     const response = await made.sdkFetch()('/api/start', { method: 'POST' })
     // The owner that sent it still gets the body.
     expect(((await response.json()) as { code: string }).code).toBe(
@@ -253,6 +350,18 @@ describe('a refused start', () => {
     expect(await until(made, (s) => s.raised !== undefined)).toMatchObject({
       raised: { path: AROUND, count: 1 },
       asked: [{ path: AROUND, trust: 'unasked' }],
+    })
+  })
+
+  test('the record says what can be answered once it has been read again', async () => {
+    const made = host()
+    await ready(made)
+    made.on((call) => (call.url === '/api/start' ? refused() : undefined))
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await made.trust.refresh()
+    expect(made.trust.snapshot()).toMatchObject({
+      raised: { path: AROUND },
+      asked: [],
     })
   })
 
@@ -292,6 +401,12 @@ describe('a refused start', () => {
     expect(made.trust.snapshot()).toMatchObject({
       raised: { path: AROUND, trust: 'restricted' },
     })
+  })
+
+  test('a start with no folder bound gives a row a sentence too', () => {
+    expect(
+      reason({ statusCode: 409, body: { code: 'folder_unavailable' } }),
+    ).toBe('There is no folder here to run from, so nothing was started.')
   })
 
   test('gives a row a sentence to show', () => {
