@@ -83,3 +83,47 @@ test('S05: coming back to a graph and saving again is not a change made somewher
   expect(again.container.querySelector('[data-slot="studio-region"]')!.textContent.includes('Again')).toBe(true)
   expect(await save(again.container, 'Twice')).toBeUndefined()
 }, 60_000)
+
+test('Use/Design switcher uses SegmentedControl buttons and toggles mode state', async () => {
+  const client = new QueryClient()
+  const mounted = await render(
+    <QueryClientProvider client={client}>
+      <InterfacePanel />
+    </QueryClientProvider>,
+  )
+  await click(await waitFor(() => buttonNamed(mounted.container, 'Make interface')))
+
+  const group = await waitFor(() =>
+    mounted.container.querySelector<HTMLElement>('[role="group"][aria-label="What a press does"]'),
+  )
+  expect(group.getAttribute('data-slot')).toBe('segmented-control')
+
+  const useButton = buttonNamed(group, 'Use')!
+  const designButton = buttonNamed(group, 'Design')!
+  expect(useButton.tagName).toBe('BUTTON')
+  expect(useButton.type).toBe('button')
+  expect(useButton.getAttribute('data-slot')).toBe('segmented-control-item')
+  expect(designButton.tagName).toBe('BUTTON')
+  expect(designButton.type).toBe('button')
+  expect(designButton.getAttribute('data-slot')).toBe('segmented-control-item')
+
+  expect(useButton.getAttribute('aria-pressed')).toBe('true')
+  expect(useButton.hasAttribute('data-pressed')).toBe(true)
+  expect(designButton.getAttribute('aria-pressed')).toBe('false')
+  expect(designButton.hasAttribute('data-pressed')).toBe(false)
+  expect(mounted.container.querySelector('ul[aria-label="Layers"]')).toBeNull()
+
+  await click(designButton)
+  expect(designButton.getAttribute('aria-pressed')).toBe('true')
+  expect(designButton.hasAttribute('data-pressed')).toBe(true)
+  expect(useButton.getAttribute('aria-pressed')).toBe('false')
+  expect(useButton.hasAttribute('data-pressed')).toBe(false)
+  expect(mounted.container.querySelector('ul[aria-label="Layers"]')).not.toBeNull()
+
+  await click(useButton)
+  expect(useButton.getAttribute('aria-pressed')).toBe('true')
+  expect(useButton.hasAttribute('data-pressed')).toBe(true)
+  expect(designButton.getAttribute('aria-pressed')).toBe('false')
+  expect(designButton.hasAttribute('data-pressed')).toBe(false)
+  expect(mounted.container.querySelector('ul[aria-label="Layers"]')).toBeNull()
+})

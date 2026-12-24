@@ -5,6 +5,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
+import { SegmentedControl, SegmentedControlItem } from '@/components/coss/segmented-control'
 import { Section } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
 import { pointAt } from '@/components/chat/composer-picks'
@@ -304,22 +305,22 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     // The composer and the activity bar float over the foot of this panel, so its last control can scroll clear of them.
     <div data-slot="interface-panel" className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-separator px-3 py-2">
-        <div role="group" aria-label="What a press does" className="flex gap-1">
+        <SegmentedControl role="group" aria-label="What a press does" size="sm">
           {(['use', 'design'] as const).map((one) => (
-            <Button
+            <SegmentedControlItem
               key={one}
-              size="sm"
-              variant={mode === one ? 'secondary' : 'ghost'}
               aria-pressed={mode === one}
+              data-pressed={mode === one ? '' : undefined}
+              className="pointer-coarse:min-h-11"
               onClick={() => {
                 setMode(one)
                 setPointing(false)
               }}
             >
               {one === 'use' ? 'Use' : 'Design'}
-            </Button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <Button
           ref={pointButton}
           size="sm"

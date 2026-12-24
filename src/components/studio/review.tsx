@@ -3,6 +3,7 @@
 // what is compared is the design and never two runs. None of them can start one.
 import { useEffect, useMemo, useState } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
+import { SegmentedControl, SegmentedControlItem } from '@/components/coss/segmented-control'
 import { Button } from '@/components/ui/button'
 import { GROUP_WORDS, conflictsIn, withChanges } from '@/lib/studio/compare'
 import type { Change } from '@/lib/studio/compare'
@@ -116,41 +117,43 @@ export function ReviewBar({
 
   return (
     <section aria-label="Compare versions" className="flex flex-col gap-3 border-t border-separator p-3">
-      <div
-        role="radiogroup"
-        aria-label="Version on screen"
-        className="flex flex-wrap gap-1"
-        onKeyDown={(event) => {
-          const by = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
-          if (!by) return
-          event.preventDefault()
-          event.stopPropagation()
-          step(by)
-          const buttons = event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')
-          const at = versions.findIndex(({ id }) => id === shown)
-          buttons[(at + by + versions.length) % versions.length]?.focus()
-        }}
-      >
-        {versions.map(({ id, name }) => {
-          const on = !mixing && id === shown
-          return (
-            <Button
-              key={id}
-              role="radio"
-              aria-checked={on}
-              tabIndex={id === shown ? 0 : -1}
-              size="sm"
-              variant={on ? 'secondary' : 'ghost'}
-              className="pointer-coarse:min-h-11"
-              onClick={() => {
-                setTaken(new Set())
-                setShown(id)
-              }}
-            >
-              {name}
-            </Button>
-          )
-        })}
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          role="radiogroup"
+          aria-label="Version on screen"
+          size="sm"
+          className="flex-wrap"
+          onKeyDown={(event) => {
+            const by = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+            if (!by) return
+            event.preventDefault()
+            event.stopPropagation()
+            step(by)
+            const buttons = event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')
+            const at = versions.findIndex(({ id }) => id === shown)
+            buttons[(at + by + versions.length) % versions.length]?.focus()
+          }}
+        >
+          {versions.map(({ id, name }) => {
+            const on = !mixing && id === shown
+            return (
+              <SegmentedControlItem
+                key={id}
+                role="radio"
+                aria-checked={on}
+                data-checked={on ? '' : undefined}
+                tabIndex={id === shown ? 0 : -1}
+                className="pointer-coarse:min-h-11"
+                onClick={() => {
+                  setTaken(new Set())
+                  setShown(id)
+                }}
+              >
+                {name}
+              </SegmentedControlItem>
+            )
+          })}
+        </SegmentedControl>
         {mixing && <span className="self-center px-2 text-xs text-ink-muted">Your mix</span>}
       </div>
 
@@ -174,11 +177,9 @@ export function ReviewBar({
         </Button>
       </div>
 
-      <details className="text-xs text-ink-muted" open={mixing || undefined}>
-        <summary className="cursor-pointer rounded-sm py-1 text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center">
-          What changes
-        </summary>
-        <ul className="mt-2 flex flex-col gap-3">
+      <div className="flex flex-col gap-2 text-xs text-ink-muted">
+        <p className="font-medium text-ink">What changes</p>
+        <ul className="flex flex-col gap-3">
           {parts.map(({ candidate: one, group, key, changes }) => (
             <li key={key} className="flex items-start gap-2">
               <Checkbox
@@ -206,7 +207,7 @@ export function ReviewBar({
             </li>
           ))}
         </ul>
-      </details>
+      </div>
     </section>
   )
 }
