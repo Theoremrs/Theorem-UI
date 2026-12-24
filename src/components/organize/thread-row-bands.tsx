@@ -335,9 +335,7 @@ export function ComposableThreadRowContent({
                 : 'truncate',
               receded
                 ? 'font-medium text-ink-muted'
-                : prominent
-                  ? 'font-semibold text-ink'
-                  : 'font-medium text-ink',
+                : 'font-semibold text-ink',
             )}
           >
             {data.originKind && data.showOriginMark ? (

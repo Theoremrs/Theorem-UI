@@ -46,11 +46,29 @@ const HOVER_OUTPUT_MARK = {
   review: Icon.Approval,
 } as const
 
+/** Model names their makers do not write as a plain capitalized word. */
+const OWN_CASE: Readonly<Record<string, string | undefined>> = {
+  deepseek: 'DeepSeek',
+  glm: 'GLM',
+  minimax: 'MiniMax',
+}
+
 function capitalizeWord(word: string): string {
   if (!word) return word
   if (/^\d/.test(word)) return word
+  const own = OWN_CASE[word.toLowerCase()]
+  if (own) return own
   return word.slice(0, 1).toUpperCase() + word.slice(1)
 }
+
+/**
+ * The model's name where space is short, beside its maker's mark: without the
+ * family name Claude, or the month and day a build carries.
+ */
+export const shortModelLabel = (modelRef: string) =>
+  formatHoverModelLabel(modelRef)
+    .label.replace(/^Claude /, '')
+    .replace(/ (?:0[1-9]|1[0-2])[0-3]\d$/, '')
 
 /**
  * Formats a provider/model reference (e.g. `anthropic/claude-sonnet-4-5`,

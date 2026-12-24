@@ -47,8 +47,10 @@ async function write(path, data, revision) {
 }
 const sidebar = () => json('/organization')
 
-// Each run of the scenario adds one thread to each project, on this machine.
+// Each run of the scenario adds these threads, on this machine. A workspace's
+// first project is its inbox, which the sidebar lists as "No project".
 const before = await sidebar()
+if (!before.projects.length) await write('/projects', { title: 'Inbox' })
 const projects = new Map(before.projects.map((p) => [p.title, p.projectId]))
 const started = []
 for (const [project, title, model] of WORK) {
@@ -105,7 +107,8 @@ await page.evaluate(() => localStorage.removeItem('theorem-sidebar-prefs'))
 await page.reload({ waitUntil: 'domcontentloaded' })
 const panel = page.locator('[data-organize-panel]')
 const [first] = started
-const row = panel.locator(`a[href="/c/${first.threadId}"]`).first()
+const row = panel
+  .locator(`a[href="/c/${encodeURIComponent(first.threadId)}"]`).first()
 const maker = (model) => model.split('/')[0]
 const mark = row.locator(`[data-model-mark="${maker(first.model)}"]`)
 const shot = (name) =>
@@ -154,7 +157,7 @@ const listed = () =>
     all.map((group) => [
       group.querySelector('h3').textContent.trim(),
       [...group.querySelectorAll('a[href^="/c/"]')].map((a) =>
-        a.getAttribute('href').slice('/c/'.length),
+        decodeURIComponent(a.getAttribute('href').slice('/c/'.length)),
       ),
     ]),
   )

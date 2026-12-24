@@ -64,7 +64,7 @@ import { ComposableThreadRowContent } from './thread-row-bands'
 import type { ThreadRowStatusInfo } from './thread-row-bands'
 import {
   ThreadHoverCardTrigger,
-  formatHoverModelLabel,
+  shortModelLabel,
 } from './thread-hover-card'
 import type { ThreadHoverCardData } from './thread-hover-card'
 import { ThreadMenuItems } from './thread-menu'
@@ -586,13 +586,7 @@ function Row({
                       outputsLabel,
                       subagentsLabel,
                       providerVendor: agentVendor(agent),
-                      // The maker's mark is beside it, so the name need not say "Claude" too.
-                      modelLabel:
-                        modelRef &&
-                        formatHoverModelLabel(modelRef).label.replace(
-                          /^Claude /,
-                          '',
-                        ),
+                      modelLabel: modelRef && shortModelLabel(modelRef),
                       effortLabel: agent?.effort,
                       contextPercent: contextPercent(agent),
                       programLabel: agent?.runtime && programName(agent.runtime),

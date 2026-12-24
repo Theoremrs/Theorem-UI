@@ -479,7 +479,8 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     expect(hoverCard!.textContent).toContain('App gallery layout')
     expect(hoverCard!.textContent).toContain('Theorem')
     expect(hoverCard!.textContent).toContain('Gemini 2.5 Pro')
-  })
+    // The first to load the whole panel, which takes seconds on a busy machine.
+  }, 20_000)
 
   test('the customize menu takes details off a row, regroups the threads, hides a section, and puts it all back', async () => {
     const { useSidebarPrefs } = await import('@/lib/theorem/sidebar-prefs')
