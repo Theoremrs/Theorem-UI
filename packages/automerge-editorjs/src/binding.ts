@@ -488,7 +488,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     tools,
     readOnly,
     onChange: (_api: unknown, event: MutationEventLike | MutationEventLike[]) => {
-      if (destroyed) return
+      if (destroyed || drawing) return
       pending.push(...(Array.isArray(event) ? event : [event]))
       if (ready) flush(false)
     },
@@ -752,6 +752,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
 
   function drain(all: boolean, final: boolean): void {
+    // A draw's own block deletes can move focus and trigger a host blur-flush mid-draw while Editor.js
+    // holds a temporary replacement block and before wanted blocks are inserted; never commit mid-draw DOM.
+    if (drawing) return
     if (!all && composing) return
     clearTimeout(observedFlush)
     if (!readOnly && !toggling) flushHeld(final)
@@ -954,8 +957,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const order = editorOrder()
       for (let index = order.length - 1; index >= 0; index -= 1) {
         const id = order[index] as string
-        // Removing Editor.js's last row synchronously creates a replacement.
-        if (wanted.length === 0 && order.length === 1 && !known(id)) break
+        // Removing Editor.js's last row synchronously creates a throwaway replacement block; keep the last
+        // stale row until `wanted` rows are inserted below (the trailing cleanup removes it after), or keep
+        // Editor.js's placeholder when `wanted` is empty.
+        if (order.length === 1 && (wanted.length > 0 || !known(id))) break
         if (!keep.has(id)) {
           blocks.delete(index)
           order.splice(index, 1)
@@ -1568,7 +1573,37 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
   holder.addEventListener('focusin', markActive, true)
   holder.addEventListener('pointerdown', markActive, true)
+  function focusAnyBlock(preferred?: ReadonlySet<string>): void {
+    const order = editorOrder()
+    if (preferred !== undefined && preferred.size > 0) {
+      for (const id of order) {
+        if (preferred.has(id) && known(id) && setCaretAt(id, blockView(session.doc, id).text.length)) return
+      }
+    }
+    for (const id of order) {
+      if (known(id) && setCaretAt(id, blockView(session.doc, id).text.length)) return
+    }
+    const editable = redactor.querySelector<HTMLElement>(
+      '[contenteditable="true"]:not([data-page-aside], [data-page-aside] *), input, textarea',
+    )
+    if (editable !== null) {
+      editable.focus({ preventScroll: true })
+      if (editable.isContentEditable) placeCaret(editable, 0, 'paragraph')
+      return
+    }
+    if (order.length > 0) editor.caret?.setToBlock(0)
+  }
   function stepHistory(step: 'undo' | 'redo'): void {
+    if (step === 'undo') {
+      // Allow an in-flight async page action (such as Convert to task) to treat immediate Cmd+Z as cancelling
+      // itself instead of undoing the person's prior typing.
+      const beforeUndo = new CustomEvent('page-before-undo', { cancelable: true, bubbles: true })
+      if (!holder.dispatchEvent(beforeUndo)) {
+        const focused = holder.ownerDocument.activeElement
+        if (focused === null || focused === holder.ownerDocument.body) focusAnyBlock()
+        return
+      }
+    }
     flush(true)
     const refusal = stepRefusal(sliceSpec, step === 'redo' ? session.redoWriters() : session.undoWriters())
     if (refusal !== null) {
@@ -1576,15 +1611,24 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       return
     }
     const was = caretIn()
-    const active = holder.ownerDocument.activeElement
-    const from = blockOf(active) ?? blockOf(holder.ownerDocument.getSelection()?.anchorNode ?? null)
+    const activeEl = holder.ownerDocument.activeElement
+    const from = blockOf(activeEl) ?? blockOf(holder.ownerDocument.getSelection()?.anchorNode ?? null)
     // The person was typing in a kind view's own field (a table cell, a caption): the view gives that field's focus back.
-    const inField = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-    if (step === 'redo') session.redo()
-    else session.undo()
-    // The redraw can take the caret with it (a block drawn again for its kind, a table drawn again): it goes back to
-    // the text it was in, or to the block it was in when that has no text of its own. A redraw that is still
-    // running (`update` resolves later) is waited for.
+    const inField = activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement
+    let touched: Set<string> = new Set()
+    const stopCapture = session.onChange((change: PageChange) => {
+      if (change.origin === step) touched = change.blocks
+    })
+    try {
+      if (step === 'redo') session.redo()
+      else session.undo()
+    } finally {
+      stopCapture()
+    }
+    // The redraw can take the caret with it (a block drawn again for its kind, a table drawn again, or a block
+    // removed when reaching the start of history): it goes back to the text it was in, or to a surviving block
+    // in the editor so focus never drops to document.body. A redraw that is still running (`update` resolves
+    // later) is waited for.
     const regain = (): void => {
       const focused = holder.ownerDocument.activeElement
       const kept =
@@ -1594,20 +1638,22 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       if (kept) return
       if (was !== null && setCaretAt(was.block, was.index)) return
       const at = from === null || !known(from) ? -1 : editorOrder().indexOf(from)
-      if (at < 0) return
-      if (inField && kindTool(toolOf(blockView(session.doc, from as string), hosted))) {
-        // A kind view's own field (a table cell, a caption) is given the focus back by the view itself, where it was
-        // in its text; the block's first field at its start would be taken for that and leave the caret at the wrong
-        // end. Only if nothing has taken the focus a moment later does the block's first field.
-        setTimeout(() => {
-          const now = holder.ownerDocument.activeElement
-          if (destroyed || (now !== null && now !== holder.ownerDocument.body)) return
-          const index = editorOrder().indexOf(from as string)
-          if (index >= 0) editor.caret?.setToBlock(index)
-        }, 700)
-        return
+      if (at >= 0) {
+        if (inField && kindTool(toolOf(blockView(session.doc, from as string), hosted))) {
+          // A kind view's own field (a table cell, a caption) is given the focus back by the view itself, where it was
+          // in its text; the block's first field at its start would be taken for that and leave the caret at the wrong
+          // end. Only if nothing has taken the focus a moment later does the block's first field.
+          setTimeout(() => {
+            const now = holder.ownerDocument.activeElement
+            if (destroyed || (now !== null && now !== holder.ownerDocument.body)) return
+            const index = editorOrder().indexOf(from as string)
+            if (index >= 0) editor.caret?.setToBlock(index)
+          }, 700)
+          return
+        }
+        if (editor.caret?.setToBlock(at)) return
       }
-      editor.caret?.setToBlock(at)
+      focusAnyBlock(touched)
     }
     regain()
     afterRedraws = redrawing.size > 0 ? regain : null
