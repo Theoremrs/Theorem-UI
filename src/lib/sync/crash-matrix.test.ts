@@ -59,6 +59,7 @@ let keys = 0
 function session(
   world: { device: Device; server: MemoryServer },
   options: Pick<SyncOptions<string[]>, 'coalesce' | 'attempts' | 'lock'> = {},
+  ignoresLimit = false,
 ): Session {
   const domain = memoryDomain()
   const transport = memoryTransport<string[]>(world.server)
@@ -69,7 +70,7 @@ function session(
   })
   const sync = createSync({
     store,
-    adapter: memoryAdapter(domain, transport, { recordId: KEY.recordId }),
+    adapter: memoryAdapter(domain, transport, { recordId: KEY.recordId }, ignoresLimit),
     now: tick,
     newKey: () => `key-${++keys}`,
     ...options,
@@ -883,5 +884,119 @@ describe('a failure that arrives for a delivery the head no longer names', () =>
     expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
     expect(here.server.tokens).toEqual(['a', 'b', 'c'])
     expect(await listing(here.device, 'theorem-sync:refused:')).toHaveLength(0)
+  })
+})
+
+describe('a push the server refuses as a whole is taken apart', () => {
+  // The server judges a push by its end state, so changes that are each fine alone can be refused together
+  // (a block made a list and then a paragraph again). Here: `b` and `c` may not arrive in one push.
+  const pairRefused = (tokens: string[], held: string[]) =>
+    tokens.includes('b') && tokens.includes('c') && !held.includes('b')
+
+  test('several segments refused together are sent in parts, each under a new key, and all of them arrive', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    const first = session(here)
+    for (const token of ['a', 'b', 'c', 'd']) await commit(first, [token])
+    expect(await first.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(first.sync.state()).toMatchObject({ status: 'idle', segments: { count: 0 } })
+    expect(here.server.tokens.sort()).toEqual(['a', 'b', 'c', 'd'])
+    const pushes = first.transport.calls.filter((call) => call.method === 'push').map((call) => (call.input as { key: string }).key)
+    expect(pushes.length).toBeGreaterThan(2)
+    expect(new Set(pushes).size).toBe(pushes.length)
+    // Nothing is held back by a refusal that was not one.
+    expect(await listing(here.device, 'theorem-sync:refused:')).toHaveLength(0)
+  })
+
+  test('a segment refused alone stays refused, and says so; what came before it was delivered once', async () => {
+    const here = world()
+    here.server.refuseIf = (tokens) => tokens.includes('bad')
+    const first = session(here)
+    for (const token of ['a', 'bad', 'c']) await commit(first, [token])
+    await first.sync.flush()
+    expect(here.server.tokens).toEqual(['a'])
+    expect(first.sync.state()).toMatchObject({
+      status: 'refused',
+      refused: { alone: true },
+      segments: { count: 2 },
+    })
+    // At the next open it is not judged again: only its owner decides it.
+    const second = session(here)
+    await second.sync.open()
+    expect(await second.sync.retryRefused()).toMatchObject({ outcome: 'accepted' })
+    expect(second.sync.state()).toMatchObject({ status: 'refused', refused: { alone: true } })
+    const sent = second.transport.calls.length
+    await second.sync.flush()
+    expect(second.transport.calls).toHaveLength(sent)
+  })
+
+  test('a head an older version left refused as several segments is judged again at the next open, once', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    // The older version sends every held segment together whatever it is asked.
+    const old = session(here, {}, true)
+    for (const token of ['a', 'b', 'c']) await commit(old, [token])
+    await old.sync.flush()
+    expect(old.sync.state()).toMatchObject({ status: 'refused', segments: { count: 3 } })
+    expect(old.sync.state().refused?.alone).toBeUndefined()
+    expect(here.server.tokens).toEqual([])
+
+    const next = session(here)
+    await next.sync.open()
+    await next.sync.retryRefused()
+    expect(next.sync.state().status).toBe('pending')
+    await next.sync.flush()
+    expect(next.sync.state()).toMatchObject({ status: 'idle', segments: { count: 0 } })
+    expect(here.server.tokens.sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  test('a domain that does not take the limit is refused, not asked for ever', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    const old = session(here, {}, true)
+    for (const token of ['b', 'c']) await commit(old, [token])
+    await old.sync.flush()
+    expect(old.sync.state()).toMatchObject({ status: 'refused' })
+    expect(old.transport.calls.filter((call) => call.method === 'push').length).toBeLessThan(4)
+  })
+
+  test('a push of one segment that the server refuses is not taken apart', async () => {
+    const here = world()
+    const first = session(here)
+    await commit(first, ['a'])
+    here.server.failPush = codedError('sync_refused', 'locked')
+    await first.sync.flush()
+    expect(first.sync.state()).toMatchObject({ status: 'refused', refused: { alone: true } })
+    expect(first.transport.calls.filter((call) => call.method === 'push')).toHaveLength(1)
+  })
+
+  test('one segment holding changes the server must judge apart is sent in parts', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    const first = session(here)
+    await commit(first, ['a'])
+    await commit(first, ['b', 'c'])
+    expect(first.sync.state().segments.count).toBe(2)
+    await first.sync.flush()
+    expect(first.sync.state()).toMatchObject({ status: 'idle', segments: { count: 0 } })
+    expect(here.server.tokens.sort()).toEqual(['a', 'b', 'c'])
+    // Nothing is kept once it arrived.
+    expect(await listing(here.device, segmentPrefix(KEY))).toHaveLength(0)
+  })
+
+  test('the same, found stuck at the next open: one flush after the retry sends the parts', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    const old = session(here, {}, true)
+    await commit(old, ['b', 'c'])
+    await old.sync.flush()
+    // An older version could not take it apart and called it refused.
+    expect(old.sync.state()).toMatchObject({ status: 'refused' })
+    const next = session(here)
+    await next.sync.open()
+    await next.sync.retryRefused()
+    await next.sync.flush()
+    expect(next.sync.state()).toMatchObject({ status: 'idle' })
+    expect(here.server.tokens.sort()).toEqual(['b', 'c'])
   })
 })

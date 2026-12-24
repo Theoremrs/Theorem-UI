@@ -71,6 +71,112 @@ function since(doc: AnyDoc, cursor: string | undefined, behind: string) {
   }
 }
 
+const MAGIC = [0x85, 0x6f, 0x4a, 0x83]
+
+/**
+ * The chunks of Automerge bytes: magic, checksum, a type byte and a length, then the body. Null when the bytes
+ * hold anything but change chunks (a whole document is not a change), or are not well formed.
+ */
+export function changeChunks(bytes: Uint8Array): Uint8Array[] | null {
+  const chunks: Uint8Array[] = []
+  let at = 0
+  while (at < bytes.length) {
+    if (bytes.length - at < 10 || MAGIC.some((byte, i) => bytes[at + i] !== byte)) return null
+    const type = bytes[at + 8] as number
+    if (type !== 1 && type !== 2) return null
+    let length = 0
+    let shift = 0
+    let end = at + 9
+    for (;;) {
+      const byte = bytes[end]
+      if (byte === undefined || shift > 28) return null
+      end += 1
+      length += (byte & 0x7f) * 2 ** shift
+      shift += 7
+      if ((byte & 0x80) === 0) break
+    }
+    if (end + length > bytes.length) return null
+    chunks.push(bytes.slice(at, end + length))
+    at = end + length
+  }
+  return chunks
+}
+
+const joinChunks = (chunks: Uint8Array[]): Uint8Array => {
+  const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
+  let at = 0
+  for (const chunk of chunks) {
+    joined.set(chunk, at)
+    at += chunk.length
+  }
+  return joined
+}
+
+/** What one push of changes since a cursor carries. */
+export interface PushOfChanges {
+  bytes: Uint8Array
+  /** The heads of the page once exactly these changes are on it. */
+  heads: A.Heads
+  /** How many changes the bytes carry, and the hashes of them. */
+  parts: number
+  hashes: Set<string>
+  /** Changes after these are still unsent. */
+  more: boolean
+}
+
+/**
+ * The first changes a document holds since `since`, up to `limit`, ending before the first change that writes the
+ * `kind` of a block an earlier change of the push wrote (or made). The server judges a push by the block's kind
+ * at its end: a field written while the block was of another kind (a list's `style`, a heading's `level`), then
+ * the kind changed again or undone, is "undeclared" for the kind it ends as, though each change is legal alone
+ * and in order. So such a change starts the next push, and the server judges each on its own final state. A push
+ * of fewer than two changes, or one that cannot be read, is sent whole, without reading a change.
+ */
+export function deliverSince(doc: AnyDoc, since: A.Heads, limit?: number): PushOfChanges {
+  const bytes = A.saveSince(doc, since)
+  const whole = (): PushOfChanges => ({ bytes, heads: A.getHeads(doc), parts: 0, hashes: new Set(), more: false })
+  const chunks = changeChunks(bytes)
+  if (chunks === null || chunks.length < 2) return { ...whole(), parts: chunks?.length ?? 0 }
+  let infos: A.DecodedChange[]
+  try {
+    infos = chunks.map((chunk) => A.decodeChange(chunk))
+  } catch {
+    return whole()
+  }
+  const most = Math.max(1, limit ?? infos.length)
+  const written = new Set<string>()
+  let taken = 0
+  for (const info of infos) {
+    if (taken >= most) break
+    const kinds = info.ops.filter((op) => op.key === 'kind' && op.action === 'set').map((op) => op.obj)
+    if (taken > 0 && kinds.some((obj) => written.has(obj))) break
+    for (const obj of kinds) written.add(obj)
+    taken += 1
+  }
+  if (taken === infos.length) return { ...whole(), parts: taken, hashes: new Set(infos.map((info) => info.hash)) }
+  const prefix = infos.slice(0, taken)
+  const hashes = new Set(prefix.map((info) => info.hash))
+  const covered = new Set(prefix.flatMap((info) => info.deps))
+  const heads = [...new Set([...since, ...hashes])].filter((hash) => !covered.has(hash)).sort()
+  return { bytes: joinChunks(chunks.slice(0, taken)), heads, parts: taken, hashes, more: true }
+}
+
+/** How many leading stored batches the changes of a push carry in full (a batch that cannot be read ends it). */
+function coveredBatches(payloads: string[], hashes: Set<string>): number {
+  let covers = 0
+  for (const payload of payloads) {
+    const chunks = changeChunks(fromBase64(payload))
+    if (chunks === null) break
+    try {
+      if (!chunks.every((chunk) => hashes.has(A.decodeChange(chunk).hash))) break
+    } catch {
+      break
+    }
+    covers += 1
+  }
+  return covers
+}
+
 export function createPageAdapter(
   options: PageAdapterOptions,
   transport: DocumentTransport,
@@ -104,12 +210,26 @@ export function createPageAdapter(
           cursor,
           'The open page is behind the state its sync head records; restore it before pushing',
         ),
-      delivery: async (base, payloads, cursor) =>
-        since(
-          foldInto(base, payloads),
-          cursor,
-          'The stored copy is behind the cursor its head records; restore it before pushing',
-        ),
+      delivery: async (base, payloads, cursor, limit) => {
+        const doc = foldInto(base, payloads)
+        // A page the server holds nothing of is sent whole: there is no cursor to judge changes from.
+        if (cursor === undefined) return since(doc, cursor, '')
+        const heads = decodeHeads(fromBase64(cursor))
+        // Exporting past heads this copy does not hold would leave the batch short of what it claims to follow.
+        if (!A.hasHeads(doc, heads)) {
+          throw codedError(
+            'document_behind_cursor',
+            'The stored copy is behind the cursor its head records; restore it before pushing',
+          )
+        }
+        const push = deliverSince(doc, heads, limit)
+        return {
+          payload: toBase64(push.bytes),
+          cursorAfter: cursorOfHeads(push.heads),
+          ...(push.parts > 0 ? { parts: push.parts } : {}),
+          ...(push.more ? { more: true, covers: coveredBatches(payloads, push.hashes) } : {}),
+        }
+      },
       fold: async (base, payloads) => toBase64(A.save(foldInto(base, payloads))),
       applyRemote: async (update) => {
         session.importRemote(update)

@@ -345,6 +345,9 @@ export class NoteEngineDocument {
         this.record(await this.sync.restore())
       }
     }
+    // A push the server refused as a whole (an older version sent together changes it must judge apart) is judged
+    // again, a change at a time, by the cycle below; a change refused alone stays refused.
+    if (readable && this.sync.state().status === 'refused') this.record(await this.sync.retryRefused())
     // What a page that went before the device answered kept for this note: back before anything is asked.
     if (readable) await this.recoverLeaving()
     this.stopUpdates = this.followLocalChanges()

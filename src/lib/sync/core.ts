@@ -60,7 +60,7 @@ export interface SyncState {
   acceptedCursor?: string
   revision?: { position: string; digest: string }
   inflight?: { key: string; startedAtMs: number }
-  refused?: { code: string; reason: string; atMs: number }
+  refused?: { code: string; reason: string; atMs: number; alone?: boolean }
   savedAtMs?: number
 }
 
@@ -153,6 +153,12 @@ export interface Sync {
   flush: () => Promise<Outcome<SyncState>>
   /** One atomic mutate: fold the held segments into the base, leaving none. */
   coalesce: () => Promise<Outcome<SyncState>>
+  /**
+   * Gives a refusal a second look, once: material the server refused as one push (an older version of this device
+   * sent changes together that must be judged apart) goes back to pending, to be sent apart by the next flush. A
+   * refusal of a single segment that cannot be taken apart stands: only its owner decides it. Sends nothing.
+   */
+  retryRefused: () => Promise<Outcome<SyncState>>
   /** Forgets the head and its segments on this device. Refused material stays, unread, for its owner. */
   discard: () => Promise<Outcome<SyncState>>
   /** Closes the database if this core's store opened it. */
@@ -196,6 +202,8 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
   /** When this device may try again after an answer it could not read, and how many such answers it has had. */
   let retryAtMs = 0
   let lost = 0
+  /** While a refused push is being taken apart: the most segments the next push may carry (`delivery`'s limit). */
+  let maxTake: number | undefined
 
   /** One local decision at a time per device record. Never hold it over a network call. */
   function serial<TResult>(task: () => Promise<TResult>): Promise<TResult> {
@@ -800,7 +808,8 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     const next: SyncHead = {
       ...(base !== undefined ? { baseB64: base } : {}),
       acceptedCursor: answered.cursor,
-      status: kept.length > 0 ? 'pending' : 'idle',
+      // Parts the push did not carry are still unsent, whatever segments are left.
+      status: kept.length > 0 || inflight.more === true ? 'pending' : 'idle',
       segments: kept,
       segmentCount: kept.length,
       segmentBytes: kept.reduce((sum, entry) => sum + entry.bytes, 0),
@@ -866,10 +875,13 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
         done.outcome === 'accepted' ? here() : done,
       )
     }
+    // A push the domain says is one part (one change) that was refused stands: nothing smaller can be sent.
+    const covered = held.inflight?.parts
     const summary = {
       code: why.code ?? 'sync_refused',
       reason: why.reason,
       atMs: now(),
+      ...(covered === 1 ? { alone: true } : {}),
     }
     const next: SyncHead = {
       ...held,
@@ -946,6 +958,7 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
           held.baseB64,
           stored.value.map((segment) => segment.payload),
           held.acceptedCursor,
+          maxTake,
         )
       } else if (adapter.kind === 'crdt') {
         return {
@@ -972,7 +985,9 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     } catch (error) {
       return { outcome: 'failed', reason: readableReason(error) }
     }
-    const through = held.segments.at(-1)?.id
+    // The segments the bytes carry: all of them, unless the domain or a refused push taken apart said fewer.
+    const covers = Math.min(held.segments.length, carried.covers ?? held.segments.length)
+    const through = held.segments[covers - 1]?.id
     const inflight: SyncInflight = {
       key: newKey(),
       payload: carried.payload,
@@ -987,6 +1002,8 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
           }
         : {}),
       ...(through !== undefined ? { through } : {}),
+      ...(carried.parts !== undefined ? { parts: carried.parts } : {}),
+      ...(carried.more === true ? { more: true } : {}),
       startedAtMs: now(),
     }
     const next: SyncHead = {
@@ -998,6 +1015,44 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     const done = await commit(next)
     if (done.outcome !== 'accepted') return done
     return { outcome: 'accepted', value: inflight }
+  }
+
+  /**
+   * A frozen push of several segments that the server refused is thawed, so the next freeze can carry fewer: how
+   * many it may carry, half of what this one did. Undefined for a push of one segment (nothing to take apart), or
+   * one this head no longer names.
+   */
+  async function takeApart(sent: SyncInflight): Promise<number | undefined> {
+    const read = await fresh()
+    if (read.outcome !== 'accepted') return undefined
+    const held = head
+    if (!held || held.inflight?.key !== sent.key) return undefined
+    const parts = partsOf(held, sent)
+    // One part is the smallest push; and a domain that does not take the limit would be asked for ever.
+    if (parts <= 1 || (maxTake !== undefined && parts > maxTake)) return undefined
+    const next: SyncHead = { ...held, status: 'pending', savedAtMs: now() }
+    delete next.inflight
+    const done = await commit(next)
+    return done.outcome === 'accepted' ? Math.floor(parts / 2) : undefined
+  }
+
+  /** What a frozen push is made of: the parts the domain says it carries, else the segments it covers. */
+  function partsOf(held: SyncHead, sent: SyncInflight): number {
+    if (sent.parts !== undefined) return sent.parts
+    return sent.through === undefined ? 0 : held.segments.findIndex((entry) => entry.id === sent.through) + 1
+  }
+
+  async function retryRefused(): Promise<Outcome<SyncState>> {
+    return serial(async () => {
+      const done = await fresh()
+      if (done.outcome !== 'accepted') return done
+      const held = head
+      if (!held || held.status !== 'refused' || held.refused?.alone === true || held.segments.length < 1) return here()
+      const next: SyncHead = { ...held, status: 'pending', savedAtMs: now() }
+      delete next.refused
+      const written = await commit(next)
+      return written.outcome === 'accepted' ? here() : written
+    })
   }
 
   /** What a flush does next, decided with the records held still. */
@@ -1069,8 +1124,20 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
         })
       } catch (error) {
         const why = adapter.classify(error, 'push')
+        // Several segments refused together may each be fine alone (the server judges a push as a whole): the
+        // push is halved and sent again under new keys, down to one segment, and only a segment refused alone is
+        // a refusal.
+        if (why.class === 'refused') {
+          const half = await serial(() => takeApart(inflight))
+          if (half !== undefined) {
+            maxTake = half
+            round -= 1
+            continue
+          }
+        }
         // The answer belongs to the delivery that was sent: a failure that
         // arrives after the head moved on must not reach into it.
+        maxTake = undefined
         const kept = await serial(() => record(why, inflight))
         if (kept.outcome !== 'accepted') return kept
         // A conflict is answered by pulling to the head and retrying under a new key.
@@ -1080,7 +1147,16 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
         return kept
       }
       settled()
-      return await serial(() => accept(inflight, answered))
+      const accepted = await serial(() => accept(inflight, answered))
+      // What is left of a push that was taken apart, or that a domain sent in parts, goes on at once.
+      const goOn = accepted.outcome === 'accepted' && head !== undefined && head.status === 'pending' && (maxTake !== undefined || inflight.more === true)
+      if (goOn) {
+        if (maxTake !== undefined) maxTake *= 2
+        round -= 1
+        continue
+      }
+      maxTake = undefined
+      return accepted
     }
     // Every round was spent on conflicts: the head says so, and the next flush pulls again.
     settled()
@@ -1149,6 +1225,7 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     poll,
     flush,
     coalesce,
+    retryRefused,
     discard,
     dispose: () => store.dispose(),
   }

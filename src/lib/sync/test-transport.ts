@@ -39,6 +39,8 @@ export interface MemoryServer {
    * lost on the way back. The key is recorded, so a second delivery returns that answer and appends nothing.
    */
   applyThenFail?: unknown
+  /** Refuses a push (`sync_refused`) whose tokens this says no to: a server that judges a push as a whole. */
+  refuseIf?: (tokens: string[], held: string[]) => boolean
 }
 
 export interface MemoryTransport<T> extends SyncTransport<T> {
@@ -107,6 +109,9 @@ export function memoryTransport<T>(
       }
       const answered = server.keys.get(input.key)
       if (answered) return answered
+      if (server.refuseIf?.(decodeTokens(input.payload), server.tokens)) {
+        throw codedError('sync_refused', 'The batch is refused as a whole')
+      }
       if (
         server.conflict ||
         (input.expected !== undefined &&
@@ -185,6 +190,8 @@ export function memoryAdapter<T = string[]>(
   scope: Partial<SyncScope> & { recordId: string; kind?: SyncKind } = {
     recordId: 'doc',
   },
+  /** A domain of an older version: it sends every held segment together whatever it is asked. */
+  ignoresLimit = false,
 ): SyncDomainAdapter<T> {
   return {
     scope: {
@@ -210,7 +217,7 @@ export function memoryAdapter<T = string[]>(
      * what accepting it retires. A token list has no causality to export "since a cursor", so the whole
      * copy is carried and the server's own de-duplication absorbs a repeat.
      */
-    async delivery(base, payloads) {
+    async delivery(base, payloads, _since, limit) {
       if ((scope.kind ?? 'crdt') === 'revisioned') {
         // A whole value: the last stored batch IS the value the record holds, and
         // earlier ones are superseded rather than merged.
@@ -219,12 +226,26 @@ export function memoryAdapter<T = string[]>(
         return { payload: last, cursorAfter: domain.cursor }
       }
       const tokens = base === undefined ? [] : decodeTokens(base)
+      // A token is one change: the ones the base does not hold are what is sent, in order, up to the limit.
+      const fresh: string[] = []
       for (const payload of payloads) {
         for (const token of decodeTokens(payload)) {
-          if (!tokens.includes(token)) tokens.push(token)
+          if (!tokens.includes(token) && !fresh.includes(token)) fresh.push(token)
         }
       }
-      return { payload: encodeTokens(tokens), cursorAfter: domain.cursor }
+      if (ignoresLimit) return { payload: encodeTokens([...tokens, ...fresh]), cursorAfter: domain.cursor }
+      const taken = limit === undefined ? fresh : fresh.slice(0, limit)
+      let covers = 0
+      for (const payload of payloads) {
+        if (!decodeTokens(payload).every((token) => tokens.includes(token) || taken.includes(token))) break
+        covers += 1
+      }
+      return {
+        payload: encodeTokens([...tokens, ...taken]),
+        cursorAfter: domain.cursor,
+        parts: taken.length,
+        ...(taken.length < fresh.length ? { more: true, covers } : {}),
+      }
     },
     async fold(base, payloads) {
       const folded = base === undefined ? [] : decodeTokens(base)
