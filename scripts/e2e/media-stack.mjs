@@ -356,15 +356,16 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound, eng
     THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
     THEOREM_API_TOKEN: token,
   }
-  // UI_BUILT is a build's `.output`: what is shipped, and no module compiled while a check waits.
-  if (process.env.UI_BUILT)
-    start('ui', 'bun', ['run', join(process.env.UI_BUILT, 'server/index.mjs')], {
+  const startBuilt = (part, built, port) =>
+    start(part, 'bun', ['run', join(built, 'server/index.mjs')], {
       ...uiEnv,
       HOST: '127.0.0.1',
-      PORT: String(UI_PORT),
+      PORT: String(port),
       NITRO_HOST: '127.0.0.1',
-      NITRO_PORT: String(UI_PORT),
+      NITRO_PORT: String(port),
     })
+  // UI_BUILT is a build's `.output`: what is shipped, and no module compiled while a check waits.
+  if (process.env.UI_BUILT) startBuilt('ui', process.env.UI_BUILT, UI_PORT)
   else
     start(
       'ui',
@@ -373,6 +374,12 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound, eng
       uiEnv,
     )
   await answering(`${process.env.UI_ORIGIN}/`)
+  // UI_BESIDE is another build on the next port, over the same engine and data, to be compared with this one.
+  if (process.env.UI_BESIDE) {
+    await mustBeFree(UI_PORT + 1, 'UI beside it')
+    startBuilt('ui-beside', process.env.UI_BESIDE, UI_PORT + 1)
+    await answering(`http://127.0.0.1:${UI_PORT + 1}/`)
+  }
 
   return {
     /** Where the engine's and the UI's logs are kept. */
