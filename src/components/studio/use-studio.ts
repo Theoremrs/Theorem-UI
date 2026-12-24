@@ -3,10 +3,30 @@
 // run the graph's surface starts, under one idempotency key and invocation id.
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { loadProgram, loadRunReceipt, programKeys } from '@/lib/program/api'
+import {
+  dismissProposal,
+  listProgramApprovals,
+  loadProgram,
+  loadRunReceipt,
+  programAuthorization,
+  programKeys,
+  requestApproval,
+  resumeRun,
+  runResult,
+} from '@/lib/program/api'
 import type { LoadedProgram } from '@/lib/program/api'
 import { isFailedRun } from '@/lib/program/media-contracts'
-import { followRunEvents, startDetachedRun } from '@/lib/program/run'
+import {
+  externalNodes,
+  needsApproval,
+  useOperations,
+} from '@/lib/program/operations'
+import type { Operations } from '@/lib/program/operations'
+import {
+  authorizationFrom,
+  followRunEvents,
+  startDetachedRun,
+} from '@/lib/program/run'
 import type { Control } from '@/lib/studio/contract'
 import { bindingProblems } from '@/lib/studio/expose'
 import { graphene } from '@/lib/studio/graphene'
@@ -14,7 +34,12 @@ import type { Graphene } from '@/lib/studio/graphene'
 import { createNative, nativeDocuments } from '@/lib/studio/native'
 import type { Native } from '@/lib/studio/native'
 import { createRunner, isShut } from '@/lib/studio/runner'
-import type { RunPort, Runner } from '@/lib/studio/runner'
+import type {
+  AuthorizationDecision,
+  RunInputs,
+  RunPort,
+  Runner,
+} from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
 import type { InterfaceStore } from '@/lib/studio/store'
@@ -72,15 +97,69 @@ export const useBoundProgram = (record: string | undefined) =>
     enabled: record !== undefined,
   })
 
-type Saved = Pick<LoadedProgram, 'program' | 'node_id' | 'content_id'>
+type Saved = Pick<LoadedProgram, 'program' | 'node_id' | 'content_id'> & {
+  latest_run?: LoadedProgram['latest_run']
+}
 
-const programPort = (saved: () => Saved | undefined): RunPort => {
+const ADVISORY_EXTERNAL_ERROR =
+  'This program sends data outside Theorem. Open the graph and allow it to act on your approval under Permission.'
+
+const requiresAuthorization = (held: Saved, operations: Operations) =>
+  held.program.authority !== 'advisory' ||
+  externalNodes(held.program, operations).length > 0
+
+const programPort = (
+  saved: () => Saved | undefined,
+  operations: () => Operations,
+): RunPort => {
   const said = new Map<string, string>()
+
+  const requestQuote = async (
+    options: RunInputs,
+  ): Promise<AuthorizationDecision> => {
+    const held = saved()
+    if (!held) throw new Error('The graph is not open yet.')
+    if (needsApproval(held.program, operations()))
+      throw new Error(ADVISORY_EXTERNAL_ERROR)
+    const { proposal_id } = await requestApproval(held.program, options)
+    const proposals = await listProgramApprovals(held.content_id)
+    const proposal = proposals.find((row) => row.id === proposal_id)
+    if (proposal?.authoritative_state === 'authorized') {
+      const auth = await programAuthorization(held.program, options)
+      return {
+        kind: 'admitted',
+        authorization: auth ?? { agency_proposal_id: proposal.id },
+      }
+    }
+    if (!proposal)
+      throw new Error('This program needs your approval before it runs.')
+    return { kind: 'approval', proposal, program: held.program }
+  }
+
   return {
-    start: async (options) => {
+    authorize: async (options) => {
       const held = saved()
       if (!held) throw new Error('The graph is not open yet.')
-      return startDetachedRun(held.program, {}, { ...options }, held.node_id)
+      if (!requiresAuthorization(held, operations()))
+        return { kind: 'admitted', authorization: {} }
+      if (needsApproval(held.program, operations()))
+        throw new Error(ADVISORY_EXTERNAL_ERROR)
+      const authorization = await programAuthorization(held.program, options)
+      if (authorization) return { kind: 'admitted', authorization }
+      return requestQuote(options)
+    },
+    requestQuote,
+    approve: (proposal) => authorizationFrom(proposal.id, proposal.expires_at_ms),
+    decline: (proposal) => dismissProposal(proposal.id, 'Declined in Studio'),
+    start: async (options, authorization = {}) => {
+      const held = saved()
+      if (!held) throw new Error('The graph is not open yet.')
+      return startDetachedRun(
+        held.program,
+        authorization,
+        { ...options },
+        held.node_id,
+      )
     },
     settled: async (runId, signal) => {
       const settlement = await followRunEvents(runId, signal, (event) => {
@@ -92,13 +171,29 @@ const programPort = (saved: () => Saved | undefined): RunPort => {
         : {}
     },
     receipt: loadRunReceipt,
+    settlement: async (runId) => {
+      const held = saved()
+      if (!held || !requiresAuthorization(held, operations())) return undefined
+      return runResult(runId)
+    },
+    resume: (runId) => resumeRun(runId),
   }
 }
 
 /** A runner that reads whatever controls and graph it was last given. */
-function connected(controls: ReadonlyArray<Control>, saved: Saved | undefined) {
-  let now = { controls, saved }
-  const runner = createRunner(() => now.controls, programPort(() => now.saved))
+function connected(
+  controls: ReadonlyArray<Control>,
+  saved: Saved | undefined,
+  operations: Operations,
+) {
+  let now = { controls, saved, operations }
+  const runner = createRunner(
+    () => now.controls,
+    programPort(
+      () => now.saved,
+      () => now.operations,
+    ),
+  )
   return {
     runner,
     follow: (next: typeof now) => {
@@ -119,9 +214,21 @@ export function useRunner(
   saved: Saved | undefined,
   error?: unknown,
 ): Runner {
-  const [{ runner, follow }] = useState(() => connected(controls, saved))
+  const operations = useOperations()
+  const [{ runner, follow }] = useState(() =>
+    connected(controls, saved, operations),
+  )
   useEffect(() => void (isShut(error) && runner.forget()), [runner, error])
-  useEffect(() => follow({ controls, saved }), [controls, saved, follow])
+  useEffect(
+    () => follow({ controls, saved, operations }),
+    [controls, saved, operations, follow],
+  )
+  const latestRunId = saved?.latest_run?.run_id
+  useEffect(() => {
+    if (!saved || !latestRunId) return
+    if (requiresAuthorization(saved, operations))
+      void runner.syncLatest(latestRunId)
+  }, [latestRunId, saved, operations, runner])
   useEffect(() => () => runner.stop(), [runner])
   return runner
 }

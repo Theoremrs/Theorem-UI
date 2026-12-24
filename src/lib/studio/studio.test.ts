@@ -6,8 +6,15 @@ import { bindingProblems, exposables, readFields, startingWith } from './expose'
 import { bindingsOf, defaultChoice, makeInterface, removeControl } from './interface'
 import type { StudioInterface } from './interface'
 import { compilePlan, drawnControls, undrawnControls } from './plan'
-import { createRunner, isStale, shownOutput } from './runner'
+import { createRunner, isApprovalStale, isStale, shownOutput } from './runner'
 import type { RunOptions, RunPort } from './runner'
+import { openStudioView } from './view'
+import type { AgencyProposalRow } from '@/lib/program/api'
+import type { RunResult as MediaRunResult } from '@/lib/program/media-contracts'
+import { hasUnsettledOutcome } from '@/lib/program/media-contracts'
+import { resolveView } from '@/lib/blocks/running-apps'
+import { call } from '@/lib/blocks/sandbox/protocol'
+import type { SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 
 const SOURCE = `sha256:${'a'.repeat(64)}`
 
@@ -527,5 +534,199 @@ describe('running', () => {
     runner.forget()
     expect(answerOf(runner, held)).toEqual({ kind: 'none' })
     expect(asked).toHaveLength(2)
+  })
+
+  test('S11: paid runs quote first, invalidate on changed inputs, requote on engine refusal, and block retry until uncertain outcomes reconcile', async () => {
+    const held = calculator()
+    const { port, asked, settle } = engine()
+    const proposalFor = (id: string, increment: unknown): AgencyProposalRow => ({
+      id,
+      program_id: PROGRAM.content,
+      what_changed: `Run with increment ${String(increment)}`,
+      action_class: 'program.run',
+      target_identity: 'program:Calculator',
+      disclosures: [],
+      risk_tier: 'low',
+      reversibility: 'irreversible',
+      expires_at_ms: Date.now() + 60_000,
+      authoritative_state: 'awaiting_approval',
+      trigger_refs: ['manual:1'],
+      effects: [
+        {
+          nodeId: 'quick',
+          operation: 'image_generate',
+          modelId: 'google/gemini-2.5-flash-image',
+          endpointHost: 'openrouter.ai',
+          outputCount: 1,
+          inputs: [],
+          maxCostMicroUsd: 40_000,
+          billable: true,
+        },
+      ],
+    })
+
+    const approvedProposals: Array<string> = []
+    const declinedProposals: Array<string> = []
+    let currentSettlement: MediaRunResult | undefined
+    let preapproved = false
+    let quoteSeq = 0
+
+    const paidPort: RunPort = {
+      ...port,
+      authorize: async (options) => {
+        if (preapproved) {
+          preapproved = false
+          return { kind: 'admitted', authorization: { approval_receipt_id: 'receipt-old' } }
+        }
+        return { kind: 'approval', proposal: proposalFor(`prop-${++quoteSeq}`, options.tweaks.quick?.increment) }
+      },
+      requestQuote: async (options) => ({
+        kind: 'approval',
+        proposal: proposalFor(`prop-${++quoteSeq}`, options.tweaks.quick?.increment),
+      }),
+      approve: async (proposal) => {
+        approvedProposals.push(proposal.id)
+        return { approval_receipt_id: `receipt-${proposal.id}`, agency_proposal_id: proposal.id }
+      },
+      decline: async (proposal) => {
+        declinedProposals.push(proposal.id)
+      },
+      start: async (options, authorization) => {
+        if (authorization?.approval_receipt_id === 'receipt-old') {
+          throw Object.assign(new Error('approval_does_not_cover_request'), {
+            statusCode: 400,
+            code: 'approval_does_not_cover_request',
+          })
+        }
+        return port.start(options, authorization)
+      },
+      settlement: async () => currentSettlement,
+    }
+
+    const runner = createRunner(() => held.controls, paidPort)
+
+    // 1. First start requests a quote and does NOT dispatch.
+    await runner.start()
+    expect(asked).toHaveLength(0)
+    expect(runner.store.getState().starts).toBe(0)
+    expect(runner.store.getState().approval?.proposal.id).toBe('prop-1')
+    expect(isApprovalStale(held.controls, runner.store.getState())).toBe(false)
+
+    // 2. Editing a quoted input invalidates the quote; approve refuses without dispatching.
+    runner.set('increment', 5)
+    expect(isApprovalStale(held.controls, runner.store.getState())).toBe(true)
+    await runner.approve()
+    expect(approvedProposals).toEqual([])
+    expect(asked).toHaveLength(0)
+    expect(runner.store.getState().failure).toContain('inputs changed')
+
+    // 3. Declining clears the stale quote; requesting again gets a fresh quote for increment=5.
+    await runner.decline()
+    expect(declinedProposals).toEqual(['prop-1'])
+    expect(runner.store.getState().approval).toBeUndefined()
+    await runner.start()
+    expect(runner.store.getState().approval?.proposal.id).toBe('prop-2')
+
+    // 4. Approving starts the run; editing during the in-flight run starts nothing extra.
+    const approving = runner.approve()
+    await tick()
+    expect(approvedProposals).toEqual(['prop-2'])
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.tweaks.quick?.increment).toBe(5)
+    runner.set('increment', 6)
+    expect(asked).toHaveLength(1)
+    await settle(0)
+    await approving
+    expect(answerOf(runner, held)).toEqual({ kind: 'value', value: 45 })
+    expect(isStale(runner.store.getState())).toBe(true)
+
+    // 5. Engine refusal (`approval_does_not_cover_request`) on a pre-approved receipt
+    //    requotes cleanly instead of dispatching.
+    preapproved = true
+    await runner.start()
+    expect(asked).toHaveLength(1)
+    expect(runner.store.getState().approval?.proposal.id).toBe('prop-3')
+
+    // 6. Uncertain outcome blocks retry (both direct start and openStudioView invoke) until reconciled.
+    currentSettlement = {
+      run_id: `run-uncertain`,
+      program_id: PROGRAM.content,
+      status: 'failed',
+      outputs: [],
+      effects: [
+        {
+          nodeId: 'quick',
+          effectId: 'effect-1',
+          state: 'effect_unknown',
+          outcome: null,
+          reservedMicroUsd: 40_000,
+          actualCostMicroUsd: null,
+          resolution: null,
+        },
+      ],
+    }
+    expect(hasUnsettledOutcome(currentSettlement)).toBe(true)
+    const runUncertain = runner.approve()
+    await tick()
+    await settle(1)
+    await runUncertain
+    expect(asked).toHaveLength(2)
+    expect(hasUnsettledOutcome(runner.store.getState().settlement)).toBe(true)
+
+    // Direct start is refused while unsettled.
+    await runner.start()
+    expect(asked).toHaveLength(2)
+    expect(runner.store.getState().failure).toContain('Settle the unfinished provider request')
+
+    // Programmatic openStudioView invoke is also refused while unsettled.
+    const tracked = openStudioView({
+      id: 'calc',
+      title: 'Calculator',
+      controls: () => held.controls,
+      labels: () => ({}),
+      runner,
+      held: () => undefined,
+    })
+    try {
+      await tick()
+      const resolved = resolveView({ viewId: tracked.viewId })
+      expect(resolved.ok).toBe(true)
+      if (!resolved.ok) throw new Error('expected open view')
+      await expect(
+        call<SandboxMethods, 'controls.act'>(resolved.rpc, 'controls.act', {
+          name: 'run',
+          action: 'invoke',
+        }),
+      ).rejects.toThrow('Settle the unfinished provider request')
+      expect(asked).toHaveLength(2)
+
+      // Once reconciled, start works again (and asks for fresh approval, never auto-approving via invoke).
+      currentSettlement = {
+        ...currentSettlement,
+        effects: [
+          {
+            ...currentSettlement.effects[0]!,
+            state: 'reconciled',
+            reservedMicroUsd: 0,
+            actualCostMicroUsd: 0,
+            resolution: { resolution: 'not_carried_out' },
+          },
+        ],
+        settlement: { status: 'failed', code: 'effect_resolved' },
+      }
+      await runner.refreshSettlement()
+      expect(hasUnsettledOutcome(runner.store.getState().settlement)).toBe(false)
+
+      await call<SandboxMethods, 'controls.act'>(resolved.rpc, 'controls.act', {
+        name: 'run',
+        action: 'invoke',
+      })
+      // Agent invoke stops at pending approval and NEVER calls approve/start!
+      expect(asked).toHaveLength(2)
+      expect(runner.store.getState().approval?.proposal.id).toBe('prop-4')
+      expect(approvedProposals).toEqual(['prop-2', 'prop-3'])
+    } finally {
+      tracked.untrack()
+    }
   })
 })

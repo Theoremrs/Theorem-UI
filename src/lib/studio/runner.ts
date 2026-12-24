@@ -5,9 +5,21 @@
 //
 // A value typed here is a draft until the person asks for a run. Nothing starts
 // by itself: not a drag, a hover, a mount, a design change or a restore.
+import { TheoremError } from '@theoremharness/sdk'
 import { createStore } from 'zustand/vanilla'
-import type { ProgramRunReceipt, ProgramValueRef } from '@/lib/program/contracts'
-import { mediaValue, mixedValue, publishedValue } from '@/lib/program/media-contracts'
+import type { AgencyProposalRow, ProgramAuthorization } from '@/lib/program/api'
+import type {
+  ProgramDefinition,
+  ProgramRunReceipt,
+  ProgramValueRef,
+} from '@/lib/program/contracts'
+import {
+  hasUnsettledOutcome,
+  mediaValue,
+  mixedValue,
+  publishedValue,
+} from '@/lib/program/media-contracts'
+import type { RunResult as MediaRunResult } from '@/lib/program/media-contracts'
 import type { Control } from './contract'
 import { isNative, takesValue, valueProblem } from './contract'
 
@@ -19,12 +31,51 @@ export interface RunOptions {
   tweaks: Record<string, Record<string, unknown>>
 }
 
+/** The option-scoped inputs and tweaks that an approval quote covers. */
+export type RunInputs = Pick<RunOptions, 'inputs' | 'tweaks'>
+
+export type AuthorizationDecision =
+  | { kind: 'admitted'; authorization?: ProgramAuthorization }
+  | {
+      kind: 'approval'
+      proposal: AgencyProposalRow
+      program?: ProgramDefinition
+    }
+
+export interface PendingApproval {
+  proposal: AgencyProposalRow
+  values: Values
+  options: RunInputs
+  program?: ProgramDefinition
+  approving?: boolean
+}
+
+export const UNSETTLED_RUN_MESSAGE =
+  'Settle the unfinished provider request before starting another run.'
+export const STALE_QUOTE_MESSAGE =
+  'The inputs changed since this quote. Ask for a new quote to run.'
+
 export interface RunPort {
+  /** Checks whether `options` is already authorized or files a quote awaiting human approval. */
+  authorize?: (options: RunInputs) => Promise<AuthorizationDecision>
+  /** Always files a fresh option-scoped quote (used when an earlier approval no longer covers `options`). */
+  requestQuote?: (options: RunInputs) => Promise<AuthorizationDecision>
+  /** Signs a human-only approval receipt for the exact quoted proposal. */
+  approve?: (proposal: AgencyProposalRow) => Promise<ProgramAuthorization>
+  /** Dismisses an unwanted approval proposal. */
+  decline?: (proposal: AgencyProposalRow) => Promise<unknown>
   /** Starts the run `options` names and answers its id. The same options again answer the same run. */
-  start: (options: RunOptions) => Promise<string>
+  start: (
+    options: RunOptions,
+    authorization?: ProgramAuthorization,
+  ) => Promise<string>
   /** Resolves when the run has settled; `failure` is why it did not finish. */
   settled: (runId: string, signal: AbortSignal) => Promise<{ failure?: string }>
   receipt: (runId: string) => Promise<ProgramRunReceipt>
+  /** Reads the durable run settlement record (status + external effect states). */
+  settlement?: (runId: string) => Promise<MediaRunResult | undefined>
+  /** Resumes an interrupted run under the same run id. */
+  resume?: (runId: string) => Promise<unknown>
 }
 
 /** What a run left, and the values it was given. A receipt's own `receipt_id` is the program's, so the run's id names it. */
@@ -42,6 +93,10 @@ export interface RunnerState {
   failure?: string
   /** The start got no answer: the run may have begun, so only the same request is sent again. */
   uncertain?: RunOptions
+  /** A quote waiting for the person to approve before anything is sent. */
+  approval?: PendingApproval
+  /** The durable settlement record of the last run with external effects. */
+  settlement?: MediaRunResult
   /** Runs asked for since this was placed. */
   starts: number
 }
@@ -130,6 +185,40 @@ const same = (a: Values, b: Values) => {
 export const isStale = ({ result, values, failure }: RunnerState) =>
   result !== undefined && (failure !== undefined || !same(result.values, values))
 
+/** Whether inputs on screen changed after the pending quote was produced. */
+export const isApprovalStale = (
+  controls: ReadonlyArray<Control>,
+  { approval, values }: Pick<RunnerState, 'approval' | 'values'>,
+) =>
+  approval !== undefined &&
+  !same(valuesOf(runOptions(controls, values, '')), approval.options)
+
+/** Extracts Theorem's machine-readable refusal code from an SDK or plain error. */
+export function theoremErrorCode(error: unknown): string | undefined {
+  if (error instanceof TheoremError) {
+    const body = (error.body ?? {}) as {
+      code?: unknown
+      data?: { code?: unknown }
+    }
+    if (typeof body.code === 'string') return body.code
+    if (typeof body.data?.code === 'string') return body.data.code
+    return undefined
+  }
+  const obj = error as {
+    code?: unknown
+    body?: { code?: unknown; data?: { code?: unknown } }
+  } | null
+  if (typeof obj?.code === 'string') return obj.code
+  if (typeof obj?.body?.code === 'string') return obj.body.code
+  if (typeof obj?.body?.data?.code === 'string') return obj.body.data.code
+  return undefined
+}
+
+const REQUOTE_CODES = new Set([
+  'approval_does_not_cover_request',
+  'approval_required',
+])
+
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const statusOf = (error: unknown) => {
@@ -155,23 +244,111 @@ export function createRunner(
   let watching: AbortController | undefined
   let latest = 0
 
-  const run = async (options: RunOptions, values: Values, counts: boolean) => {
+  const beginWatch = () => {
     watching?.abort()
     const controller = new AbortController()
     watching = controller
     const mine = ++latest
-    const current = () => mine === latest && !controller.signal.aborted
+    return {
+      controller,
+      current: () => mine === latest && !controller.signal.aborted,
+    }
+  }
+
+  const settleRun = async (
+    runId: string,
+    values: Values,
+    controller: AbortController,
+    current: () => boolean,
+  ) => {
+    try {
+      const { failure } = await port.settled(runId, controller.signal)
+      if (!current()) return
+      const settledRecord = port.settlement
+        ? await port.settlement(runId).catch(() => undefined)
+        : undefined
+      if (!current()) return
+      if (failure) {
+        const resolved = settledRecord?.settlement?.code === 'effect_resolved'
+        store.setState({
+          status: 'idle',
+          failure: resolved ? undefined : failure,
+          ...(port.settlement && { settlement: settledRecord }),
+        })
+        return
+      }
+      const receipt = await port.receipt(runId)
+      // An older run that answers late never takes the place of a newer one.
+      if (!current()) return
+      store.setState({
+        status: 'idle',
+        result: { runId, values, receipt },
+        ...(port.settlement && { settlement: settledRecord }),
+      })
+    } catch (error) {
+      if (!current()) return
+      if (isShut(error))
+        store.setState({
+          status: 'idle',
+          failure: words(error),
+          result: undefined,
+        })
+      else
+        store.setState({
+          status: 'idle',
+          failure: `Lost contact with the run. ${words(error)}`,
+        })
+    }
+  }
+
+  const run = async (
+    options: RunOptions,
+    values: Values,
+    counts: boolean,
+    authorization?: ProgramAuthorization,
+    allowRequote = false,
+  ): Promise<void> => {
+    const { controller, current } = beginWatch()
     store.setState((s) => ({
       status: 'running',
       failure: undefined,
       uncertain: undefined,
+      ...(s.approval !== undefined && { approval: undefined }),
       starts: s.starts + (counts ? 1 : 0),
     }))
     let runId: string
     try {
-      runId = await port.start(options)
+      runId = await port.start(options, authorization)
     } catch (error) {
       if (!current()) return
+      const code = theoremErrorCode(error)
+      if (allowRequote && code && REQUOTE_CODES.has(code) && port.requestQuote) {
+        store.setState((s) => ({
+          starts: Math.max(0, s.starts - (counts ? 1 : 0)),
+        }))
+        try {
+          const fresh = await port.requestQuote(valuesOf(options))
+          if (!current()) return
+          if (fresh.kind === 'approval') {
+            store.setState({
+              status: 'idle',
+              failure: undefined,
+              approval: {
+                proposal: fresh.proposal,
+                values,
+                options: valuesOf(options),
+                program: fresh.program,
+              },
+            })
+            return
+          }
+          return run(options, values, counts, fresh.authorization, false)
+        } catch (quoteError) {
+          if (!current()) return
+          store.setState({ status: 'idle', failure: words(quoteError) })
+          return
+        }
+      }
       store.setState({
         status: 'idle',
         failure: words(error),
@@ -180,38 +357,162 @@ export function createRunner(
       })
       return
     }
-    try {
-      const { failure } = await port.settled(runId, controller.signal)
-      if (!current()) return
-      if (failure) {
-        store.setState({ status: 'idle', failure })
-        return
-      }
-      const receipt = await port.receipt(runId)
-      // An older run that answers late never takes the place of a newer one.
-      if (!current()) return
-      store.setState({ status: 'idle', result: { runId, values, receipt } })
-    } catch (error) {
-      if (!current()) return
-      if (isShut(error)) store.setState({ status: 'idle', failure: words(error), result: undefined })
-      else store.setState({ status: 'idle', failure: `Lost contact with the run. ${words(error)}` })
-    }
+    await settleRun(runId, values, controller, current)
   }
 
   return {
     store,
     set: (id: string, value: unknown) =>
       store.setState((s) => ({ values: { ...s.values, [id]: value } })),
-    /** One run of the values on screen, under an invocation of its own. Refused while a value is wrong. */
+    /** One run of the values on screen, under an invocation of its own. Refused while a value is wrong or an effect is unsettled. */
     async start(): Promise<void> {
-      const { values, status, uncertain } = store.getState()
+      const { values, status, uncertain, settlement } = store.getState()
+      if (hasUnsettledOutcome(settlement)) {
+        store.setState({ failure: UNSETTLED_RUN_MESSAGE })
+        return
+      }
       if (Object.keys(valueProblems(controls(), values)).length) return
       // A second press while it runs is the same request, not another run.
       if (status === 'running') return
+      const currentOptions = runOptions(controls(), values, '')
       // What may already have begun is asked for again as it was, before anything new.
-      if (uncertain && same(valuesOf(uncertain), valuesOf(runOptions(controls(), values, ''))))
+      if (uncertain && same(valuesOf(uncertain), valuesOf(currentOptions)))
         return run(uncertain, values, false)
-      await run(runOptions(controls(), values, crypto.randomUUID()), values, true)
+      const options = runOptions(controls(), values, crypto.randomUUID())
+      if (!port.authorize) return run(options, values, true)
+      const { current } = beginWatch()
+      store.setState((s) => ({
+        status: 'running',
+        failure: undefined,
+        ...(s.approval !== undefined && { approval: undefined }),
+      }))
+      try {
+        const decision = await port.authorize(valuesOf(options))
+        if (!current()) return
+        if (decision.kind === 'approval') {
+          store.setState({
+            status: 'idle',
+            approval: {
+              proposal: decision.proposal,
+              values,
+              options: valuesOf(options),
+              program: decision.program,
+            },
+          })
+          return
+        }
+        await run(options, values, true, decision.authorization, true)
+      } catch (error) {
+        if (!current()) return
+        store.setState({
+          status: 'idle',
+          failure: words(error),
+          ...(isShut(error) && { result: undefined }),
+        })
+      }
+    },
+    /** Human-only approval of the pending quote; refuses if inputs changed since quoting. */
+    async approve(): Promise<void> {
+      const state = store.getState()
+      const { approval, values, status, settlement } = state
+      if (!approval || approval.approving || status === 'running') return
+      if (hasUnsettledOutcome(settlement)) {
+        store.setState({ failure: UNSETTLED_RUN_MESSAGE })
+        return
+      }
+      if (Object.keys(valueProblems(controls(), values)).length) return
+      if (isApprovalStale(controls(), state)) {
+        store.setState({ failure: STALE_QUOTE_MESSAGE })
+        return
+      }
+      if (!port.approve) return
+      const { current } = beginWatch()
+      store.setState({
+        failure: undefined,
+        approval: { ...approval, approving: true },
+      })
+      let authorization: ProgramAuthorization
+      try {
+        authorization = await port.approve(approval.proposal)
+      } catch (error) {
+        if (!current()) return
+        store.setState((s) => ({
+          failure: words(error),
+          ...(s.approval && { approval: { ...s.approval, approving: false } }),
+        }))
+        return
+      }
+      if (!current()) return
+      // Re-verify inputs did not change while waiting on approval signing.
+      if (isApprovalStale(controls(), store.getState())) {
+        store.setState((s) => ({
+          failure: STALE_QUOTE_MESSAGE,
+          ...(s.approval && { approval: { ...s.approval, approving: false } }),
+        }))
+        return
+      }
+      const options: RunOptions = {
+        ...approval.options,
+        invocation_id: crypto.randomUUID(),
+      }
+      await run(options, approval.values, true, authorization, true)
+    },
+    /** Dismisses the pending quote without running. */
+    async decline(): Promise<void> {
+      const { approval } = store.getState()
+      if (!approval || approval.approving) return
+      try {
+        await port.decline?.(approval.proposal)
+        store.setState({ approval: undefined, failure: undefined })
+      } catch (error) {
+        store.setState({ failure: words(error) })
+      }
+    },
+    /** Re-reads the durable settlement record after a person resolves an uncertain effect. */
+    async refreshSettlement(): Promise<void> {
+      const { settlement } = store.getState()
+      if (!port.settlement || !settlement) return
+      try {
+        const next = await port.settlement(settlement.run_id)
+        store.setState((s) => ({
+          settlement: next,
+          ...(next?.settlement?.code === 'effect_resolved' && {
+            failure: undefined,
+          }),
+          ...(s.failure === UNSETTLED_RUN_MESSAGE &&
+            !hasUnsettledOutcome(next) && { failure: undefined }),
+        }))
+      } catch (error) {
+        store.setState({ failure: words(error) })
+      }
+    },
+    /** Resumes an interrupted run under Theorem's existing run id, never starting a second run. */
+    async resume(): Promise<void> {
+      const { settlement, values, status } = store.getState()
+      if (!port.resume || !settlement || status === 'running') return
+      const { controller, current } = beginWatch()
+      store.setState({ status: 'running', failure: undefined })
+      try {
+        await port.resume(settlement.run_id)
+      } catch (error) {
+        if (!current()) return
+        store.setState({ status: 'idle', failure: words(error) })
+        throw error
+      }
+      if (!current()) return
+      await settleRun(settlement.run_id, values, controller, current)
+    },
+    /** Checks a saved graph's latest run on mount so unsettled effects block retry across reloads. */
+    async syncLatest(runId: string): Promise<void> {
+      if (!port.settlement) return
+      const current = store.getState()
+      if (current.settlement?.run_id === runId || current.status === 'running')
+        return
+      const found = await port.settlement(runId).catch(() => undefined)
+      if (found && hasUnsettledOutcome(found))
+        store.setState((s) =>
+          s.settlement ? s : { settlement: found },
+        )
     },
     /** Stops watching. The run belongs to Theorem and goes on. */
     stop: () => {
@@ -221,7 +522,14 @@ export function createRunner(
     /** Puts away what was shown of a graph this person may no longer see. A run in progress stays its owner's. */
     forget: () => {
       watching?.abort()
-      store.setState({ status: 'idle', result: undefined, failure: undefined, uncertain: undefined })
+      store.setState((s) => ({
+        status: 'idle',
+        result: undefined,
+        failure: undefined,
+        uncertain: undefined,
+        ...(s.approval !== undefined && { approval: undefined }),
+        ...(s.settlement !== undefined && { settlement: undefined }),
+      }))
     },
     /** Values for controls that came since; what the person set stays. */
     adopt: () =>
@@ -229,6 +537,6 @@ export function createRunner(
   }
 }
 
-const valuesOf = ({ inputs, tweaks }: RunOptions): Values => ({ inputs, tweaks })
+const valuesOf = ({ inputs, tweaks }: RunOptions): RunInputs => ({ inputs, tweaks })
 
 export type Runner = ReturnType<typeof createRunner>

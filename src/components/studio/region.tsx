@@ -5,9 +5,17 @@
 import { useId, useMemo, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { FramePanel } from '@/components/coss/frame'
 import { Input } from '@/components/coss/input'
+import { EffectQuotes } from '@/components/program/effect-quotes'
 import { MediaImage, PrintImages } from '@/components/program/media-image'
-import { mediaValue, mixedValue } from '@/lib/program/media-contracts'
+import { RunSettlement } from '@/components/program/run-settlement'
+import type { JsonValue } from '@/lib/program/contracts'
+import {
+  hasUnsettledOutcome,
+  mediaValue,
+  mixedValue,
+} from '@/lib/program/media-contracts'
 import {
   NumberField,
   NumberFieldDecrement,
@@ -30,7 +38,13 @@ import type { Control, HostRegion } from '@/lib/studio/contract'
 import { nativeValue } from '@/lib/studio/native'
 import type { Native } from '@/lib/studio/native'
 import type { Paint, PlanNode, RenderPlan, Size, TextStyle } from '@/lib/studio/plan'
-import { isStale, shownOutput, valueProblems } from '@/lib/studio/runner'
+import {
+  STALE_QUOTE_MESSAGE,
+  isApprovalStale,
+  isStale,
+  shownOutput,
+  valueProblems,
+} from '@/lib/studio/runner'
 import type { Runner, RunnerState } from '@/lib/studio/runner'
 import { cn } from '@/lib/utils'
 import { Artwork, DRAWINGS_OFF, NativeBar } from './native'
@@ -345,6 +359,8 @@ export function StudioRegion({
   const byId = useMemo(() => new Map(controls.map((one) => [one.id, one])), [controls])
   const problems = valueProblems(controls, state.values)
   const running = state.status === 'running'
+  const unsettled = hasUnsettledOutcome(state.settlement)
+  const approvalStale = isApprovalStale(controls, state)
   const labels = useMemo(() => {
     const found = new Map<string, string>()
     const walk = (node: PlanNode) => {
@@ -447,7 +463,7 @@ export function StudioRegion({
                 focusableWhenDisabled
                 className="h-auto min-h-9 w-full wrap-anywhere whitespace-normal data-disabled:pointer-events-none data-disabled:opacity-50 pointer-coarse:min-h-11"
                 style={{ ...paintStyle(node.paint), ...textStyle(node.style) }}
-                disabled={arranging || held !== undefined || running || Object.keys(problems).length > 0}
+                disabled={arranging || held !== undefined || running || unsettled || Object.keys(problems).length > 0}
                 onClick={() => void runner.start()}
               >
                 {running ? 'Running…' : node.text || 'Run'}
@@ -542,24 +558,103 @@ export function StudioRegion({
       <div role="status" className="sr-only">
         {running ? 'Running' : state.result && !state.failure ? 'Finished' : ''}
       </div>
+      {!still && state.approval && (
+        <FramePanel
+          data-slot="studio-approval"
+          className="mx-4 mb-4 flex flex-col gap-2 border-separator bg-raised p-3 text-xs"
+        >
+          <p className="text-ink">{state.approval.proposal.what_changed}</p>
+          <EffectQuotes
+            quotes={state.approval.proposal.effects ?? []}
+            quoted={
+              state.approval.program
+                ? {
+                    program: state.approval.program,
+                    tweaks: state.approval.options.tweaks as Record<string, JsonValue>,
+                  }
+                : undefined
+            }
+          />
+          {state.approval.proposal.disclosures.map((disclosure) => (
+            <p key={disclosure.id}>{disclosure.text}</p>
+          ))}
+          <p className="text-ink-muted">Nothing has been sent.</p>
+          {approvalStale && (
+            <p role="status" className="text-ink">
+              {STALE_QUOTE_MESSAGE}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-1">
+            {approvalStale ? (
+              <Button
+                size="xs"
+                disabled={
+                  arranging ||
+                  held !== undefined ||
+                  running ||
+                  unsettled ||
+                  Object.keys(problems).length > 0
+                }
+                onClick={() => void runner.start()}
+              >
+                Get new quote
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                disabled={
+                  arranging ||
+                  held !== undefined ||
+                  running ||
+                  unsettled ||
+                  state.approval.approving ||
+                  Object.keys(problems).length > 0
+                }
+                onClick={() => void runner.approve()}
+              >
+                {state.approval.approving ? 'Approving…' : 'Approve and run'}
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={state.approval.approving}
+              onClick={() => void runner.decline()}
+            >
+              Decline
+            </Button>
+          </div>
+        </FramePanel>
+      )}
+      {!still && state.settlement && (
+        <div className="mx-4 mb-4 text-xs">
+          <RunSettlement
+            result={state.settlement}
+            onResume={() => runner.resume()}
+            onResolved={() => void runner.refreshSettlement()}
+          />
+        </div>
+      )}
       {state.failure && (
         <div role="alert" className="mx-4 mb-4 flex flex-wrap items-center gap-2 text-xs text-ink">
           <span className="min-w-0 flex-1 break-words">
             {state.failure}
             {state.uncertain && ' It may have started. Trying again asks for the same run.'}
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={arranging || held !== undefined}
-            onClick={() => {
-              // This goes as the run starts.
-              runButton.current?.focus()
-              void runner.start()
-            }}
-          >
-            Try again
-          </Button>
+          {!unsettled && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={arranging || held !== undefined}
+              onClick={() => {
+                // This goes as the run starts.
+                runButton.current?.focus()
+                void runner.start()
+              }}
+            >
+              Try again
+            </Button>
+          )}
         </div>
       )}
       {!still &&

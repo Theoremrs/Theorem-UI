@@ -134,6 +134,24 @@ const FAILED_RUN: ReadonlySet<string> = new Set([
 
 export const isLiveRun = (status: string | undefined) => status === 'running'
 
+/** Whether a provider request, or what it cost, is still unknown. */
+export function isOpenEffect(effect: ProgramEffect, running: boolean) {
+  if (effect.state === 'effect_unknown') return true
+  // Under way while the run is; left behind if the run died with it.
+  if (effect.state === 'dispatch_recorded') return !running
+  return effect.state === 'acknowledged' && effect.actualCostMicroUsd === null
+}
+
+/** Whether a run left an interrupted state or open provider request that must settle before retry. */
+export function hasUnsettledOutcome(result: RunResult | undefined) {
+  if (!result) return false
+  const running = isLiveRun(result.status)
+  return (
+    result.status === 'interrupted' ||
+    result.effects.some((effect) => isOpenEffect(effect, running))
+  )
+}
+
 /** Over without success. `finished` and a parked question are neither. */
 export const isFailedRun = (status: string | undefined) =>
   status !== undefined && FAILED_RUN.has(status)

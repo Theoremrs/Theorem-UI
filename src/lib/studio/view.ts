@@ -17,8 +17,9 @@ import { bindingsOf, patchControl } from './interface'
 import { usePicks } from './picks'
 import type { Pick } from './picks'
 import { compilePlan } from './plan'
+import { hasUnsettledOutcome } from '@/lib/program/media-contracts'
 import type { Runner } from './runner'
-import { shownOutput } from './runner'
+import { UNSETTLED_RUN_MESSAGE, shownOutput } from './runner'
 import type { Session } from './session'
 
 /** The properties of a layer an alternative may set. Everything else is the editor's. */
@@ -160,6 +161,8 @@ export function openStudioView(view: OpenView): TrackedView {
       if (control.kind !== 'action') throw new Error(`"${name}" is not something to press.`)
       const held = view.held()
       if (held) throw new Error(held)
+      if (hasUnsettledOutcome(runner.store.getState().settlement))
+        throw new Error(UNSETTLED_RUN_MESSAGE)
       await runner.start()
     }
     return stateOf(control)

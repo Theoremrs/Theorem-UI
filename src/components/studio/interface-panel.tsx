@@ -159,6 +159,12 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
   const natives = useNatives(held.controls)
   const standing = useStanding(held.program, held.controls, { data: saved, error: undefined, isPending: false })
   const blocked = settled ? standing.held : 'Saving the graph…'
+  const design = mode === 'design'
+  const viewHeld = instead
+    ? 'Nothing runs while versions are compared.'
+    : design
+      ? 'Switch to Use to run this interface.'
+      : blocked
 
   const drawn = useMemo(() => {
     try {
@@ -174,9 +180,9 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
   const plan = drawn.plan ?? lastPlan
 
   const [viewId, setViewId] = useState<string>()
-  const latest = useRef({ held, plan, blocked, natives })
+  const latest = useRef({ held, plan, viewHeld, natives })
   useEffect(() => {
-    latest.current = { held, plan, blocked, natives }
+    latest.current = { held, plan, viewHeld, natives }
   })
   const digest = state.base?.digest
   useEffect(() => {
@@ -194,7 +200,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
       runner,
       natives: () => latest.current.natives,
       session,
-      held: () => latest.current.blocked,
+      held: () => latest.current.viewHeld,
     })
     setViewId(open.viewId)
     return open.untrack
@@ -255,7 +261,6 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     () => (program ? exposables(program) : { offered: [], withheld: [] }),
     [program],
   )
-  const design = mode === 'design'
   const comesFrom = (layer: string) => {
     const own = held.controls.find(({ node }) => node === layer)
     if (!own || own.kind === 'action') return undefined

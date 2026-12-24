@@ -95,9 +95,29 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
     emit('finished', result.runId)
   }, [emit, result])
 
-  const now = useRef({ held: standing.held, natives })
+  // A newer save elsewhere is offered, never taken: the page names one revision. It can be
+  // seen in this place first, with the values and the result that are here.
+  const write = useOwnSettings(view)
+  const newer = useQuery({
+    queryKey: studioKeys.newer(id, digest),
+    queryFn: async () => {
+      const store = studioInterfaces.current
+      const head = await store.head(id)
+      return head && head.digest !== digest ? { digest: head.digest, held: await store.edit(await store.read(head.digest)) } : null
+    },
+    enabled: canEdit && write !== undefined,
+  }).data
+  const [seen, setSeen] = useState<string>()
+  const seeing = newer && write && seen === newer.digest ? newer : undefined
+  const viewHeld = seeing
+    ? 'Nothing runs in the preview until you use it on this page.'
+    : arranging
+      ? 'Finish arranging the page to run this interface.'
+      : standing.held
+
+  const now = useRef({ held: viewHeld, natives })
   useEffect(() => {
-    now.current = { held: standing.held, natives }
+    now.current = { held: viewHeld, natives }
   })
   const [viewId, setViewId] = useState<string>()
   useEffect(() => {
@@ -136,21 +156,6 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       }),
     ).then((put) => setSaid(put ? `${label} is in your message.` : 'Open a conversation to point at things in a message.'))
   }
-
-  // A newer save elsewhere is offered, never taken: the page names one revision. It can be
-  // seen in this place first, with the values and the result that are here.
-  const write = useOwnSettings(view)
-  const newer = useQuery({
-    queryKey: studioKeys.newer(id, digest),
-    queryFn: async () => {
-      const store = studioInterfaces.current
-      const head = await store.head(id)
-      return head && head.digest !== digest ? { digest: head.digest, held: await store.edit(await store.read(head.digest)) } : null
-    },
-    enabled: canEdit && write !== undefined,
-  }).data
-  const [seen, setSeen] = useState<string>()
-  const seeing = newer && write && seen === newer.digest ? newer : undefined
 
   return (
     <div className="flex min-w-0 flex-col">
