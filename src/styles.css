@@ -3900,6 +3900,14 @@
   display: flex;
 }
 
+/* A file's name is the card's title: the field that renames it comes up when the card is pointed at or holds
+   focus (and stays for a file with no name, where its placeholder asks for one), so the name is not said twice. */
+@media (hover: hover) {
+  .page-kind__view[data-kind='attachment']:not(:hover, :focus-within) .page-file-name:not(:placeholder-shown) {
+    opacity: 0;
+  }
+}
+
 /* A diagram block with nothing in it asks for the diagram instead of showing an empty box. */
 .page-code[data-language='mermaid']:empty::before {
   content: 'Write a diagram, for example  graph TD; A --> B';

@@ -1070,6 +1070,41 @@ async function findBarFits(size, scheme) {
 }
 
 /** The blocks' looks: each on notes made for it, so they go on their own, before the widths (the phone's checks use the note those build). */
+/** A file's card shows its name once; the field that renames it comes up when the card is pointed at. */
+async function fileCard(size, scheme) {
+  const tag = `${size.name} ${scheme}`
+  const { editable } = await newNote()
+  await look(size, scheme)
+  await editable.click()
+  await page.keyboard.type('A file', { delay: 10 })
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/file', { delay: 40 })
+  await page.locator('.ec-popover [role="option"][data-active]').first().waitFor({ timeout: 8000 })
+  const chooser = page.waitForEvent('filechooser', { timeout: 15_000 })
+  await page.keyboard.press('Enter')
+  await (await chooser).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('some words in a file') })
+  const card = page.locator('.page-kind__view[data-kind="attachment"]:visible').first()
+  await card.waitFor({ timeout: 60_000 })
+  await page.getByText('text/plain').locator('visible=true').first().waitFor({ timeout: 60_000 })
+  // The caret goes back to the line above the card (the field a new file's card may hold focus in is left).
+  await page.getByText('A file', { exact: true }).locator('visible=true').first().click()
+  await page.mouse.move(2, 2)
+  await page.waitForTimeout(600)
+  const painted = () => card.evaluate((el) => {
+    const shown = (n) => { for (let e = n; e && e !== el.parentElement; e = e.parentElement) { const c = getComputedStyle(e); if (c.display === 'none' || c.visibility === 'hidden' || Number(c.opacity) === 0) return false } return true }
+    const named = [...el.querySelectorAll('*')].filter((n) => n.children.length === 0 && n.textContent.trim() === 'notes.txt' && shown(n))
+    const field = el.querySelector('input')
+    return { text: named.length, field: field !== null && field.value === 'notes.txt' && shown(field) }
+  })
+  const rest = await painted()
+  check(`15 a file card shows its name once at rest (${tag})`, rest.text + (rest.field ? 1 : 0) === 1, JSON.stringify(rest))
+  await card.hover()
+  await page.waitForTimeout(500)
+  const pointed = await painted()
+  check(`15 the field that renames the file is there when the card is pointed at (${tag})`, pointed.field, JSON.stringify(pointed))
+  await shot('15-file-card', size, scheme)
+}
+
 async function looks() {
   await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -1309,6 +1344,12 @@ if (wanted('slides')) {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
   for (const size of SIZES.filter((size) => size.name !== '1728')) for (const scheme of SCHEMES) await slideHandle(size, scheme)
+}
+if (wanted('file')) {
+  await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
+  for (const scheme of SCHEMES) await fileCard(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme)
 }
 if (wanted('looks')) await looks()
 if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()

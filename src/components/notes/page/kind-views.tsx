@@ -501,7 +501,7 @@ function AttachmentView({
           value={name}
           label="File name"
           placeholder="Name this file"
-          className="text-xs text-ink-muted"
+          className="page-file-name text-xs text-ink-muted"
           onCommit={(next) => write({ name: next === '' ? null : next })}
         />
       )}
