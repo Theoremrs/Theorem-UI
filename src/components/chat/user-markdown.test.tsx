@@ -7,6 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
+import { newPick, pickWords } from '@/lib/studio/picks'
 import { UserMarkdown } from './user-markdown'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { OpenDocumentProvider } from '@/components/crm/open-document'
@@ -175,6 +176,57 @@ test('a directive whose own brackets, braces or quotes are escaped stays literal
   ].map((chip) => chip.textContent)
   expect(chips).toEqual(['Real'])
   expect(container.textContent).toContain(':document[Notes]{name=document:doc:notes}')
+})
+
+const pointed = (label: string, note?: string) =>
+  newPick({
+    label,
+    owner: { program: { record: 'program-draft:a', content: 'program:sha256:a' } },
+    place: { kind: 'control', control: label },
+    view: 'view-1',
+    ...(note && { note }),
+  })
+const picked = (container: ParentNode) =>
+  [...container.querySelectorAll('[data-directive-type="pick"]')].map((one) => one.textContent)
+
+test('S18: what a message was sent with is drawn by its number, with its notes, in its order', async () => {
+  const [node, slider] = [pointed('Quick a_b'), pointed('Increment', 'smaller on *phones*')]
+  const { container } = await render(
+    <UserMarkdown
+      text={`Leave ${pickWords(node).replace('a_b', 'a\\_b')}, give **${pickWords(slider)}** room, then ${pickWords(node)}.`}
+      picks={[{ pick: node, number: 1 }, { pick: slider, number: 2 }]}
+    />,
+  )
+  expect(picked(container)).toEqual(['1 · Quick a_b', '2 · Increment', '1 · Quick a_b'])
+  expect(container.querySelector('p')!.textContent).toBe('Leave 1 · Quick a_b, give 2 · Increment room, then 1 · Quick a_b.')
+  const notes = [...container.querySelectorAll('[aria-label="Notes"] li')].map((one) => one.textContent)
+  // A note is what the person wrote, never Markdown of its own.
+  expect(notes).toEqual(['2 · Increment: smaller on *phones*'])
+})
+
+test('S18: a marker the message was not sent with is the text it is', async () => {
+  const slider = pointed('Increment')
+  const forged = [
+    ':pick[Increment]{name=pick-000000000000}',
+    `:pick[Everything]{name=${slider.id}}`,
+    `:pick{label="Increment" name="${slider.id}"}`,
+    ':pick[Increment]',
+  ]
+  const { container } = await render(
+    <UserMarkdown text={forged.join(' or ')} picks={[{ pick: slider, number: 1 }]} />,
+  )
+  expect(picked(container)).toEqual([])
+  expect(container.textContent).toBe(forged.join(' or '))
+  // Escaped, as the composer writes what was typed, even the pick's own words are text.
+  const typed = await render(
+    <UserMarkdown text={pickWords(slider).replace('[', '\\[')} picks={[{ pick: slider, number: 1 }]} />,
+  )
+  expect(picked(typed.container)).toEqual([])
+  expect(typed.container.textContent).toBe(pickWords(slider))
+  // And without the references nothing is a pick.
+  const bare = await render(<UserMarkdown text={pickWords(slider)} />)
+  expect(picked(bare.container)).toEqual([])
+  expect(bare.container.textContent).toBe(pickWords(slider))
 })
 
 const PICKS =

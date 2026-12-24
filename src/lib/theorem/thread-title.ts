@@ -3,6 +3,8 @@ import { useAuiState } from '@assistant-ui/react'
 import { create } from 'zustand'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import { decodeString } from 'micromark-util-decode-string'
+import { directiveLabels } from '@/components/chat/composer-directive-text'
 import type { Theorem } from './client'
 
 export function isUntitledTitle(title: string | undefined): boolean {
@@ -28,7 +30,8 @@ export function threadTitle(
 }
 
 function titleFrom(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim()
+  // A title is plain words: the message's Markdown escapes are not among them.
+  const line = decodeString(directiveLabels(text)).replace(/\s+/g, ' ').trim()
   if (line.length <= 60) return line || 'New chat'
   const cut = line.slice(0, 60)
   const space = cut.lastIndexOf(' ')

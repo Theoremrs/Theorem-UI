@@ -39,6 +39,7 @@ import type { RefreshCursor } from './conversation-refresh'
 import type { ReactNode } from 'react'
 import { toastManager } from '@/components/coss/toast'
 import { useComposerReferences } from '@/components/chat/composer-references'
+import { turnReferences } from '@/components/chat/sent-picks'
 import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning, webTurnOptions } from '@/components/chat/composer-tools'
 import { skillTurnOptions } from './skill-selection'
 import { connectionTurnOptions } from './tool-selection'
@@ -1113,7 +1114,7 @@ function useTheoremThreadRuntime() {
           const recipient = agentTurnOptions(existingId ?? localId, localId)
           const draft = recipientDraftKey(localId, recipient.agent ?? null)
           const composerRefs = given ?? (options.runConfig.custom?.theoremRunInput === true
-            ? [] : useComposerReferences.getState().forDraft(draft))
+            ? [] : turnReferences(useComposerReferences.getState().forDraft(draft), options.messages.at(-1)))
           const inSpaces =
             typeof window !== 'undefined' &&
             window.location.pathname.startsWith('/spaces')

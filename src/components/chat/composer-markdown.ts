@@ -2,13 +2,15 @@
 // punctuation according to the surrounding document. Theorem's tool picker
 // uses assistant-ui's :tool[name] directive protocol inside that document, the
 // + menu's Skills its :skill[title]{name=id}, and the @ list its
-// :record[title]{name=id} and :document[title]{name=id}.
+// :record[title]{name=id} and :document[title]{name=id}. A thing pointed at is
+// :pick[label]{name=id}, and only the words of a pick that was made are one.
 import { Fragment } from '@milkdown/kit/prose/model'
 import type { Node } from '@milkdown/kit/prose/model'
 import type { Serializer } from '@milkdown/kit/transformer'
 import type { Text } from 'mdast'
 import { defaultHandlers } from 'mdast-util-to-markdown'
 import type { Handle } from 'mdast-util-to-markdown'
+import { isPickWords, unescaped } from './composer-directive-text'
 
 /**
  * Preserve the document's meaning when it is sent or reopened for editing.
@@ -38,6 +40,10 @@ export const serializeComposerText: Handle = (
       .replace(/:skill\\\[([^\]\n]{1,256})\]/gu, ':skill[$1]')
       // An @ pick is `:record[title]{name=id}` or `:document[title]{name=id}`.
       .replace(/:(record|document)\\\[([^\]\n]{1,1024})\]/gu, ':$1[$2]')
+      // Typed text in the same shape names no pick, so it keeps its escape.
+      .replace(/:pick\\\[[^\]\n]{1,1024}\]\{name=([^}\n]{1,64})\}/gu, (typed, id: string) =>
+        isPickWords(unescaped(typed), id) ? typed.replace('\\[', '[') : typed,
+      )
   )
 }
 

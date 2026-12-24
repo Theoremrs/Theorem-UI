@@ -4,11 +4,12 @@ import type { Root, Text } from 'mdast'
 import { decodeString } from 'micromark-util-decode-string'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useMemo } from 'react'
 import type { HTMLAttributes, MouseEvent } from 'react'
-import type { Plugin } from 'unified'
+import type { PluggableList, Plugin } from 'unified'
 import { SKIP, visit } from 'unist-util-visit'
 import { createDirectiveText } from '@/components/assistant-ui/elements/directive-text'
+import { Badge } from '@/components/coss/badge'
 import {
   InlineCode,
   MARKDOWN_REMARK,
@@ -19,6 +20,8 @@ import {
 import { useOpenDocumentHandler } from '@/components/crm/open-document'
 import { parseRecordItemId } from '@/components/records/model'
 import { appearancePair } from '@/lib/appearance-policy'
+import { pickWords } from '@/lib/studio/picks'
+import type { SentPick } from '@/lib/studio/picks'
 
 const DOCUMENT_MENTION = 'document:'
 
@@ -74,6 +77,28 @@ const ToolText = createDirectiveText(defaultDirectiveFormatter, {
     ) : undefined,
 })
 
+/** The picks the message was sent with, for the chips that name them. */
+const SentPicks = createContext<ReadonlyArray<SentPick>>([])
+
+/** A thing the message points at, by its number there, as the composer draws it. */
+function PickChip({ id }: { id: string }) {
+  const sent = useContext(SentPicks).find(({ pick }) => pick.id === id)
+  if (!sent) return null
+  const { number, pick } = sent
+  return (
+    <Badge
+      variant="secondary"
+      data-slot="directive-text-chip"
+      data-directive-type="pick"
+      data-pick={id}
+      data-number={number}
+      className="aui-directive-chip items-baseline px-1.5 py-0.5 text-[13px] leading-none"
+    >
+      {number} · {pick.label}
+    </Badge>
+  )
+}
+
 /** The inside of a JSON string, as assistant-ui writes a quoted label or id. */
 const QUOTED = String.raw`(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4})){1,1024}`
 
@@ -82,7 +107,7 @@ const QUOTED = String.raw`(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}
  * Each group is a title or id; everything outside the groups is syntax.
  */
 const USER_DIRECTIVE = new RegExp(
-  String.raw`:tool\[([\p{L}\p{N}_.:/-]{1,1024})\]|:skill\[([^\]\n]{1,256})\](?:\{name=([^}\n]{1,1024})\})?|:(?:record|document|pick)(?:\[([^\]\n]{1,1024})\](?:\{name=([^}\n]{1,1024})\})?|\{label="(${QUOTED})"(?: name="(${QUOTED})")?\})`,
+  String.raw`:tool\[([\p{L}\p{N}_.:/-]{1,1024})\]|:skill\[([^\]\n]{1,256})\](?:\{name=([^}\n]{1,1024})\})?|:pick\[([^\]\n]{1,1024})\]\{name=(?<pick>[^}\n]{1,64})\}|:(?:record|document)(?:\[([^\]\n]{1,1024})\](?:\{name=([^}\n]{1,1024})\})?|\{label="(${QUOTED})"(?: name="(${QUOTED})")?\})`,
   'dgu',
 )
 
@@ -124,7 +149,7 @@ function decodeWithSource(raw: string) {
 }
 
 /** Parse Markdown first: directive-looking code and link labels stay their own text. */
-const remarkUserTools: Plugin<[], Root> = () => (tree, file) => {
+const remarkUserTools: Plugin<[ReadonlyArray<SentPick>], Root> = (picks) => (tree, file) => {
   const source = String(file)
   visit(tree, (node, index, parent) => {
     if (node.type === 'link' || node.type === 'linkReference') return SKIP
@@ -162,6 +187,9 @@ const remarkUserTools: Plugin<[], Root> = () => (tree, file) => {
       if (!plain) continue
       // A literal Markdown link example is not an instruction to use a tool.
       if (node.value[to] === '(') continue
+      // Nor is a marker the message was not sent with a thing it points at.
+      const id = match.groups?.pick
+      if (id && !picks.some(({ pick }) => match[0] === pickWords(pick))) continue
       if (from > cursor)
         parts.push({ type: 'text', value: node.value.slice(cursor, from) })
       parts.push({
@@ -169,7 +197,7 @@ const remarkUserTools: Plugin<[], Root> = () => (tree, file) => {
         value: match[0],
         data: {
           hName: 'span',
-          hProperties: { 'data-user-directive': match[0] },
+          hProperties: id ? { 'data-user-pick': id } : { 'data-user-directive': match[0] },
         },
       })
       cursor = to
@@ -211,6 +239,8 @@ const components: Components = {
 
   span: ({ node, children, ...props }) => {
     const directive = node?.properties['data-user-directive']
+    const pick = node?.properties['data-user-pick']
+    if (typeof pick === 'string') return <PickChip id={pick} />
     return typeof directive === 'string' ? (
       <ToolText text={directive} />
     ) : (
@@ -226,23 +256,37 @@ const components: Components = {
   ),
 }
 
-const HUMAN_REMARK = [...MARKDOWN_REMARK, remarkUserTools]
+const NO_PICKS: ReadonlyArray<SentPick> = []
 const HUMAN_REHYPE = markdownRehype('human')
 
 /**
  * The person's sent turn: the reply's elements and math in their own voice
- * (Manrope at their own line), with chips for their tool, skill and @ picks.
+ * (Manrope at their own line), with chips for their tool, skill and @ picks,
+ * and for the things on screen it was sent with (`picks`), whose notes follow it.
  */
-export function UserMarkdown({ text }: { text: string }) {
+export function UserMarkdown({ text, picks = NO_PICKS }: { text: string; picks?: ReadonlyArray<SentPick> }) {
+  const remark = useMemo<PluggableList>(() => [...MARKDOWN_REMARK, [remarkUserTools, picks]], [picks])
+  const notes = picks.filter(({ pick }) => pick.note)
   return (
-    <div className="aui-user-markdown whitespace-normal">
-      <ReactMarkdown
-        remarkPlugins={HUMAN_REMARK}
-        rehypePlugins={HUMAN_REHYPE}
-        components={components}
-      >
-        {preprocessMarkdown(text)}
-      </ReactMarkdown>
-    </div>
+    <SentPicks value={picks}>
+      <div className="aui-user-markdown whitespace-normal">
+        <ReactMarkdown
+          remarkPlugins={remark}
+          rehypePlugins={HUMAN_REHYPE}
+          components={components}
+        >
+          {preprocessMarkdown(text)}
+        </ReactMarkdown>
+        {notes.length > 0 && (
+          <ul aria-label="Notes" className="mt-2 flex flex-col gap-1 border-t border-separator pt-2 text-xs text-ink-muted">
+            {notes.map(({ number, pick }) => (
+              <li key={pick.id}>
+                {number} · {pick.label}: {pick.note}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </SentPicks>
   )
 }

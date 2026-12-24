@@ -18,6 +18,10 @@ export const COMPOSER_INSERT = 'theorem:composer-insert'
 /** The event a control dispatches on the editor to paste text at the caret. */
 export const COMPOSER_PASTE = 'theorem:composer-paste'
 
+/** The event a control dispatches on the editor to take a pick's words out of
+ the draft. An editor that did so cancels it. */
+export const COMPOSER_REMOVE_PICK = 'theorem:composer-remove-pick'
+
 /** The composer wrapper an element belongs to, whichever editor is mounted. */
 const editorIn = (from: Element | null) =>
   from
@@ -48,4 +52,18 @@ export function pasteInComposer(from: Element | null, text: string) {
       new CustomEvent(COMPOSER_PASTE, { detail: text, cancelable: true }),
     )
   return took ? editor.querySelector<HTMLElement>(CARET_TARGET) : null
+}
+
+/**
+ * Takes every mention of a pick out of the draft, as one step a person can
+ * undo. False when the draft has no editor that could.
+ */
+export function removePickInComposer(from: Element | null, pick: string) {
+  const editor = editorIn(from)
+  return (
+    !!editor &&
+    !editor.dispatchEvent(
+      new CustomEvent(COMPOSER_REMOVE_PICK, { detail: pick, cancelable: true }),
+    )
+  )
 }

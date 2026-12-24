@@ -29,6 +29,7 @@ import { recordItemId, recordTitle } from '@/components/records/model'
 import { useDataModel } from '@/components/records/queries'
 import { create } from 'zustand'
 import { usePicks } from '@/lib/studio/picks'
+import { unescaped } from './composer-directive-text'
 import { picksIn, withPicks } from './composer-picks'
 import { referenceKey, useComposerReferences } from './composer-references'
 import type { ComposerReference } from './composer-references'
@@ -252,9 +253,6 @@ export function switchMentionConversation(from: string, to: string) {
   setAside.delete(to)
   useMentionCites.setState({ byKey: back })
 }
-
-/** The editor keeps Markdown, which escapes punctuation such as `_` in a title. */
-const unescaped = (text: string) => text.replace(/\\([!-/:-@[-`{-~])/gu, '$1')
 
 const WORD = /[\p{L}\p{N}_]/u
 

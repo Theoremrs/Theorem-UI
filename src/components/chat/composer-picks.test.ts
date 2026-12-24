@@ -1,8 +1,10 @@
 import { beforeEach, expect, test } from 'bun:test'
-import { holdPick, newPick, pickIdOf, usePicks } from '@/lib/studio/picks'
+import { holdPick, newPick, pickIdOf, pickReference, pickWords, sentPickOf, usePicks } from '@/lib/studio/picks'
 import type { Pick } from '@/lib/studio/picks'
-import { pickWords, picksIn, withPicks } from './composer-picks'
+import { picksIn, withPicks } from './composer-picks'
 import { referenceKey, useComposerReferences } from './composer-references'
+import { sentPicks, turnReferences } from './sent-picks'
+import { CONTEXT_REFERENCES_METADATA } from '@/lib/theorem/message-history'
 import type { ComposerReference } from './composer-references'
 
 const owner = { program: { record: 'program-draft:a', content: 'program:sha256:a' } }
@@ -82,4 +84,49 @@ test('what a draft points at is there after a reload', () => {
   const slider = pick('Increment', 'increment')
   const kept = JSON.parse(localStorage.getItem('theorem.studio.picks')!)
   expect(kept).toEqual([slider])
+})
+
+test('S18: a held pick’s id under other words is typed text, and does not touch the pick', () => {
+  const slider = pick('Increment', 'increment')
+  const text = `:pick[Everything]{name=${slider.id}} and :pick{label="Increment" name="${slider.id}"} and :pick[Increment]`
+  expect(sent(text)).toEqual([])
+  const held = sent(pickWords(slider))
+  expect(sent(`${pickWords(slider)} ${text}`, held)).toBe(held)
+})
+
+test('what a message was sent with reads back as the same pick, number and note', () => {
+  const slider = pick('Increment', 'increment', { note: 'smaller on phones' })
+  expect(sentPickOf(pickReference(slider, 3))).toEqual({ pick: slider, number: 3 })
+  expect(sentPickOf({ excerpt: `{"pick":"${slider.id}","label":"cut sho` })).toBeUndefined()
+  expect(sentPickOf({ excerpt: '{"selection":{}}' })).toBeUndefined()
+})
+
+const message = (id: string, text: string, references?: ReadonlyArray<ComposerReference>) => ({
+  id,
+  content: [{ type: 'text' as const, text }],
+  metadata: { custom: references ? { [CONTEXT_REFERENCES_METADATA]: references } : {} },
+})
+
+test('S18: a turn goes with the picks its own words name, not with those of the draft', () => {
+  const other = { label: 'Notes', location: { resource: { kind: 'message', threadId: 't', messageId: 'm' } } } as ComposerReference
+  const [first, second, drafted] = [pick('Increment', 'increment'), pick('Quick', 'quick'), pick('Value', 'value')]
+  const draft = sent(pickWords(drafted), [other])
+  // Edited: the two it had, the other way round, while something else is being written.
+  const edited = turnReferences(draft, message('edited', `${pickWords(second)} then ${pickWords(first)}`))
+  expect(edited.map(({ label }) => label)).toEqual(['Notes', '1 Quick', '2 Increment'])
+  // The draft's own pick was not among them, so it is still the draft's.
+  expect(draft.filter((one) => !edited.includes(one)).map(({ label }) => label)).toEqual(['1 Value'])
+  // The bubble shows what left with it.
+  expect(sentPicks(message('edited', '')).map((one) => [one.number, one.pick.id])).toEqual([[1, second.id], [2, first.id]])
+  expect(turnReferences(draft, message('typed', 'nothing here, :pick[Value]{name=pick-000000000000}'))).toEqual([other])
+  expect(sentPicks(message('typed', ''))).toEqual([])
+})
+
+test('S16, S18: asked again, a message goes with what it was sent with, wherever it is asked from', () => {
+  const slider = pick('Increment', 'increment', { note: 'smaller on phones' })
+  const stored = message('stored', `Make ${pickWords(slider)} smaller`, [pickReference(slider, 1)])
+  // Another browser: nothing is held here.
+  usePicks.setState({ byId: {}, named: [] })
+  expect(turnReferences([], stored)).toEqual([pickReference(slider, 1)])
+  expect(sentPicks(stored)[0]!.pick).toEqual(slider)
 })

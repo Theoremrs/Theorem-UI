@@ -9,6 +9,7 @@ import {
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import { Schema } from '@milkdown/kit/prose/model'
 import { composerSerializer } from './composer-markdown'
+import { holdPick, newPick, pickWords } from '@/lib/studio/picks'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { ComposerEditor } from './composer-editor'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
@@ -204,4 +205,24 @@ test('serialization reuses only an unchanged paragraph prefix, including for car
   const custom = composerSerializer((doc) => doc.textContent + '\n')
   expect(custom(draft())).toBe('originallast\n')
   expect(custom(draft(original, paragraph('new')))).toBe('originalnew\n')
+})
+
+test('S18: the words of a pick keep their syntax when sent; typed text in that shape stays typed text', async () => {
+  const made = newPick({
+    label: 'Row a_b *c*',
+    owner: { program: { record: 'program-draft:a', content: 'program:sha256:a' } },
+    place: { kind: 'control', control: 'row' },
+    view: 'view-1',
+  })
+  holdPick(made)
+  const typed = `:pick[Increment]{name=pick-000000000000} and :pick[Other]{name=${made.id}}`
+  const payload = await appendAndSend('Widen', ` ${pickWords(made)}, not ${typed}`)
+  expect(payload).toStartWith('Widen :pick[')
+  expect(payload.match(/:pick\[/gu)).toHaveLength(1)
+  expect(payload.match(/:pick\\\[/gu)).toHaveLength(2)
+  // Read as Markdown, both are the words that were written.
+  const paragraph = fromMarkdown(payload).children[0]
+  expect(paragraph?.type === 'paragraph' && paragraph.children[0]).toMatchObject({
+    value: `Widen ${pickWords(made)}, not ${typed}`,
+  })
 })

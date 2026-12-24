@@ -5,24 +5,24 @@
 // message, so moving, pasting, deleting and undoing words are all that is ever
 // needed to reorder, copy, drop and bring back what a message points at. Text
 // that only looks like a marker names no pick and carries none.
-import { defaultDirectiveFormatter } from '@assistant-ui/react'
 import {
   holdPick,
   pickIdOf,
   pickReference,
+  pickWords,
 } from '@/lib/studio/picks'
 import type { Pick } from '@/lib/studio/picks'
-import { findDirectives } from './composer-directive-text'
+import { findDirectives, unescaped } from './composer-directive-text'
 import type { ComposerReference } from './composer-references'
 
-const unescaped = (text: string) => text.replace(/\\([!-/:-@[-`{-~])/gu, '$1')
-
-/** The picks `text` names, once each, in its order. An id nobody made is not one. */
+/** The picks `text` names in their exact words, once each, in its order. */
 export function picksIn(text: string, byId: Readonly<Record<string, Pick>>): Array<Pick> {
-  const ids = new Set(
-    findDirectives(unescaped(text)).flatMap(({ type, id }) => (type === 'pick' && id ? [id] : [])),
-  )
-  return [...ids].flatMap((id) => (Object.hasOwn(byId, id) ? [byId[id]!] : []))
+  const plain = unescaped(text)
+  const named = findDirectives(plain).flatMap(({ type, id, from, to }) => {
+    const pick = type === 'pick' && id && Object.hasOwn(byId, id) ? byId[id] : undefined
+    return pick && plain.slice(from, to) === pickWords(pick) ? [pick] : []
+  })
+  return [...new Set(named)]
 }
 
 /**
@@ -49,14 +49,6 @@ export function withPicks(
     )
   return same ? held : next
 }
-
-/** The words a pick is in a message. */
-export const pickWords = (pick: Pick) =>
-  defaultDirectiveFormatter.serialize({
-    id: pick.id,
-    type: 'pick',
-    label: pick.label,
-  })
 
 /** The composer a person can see; the conversation stays mounted, hidden, behind other modes. */
 function shownComposer(): Element | undefined {

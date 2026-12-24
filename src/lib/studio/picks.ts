@@ -68,6 +68,32 @@ export function pickIdOf(reference: { excerpt?: string | null }): string | undef
   return /^\{"pick":"(pick-[0-9a-f]{12})"/.exec(reference.excerpt ?? '')?.[1]
 }
 
+/** A pick as a message was sent with it: its number there, and the note it had. */
+export interface SentPick {
+  pick: Pick
+  number: number
+}
+
+/** Reads back what {@link pickReference} wrote. A reference to anything else is not a pick. */
+export function sentPickOf(reference: { excerpt?: string | null }): SentPick | undefined {
+  if (!pickIdOf(reference)) return undefined
+  try {
+    const { pick: id, number, label, owner, place, scope, note, evidence } = JSON.parse(reference.excerpt!)
+    if (!Number.isInteger(number) || typeof label !== 'string' || !place?.kind || !owner?.program?.content)
+      return undefined
+    return {
+      number,
+      pick: { id, label, owner, place, scope, view: evidence?.view ?? '', ...(note && { note }) },
+    }
+  } catch {
+    // The engine shortens an excerpt that is too long, and what is left names nothing.
+    return undefined
+  }
+}
+
+/** The words a pick is in a message. No others name it: they are only what someone wrote. */
+export const pickWords = ({ id, label }: Pick) => `:pick[${label}]{name=${id}}`
+
 /** A pick as the turn carries it, numbered by its place in the message. */
 export function pickReference(pick: Pick, number: number): TheoremContextReference {
   const { id, label, owner, place, scope, view, note } = pick
@@ -135,6 +161,12 @@ function keep(byId: Record<string, Pick>) {
 }
 
 export const holdPick = (pick: Pick) => keep({ ...usePicks.getState().byId, [pick.id]: pick })
+
+/** The pick held here under `id`. An id nobody made has none. */
+export function heldPick(id: string | undefined): Pick | undefined {
+  const { byId } = usePicks.getState()
+  return id !== undefined && Object.hasOwn(byId, id) ? byId[id] : undefined
+}
 
 export function patchPick(
   id: string,

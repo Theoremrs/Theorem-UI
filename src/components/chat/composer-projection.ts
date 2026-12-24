@@ -15,7 +15,7 @@
 // what replaces serializing the draft with a caret stand-in: a caret is a typed
 // position, and its offset in the composer's text is read from here.
 import { CHECKED_ATTR, checkedFlags, textLines } from './composer-registration'
-import { findDirectives } from './composer-directive-text'
+import { composerDirectives } from './composer-directive-text'
 
 /** A mark over a block's text, as the binding reports it. */
 export interface ProjectionMark {
@@ -87,7 +87,7 @@ interface Piece {
  * character landed. A directive run is written as it is: its brackets are its
  * syntax, and the model and the message carry the same bytes. */
 function literal(text: string, at: number): Piece {
-  const directives = findDirectives(text).filter(
+  const directives = composerDirectives(text).filter(
     // A directive is a whole word of the draft: the app writes one, and text
     // that merely looks like syntax after a bracket or before `(` stays text
     // (that is what a person typing `:tool\[x\](url)` meant).

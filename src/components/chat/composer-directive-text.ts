@@ -7,6 +7,10 @@
 // verbatim, not escaped), and the composer plugin needs the same regex. Keeping
 // it here is what lets the projection run without a ProseMirror in the module
 // graph.
+import { heldPick, pickWords } from '@/lib/studio/picks'
+
+/** What Markdown reads `text` as: the editor's Markdown escapes punctuation, such as `_` in a title. */
+export const unescaped = (text: string) => text.replace(/\\([!-/:-@[-`{-~])/gu, '$1')
 
 /** The directives the composer writes: a / tool, a + skill, an @ record or document, a thing pointed at. */
 export const COMPOSER_DIRECTIVE_TYPES = [
@@ -57,4 +61,30 @@ export function findDirectives(text: string): ComposerDirective[] {
     })
   }
   return found
+}
+
+/**
+ * The directives of `text` the composer keeps whole. A `:pick[...]` that is not
+ * the exact words of a pick held here is something a person typed: it stays text.
+ */
+export const composerDirectives = (text: string) =>
+  findDirectives(text).filter(
+    ({ type, id, from, to }) =>
+      type !== 'pick' || isPickWords(text.slice(from, to), id),
+  )
+
+export function isPickWords(words: string, id: string | undefined) {
+  const pick = heldPick(id)
+  return pick !== undefined && words === pickWords(pick)
+}
+
+/** `text` with each directive as its label, for a line that shows no chips. */
+export function directiveLabels(text: string) {
+  let plain = ''
+  let at = 0
+  for (const { from, to, label } of findDirectives(text)) {
+    plain += text.slice(at, from) + label
+    at = to
+  }
+  return plain + text.slice(at)
 }

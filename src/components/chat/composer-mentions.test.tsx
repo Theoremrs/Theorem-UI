@@ -21,8 +21,7 @@ import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import type { Binding, IndexItem } from '@/components/index/contract'
 import { useComposerReferences } from './composer-references'
-import { holdPick, newPick, pickIdOf } from '@/lib/studio/picks'
-import { pickWords } from './composer-picks'
+import { holdPick, newPick, pickIdOf, pickWords, sentPickOf } from '@/lib/studio/picks'
 import {
   MENTION_FORMATTER,
   citeMention,
@@ -479,6 +478,49 @@ describe('the @ list in the composer', () => {
     // The runtime takes it with the turn; the cleared text is not a delete.
     expect(keys()).toEqual(['person:noor'])
     expect(useMentionCites.getState().byKey).toEqual({})
+  })
+
+  test('S18: a note goes with its pick, typed markers are text, and removing it from the context removes its words', async () => {
+    const { container } = await mount()
+    const input = inputOf(container)
+    const made = newPick({
+      label: 'Value',
+      owner: { program: { record: 'program-draft:a', content: 'program:sha256:a' } },
+      place: { kind: 'control', control: 'value' },
+      view: 'view-1',
+    })
+    holdPick(made)
+    const typed = `:pick[Value]{name=pick-000000000000} and :pick[Other]{name=${made.id}}`
+    await type(input, `Widen ${pickWords(made)}, not ${typed}`)
+    const references = () => useComposerReferences.getState().references
+    await waitFor(() => references().length === 1)
+    const chips = () => [...input.querySelectorAll<HTMLElement>('[data-slot="composer-directive-chip"]')]
+    expect(chips().map((one) => [one.dataset.number, one.dataset.label])).toEqual([['1', 'Value']])
+
+    const named = (name: string) => container.querySelector<HTMLElement>(`[aria-label="${name}"]`)!
+    await act(async () => named('Add a note on 1 Value').click())
+    const note = named('Note on 1 Value') as HTMLInputElement
+    const write = (value: string, key: string) =>
+      act(async () => {
+        const field = named('Note on 1 Value') as HTMLInputElement
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    expect(note).toBeTruthy()
+    await write('smaller on phones', 'Enter')
+    await waitFor(() => sentPickOf(references()[0]!)?.pick.note === 'smaller on phones')
+    // Enter kept the note. It did not send the message.
+    expect(composerText()).toContain('Widen')
+    expect(document.activeElement).toBe(named('Change the note on 1 Value'))
+    await act(async () => named('Change the note on 1 Value').click())
+    await write('something else', 'Escape')
+    expect(sentPickOf(references()[0]!)?.pick.note).toBe('smaller on phones')
+
+    await act(async () => named('Remove 1 Value').click())
+    await waitFor(() => references().length === 0)
+    expect(chips()).toEqual([])
+    expect(input.textContent).toBe(`Widen , not ${typed}`)
   })
 
   test('S18: sending keeps what the message points at for the turn; clearing it by hand does not', async () => {

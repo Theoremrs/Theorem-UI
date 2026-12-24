@@ -30,7 +30,7 @@ import type {
 import { codeSurfaceOf, createCodeSurface } from './composer-code-block'
 import type { CodeSurface } from './composer-code-block'
 import { caretOffsets, setCaretOffset } from './composer-dom'
-import { findDirectives } from './composer-directive-text'
+import { composerDirectives } from './composer-directive-text'
 import {
   applyDraftOperations,
   blockAttrs,
@@ -417,7 +417,7 @@ function composerTool(
       marks: readonly MarkSpan[],
       offset: number,
     ): void {
-      const directives = findDirectives(text)
+      const directives = composerDirectives(text)
       const points = new Set<number>([0, text.length])
       for (const mark of marks) {
         points.add(Math.max(0, Math.min(text.length, mark.start - offset)))
