@@ -1536,7 +1536,10 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       return
     }
     const was = caretIn()
-    const from = blockOf(holder.ownerDocument.activeElement) ?? blockOf(holder.ownerDocument.getSelection()?.anchorNode ?? null)
+    const active = holder.ownerDocument.activeElement
+    const from = blockOf(active) ?? blockOf(holder.ownerDocument.getSelection()?.anchorNode ?? null)
+    // The person was typing in a kind view's own field (a table cell, a caption): the view gives that field's focus back.
+    const inField = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
     if (step === 'redo') session.redo()
     else session.undo()
     // The redraw can take the caret with it (a block drawn again for its kind, a table drawn again): it goes back to
@@ -1550,10 +1553,21 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         (focused.isContentEditable || focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
       if (kept) return
       if (was !== null && setCaretAt(was.block, was.index)) return
-      // A kind view's own field (a table cell, a caption) is given the focus back by the view itself, where it was
-      // in its text; a block's first field at its start would be taken for that and leave the caret at the wrong end.
-      const at = from === null || !known(from) || kindTool(toolOf(blockView(session.doc, from), hosted)) ? -1 : editorOrder().indexOf(from)
-      if (at >= 0) editor.caret?.setToBlock(at)
+      const at = from === null || !known(from) ? -1 : editorOrder().indexOf(from)
+      if (at < 0) return
+      if (inField && kindTool(toolOf(blockView(session.doc, from as string), hosted))) {
+        // A kind view's own field (a table cell, a caption) is given the focus back by the view itself, where it was
+        // in its text; the block's first field at its start would be taken for that and leave the caret at the wrong
+        // end. Only if nothing has taken the focus a moment later does the block's first field.
+        setTimeout(() => {
+          const now = holder.ownerDocument.activeElement
+          if (destroyed || (now !== null && now !== holder.ownerDocument.body)) return
+          const index = editorOrder().indexOf(from as string)
+          if (index >= 0) editor.caret?.setToBlock(index)
+        }, 700)
+        return
+      }
+      editor.caret?.setToBlock(at)
     }
     regain()
     afterRedraws = redrawing.size > 0 ? regain : null
