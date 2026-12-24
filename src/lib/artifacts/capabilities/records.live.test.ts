@@ -17,22 +17,87 @@ const offered = INTERFACE_RECORDS.flatMap((record) =>
   record.kind === 'library' && record.formats.includes('format:html-app')
     ? [record.import]
     : [],
-)
-const bodies = INTERFACE_RECORDS.flatMap(
-  (record) => record.sections?.map((section) => section.body) ?? [],
+).sort()
+const sections = INTERFACE_RECORDS.flatMap(
+  (record) =>
+    record.sections?.map((section) => ({
+      at: `${record.id} ${section.id}`,
+      body: section.body,
+    })) ?? [],
 )
 /** Modules a record tells an App to import directly, beside its library. */
 const direct = [
   ...new Set(
-    bodies.flatMap((body) =>
-      [...body.matchAll(/`(scenerystack\/[a-z]+)`/g)].map((match) => match[1]!),
+    sections.flatMap(({ body }) =>
+      [...body.matchAll(/[`'](scenerystack\/[a-z-]+)[`']/g)].map(
+        (match) => match[1]!,
+      ),
     ),
   ),
-]
-/** Whole Apps written out in a record, which an agent copies from. */
-const examples = bodies.flatMap((body) =>
-  [...body.matchAll(/```html\n([\s\S]*?)\n```/g)].map((match) => match[1]!),
+].sort()
+/** App code a record writes out, which an agent copies from. */
+const examples = sections.flatMap(({ at, body }) =>
+  [...body.matchAll(/```(html|tsx)\n([\s\S]*?)\n```/g)].map((match) => ({
+    name: `${at} ${match[1]!}`,
+    whole: match[1] === 'html',
+    code: match[2]!,
+  })),
 )
+/** What a `tsx` fragment leaves to the App around it. */
+const AROUND: Record<string, string> = {
+  'library:@theorem/ui stage tsx': `
+declare const draw: (canvas: HTMLCanvasElement | null) => void
+declare const feed: number
+declare const setFeed: (value: number) => void
+declare const running: boolean
+declare const toggle: () => void
+`,
+  'library:@theorem/annotate notes tsx': `
+declare const legend: import('react').ReactNode
+declare const controls: import('react').ReactNode
+`,
+  'library:@theorem/annotate claims tsx': `
+declare const construction: import('@theorem/sdk').Construction
+declare const receipt: { at: import('@theorem/runtime').ObservationRef }
+declare const subject: Parameters<
+  typeof import('@theorem/annotate').stateOf
+>[0]
+`,
+}
+
+// Runs everywhere, so a library or example that drops out is noticed.
+test('the records offer exactly these libraries, modules and examples', () => {
+  expect(offered).toEqual([
+    '@theorem/annotate',
+    '@theorem/ascii',
+    '@theorem/cables',
+    '@theorem/luma',
+    '@theorem/phaser',
+    '@theorem/playcanvas',
+    '@theorem/procedural',
+    '@theorem/rapier',
+    '@theorem/runtime',
+    '@theorem/scenery',
+    '@theorem/sdk',
+    '@theorem/three',
+    '@theorem/ui',
+  ])
+  expect(direct).toEqual([
+    'scenerystack/axon',
+    'scenerystack/dot',
+    'scenerystack/kite',
+    'scenerystack/scenery',
+    'scenerystack/sun',
+    'scenerystack/tambo',
+    'scenerystack/tandem',
+  ])
+  expect(examples.map((example) => example.name).sort()).toEqual([
+    'library:@theorem/annotate claims tsx',
+    'library:@theorem/annotate notes tsx',
+    'library:@theorem/scenery example html',
+    'library:@theorem/ui stage tsx',
+  ])
+})
 
 async function problemsOf(html: string) {
   const sources = appSourcesOf(html)!
@@ -63,12 +128,6 @@ console.log(untyped, library)
 const remote = process.env.THEOREM_TEST_REMOTE_DEPS === '1'
 
 describe.skipIf(!remote)('what the records offer a TypeScript App', () => {
-  test('there are libraries, direct modules and an example to check', () => {
-    expect(offered.length).toBeGreaterThan(5)
-    expect(direct).toContain('scenerystack/dot')
-    expect(examples.length).toBeGreaterThan(0)
-  })
-
   test.each(offered)(
     '%s type-checks',
     async (specifier) => {
@@ -87,9 +146,14 @@ describe.skipIf(!remote)('what the records offer a TypeScript App', () => {
     180_000,
   )
 
-  test.each(examples.map((html, index) => [index + 1, html] as const))(
-    'example %d type-checks',
-    async (_, html) => {
+  test.each(examples.map((example) => [example.name, example] as const))(
+    '%s type-checks',
+    async (name, { whole, code }) => {
+      // A fragment's JSX stands alone: without the `;` it reads as a comparison.
+      const alone = code.replace(/^(?=<[A-Z])/m, ';')
+      const html = whole
+        ? code
+        : typescriptApp({ 'main.tsx': `${AROUND[name] ?? ''}${alone}\n` })
       expect(await problemsOf(html)).toEqual([])
     },
     180_000,

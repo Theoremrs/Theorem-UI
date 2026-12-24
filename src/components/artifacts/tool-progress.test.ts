@@ -634,6 +634,14 @@ test('a later App under another title is the draft’s only if its own call made
   expect(stateOf(renamed, false)).toBe('settled')
 })
 
+test('a draft cut off before its call takes no App a script made', () => {
+  const cut = data({ title: 'Dune field', streaming: false })
+  const later = artifact('other', 'Tide table')
+  expect(stateOf([cut, script({ result: {} }), later], false)).toBe('unsaved')
+  // With no call between them, the App that follows is still the draft's.
+  expect(stateOf([cut, artifact('doc', 'Dune field 2')], false)).toBe('settled')
+})
+
 test('byte counts', () => {
   expect(byteCount(1536)).toBe('1.5 KB')
 })
