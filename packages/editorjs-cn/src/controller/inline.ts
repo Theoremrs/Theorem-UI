@@ -255,19 +255,6 @@ function isStructure(element: Element): boolean {
   return ['LI', 'DIV', 'P', 'UL', 'OL'].includes(element.tagName)
 }
 
-function runsIn(runs: readonly Run[], start: number, end: number): Run[] {
-  const covered: Run[] = []
-  let position = 0
-  for (const run of runs) {
-    const length = runLength(run)
-    if (position >= start && position + length <= end && length > 0) {
-      covered.push(run)
-    }
-    position += length
-  }
-  return covered
-}
-
 export type InlineMarkState = 'on' | 'off' | 'mixed'
 
 /**
@@ -298,13 +285,24 @@ export function markState(
     }
     return 'off'
   }
-  if (!splitAt(runs, start) || !splitAt(runs, end)) return 'mixed'
-  const covered = runsIn(runs, start, end)
-  if (covered.length === 0) return 'off'
-  const count = covered.filter(has).length
-  if (count === 0) return 'off'
-  if (count === covered.length) return 'on'
-  return 'mixed'
+  // Read, never split: these runs are shared with every reader of the element while its markup is the same.
+  let position = 0
+  let covered = 0
+  let count = 0
+  for (const run of runs) {
+    const length = runLength(run)
+    const from = Math.max(start, position)
+    const to = Math.min(end, position + length)
+    if (to > from) {
+      // A range that ends inside an atom (a mention, a box) is neither on nor off.
+      if (run.kind === 'atom' && (from > position || to < position + length)) return 'mixed'
+      covered += 1
+      if (has(run)) count += 1
+    }
+    position += length
+  }
+  if (covered === 0 || count === 0) return 'off'
+  return count === covered ? 'on' : 'mixed'
 }
 
 /** The value attributes of a valued mark at a range, when uniform. */
