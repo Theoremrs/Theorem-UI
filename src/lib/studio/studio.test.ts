@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { ProgramDefinition, ProgramNode, ProgramRunReceipt } from '@/lib/program/contracts'
 import { BINDINGS_SCHEMA, studioBindings, valueProblem } from './contract'
 import { designText, editLayer, findLayer, readDesign, shiftLayer } from './design'
-import { bindingProblems, exposables, readFields } from './expose'
+import { bindingProblems, exposables, readFields, startingWith } from './expose'
 import { bindingsOf, makeInterface, removeControl } from './interface'
 import type { StudioInterface } from './interface'
 import { compilePlan, drawnControls, undrawnControls } from './plan'
@@ -98,6 +98,24 @@ describe('what a graph offers', () => {
       expect.objectContaining({ key: 'quick/input/value', reason: 'wired', source: 'before' }),
     )
     expect(program.edges).toHaveLength(1)
+  })
+
+  test('a large graph starts with as much as is read as one panel, and the results it is for', () => {
+    const program = quick()
+    const cell = program.nodes[0]!
+    program.nodes = Array.from({ length: 40 }, (_, n) => ({ ...cell, id: `n${n}` }))
+    program.metadata = { code_nodes: Object.fromEntries(program.nodes.map(({ id }) => [id, { runtime: 'quick_js', source: 'return { value: input.value + tweak.increment };' }])) }
+    // Every one but the last hands its result on.
+    program.edges = program.nodes.slice(1).map(({ id }, n) => ({ id: `e${n}`, from_node: `n${n}`, from_port: 'value', to_node: id, to_port: 'other' }))
+    const { offered } = exposables(program)
+    const start = startingWith(program, offered)
+    expect(offered.length).toBeGreaterThan(100)
+    expect(start.filter(({ kinds }) => kinds[0] !== 'output')).toHaveLength(12)
+    const results = start.filter(({ kinds }) => kinds[0] === 'output')
+    expect(results).toHaveLength(4)
+    expect(results.at(-1)!.nodeId).toBe('n39')
+    // A graph that is read at once is all there.
+    expect(startingWith(quick(), exposables(quick()).offered)).toEqual(exposables(quick()).offered)
   })
 
   test('a control whose field, node or port is gone says so by its own id', () => {

@@ -255,3 +255,23 @@ export function bindingProblems(
     ]
   })
 }
+
+/** As much as is read as one panel. What else a graph offers is added by the person, by name. */
+const FIRST_INPUTS = 12
+const FIRST_RESULTS = 4
+
+/**
+ * What a new interface starts with: the first of the graph's inputs, and results. A result
+ * nothing else on the graph uses is what the graph is for, so those come before the others.
+ */
+export function startingWith(program: Pick<ProgramDefinition, 'edges'>, offered: ReadonlyArray<Exposable>): Array<Exposable> {
+  const isResult = ({ kinds }: Exposable) => kinds[0] === 'output'
+  const feeds = new Set(program.edges.map(({ from_node }) => from_node))
+  const results = offered.filter(isResult)
+  const last = results.filter(({ nodeId }) => !feeds.has(nodeId))
+  const shown = new Set([
+    ...offered.filter((one) => !isResult(one)).slice(0, FIRST_INPUTS),
+    ...[...last, ...results.filter((one) => !last.includes(one))].slice(0, FIRST_RESULTS),
+  ])
+  return offered.filter((one) => shown.has(one))
+}

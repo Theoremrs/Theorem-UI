@@ -9,7 +9,7 @@ import { Section } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
 import { pointAt } from '@/components/chat/composer-picks'
 import { useProgramDoc } from '@/lib/program/store'
-import { exposables, nodeLabel } from '@/lib/studio/expose'
+import { exposables, nodeLabel, startingWith } from '@/lib/studio/expose'
 import { bindingsOf, makeInterface } from '@/lib/studio/interface'
 import type { StudioInterface } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
@@ -87,12 +87,14 @@ function OpenInterface({ record, id, base, held }: { record: string; id: string;
   const others = useMemo(() => (session ? [] : interfaceDrafts.others(id)), [session, id])
   if (session) return <InterfaceEditor key={id} session={session} record={record} />
   const runnable = offered?.filter(({ kinds }) => kinds[0] !== 'output') ?? []
+  const first = program && offered ? startingWith(program, offered) : []
+  const more = (offered?.length ?? 0) - first.length
   const make = () => {
-    if (!program || !content || !offered) return
+    if (!program || !content) return
     const made = makeInterface(
       program.name || 'Interface',
       { record, content },
-      offered.map((one) =>
+      first.map((one) =>
         one.kinds[0] === 'output'
           ? { ...one, kind: 'output' as const }
           : { ...one, kind: 'number' as const, limits: { min: 0, max: 100, step: 1 }, initial: 0 },
@@ -110,6 +112,7 @@ function OpenInterface({ record, id, base, held }: { record: string; id: string;
         {runnable.length
           ? 'You can change what it holds and how it looks. The graph stays as it is.'
           : 'This graph has no value that can be set for one run. The panel will run it and show its results.'}
+        {more > 0 && ` It starts with ${first.length} of the ${first.length + more} things this graph has. The others can be added in Design.`}
       </p>
       <Button onClick={make} disabled={!content || !offered?.length}>
         Make interface
