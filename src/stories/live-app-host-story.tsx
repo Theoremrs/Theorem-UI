@@ -12,6 +12,8 @@
  * over the real App bridge without hardcoded offsets, and registers interactive
  * frames with `runningApps` so `app.control` reaches them directly.
  *
+ * `?same` gives both slots one document, for a request that has to name one of two views of it.
+ *
  * Supports optional secondary App slot (`?app2=…` or `__LOAD_SECOND_THEOREM_APP_HTML__`)
  * for dual-artifact focus/instance-isolation testing (`AIC-06`), with ZERO domain-
  * or demo-specific code.
@@ -56,6 +58,7 @@ export function LiveAppHostStory() {
     error: null,
   })
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
+  const [sameDocument] = useState(() => new URLSearchParams(window.location.search).has('same'))
   const activationReceiptsRef = useRef<Array<VisibleActivationReceipt>>([])
   const standbyFailuresRef = useRef<Array<StandbyFailure>>([])
   const swapStatusRef = useRef<SwapStatusSnapshot | null>(null)
@@ -179,7 +182,7 @@ export function LiveAppHostStory() {
     if (!slotB.html) return null
     return {
       artifactId: `live-app-host-b:${slotB.revision}`,
-      documentId: `live-app-host-b`,
+      documentId: sameDocument ? `live-app-host-a` : `live-app-host-b`,
       title: slotB.title,
       format: 'html-app',
       content: slotB.html,
@@ -187,7 +190,7 @@ export function LiveAppHostStory() {
       kind: 'html-app',
       status: 'ready',
     } as unknown as TheoremArtifact
-  }, [slotB])
+  }, [slotB, sameDocument])
 
   const activeTitle = activeSlot === 'a' ? slotA.title : slotB.title
   const messages = useMemo<Array<ThreadMessageLike>>(
@@ -243,7 +246,7 @@ export function LiveAppHostStory() {
                 >
                   <PinnedAppFrame
                     artifact={artifactA}
-                    interactive={activeSlot === 'a'}
+                    interactive={activeSlot === 'a' || sameDocument}
                     onActivated={onActivatedA}
                     onStandbyFailed={onStandbyFailedA}
                     onSwapStatus={onSwapStatusA}
@@ -269,7 +272,7 @@ export function LiveAppHostStory() {
                 >
                   <PinnedAppFrame
                     artifact={artifactB}
-                    interactive={activeSlot === 'b'}
+                    interactive={activeSlot === 'b' || sameDocument}
                     className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
                   />
                 </div>
