@@ -353,7 +353,8 @@
    palette's own steps. Inter and Manrope are the file's faces, kept to Notes. */
 [data-notes-workspace],
 [data-notes-nav],
-.notes-dock {
+.notes-dock,
+.reveal[aria-label='Presentation'] {
   --notes-ground: #f1f0ed;
   --notes-paper: #fffefc;
   --notes-ink: #292826;
@@ -405,7 +406,8 @@
 }
 .dark [data-notes-workspace],
 .dark [data-notes-nav],
-.dark .notes-dock {
+.dark .notes-dock,
+.dark .reveal[aria-label='Presentation'] {
   --notes-ground: var(--surface-sidebar);
   --notes-paper: var(--surface-raised);
   --notes-ink: var(--ink);
@@ -3903,6 +3905,24 @@
   content: 'Write a diagram, for example  graph TD; A --> B';
   color: var(--ink-faint);
   pointer-events: none;
+}
+
+/* The deck is the app's own colours. reveal.js's sheet is not in a layer and paints its root (`reveal-viewport`)
+   white with black text, its arrows black and its progress bar white, over a layered utility such as
+   `bg-background`; a presentation in the dark theme was a white sheet, and the slide editor on it black on black.
+   A slide stands on the note's paper (the presentation is drawn over the workspace, so it takes the same notes
+   tokens), where the link colour is held to its contrast. */
+.reveal[aria-label='Presentation'] {
+  background-color: var(--notes-paper, var(--background));
+  color: var(--notes-ink, var(--foreground));
+}
+.reveal[aria-label='Presentation'] :is(.controls, .progress) {
+  color: var(--notes-ink, var(--foreground));
+}
+.reveal .slide-body a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* A presented slide: its Markdown as a column in the middle of the deck at a size a room can read, tables

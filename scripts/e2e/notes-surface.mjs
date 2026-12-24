@@ -751,12 +751,80 @@ async function blockLooks(size, scheme) {
   await shot('9-looks', size, scheme)
 }
 
+/**
+ * What a person reads in a presentation: every colour painted over what is behind it, in the app's palettes.
+ * Text must reach 4.5:1, the arrows and the progress bar 3:1. (Measured as painted: the colour computed on the
+ * element, over the grounds beneath it; a class name says nothing of what reveal.js's own sheet overrides.)
+ */
+const SLIDE_PARTS = {
+  shown: {
+    heading: ['section.present .slide-body h1', 4.5],
+    text: ['section.present .slide-body p', 4.5],
+    link: ['section.present .slide-body p a', 4.5],
+    code: ['section.present .slide-body p code', 4.5],
+    block: ['section.present .slide-body pre', 4.5],
+    quote: ['section.present .slide-body blockquote', 4.5],
+    arrow: ['.controls button.enabled', 3],
+    progress: ['.progress span', 3, 'fill'],
+    button: ['button[aria-pressed]', 4.5],
+  },
+  edited: {
+    heading: ['[aria-label="Slide editor"] .ce-header', 4.5],
+    text: ['[aria-label="Slide editor"] p.ce-paragraph, [aria-label="Slide editor"] .ce-paragraph', 4.5],
+    link: ['[aria-label="Slide editor"] a[href]', 4.5],
+    code: ['[aria-label="Slide editor"] :is([data-mark~="code"], code.inline-code)', 4.5],
+    block: ['[aria-label="Slide editor"] pre', 4.5],
+    quote: ['[aria-label="Slide editor"] blockquote', 4.5],
+    arrow: ['.controls button.enabled', 3],
+    progress: ['.progress span', 3, 'fill'],
+    button: ['button[aria-pressed]', 4.5],
+  },
+}
+
+async function slideColours(size, scheme, mode, palettes) {
+  const found = {}
+  const was = await page.evaluate(() => document.documentElement.dataset.palette ?? null)
+  for (const palette of palettes) {
+    await page.evaluate((p) => { document.documentElement.dataset.palette = p }, palette)
+    await page.waitForTimeout(250)
+    const reached = await page.evaluate((parts) => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255] }
+      const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]))
+      const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+      const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+      const ground = (el) => { const layers = []; for (let n = el; n; n = n.parentElement) { const c = rgba(getComputedStyle(n).backgroundColor); if (c[3] > 0) layers.push(c); if (c[3] > 0.99) break } return layers.reduceRight((under, layer) => over(layer, under), [255, 255, 255]) }
+      const out = {}
+      // The deck stands on the note's own paper, not reveal.js's white.
+      const probe = document.createElement('div'); probe.style.background = 'var(--notes-paper, var(--background))'; document.querySelector('.reveal').append(probe)
+      const app = rgba(getComputedStyle(probe).backgroundColor); probe.remove()
+      const deckGround = rgba(getComputedStyle(document.querySelector('.reveal')).backgroundColor)
+      if (deckGround.some((v, i) => Math.abs(v - app[i]) > 1)) out.ground = { deck: deckGround, app, need: "the note's paper" }
+      for (const [name, [selector, need, kind]] of Object.entries(parts)) {
+        const el = [...document.querySelectorAll(selector)].find((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden')
+        if (!el) { out[name] = { missing: true, need }; continue }
+        const under = ground(kind === 'fill' ? el.parentElement : el)
+        const paint = kind === 'fill' ? rgba(getComputedStyle(el).backgroundColor) : rgba(getComputedStyle(el).color)
+        out[name] = { ratio: Math.round(ratio(over(paint, under), under) * 100) / 100, need }
+      }
+      return out
+    }, SLIDE_PARTS[mode])
+    // A phone's deck has no arrows or progress bar to paint (reveal.js leaves them off touch screens).
+    for (const [name, r] of Object.entries(reached)) if (!(r.missing && size.name === '390' && ['arrow', 'progress'].includes(name)) && (r.missing || r.ratio < r.need || name === 'ground')) (found[`${palette} ${name}`] = r)
+    await shot(`10-slide-${mode}`, size, scheme, palette)
+  }
+  await page.evaluate((p) => { if (p === null) delete document.documentElement.dataset.palette; else document.documentElement.dataset.palette = p }, was)
+  return found
+}
+
 /** The slide editor: its block handle stands in the gutter, left of the line it belongs to, however the deck is scaled to the screen. */
 async function slideHandle(size, scheme) {
   const tag = `${size.name} ${scheme}`
   const id = await seededPage('Deck', [
     ['t', { kind: 'heading', text: 'Deck title', attrs: { level: 1 } }],
     ['i', { kind: 'paragraph', text: 'intro words' }],
+    ['marks', { kind: 'paragraph', text: 'Plain code and highlight, then link words follow on.' }],
     ['aq', { kind: 'quote', text: 'A quote on the slide.' }],
     ['ac', { kind: 'code', text: 'const x = 1', attrs: { language: 'js' } }],
     ['a', { kind: 'heading', text: 'Slide A heading', attrs: { level: 2 } }],
@@ -786,6 +854,9 @@ async function slideHandle(size, scheme) {
     return { quote: quote && { rule: parseFloat(getComputedStyle(quote).borderInlineStartWidth), inset: parseFloat(getComputedStyle(quote).paddingInlineStart) }, code: pre && { ground: painted(getComputedStyle(pre).backgroundColor), pad: parseFloat(getComputedStyle(pre).paddingLeft) } }
   })
   check(`10 a presented slide draws its quote with a rule and its code on a ground (${tag})`, shown.quote !== null && shown.quote.rule >= 2 && shown.quote.inset >= 8 && shown.code !== null && shown.code.ground && shown.code.pad >= 8, JSON.stringify(shown))
+  const PALETTES = ['github-sharp', 'ember', 'stone', 'vitesse']
+  const unread = await slideColours(size, scheme, 'shown', PALETTES)
+  check(`10 a presented slide is readable in every palette: text 4.5:1, arrows and progress 3:1 (${tag})`, Object.keys(unread).length === 0, JSON.stringify(unread))
   // The choice to edit is kept between presentations: press it only when it is not already on.
   const editSlides = page.getByRole('button', { name: 'Edit slides' }).locator('visible=true').first()
   if ((await editSlides.getAttribute('aria-pressed')) !== 'true') await editSlides.click()
@@ -795,6 +866,8 @@ async function slideHandle(size, scheme) {
   const lines = page.locator('.reveal [contenteditable=true]').locator('visible=true')
   const count = await lines.count()
   check(`10 the slide editor shows the slide's lines (${tag})`, count >= 2, String(count))
+  const unreadEdited = await slideColours(size, scheme, 'edited', PALETTES)
+  check(`10 the slide editor is readable in every palette: text 4.5:1, arrows and progress 3:1 (${tag})`, Object.keys(unreadEdited).length === 0, JSON.stringify(unreadEdited))
   for (let index = 0; index < Math.min(count, 2); index++) {
     await lines.nth(index).hover()
     await page.waitForTimeout(700)
@@ -1235,7 +1308,7 @@ if (wanted('slides')) {
   await page.goto(`${UI}/notes`, { waitUntil: 'domcontentloaded' })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('toolbar', { name: 'Notes tools' }).waitFor({ timeout: 120_000 })
-  for (const scheme of SCHEMES) await slideHandle(SIZES.find((size) => size.name === '1440') ?? SIZES[0], scheme)
+  for (const size of SIZES.filter((size) => size.name !== '1728')) for (const scheme of SCHEMES) await slideHandle(size, scheme)
 }
 if (wanted('looks')) await looks()
 if (['toolbar', 'focus', 'handles', 'cards'].some(wanted)) await widths()
