@@ -169,7 +169,11 @@ function Aliases({ userSlug }: { userSlug: string }) {
               <Button
                 size="xs"
                 variant="ghost"
-                onClick={() => revoke.mutate(alias.alias)}
+                disabled={revoke.isPending}
+                onClick={() => {
+                  clear(mint)
+                  revoke.mutate(alias.alias)
+                }}
               >
                 Revoke
               </Button>
@@ -180,6 +184,7 @@ function Aliases({ userSlug }: { userSlug: string }) {
       <form
         onSubmit={(event) => {
           event.preventDefault()
+          clear(revoke)
           mint.mutate(counterparty.trim())
           setCounterparty('')
         }}
@@ -444,7 +449,13 @@ type SyncAnswer = {
 }
 
 /** What a finished sync has to say besides a refusal. */
-function SyncNotes({ answer }: { answer: SyncAnswer | undefined }) {
+function SyncNotes({
+  answer,
+  canSync,
+}: {
+  answer: SyncAnswer | undefined
+  canSync: boolean
+}) {
   const cancelled = answer?.cancelled ?? 0
   return (
     <>
@@ -455,7 +466,7 @@ function SyncNotes({ answer }: { answer: SyncAnswer | undefined }) {
             : `${cancelled} events were cancelled.`}
         </p>
       )}
-      {answer?.more && (
+      {canSync && answer?.more && (
         <p className="w-full">There is more to fetch. Sync again.</p>
       )}
     </>
@@ -595,14 +606,19 @@ function Inboxes() {
                 workspace.
               </p>
             )}
-            {sync.variables === source && <SyncNotes answer={sync.data} />}
-            {sync.variables === source && sync.data?.auth_error && (
-              <Alert variant="warning" className="w-full px-2.5 py-2">
-                <AlertDescription className="text-xs">
-                  Not synced: {sync.data.auth_error}.
-                </AlertDescription>
-              </Alert>
+            {sync.variables === source && (
+              <SyncNotes answer={sync.data} canSync={syncs && connected} />
             )}
+            {syncs &&
+              connected &&
+              sync.variables === source &&
+              sync.data?.auth_error && (
+                <Alert variant="warning" className="w-full px-2.5 py-2">
+                  <AlertDescription className="text-xs">
+                    Not synced: {sync.data.auth_error}.
+                  </AlertDescription>
+                </Alert>
+              )}
             {allowable && (
               <>
                 <div className="w-full">
@@ -761,6 +777,7 @@ function JmapAccounts() {
                 <Button
                   size="xs"
                   variant="ghost"
+                  disabled={disconnect.isPending}
                   onClick={() => {
                     clearForm()
                     clear(sync)
@@ -778,9 +795,10 @@ function JmapAccounts() {
                 </p>
               )}
               {sync.variables === account.connection_id && (
-                <SyncNotes answer={sync.data} />
+                <SyncNotes answer={sync.data} canSync={!why} />
               )}
-              {sync.variables === account.connection_id &&
+              {!off &&
+                sync.variables === account.connection_id &&
                 sync.data?.auth_error && (
                   <Alert variant="warning" className="w-full px-2.5 py-2">
                     <AlertDescription className="text-xs">

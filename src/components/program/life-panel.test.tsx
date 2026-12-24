@@ -754,3 +754,122 @@ test('a Sync pressed while Connect runs still reports', async () => {
   await act(async () => sync.answers[1]!({ auth_error: 'refused' }))
   await waitFor(() => row(container, 'b')!.textContent.includes('Not synced:'))
 })
+
+test('Disconnect holds the other account while it runs and shows its refusal', async () => {
+  const disconnect = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+    }),
+    jmap_disconnect: disconnect.tool,
+  })
+  const disconnectButton = (id: string) =>
+    buttonNamed(row(container, id)!, 'Disconnect')!
+  await waitFor(() => row(container, 'b'))
+  await click(disconnectButton('a'))
+  await waitFor(() => disconnect.answers.length === 1)
+  await waitFor(
+    () => disconnectButton('a').disabled && disconnectButton('b').disabled,
+  )
+  await act(async () =>
+    disconnect.answers[0]!(refused(422, 'disconnect a was refused')()),
+  )
+  await says(container, 'disconnect a was refused')
+  await waitFor(
+    () => !disconnectButton('a').disabled && !disconnectButton('b').disabled,
+  )
+})
+
+test('Revoke holds the other address while it runs and shows its refusal', async () => {
+  const revoke = held()
+  const container = await open({
+    life_aliases: () => ({
+      domain: 'mail.example',
+      aliases: [
+        { alias: 'alpha', counterparty: 'Alpha', status: 'active' },
+        { alias: 'beta', counterparty: 'Beta', status: 'active' },
+      ],
+    }),
+    life_revoke_alias: revoke.tool,
+  })
+  const revokeButton = (address: string) =>
+    buttonNamed(row(container, address)!, 'Revoke')!
+  await waitFor(() => row(container, 'beta@mail.example'))
+  await click(revokeButton('alpha@mail.example'))
+  await waitFor(() => revoke.answers.length === 1)
+  await waitFor(
+    () =>
+      revokeButton('alpha@mail.example').disabled &&
+      revokeButton('beta@mail.example').disabled,
+  )
+  await act(async () =>
+    revoke.answers[0]!(refused(422, 'revoke alpha was refused')()),
+  )
+  await says(container, 'revoke alpha was refused')
+  await waitFor(
+    () =>
+      !revokeButton('alpha@mail.example').disabled &&
+      !revokeButton('beta@mail.example').disabled,
+  )
+})
+
+test('a Sync answering more after Disconnect does not ask to Sync again', async () => {
+  const sync = held()
+  let status = 'healthy'
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', status)],
+    }),
+    jmap_sync: sync.tool,
+    jmap_disconnect: () => {
+      status = 'disconnected'
+      return { connection: mailAccount('a', status) }
+    },
+  })
+  const accountRow = await waitFor(() => row(container, 'a'))
+  await click(buttonNamed(accountRow, 'Sync')!)
+  await waitFor(() => sync.answers.length === 1)
+  await click(buttonNamed(row(container, 'a')!, 'Disconnect')!)
+  await waitFor(() =>
+    row(container, 'a')!.textContent.includes('Connect it again'),
+  )
+  await act(async () =>
+    sync.answers[0]!({ more: true, auth_error: 'stale refusal' }),
+  )
+  await waitFor(() => !row(container, 'a')!.textContent.includes('Sync again'))
+  expect(row(container, 'a')!.textContent).not.toContain(
+    'There is more to fetch. Sync again.',
+  )
+  expect(row(container, 'a')!.textContent).not.toContain('Not synced:')
+})
+
+test('a Sync answering more after Revoke does not ask to Sync again', async () => {
+  const sync = held()
+  let grantStatus = 'active'
+  const container = await open({
+    life_grants: () => ({
+      grants: [
+        {
+          source: 'gmail',
+          status: grantStatus,
+          scopes: [],
+          stored_at: '1',
+          share_with_workspace: true,
+        },
+      ],
+    }),
+    life_sync_inbox: sync.tool,
+    life_revoke_grant: () => {
+      grantStatus = 'revoked'
+      return { grant: { source: 'gmail', status: 'revoked' } }
+    },
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() => sync.answers.length === 1)
+  await click(buttonNamed(container, 'Revoke')!)
+  await waitFor(() => buttonNamed(container, 'Sync') === undefined)
+  await act(async () => sync.answers[0]!({ more: true }))
+  expect(container.textContent).not.toContain(
+    'There is more to fetch. Sync again.',
+  )
+})
