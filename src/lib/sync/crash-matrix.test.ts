@@ -960,6 +960,28 @@ describe('a push the server refuses as a whole is taken apart', () => {
     expect(old.transport.calls.filter((call) => call.method === 'push').length).toBeLessThan(4)
   })
 
+  test('a tab never thaws a push another tab has already answered', async () => {
+    const here = world()
+    here.server.refuseIf = pairRefused
+    const first = session(here)
+    const second = session(here)
+    for (const token of ['a', 'b', 'c']) await commit(first, [token])
+    await second.sync.open()
+    // While the first tab's push is being refused, the other tab delivers the same frozen push (the server takes it
+    // this time) and retires it: the head is idle now, and the first tab's old answer is not the head's to undo.
+    here.server.whileRefusing = async () => {
+      here.server.refuseIf = undefined
+      here.server.whileRefusing = undefined
+      await second.sync.flush()
+    }
+    await first.sync.flush()
+    expect(here.server.tokens.sort()).toEqual(['a', 'b', 'c'])
+    expect(first.sync.state()).toMatchObject({ status: 'idle', segments: { count: 0 } })
+    expect(second.sync.state()).toMatchObject({ status: 'idle' })
+    // And nothing was sent twice under a new key: the one push, then the other tab's.
+    expect(here.server.keys.size).toBe(1)
+  })
+
   test('a push of one segment that the server refuses is not taken apart', async () => {
     const here = world()
     const first = session(here)

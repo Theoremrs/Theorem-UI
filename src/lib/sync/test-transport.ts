@@ -41,6 +41,8 @@ export interface MemoryServer {
   applyThenFail?: unknown
   /** Refuses a push (`sync_refused`) whose tokens this says no to: a server that judges a push as a whole. */
   refuseIf?: (tokens: string[], held: string[]) => boolean
+  /** Runs after `refuseIf` said no and before the refusal is answered: what another tab of the device does meanwhile. */
+  whileRefusing?: () => Promise<void>
 }
 
 export interface MemoryTransport<T> extends SyncTransport<T> {
@@ -110,6 +112,7 @@ export function memoryTransport<T>(
       const answered = server.keys.get(input.key)
       if (answered) return answered
       if (server.refuseIf?.(decodeTokens(input.payload), server.tokens)) {
+        await server.whileRefusing?.()
         throw codedError('sync_refused', 'The batch is refused as a whole')
       }
       if (
