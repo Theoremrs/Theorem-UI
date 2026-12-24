@@ -288,7 +288,7 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     act(async () => {
       const paste = new Event('paste', { bubbles: true, cancelable: true })
       Object.defineProperty(paste, 'clipboardData', {
-        value: { files, getData: (type: string) => data[type] ?? '' },
+        value: { files, types: Object.keys(data), getData: (type: string) => data[type] ?? '' },
       })
       content.dispatchEvent(paste)
     })
@@ -456,6 +456,37 @@ describe('file paste & drop, Markdown paste, URL Weblink choice, and embed inser
     ])
   })
 
+  test('our clipboard type is pasted as the blocks it holds, checked: a link it may not follow is dropped, what is not ours is the ordinary paste', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', '') })
+    const { container } = await render(<NotePageEditor note={noteOf(server)} deps={depsFor(server)} />)
+    const content = await waitFor(() => container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'))
+    placeCaretAtStart(content)
+    const ours = JSON.stringify({
+      v: 1,
+      blocks: [
+        { id: 'taken', kind: 'checklist', text: 'a\nb', attrs: { checked: [false, true] } },
+        { kind: 'paragraph', text: 'see this', marks: [{ start: 4, end: 8, mark: 'link', value: 'javascript:alert(1)' }, { start: 0, end: 3, mark: 'bold', value: true }] },
+      ],
+    })
+    await pasteInto(content, { 'text/plain': 'a\nb\nsee this', 'application/x-theorem-blocks': ours })
+    await waitFor(() => outline(server.doc).ordered.some(([id]) => blockView(server.doc, id).kind === 'checklist'))
+    const rows = outline(server.doc).ordered.map(([id]) => blockView(server.doc, id))
+    expect(rows.map((view) => view.kind)).toEqual(['checklist', 'paragraph'])
+    expect(rows.map((view) => view.id)).not.toContain('taken')
+    expect(marksOf(server.doc, rows[1]!.id).map((mark) => mark.name)).toEqual(['bold'])
+  })
+  test('a hostile copy in our type (an unknown kind) is not used: the clipboard\'s own words are pasted', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', '') })
+    const { container } = await render(<NotePageEditor note={noteOf(server)} deps={depsFor(server)} />)
+    const content = await waitFor(() => container.querySelector<HTMLElement>('.ce-block [contenteditable="true"]'))
+    placeCaretAtStart(content)
+    await pasteInto(content, {
+      'text/plain': 'one\ntwo',
+      'application/x-theorem-blocks': JSON.stringify({ v: 1, blocks: [{ kind: 'no-such-kind', text: 'evil' }] }),
+    })
+    await waitFor(() => outline(server.doc).ordered.some(([id]) => blockView(server.doc, id).text === 'two'))
+    expect(outline(server.doc).ordered.map(([id]) => blockView(server.doc, id).text)).toEqual(['one', 'two'])
+  })
   test('a pasted [[Note]] and #tag become the links typing them makes, between the words around the caret', async () => {
     const server = pagesServer({ documentId: DOCUMENT, page: seedPage('p1', 'Intro DELETE ME tail') })
     const { container } = await render(

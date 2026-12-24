@@ -10,7 +10,6 @@ import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
 import type { InlineLink } from '@/lib/pages/inline-syntax'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
-import type { CopiedBlocks } from './page-paste-copy'
 import { PASTED_MARKS, pastedAddress, readableMarkup, withoutLinkUnderline } from './page-paste-markup'
 import { htmlBlocks } from './page-paste-html'
 
@@ -221,7 +220,7 @@ export interface PasteInput {
   readonly html?: string
   readonly plain: string
   /** What this clipboard is, when the page itself copied it: the blocks and marks as they were. */
-  readonly copied?: CopiedBlocks
+  readonly copied?: readonly BlockSpec[]
   readonly selection: SelectionTarget | null | undefined
   /** The block the caret is in, from the selection, the editor's focus or the event's target. */
   readonly focusedId: string | null
@@ -229,25 +228,11 @@ export interface PasteInput {
   readonly capabilities: PageCapabilities
 }
 
-/**
- * What this page copied itself, pasted back: the blocks as they were (ticks, cells, marks, what is nested), or the
- * words of part of a line with their marks. Undefined for plain words that native paste does as well.
- */
-function copiedDecision(input: PasteInput, copied: CopiedBlocks, kind: string): PasteDecision | undefined {
-  const { focusedId } = input
-  if (!copied.inline) {
-    return copied.specs.length === 0
-      ? undefined
-      : { kind: 'blocks', specs: copied.specs, after: focusedId, over: selectedSpan(input.selection) }
-  }
-  const only = copied.specs[0]
-  if (only === undefined || focusedId === null) return undefined
-  const allowed = new Set((input.capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
-  const marks = (only.marks ?? [])
-    .filter((mark) => allowed.has(mark.mark))
-    .map((mark) => ({ start: mark.start, end: mark.end, name: mark.mark, value: mark.value as string | true }))
-  if (marks.length === 0) return undefined
-  return { kind: 'rich', blockId: focusedId, text: only.text, marks, over: selectedSpan(input.selection) }
+/** What this page copied itself (checked by `decodeCopied`), pasted back as it was: ticks, cells, marks, what is nested. */
+function copiedDecision(input: PasteInput, copied: readonly BlockSpec[]): PasteDecision | undefined {
+  return copied.length === 0
+    ? undefined
+    : { kind: 'blocks', specs: copied, after: input.focusedId, over: selectedSpan(input.selection) }
 }
 
 /**
@@ -261,7 +246,7 @@ export function decidePaste(input: PasteInput): PasteDecision {
   const focusedKind =
     focusedId && page.blocks[focusedId] ? blockView(page, focusedId).kind : 'paragraph'
   if (LITERAL_KINDS.has(focusedKind)) return { kind: 'native' }
-  const again = input.copied === undefined ? undefined : copiedDecision(input, input.copied, focusedKind)
+  const again = input.copied === undefined ? undefined : copiedDecision(input, input.copied)
   if (again !== undefined) return again
   if (!trimmed) return { kind: 'native' }
 

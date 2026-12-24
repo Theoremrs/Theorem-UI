@@ -142,12 +142,12 @@ const SCENES = [
   { name: 'paste-over-blocks', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'A1\nA2' } }, rows: ['paragraph:A1', 'paragraph:A2'] },
   { name: 'paste-over-blocks-line', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'ONE' } }, rows: ['paragraph:ONE'] },
   // A copy made inside the page (everything, with the keys) pastes back as the same blocks, marks and ticks.
-  { name: 'copy-own-bold', scene: 'plain', keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+C', 'End', 'Enter', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:hello world [bold 6-11]', 'paragraph:second line', 'paragraph:second line'] },
+  { name: 'copy-own-bold', scene: 'plain', pasteSeen: { types: ['text/plain', 'text/html', 'application/x-editor-js', 'application/x-theorem-blocks'], plain: ['hello world', 'second line'], html: ['<b>world</b>'] }, keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+C', 'End', 'Enter', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:hello world [bold 6-11]', 'paragraph:second line', 'paragraph:second line'] },
   { name: 'copy-own-checklist', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { pre: 'li:nth-child(2) .page-check', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+C', 'End', 'Enter', 'ControlOrMeta+V'] }, rows: ['checklist:a\nb\nc\n [ticked -x-]', 'checklist:a\nb\nc [ticked -x-]'] },
   // Paragraphs a blank line apart, formatted in the markup beside them, keep their marks; a Word list is a list.
   { name: 'paste-two-paragraphs', scene: 'plain', keys: [], then: { paste: { html: '<p>one <b>bold</b></p><p>two <a href=\"https://example.com/a\">link</a></p>', plain: 'one bold\n\ntwo link' } }, rows: ['paragraph:one bold [bold 4-8]', 'paragraph:two link [link 4-8]'] },
   { name: 'paste-word-list', scene: 'plain', keys: [], then: { paste: { html: '<p class=MsoNormal>Before</p><p class=MsoListParagraphCxSpFirst style=\'mso-list:l0 level1 lfo1\'><![if !supportLists]><span style=\'mso-list:Ignore\'>·<span style=\'font:7.0pt\'>&nbsp;&nbsp;&nbsp;</span></span><![endif]>one</p><p class=MsoListParagraphCxSpLast style=\'mso-list:l0 level1 lfo1\'><![if !supportLists]><span style=\'mso-list:Ignore\'>·<span style=\'font:7.0pt\'>&nbsp;&nbsp;&nbsp;</span></span><![endif]>two</p>', plain: 'Before\n·       one\n·       two' } }, rows: ['paragraph:Before', 'list:one\ntwo'] },
-  { name: 'cut-own-bold', scene: 'plain', keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+X', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:second line'] },
+  { name: 'cut-own-bold', scene: 'plain', pasteSeen: { types: ['text/plain', 'text/html', 'application/x-editor-js', 'application/x-theorem-blocks'], plain: ['hello world'], html: ['<b>world</b>'] }, keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+X', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:second line'] },
   { name: 'copy-own-part', scene: 'plain', keys: [T('hello world')], then: { word: 'world', button: 'bold', steps: ['Home', 'Shift+End', 'ControlOrMeta+C', 'End', 'ControlOrMeta+V'] }, rows: ['paragraph:hello worldhello world [bold 6-11, bold 17-22]'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
@@ -285,6 +285,16 @@ async function run(context, spec, mode) {
       await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
     }
   }
+  if (spec.pasteSeen !== undefined) {
+    // What the clipboard carried to the paste: its types, and the words and markup of the standard ones.
+    await page.evaluate(() => {
+      window.__pasteSeen = null
+      document.addEventListener('paste', (event) => {
+        const data = event.clipboardData
+        window.__pasteSeen = { types: [...data.types], plain: data.getData('text/plain'), html: data.getData('text/html') }
+      }, true)
+    })
+  }
   if (spec.then?.pre !== undefined) {
     // A click first (the check box of a line, say), before the rest of what follows the typing.
     await settled(page)
@@ -383,10 +393,11 @@ async function run(context, spec, mode) {
   }
   // The block menu a bare `/` opens (Editor.js puts that one in itself, with no input event to tell the menu).
   const options = spec.menu === true ? await page.locator('[role="option"]').count() : undefined
+  const seen = spec.pasteSeen === undefined ? undefined : await page.evaluate(() => window.__pasteSeen)
   const log = await page.evaluate(() => window.__typing.log)
   const dom = await page.evaluate(() => [...document.querySelectorAll('.ce-block')].map((block) => block.querySelector('[contenteditable]')?.innerHTML.replace(/<span class="page-check"[^>]*><\/span>/g, '[]').replace(/ data-[a-z]+="[^"]*"/g, '') ?? '').join(' || '))
   await page.close()
-  return { rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted, options, selected }
+  return { seen, rows: rowsOf(blocks), texts: blocks.map((block) => block.text), errors, log, dom, painted, options, selected }
 }
 
 try {
@@ -417,6 +428,14 @@ try {
         console.log(`FAIL ${failures.at(-1)}`)
         continue
       }
+    }
+    if (spec.pasteSeen !== undefined) {
+      // The clipboard the paste read still has what other programs need beside the editor's data and ours.
+      const seen = slow.seen
+      const missing = (spec.pasteSeen.types ?? []).filter((type) => !seen?.types.includes(type))
+      if (missing.length > 0) failures.push(`${spec.name}: the paste's clipboard had ${JSON.stringify(seen?.types)}, without ${JSON.stringify(missing)}`)
+      for (const piece of spec.pasteSeen.plain ?? []) if (!seen?.plain.includes(piece)) failures.push(`${spec.name}: the clipboard's plain text lacks ${JSON.stringify(piece)}`)
+      for (const piece of spec.pasteSeen.html ?? []) if (!seen?.html.includes(piece)) failures.push(`${spec.name}: the clipboard's html lacks ${JSON.stringify(piece)}`)
     }
     if (spec.rows !== undefined && JSON.stringify(expected.filter((row, at) => !(at === expected.length - 1 && /^paragraph:$/.test(row)))) !== JSON.stringify(spec.rows)) {
       failures.push(`${spec.name}: the slow run stored ${JSON.stringify(expected)}, not ${JSON.stringify(spec.rows)}`)

@@ -17,7 +17,7 @@ import type {
   NoteEngineDocument as NotePageDocument,
 } from '../engine/document'
 import { editPageNote } from './page-edit'
-import { copiedFrom, recallCopy, rememberCopy } from './page-paste-copy'
+import { COPIED_TYPE, copiedFrom, decodeCopied, encodeCopied } from './page-paste-copy'
 import {
   acrossOf,
   acrossSpecs,
@@ -25,7 +25,6 @@ import {
   decidePaste,
   focusedBlockOf,
   placementOf,
-  selectedSpan,
 } from './page-paste-plan'
 import {
   endOfText,
@@ -219,8 +218,11 @@ export function usePagePasteDrop({
         }
       }
       const own = types.includes('application/x-editor-js')
-      // What the page itself copied is pasted back as it was (kinds, ticks, cells, marks), not as the clipboard's markup.
-      const copied = recallCopy(own ? event.clipboardData.getData('application/x-editor-js') : plain) ?? undefined
+      // What the page itself copied is pasted back as it was (kinds, ticks, cells, marks), not as the clipboard's markup;
+      // what is in that type is checked first, for any page may have put it there.
+      const copied = types.includes(COPIED_TYPE)
+        ? (decodeCopied(event.clipboardData.getData(COPIED_TYPE), doc.capabilities) ?? undefined)
+        : undefined
       // A selection that spans blocks (dragged across them) is replaced by what is pasted, as one step.
       const marked = markedBlocks(holderRef.current)
       const across = own && copied === undefined ? null : acrossOf(selection, marked)
@@ -312,10 +314,10 @@ export function usePagePasteDrop({
   )
 
   /**
-   * A copy or a cut: what it holds is read before the editor acts on it (a cut takes the blocks away), and kept as
-   * blocks once the clipboard says what it holds, to be found again by that.
+   * A copy or a cut over blocks: what it holds is read before the editor acts on it (a cut takes the blocks away), and
+   * put on the clipboard in a type of our own beside what the editor puts there, which the next paste reads back.
    */
-  const copying = useRef<ReturnType<typeof copiedFrom>>(null)
+  const copying = useRef<string | null>(null)
   const onCopyCapture = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
       const doc = documentRef.current
@@ -323,29 +325,19 @@ export function usePagePasteDrop({
       if (!doc) return
       const into = event.target instanceof Element ? event.target : null
       if (into?.closest('input, textarea, select') != null) return
-      const selection = controller?.captureSelection()
-      copying.current = copiedFrom(
+      const specs = copiedFrom(
         doc.session.doc,
-        acrossOf(selection, markedBlocks(holderRef.current)),
-        selectedSpan(selection),
+        doc.capabilities,
+        acrossOf(controller?.captureSelection(), markedBlocks(holderRef.current)),
       )
+      copying.current = specs === null ? null : encodeCopied(specs)
     },
     [controller, documentRef, holderRef],
   )
   const onCopy = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     const copied = copying.current
     copying.current = null
-    if (copied === null) return
-    // The editor puts its own data on the clipboard after this handler (it listens on the document): what the
-    // clipboard says is read once it has, by the listener that follows its own.
-    const type = event.nativeEvent.type
-    const finish = (after: Event) => {
-      const data = (after as globalThis.ClipboardEvent).clipboardData
-      const own = data?.getData('application/x-editor-js') ?? ''
-      rememberCopy(own || data?.getData('text/plain') || window.getSelection()?.toString() || '', copied)
-    }
-    document.addEventListener(type, finish, { once: true })
-    setTimeout(() => document.removeEventListener(type, finish), 0)
+    if (copied !== null) event.clipboardData.setData(COPIED_TYPE, copied)
   }, [])
 
   const onDragOver = useCallback(
