@@ -135,6 +135,9 @@ const SCENES = [
   { name: 'backspace-after-click-list', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), { click: 'li:nth-child(2)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['list:aa\nbZ'] },
   { name: 'backspace-after-click-list-first', scene: 'plain', setup: [T('- aa'), K('Enter'), T('bb'), { click: 'li:nth-child(1)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['list:aZ\nbb'] },
   { name: 'backspace-after-click-checklist', scene: 'plain', setup: [T('[ ] aa'), K('Enter'), T('bb'), { click: 'li:nth-child(2)' }], keys: [K('End'), K('Backspace'), T('Z')], rows: ['checklist:aa\nbZ'] },
+  { name: 'paste-list-alone', scene: 'plain', keys: [], then: { paste: { html: '<ul><li>one</li><li>two</li><li>three</li></ul>', plain: 'one\ntwo\nthree' } }, rows: ['list:one\ntwo\nthree'] },
+  { name: 'paste-checklist-alone', scene: 'plain', keys: [], then: { paste: { html: '<ul><li><input type=\"checkbox\">a</li><li><input type=\"checkbox\" checked>b</li></ul>', plain: 'a\nb' } }, rows: ['checklist:a\nb [ticked -x]'] },
+  { name: 'paste-one-item', scene: 'plain', keys: [T('x ')], then: { paste: { html: '<ul><li>just words</li></ul>', plain: 'just words' } }, rows: ['paragraph:x just words'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 

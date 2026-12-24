@@ -10,7 +10,7 @@ import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
 import type { InlineLink } from '@/lib/pages/inline-syntax'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
-import { PASTED_MARKS, pastedAddress, tagStyles, withoutLinkUnderline } from './page-paste-markup'
+import { PASTED_MARKS, pastedAddress, readableMarkup, withoutLinkUnderline } from './page-paste-markup'
 import { htmlBlocks } from './page-paste-html'
 
 const BARE_URL = /^https?:\/\/[^\s]+$/i
@@ -108,8 +108,8 @@ function richLine(input: PasteInput, focusedId: string | null, kind: string): Pa
   const html = input.html
   if (html === undefined || html === '' || focusedId === null || /[\r\n]/.test(input.plain.trim())) return undefined
   const allowed = new Set((input.capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
-  const body = new DOMParser().parseFromString(html, 'text/html').body
-  tagStyles(body)
+  const body = readableMarkup(html)
+  if (body === null) return undefined
   const parsed = fromElement(body)
   const text = parsed.text.trim()
   if (text !== input.plain.trim().replace(/\u00a0/g, ' ')) return undefined
@@ -130,6 +130,8 @@ function richLine(input: PasteInput, focusedId: string | null, kind: string): Pa
 
 /** The text kinds a single copied line may carry: such a copy is a part of a line, pasted as words. */
 const LINE_KINDS = new Set(['paragraph', 'heading', 'quote', 'list', 'checklist'])
+/** Of those, the kinds whose text of several lines is more than a part of a line. */
+const MANY_LINES = new Set(['paragraph', 'list', 'checklist'])
 
 /**
  * Several lines copied with their formatting (Docs, Word, a web page, Notion, a rendered Markdown file, a spreadsheet
@@ -142,7 +144,8 @@ function richBlocks(input: PasteInput, focusedId: string | null): PasteDecision 
   const specs = htmlBlocks(html, input.capabilities)
   if (specs === null) return undefined
   const only = specs.length === 1 ? specs[0] : undefined
-  if (only !== undefined && LINE_KINDS.has(only.kind) && !(only.kind === 'paragraph' && /\n/.test(only.text))) return undefined
+  // One line, or one item of a list, is a part of a line; a list of several items is a list.
+  if (only !== undefined && LINE_KINDS.has(only.kind) && !(MANY_LINES.has(only.kind) && only.text.includes('\n'))) return undefined
   return { kind: 'blocks', specs, after: focusedId, over: selectedSpan(input.selection) }
 }
 
@@ -172,8 +175,9 @@ function plainLines(input: PasteInput, focusedId: string | null): PasteDecision 
 export function clipboardHasFiles(input: { readonly files: number; readonly plain: string; readonly html: string }): boolean {
   if (input.files === 0) return false
   if (input.html.trim() === '') return true
-  const body = new DOMParser().parseFromString(input.html, 'text/html').body
-  for (const noise of body.querySelectorAll('script,style,img,picture,svg,canvas,video,audio,iframe')) noise.remove()
+  const body = readableMarkup(input.html)
+  // Markup too large to read is not what was copied: the files are.
+  if (body === null) return true
   const real = body.textContent.trim() !== '' || body.querySelector('table,pre,hr,ul,ol') !== null
   return !real
 }
@@ -188,9 +192,8 @@ function copiedCode(input: PasteInput): PasteDecision | undefined {
   if (input.vscodeMode !== undefined) {
     language = input.vscodeMode === '' || input.vscodeMode === 'plaintext' ? undefined : input.vscodeMode
   } else {
-    const html = input.html
-    if (html === undefined || html === '') return undefined
-    const body = new DOMParser().parseFromString(html, 'text/html').body
+    const body = readableMarkup(input.html)
+    if (body === null) return undefined
     const boxes = [...body.children].filter((child) => child.tagName !== 'META' && child.tagName !== 'STYLE')
     const box = boxes.length === 1 ? boxes[0] : undefined
     const style = box?.getAttribute('style') ?? ''

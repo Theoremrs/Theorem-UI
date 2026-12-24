@@ -11,21 +11,14 @@
 import { CHECKED_ATTR, fromElement } from '@theorem/automerge-editorjs'
 import type { PageCapabilities } from '@theorem/automerge-editorjs'
 import type { BlockSpec, MarkSpan } from '@/lib/pages/markdown-blocks'
-import { PASTED_MARKS, pastedAddress, tagStyles, withoutLinkUnderline } from './page-paste-markup'
+import { PASTED_MARKS, pastedAddress, readableMarkup, withoutLinkUnderline } from './page-paste-markup'
 
-/** More than this is not read as blocks: the plain text goes in as the editor's own paste. */
-const MAX_HTML = 4_000_000
-
-/** Elements that hold nothing a page shows or that act: dropped with everything in them. */
-const SKIPPED = new Set([
-  'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE', 'BASE', 'IFRAME', 'FRAME', 'FRAMESET', 'OBJECT',
-  'EMBED', 'APPLET', 'SVG', 'MATH', 'CANVAS', 'VIDEO', 'AUDIO', 'SOURCE', 'TRACK', 'IMG', 'PICTURE', 'MAP', 'AREA', 'FORM',
-  'BUTTON', 'SELECT', 'OPTION', 'TEXTAREA', 'DIALOG', 'NAV',
-])
+/** Navigation is not the copy's content (what acts or is not text is already gone: `readableMarkup`). */
+const SKIPPED = new Set(['NAV'])
 /** Elements that are a line (or lines) of their own, or hold some. */
 const CONTAINERS = new Set([
   'DIV', 'P', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'ASIDE', 'FIGURE', 'FIGCAPTION', 'DETAILS', 'SUMMARY',
-  'ADDRESS', 'CENTER', 'DL', 'DT', 'DD', 'BODY', 'HTML', 'LI', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION',
+  'ADDRESS', 'CENTER', 'FORM', 'DL', 'DT', 'DD', 'BODY', 'HTML', 'LI', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION',
 ])
 const HEADING = /^H([1-6])$/
 
@@ -38,10 +31,9 @@ interface Line {
 
 /** The markup's blocks in the kinds `capabilities` declares, or null when it holds none worth making. */
 export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockSpec[] | null {
-  if (html.length === 0 || html.length > MAX_HTML) return null
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  const body = doc.body
-  tagStyles(body)
+  const body = readableMarkup(html)
+  if (body === null) return null
+  const doc = body.ownerDocument
   const declares = (kind: string) => capabilities.kinds.has(kind)
   const allowedMarks = (kind: string): ReadonlySet<string> =>
     new Set((capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
@@ -164,6 +156,12 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
   }
 
   const table = (element: Element): void => {
+    // A table's caption is a paragraph before it.
+    const caption = [...element.children].find((child) => child.tagName === 'CAPTION')
+    if (caption !== undefined) {
+      const made = paragraph([...caption.childNodes])
+      if (made !== null) specs.push(made)
+    }
     const rows = [...element.querySelectorAll('tr')].filter((row) => row.closest('table') === element)
     const grid = rows.map((row) => [...row.children].filter((child) => child.tagName === 'TD' || child.tagName === 'TH').map(cell))
     const width = Math.max(0, ...grid.map((row) => row.length))
@@ -252,11 +250,25 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
   return specs.length === 0 ? null : specs
 }
 
-/** Whitespace as a browser shows it: runs collapse to one space, except where text is preformatted (`<pre>`). */
+/**
+ * Whitespace as a browser shows it: runs collapse to one space, across the nodes of a line too (`<b>big </b> world` has one space
+ * between the words), and a space at the start of a line or after a line break goes; except where text is preformatted (`<pre>`).
+ */
 function collapse(root: Element): void {
-  const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */)
+  const walker = root.ownerDocument.createTreeWalker(root, 5 /* SHOW_ELEMENT | SHOW_TEXT */)
+  let spaced = true // the line starts: no space is shown at its start
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if ((node.parentElement?.closest('pre') ?? null) !== null) continue
-    node.nodeValue = (node.nodeValue ?? '').replace(/[ \t\r\n\f]+/g, ' ')
+    if (node.nodeType === 1) {
+      if ((node as Element).tagName === 'BR') spaced = true
+      continue
+    }
+    if ((node.parentElement?.closest('pre') ?? null) !== null) {
+      spaced = (node.nodeValue ?? '').endsWith(' ')
+      continue
+    }
+    let value = (node.nodeValue ?? '').replace(/[ \t\r\n\f]+/g, ' ')
+    if (spaced && value.startsWith(' ')) value = value.slice(1)
+    if (value !== '') spaced = value.endsWith(' ')
+    node.nodeValue = value
   }
 }

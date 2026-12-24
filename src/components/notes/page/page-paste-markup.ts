@@ -116,3 +116,57 @@ export function withoutLinkUnderline<T extends { name?: string; mark?: string; s
   const links = marks.filter((mark) => nameOf(mark) === 'link')
   return marks.filter((mark) => nameOf(mark) !== 'underline' || !links.some((link) => link.start <= mark.start && link.end >= mark.end))
 }
+
+/** More than this is not read as markup at all: the plain text goes in as the editor's own paste. */
+export const MAX_MARKUP = 4_000_000
+
+/** Elements that act or draw something that is not text, whatever they hold (SVG and MathML are lower-case in a parsed page). */
+const NOT_TEXT = new Set([
+  'script', 'style', 'noscript', 'template', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'svg', 'math',
+  'canvas', 'video', 'audio', 'source', 'track', 'img', 'picture', 'map', 'area', 'select', 'option', 'textarea', 'button',
+  'dialog', 'head', 'meta', 'link', 'title', 'base',
+])
+
+/** Whether a style or an attribute hides an element: what a browser does not show is not on the clipboard as text either. */
+function hidden(element: Element): boolean {
+  if (element.hasAttribute('hidden')) return true
+  const style = element.getAttribute('style')
+  if (style === null) return false
+  return /(?:^|;)\s*display\s*:\s*none\b/i.test(style) || /(?:^|;)\s*visibility\s*:\s*hidden\b/i.test(style)
+}
+
+interface Parsed {
+  readonly html: string
+  readonly raw: HTMLElement
+  prepared?: HTMLElement
+}
+let last: Parsed | undefined
+
+/**
+ * The markup parsed once, whoever asks: the same string is not parsed again by the next reader of one paste (one line, blocks,
+ * code, files). Null for none and for more than `MAX_MARKUP`. What is returned is not to be written to.
+ */
+export function rawMarkup(html: string | undefined): HTMLElement | null {
+  if (html === undefined || html === '' || html.length > MAX_MARKUP) return null
+  if (last?.html !== html) last = { html, raw: new DOMParser().parseFromString(html, 'text/html').body }
+  return last.raw
+}
+
+/**
+ * The same, as it can be read: what acts or is not text (scripts, styles, frames, forms' controls, pictures, SVG, hidden
+ * elements) is gone wherever it stands, and a style that means bold, italic, underline or strike is its tag
+ * (`tagStyles`). A copy of the parse, made once. Not to be written to.
+ */
+export function readableMarkup(html: string | undefined): HTMLElement | null {
+  const raw = rawMarkup(html)
+  if (raw === null || last === undefined) return null
+  if (last.prepared === undefined) {
+    const body = raw.cloneNode(true) as HTMLElement
+    for (const element of [...body.querySelectorAll('*')]) {
+      if (NOT_TEXT.has(element.localName) || hidden(element)) element.remove()
+    }
+    tagStyles(body)
+    last.prepared = body
+  }
+  return last.prepared
+}

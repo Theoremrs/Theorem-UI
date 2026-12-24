@@ -4,8 +4,9 @@ import { describe, expect, test } from 'bun:test'
 import { pageCapabilities } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import { seedPage } from '@/lib/sync/automerge/test-pages'
-import { decidePaste } from './page-paste-plan'
+import { clipboardHasFiles, decidePaste } from './page-paste-plan'
 import { htmlBlocks } from './page-paste-html'
+import { MAX_MARKUP, rawMarkup, readableMarkup } from './page-paste-markup'
 
 const capabilities = pageCapabilities(registrationJson)
 const rows = (html: string) =>
@@ -79,6 +80,26 @@ describe('markup copied as blocks', () => {
     const start = performance.now()
     expect(htmlBlocks(html, capabilities)).toHaveLength(1000)
     expect(performance.now() - start).toBeLessThan(1500)
+  })
+})
+
+describe('one parse, one cap', () => {
+  test('the same markup is parsed once for every reader of a paste, and too much of it is not read', () => {
+    const html = '<p>one</p><p>two</p>'
+    expect(rawMarkup(html)).toBe(rawMarkup(html))
+    expect(readableMarkup(html)).toBe(readableMarkup(html))
+    const large = `<p>${'x'.repeat(MAX_MARKUP)}</p>`
+    expect(rawMarkup(large)).toBeNull()
+    expect(htmlBlocks(large, capabilities)).toBeNull()
+    expect(clipboardHasFiles({ files: 1, plain: 'x', html: large })).toBe(true)
+    // The plain lines are pasted, as the editor makes them; none of the markup is read.
+    const decision = decidePaste({ plain: 'x\ny', html: large, selection: null, focusedId: 'p1', page: seedPage('p1', 'Hello'), capabilities })
+    expect(decision.kind === 'blocks' ? decision.specs.map((spec) => [spec.kind, spec.text]) : decision.kind).toEqual([['paragraph', 'x'], ['paragraph', 'y']])
+  })
+  test('what acts or is not text is gone wherever it stands, SVG and MathML (lower-case) too, and hidden text', () => {
+    const texts = (html: string) => (htmlBlocks(html, capabilities) ?? []).map((spec) => spec.text)
+    expect(texts('<p>a <svg><text>vector</text></svg>b <math><mi>x</mi></math>c <select><option>pick</option></select>d <button>Go</button>e</p>')).toEqual(['a b c d e'])
+    expect(texts('<p>seen</p><p hidden>gone</p><p style="display: none">gone too</p><p>and <span style="visibility:hidden">unseen</span>text</p>')).toEqual(['seen', 'and text'])
   })
 })
 
