@@ -339,26 +339,29 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound, eng
     return server
   }
   let server = await startServer()
-  start(
-    'ui',
-    process.execPath,
-    [
-      'node_modules/vite/bin/vite.js',
-      'dev',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(UI_PORT),
-      '--strictPort',
-    ],
-    {
-      PATH: process.env.PATH,
-      HOME: join(home, 'ui-home'),
-      TMPDIR: join(home, 'tmp'),
-      THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
-      THEOREM_API_TOKEN: token,
-    },
-  )
+  const uiEnv = {
+    PATH: process.env.PATH,
+    HOME: join(home, 'ui-home'),
+    TMPDIR: join(home, 'tmp'),
+    THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
+    THEOREM_API_TOKEN: token,
+  }
+  // UI_BUILT is a build's `.output`: what is shipped, and no module compiled while a check waits.
+  if (process.env.UI_BUILT)
+    start('ui', 'bun', ['run', join(process.env.UI_BUILT, 'server/index.mjs')], {
+      ...uiEnv,
+      HOST: '127.0.0.1',
+      PORT: String(UI_PORT),
+      NITRO_HOST: '127.0.0.1',
+      NITRO_PORT: String(UI_PORT),
+    })
+  else
+    start(
+      'ui',
+      process.execPath,
+      ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--port', String(UI_PORT), '--strictPort'],
+      uiEnv,
+    )
   await answering(`${process.env.UI_ORIGIN}/`)
 
   return {

@@ -72,8 +72,11 @@ export async function session(origin = ORIGIN) {
 
 const graph = (at, args) => at.tool('programmable_graph', args)
 
-/** The engine's QuickJS case as a saved program: its record and content ids. */
-export async function saveQuickProgram(at, name = `quick ${Date.now().toString(36)}`) {
+/**
+ * The engine's QuickJS case as a saved program: its record and content ids. With `more`,
+ * that many copies of its node stand around it, for a graph with a lot on it.
+ */
+export async function saveQuickProgram(at, name = `quick ${Date.now().toString(36)}`, more = 0) {
   const { program } = await graph(at, { action: 'blank' })
   const { catalog } = await graph(at, { action: 'catalog' })
   const entry = catalog.entries.find((one) => one.id === 'theorem.code.quickjs')
@@ -92,19 +95,40 @@ export async function saveQuickProgram(at, name = `quick ${Date.now().toString(3
       affordance_id: entry.id,
     },
   ]
-  program.edges = []
-  program.metadata = {
-    ...program.metadata,
-    code_nodes: {
-      quick: { runtime: 'quick_js', source: 'return { value: input.value + tweak.increment };' },
-    },
+  const place = { quick: { x: 240, y: 160 } }
+  for (let n = 0; n < more; n++) {
+    program.nodes.push({ ...program.nodes[0], id: `copy${n}` })
+    place[`copy${n}`] = { x: 240 + ((n + 1) % 12) * 260, y: 160 + Math.floor((n + 1) / 12) * 130 }
   }
+  program.edges = []
+  const code = { runtime: 'quick_js', source: 'return { value: input.value + tweak.increment };' }
+  program.metadata = { ...program.metadata, code_nodes: Object.fromEntries(program.nodes.map(({ id }) => [id, code])) }
   const saved = await at.tool('programmable_graph_apply', {
     action: 'save',
     program,
-    layout: { nodes: { quick: { x: 240, y: 160 } } },
+    layout: { nodes: place },
   })
   return { program, nodeId: saved.node_id, contentId: saved.content_id }
+}
+
+/** A canvas with words put in and a template that uses them, saved by the engine. */
+export async function saveCanvas(at, title) {
+  const { status, value } = await at.post('/api/environment/v1/tools/patch/call', {
+    action: 'create',
+    title,
+    patch: {
+      id: '',
+      title,
+      nodes: [
+        { id: 'words', op: 'input', params: { items: ['a lighthouse'] }, ui: { x: 80, y: 120 } },
+        { id: 'line', op: 'text.template', params: { template: 'Paint {{in}}' }, ui: { x: 420, y: 120 } },
+      ],
+      wires: [{ id: 'w1', from: { node: 'words', port: 'out' }, to: { node: 'line', port: 'in' } }],
+    },
+  })
+  const id = value.result?.view?.patch?.id
+  if (!id) throw new Error(`patch create: ${status} ${JSON.stringify(value).slice(0, 600)}`)
+  return id
 }
 
 /** Starts a run and waits for its receipt. */

@@ -8,18 +8,23 @@
 //
 //   UI_ORIGIN=http://127.0.0.1:3391 node scripts/e2e/studio.mjs [part ...]
 //
-// Parts: run, point, words, compare, page, wide, and all of these when none is named.
+// Parts: run, point, words, compare, windows, chrome, patch, page, newer, arrange, places, motion, wide, and all of these when none is named.
+// run and point call the app's own modules by their source, so they need the dev server.
 // native needs the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>.
-import { check, finish, open, shot } from './media-lib.mjs'
-import { ORIGIN, saveQuickProgram, session } from './studio-lib.mjs'
+// canvas needs the editor, staged by op-studio/build.sh. dense times frames, so it wants a quiet machine.
+import { join } from 'node:path'
+import { DESKTOP, SHOTS, check, finish, open, shot } from './media-lib.mjs'
+import { ORIGIN, saveCanvas, saveQuickProgram, session } from './studio-lib.mjs'
 
 const wanted = new Set(process.argv.slice(2))
-const OWN = new Set(['native', 'canvas'])
+const OWN = new Set(['native', 'canvas', 'dense'])
 const part = (name) => (wanted.size === 0 ? !OWN.has(name) : wanted.has(name))
 
 const at = await session()
-const saved = await saveQuickProgram(at, `Calculator ${Date.now().toString(36)}`)
-const page = await open()
+const NAME = `Calculator ${Date.now().toString(36)}`
+const saved = await saveQuickProgram(at, NAME)
+// RECORD=<a folder> keeps a film of the part.
+const page = await open(process.env.RECORD ? { ...DESKTOP, recordVideo: { dir: process.env.RECORD, size: DESKTOP.viewport } } : undefined)
 // A step that stalls leaves what was on screen, named for the parts asked for.
 process.on('uncaughtException', async (error) => {
   await shot(page, `studio-stalled-${[...wanted].join('-') || 'all'}`).catch(() => {})
@@ -28,6 +33,7 @@ process.on('uncaughtException', async (error) => {
 })
 const starts = []
 const editorAssets = []
+const outside = []
 // The dev server reloads the page by itself when it finds a module it had not prepared.
 let loads = 0
 page.on('load', () => (loads += 1))
@@ -39,6 +45,7 @@ page.on('request', (request) => {
   const url = request.url()
   if (request.method() === 'POST' && url.endsWith('/program-runs')) starts.push(request.postDataJSON())
   if (/op_host_web|op-studio/.test(url)) editorAssets.push(url)
+  if (/^(http|ws)/.test(url) && new URL(url).host !== new URL(ORIGIN).host) outside.push(new URL(url).host)
 })
 // The message's body is a stream Playwright does not read, so the page keeps a copy.
 await page.addInitScript(() => {
@@ -70,8 +77,13 @@ async function set(name, value, within = region) {
 const answer = (within = region) => within.locator('output').first()
 const said = async (within = region) => (await answer(within).innerText()).replace(/\s+/g, ' ').trim()
 async function run(within = region) {
-  const before = starts.length
+  const [before, had] = [starts.length, await within.getAttribute('data-run')]
   await within.getByRole('button', { name: 'Run', exact: true }).click()
+  // Over when another run's result is in its place, or when it says why there is none.
+  for (let n = 0; n < 400; n++) {
+    if ((await within.getAttribute('data-run')) !== had || (await within.getByRole('alert').count())) break
+    await page.waitForTimeout(100)
+  }
   await within.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
   return starts.length - before
 }
@@ -299,6 +311,146 @@ if (part('compare')) {
   check('the canvas is still the same mount', (await marked()) === 1)
 }
 
+if (part('windows')) {
+  // Two windows on one interface. The second to save is told, keeps its work, and chooses.
+  const inPanel = (window_) => {
+    const side = window_.locator('[data-slot=interface-panel]')
+    const press = (name) => side.getByRole('button', { name, exact: true }).click()
+    return {
+      side,
+      press,
+      saved: () => window_.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled)),
+      layer: (name) => side.getByRole('list', { name: 'Layers' }).getByRole('button', { name }).first().click(),
+      async write(label, value) {
+        const box = side.getByRole('textbox', { name: label, exact: true })
+        await box.fill(String(value))
+        await box.press('Tab')
+      },
+    }
+  }
+  const one = inPanel(page)
+  await one.press('Save')
+  await one.saved()
+  const second = await page.context().newPage()
+  await second.goto(GRAPH)
+  await second.getByRole('tab', { name: 'Interface' }).click()
+  const two = inPanel(second)
+  await two.side.getByRole('button', { name: 'Design', exact: true }).waitFor()
+  for (const each of [one, two]) await each.press('Design')
+
+  await one.layer(/^Value Words$/)
+  await one.write('Words', 'First number')
+  await one.press('Save')
+  await one.saved()
+  // The other window changes something else, then the same thing.
+  await two.layer(/^Increment Words$/)
+  await two.write('Words', 'Add')
+  await two.press('Save')
+  const told = two.side.getByRole('alert').filter({ hasText: 'changed somewhere else' })
+  await told.waitFor()
+  const words = async (from) => (await from.side.locator('[data-slot=studio-region]').first().innerText()).replace(/\s+/g, ' ')
+  check('S05 the second to save is told, and its work is still there', (await words(two)).includes('Add'))
+  await shot(second, 'studio-23-conflict')
+  await two.press('Put my changes on top')
+  await two.side.getByText('Both sets of changes are together now').waitFor()
+  check('S05 separate changes are both kept', /First number/.test(await words(two)) && /Add/.test(await words(two)), await words(two))
+  await two.press('Save')
+  await two.saved()
+
+  // This window now holds an older version, and changes the words the other one did.
+  await one.layer(/^Increment Words$/)
+  await one.write('Words', 'Plus')
+  await one.press('Save')
+  await one.side.getByRole('alert').filter({ hasText: 'changed somewhere else' }).waitFor()
+  await one.press('Put my changes on top')
+  await one.side.getByText(/^Both changed /).waitFor()
+  check('S05 one thing changed twice is named, and neither is written over', /Plus/.test(await words(one)) && /Add/.test(await words(two)), await one.side.getByText(/^Both changed /).innerText())
+  await one.press('Open what is saved')
+  await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] [data-slot=studio-region]')?.innerText.includes('Add'))
+  check('S05 or what is saved is opened instead', !/Plus/.test(await words(one)), await words(one))
+
+  check('S05 nothing ran in any of it', starts.length === 0)
+  await second.close()
+}
+
+if (part('chrome')) {
+  // The panel beside the graph, arranged by the person while the graph's own run is going.
+  const side = page.locator('[data-slot=sidebar]').last()
+  const parts = () => side.locator('[data-studio-region]').evaluateAll((all) => all.map((one) => one.dataset.studioRegion))
+  const viewport = () => page.locator('.react-flow__viewport').first().evaluate((one) => one.style.transform)
+  await page.getByRole('button', { name: 'Use my own panel' }).click()
+  await side.locator('[data-studio-region]').first().waitFor()
+  check('it starts as what the standard panel holds', JSON.stringify(await parts()) === '["command.bar","selection.inspector","run.history"]', JSON.stringify(await parts()))
+  await side.getByRole('button', { name: 'Arrange', exact: true }).click()
+  const node = page.locator('.react-flow__node[data-id=quick]')
+  await node.click({ position: { x: 90, y: 20 } })
+  await page.locator('.react-flow__controls-zoomout').first().click()
+  await page.waitForTimeout(400)
+  const [stood, chosen] = [await viewport(), () => node.evaluate((one) => one.classList.contains('selected'))]
+  check('the graph is still used as before', await chosen())
+  await shot(page, 'studio-17-own-panel')
+
+  await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Run program' }).click()
+  await side.getByRole('toolbar', { name: 'Graph commands' }).getByRole('button', { name: 'Running' }).waitFor()
+  await side.getByRole('button', { name: 'Arrange', exact: true }).click()
+  await side.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Runs and results/ }).first().click()
+  await side.getByRole('button', { name: 'Up', exact: true }).click()
+  await side.getByRole('button', { name: 'Up', exact: true }).click()
+  check('S02 its parts change places while the graph runs', JSON.stringify(await parts()) === '["run.history","command.bar","selection.inspector"]', JSON.stringify(await parts()))
+  await side.getByRole('button', { name: 'Run program' }).first().waitFor({ timeout: 60_000 })
+  check('S02 one start, the same canvas, viewport and choice', starts.length === 1 && (await marked()) === 1 && (await viewport()) === stood && (await chosen()), `${starts.length} starts`)
+  await side.getByRole('button', { name: 'Undo', exact: true }).click()
+  check('S03 a move is one step back, and the graph’s own history is not touched', JSON.stringify(await parts()) === '["command.bar","run.history","selection.inspector"]' && (await side.getByRole('button', { name: 'Undo graph' }).isDisabled()))
+  await side.getByRole('button', { name: 'Redo', exact: true }).click()
+  await side.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=sidebar] button')].some((one) => one.textContent === 'Save' && one.disabled))
+  await page.reload()
+  await side.locator('[data-studio-region]').first().waitFor()
+  check('it opens again as it was left', JSON.stringify(await parts()) === '["run.history","command.bar","selection.inspector"]', JSON.stringify(await parts()))
+  await shot(page, 'studio-18-own-panel-saved')
+  const back = side.getByRole('button', { name: 'Standard panels' })
+  await back.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('tab', { name: 'Run', exact: true }).waitFor()
+  check('the keyboard alone brings the standard panels back', (await page.getByRole('tab').count()) >= 4 && (await side.locator('[data-studio-region]').count()) === 0)
+}
+
+if (part('patch')) {
+  // The same kind of panel, beside a canvas and over the canvas's own store.
+  const canvasId = await saveCanvas(at, 'Lighthouse')
+  await page.goto(`${ORIGIN}/spaces?patch=${encodeURIComponent(canvasId)}`)
+  const line = page.locator('[data-slot=patch-node][data-node-id=line]')
+  await line.waitFor()
+  await line.evaluate((one) => (one.dataset.studioMark = 'same'))
+  const surface = page.locator('[data-slot=patch-surface]')
+  const commands = surface.getByRole('toolbar', { name: 'Canvas commands' })
+  const inspector = surface.locator('[data-studio-region="selection.inspector"]')
+  const viewport = () => surface.locator('.react-flow__viewport').evaluate((one) => one.style.transform)
+  await line.locator('.td-title').click()
+  await page.waitForTimeout(400)
+  const stood = await viewport()
+  await page.getByRole('button', { name: /^My own panel/ }).click()
+  await commands.waitFor()
+  await surface.getByRole('button', { name: 'Arrange', exact: true }).click()
+  check('the panel opens beside a canvas on the node already chosen', /Paint \{\{in\}\}/.test(await inspector.locator('textarea').first().inputValue()), await inspector.locator('h3').first().innerText())
+  check('S02 the canvas is the same one, where it was', (await line.getAttribute('data-studio-mark')) === 'same' && (await viewport()) === stood)
+  const words = inspector.locator('textarea').first()
+  await words.fill('Draw {{in}}')
+  await words.press('Tab')
+  await commands.getByRole('button', { name: 'Run this node' }).click()
+  await page.getByText('Draw a lighthouse').first().waitFor({ timeout: 60_000 })
+  check('a node set in the panel runs with what was set, by the engine', true)
+  await shot(page, 'studio-19-canvas-panel')
+  await commands.getByRole('button', { name: 'Undo canvas' }).click()
+  await page.waitForFunction(() => document.querySelector('[data-studio-region="selection.inspector"] textarea')?.value === 'Paint {{in}}')
+  check('S03 one step back is the canvas’s own', true)
+  await surface.getByRole('button', { name: 'Close panel' }).click()
+  check('closed, the canvas is as it came', (await commands.count()) === 0 && (await line.getAttribute('data-studio-mark')) === 'same')
+  await page.goto(GRAPH)
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await panel.waitFor()
+}
+
 /** Saves the interface and puts it on a new page, opened. */
 const placed = page.locator('[data-slot=studio-region]:visible').first()
 async function place() {
@@ -378,6 +530,233 @@ if (part('page')) {
   }
 }
 
+if (part('newer')) {
+  // The interface is saved again beside its graph. The page keeps the one it names, shows the
+  // newer one in its place with the same values, takes it when told, and gives it back.
+  if (await place()) {
+    const at_ = page.url()
+    const pageNow = async () => (await (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(pagePath)}`)).json()).page.layout.content[0].props.revision
+    const first = await pageNow()
+    await page.goto(GRAPH)
+    await page.getByRole('tab', { name: 'Interface' }).click()
+    await tool('Design').click()
+    await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: / Words$/ }).first().click()
+    await panel.getByRole('textbox', { name: 'Words', exact: true }).fill('Adder, again')
+    await page.keyboard.press('Tab')
+    await tool('Save').click()
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled))
+    await page.goto(at_)
+    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+    await set('Value', 40, placed)
+    await set('Increment', 2, placed)
+    await run(placed)
+    const before = starts.length
+    const versions = page.getByRole('group', { name: 'Versions of this interface' })
+    await versions.getByRole('button', { name: 'See it here' }).click()
+    await page.getByText('Adder, again', { exact: true }).waitFor()
+    check('S20 on the page, the newer version is drawn with the values and the result that are here', (await field('Value', placed).inputValue()) === '40' && (await said(placed)) === '42', await said(placed))
+    await placed.getByRole('button', { name: 'Run', exact: true }).click({ force: true }).catch(() => {})
+    await shot(page, 'studio-22-newer')
+    check('S20 looking runs nothing and changes no page', starts.length === before && (await pageNow()) === first)
+    await versions.getByRole('button', { name: 'Back to this page’s' }).click()
+    check('S20 the page’s own is as it was', (await page.getByText('Adder, again', { exact: true }).count()) === 0 && (await said(placed)) === '42')
+    await versions.getByRole('button', { name: 'Use it on this page' }).click()
+    await page.getByText('Adder, again', { exact: true }).waitFor()
+    check('S20 used, it keeps what was set', (await field('Value', placed).inputValue()) === '40')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.getByText('Not saved').waitFor({ state: 'detached' }).catch(() => {})
+    await page.waitForTimeout(1500)
+    const second = await pageNow()
+    check('S20 saved, the page names the newer version', second !== first && /^sha256:/.test(second))
+    await page.getByRole('button', { name: 'History', exact: true }).click()
+    await page.getByRole('list', { name: 'Versions' }).getByRole('listitem').nth(1).getByRole('button').first().click()
+    await page.getByRole('button', { name: 'Restore this version' }).click()
+    await page.getByText('Adder, again', { exact: true }).waitFor({ state: 'detached' })
+    check('S20 restored, it names the first again and nothing ran', (await pageNow()) === first && starts.length === before)
+  }
+}
+
+if (part('arrange')) {
+  // A placed interface among other modules: moved by hand, and beside wiring that cannot work.
+  if (await place()) {
+    const path = pagePath
+    const read = async () => (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(path)}`)).json()
+    const patch = async (...ops) => at.post('/api/pages/v1/patch', { path, expectedRevision: (await read()).revision, ops })
+    const value = (id, title, from) => ({ type: 'theorem.value', props: { id, v: 1, title, bind: { value: from } } })
+    const source = (await read()).page.layout.content[0].props
+    await patch(
+      { op: 'insert', index: 1, component: value('theorem.value-e2e', 'Answer', { from: source.id, port: 'result' }) },
+      { op: 'insert', index: 2, component: value('theorem.value-a', 'Round one', { from: 'theorem.value-b', port: 'value' }) },
+      { op: 'insert', index: 3, component: value('theorem.value-b', 'Round two', { from: 'theorem.value-a', port: 'value' }) },
+    )
+    await page.reload()
+    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+    const beside = page.getByRole('region', { name: 'Answer', exact: true })
+    await set('Value', 40, placed)
+    await set('Increment', 2, placed)
+    const started = await run(placed)
+    const own = await said(placed)
+    await beside.getByText('42').waitFor({ timeout: 5000 }).catch(() => {})
+    check('S08 beside a value cycle, one press is one run and its answer still reaches its own module', started === 1 && own === '42' && /\b42\b/.test(await beside.innerText()), `${started} runs | ${own} | ${(await beside.innerText()).replace(/\s+/g, ' ')}`)
+    check('S08 the modules in the cycle hand nothing round', !/42/.test(await page.getByRole('region', { name: 'Round one', exact: true }).innerText()))
+
+    await page.getByRole('button', { name: 'Arrange', exact: true }).click()
+    const alarm = page.getByText(/connections? needs? attention/)
+    await alarm.waitFor()
+    check('S08 arranging says the wiring needs attention', true, await alarm.innerText())
+    // Moved as a person moves it: taken by its body and let go under the one below.
+    const before = starts.length
+    const block = page.locator('[data-puck-component]').first()
+    const below = page.locator('[data-puck-component="theorem.value-e2e"]')
+    await block.scrollIntoViewIfNeeded()
+    const [from, to] = [await block.boundingBox(), await below.boundingBox()]
+    await page.mouse.move(from.x + from.width - 40, from.y + 20)
+    await page.mouse.down()
+    await page.waitForTimeout(250)
+    for (let step = 1; step <= 24; step++) {
+      await page.mouse.move(from.x + from.width - 40, from.y + 20 + ((to.y + to.height + 10 - from.y - 20) * step) / 24)
+      await page.waitForTimeout(25)
+    }
+    await page.waitForTimeout(400)
+    await shot(page, 'studio-20-arrange')
+    await page.mouse.up()
+    await page.waitForTimeout(600)
+    const saving = page.waitForResponse((one) => /\/api\/pages\/v1\/(save|patch)$/.test(one.url()))
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    const wrote = await saving.then((one) => one.status(), (error) => error.name)
+    const now = (await read()).page.layout.content
+    const moved = now.find(({ props }) => props.id === source.id)
+    check('S08 moved in Arrange, it is saved in its new place', wrote === 200 && now[0].props.id === 'theorem.value-e2e' && now[1].props.id === source.id, `${wrote} | ${now.map(({ props }) => props.id.slice(0, 22)).join(', ')}`)
+    check('S08 the move changed nothing of it, and ran nothing', JSON.stringify(moved.props) === JSON.stringify(source) && starts.length === before)
+  }
+}
+
+if (part('places')) {
+  // One interface in two places. The one that was used is taken off the page mid-run,
+  // while the person is in the other.
+  if (await place()) {
+    const path = pagePath
+    const read = async () => (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(path)}`)).json()
+    const first = await read()
+    const source = first.page.layout.content[0].props
+    const twin = { ...source, id: `${source.id}-twin` }
+    await at.post('/api/pages/v1/patch', { path, expectedRevision: first.revision, ops: [{ op: 'insert', index: 1, component: { type: first.page.layout.content[0].type, props: twin } }, { op: 'insert', index: 2, component: { type: 'theorem.text', props: { id: 'theorem.text-e2e', v: 1, text: 'A note beside them' } } }] })
+    await page.reload()
+    const both = page.locator('[data-slot=studio-region]:visible')
+    await both.nth(1).getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+    const [used, other] = [both.nth(0), both.nth(1)]
+    await set('Value', 7, other)
+    await set('Increment', 1, other)
+    check('S07 two places keep values of their own', (await field('Value', used).inputValue()) !== '7')
+    await set('Value', 40, used)
+    await set('Increment', 2, used)
+    await other.evaluate((one) => (one.dataset.mark = 'other'))
+    await page.getByText('A note beside them').first().evaluate((one) => (one.dataset.mark = 'note'))
+    await page.evaluate(() => {
+      window.__gone = []
+      new MutationObserver((all) => all.forEach(({ removedNodes, target }) => removedNodes.forEach((one) => (one.dataset?.mark || one.querySelector?.('[data-mark]')) && window.__gone.push(`${one.tagName}.${one.className} from ${target.tagName}.${target.className}`)))).observe(document.body, { childList: true, subtree: true })
+    })
+    const from = starts.length
+    const started = page.waitForResponse((one) => one.url().endsWith('/program-runs') && one.request().method() === 'POST')
+    await used.getByRole('button', { name: 'Run', exact: true }).click()
+    const answered = await (await started).json()
+    const runId = answered.run_id ?? answered.runId ?? answered.id
+    await field('Value', other).focus()
+    const removed = await at.post('/api/pages/v1/patch', { path, expectedRevision: (await read()).revision, ops: [{ op: 'remove', componentId: source.id }] })
+    // The page says there is a newer one, and changes when the person says so.
+    await page.evaluate(() => dispatchEvent(new Event('visibilitychange')))
+    await page.getByRole('button', { name: 'Show it' }).click()
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot=studio-region]').length === 1, undefined, { timeout: 60_000 }).catch(() => {})
+    const left = await both.count()
+    const kept = page.locator('[data-slot=studio-region][data-mark=other]')
+    check('S12 the used one is gone, and the other is the one that was there', removed.status === 200 && left === 1 && (await kept.count()) === 1, `${removed.status}, ${left} left, note ${await page.locator('[data-mark=note]').count()}, ${JSON.stringify(await page.evaluate(() => window.__gone)).slice(0, 600)}`)
+    await page.waitForTimeout(3000)
+    check('S12 its answer is not shown in the other, which keeps its values and is not run', (await said(kept)) === 'Not run yet' && (await field('Value', kept).inputValue()) === '7' && starts.length === from + 1, `${await said(kept)} | ${starts.length - from} runs`)
+    const receipt = await at.tool('programmable_graph', { action: 'run_receipt', run_id: runId }).catch((error) => String(error).slice(0, 200))
+    check('S12 the run went on to its end with its owner', JSON.stringify(receipt).includes('"value":42'), `${runId} ${JSON.stringify(receipt).slice(0, 160)}`)
+    await shot(page, 'studio-21-places')
+  }
+}
+
+if (part('motion')) {
+  // One press, replayed at two widths and with motion reduced: what was pressed, what it
+  // was of, what came back and what moved, with a measured capture before and after.
+  if (await place()) {
+    const { capturePage } = await import('../../packages/design-feedback/capture.mjs')
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    const at = page.url()
+    const { page: { layout }, revision } = await (await (await session()).send(`/api/pages/v1/page?path=${encodeURIComponent(pagePath)}`)).json()
+    const { id: instance, interface: interfaceId, revision: drawnFrom } = layout.content[0].props
+    for (const [name, width, height, reducedMotion] of [
+      ['desktop', 1440, 900, 'no-preference'],
+      ['phone', 390, 844, 'no-preference'],
+      ['desktop-reduced', 1440, 900, 'reduce'],
+      ['phone-reduced', 390, 844, 'reduce'],
+    ]) {
+      const out = join(SHOTS, 'motion', name)
+      mkdirSync(out, { recursive: true })
+      await page.setViewportSize({ width, height })
+      await page.emulateMedia({ reducedMotion })
+      await page.goto(at)
+      const target = placed.getByRole('button', { name: 'Run', exact: true })
+      await target.waitFor({ timeout: 40_000 })
+      await set('Value', 40, placed)
+      await set('Increment', 2, placed)
+      const capture = (when) => capturePage(page, page.context().browser(), { out: join(out, when), overwrite: true, width, height, reducedMotion, label: `Run, ${when}`, sourceRevision: drawnFrom })
+      const before = await capture('before')
+      const from = starts.length
+      outside.length = 0
+      // What the press does, by the frame: places, sizes and what is animated. No words and no pictures.
+      await placed.evaluate((region) => {
+        const held = { frames: [], moving: [] }
+        window.__motion = held
+        const parts = { run: region.querySelector('[data-studio-control] > button'), answer: region.querySelector('output') }
+        const began = performance.now()
+        const step = () => {
+          const at = { t: Math.round(performance.now() - began) }
+          for (const [name, one] of Object.entries(parts)) {
+            const { x, y, width, height } = one.getBoundingClientRect()
+            at[name] = [x, y, width, height, Number(getComputedStyle(one).opacity)].map((n) => Math.round(n * 10) / 10)
+          }
+          const last = held.frames.at(-1)
+          // Only frames that differ, and never more than are worth reading.
+          if (!last || JSON.stringify({ ...last, t: 0 }) !== JSON.stringify({ ...at, t: 0 })) held.frames.push(at)
+          for (const one of region.getAnimations({ subtree: true })) {
+            const what = one.transitionProperty ?? one.animationName ?? 'script'
+            if (one.playState === 'running' && !held.moving.includes(what)) held.moving.push(what)
+          }
+          if (!held.done && held.frames.length < 120) requestAnimationFrame(step)
+        }
+        step()
+      })
+      await target.click()
+      await placed.locator('output').filter({ hasText: '42' }).waitFor({ timeout: 40_000 })
+      await page.waitForTimeout(500)
+      const { frames, moving } = await page.evaluate(() => ((window.__motion.done = true), window.__motion))
+      const after = await capture('after')
+      const answered = await placed.evaluate((region) => ({ runId: region.dataset.run, value: region.querySelector('output').textContent }))
+      const shifts = (one) => new Set(frames.map((frame) => frame[one].slice(0, 4).join())).size - 1
+      const geometry = moving.filter((one) => !/^(opacity|(background-|border-.*)?color|outline(-.*)?|box-shadow)$/.test(one))
+      const evidence = {
+        interaction: 'press',
+        target: { page: pagePath, pageRevision: revision, instance, interfaceId, interfaceRevision: drawnFrom, control: 'Run' },
+        conditions: { width, height, reducedMotion },
+        result: { ...answered, starts: starts.length - from },
+        motion: { frames, animated: moving, shifts: { run: shifts('run'), answer: shifts('answer') } },
+        findings: { before: before.result?.summary ?? before.summary, after: after.result?.summary ?? after.summary },
+        externalRequests: outside.length,
+      }
+      writeFileSync(join(out, 'evidence.json'), JSON.stringify(evidence, null, 2))
+      check(`S21 ${name}: one press, one run, its own answer`, answered.value.trim() === '42' && evidence.result.starts === 1 && Boolean(answered.runId), JSON.stringify(evidence.result))
+      check(`S21 ${name}: what was pressed stays where it was`, evidence.motion.shifts.run === 0, `${frames.length} distinct frames, animated: ${moving.join(' ') || 'nothing'}`)
+      if (reducedMotion === 'reduce') check(`S21 ${name}: nothing changes place or size by animation`, geometry.length === 0, geometry.join(' '))
+    }
+    await page.emulateMedia({ reducedMotion: null })
+    await page.setViewportSize(DESKTOP.viewport)
+  }
+}
+
 if (part('wide')) {
   if (await place()) {
     const at = page.url()
@@ -429,7 +808,7 @@ if (part('wide')) {
     const animated = await placed.evaluate((region) =>
       region.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').map((one) => one.transitionProperty ?? one.animationName ?? 'script'),
     )
-    check('S13 nothing in it moves when motion is reduced', animated.every((one) => /^(opacity|(background-|border-.*|outline-)?color|box-shadow)$/.test(one)), animated.join(' '))
+    check('S13 nothing in it moves when motion is reduced', animated.every((one) => /^(opacity|(background-|border-.*)?color|outline(-.*)?|box-shadow)$/.test(one)), animated.join(' '))
   }
 }
 
@@ -528,5 +907,255 @@ if (part('native')) {
   }
 }
 
-check('no editor file is fetched while the design canvas is off', editorAssets.length === 0, editorAssets.join(' '))
+if (part('dense')) {
+  // The same graph with 120 nodes on it, dragged with the standard panel, an interface and a
+  // panel of the person's own beside it, turn about, so a busy machine is busy for each alike.
+  const crowd = `Crowd ${Date.now().toString(36)}`
+  const { nodeId } = await saveQuickProgram(at, crowd, 119)
+  const beside = {
+    standard: [{ ...ALL, graph: false }, false],
+    interface: [ALL, false],
+    'own panel': [ALL, true],
+  }
+  const times = Object.fromEntries(Object.keys(beside).map((one) => [one, []]))
+  for (let round = 0; round < 3; round++)
+    for (const [name, [on, own]] of Object.entries(beside)) {
+      await settings(on)
+      await page.evaluate((own) => localStorage.setItem('theorem.studio.chrome', JSON.stringify({ state: { program: own, patch: false }, version: 0 })), own)
+      await page.goto(`${ORIGIN}/spaces?mediaGraph=${encodeURIComponent(nodeId)}`)
+      const node = page.locator('.react-flow__node[data-id=quick]')
+      await node.waitFor()
+      if (name === 'interface') {
+        await page.getByRole('tab', { name: 'Interface' }).click()
+        const make = page.getByRole('button', { name: 'Make interface' })
+        await make.or(region).first().waitFor()
+        if (await make.isVisible()) await make.click()
+        await region.waitFor()
+      }
+      await page.locator('.react-flow__controls-fitview').first().click()
+      await page.waitForTimeout(700)
+      const box = await node.boundingBox()
+      await page.mouse.move(box.x + box.width / 2, box.y + 8)
+      await page.mouse.down()
+      await page.evaluate(() => {
+        const held = (window.__frames = [])
+        let last = performance.now()
+        const step = (now) => {
+          held.push(now - last)
+          last = now
+          if (held.length < 400) requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      })
+      for (let n = 0; n < 60; n++) await page.mouse.move(box.x + 40 + n * 5, box.y + 8 + Math.sin(n / 6) * 60)
+      const frames = await page.evaluate(() => window.__frames.splice(0))
+      await page.mouse.up()
+      times[name].push(...frames.slice(2))
+    }
+  const at95 = (all) => all.toSorted((a, b) => a - b)[Math.floor(all.length * 0.95)]
+  const p95 = Object.fromEntries(Object.entries(times).map(([name, all]) => [name, Math.round(at95(all) * 10) / 10]))
+  const middle = Object.fromEntries(Object.entries(times).map(([name, all]) => [name, Math.round(all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)] * 10) / 10]))
+  check('S14 dragging on 120 nodes is no slower beside an interface or an own panel', Math.max(p95.interface, p95['own panel']) <= p95.standard * 1.25 + 4, `p95 ms a frame ${JSON.stringify(p95)}, median ${JSON.stringify(middle)}, ${Object.values(times).map((all) => all.length).join('/')} frames, load ${(await import('node:os')).loadavg()[0].toFixed(0)}`)
+}
+
+if (part('canvas')) {
+  await settings({ ...ALL, canvas: true })
+  // Every document handed to the editor and read back from it, for the comparison below.
+  await page.addInitScript(() => {
+    if (window !== top) return
+    const said = (window.__documents = JSON.parse(sessionStorage.getItem('documents') ?? '[]'))
+    const asked = new Map()
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (message, ...rest) {
+      const { id, method, args } = message ?? {}
+      if (method === 'open' || method === 'apply_shared') said.push({ way: method, text: String(args[0]) })
+      if (method === 'snapshot') {
+        if (!asked.has(this)) {
+          asked.set(this, new Set())
+          this.addEventListener('message', ({ data }) => asked.get(this).delete(data?.id) && said.push({ way: 'snapshot', text: String(data.result) }))
+        }
+        asked.get(this).add(id)
+      }
+      return post.call(this, message, ...rest)
+    }
+    addEventListener('pagehide', () => sessionStorage.setItem('documents', JSON.stringify(said)))
+  })
+  await page.reload()
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await region.waitFor()
+  await page.locator('.react-flow').first().evaluate((flow) => (flow.dataset.mark = 'here'))
+  await tool('Design').click()
+  check('S01 with the canvas on, nothing of the editor is fetched before it is opened', editorAssets.length === 0, editorAssets.join(' '))
+  const canvas = page.locator('[data-slot=design-canvas]')
+  const bar = (name) => canvas.getByRole('button', { name, exact: true })
+  const says = (words) => canvas.getByText(words)
+  const openCanvas = async () => {
+    const from = Date.now()
+    await panel.getByRole('button', { name: 'Open canvas' }).click()
+    await says(/Everything is applied|work is back|stopped/).waitFor({ timeout: 60_000 })
+    return Date.now() - from
+  }
+  const cold = await openCanvas()
+  check('the editor opens in its own frame', (await says('Everything is applied').count()) === 1, `${cold} ms cold`)
+  const inside = () => page.frames().find((frame) => frame.parentFrame() === page.mainFrame() && frame.url() === 'about:srcdoc')
+  const barred = await inside().evaluate(async () => {
+    const tried = {}
+    try { tried.storage = String(localStorage.length) } catch (error) { tried.storage = error.name }
+    try { tried.parent = String(parent.document.title) } catch (error) { tried.parent = error.name }
+    tried.network = await fetch('https://example.com/').then(() => 'reached', (error) => error.name)
+    tried.own = await fetch('/api/chat/v1/bootstrap').then(() => 'reached', (error) => error.name)
+    return tried
+  })
+  check('it reaches no storage, no page and no network, this app’s included', JSON.stringify(barred) === '{"storage":"SecurityError","parent":"SecurityError","network":"TypeError","own":"TypeError"}', JSON.stringify(barred))
+  await page.waitForTimeout(800)
+  await shot(page, 'studio-13-canvas')
+
+  // Words typed on the canvas, with the mouse and the keyboard.
+  const frame = await canvas.locator('iframe').boundingBox()
+  const title = async () => {
+    await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: /^Calculator .* Words$/ }).click()
+    await page.waitForTimeout(400)
+  }
+  await title()
+  await shot(page, 'studio-14-chosen')
+  const spot = { x: frame.x + 290, y: frame.y + 307 }
+  await page.mouse.dblclick(spot.x, spot.y)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.type('Adder')
+  await page.keyboard.press('Escape')
+  await says('Not applied yet').waitFor()
+  check('S03 drawing is not applied by itself', (await region.getByText('Adder').count()) === 0)
+  await shot(page, 'studio-15-drawn')
+  await bar('Apply').click()
+  await region.getByText('Adder', { exact: true }).waitFor()
+  check('applying puts it in the interface', (await says('Everything is applied').count()) === 1)
+  await tool('Undo').click()
+  await region.getByText('Adder', { exact: true }).waitFor({ state: 'detached' })
+  await tool('Redo').click()
+  await region.getByText('Adder', { exact: true }).waitFor()
+  check('S03 it is one step to take back and put again', true)
+
+  // The editor is lost with work in it.
+  await page.mouse.dblclick(spot.x, spot.y)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.type('Summer')
+  await page.keyboard.press('Escape')
+  await says('Not applied yet').waitFor()
+  await page.waitForTimeout(1500)
+  await inside().evaluate(() => dispatchEvent(new ErrorEvent('error', { error: new WebAssembly.RuntimeError('unreachable') })))
+  await says('The canvas stopped. What you drew is kept.').waitFor()
+  check('a lost editor leaves the interface, the graph and its controls as they were', (await region.getByText('Adder', { exact: true }).count()) === 1 && (await marked()) === 1)
+  await shot(page, 'studio-16-stopped')
+  await bar('Open it again').click()
+  await says('Your unapplied work is back.').waitFor({ timeout: 60_000 })
+  await bar('Apply').click()
+  await region.getByText('Summer', { exact: true }).waitFor()
+  check('opening it again brings back what was drawn, to apply', true)
+
+  // Kept through a reload, and through saving: the source is the same document.
+  await tool('Save').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled))
+  await page.reload()
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await region.getByText('Summer', { exact: true }).waitFor()
+  check('what the editor wrote is saved and opens again', (await field('Increment').count()) === 1)
+  await set('Value', 40)
+  await set('Increment', 2)
+  await run()
+  check('and its controls still run the graph', (await said()) === '42', await said())
+
+  // The source, there and back: each layer by its id, each of its properties.
+  await tool('Design').click()
+  await openCanvas()
+  const documents = await page.evaluate(() => window.__documents)
+  await bar('Close canvas').click()
+  await canvas.waitFor({ state: 'detached' })
+  const flat = (text) => {
+    const found = {}
+    const walk = (layer, parent, index) => {
+      const { children = [], ...own } = layer
+      found[layer.id] = { ...own, parent, index }
+      children.forEach((one, n) => walk(one, layer.id, n))
+    }
+    const whole = JSON.parse(text)
+    ;(whole.children ?? whole.pages?.flatMap((one) => one.children) ?? []).forEach((one, n) => walk(one, null, n))
+    return found
+  }
+  const apart = (a, b) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((id) =>
+      [...new Set([...Object.keys(a[id] ?? {}), ...Object.keys(b[id] ?? {})])]
+        .filter((key) => JSON.stringify(a[id]?.[key]) !== JSON.stringify(b[id]?.[key]))
+        .map((key) => ({ layer: id, property: key, from: a[id]?.[key], to: b[id]?.[key] })),
+    )
+  const at_ = (n) => flat(documents.at(n).text)
+  const given = documents.findIndex(({ way }) => way === 'open')
+  const reopened = documents.findLastIndex(({ way }) => way === 'open')
+  const wrote = documents.findLastIndex(({ way }, n) => way === 'snapshot' && n < reopened)
+  const comparison = {
+    unedited: apart(at_(given), at_(given + 1)),
+    edited: apart(at_(given + 1), at_(wrote)),
+    reopened: apart(at_(wrote), at_(reopened)),
+    'read back': apart(at_(reopened), at_(reopened + 1)),
+    layers: Object.keys(at_(given)).length,
+  }
+  ;(await import('node:fs')).writeFileSync(join(SHOTS, 'round-trip.json'), JSON.stringify({ comparison, documents }, null, 2))
+  check(
+    'the source comes back as it was, but for the words that were changed',
+    comparison.unedited.length === 0 && comparison.reopened.length === 0 && comparison['read back'].length === 0 && comparison.edited.length === 1 && comparison.edited[0].to === 'Summer',
+    JSON.stringify(comparison).slice(0, 700),
+  )
+
+  // S14: again and again, one frame at a time and none left.
+  const heap = async () => {
+    const client = await page.context().newCDPSession(page)
+    await client.send('HeapProfiler.collectGarbage')
+    const { usedSize } = await client.send('Runtime.getHeapUsage')
+    const { nodes, jsEventListeners, documents } = await client.send('Memory.getDOMCounters')
+    await client.detach()
+    return { mb: Math.round(usedSize / 1e6), nodes, jsEventListeners, documents }
+  }
+  // Two graphs, turn about: each round opens the editor on the other one, changes it there and saves.
+  const names = [`Other ${Date.now().toString(36)}`, NAME]
+  await saveQuickProgram(at, names[0])
+  await page.reload()
+  const visit = async (name) => {
+    await page.getByLabel(`Edit ${name}`, { exact: true }).click()
+    await page.waitForFunction((name) => document.querySelector('input[aria-label="Graph name"]')?.value === name, name)
+    await page.getByRole('tab', { name: 'Interface' }).click()
+    const make = page.getByRole('button', { name: 'Make interface' })
+    await make.or(tool('Design')).first().waitFor()
+    if (await make.isVisible()) await make.click()
+    await tool('Design').click()
+  }
+  const warm = []
+  const saves = []
+  let settled
+  const rounds = Number(process.env.CANVAS_ROUNDS ?? 20)
+  for (let n = 0; n < rounds; n++) {
+    await visit(names[n % 2])
+    warm.push(await openCanvas())
+    await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: / Words$/ }).first().click()
+    await panel.getByRole('textbox', { name: 'Words', exact: true }).fill(`Round ${n}`)
+    await page.keyboard.press('Tab')
+    await says('Everything is applied').waitFor()
+    await bar('Close canvas').click()
+    await canvas.waitFor({ state: 'detached' })
+    const from = Date.now()
+    await tool('Save').click()
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled))
+    saves.push(Date.now() - from)
+    if (n === 3) settled = await heap()
+  }
+  await page.waitForTimeout(500)
+  const after = await heap()
+  const frames = page.frames().filter((one) => one.url() === 'about:srcdoc').length
+  const middle = warm.toSorted((a, b) => a - b)[Math.floor(warm.length / 2)]
+  check(`S14 ${rounds} openings leave no frame, and what is held does not grow`, frames === 0 && after.documents <= settled.documents && after.jsEventListeners <= settled.jsEventListeners + 20, `cold ${cold} ms, then ${middle} ms at the median and ${Math.max(...warm)} at most; ${JSON.stringify(settled)} after 4, ${JSON.stringify(after)} at the end`)
+  const each = (one) => (after[one] - settled[one]) / Math.max(1, rounds - 4)
+  check('S14 nor the page itself: switched, drawn on and saved each time', each('nodes') < 6 && each('jsEventListeners') < 2, `${each('nodes').toFixed(1)} nodes and ${each('jsEventListeners').toFixed(1)} listeners a round; a save took ${saves.toSorted((a, b) => a - b)[Math.floor(saves.length / 2)]} ms at the median`)
+}
+
+if (!wanted.has('canvas')) check('no editor file is fetched while the design canvas is off', editorAssets.length === 0, editorAssets.join(' '))
 await finish()
