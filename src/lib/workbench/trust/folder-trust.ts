@@ -1,0 +1,286 @@
+// SOURCING: none — the workspace host's folder-trust record, read and answered over the environment's own request path (CSRF, idempotency key, one reopen); no SDK client covers the route yet.
+
+import type { Environment } from '../environment/environment'
+import { codeOf, restrictionOf, statusOf } from '../environment/result'
+import type { Restriction } from '../environment/result'
+import { reason } from '../environment/workspace-recovery'
+
+export type Trust = 'unasked' | 'trusted' | 'restricted'
+
+/** One folder, by its full path, and how the host stands on it. An answer covers this path only. */
+export interface FolderEntry {
+  path: string
+  trust: Trust
+}
+
+export type FolderTrustState =
+  /** Not read yet, or the account may not read it: nothing is shown. */
+  | { status: 'loading' }
+  /** A host with no such route. Nothing is shown, and the workspace behaves as it did. */
+  | { status: 'unsupported' }
+  /** The host has the route and the read failed, so nothing here may read as trusted. */
+  | { status: 'failed' }
+  | {
+      status: 'ready'
+      /** The folder that was opened. */
+      folder: FolderEntry
+      /** Other folders a start was refused for, which can be answered too. */
+      asked: readonly FolderEntry[]
+      canDecide: boolean
+    }
+
+export type FolderTrustSnapshot = FolderTrustState & {
+  /** The path whose answer is being saved. */
+  saving?: string
+  /** The folder the last refused start named; `count` moves on every refusal. */
+  raised?: Restriction & { count: number }
+  /** Moves on every saved answer, so a panel can read again what it could not before. */
+  revision: number
+}
+
+/** Whether the host saved the answer; `problem` says why not, when there is something to say. */
+export type AnswerResult = { saved: true } | { saved: false; problem?: string }
+
+export const PROBLEMS = {
+  changed:
+    'The folder changed before your answer was saved. Check the path and answer again.',
+  unavailable: 'That folder is not available right now, so nothing was saved.',
+  notAsked:
+    'That folder is no longer waiting for an answer, so nothing was saved.',
+  closed:
+    'The workspace was closed before your answer was saved. Answer again.',
+  storage: 'Your answer could not be saved. Try again later.',
+  uncertain:
+    'Your answer may not have been saved. This shows what the host says now.',
+} as const
+
+type Source = Pick<
+  Environment,
+  'workspaceId' | 'settled' | 'headers' | 'subscribe' | 'request'
+>
+
+const isTrust = (value: unknown): value is Trust =>
+  value === 'unasked' || value === 'trusted' || value === 'restricted'
+
+function entryOf(value: unknown): FolderEntry | undefined {
+  const { path, trust } = (value ?? {}) as { path?: unknown; trust?: unknown }
+  return typeof path === 'string' && path && isTrust(trust)
+    ? { path, trust }
+    : undefined
+}
+
+function readyOf(body: unknown): FolderTrustState | undefined {
+  const folder = entryOf(body)
+  if (!folder) return undefined
+  const { asked, can_decide } = body as {
+    asked?: unknown
+    can_decide?: unknown
+  }
+  const others = new Map<string, FolderEntry>()
+  for (const value of Array.isArray(asked) ? asked : []) {
+    const entry = entryOf(value)
+    if (entry && entry.path !== folder.path) others.set(entry.path, entry)
+  }
+  return {
+    status: 'ready',
+    folder,
+    asked: [...others.values()],
+    canDecide: can_decide === true,
+  }
+}
+
+export interface FolderTrust {
+  snapshot: () => FolderTrustSnapshot
+  subscribe: (listener: () => void) => () => void
+  /** Read the host's record again. */
+  refresh: () => Promise<void>
+  answer: (path: string, trusted: boolean) => Promise<AnswerResult>
+  /** For a request that did not go through the environment: raises the question its 409 names. */
+  noteRefusal: (error: unknown) => void
+  dispose: () => void
+}
+
+export function createFolderTrust(env: Source): FolderTrust {
+  const route = `/api/environment/v1/workspaces/${encodeURIComponent(env.workspaceId)}/checkout/trust`
+  const listeners = new Set<() => void>()
+  let state: FolderTrustState = { status: 'loading' }
+  let saving: string | undefined
+  let raised: FolderTrustSnapshot['raised']
+  let revision = 0
+  let current: FolderTrustSnapshot = { ...state, revision }
+  /** A newer read or answer makes an older one's result stale. */
+  let turn = 0
+  let disposed = false
+
+  function publish() {
+    if (disposed) return
+    current = {
+      ...state,
+      revision,
+      ...(saving === undefined ? {} : { saving }),
+      ...(raised ? { raised } : {}),
+    }
+    for (const listener of [...listeners]) listener()
+  }
+
+  /** The folder a refusal named stays answerable even when the record does not list it. */
+  function withRaised(next: FolderTrustState): FolderTrustState {
+    if (next.status !== 'ready' || !raised) return next
+    const { path, trust } = raised
+    if (next.folder.path === path) return next
+    if (next.asked.some((entry) => entry.path === path)) return next
+    return { ...next, asked: [...next.asked, { path, trust }] }
+  }
+
+  async function call(init?: RequestInit): Promise<unknown> {
+    const response = await env.request(route, init)
+    const body: unknown = await response.json().catch(() => undefined)
+    if (!response.ok)
+      throw Object.assign(new Error(`The host answered ${response.status}`), {
+        statusCode: response.status,
+        body,
+      })
+    return body
+  }
+
+  async function refresh(): Promise<void> {
+    if (disposed) return
+    const mine = ++turn
+    let next: FolderTrustState
+    try {
+      next = readyOf(
+        await call({ headers: { Accept: 'application/json' } }),
+      ) ?? { status: 'failed' }
+    } catch (error) {
+      const status = statusOf(error)
+      if (
+        status === 405 ||
+        (status === 404 && codeOf(error) !== 'workspace_not_open')
+      )
+        next = { status: 'unsupported' }
+      // A sign-in or access refusal is the workspace's to say, not this notice's.
+      else if (status === 401 || status === 403) next = { status: 'loading' }
+      else next = { status: 'failed' }
+    }
+    if (mine !== turn || disposed) return
+    state = withRaised(next)
+    publish()
+  }
+
+  /** What a refused or lost answer means; the record is read again wherever it may have moved. */
+  async function refusal(
+    path: string,
+    error: unknown,
+  ): Promise<string | undefined> {
+    const status = statusOf(error)
+    const code = codeOf(error)
+    if (status === 403 && code === 'folder_trust_needs_person') {
+      if (state.status === 'ready') state = { ...state, canDecide: false }
+      return undefined
+    }
+    if (code === 'folder_trust_not_asked' && raised?.path === path)
+      raised = undefined
+    await refresh()
+    if (code === 'folder_changed') return PROBLEMS.changed
+    if (code === 'folder_unavailable') return PROBLEMS.unavailable
+    if (code === 'folder_trust_not_asked') return PROBLEMS.notAsked
+    if (code === 'workspace_not_open') return PROBLEMS.closed
+    if (code === 'folder_trust_unavailable') return PROBLEMS.storage
+    if (status === undefined || status >= 500 || status === 408)
+      return PROBLEMS.uncertain
+    return reason(error)
+  }
+
+  async function answer(path: string, trusted: boolean): Promise<AnswerResult> {
+    if (disposed || saving !== undefined || state.status !== 'ready')
+      return { saved: false }
+    saving = path
+    turn += 1
+    publish()
+    try {
+      const headers = env.headers(crypto.randomUUID())
+      const next = readyOf(
+        await call({
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': headers['X-CSRF-Token'],
+            'Idempotency-Key': headers['Idempotency-Key'],
+          },
+          body: JSON.stringify({ path, trusted }),
+        }),
+      )
+      if (!next) {
+        await refresh()
+        return { saved: false, problem: PROBLEMS.uncertain }
+      }
+      // A read started while the answer was on its way is older than the answer.
+      turn += 1
+      if (raised?.path === path) raised = undefined
+      state = withRaised(next)
+      revision += 1
+      return { saved: true }
+    } catch (error) {
+      return { saved: false, problem: await refusal(path, error) }
+    } finally {
+      saving = undefined
+      publish()
+    }
+  }
+
+  /** A start was refused: keep its folder answerable, then read the record. */
+  function raise(restriction: Restriction) {
+    if (disposed) return
+    raised = { ...restriction, count: (raised?.count ?? 0) + 1 }
+    if (state.status === 'ready') {
+      const marked = (entry: FolderEntry) =>
+        entry.path === restriction.path
+          ? { ...entry, trust: restriction.trust }
+          : entry
+      state = withRaised({
+        ...state,
+        folder: marked(state.folder),
+        asked: state.asked.map(marked),
+      })
+    }
+    publish()
+    void refresh()
+  }
+
+  const stop = env.subscribe((event) => {
+    if (event.type === 'restricted')
+      raise({ path: event.path, trust: event.trust })
+    else if (
+      event.type === 'reopened' ||
+      (event.type === 'availability' &&
+        event.availability.status === 'available')
+    )
+      void refresh()
+  })
+  void env.settled().then((availability) => {
+    if (availability.status === 'available') void refresh()
+  })
+
+  return {
+    snapshot: () => current,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    refresh,
+    answer,
+    noteRefusal(error) {
+      const restriction = restrictionOf(
+        statusOf(error),
+        (error as { body?: unknown } | undefined)?.body,
+      )
+      if (restriction) raise(restriction)
+    },
+    dispose() {
+      disposed = true
+      stop()
+      listeners.clear()
+    },
+  }
+}

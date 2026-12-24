@@ -13,8 +13,8 @@ import type {
   WorkspaceLiveState,
   WorkspaceResync,
 } from '@theoremharness/sdk'
-import { availabilityOf } from './result'
-import type { Availability, UnavailableCause } from './result'
+import { availabilityOf, restrictionOf } from './result'
+import type { Availability, Restriction, UnavailableCause } from './result'
 import { herdrIdentity } from '../terminal/protocol'
 import { openUntilReady, reason, recoveringSend } from './workspace-recovery'
 import type { Send } from './workspace-recovery'
@@ -102,6 +102,8 @@ export type EnvironmentEvent =
   /** The host had lost the workspace and it was opened again; documents re-seat from here. */
   | { type: 'reopened' }
   | { type: 'live'; state: WorkspaceLiveState }
+  /** A start was refused because a folder is not trusted. */
+  | ({ type: 'restricted' } & Restriction)
 
 /** The live stream came back after a gap: re-read whatever the listener shows. */
 export interface Reconnected {
@@ -145,6 +147,8 @@ export interface Environment<TClient extends HostClient = HostClient> {
   /** The environment's availability for one operation: unavailable when the host is, or when it lists the operation as not usable (or, if `advertised`, does not list it). */
   availabilityFor: (name: string, advertised?: boolean) => Availability
   headers: (requestId: string) => OperationHeaders
+  /** A request to a route no SDK client covers, over the same path as the SDK's: current CSRF token, and one reopen when the host lost the workspace. */
+  request: (path: string, init?: RequestInit) => Promise<Response>
   subscribe: (listener: (event: EnvironmentEvent) => void) => () => void
   /** One live stream per workspace, shared and reference-counted. */
   acquireLive: () => LiveLease
@@ -170,7 +174,13 @@ export function createEnvironment<TClient extends HostClient>(
   options: EnvironmentOptions<TClient>,
 ): Environment<TClient> {
   const { workspaceId } = options
-  const send: Send = options.fetch ?? ((input, init) => fetch(input, init))
+  const wire: Send = options.fetch ?? ((input, init) => fetch(input, init))
+  // Any start can be refused for an untrusted folder, from whichever owner sent it.
+  const send: Send = async (input, init) => {
+    const response = await wire(input, init)
+    if (response.status === 409) void noteRestriction(response.clone())
+    return response
+  }
   const listeners = new Set<(event: EnvironmentEvent) => void>()
   let csrf = ''
   let capabilities: Theorem.WorkspaceCapabilities | undefined
@@ -197,6 +207,14 @@ export function createEnvironment<TClient extends HostClient>(
     }
   }
 
+  async function noteRestriction(response: Response) {
+    const restriction = restrictionOf(
+      response.status,
+      await response.json().catch(() => undefined),
+    )
+    if (restriction) emit({ type: 'restricted', ...restriction })
+  }
+
   function setAvailability(next: Availability) {
     const same =
       next.status === availability.status &&
@@ -217,9 +235,8 @@ export function createEnvironment<TClient extends HostClient>(
   }
   const tokenSend: Send = (input, init) => send(input, withCurrentToken(init))
   const direct = options.createClient(tokenSend as typeof fetch)
-  const client = options.createClient(
-    recoveringSend(tokenSend, { reopen, seat }) as typeof fetch,
-  )
+  const recovering = recoveringSend(tokenSend, { reopen, seat })
+  const client = options.createClient(recovering as typeof fetch)
 
   /** Bootstrap, then ask the host to open the workspace: idempotent, so also how it is reopened. */
   async function attach(fresh: boolean) {
@@ -463,6 +480,7 @@ export function createEnvironment<TClient extends HostClient>(
       'X-CSRF-Token': csrf,
       'Idempotency-Key': requestId,
     }),
+    request: (path, init) => recovering(path, init),
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

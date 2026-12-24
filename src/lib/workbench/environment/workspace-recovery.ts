@@ -189,6 +189,9 @@ export function reason(error: unknown): string {
   const body = (error as { body?: unknown } | undefined)?.body
   const bodyCode = (body as { code?: unknown } | undefined)?.code
   const named = typeof bodyCode === 'string' ? bodyCode : code
+  // Its detail is a path and a state, with no sentence a row could show.
+  if (bodyCode === 'folder_restricted')
+    return 'This folder is restricted, so nothing from it was started. Answer the folder trust question to turn this on.'
   // A string body is a raw page or payload, never words to show.
   const words =
     (body && typeof body === 'object' ? wordsIn(body) : undefined) ??
