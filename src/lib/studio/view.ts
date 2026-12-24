@@ -14,7 +14,7 @@ import { nativeValue } from './native'
 import type { Native } from './native'
 import type { StudioInterface } from './interface'
 import { bindingsOf, patchControl } from './interface'
-import { usePicks } from './picks'
+import { clearPicksForView, usePicks } from './picks'
 import type { Pick } from './picks'
 import { compilePlan } from './plan'
 import { hasUnsettledOutcome } from '@/lib/program/media-contracts'
@@ -271,6 +271,7 @@ export function openStudioView(view: OpenView): TrackedView {
     viewId: tracked.viewId,
     untrack: () => {
       tracked.untrack()
+      clearPicksForView(tracked.viewId)
       channel.port1.close()
       channel.port2.close()
     },

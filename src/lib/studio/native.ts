@@ -58,6 +58,7 @@ export function createNative(
   controls: () => ReadonlyArray<Control>,
   port: Graphene,
   output: () => NativeOutput = () => ({ format: 'png', width: 1200 }),
+  onShut?: (error: unknown) => void,
 ) {
   const store = createStore<NativeState>(() => ({ status: 'opening', saved: {}, drafts: {}, broken: {} }))
   const { getState, setState } = store
@@ -107,14 +108,34 @@ export function createNative(
   const failed = (error: unknown, undone: NonNullable<NativeState['undone']>) => {
     if (error instanceof NativeRefused && error.code === 'graphene_revision_conflict')
       return setState({ status: 'ready', moved: error.current ?? 'unknown', look: undefined, problem: why(error), undone })
+    if (isShut(error)) {
+      inputs = []
+      unanswered = undefined
+      clearTimeout(timer)
+      setState({
+        status: 'ready',
+        problem: why(error),
+        undone,
+        render: undefined,
+        look: undefined,
+        stale: undefined,
+        source: undefined,
+        saved: {},
+        drafts: {},
+        revision: undefined,
+        before: undefined,
+        moved: undefined,
+        broken: {},
+      })
+      onShut?.(error)
+      return
+    }
     setState({
       status: 'ready',
       problem: why(error),
       undone,
       // The last picture stays, and says it is not of what was asked.
       ...(isAway(error) && { stale: 'This is the last picture that could be drawn.' }),
-      // Unless it is no longer this person's to see.
-      ...(isShut(error) && { render: undefined, look: undefined, stale: undefined, source: undefined }),
     })
   }
 
@@ -274,6 +295,28 @@ export function createNative(
       if (Object.keys(now.drafts).length)
         setState({ moved: revision, look: undefined, problem: 'The drawing was changed somewhere else.' })
       else void open()
+    },
+    /** Clears cached private drawing state when access is revoked or the session ends. */
+    forget() {
+      asked++
+      clearTimeout(timer)
+      inputs = []
+      unanswered = undefined
+      setState({
+        status: 'ready',
+        revision: undefined,
+        saved: {},
+        drafts: {},
+        render: undefined,
+        look: undefined,
+        stale: undefined,
+        source: undefined,
+        problem: undefined,
+        undone: undefined,
+        moved: undefined,
+        broken: {},
+        before: undefined,
+      })
     },
     stop() {
       stopped = true

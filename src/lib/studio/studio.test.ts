@@ -760,4 +760,81 @@ describe('running', () => {
     runner.adopt({ value: 55 })
     expect(runner.store.getState().values).toEqual({ value: 55, increment: 3 })
   })
+
+  test('S12: 401/403 clears all private run state (values, result, approval, settlement, uncertain) and calls onShut, while 503 preserves state', async () => {
+    const held = calculator()
+    const { port, settle } = engine()
+    const shutCalls: Array<unknown> = []
+    const forbidden = Object.assign(new Error('Access revoked.'), { statusCode: 403 })
+    const unavailable = Object.assign(new Error('Service unavailable.'), { statusCode: 503 })
+
+    // 503 must NOT clear private state or call onShut.
+    const resilient = createRunner(() => held.controls, {
+      ...port,
+      onShut: (err) => shutCalls.push(err),
+      start: async (options) => {
+        if (options.inputs.quick?.value === 99) throw unavailable
+        return port.start(options)
+      },
+    })
+    void resilient.start()
+    await tick()
+    await settle(0)
+    resilient.set('value', 99)
+    await resilient.start()
+    expect(shutCalls).toHaveLength(0)
+    expect(resilient.store.getState().result).toBeDefined()
+    expect(resilient.store.getState().values.value).toBe(99)
+
+    // 403 on approve / refreshSettlement / start clears values, result, approval, settlement, uncertain and fires onShut.
+    const shutPort: RunPort = {
+      ...port,
+      onShut: (err) => shutCalls.push(err),
+      approve: async () => {
+        throw forbidden
+      },
+      settlement: async () => {
+        throw forbidden
+      },
+      resume: async () => {
+        throw forbidden
+      },
+    }
+    const runner = createRunner(() => held.controls, shutPort)
+    runner.set('value', 77)
+    runner.store.setState({
+      result: resilient.store.getState().result,
+      settlement: {
+        run_id: 'run-1',
+        program_id: PROGRAM.content,
+        status: 'failed',
+        outputs: [],
+        effects: [],
+      },
+    })
+    await runner.refreshSettlement()
+    expect(shutCalls).toHaveLength(1)
+    expect(runner.store.getState()).toMatchObject({
+      status: 'idle',
+      failure: 'Access revoked.',
+      result: undefined,
+      approval: undefined,
+      settlement: undefined,
+      uncertain: undefined,
+      values: { value: 40, increment: 2 },
+    })
+
+    // forget() also resets typed values and clears all private state.
+    runner.set('value', 88)
+    runner.store.setState({ result: resilient.store.getState().result })
+    runner.forget()
+    expect(runner.store.getState()).toMatchObject({
+      status: 'idle',
+      result: undefined,
+      approval: undefined,
+      settlement: undefined,
+      uncertain: undefined,
+      values: { value: 40, increment: 2 },
+    })
+  })
 })

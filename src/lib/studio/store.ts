@@ -169,8 +169,15 @@ function windowId(): string {
  * is still theirs: signing out loads the page anew.
  */
 let person = 'nobody'
+let hadOwner = false
 subscribeSessionOwner((owner) => {
-  if (owner) person = encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
+  if (owner) {
+    hadOwner = true
+    person = encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
+  } else if (hadOwner) {
+    hadOwner = false
+    person = 'nobody'
+  }
 })
 
 const draftKey = (id: string, owner = windowId()) => `${DRAFTS}${person}/${id}/${owner}`

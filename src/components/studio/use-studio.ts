@@ -2,7 +2,7 @@
 // follow and receipt calls for a run, so an interface's run is the same durable
 // run the graph's surface starts, under one idempotency key and invocation id.
 import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   dismissProposal,
   listProgramApprovals,
@@ -30,6 +30,7 @@ import { graphene } from '@/lib/studio/graphene'
 import type { Graphene } from '@/lib/studio/graphene'
 import { createNative, nativeDocuments } from '@/lib/studio/native'
 import type { Native } from '@/lib/studio/native'
+import { clearAllPicks } from '@/lib/studio/picks'
 import { createRunner, isShut } from '@/lib/studio/runner'
 import type {
   AuthorizationDecision,
@@ -42,7 +43,7 @@ import { useStudioPart } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
 import type { InterfaceStore } from '@/lib/studio/store'
 import { artifactStore } from '@/lib/theorem/artifact-store'
-import { describeError, subscribeSessionOwner } from '@/lib/theorem/client'
+import { bootstrap, describeError, subscribeSessionOwner } from '@/lib/theorem/client'
 
 /** Theorem's interfaces, and in a test the ones it gives. */
 export const studioInterfaces: { current: InterfaceStore } = {
@@ -80,20 +81,30 @@ export async function programInterfaceId(record: string): Promise<string> {
 }
 
 /** A saved record never changes, so it is read once. */
-export const useStoredInterface = (digest: string | undefined) =>
-  useQuery({
+export function useStoredInterface(digest: string | undefined) {
+  const query = useQuery({
     queryKey: studioKeys.record(digest ?? ''),
     queryFn: () => studioInterfaces.current.read(digest!),
     enabled: digest !== undefined,
     staleTime: Infinity,
   })
+  useEffect(() => {
+    if (isShut(query.error)) notifyStudioShut(query.error)
+  }, [query.error])
+  return query
+}
 
-export const useBoundProgram = (record: string | undefined) =>
-  useQuery({
+export function useBoundProgram(record: string | undefined) {
+  const query = useQuery({
     queryKey: programKeys.load(record ?? ''),
     queryFn: () => loadProgram(record!),
     enabled: record !== undefined,
   })
+  useEffect(() => {
+    if (isShut(query.error)) notifyStudioShut(query.error)
+  }, [query.error])
+  return query
+}
 
 type Saved = Pick<LoadedProgram, 'program' | 'node_id' | 'content_id'> & {
   latest_run?: LoadedProgram['latest_run']
@@ -181,6 +192,7 @@ const programPort = (
       return runResult(runId)
     },
     resume: (runId) => resumeRun(runId),
+    onShut: notifyStudioShut,
   }
 }
 
@@ -224,13 +236,111 @@ type ConnectedRunner = ReturnType<typeof connected> & {
   refs: number
 }
 
+const NONE: ReadonlyMap<string, Native> = new Map()
+
+interface SharedNativesEntry {
+  key: string
+  natives: ReadonlyMap<string, Native>
+  stops: Array<() => void>
+  controls: ReadonlyArray<Control>
+  refs: number
+}
+
+const sharedNatives = new Map<string, SharedNativesEntry>()
 const sharedRunners = new Map<string, ConnectedRunner>()
 let sessionOwnerScope = 'nobody'
+let hadSessionOwner = false
+
+interface RevocationSnapshot {
+  epoch: number
+  error: unknown
+}
+
+let revocation: RevocationSnapshot = { epoch: 0, error: undefined }
+const revocationListeners = new Set<() => void>()
+
+function emitRevocation() {
+  for (const listener of revocationListeners) listener()
+}
+
+function clearSharedInstances() {
+  for (const entry of sharedRunners.values()) {
+    entry.runner.forget()
+    entry.runner.stop()
+  }
+  sharedRunners.clear()
+  for (const entry of sharedNatives.values()) {
+    for (const stop of entry.stops) stop()
+    for (const native of entry.natives.values()) {
+      native.forget()
+      native.stop()
+    }
+  }
+  sharedNatives.clear()
+}
+
+function evictStudioSession(error: unknown) {
+  clearSharedInstances()
+  clearAllPicks()
+  revocation = { epoch: revocation.epoch + 1, error }
+  emitRevocation()
+}
+
+export function clearStudioRevocation() {
+  if (revocation.error === undefined) return
+  revocation = { epoch: revocation.epoch, error: undefined }
+  emitRevocation()
+}
+
+/** Triggers live Studio eviction on 401/403 (never on 503 or transient failures). */
+export function notifyStudioShut(error: unknown) {
+  if (!isShut(error)) return
+  evictStudioSession(error)
+  if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
+    void bootstrap(true).catch(() => {})
+  }
+}
+
+export function resetStudioRevocationForTest() {
+  clearSharedInstances()
+  revocation = { epoch: revocation.epoch + 1, error: undefined }
+  emitRevocation()
+}
+
+const subscribeRevocation = (listener: () => void) => {
+  revocationListeners.add(listener)
+  return () => {
+    revocationListeners.delete(listener)
+  }
+}
+const readRevocation = () => revocation
+
+/** Subscribes to live 401/403 or session-owner eviction and evicts cached Studio/program queries. */
+export function useStudioRevocation() {
+  const snapshot = useSyncExternalStore(subscribeRevocation, readRevocation, readRevocation)
+  const client = useContext(QueryClientContext)
+  useEffect(() => {
+    if (snapshot.error === undefined || !client) return
+    client.removeQueries({ queryKey: ['studio'] })
+    client.removeQueries({ queryKey: programKeys.all })
+  }, [snapshot.epoch, snapshot.error, client])
+  return {
+    revokedError: snapshot.error,
+    revokedEpoch: snapshot.epoch,
+    clearRevoked: clearStudioRevocation,
+  }
+}
 
 subscribeSessionOwner((owner) => {
-  sessionOwnerScope = owner
-    ? encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
-    : 'nobody'
+  if (owner) {
+    hadSessionOwner = true
+    sessionOwnerScope = encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
+    if (revocation.error !== undefined) clearStudioRevocation()
+  } else if (hadSessionOwner) {
+    hadSessionOwner = false
+    sessionOwnerScope = 'nobody'
+    evictStudioSession(new Error('Your session ended. Sign in again to continue.'))
+  }
 })
 
 /** Scoped key shared by linked placements of the same interface under the active account. */
@@ -331,9 +441,19 @@ export function useRunner(
   }
   const { runner, follow } = entry
 
+  const { revokedError, revokedEpoch } = useStudioRevocation()
+
   useEffect(() => retainRunner(entry), [entry])
 
-  useEffect(() => void (isShut(error) && runner.forget()), [runner, error])
+  useEffect(() => {
+    if (isShut(error)) {
+      runner.forget()
+      notifyStudioShut(error)
+    }
+  }, [runner, error])
+  useEffect(() => {
+    if (revokedError !== undefined) runner.forget()
+  }, [runner, revokedEpoch, revokedError])
   useEffect(
     () => follow({ controls, saved, operations, defaults }),
     [controls, saved, operations, defaults, follow],
@@ -374,18 +494,6 @@ export function useStanding(
   }, [bound, controls, data, error, isPending])
 }
 
-const NONE: ReadonlyMap<string, Native> = new Map()
-
-interface SharedNativesEntry {
-  key: string
-  natives: ReadonlyMap<string, Native>
-  stops: Array<() => void>
-  controls: ReadonlyArray<Control>
-  refs: number
-}
-
-const sharedNatives = new Map<string, SharedNativesEntry>()
-
 /**
  * The native documents an interface binds, open while it is mounted. Linked
  * placements sharing `sharedKey` share one ref-counted set of native stores.
@@ -415,7 +523,10 @@ export function useNatives(
         const made = new Map(
           names
             .split('\n')
-            .map((name) => [name, createNative(name, () => refEntry.controls, studioDrawings.current)]),
+            .map((name) => [
+              name,
+              createNative(name, () => refEntry.controls, studioDrawings.current, undefined, notifyStudioShut),
+            ]),
         )
         refEntry.natives = made
         refEntry.stops = [...made].map(([name, native]) => {
@@ -438,7 +549,12 @@ export function useNatives(
       }
     }
     const made = new Map(
-      names.split('\n').map((name) => [name, createNative(name, () => now.current, studioDrawings.current)]),
+      names
+        .split('\n')
+        .map((name) => [
+          name,
+          createNative(name, () => now.current, studioDrawings.current, undefined, notifyStudioShut),
+        ]),
     )
     setOpen(made)
     const stops = [...made].map(([name, native]) => {
@@ -451,6 +567,11 @@ export function useNatives(
       for (const native of made.values()) native.stop()
     }
   }, [names, sharedKey])
+  const { revokedError, revokedEpoch } = useStudioRevocation()
+  useEffect(() => {
+    if (revokedError === undefined) return
+    for (const native of open.values()) native.forget()
+  }, [open, revokedEpoch, revokedError])
   useEffect(() => {
     now.current = controls
     if (sharedKey && names) {

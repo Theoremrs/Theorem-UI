@@ -179,3 +179,32 @@ export function patchPick(
 export const lightPick = (id: string | undefined) => {
   if (usePicks.getState().lit !== id) usePicks.setState({ lit: id })
 }
+
+/** Removes picks anchored to a closed or revoked view. */
+export function clearPicksForView(viewId: string) {
+  const { byId, named, lit } = usePicks.getState()
+  const removed = new Set(
+    Object.values(byId)
+      .filter((one) => one.view === viewId)
+      .map((one) => one.id),
+  )
+  if (!removed.size) return
+  const nextById = Object.fromEntries(
+    Object.entries(byId).filter(([id]) => !removed.has(id)),
+  )
+  keep(nextById)
+  usePicks.setState({
+    named: named.filter((id) => !removed.has(id)),
+    ...(lit && removed.has(lit) ? { lit: undefined } : {}),
+  })
+}
+
+/** Clears all cached picks (in memory and storage) when session access is revoked. */
+export function clearAllPicks() {
+  usePicks.setState({ byId: {}, named: [], lit: undefined })
+  try {
+    localStorage.removeItem(KEPT)
+  } catch {
+    // Ignore storage unavailability.
+  }
+}

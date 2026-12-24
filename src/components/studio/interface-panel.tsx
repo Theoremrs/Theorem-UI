@@ -15,6 +15,7 @@ import type { StudioInterface } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
 import type { PickPlace } from '@/lib/studio/picks'
 import { compilePlan, undrawnControls } from '@/lib/studio/plan'
+import { isShut } from '@/lib/studio/runner'
 import { createSession } from '@/lib/studio/session'
 import type { Session } from '@/lib/studio/session'
 import { useStudioPart } from '@/lib/studio/settings'
@@ -30,7 +31,16 @@ import { StudioRegion } from './region'
 import { ReviewBar, Version } from './review'
 import { InlineWords } from './inline-words'
 import { DrawingTools } from './native-tools'
-import { programInterfaceId, studioInterfaces, studioKeys, useNatives, useRunner, useStanding } from './use-studio'
+import {
+  notifyStudioShut,
+  programInterfaceId,
+  studioInterfaces,
+  studioKeys,
+  useNatives,
+  useRunner,
+  useStanding,
+  useStudioRevocation,
+} from './use-studio'
 
 /** The editor's side of it is fetched when a canvas is opened, and not before. */
 const DesignCanvas = lazy(() => import('./design-canvas'))
@@ -40,23 +50,39 @@ const NOWHERE = `sha256:${'0'.repeat(64)}`
 /** The open graph's interface: made here, used here, and what a page shows of it. */
 export function InterfacePanel() {
   const record = useProgramDoc((doc) => doc.nodeId)
+  const { revokedError, clearRevoked } = useStudioRevocation()
+  if (!record)
+    return <p className="p-4 text-sm text-ink-muted">Save the graph once to give it an interface.</p>
+  if (revokedError !== undefined)
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
+        <p>The interface could not be opened. {describeError(revokedError)}</p>
+        <Button size="sm" variant="outline" onClick={clearRevoked}>
+          Try again
+        </Button>
+      </div>
+    )
+  return <LoadedInterfacePanel record={record} />
+}
+
+function LoadedInterfacePanel({ record }: { record: string }) {
   const opened = useQuery({
-    queryKey: studioKeys.head(record ?? ''),
-    enabled: record !== undefined,
+    queryKey: studioKeys.head(record),
     // The session owns it once it is open, and what was there then is no answer for the next
     // time this graph is opened: it has been saved since.
     staleTime: Infinity,
     gcTime: 0,
     queryFn: async () => {
-      const id = await programInterfaceId(record!)
+      const id = await programInterfaceId(record)
       const base = await studioInterfaces.current.head(id)
       if (!base) return { id }
       const stored = await studioInterfaces.current.read(base.digest)
       return { id, base, held: await studioInterfaces.current.edit(stored) }
     },
   })
-  if (!record)
-    return <p className="p-4 text-sm text-ink-muted">Save the graph once to give it an interface.</p>
+  useEffect(() => {
+    if (isShut(opened.error)) notifyStudioShut(opened.error)
+  }, [opened.error])
   if (opened.isPending)
     return (
       <p role="status" className="p-4 text-sm text-ink-muted">

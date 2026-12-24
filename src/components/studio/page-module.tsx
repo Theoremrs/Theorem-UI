@@ -18,7 +18,7 @@ import type { Control } from '@/lib/studio/contract'
 import { patchControl } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
 import type { PickPlace } from '@/lib/studio/picks'
-import { initialValues, shownOutput } from '@/lib/studio/runner'
+import { initialValues, isShut, shownOutput } from '@/lib/studio/runner'
 import type { Values } from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import type { StoredInterface } from '@/lib/studio/store'
@@ -29,6 +29,7 @@ import { PointList, Pointing, pointable } from './pointing'
 import { StudioRegion } from './region'
 import { Version } from './review'
 import {
+  notifyStudioShut,
   sharedInstanceKey,
   studioInterfaces,
   studioKeys,
@@ -37,6 +38,7 @@ import {
   useRunner,
   useStanding,
   useStoredInterface,
+  useStudioRevocation,
 } from './use-studio'
 
 const words = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined)
@@ -66,8 +68,22 @@ export function StudioModule(view: ModuleViewProps) {
   return <NamedInterface key={id} id={id} digest={digest} view={view} />
 }
 
-/** One interface at the version a page names. While another version of it opens, the one here stays. */
+/** One interface at the version a page names. While another version of it opens, the one here stays unless access is revoked. */
 function NamedInterface({ id, digest, view }: { id: string; digest: string; view: ModuleViewProps }) {
+  const { revokedError, clearRevoked } = useStudioRevocation()
+  if (revokedError !== undefined)
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
+        <p>This interface could not be opened. {describeError(revokedError)}</p>
+        <Button size="sm" variant="outline" onClick={clearRevoked}>
+          Try again
+        </Button>
+      </div>
+    )
+  return <LoadedNamedInterface id={id} digest={digest} view={view} />
+}
+
+function LoadedNamedInterface({ id, digest, view }: { id: string; digest: string; view: ModuleViewProps }) {
   const stored = useStoredInterface(digest)
   const [held, setHeld] = useState(stored.data)
   if (stored.data && stored.data !== held) setHeld(stored.data)
@@ -194,6 +210,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       }
       setSaid(`Saved ${label} as the default for new versions.`)
     } catch (error) {
+      if (isShut(error)) notifyStudioShut(error)
       setSaid(`Could not save default. ${describeError(error)}`)
     } finally {
       setPromoting(undefined)

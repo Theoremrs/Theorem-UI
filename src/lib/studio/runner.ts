@@ -79,6 +79,8 @@ export interface RunPort {
   settlement?: (runId: string) => Promise<MediaRunResult | undefined>
   /** Resumes an interrupted run under the same run id. */
   resume?: (runId: string) => Promise<unknown>
+  /** Called whenever Theorem refuses a request with 401/403 so the session can evict cached private state. */
+  onShut?: (error: unknown) => void
 }
 
 /** What a run left, and the values it was given. A receipt's own `receipt_id` is the program's, so the run's id names it. */
@@ -260,6 +262,22 @@ export function createRunner(
     }
   }
 
+  const handleShut = (error: unknown) => {
+    watching?.abort()
+    touched.clear()
+    localOverrides = {}
+    store.setState({
+      status: 'idle',
+      failure: words(error),
+      values: initialValues(controls()),
+      result: undefined,
+      approval: undefined,
+      settlement: undefined,
+      uncertain: undefined,
+    })
+    port.onShut?.(error)
+  }
+
   const settleRun = async (
     runId: string,
     values: Values,
@@ -321,12 +339,7 @@ export function createRunner(
       })
     } catch (error) {
       if (!current()) return
-      if (isShut(error))
-        store.setState({
-          status: 'idle',
-          failure: words(error),
-          result: undefined,
-        })
+      if (isShut(error)) handleShut(error)
       else
         store.setState({
           status: 'idle',
@@ -379,15 +392,19 @@ export function createRunner(
           return run(options, values, counts, fresh.authorization, false)
         } catch (quoteError) {
           if (!current()) return
-          store.setState({ status: 'idle', failure: words(quoteError) })
+          if (isShut(quoteError)) handleShut(quoteError)
+          else store.setState({ status: 'idle', failure: words(quoteError) })
           return
         }
+      }
+      if (isShut(error)) {
+        handleShut(error)
+        return
       }
       store.setState({
         status: 'idle',
         failure: words(error),
         uncertain: unanswered(error) ? options : undefined,
-        ...(isShut(error) && { result: undefined }),
       })
       return
     }
@@ -446,11 +463,12 @@ export function createRunner(
         await run(options, values, true, decision.authorization, true)
       } catch (error) {
         if (!current()) return
-        store.setState({
-          status: 'idle',
-          failure: words(error),
-          ...(isShut(error) && { result: undefined }),
-        })
+        if (isShut(error)) handleShut(error)
+        else
+          store.setState({
+            status: 'idle',
+            failure: words(error),
+          })
       }
     },
     /** Human-only approval of the pending quote; refuses if inputs changed since quoting. */
@@ -478,6 +496,10 @@ export function createRunner(
         authorization = await port.approve(approval.proposal)
       } catch (error) {
         if (!current()) return
+        if (isShut(error)) {
+          handleShut(error)
+          return
+        }
         store.setState((s) => ({
           failure: words(error),
           ...(s.approval && { approval: { ...s.approval, approving: false } }),
@@ -525,7 +547,8 @@ export function createRunner(
             !hasUnsettledOutcome(next) && { failure: undefined }),
         }))
       } catch (error) {
-        store.setState({ failure: words(error) })
+        if (isShut(error)) handleShut(error)
+        else store.setState({ failure: words(error) })
       }
     },
     /** Resumes an interrupted run under Theorem's existing run id, never starting a second run. */
@@ -538,7 +561,8 @@ export function createRunner(
         await port.resume(settlement.run_id)
       } catch (error) {
         if (!current()) return
-        store.setState({ status: 'idle', failure: words(error) })
+        if (isShut(error)) handleShut(error)
+        else store.setState({ status: 'idle', failure: words(error) })
         throw error
       }
       if (!current()) return
@@ -564,14 +588,17 @@ export function createRunner(
     /** Puts away what was shown of a graph this person may no longer see. A run in progress stays its owner's. */
     forget: () => {
       watching?.abort()
-      store.setState((s) => ({
+      touched.clear()
+      localOverrides = {}
+      store.setState({
         status: 'idle',
+        values: initialValues(controls()),
         result: undefined,
         failure: undefined,
         uncertain: undefined,
-        ...(s.approval !== undefined && { approval: undefined }),
-        ...(s.settlement !== undefined && { settlement: undefined }),
-      }))
+        approval: undefined,
+        settlement: undefined,
+      })
     },
     /** Values for controls that came since; live edits and placement overrides stay while untouched controls adopt new defaults. */
     adopt: (nextHeld?: Values) => {

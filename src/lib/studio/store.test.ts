@@ -139,6 +139,14 @@ test('S12: what one person left unsaved is not offered to the next at the same b
     await as('ada')
     expect(interfaceDrafts.read('chrome.program')?.held.title).toBe('Print')
     expect(canvasWork.read('chrome.program')).toBe('{}')
+    // Live 401 revocation resets owner scope back to nobody so ada's drafts are no longer readable.
+    window.fetch = Object.assign(
+      async () => new Response('Unauthorized', { status: 401 }),
+      { preconnect: real.preconnect },
+    )
+    await bootstrap(true).catch(() => {})
+    expect(interfaceDrafts.read('chrome.program')).toBeUndefined()
+    expect(canvasWork.read('chrome.program')).toBeUndefined()
   } finally {
     window.fetch = real
     localStorage.clear()

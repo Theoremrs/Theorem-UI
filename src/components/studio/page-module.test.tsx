@@ -12,16 +12,18 @@ import { addControl, newInterface } from '@/lib/studio/interface'
 import { useStudioSettings } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
 import { StudioModule } from './page-module'
-import { studioInterfaces } from './use-studio'
+import { resetStudioRevocationForTest, studioInterfaces } from './use-studio'
 
 const real = { ...studioInterfaces }
 const parts = useStudioSettings.getState().on
 beforeEach(() => {
+  resetStudioRevocationForTest()
   studioInterfaces.current = interfaceStore(backend().store)
   useStudioSettings.setState({ on: { ...parts, graph: true, pages: true } })
 })
 afterEach(async () => {
   await cleanup()
+  resetStudioRevocationForTest()
   Object.assign(studioInterfaces, real)
   useStudioSettings.setState({ on: parts })
   localStorage.clear()
@@ -240,4 +242,71 @@ test('S07: linked placements share one live instance, forking detaches with stat
   await rerender(tree())
   await waitFor(() => container.querySelectorAll('[data-slot="studio-region"]').length === 3)
   expect(numberInput('p4', 'Increment').value).toBe('9')
+})
+
+test('S12: live 403 revocation drops cached interface DOM, picks, and query cache while 503 keeps cached UI', async () => {
+  const store = studioInterfaces.current
+  const v1 = await store.save('adder', twoControls)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const { container, rerender } = await render(
+    <QueryClientProvider client={client}>
+      <PageSettingsProvider value={() => {}}>
+        <StudioModule
+          {...placementView('p-s12', {
+            interface: 'adder',
+            revision: v1.digest,
+            instance: 'revokable-1',
+            heading: 'Secret desk',
+          })}
+        />
+      </PageSettingsProvider>
+    </QueryClientProvider>,
+  )
+  await waitFor(() => container.querySelector('[data-slot="studio-region"]'))
+  expect(container.textContent).toContain('Secret desk')
+
+  // Seed a pick and private cached query entry.
+  const { holdPick, newPick, usePicks } = await import('@/lib/studio/picks')
+  holdPick(
+    newPick({
+      label: 'Secret value',
+      view: 'view-1',
+      place: { kind: 'control', control: 'value' },
+      owner: { program: { record: 'program-draft:a', content: 'program:sha256:a' } },
+    }),
+  )
+  expect(Object.keys(usePicks.getState().byId)).toHaveLength(1)
+
+  // Transient 503 on a newer read must NOT evict cached private interface DOM.
+  const { notifyStudioShut } = await import('./use-studio')
+  await act(async () => {
+    notifyStudioShut(Object.assign(new Error('Service unavailable'), { statusCode: 503 }))
+  })
+  expect(container.querySelector('[data-slot="studio-region"]')).not.toBeNull()
+  expect(container.textContent).toContain('Secret desk')
+
+  // Live 403 revocation immediately removes cached interface DOM, picks, and studio query cache!
+  await act(async () => {
+    notifyStudioShut(Object.assign(new Error('Access revoked.'), { statusCode: 403 }))
+  })
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.querySelector('[data-slot="studio-region"]')).toBeNull()
+  expect(container.textContent).not.toContain('Secret desk')
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Access revoked.')
+  expect(Object.keys(usePicks.getState().byId)).toHaveLength(0)
+  expect(client.getQueriesData({ queryKey: ['studio'] })).toHaveLength(0)
+
+  resetStudioRevocationForTest()
+  await rerender(
+    <QueryClientProvider client={client}>
+      <PageSettingsProvider value={() => {}}>
+        <StudioModule
+          {...placementView('p-s12', {
+            interface: 'adder',
+            revision: v1.digest,
+          })}
+        />
+      </PageSettingsProvider>
+    </QueryClientProvider>,
+  )
 })

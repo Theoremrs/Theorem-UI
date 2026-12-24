@@ -210,7 +210,33 @@ test('S12: a drawing that is no longer theirs to see is put away, and what they 
   doc.fail(new NativeRefused('forbidden', 403, undefined, 'You cannot open this.'))
   native.set('height', 900)
   await settled()
-  expect(state()).toMatchObject({ render: undefined, look: undefined, stale: undefined, problem: 'You cannot open this.' })
+  expect(state()).toMatchObject({
+    render: undefined,
+    look: undefined,
+    stale: undefined,
+    source: undefined,
+    saved: {},
+    drafts: {},
+    revision: undefined,
+    before: undefined,
+    moved: undefined,
+    problem: 'You cannot open this.',
+  })
+  // forget() also clears all cached native state.
+  const second = await opened()
+  second.native.set('height', 1200)
+  second.native.forget()
+  expect(second.state()).toMatchObject({
+    render: undefined,
+    look: undefined,
+    stale: undefined,
+    source: undefined,
+    saved: {},
+    drafts: {},
+    revision: undefined,
+    before: undefined,
+    moved: undefined,
+  })
 })
 
 test('S10: someone else’s change is shown when nothing is being tried, and waits when something is', async () => {
