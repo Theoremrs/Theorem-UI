@@ -231,4 +231,133 @@ describe('converting a line to a task', () => {
     expect(notice.textContent).toContain('no longer has its line')
     expect(container.querySelector('button.note-task-chip[data-task-block="c1"]')).toBeNull()
   })
+
+  test('Cmd+Z while Convert to task is in flight cancels the conversion instead of undoing prior typing', async () => {
+    let resolveCreate!: () => void
+    const createStarted = new Promise<void>((resolve) => {
+      resolveCreate = resolve
+    })
+    let finishCreate!: () => void
+    const pendingCreate = new Promise<void>((resolve) => {
+      finishCreate = resolve
+    })
+    const base = A.change(createPage('seed'), (doc) => {
+      createBlock(doc, 'p1', { kind: 'paragraph', text: '' }, null, { at: 'last' })
+    })
+    const { editor, container } = await mount(base, {
+      createTask: async () => {
+        resolveCreate()
+        await pendingCreate
+      },
+    })
+    // User types three lines in one undo group.
+    await act(async () => {
+      editor.edit('type lines', (session) => {
+        session.insertText('p1', 0, 'one')
+        session.createBlock('p2', { kind: 'paragraph', text: 'two words' }, null, { at: 'after', block: 'p1' })
+        session.createBlock('p3', { kind: 'paragraph', text: 'three' }, null, { at: 'after', block: 'p2' })
+      })
+    })
+    const editable = container.querySelector<HTMLElement>('.ce-block[data-id="p2"] [contenteditable="true"]')!
+    editable.focus()
+
+    // Start Convert to task on p2 (in flight over HTTP).
+    const convertPromise = editor.controller.execute({
+      action: 'structure:convert-to-task',
+      target: {
+        kind: 'caret',
+        documentId: DOCUMENT,
+        revision: editor.controller.getState().revision,
+        unit: 'utf16',
+        at: { blockId: 'p2', offset: 0 },
+      },
+    })
+    await createStarted
+
+    // User immediately presses Cmd+Z while createTask is still awaiting.
+    await act(async () => {
+      editable.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }),
+      )
+    })
+
+    // Prior typing must NOT have been undone.
+    expect(outline(editor.page()).ordered.map(([id]) => blockView(editor.page(), id).text)).toEqual([
+      'one',
+      'two words',
+      'three',
+    ])
+
+    // Now the HTTP task creation resolves: the note must remain untouched (still paragraphs, all three lines).
+    let result!: { status: string }
+    await act(async () => {
+      finishCreate()
+      result = await convertPromise
+    })
+    expect(result.status).toBe('refused')
+    expect(
+      outline(editor.page()).ordered.map(([id]) => [blockView(editor.page(), id).kind, blockView(editor.page(), id).text]),
+    ).toEqual([
+      ['paragraph', 'one'],
+      ['paragraph', 'two words'],
+      ['paragraph', 'three'],
+    ])
+  })
+
+  test('if the target block is edited or trashed while createTask is in flight, the post-await edit aborts without wiping redo', async () => {
+    let resolveCreate!: () => void
+    const createStarted = new Promise<void>((resolve) => {
+      resolveCreate = resolve
+    })
+    let finishCreate!: () => void
+    const pendingCreate = new Promise<void>((resolve) => {
+      finishCreate = resolve
+    })
+    const base = A.change(createPage('seed'), (doc) => {
+      createBlock(doc, 'p1', { kind: 'paragraph', text: 'original line' }, null, { at: 'last' })
+    })
+    const { editor } = await mount(base, {
+      createTask: async () => {
+        resolveCreate()
+        await pendingCreate
+      },
+    })
+    await act(async () => {
+      editor.edit('edit text', (session) => session.insertText('p1', 'original line'.length, ' extra'))
+    })
+
+    const convertPromise = editor.controller.execute({
+      action: 'structure:convert-to-task',
+      target: {
+        kind: 'caret',
+        documentId: DOCUMENT,
+        revision: editor.controller.getState().revision,
+        unit: 'utf16',
+        at: { blockId: 'p1', offset: 0 },
+      },
+    })
+    await createStarted
+
+    // Undo directly via controller history (bypassing keydown) so p1's text reverts and redo stack is populated.
+    await act(async () => {
+      await editor.controller.execute({ action: 'history:undo', target: null })
+    })
+    expect(blockView(editor.page(), 'p1').text).toBe('original line')
+
+    // Now createTask finishes: it must abort instead of mutating p1 or wiping the redo stack.
+    let result!: { status: string }
+    await act(async () => {
+      finishCreate()
+      result = await convertPromise
+    })
+    expect(result.status).toBe('conflict')
+    expect(blockView(editor.page(), 'p1').kind).toBe('paragraph')
+    expect(blockView(editor.page(), 'p1').text).toBe('original line')
+
+    // Redo stack must still be intact.
+    await act(async () => {
+      await editor.controller.execute({ action: 'history:redo', target: null })
+    })
+    expect(blockView(editor.page(), 'p1').text).toBe('original line extra')
+  })
 })

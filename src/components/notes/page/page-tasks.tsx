@@ -18,6 +18,7 @@ import type { ObjectType } from '@/components/records/contract'
 import { recordItemId } from '@/components/records/model'
 import {
   useCreateRecord,
+  useDeleteRecords,
   useUpdateRecord,
 } from '@/components/records/queries'
 import { useNotesWorkspace } from '../notes-workspace-state'
@@ -207,6 +208,7 @@ export function usePageTasks({
 }) {
   const { type, tasks: liveTasks } = useTasks()
   const create = useCreateRecord(type ?? NO_TYPE)
+  const deleteRecords = useDeleteRecords(type ?? NO_TYPE)
   const complete = useCompleteTask(type ?? NO_TYPE)
   const update = useUpdateRecord(type ?? NO_TYPE)
   const [taskError, setTaskError] = useState<string>()
@@ -225,9 +227,9 @@ export function usePageTasks({
     [tasks, documentId],
   )
 
-  const latest = useRef({ byBlock, type, create, complete, update, deps, editable })
+  const latest = useRef({ byBlock, type, create, deleteRecords, complete, update, deps, editable })
   useLayoutEffect(() => {
-    latest.current = { byBlock, type, create, complete, update, deps, editable }
+    latest.current = { byBlock, type, create, deleteRecords, complete, update, deps, editable }
   })
 
   // Status from the register into the page, chips beside the blocks, and a notice for a task whose line left.
@@ -247,7 +249,7 @@ export function usePageTasks({
 
   useTaskClicks(holderRef, documentRef, latest, setTaskError)
 
-  const contribution = useConvertToTask({ documentId, documentRef, latest, setTaskError })
+  const contribution = useConvertToTask({ documentId, holderRef, documentRef, latest, setTaskError })
 
   const openTask = (task: TaskView) => {
     if (deps?.openTask) deps.openTask(task)
@@ -283,6 +285,7 @@ interface TaskLatest {
   readonly byBlock: ReadonlyMap<string, TaskView>
   readonly type: ObjectType | undefined
   readonly create: ReturnType<typeof useCreateRecord>
+  readonly deleteRecords: ReturnType<typeof useDeleteRecords>
   readonly complete: ReturnType<typeof useCompleteTask>
   readonly update: ReturnType<typeof useUpdateRecord>
   readonly deps: TaskDeps | undefined
@@ -382,28 +385,28 @@ function useTaskClicks(
   }, [documentRef, holderRef, latest, setTaskError])
 }
 
-/** Makes the Task for `plan`'s line; the refusal to give back instead, when it cannot be made. */
+/** Makes the Task for `plan`'s line; returns the created record id, or a refusal when it cannot be made. */
 async function createTaskFor(
   latest: TaskLatest,
   documentId: string,
   plan: TaskLinePlan,
-): Promise<ExecuteResult | null> {
+): Promise<{ readonly refused: ExecuteResult } | { readonly createdId?: string }> {
   const source = sourceRef(documentId, plan.itemId)
   const title = plan.text || 'Untitled task'
   if (latest.deps?.createTask) {
     await latest.deps.createTask({ title, checked: plan.checked, source })
-    return null
+    return {}
   }
   const type = latest.type
   if (!type) {
-    return { status: 'refused', reason: 'unsupported', message: 'There is no Task class.' }
+    return { refused: { status: 'refused', reason: 'unsupported', message: 'There is no Task class.' } }
   }
-  await latest.create.mutateAsync({
+  const created = await latest.create.mutateAsync({
     [type.label_identifier_field]: title,
     status: plan.checked ? (statusLabels(type, 'done')[0] ?? 'Done') : 'To do',
     source,
   })
-  return null
+  return { createdId: created.id }
 }
 
 /** What the grip menu shows for Convert to task at `target`, and why it is off when it is. */
@@ -438,19 +441,39 @@ function describeConvert(
 
 /**
  * Convert to task: the Task is made first, with the id its block will have, and the page changes only once
- * it exists, so a register that refuses leaves the note exactly as it was.
+ * it exists, so a register that refuses leaves the note exactly as it was. While the request is in flight,
+ * an immediate Cmd+Z cancels this pending conversion instead of undoing prior typing, and any concurrent
+ * change to the target block aborts the post-await edit cleanly without corrupting the block or redo stack.
  */
 function useConvertToTask({
   documentId,
+  holderRef,
   documentRef,
   latest,
   setTaskError,
 }: {
   documentId: string
+  holderRef: RefObject<HTMLDivElement | null>
   documentRef: RefObject<NotePageDocument | null>
   latest: RefObject<TaskLatest>
   setTaskError: (message: string | undefined) => void
 }): ActionContribution {
+  const inFlight = useRef<{ cancelled: boolean } | null>(null)
+
+  useEffect(() => {
+    const holder = holderRef.current
+    if (!holder) return
+    const onBeforeUndo = (event: Event) => {
+      const pending = inFlight.current
+      if (pending !== null && !pending.cancelled) {
+        pending.cancelled = true
+        event.preventDefault()
+      }
+    }
+    holder.addEventListener('page-before-undo', onBeforeUndo)
+    return () => holder.removeEventListener('page-before-undo', onBeforeUndo)
+  }, [holderRef])
+
   return useMemo<ActionContribution>(
     () => ({
       describe: (target, { state }) =>
@@ -464,15 +487,59 @@ function useConvertToTask({
         if (!loc || !doc.session.doc.blocks[loc.blockId]) {
           return { status: 'refused', reason: 'target-missing', message: 'Place the cursor on an item first' }
         }
-        const plan = planTaskLine(blockView(doc.session.doc, loc.blockId), loc.offset)
+        const before = blockView(doc.session.doc, loc.blockId)
+        if (before.trashed) {
+          return { status: 'refused', reason: 'target-missing', message: 'Place the cursor on an item first' }
+        }
+        const snapshot = { blockId: loc.blockId, kind: before.kind, text: before.text }
+        const plan = planTaskLine(before, loc.offset)
+        const token = { cancelled: false }
+        inFlight.current = token
         setTaskError(undefined)
+        let createdId: string | undefined
         try {
-          const refused = await createTaskFor(latest.current, documentId, plan)
-          if (refused) return refused
+          const outcome = await createTaskFor(latest.current, documentId, plan)
+          if ('refused' in outcome) return outcome.refused
+          createdId = outcome.createdId
         } catch (err) {
           const message = describeError(err)
           setTaskError(message)
           return { status: 'refused', reason: 'unsupported', message }
+        } finally {
+          if (inFlight.current === token) inFlight.current = null
+        }
+
+        const cleanupTask = () => {
+          if (createdId !== undefined && latest.current.type) {
+            void latest.current.deleteRecords.mutateAsync([createdId]).catch(() => undefined)
+          }
+        }
+        if (token.cancelled) {
+          cleanupTask()
+          return {
+            status: 'refused',
+            reason: 'not-applicable',
+            message: 'Task conversion cancelled',
+            code: 'cancelled',
+          }
+        }
+        const currentDoc = documentRef.current
+        if (currentDoc !== doc || !doc.session.doc.blocks[snapshot.blockId]) {
+          cleanupTask()
+          return {
+            status: 'conflict',
+            reason: 'stale-target',
+            message: 'The item changed while creating the task',
+          }
+        }
+        const now = blockView(doc.session.doc, snapshot.blockId)
+        if (now.trashed || now.kind !== snapshot.kind || now.text !== snapshot.text) {
+          cleanupTask()
+          return {
+            status: 'conflict',
+            reason: 'stale-target',
+            message: 'The item changed while creating the task',
+          }
         }
         const edited = doc.owner.edit('convert to task', (session) => {
           isolateTaskLine(session, doc.capabilities, plan)
