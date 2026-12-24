@@ -4,9 +4,10 @@
 //
 // What a paste or a drop writes into the page. Every function answers with what happened, never throws for
 // a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
-import { blockView, marksOf, outline, toHtml } from '@theorem/automerge-editorjs'
+import { blockView, marksOf, outline, sectionBlocks, subtreeBlocks, toHtml } from '@theorem/automerge-editorjs'
 import type { MarkSpan, PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
 import type { Across, PasteDecision } from './page-paste-plan'
+import { protectedRootOf, sliceOf } from '@/lib/pages/editorcn-owner'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
@@ -44,7 +45,7 @@ export function insertBlockSpecsInSession(
     capabilities,
     options,
   )
-  if (options.replace) session.trashBlock(options.replace)
+  if (options.replace) takeOut(session, [options.replace], top.at(-1) ?? null, top)
   return top
 }
 
@@ -88,24 +89,53 @@ export function pasteBlocks(
     : { anchor: last }
 }
 
-/** The ids of the live blocks in reading order. */
-function liveOrder(page: PageDocument): string[] {
-  return outline(page).ordered.map(([id]) => id).filter((id) => !blockView(page, id).trashed)
+/** The ids of the live blocks in reading order, narrowed to the session's slice when scoped. */
+function liveOrder(session: PageSession): string[] {
+  const page = session.doc
+  const slice = sliceOf(session)
+  let allowed: Set<string> | null = null
+  if (slice !== undefined) {
+    if (slice.kind === 'section') allowed = new Set(sectionBlocks(page, slice.headingBlockId))
+    else if (slice.kind === 'block') allowed = new Set(subtreeBlocks(page, slice.blockId))
+    else allowed = new Set(slice.resolve(page))
+  }
+  return outline(page).ordered
+    .map(([id]) => id)
+    .filter((id) => !blockView(page, id).trashed && (allowed === null || allowed.has(id)))
 }
 
 /**
  * Takes the blocks `ids` (in reading order) out of the page. A block that holds blocks nobody selected leaves them
  * standing: they move to the place it held, at its own depth, in their own order. A trashed block takes everything
  * nested in it, so what stays is moved out first, deepest blocks first (a selected child is out before its parent).
+ * A slice's protected root cannot be trashed and keeps its children inside it; blocks in `keep` (newly inserted
+ * replacements) stay where they were placed.
  */
-export function takeOut(session: PageSession, ids: readonly string[], after?: string | null): void {
+export function takeOut(
+  session: PageSession,
+  ids: readonly string[],
+  after?: string | null,
+  keep?: readonly string[],
+): void {
+  const protectedRoot = protectedRootOf(session)
+  const skip = new Set(keep ?? [])
   let anchor = after ?? null
   for (const id of [...ids].reverse()) {
     const view = blockView(session.doc, id)
     if (view.trashed) continue
+    if (id === protectedRoot) {
+      if (view.text.length > 0) session.deleteText(id, 0, view.text.length)
+      continue
+    }
     const children = outline(session.doc).ordered
       .map(([child]) => child)
-      .filter((child) => blockView(session.doc, child).parent === id && !blockView(session.doc, child).trashed)
+      .filter(
+        (child) =>
+          !skip.has(child) &&
+          child !== anchor &&
+          blockView(session.doc, child).parent === id &&
+          !blockView(session.doc, child).trashed,
+      )
     for (const child of children) {
       // Standing where the selection was: after `after` (what was pasted there), else where the block they were in stood.
       if (anchor === null) session.moveBlock(child, view.parent, { at: 'before', block: id })
@@ -136,7 +166,7 @@ export function pasteAcross(
   let last: string | null = null
   let offset: number | undefined
   const result = doc.owner.edit('paste over blocks', (session) => {
-    const order = liveOrder(session.doc)
+    const order = liveOrder(session)
     if (across.kind === 'blocks') {
       // A drag marks the blocks it starts and ends in: what lies between them was dragged over too.
       const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
@@ -148,7 +178,7 @@ export function pasteAcross(
         parent: blockView(session.doc, start).parent,
         after: start,
       })
-      takeOut(session, ids, created.at(-1) ?? null)
+      takeOut(session, ids, created.at(-1) ?? null, created)
       last = created.at(-1) ?? null
       return
     }
@@ -207,14 +237,14 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
   let anchor: string | null = null
   let offset = 0
   const result = doc.owner.edit('delete blocks', (session) => {
-    const order = liveOrder(session.doc)
+    const order = liveOrder(session)
     if (across.kind === 'blocks') {
       const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
       if (marked.length === 0) return
       const firstAt = marked[0]!
       const ids = order.slice(firstAt, marked.at(-1)! + 1)
       takeOut(session, ids)
-      const remaining = liveOrder(session.doc)
+      const remaining = liveOrder(session)
       if (remaining.length === 0) {
         anchor = null
         offset = 0
@@ -250,7 +280,7 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
     for (const id of [to.blockId, from.blockId]) {
       if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) takeOut(session, [id])
     }
-    const remaining = liveOrder(session.doc)
+    const remaining = liveOrder(session)
     anchor = !blockView(session.doc, from.blockId).trashed ? from.blockId : (remaining[0] ?? null)
     offset = anchor === from.blockId ? at : 0
   })
@@ -382,7 +412,7 @@ function writeEmbedFence(
     parent,
     at === null ? { at: 'first' } : { at: 'after', block: at },
   )
-  if (replace) session.trashBlock(replace)
+  if (replace) takeOut(session, [replace], id, [id])
 }
 
 /**

@@ -155,6 +155,19 @@ const cursorOfSession = (session: PageSession): string =>
  * root is never trashed (a paste that would take an empty root's place leaves it, and what was pasted goes
  * inside it).
  */
+const PROTECTED_ROOT = Symbol('pageOwner.protectedRoot')
+const SLICE_SPEC = Symbol('pageOwner.slice')
+
+/** The slice root block id that cannot be trashed in `session`, or null when unscoped. */
+export function protectedRootOf(session: PageSession): string | null {
+  return ((session as unknown as Record<symbol, unknown>)[PROTECTED_ROOT] as string | null | undefined) ?? null
+}
+
+/** The slice specification scoping `session`, or undefined when unscoped. */
+export function sliceOf(session: PageSession): PageSliceSpec | undefined {
+  return (session as unknown as Record<symbol, unknown>)[SLICE_SPEC] as PageSliceSpec | undefined
+}
+
 function scopedSession(session: PageSession, slice: PageSliceSpec | undefined, protectedRoot: string | null): PageSession {
   if (slice === undefined) return session
   const create = (id: string, spec: NewBlock, parent: string | null, placement: Placement) => {
@@ -168,10 +181,16 @@ function scopedSession(session: PageSession, slice: PageSliceSpec | undefined, p
   const trash = (id: string) => {
     if (id !== protectedRoot) session.trashBlock(id)
   }
-  const own: Record<string, unknown> = { createBlock: create, moveBlock: move, trashBlock: trash }
+  const own: Record<PropertyKey, unknown> = {
+    createBlock: create,
+    moveBlock: move,
+    trashBlock: trash,
+    [PROTECTED_ROOT]: protectedRoot,
+    [SLICE_SPEC]: slice,
+  }
   return new Proxy(session, {
     get(target, name) {
-      if (typeof name === 'string' && name in own) return own[name]
+      if (name in own) return own[name]
       const member = Reflect.get(target, name, target) as unknown
       return typeof member === 'function' ? member.bind(target) : member
     },

@@ -27,6 +27,7 @@ import type { CollectionView } from '../kinds/pickers'
 import { ItemPicker, NotePicker } from '../note-picker'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import { isEmptyTextLine, nearestLiveBlock } from './page-paste-plan'
+import { takeOut } from './page-paste-write'
 import { removeSlashTrigger } from './page-slash-trigger'
 import type { SlashTrigger } from './page-slash-trigger'
 
@@ -131,13 +132,14 @@ export function insertEmbedRef(
     const replace = isEmptyTextLine(doc.capabilities, targetView)
       ? targetId
       : null
+    const embedId = newBlockId()
     session.createBlock(
-      newBlockId(),
+      embedId,
       { kind: 'code', text: embedJson, attrs: { language: EMBED_LANGUAGE } },
       targetView?.parent ?? null,
       targetId === null ? { at: 'first' } : { at: 'after', block: targetId },
     )
-    if (replace) session.trashBlock(replace)
+    if (replace) takeOut(session, [replace], embedId, [embedId])
   })
 }
 

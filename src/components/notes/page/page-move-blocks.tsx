@@ -34,6 +34,7 @@ import type {
   NoteEngineDocument as NotePageDocument,
 } from '../engine/document'
 import { editPageNote } from './page-edit'
+import { takeOut } from './page-paste-write'
 import { noteHrefForDocument } from './page-link-api'
 import { useTaskRelink } from './page-tasks'
 import type { TaskDeps } from './page-tasks'
@@ -391,13 +392,13 @@ export function usePageMoveBlocks({
           'receive moved blocks',
           (session, capabilities) => {
             const { after, replace } = receivingPlace(session, capabilities)
-            const { written, ids } = writeSpecs(
+            const { top, written, ids } = writeSpecs(
               sessionWriter(session),
               picked.specs,
               capabilities,
               { parent: null, after },
             )
-            if (replace) session.trashBlock(replace)
+            if (replace) takeOut(session, [replace], top.at(-1) ?? null, top)
             return { written, ids, title: into.title || pageTitle(session.doc) }
           },
           targetDeps,

@@ -15,6 +15,7 @@ import type { ObjectClass } from '@/lib/objects/classes'
 import { noteLink, parseLinkAlias, tagLink } from '@/lib/pages/inline-syntax'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import { EMBED_LANGUAGE } from '@/lib/theorem/embeds'
+import { takeOut } from './page-paste-write'
 import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
@@ -193,14 +194,15 @@ function writeEmbed(
     const remaining = `${current.text.slice(0, from)}${current.text.slice(to)}`
     if (remaining.trim() !== '' && to > from)
       session.deleteText(blockId, from, to - from)
+    const embedId = newBlockId()
     session.createBlock(
-      newBlockId(),
+      embedId,
       { kind: 'code', text: plan.json, attrs: { language: EMBED_LANGUAGE } },
       current.parent,
       { at: 'after', block: blockId },
     )
     // A line that held nothing but the typed query is replaced by the embed, not left empty above it.
-    if (remaining.trim() === '') session.trashBlock(blockId)
+    if (remaining.trim() === '') takeOut(session, [blockId], embedId, [embedId])
   })
 }
 

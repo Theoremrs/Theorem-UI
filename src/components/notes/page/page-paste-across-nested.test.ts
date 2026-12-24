@@ -4,28 +4,35 @@
 // A closed toggle inside the selection is selected whole: its body is out of sight but not out of the selection, so it
 // goes with it (the person pointed at the toggle, and what it holds is not an unselected word they could see).
 import { describe, expect, test } from 'bun:test'
-import { blockView, createPage, outline, PageSession, pageCapabilities } from '@theorem/automerge-editorjs'
+import { blockView, createPage, outline, PageSession, pageCapabilities, sectionBlocks, subtreeBlocks } from '@theorem/automerge-editorjs'
+import type { PageSliceSpec } from '@theorem/automerge-editorjs'
+import { pageOwner } from '../../../lib/pages/editorcn-owner'
 import registrationJson from '../../../lib/pages/registry/blocks-registration.json'
 import type { NoteEngineDocument } from '../engine/document'
-import { deleteAcross, pasteAcross } from './page-paste-write'
+import { deleteAcross, pasteAcross, pasteBlocks, placeUploaded } from './page-paste-write'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 
 const capabilities = pageCapabilities(registrationJson)
-type Tree = { id: string; text: string; children?: Tree[] }
+type Tree = { id: string; kind?: string; text: string; attrs?: Record<string, unknown>; children?: Tree[] }
 
-function pageOf(trees: Tree[]) {
+function pageOf(trees: Tree[], slice?: PageSliceSpec) {
   const session = new PageSession(createPage('person'))
   const put = (tree: Tree, parent: string | null) => {
-    session.createBlock(tree.id, { kind: 'paragraph', text: tree.text }, parent, { at: 'last' })
+    session.createBlock(
+      tree.id,
+      { kind: tree.kind ?? 'paragraph', text: tree.text, ...(tree.attrs ? { attrs: tree.attrs } : {}) },
+      parent,
+      { at: 'last' },
+    )
     for (const child of tree.children ?? []) put(child, tree.id)
   }
   for (const tree of trees) put(tree, null)
   session.closeGroup()
-  const doc = {
-    capabilities,
-    session,
-    owner: { edit: (label: string, run: (s: PageSession) => void) => { session.batch(label, run); return { status: 'accepted' } } },
-  } as unknown as NoteEngineDocument
+  const owner =
+    slice === undefined
+      ? { edit: (label: string, run: (s: PageSession) => void) => { session.batch(label, run); return { status: 'accepted' } } }
+      : pageOwner({ session, capabilities, slice })
+  const doc = { capabilities, session, owner } as unknown as NoteEngineDocument
   return { session, doc }
 }
 
@@ -170,6 +177,136 @@ describe('paste over a range or marked blocks with nested blocks', () => {
     expect(lines(bwd.session)).toEqual(['alpha', 'pald two', '  c3 unselected', 'zed'])
     expect(bwd.session.undo()).toBe(true)
     expect(lines(bwd.session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('pasteBlocks replacing a single parent block (Cmd+A inside parent) keeps unselected nested children and grandchildren', () => {
+    const { session, doc } = pageOf([
+      { id: 'A', text: 'alpha' },
+      {
+        id: 'P',
+        text: 'parent text',
+        children: [
+          { id: 'C1', text: 'c1' },
+          { id: 'C2', text: 'c2' },
+          { id: 'C3', text: 'c3', children: [{ id: 'G', text: 'grand' }] },
+        ],
+      },
+      { id: 'Z', text: 'zed' },
+    ])
+    const placed = pasteBlocks(doc, [line('One'), line('Two')], 'P', {
+      blockId: 'P',
+      start: 0,
+      end: 'parent text'.length,
+    })
+    expect('error' in placed).toBe(false)
+    expect(lines(session)).toEqual(['alpha', 'One', 'Two', 'c1', 'c2', 'c3', '  grand', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent text', '  c1', '  c2', '  c3', '    grand', 'zed'])
+  })
+
+  test('pasteBlocks into an already-empty parent block keeps its nested children in reading order', () => {
+    const { session, doc } = pageOf([
+      { id: 'A', text: 'alpha' },
+      { id: 'P', text: '', children: [{ id: 'C1', text: 'c1' }, { id: 'C2', text: 'c2' }] },
+      { id: 'Z', text: 'zed' },
+    ])
+    const placed = pasteBlocks(doc, [line('One'), line('Two')], 'P')
+    expect('error' in placed).toBe(false)
+    expect(lines(session)).toEqual(['alpha', 'One', 'Two', 'c1', 'c2', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', '', '  c1', '  c2', 'zed'])
+  })
+
+  test('block slice: pasteAcross and deleteAcross including protected slice root do not crash or leak children outside slice', () => {
+    const d1 = pageOf(
+      [
+        { id: 'P', text: 'parent', children: [{ id: 'C1', text: 'c1' }, { id: 'C2', text: 'c2' }] },
+        { id: 'Z', text: 'outside' },
+      ],
+      { kind: 'block', blockId: 'P' },
+    )
+    const p1 = pasteAcross(d1.doc, { kind: 'blocks', ids: ['P', 'C1'] }, [line('X')])
+    expect('error' in p1).toBe(false)
+    expect(blockView(d1.session.doc, 'P').trashed).toBe(false)
+    expect(blockView(d1.session.doc, 'P').text).toBe('')
+    expect(subtreeBlocks(d1.session.doc, 'P')).toContain('C2')
+    expect(blockView(d1.session.doc, 'Z').trashed).toBe(false)
+
+    const d2 = pageOf(
+      [
+        { id: 'P', text: 'parent', children: [{ id: 'C1', text: 'c1' }, { id: 'C2', text: 'c2' }] },
+        { id: 'Z', text: 'outside' },
+      ],
+      { kind: 'block', blockId: 'P' },
+    )
+    const p2 = deleteAcross(d2.doc, { kind: 'blocks', ids: ['P', 'C1'] })
+    expect('error' in p2).toBe(false)
+    expect(blockView(d2.session.doc, 'P').trashed).toBe(false)
+    expect(blockView(d2.session.doc, 'P').text).toBe('')
+    expect(subtreeBlocks(d2.session.doc, 'P')).toContain('C2')
+    expect(blockView(d2.session.doc, 'Z').trashed).toBe(false)
+  })
+
+  test('placeUploaded replacing an empty parent preserves its nested children and undoes in one step', () => {
+    const withMedia = pageCapabilities(registrationJson, new Set(['paragraph', 'image', 'attachment', 'code']))
+    const embedOnly = { ...withMedia, kinds: new Map([...withMedia.kinds].filter(([kind]) => kind !== 'attachment')) }
+    for (const [file, caps] of [
+      [new File(['hi'], 'photo.png', { type: 'image/png' }), withMedia],
+      [new File(['hi'], 'report.pdf', { type: 'application/pdf' }), embedOnly],
+    ] as const) {
+      const { session } = pageOf([
+        { id: 'A', text: 'alpha' },
+        { id: 'P', text: '', children: [{ id: 'C1', text: 'c1', children: [{ id: 'G', text: 'grand' }] }, { id: 'C2', text: 'c2' }] },
+        { id: 'Z', text: 'omega' },
+      ])
+      const doc = { capabilities: caps, session, owner: pageOwner({ session, capabilities: caps }) } as unknown as NoteEngineDocument
+      const placed = placeUploaded(doc, file, 'up-1', 'P')
+      expect('error' in placed).toBe(false)
+      expect(blockView(session.doc, 'P').trashed).toBe(true)
+      const ids = rows(session).map((row) => row.id)
+      expect(ids).toContain('C1')
+      expect(ids).toContain('G')
+      expect(ids).toContain('C2')
+      expect(ids.indexOf('C1')).toBeGreaterThan(ids.indexOf((placed as { anchor: string }).anchor))
+      expect(session.undo()).toBe(true)
+      expect(lines(session)).toEqual(['alpha', '', '  c1', '    grand', '  c2', 'omega'])
+      expect(blockView(session.doc, 'P').trashed).toBe(false)
+    }
+  })
+
+  test('section slice: pasteAcross and deleteAcross protect root heading and keep returned anchor inside the slice', () => {
+    const d1 = pageOf(
+      [
+        { id: 'BEFORE', text: 'before' },
+        { id: 'H', kind: 'heading', text: 'Section', attrs: { level: 2 } },
+        { id: 'P1', text: 'one' },
+        { id: 'P2', text: 'two' },
+        { id: 'H2', kind: 'heading', text: 'Next', attrs: { level: 2 } },
+      ],
+      { kind: 'section', headingBlockId: 'H' },
+    )
+    const p1 = pasteAcross(d1.doc, { kind: 'blocks', ids: ['H', 'P1'] }, [line('X')])
+    expect('error' in p1).toBe(false)
+    expect(blockView(d1.session.doc, 'H').trashed).toBe(false)
+    const sec = sectionBlocks(d1.session.doc, 'H')
+    expect(sec).toContain('H')
+    expect(sec).toContain('P2')
+    expect(sec).not.toContain('H2')
+    expect(blockView(d1.session.doc, 'BEFORE').trashed).toBe(false)
+
+    const d2 = pageOf(
+      [
+        { id: 'H', kind: 'heading', text: 'Section', attrs: { level: 2 } },
+        { id: 'P1', text: 'one' },
+        { id: 'P2', text: 'two' },
+        { id: 'H2', kind: 'heading', text: 'Next', attrs: { level: 2 } },
+      ],
+      { kind: 'section', headingBlockId: 'H' },
+    )
+    const p2 = deleteAcross(d2.doc, { kind: 'blocks', ids: ['P1', 'P2'] })
+    expect('error' in p2).toBe(false)
+    if (!('error' in p2)) expect(p2.anchor).toBe('H')
+    expect(blockView(d2.session.doc, 'H2').trashed).toBe(false)
   })
 })
 
