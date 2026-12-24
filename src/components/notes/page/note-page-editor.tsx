@@ -154,6 +154,7 @@ export function NotePageEditor({
     note,
     holderRef: holder,
     documentRef,
+    bindingRef,
     controller,
     deps: pasteDeps,
     pageDeps: deps,
@@ -195,7 +196,7 @@ export function NotePageEditor({
       onContextMenu={() => bindingRef.current?.flush()}
       onPasteCapture={pasteDrop.onPasteCapture}
       onCopyCapture={pasteDrop.onCopyCapture}
-      onCutCapture={pasteDrop.onCopyCapture}
+      onCutCapture={pasteDrop.onCutCapture}
       onCopy={pasteDrop.onCopy}
       onCut={pasteDrop.onCopy}
       onDragOver={pasteDrop.onDragOver}

@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { blockView, createPage, outline, PageSession, pageCapabilities } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../lib/pages/registry/blocks-registration.json'
 import type { NoteEngineDocument } from '../engine/document'
-import { pasteAcross } from './page-paste-write'
+import { deleteAcross, pasteAcross } from './page-paste-write'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 
 const capabilities = pageCapabilities(registrationJson)
@@ -121,6 +121,55 @@ describe('paste over a range or marked blocks with nested blocks', () => {
     expect(lines(session)).toEqual(['alpha', 'pa', '  X', '  Y', '  ld two', '  c3 unselected', 'zed'])
     expect(session.undo()).toBe(true)
     expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('single-line paste or typing over a cross-block range returns caret offset immediately after inserted text', () => {
+    const { session, doc } = pageOf(FAMILY)
+    const placed = pasteAcross(
+      doc,
+      { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'C2', offset: 3 } },
+      [line('Q')],
+    )
+    expect(placed).toEqual({ anchor: 'A', offset: 3 })
+    expect(lines(session)).toEqual(['alQld two', 'c3 unselected', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('deleteAcross on marked blocks removes selected blocks and keeps unselected nested children, undoable in 1 step', () => {
+    const { session, doc } = pageOf(FAMILY)
+    const placed = deleteAcross(doc, { kind: 'blocks', ids: ['A', 'P'] })
+    expect(placed).toEqual({ anchor: 'C1', offset: 0 })
+    expect(lines(session)).toEqual(['c1', 'child two', 'c3 unselected', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('deleteAcross on all blocks empties the page in 1 undo step', () => {
+    const { session, doc } = pageOf(FAMILY)
+    const placed = deleteAcross(doc, { kind: 'blocks', ids: ['A', 'Z'] })
+    expect(placed).toEqual({ anchor: null, offset: 0 })
+    expect(lines(session)).toEqual([])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('deleteAcross on forward and backward ranges across nested blocks joins ends and keeps unselected children', () => {
+    const fwd = pageOf(FAMILY)
+    expect(
+      deleteAcross(fwd.doc, { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'C2', offset: 3 } }),
+    ).toEqual({ anchor: 'A', offset: 2 })
+    expect(lines(fwd.session)).toEqual(['alld two', 'c3 unselected', 'zed'])
+    expect(fwd.session.undo()).toBe(true)
+    expect(lines(fwd.session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+
+    const bwd = pageOf(FAMILY)
+    expect(
+      deleteAcross(bwd.doc, { kind: 'range', from: { blockId: 'C2', offset: 3 }, to: { blockId: 'P', offset: 2 } }),
+    ).toEqual({ anchor: 'P', offset: 2 })
+    expect(lines(bwd.session)).toEqual(['alpha', 'pald two', '  c3 unselected', 'zed'])
+    expect(bwd.session.undo()).toBe(true)
+    expect(lines(bwd.session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
   })
 })
 

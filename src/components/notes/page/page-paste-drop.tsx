@@ -2,7 +2,8 @@
 // (lib/theorem/imports & lib/theorem/uploads), createWeblinkObject + embedPath (lib/theorem/notes-index/media),
 // ./page-paste-plan (what a paste means) and ./page-paste-write (what it writes).
 import { outline } from '@theorem/automerge-editorjs'
-import { useCallback, useRef, useState } from 'react'
+import type { PageBinding } from '@theorem/automerge-editorjs'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent, RefObject } from 'react'
 import type { EditorJsController } from 'editorjs-cn/controller'
 import { useActiveProject } from '@/components/shell/projects'
@@ -27,6 +28,7 @@ import {
   placementOf,
 } from './page-paste-plan'
 import {
+  deleteAcross,
   endOfText,
   pasteAcross,
   pasteBlocks,
@@ -35,6 +37,8 @@ import {
   pasteLink,
   placeMarkdownFile,
   placeUploaded,
+  specsHtml,
+  specsPlainText,
   writeUploaded,
 } from './page-paste-write'
 import type { Placed } from './page-paste-write'
@@ -82,6 +86,7 @@ export function usePagePasteDrop({
   note,
   holderRef,
   documentRef,
+  bindingRef,
   controller,
   deps,
   pageDeps,
@@ -89,6 +94,7 @@ export function usePagePasteDrop({
   note: Note
   holderRef: RefObject<HTMLDivElement | null>
   documentRef: RefObject<NotePageDocument | null>
+  bindingRef?: RefObject<PageBinding | null>
   controller: EditorJsController | undefined
   deps?: PasteDropDeps
   /** How the note's page is opened when it must be written to without an editor (`editPageNote`). */
@@ -178,20 +184,66 @@ export function usePagePasteDrop({
     [documentRef, note.editable, projectId, runUpload],
   )
 
-  const onPasteCapture = useCallback(
-    (event: ClipboardEvent<HTMLDivElement>) => {
+  /** Places the caret cleanly after a cross-block mutation and clears any Editor.js block selection state. */
+  const focusPlaced = useCallback(
+    (doc: NotePageDocument, anchor: string | null, explicitOffset?: number) => {
+      const binding = bindingRef?.current ?? null
+      const place = () => {
+        if (binding !== null) {
+          const blocks = binding.editor.blocks
+          if (anchor === null) {
+            if (blocks.getBlocksCount() > 0) binding.editor.caret?.setToBlock(0)
+            return
+          }
+          // Calling Editor.js's setToBlock clears BlockSelection's cached selected state before setting caret.
+          const count = blocks.getBlocksCount()
+          let index = -1
+          for (let i = 0; i < count; i += 1) {
+            if (blocks.getBlockByIndex(i)?.id === anchor) {
+              index = i
+              break
+            }
+          }
+          if (index >= 0) binding.editor.caret?.setToBlock(index)
+          const offset = explicitOffset ?? endOfText(doc, anchor) ?? 0
+          binding.setCaret(anchor, offset)
+          return
+        }
+        const offset = explicitOffset ?? endOfText(doc, anchor)
+        if (controller && anchor && offset !== null) {
+          controller.focus({
+            kind: 'caret',
+            documentId: note.documentId,
+            revision: controller.getState().revision,
+            unit: 'utf16',
+            at: { blockId: anchor, offset },
+          })
+        }
+      }
+      place()
+      // If Editor.js finishes drawing asynchronously (e.g. mocked/deferred redraws), ensure caret still lands.
+      setTimeout(place, 0)
+    },
+    [bindingRef, controller, note.documentId],
+  )
+
+  const handlePasteData = useCallback(
+    (
+      clipboardData: DataTransfer,
+      target: EventTarget | null,
+      stop: () => void,
+    ) => {
       const doc = documentRef.current
       if (!doc || !note.editable) return
       // A paste into a field of the page (a table cell, a caption, an address box) belongs to the field.
-      const into = event.target instanceof Element ? event.target : null
+      const into = target instanceof Element ? target : null
       if (into?.closest('input, textarea, select') != null) return
-      const plain = event.clipboardData.getData('text/plain')
-      const html = event.clipboardData.getData('text/html')
-      const files = Array.from(event.clipboardData.files)
+      const plain = clipboardData.getData('text/plain')
+      const html = clipboardData.getData('text/html')
+      const files = Array.from(clipboardData.files)
       // Excel, Word and PowerPoint put a picture of the copy beside its text: the text is what was meant.
       if (files.length > 0 && clipboardHasFiles({ files: files.length, plain, html })) {
-        event.preventDefault()
-        event.stopPropagation()
+        stop()
         void handleFiles(
           files,
           targetBlockForDrop(holderRef.current, controller, doc),
@@ -200,18 +252,18 @@ export function usePagePasteDrop({
       }
       const selection = controller?.captureSelection()
       const eventBlockId =
-        (event.target as Element | null)?.closest<HTMLElement>(
+        (target as Element | null)?.closest<HTMLElement>(
           '.ce-block[data-id]',
         )?.dataset.id ?? null
       const focusedId =
         focusedBlockOf(selection) ??
         controller?.getState().focusedBlockId ??
         eventBlockId
-      const types = Array.from(event.clipboardData.types as readonly string[] | undefined ?? [])
+      const types = Array.from(clipboardData.types as readonly string[] | undefined ?? [])
       let vscodeMode: string | undefined
       if (types.includes('vscode-editor-data')) {
         try {
-          const mode = (JSON.parse(event.clipboardData.getData('vscode-editor-data')) as { mode?: unknown }).mode
+          const mode = (JSON.parse(clipboardData.getData('vscode-editor-data')) as { mode?: unknown }).mode
           vscodeMode = typeof mode === 'string' ? mode : ''
         } catch {
           vscodeMode = ''
@@ -221,7 +273,7 @@ export function usePagePasteDrop({
       // What the page itself copied is pasted back as it was (kinds, ticks, cells, marks), not as the clipboard's markup;
       // what is in that type is checked first, for any page may have put it there.
       const copied = types.includes(COPIED_TYPE)
-        ? (decodeCopied(event.clipboardData.getData(COPIED_TYPE), doc.capabilities) ?? undefined)
+        ? (decodeCopied(clipboardData.getData(COPIED_TYPE), doc.capabilities) ?? undefined)
         : undefined
       // A selection that spans blocks (dragged across them) is replaced by what is pasted, as one step.
       const marked = markedBlocks(holderRef.current)
@@ -243,8 +295,8 @@ export function usePagePasteDrop({
         capabilities: doc.capabilities,
       })
       // The caret belongs after what was pasted, so typing goes on from there.
-      const caretAfter = (last: string | null) => {
-        const offset = endOfText(doc, last)
+      const caretAfter = (last: string | null, explicitOffset?: number) => {
+        const offset = explicitOffset ?? endOfText(doc, last)
         if (controller && last && offset !== null && selection) {
           // The blocks are drawn first; the caret goes into the last one once it is.
           setTimeout(() => {
@@ -256,22 +308,22 @@ export function usePagePasteDrop({
               at: { blockId: last, offset },
             })
           }, 0)
+        } else if (last !== null) {
+          focusPlaced(doc, last, explicitOffset)
         }
       }
       if (across !== null) {
         const specs = acrossSpecs(decision, plain)
         if (specs.length === 0) return
-        event.preventDefault()
-        event.stopPropagation()
+        stop()
         setPasteError(undefined)
         const placed = pasteAcross(doc, across, specs)
         settled(placed, null)
-        if ('anchor' in placed) caretAfter(placed.anchor)
+        if ('anchor' in placed) focusPlaced(doc, placed.anchor, placed.offset)
         return
       }
       if (decision.kind === 'native') return
-      event.preventDefault()
-      event.stopPropagation()
+      stop()
       setPasteError(undefined)
       if (decision.kind === 'blocks') {
         const after =
@@ -279,7 +331,7 @@ export function usePagePasteDrop({
           targetBlockForDrop(holderRef.current, controller, doc)
         const placed = pasteBlocks(doc, decision.specs, after, decision.over)
         settled(placed, after)
-        if ('anchor' in placed && selection?.kind === 'caret') caretAfter(placed.anchor)
+        if ('anchor' in placed && selection?.kind === 'caret') caretAfter(placed.anchor, placed.offset)
         return
       }
       const caretAt = selection?.kind === 'caret' ? selection.at.offset : null
@@ -310,7 +362,17 @@ export function usePagePasteDrop({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [controller, documentRef, handleFiles, holderRef, note.editable],
+    [controller, documentRef, focusPlaced, handleFiles, holderRef, note.editable],
+  )
+
+  const onPasteCapture = useCallback(
+    (event: ClipboardEvent<HTMLDivElement>) => {
+      handlePasteData(event.clipboardData, event.target, () => {
+        event.preventDefault()
+        event.stopPropagation()
+      })
+    },
+    [handlePasteData],
   )
 
   /**
@@ -325,6 +387,7 @@ export function usePagePasteDrop({
       if (!doc) return
       const into = event.target instanceof Element ? event.target : null
       if (into?.closest('input, textarea, select') != null) return
+      bindingRef?.current?.flush()
       const specs = copiedFrom(
         doc.session.doc,
         doc.capabilities,
@@ -332,13 +395,155 @@ export function usePagePasteDrop({
       )
       copying.current = specs === null ? null : encodeCopied(specs)
     },
-    [controller, documentRef, holderRef],
+    [bindingRef, controller, documentRef, holderRef],
   )
   const onCopy = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     const copied = copying.current
     copying.current = null
     if (copied !== null) event.clipboardData.setData(COPIED_TYPE, copied)
   }, [])
+
+  /**
+   * Handles cross-block cut (`Cmd+X`) directly through `PageSession`: puts our typed blocks + plain/HTML
+   * onto the clipboard, removes only what was selected while preserving unselected nested children, and
+   * stops Editor.js's async `handleCommandX` (which duplicates empty paragraphs when cutting all blocks).
+   */
+  const runAcrossCut = useCallback(
+    (clipboardData: DataTransfer | null, target: EventTarget | null, stop: () => void): boolean => {
+      const doc = documentRef.current
+      const holder = holderRef.current
+      if (!doc || !holder || !note.editable) return false
+      const into = target instanceof Element ? target : null
+      if (into?.closest('input, textarea, select') != null) return false
+      const marked = markedBlocks(holder)
+      const domSel = holder.ownerDocument.getSelection()
+      const selInHolder =
+        domSel !== null &&
+        domSel.anchorNode !== null &&
+        holder.contains(domSel.anchorNode)
+      const selection = selInHolder ? controller?.captureSelection() : null
+      const across = acrossOf(selection, marked)
+      if (across === null) return false
+      bindingRef?.current?.flush()
+      const specs = copiedFrom(doc.session.doc, doc.capabilities, across)
+      if (clipboardData !== null && specs !== null) {
+        const encoded = encodeCopied(specs)
+        if (encoded !== null) clipboardData.setData(COPIED_TYPE, encoded)
+        clipboardData.setData('text/plain', specsPlainText(specs))
+        clipboardData.setData('text/html', specsHtml(specs))
+      }
+      stop()
+      setPasteError(undefined)
+      const placed = deleteAcross(doc, across)
+      settled(placed, null)
+      if ('anchor' in placed) focusPlaced(doc, placed.anchor, placed.offset)
+      return true
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bindingRef, controller, documentRef, focusPlaced, holderRef, note.editable],
+  )
+
+  const onCutCapture = useCallback(
+    (event: ClipboardEvent<HTMLDivElement>) => {
+      const handled = runAcrossCut(event.clipboardData, event.target, () => {
+        event.preventDefault()
+        event.stopPropagation()
+        event.nativeEvent.stopPropagation()
+      })
+      if (!handled) onCopyCapture(event)
+    },
+    [onCopyCapture, runAcrossCut],
+  )
+
+  // Editor.js binds `keydown`, `copy`, and `cut` on `document` (and clears DOM ranges when selecting whole
+  // blocks, leaving `event.target === document.body`). Capturing on `window` lets us handle cross-block Cut,
+  // Backspace, Delete, typing, and body-targeted Copy/Paste over `.ce-block--selected` in one atomic undo step
+  // before Editor.js can delete nested children or synthesize duplicate empty blocks.
+  useEffect(() => {
+    const holder = holderRef.current
+    const win = holder?.ownerDocument.defaultView
+    if (!holder || !win) return
+
+    const belongsToHolder = (target: EventTarget | null): boolean => {
+      if (holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return false
+      const el = target instanceof Element ? target : null
+      if (el?.closest('input, textarea, select') != null) return false
+      const otherEngine = el?.closest('[data-note-engine]')
+      if (otherEngine !== null && otherEngine !== undefined && !otherEngine.contains(holder)) return false
+      return true
+    }
+
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!note.editable || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const isDelete = event.key === 'Backspace' || event.key === 'Delete'
+      const isChar = event.key.length === 1
+      if (!isDelete && !isChar) return
+      const doc = documentRef.current
+      if (!doc || !belongsToHolder(event.target)) return
+      const marked = markedBlocks(holder)
+      const domSel = holder.ownerDocument.getSelection()
+      const selInHolder =
+        domSel !== null &&
+        domSel.anchorNode !== null &&
+        holder.contains(domSel.anchorNode)
+      const selection = selInHolder ? controller?.captureSelection() : null
+      const across = acrossOf(selection, marked)
+      if (across === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      bindingRef?.current?.flush()
+      setPasteError(undefined)
+      const placed = isDelete
+        ? deleteAcross(doc, across)
+        : pasteAcross(doc, across, [{ kind: 'paragraph', text: event.key }])
+      settled(placed, null)
+      if ('anchor' in placed) focusPlaced(doc, placed.anchor, placed.offset)
+    }
+
+    const onWindowCut = (event: globalThis.ClipboardEvent) => {
+      if (!belongsToHolder(event.target)) return
+      runAcrossCut(event.clipboardData, event.target, () => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      })
+    }
+
+    const onWindowCopy = (event: globalThis.ClipboardEvent) => {
+      // Events inside `holder` are already handled by React's `onCopyCapture`/`onCopy`.
+      if (event.target instanceof Node && holder.contains(event.target)) return
+      if (!belongsToHolder(event.target)) return
+      const doc = documentRef.current
+      const marked = markedBlocks(holder)
+      if (!doc || marked.length === 0) return
+      bindingRef?.current?.flush()
+      const specs = copiedFrom(doc.session.doc, doc.capabilities, { kind: 'blocks', ids: marked })
+      const encoded = specs === null ? null : encodeCopied(specs)
+      if (encoded !== null) event.clipboardData?.setData(COPIED_TYPE, encoded)
+    }
+
+    const onWindowPaste = (event: globalThis.ClipboardEvent) => {
+      if (event.target instanceof Node && holder.contains(event.target)) return
+      if (!belongsToHolder(event.target) || !event.clipboardData) return
+      if (markedBlocks(holder).length === 0) return
+      handlePasteData(event.clipboardData, event.target, () => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      })
+    }
+
+    win.addEventListener('keydown', onWindowKeyDown, true)
+    win.addEventListener('cut', onWindowCut, true)
+    win.addEventListener('copy', onWindowCopy, true)
+    win.addEventListener('paste', onWindowPaste, true)
+    return () => {
+      win.removeEventListener('keydown', onWindowKeyDown, true)
+      win.removeEventListener('cut', onWindowCut, true)
+      win.removeEventListener('copy', onWindowCopy, true)
+      win.removeEventListener('paste', onWindowPaste, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindingRef, controller, documentRef, focusPlaced, handlePasteData, holderRef, note.editable, runAcrossCut])
 
   const onDragOver = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -391,6 +596,7 @@ export function usePagePasteDrop({
   return {
     onPasteCapture,
     onCopyCapture,
+    onCutCapture,
     onCopy,
     onDragOver,
     onDropCapture,

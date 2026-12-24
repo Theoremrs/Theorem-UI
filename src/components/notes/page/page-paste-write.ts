@@ -21,7 +21,8 @@ import {
 
 /** Where the next thing goes, or why nothing was written. */
 export type Placed =
-  { readonly anchor: string | null } | { readonly error: string }
+  | { readonly anchor: string | null; readonly offset?: number }
+  | { readonly error: string }
 
 /**
  * Inserts `specs` (and any nested children + marks) into a live `PageSession`, optionally trashing an
@@ -133,6 +134,7 @@ export function pasteAcross(
   specs: readonly BlockSpec[],
 ): Placed {
   let last: string | null = null
+  let offset: number | undefined
   const result = doc.owner.edit('paste over blocks', (session) => {
     const order = liveOrder(session.doc)
     if (across.kind === 'blocks') {
@@ -173,6 +175,7 @@ export function pasteAcross(
         (line.marks ?? []).map((mark) => ({ start: mark.start, end: mark.end, name: mark.mark, value: mark.value as string | true | null })),
       )
       last = from.blockId
+      offset = at + line.text.length
       return
     }
     // When `from` is an ancestor of `to`, `takeOut(between)` lifted `to` to be `from`'s first live child: inserting
@@ -189,7 +192,94 @@ export function pasteAcross(
     }
     last = created.at(-1) ?? from.blockId
   })
-  return result.status === 'refused' ? { error: result.message } : { anchor: last }
+  return result.status === 'refused'
+    ? { error: result.message }
+    : offset === undefined
+      ? { anchor: last }
+      : { anchor: last, offset }
+}
+
+/**
+ * Deletes what a cross-block selection (`across`) covers in one undo step, leaving unselected nested children
+ * standing in reading order. Returns where the caret belongs afterwards (`anchor: null` when the page emptied).
+ */
+export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
+  let anchor: string | null = null
+  let offset = 0
+  const result = doc.owner.edit('delete blocks', (session) => {
+    const order = liveOrder(session.doc)
+    if (across.kind === 'blocks') {
+      const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
+      if (marked.length === 0) return
+      const firstAt = marked[0]!
+      const ids = order.slice(firstAt, marked.at(-1)! + 1)
+      takeOut(session, ids)
+      const remaining = liveOrder(session.doc)
+      if (remaining.length === 0) {
+        anchor = null
+        offset = 0
+      } else if (firstAt < remaining.length) {
+        anchor = remaining[firstAt]!
+        offset = 0
+      } else {
+        const prev = remaining.at(-1)!
+        const prevView = blockView(session.doc, prev)
+        anchor = prev
+        offset = doc.capabilities.kinds.get(prevView.kind)?.textBearing === true ? prevView.text.length : 0
+      }
+      return
+    }
+    let { from, to } = across
+    if (order.indexOf(from.blockId) > order.indexOf(to.blockId)) [from, to] = [to, from]
+    const first = blockView(session.doc, from.blockId)
+    const lastView = blockView(session.doc, to.blockId)
+    const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
+    takeOut(session, between)
+    const firstText = doc.capabilities.kinds.get(first.kind)?.textBearing === true
+    const lastText = doc.capabilities.kinds.get(lastView.kind)?.textBearing === true
+    const at = firstText ? Math.min(from.offset, first.text.length) : first.text.length
+    if (firstText && first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
+    const upto = lastText ? Math.min(to.offset, lastView.text.length) : 0
+    if (lastText && upto > 0) session.deleteText(to.blockId, 0, upto)
+    if (firstText && lastText) {
+      session.joinBlocks(to.blockId, from.blockId, doc.capabilities)
+      anchor = from.blockId
+      offset = at
+      return
+    }
+    for (const id of [to.blockId, from.blockId]) {
+      if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) takeOut(session, [id])
+    }
+    const remaining = liveOrder(session.doc)
+    anchor = !blockView(session.doc, from.blockId).trashed ? from.blockId : (remaining[0] ?? null)
+    offset = anchor === from.blockId ? at : 0
+  })
+  return result.status === 'refused' ? { error: result.message } : { anchor, offset }
+}
+
+function flattenSpecs(specs: readonly BlockSpec[], out: BlockSpec[] = []): BlockSpec[] {
+  for (const spec of specs) {
+    out.push(spec)
+    if (spec.children?.length) flattenSpecs(spec.children, out)
+  }
+  return out
+}
+
+const escapeHtml = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** Plain text representation of copied block specs, for external clipboard consumers. */
+export function specsPlainText(specs: readonly BlockSpec[]): string {
+  return flattenSpecs(specs)
+    .map((spec) => spec.text)
+    .join('\n\n')
+}
+
+/** Simple HTML representation of copied block specs, for external clipboard consumers. */
+export function specsHtml(specs: readonly BlockSpec[]): string {
+  return flattenSpecs(specs)
+    .map((spec) => `<p>${escapeHtml(spec.text).replace(/\n/g, '<br>')}</p>`)
+    .join('')
 }
 
 /** A Markdown file, imported as blocks after `anchor`; nothing to do for an empty one. */
