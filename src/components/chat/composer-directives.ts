@@ -9,6 +9,7 @@ import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorState } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
 import { findDirectives } from './composer-directive-text'
+import { usePicks } from '@/lib/studio/picks'
 import type { ComposerDirective } from './composer-directive-text'
 
 export {
@@ -51,16 +52,33 @@ export function documentDirectives(state: EditorState): ComposerDirective[] {
 
 const key = new PluginKey<DecorationSet>('theorem-composer-directives')
 
+/** Each pick's place in the message, by id: 1 for the first one named. An id nobody made has none. */
+function pickNumbers(directives: ReadonlyArray<ComposerDirective>) {
+  const { byId } = usePicks.getState()
+  const numbers = new Map<string, number>()
+  for (const { type, id } of directives)
+    if (type === 'pick' && id && Object.hasOwn(byId, id) && !numbers.has(id))
+      numbers.set(id, numbers.size + 1)
+  return numbers
+}
+
 function decorate(state: EditorState) {
+  const directives = documentDirectives(state)
+  const numbers = pickNumbers(directives)
   return DecorationSet.create(
     state.doc,
-    documentDirectives(state).map((directive) =>
+    directives.map((directive) =>
       Decoration.inline(directive.from, directive.to, {
         class: 'theorem-composer-directive',
         'data-slot': 'composer-directive-chip',
         'data-directive-type': directive.type,
         'data-label': directive.label,
         'aria-label': `${directive.type}: ${directive.label}`,
+        ...(directive.type === 'pick' &&
+          directive.id && {
+            'data-pick': directive.id,
+            'data-number': String(numbers.get(directive.id) ?? '?'),
+          }),
       }),
     ),
   )

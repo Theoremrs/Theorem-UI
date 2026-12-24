@@ -82,7 +82,7 @@ const QUOTED = String.raw`(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}
  * Each group is a title or id; everything outside the groups is syntax.
  */
 const USER_DIRECTIVE = new RegExp(
-  String.raw`:tool\[([\p{L}\p{N}_.:/-]{1,1024})\]|:skill\[([^\]\n]{1,256})\](?:\{name=([^}\n]{1,1024})\})?|:(?:record|document)(?:\[([^\]\n]{1,1024})\](?:\{name=([^}\n]{1,1024})\})?|\{label="(${QUOTED})"(?: name="(${QUOTED})")?\})`,
+  String.raw`:tool\[([\p{L}\p{N}_.:/-]{1,1024})\]|:skill\[([^\]\n]{1,256})\](?:\{name=([^}\n]{1,1024})\})?|:(?:record|document|pick)(?:\[([^\]\n]{1,1024})\](?:\{name=([^}\n]{1,1024})\})?|\{label="(${QUOTED})"(?: name="(${QUOTED})")?\})`,
   'dgu',
 )
 

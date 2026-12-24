@@ -1,0 +1,418 @@
+// SOURCING: the app's own controls (ui/slider, ui/button, coss number-field,
+// input, select, switch) for every part a person uses, and CSS flexbox for the
+// layout a plan carries (lib/studio/plan.ts). Nothing of the OP editor is
+// imported: a page runs an interface without it.
+import { useId, useMemo } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { useStore } from 'zustand'
+import { Input } from '@/components/coss/input'
+import {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/coss/number-field'
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/coss/select'
+import { Switch } from '@/components/coss/switch'
+import { Button } from '@/components/ui/button'
+import { Slider } from '@/components/ui/slider'
+import type { Control } from '@/lib/studio/contract'
+import type { Paint, PlanNode, RenderPlan, Size, TextStyle } from '@/lib/studio/plan'
+import { isStale, shownOutput, valueProblems } from '@/lib/studio/runner'
+import type { Runner, RunnerState } from '@/lib/studio/runner'
+import { cn } from '@/lib/utils'
+
+/** What stands on a layer so pointing can find it. It is the design's own id. */
+export const LAYER_ATTRIBUTE = 'data-studio-layer'
+
+const paintStyle = ({ fill, stroke, radius, opacity }: Paint): CSSProperties => ({
+  ...(fill && { backgroundColor: fill }),
+  ...(stroke && { border: `${stroke.width}px solid ${stroke.color}` }),
+  ...(radius !== undefined && { borderRadius: radius }),
+  ...(opacity !== undefined && { opacity }),
+})
+
+const textStyle = ({ size, weight, lineHeight, color, align }: TextStyle): CSSProperties => ({
+  // In rem, so a person's own text size still counts.
+  ...(size && { fontSize: `${size / 16}rem` }),
+  ...(weight && { fontWeight: weight }),
+  ...(lineHeight && { lineHeight }),
+  ...(color && { color }),
+  ...(align && { textAlign: align }),
+})
+
+/** `along` is the direction the layer's own parent lays it out in. */
+function sizeStyle(
+  width: Size,
+  height: Size,
+  along: 'row' | 'column' | 'placed' | undefined,
+): CSSProperties {
+  return {
+    ...(typeof width === 'number'
+      ? { width, maxWidth: '100%' }
+      : width === 'fill'
+        ? along === 'row'
+          ? { flex: '1 1 0', minWidth: 0 }
+          : { width: '100%' }
+        : { maxWidth: '100%' }),
+    ...(typeof height === 'number'
+      ? // Words that need more room take it, rather than being cut.
+        { minHeight: height }
+      : height === 'fill' && along === 'column'
+        ? { flex: '1 1 auto' }
+        : {}),
+  }
+}
+
+/** A value as a person reads it. */
+function Value({ value }: { value: unknown }) {
+  if (typeof value === 'number')
+    return <>{Number.isInteger(value) ? value : Number(value.toPrecision(8))}</>
+  if (typeof value === 'string') return <>{value}</>
+  if (typeof value === 'boolean') return <>{value ? 'Yes' : 'No'}</>
+  return (
+    <pre className="max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">
+      {JSON.stringify(value, null, 2)}
+    </pre>
+  )
+}
+
+function Output({
+  control,
+  state,
+  label,
+  style,
+}: {
+  control: Control
+  state: RunnerState
+  label: string
+  style: CSSProperties
+}) {
+  const shown = shownOutput(control, state.result)
+  const stale = isStale(state)
+  return (
+    <output
+      aria-label={label}
+      data-stale={stale || undefined}
+      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 break-words tabular-nums"
+      style={style}
+    >
+      {shown.kind === 'none' && <span className="text-ink-muted">Not run yet</span>}
+      {shown.kind === 'missing' && (
+        <span className="text-ink-muted">The run left nothing here.</span>
+      )}
+      {shown.kind === 'summary' && <Value value={shown.summary} />}
+      {shown.kind === 'value' && (
+        <span className={cn('min-w-0', stale && 'text-ink-muted')}>
+          <Value value={shown.value} />
+          {control.unit && ` ${control.unit}`}
+        </span>
+      )}
+      {stale && <span className="text-xs text-ink-muted">From earlier values</span>}
+    </output>
+  )
+}
+
+interface Field {
+  control: Control
+  id: string
+  labelId?: string
+  label: string
+  value: unknown
+  problem?: string
+  disabled: boolean
+  set: (value: unknown) => void
+}
+
+/** The control for a value: a slider with its number where both ends are known. */
+function ValueControl({ control, id, labelId, label, value, problem, disabled, set }: Field) {
+  const { kind, limits } = control
+  const named = {
+    ...(labelId ? { 'aria-labelledby': labelId } : { 'aria-label': label }),
+    'aria-invalid': problem ? true : undefined,
+    'aria-describedby': problem ? `${id}-problem` : undefined,
+  }
+  if (kind === 'number') {
+    const ranged = limits?.min !== undefined && limits.max !== undefined
+    const number = typeof value === 'number' ? value : null
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        {ranged && (
+          <Slider
+            aria-label={labelId ? undefined : label}
+            aria-labelledby={labelId}
+            className="min-w-16 flex-1 pointer-coarse:py-3"
+            value={[number ?? limits.min!]}
+            min={limits.min}
+            max={limits.max}
+            step={limits.step ?? (limits.max! - limits.min! <= 1 ? 0.01 : 1)}
+            disabled={disabled}
+            onValueChange={(next) => set(Array.isArray(next) ? next[0] : next)}
+          />
+        )}
+        <NumberField
+          id={id}
+          size="sm"
+          className={ranged ? 'w-28 shrink-0' : 'min-w-0 flex-1'}
+          value={number}
+          min={limits?.min}
+          max={limits?.max}
+          step={limits?.step}
+          disabled={disabled}
+          onValueChange={set}
+        >
+          <NumberFieldGroup>
+            <NumberFieldDecrement aria-label={`Lower ${label}`} />
+            <NumberFieldInput {...named} className="tabular-nums" />
+            <NumberFieldIncrement aria-label={`Raise ${label}`} />
+          </NumberFieldGroup>
+        </NumberField>
+        {control.unit && <span className="shrink-0 text-xs text-ink-muted">{control.unit}</span>}
+      </span>
+    )
+  }
+  if (kind === 'boolean')
+    return (
+      <Switch id={id} {...named} checked={value === true} disabled={disabled} onCheckedChange={set} />
+    )
+  if (kind === 'choice')
+    return (
+      <Select
+        value={typeof value === 'string' ? value : null}
+        disabled={disabled}
+        onValueChange={(next) => next !== null && set(next)}
+      >
+        <SelectTrigger id={id} size="sm" className="w-full" {...named}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup>
+          {limits?.options?.map((option) => (
+            <SelectItem key={option} value={option}>
+              {option}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    )
+  return (
+    <Input
+      id={id}
+      size="sm"
+      {...named}
+      value={typeof value === 'string' ? value : ''}
+      disabled={disabled}
+      onChange={(event) => set(event.currentTarget.value)}
+    />
+  )
+}
+
+export interface RegionProps {
+  title: string
+  plan: RenderPlan
+  controls: ReadonlyArray<Control>
+  runner: Runner
+  /** Why each control cannot be used, by its id: a node or field the graph no longer has. */
+  broken?: Readonly<Record<string, string>>
+  /** Why nothing here runs, when it does not: a comparison, a graph that changed. */
+  held?: string
+  /** The page is being arranged: the controls are drawn and take nothing. */
+  arranging?: boolean
+  className?: string
+  children?: ReactNode
+}
+
+/** An interface as a page draws it: the plan's layout, with this app's controls. */
+export function StudioRegion({
+  title,
+  plan,
+  controls,
+  runner,
+  broken = {},
+  held,
+  arranging = false,
+  className,
+  children,
+}: RegionProps) {
+  const base = useId()
+  const state = useStore(runner.store)
+  const byId = useMemo(() => new Map(controls.map((one) => [one.id, one])), [controls])
+  const problems = valueProblems(controls, state.values)
+  const running = state.status === 'running'
+  const labels = useMemo(() => {
+    const found = new Map<string, string>()
+    const walk = (node: PlanNode) => {
+      if (node.kind === 'text' && node.labels) found.set(node.labels, node.text)
+      if (node.kind === 'stack') node.children.forEach(walk)
+    }
+    walk(plan.root)
+    return found
+  }, [plan])
+
+  const draw = (node: PlanNode, along?: 'row' | 'column' | 'placed'): ReactNode => {
+    const style: CSSProperties = {
+      ...sizeStyle(node.width, node.height, along),
+      ...paintStyle(node.paint),
+      ...(node.at && { position: 'absolute', left: node.at.x, top: node.at.y }),
+    }
+    const layer = { [LAYER_ATTRIBUTE]: node.id }
+    switch (node.kind) {
+      case 'stack': {
+        const [top, right, bottom, left] = node.padding
+        return (
+          <div
+            key={node.id}
+            {...layer}
+            className={cn(
+              'min-w-0',
+              node.direction === 'placed' ? 'relative' : 'flex',
+              node.direction === 'column' && 'flex-col',
+              node.reflows && '@max-md:flex-col @max-md:[&>*]:w-full @max-md:[&>*]:flex-none',
+            )}
+            style={{
+              ...style,
+              gap: node.gap,
+              padding: `${top}px ${right}px ${bottom}px ${left}px`,
+              justifyContent: node.justify,
+              alignItems: node.align,
+              ...(node.minWidth && { minWidth: `min(${node.minWidth}px, 100%)` }),
+              ...(node.maxWidth && { maxWidth: node.maxWidth }),
+            }}
+          >
+            {node.children.map((one) => draw(one, node.direction))}
+          </div>
+        )
+      }
+      case 'shape':
+        return (
+          <div
+            key={node.id}
+            {...layer}
+            aria-hidden
+            style={{
+              ...style,
+              ...(typeof node.height === 'number' && { height: node.height }),
+              ...(node.round && { borderRadius: '50%' }),
+            }}
+          />
+        )
+      case 'text': {
+        const words = { ...style, ...textStyle(node.style) }
+        const own = 'text-sm break-words whitespace-pre-wrap text-ink'
+        return node.labels ? (
+          <label
+            key={node.id}
+            {...layer}
+            id={`${base}-${node.labels}-label`}
+            htmlFor={`${base}-${node.labels}`}
+            className={own}
+            style={words}
+          >
+            {node.text}
+          </label>
+        ) : (
+          <p key={node.id} {...layer} className={own} style={words}>
+            {node.text}
+          </p>
+        )
+      }
+      case 'control': {
+        const control = byId.get(node.control)
+        if (!control) return null
+        const id = `${base}-${control.id}`
+        const label = labels.get(control.id) ?? (node.text || control.id)
+        const gone = broken[control.id]
+        const box = {
+          key: node.id,
+          ...layer,
+          'data-studio-control': control.id,
+        }
+        if (gone)
+          return (
+            <p {...box} role="note" className="text-xs text-ink-muted" style={sizeStyle(node.width, 'fit', along)}>
+              {gone} Bind it again to use it.
+            </p>
+          )
+        if (control.kind === 'action')
+          return (
+            <div {...box} className="flex min-w-0" style={sizeStyle(node.width, 'fit', along)}>
+              <Button
+                className="h-auto min-h-9 w-full whitespace-normal pointer-coarse:min-h-11"
+                style={{ ...paintStyle(node.paint), ...textStyle(node.style) }}
+                disabled={arranging || held !== undefined || running || Object.keys(problems).length > 0}
+                onClick={() => void runner.start()}
+              >
+                {running ? 'Running…' : node.text || 'Run'}
+              </Button>
+            </div>
+          )
+        if (control.kind === 'output')
+          return (
+            <div {...box} className="flex min-w-0 items-center px-2.5 py-1.5 text-sm text-ink" style={style}>
+              <Output control={control} state={state} label={label} style={textStyle(node.style)} />
+            </div>
+          )
+        if (control.kind === 'artwork') return null
+        const problem = problems[control.id]
+        return (
+          <div
+            {...box}
+            className="flex min-h-9 min-w-0 flex-col justify-center gap-1 pointer-coarse:min-h-11"
+            style={sizeStyle(node.width, 'fit', along)}
+          >
+            <ValueControl
+              control={control}
+              id={id}
+              labelId={labels.has(control.id) ? `${id}-label` : undefined}
+              label={label}
+              value={state.values[control.id]}
+              problem={problem}
+              disabled={arranging}
+              set={(value) => runner.set(control.id, value)}
+            />
+            {problem && (
+              <p id={`${id}-problem`} className="text-xs text-destructive">
+                {problem}
+              </p>
+            )}
+          </div>
+        )
+      }
+    }
+  }
+
+  return (
+    <section
+      aria-label={title}
+      data-slot="studio-region"
+      data-starts={state.starts}
+      data-run={state.result?.runId}
+      className={cn('@container relative w-full min-w-0', className)}
+    >
+      {draw({ ...plan.root, width: 'fill' })}
+      {/* Said once to a screen reader; the results are outputs of their own. */}
+      <div role="status" className="sr-only">
+        {running ? 'Running' : state.result && !state.failure ? 'Finished' : ''}
+      </div>
+      {state.failure && (
+        <div role="alert" className="mx-4 mb-4 flex flex-wrap items-center gap-2 text-xs text-ink">
+          <span className="min-w-0 flex-1 break-words">
+            {state.failure}
+            {state.uncertain && ' It may have started. Trying again asks for the same run.'}
+          </span>
+          <Button size="sm" variant="outline" disabled={arranging || held !== undefined} onClick={() => void runner.start()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {held && <p className="mx-4 mb-4 text-xs text-ink-muted">{held}</p>}
+      {children}
+    </section>
+  )
+}

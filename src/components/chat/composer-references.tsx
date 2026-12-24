@@ -11,6 +11,7 @@ import { Icon } from '@/components/icons'
 import type { CapabilityContextReference } from '@/lib/capabilities/reference'
 import type { ComponentContextReference } from '@/lib/modules/agent-reference'
 import type { DelegationReference } from '@/lib/theorem/delegations'
+import { pickIdOf } from '@/lib/studio/picks'
 import { citationReferenceKey } from '@/lib/theorem/citations'
 
 export type ComposerReference =
@@ -21,6 +22,9 @@ export type ComposerReference =
   | ComponentContextReference
 
 export function referenceKey(reference: ComposerReference): string {
+  // Two picks on one graph are two things, whatever they share an address with.
+  const pick = pickIdOf(reference)
+  if (pick) return `pick:${pick}`
   const { location } = reference
   if (location.resource.kind === 'message') {
     const citation = citationReferenceKey(reference as TheoremContextReference)
@@ -68,6 +72,10 @@ type ComposerReferencesState = {
    */
   addForDraft: (draftKey: string, reference: ComposerReference) => void
   remove: (key: string) => void
+  /** Replaces the references by what `next` makes of them, in one change. */
+  arrange: (
+    next: (held: readonly ComposerReference[]) => readonly ComposerReference[],
+  ) => void
   /** The references for the turn being sent, leaving the composer empty. */
   take: () => readonly ComposerReference[]
 }
@@ -131,6 +139,11 @@ export const useComposerReferences = create<ComposerReferencesState>()(
       set((s) => ({
         references: s.references.filter((r) => referenceKey(r) !== key),
       })),
+    arrange: (next) =>
+      set((s) => {
+        const references = next(s.references)
+        return references === s.references ? s : { references }
+      }),
     take: () => {
       const { references } = get()
       set({ references: [] })

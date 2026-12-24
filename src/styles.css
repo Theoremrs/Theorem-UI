@@ -3270,6 +3270,14 @@
   white-space: nowrap;
 }
 
+/* A thing pointed at is named by its place in the message, as the overlay marks it. */
+.theorem-composer
+  .milkdown
+  .ProseMirror
+  .theorem-composer-directive[data-number]::after {
+  content: attr(data-number) ' \00b7  ' attr(data-label);
+}
+
 /* The composer's input is a block document (the Document Engine profile): the
    Notes sheet's own kinds at the composer's measure. The redactor's page
    margins and its long tail belong to a page, not to an input, so they are

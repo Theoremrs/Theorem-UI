@@ -28,6 +28,8 @@ import type { ObjectType, RecordRow } from '@/components/records/contract'
 import { recordItemId, recordTitle } from '@/components/records/model'
 import { useDataModel } from '@/components/records/queries'
 import { create } from 'zustand'
+import { usePicks } from '@/lib/studio/picks'
+import { picksIn, withPicks } from './composer-picks'
 import { referenceKey, useComposerReferences } from './composer-references'
 import type { ComposerReference } from './composer-references'
 
@@ -366,6 +368,31 @@ function useMentionCitesFollowText() {
   }, [text, conversation])
 }
 
+/**
+ * Keeps what the message points at in step with its words: the same picks, in
+ * the order it names them, numbered so. A send takes its references with the
+ * turn a microtask after the text clears, so an empty composer waits a tick.
+ */
+function usePicksFollowText() {
+  const text = useAuiState((state) => state.composer.text)
+  const byId = usePicks((state) => state.byId)
+  useEffect(() => {
+    const follow = () => {
+      const picks = picksIn(text, byId)
+      const named = picks.map(({ id }) => id)
+      if (named.join() !== usePicks.getState().named.join())
+        usePicks.setState({ named })
+      useComposerReferences.getState().arrange((held) => withPicks(held, picks))
+    }
+    if (text.trim()) {
+      follow()
+      return
+    }
+    const timer = setTimeout(follow)
+    return () => clearTimeout(timer)
+  }, [text, byId])
+}
+
 const DIRECTIVE = { formatter: MENTION_FORMATTER, onInserted: citeMention }
 
 /**
@@ -378,6 +405,7 @@ const DIRECTIVE = { formatter: MENTION_FORMATTER, onInserted: citeMention }
  */
 export function ComposerMentionTrigger() {
   useMentionCitesFollowText()
+  usePicksFollowText()
   const [query, setQuery] = useState<string | undefined>(undefined)
   // The note is shown only while the list is open, so a query means open.
   const open = query !== undefined
