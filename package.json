@@ -22,6 +22,7 @@
     "e2e:two-subjects": "node scripts/e2e/two-subjects.mjs",
     "e2e:plan-graph": "node scripts/e2e/plan-graph.mjs",
     "e2e:sidebar": "node scripts/e2e/sidebar.mjs",
+    "e2e:sidebar-customize": "node scripts/e2e/sidebar-customize.mjs",
     "e2e:project-context": "node scripts/e2e/project-context.mjs",
     "e2e:app-db": "node scripts/e2e/app-db.mjs",
     "e2e:app-ts": "node scripts/e2e/app-ts.mjs",

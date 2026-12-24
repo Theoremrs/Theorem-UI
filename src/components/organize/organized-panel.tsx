@@ -168,7 +168,6 @@ type PanelData = {
   organization: OrganizationRead | undefined
   pending: boolean
   readAtMs: number
-  error: unknown
   /** The project a new thread would start in; null is none, undefined is not starting one. */
   startingIn: string | null | undefined
   onNewThread: (projectId?: string) => void
@@ -182,7 +181,6 @@ const PanelContext = createContext<PanelData>({
   organization: undefined,
   pending: false,
   readAtMs: 0,
-  error: undefined,
   startingIn: undefined,
   onNewThread: () => {},
   placeProject: () => {},
@@ -1269,7 +1267,7 @@ function SettledSection() {
 }
 
 function ThreadsSection({ config }: NavModuleProps) {
-  const { pending, error, startingIn } = useContext(PanelContext)
+  const { pending, startingIn } = useContext(PanelContext)
   const by = config.group as SidebarGrouping
   return (
     <>
@@ -1279,11 +1277,6 @@ function ThreadsSection({ config }: NavModuleProps) {
             <SidebarMenuSkeleton key={index} />
           ))}
         </SidebarMenu>
-      )}
-      {Boolean(error) && (
-        <p role="alert" className="px-2 py-1 text-xs text-error-ink">
-          {describeError(error)}
-        </p>
       )}
       {/* Listed by project, a new thread shows under the one it will be in. */}
       {by !== 'project' && startingIn !== undefined && (
@@ -1688,6 +1681,7 @@ export function OrganizedPanel() {
     [data, views, dataUpdatedAt, sorting, dragging],
   )
 
+  const failure = error ?? mover.error ?? create.error
   const { instances: sections } = useSidebarSections()
   const list = sections.find((placed) => placed.module === THREADS_MODULE)
   const panel: PanelData = {
@@ -1695,7 +1689,6 @@ export function OrganizedPanel() {
     organization: data,
     pending: isPending,
     readAtMs: dataUpdatedAt,
-    error: error ?? mover.error ?? create.error,
     startingIn: startingUnsorted ? null : startingIn,
     onNewThread: newThread,
     placeProject,
@@ -1757,6 +1750,11 @@ export function OrganizedPanel() {
               data-appearance-spacing-role="group-controls"
               className="flex flex-1 flex-col pt-1"
             >
+              {failure && (
+                <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+                  {describeError(failure)}
+                </p>
+              )}
               {sections.map((placed) => {
                 const { definition } = placed
                 if (!definition || placed.hidden) return null
