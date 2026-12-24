@@ -8,7 +8,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { Control, ControlTarget } from './contract'
 import { isNative, valueProblem } from './contract'
-import { NativeRefused, isAway } from './graphene'
+import { NativeRefused, isAway, isGone } from './graphene'
 import type { Graphene, NativeInput, NativeOutput, NativePreview, NativeRender } from './graphene'
 import { isShut } from './runner'
 
@@ -216,10 +216,19 @@ export function createNative(
       if (!seen || !revision || status !== 'ready') return
       const { archive } = seen.candidate
       const turn = ++asked
+      const write = () => port.commit(documentId, revision, archive, keyFor(`commit/${archive}`), output())
       setState({ status: 'applying', problem: undefined })
       try {
-        const done = await port.commit(documentId, revision, archive, keyFor(`commit/${archive}`), output())
-        if (isOver(turn)) return
+        const done = await write().catch(async (error: unknown) => {
+          if (!isGone(error) || isOver(turn)) throw error
+          // The look was let go since: made again, it is written only if it is the one that was seen.
+          const again = await port.preview(documentId, revision, edits(), output())
+          if (isOver(turn)) return undefined
+          if (again.candidate.archive === archive) return write()
+          setState({ status: 'ready', look: again })
+          return undefined
+        })
+        if (!done || isOver(turn)) return
         inputs = inputs.map((one) => {
           const edit = edits().find((e) => e.nodeId === one.nodeId && e.inputIndex === one.inputIndex)
           return edit ? { ...one, value: edit.value } : one
@@ -229,8 +238,11 @@ export function createNative(
         if (!isOver(turn)) failed(error, 'apply')
       }
     },
-    /** Lets go of what was tried. Nothing was written, so nothing is asked for. */
+    /** Lets go of what was tried. The document was not written, so nothing here waits. */
     discard() {
+      const { look: seen } = getState()
+      // A look nobody lets go of goes by itself, in a day.
+      if (seen) void port.discard(documentId, seen.candidate.archive).catch(() => {})
       asked++
       clearTimeout(timer)
       setState({ drafts: {}, look: undefined, problem: undefined, status: 'ready' })

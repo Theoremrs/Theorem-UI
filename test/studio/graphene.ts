@@ -68,8 +68,14 @@ export function owner(start: Array<NativeInput>) {
       keys.push(key)
       await call('commit')
       at(base)
-      const revision = move(candidates.get(archive)!)
+      const staged = candidates.get(archive)
+      if (!staged) throw new NativeRefused('artifact_blob_not_found', 404)
+      const revision = move(staged)
       return { revision, previousRevision: base, changes: [], render: picture(revisions.get(revision)!), replayed: false }
+    },
+    discard: async (_, archive) => {
+      await call('discard')
+      return { deleted: candidates.delete(archive) ? 2 : 0 }
     },
     restore: async (_, base, before) => {
       await call('restore')
@@ -82,6 +88,9 @@ export function owner(start: Array<NativeInput>) {
     port, calls, keys, move,
     now: () => revisions.get(head)!,
     head: () => head,
+    /** The looks Theorem still holds, and what a day does to them. */
+    staged: () => [...candidates.keys()],
+    expire: () => candidates.clear(),
     fail: (error?: Error) => (away = error),
     pause: () => {
       let go!: () => void

@@ -122,6 +122,10 @@ const WORDS: Record<string, string> = {
   graphene_gpu_unavailable: 'The drawing engine has no graphics hardware to draw this with.',
 }
 
+/** Theorem holds a look for a day, or until someone lets it go. This one it no longer has. */
+export const isGone = (error: unknown) =>
+  error instanceof NativeRefused && error.code === 'artifact_blob_not_found'
+
 /** The engine is away, and asking again later is all there is to do. */
 export const isAway = (error: unknown) =>
   !(error instanceof NativeRefused) || error.status >= 500
@@ -155,9 +159,12 @@ export const graphene = {
     const record: unknown = JSON.parse(new TextDecoder().decode(await artifactStore().blob(target.digest)))
     return { ...kept.parse(record), revision: target.digest }
   },
-  /** What the edits would look like. Nothing is written, so there is nothing to take back. */
+  /** What the edits would look like. The document is not written; the look itself is held for a while. */
   preview: (documentId: string, baseRevision: string, edits: ReadonlyArray<NativeEdit>, output: NativeOutput) =>
     write(previewed, 'preview', { documentId, baseRevision, edits, output }),
+  /** Lets go of a look nobody will apply. One already applied, or already gone, is left as it is. */
+  discard: (documentId: string, candidate: string) =>
+    write(z.looseObject({ deleted: z.number() }), 'discard', { documentId, candidate }),
   commit: (documentId: string, baseRevision: string, candidate: string, invocationKey: string, output: NativeOutput) =>
     write(receipt, 'commit', { documentId, baseRevision, candidate, invocationKey, output }),
   restore: (documentId: string, baseRevision: string, restoreRevision: string, invocationKey: string, output: NativeOutput) =>

@@ -44,16 +44,82 @@ test('S09: a value is a look until it is applied, and changes one input of one d
   expect(state().before).toBeUndefined()
 })
 
-test('S09: letting a look go writes nothing and asks for nothing', async () => {
+test('S09: letting a look go writes nothing, and Theorem is told to let go of it too', async () => {
   const { doc, native, state } = await opened()
   native.set('height', 900)
   await settled()
+  const [head, look] = [doc.head(), state().look!.candidate.archive]
+  expect(doc.staged()).toEqual([look])
   const asked = doc.calls.length
   native.discard()
-  expect(doc.calls).toHaveLength(asked)
-  expect(state()).toMatchObject({ drafts: {}, look: undefined, saved: { height: 1744 } })
+  // The screen does not wait for it.
+  expect(state()).toMatchObject({ drafts: {}, look: undefined, status: 'ready', saved: { height: 1744 } })
+  await settled()
+  expect(doc.calls.slice(asked)).toEqual(['discard'])
+  expect(doc.staged()).toEqual([])
+  expect(doc.head()).toBe(head)
   await native.apply()
-  expect(doc.calls).not.toContain('commit')
+  native.discard()
+  await settled()
+  // With nothing looked at there is nothing to write, and nothing to let go of.
+  expect(doc.calls.slice(asked)).toEqual(['discard'])
+})
+
+test('letting a look go is over for the person even when Theorem cannot be told', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  doc.fail(new NativeRefused('', 404))
+  native.discard()
+  await settled()
+  expect(state()).toMatchObject({ drafts: {}, look: undefined, status: 'ready', problem: undefined })
+})
+
+test('S09: a look Theorem no longer holds is made again, and applied if it is the same one', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  doc.expire()
+  const asked = doc.calls.length
+  await native.apply()
+  expect(doc.calls.slice(asked)).toEqual(['commit', 'preview', 'commit'])
+  // It is one apply, however often it is sent.
+  expect(new Set(doc.keys).size).toBe(1)
+  expect(doc.now().map(({ value }) => value)).toEqual([500, 900])
+  expect(state()).toMatchObject({ status: 'ready', drafts: {}, problem: undefined, saved: { height: 900 } })
+})
+
+test('S09: closed while a lost look is made again, nothing is written', async () => {
+  const { doc, native } = await opened()
+  native.set('height', 900)
+  await settled()
+  doc.expire()
+  const { preview } = doc.port
+  doc.port.preview = async (...args) => {
+    native.stop()
+    return preview(...args)
+  }
+  const head = doc.head()
+  await native.apply()
+  expect(doc.head()).toBe(head)
+  expect(doc.calls.filter((one) => one === 'commit')).toHaveLength(1)
+})
+
+test('S09: one that comes out different is shown, and not written until it is applied', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  doc.expire()
+  const { preview } = doc.port
+  doc.port.preview = async (...args) => {
+    const seen = await preview(...args)
+    return { ...seen, candidate: { ...seen.candidate, archive: sha('drawn by another engine') } }
+  }
+  const head = doc.head()
+  await native.apply()
+  expect(doc.head()).toBe(head)
+  expect(state()).toMatchObject({ status: 'ready', drafts: { height: 900 }, problem: undefined })
+  expect(state().look!.candidate.archive).toBe(sha('drawn by another engine'))
 })
 
 test('S10: a look that comes back late is not shown over a later value', async () => {
