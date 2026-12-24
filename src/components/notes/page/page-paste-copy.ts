@@ -82,13 +82,21 @@ function nested(
  * another (the rest of the first, the blocks between, the start of the last), or the blocks the editor marked (and
  * everything between the first and last of them, and what is nested in the last).
  */
-export function copiedFrom(page: PageDocument, capabilities: PageCapabilities, across: Across | null): BlockSpec[] | null {
+export function copiedFrom(
+  page: PageDocument,
+  capabilities: PageCapabilities,
+  across: Across | null,
+  options?: { includeTailSubtree?: boolean },
+): BlockSpec[] | null {
   if (across === null) return null
   const order = outline(page).ordered.map(([id]) => id).filter((id) => !blockView(page, id).trashed)
   if (across.kind === 'blocks') {
     const at = order.map((id, index) => (across.ids.includes(id) ? index : -1)).filter((index) => index >= 0)
     if (at.length === 0) return null
-    const tail = subtreeBlocks(page, order[at.at(-1)!]!).length - 1
+    const tail =
+      options?.includeTailSubtree === false
+        ? 0
+        : subtreeBlocks(page, order[at.at(-1)!]!).length - 1
     return nested(page, capabilities, order.slice(at[0], at.at(-1)! + 1 + tail), new Map())
   }
   let { from, to } = across

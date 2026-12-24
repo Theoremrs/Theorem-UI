@@ -421,12 +421,16 @@ export function usePagePasteDrop({
       const selInHolder =
         domSel !== null &&
         domSel.anchorNode !== null &&
-        holder.contains(domSel.anchorNode)
+        domSel.focusNode !== null &&
+        holder.contains(domSel.anchorNode) &&
+        holder.contains(domSel.focusNode)
       const selection = selInHolder ? controller?.captureSelection() : null
       const across = acrossOf(selection, marked)
       if (across === null) return false
       bindingRef?.current?.flush()
-      const specs = copiedFrom(doc.session.doc, doc.capabilities, across)
+      const specs = copiedFrom(doc.session.doc, doc.capabilities, across, {
+        includeTailSubtree: false,
+      })
       if (clipboardData !== null && specs !== null) {
         const encoded = encodeCopied(specs)
         if (encoded !== null) clipboardData.setData(COPIED_TYPE, encoded)
@@ -470,9 +474,19 @@ export function usePagePasteDrop({
       if (holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return false
       const el = target instanceof Element ? target : null
       if (el?.closest('input, textarea, select') != null) return false
-      const otherEngine = el?.closest('[data-note-engine]')
-      if (otherEngine !== null && otherEngine !== undefined && !otherEngine.contains(holder)) return false
-      return true
+      const doc = holder.ownerDocument
+      const ownRoot = holder.closest('[data-note-engine]') ?? holder
+      if (target instanceof Node && ownRoot.contains(target)) return true
+      if (target === doc.body || target === doc.documentElement || target === win) {
+        const active = doc.activeElement
+        return (
+          active === null ||
+          active === doc.body ||
+          active === doc.documentElement ||
+          ownRoot.contains(active)
+        )
+      }
+      return false
     }
 
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -488,7 +502,9 @@ export function usePagePasteDrop({
       const selInHolder =
         domSel !== null &&
         domSel.anchorNode !== null &&
-        holder.contains(domSel.anchorNode)
+        domSel.focusNode !== null &&
+        holder.contains(domSel.anchorNode) &&
+        holder.contains(domSel.focusNode)
       const selection = selInHolder ? controller?.captureSelection() : null
       const across = acrossOf(selection, marked)
       if (across === null) return
