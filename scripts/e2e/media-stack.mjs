@@ -189,6 +189,14 @@ const listening = (server) =>
     server.listen(0, '127.0.0.1', () => done(server.address().port)),
   )
 
+/** Whatever already listens on a port would be taken for this script's own, and driven as if it were. */
+const mustBeFree = (port, what) =>
+  new Promise((free, taken) => {
+    const trying = createServer()
+    trying.once('error', () => taken(new Error(`port ${port} for the ${what} is in use by something else; name another`)))
+    trying.listen(port, '127.0.0.1', () => trying.close(free))
+  })
+
 /**
  * Only the stand-in image provider and the refusing proxy, for a script that runs its own
  * engine: the addresses they listen on, and `stop`. `provider` and `turnedAway` tell what reached them.
@@ -237,6 +245,8 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound, eng
     process.env.THEOREM_SERVER ?? '../demo/rustyred-thg-server-8fd304e0',
   )
   process.env.UI_ORIGIN = `http://127.0.0.1:${UI_PORT}`
+  await mustBeFree(SERVER_PORT, 'engine')
+  await mustBeFree(UI_PORT, 'UI')
   const [providerPort, chatPort, proxyPort] = await Promise.all(
     [listener, chatListener, proxy].map(listening),
   )
