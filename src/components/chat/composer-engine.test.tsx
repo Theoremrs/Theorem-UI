@@ -23,6 +23,8 @@ import {
 } from '@assistant-ui/react'
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import { ComposerEngine } from './composer-engine'
+import { removePickInComposer } from './composer-events'
+import { holdPick, newPick, pickWords, usePicks } from '@/lib/studio/picks'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 
 afterEach(cleanup)
@@ -54,7 +56,7 @@ function Harness({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <Draft text={text} />
-      <ComposerPrimitive.Root>
+      <ComposerPrimitive.Root data-slot="aui_composer-shell">
         <ComposerEngine label="Message input" />
         <ComposerPrimitive.Send aria-label="Send message">
           Send
@@ -475,4 +477,51 @@ test('a reopened draft is the composer’s text and the message it sends', async
     .map((part) => (part.type === 'text' ? part.text : ''))
     .join('\n')
   expect(payload).toBe('Some **bold** text')
+})
+
+test('removing a pick from Context deletes its directives from the draft in one transaction', async () => {
+  localStorage.clear()
+  usePicks.setState({ byId: {}, named: [], lit: undefined })
+  const owner = { program: { record: 'program-draft:a', content: 'program:sha256:a' } }
+  const first = newPick({
+    label: 'Increment',
+    owner,
+    place: { kind: 'control', control: 'increment' },
+    view: 'view-1',
+  })
+  const second = newPick({
+    label: 'Quick',
+    owner,
+    place: { kind: 'control', control: 'quick' },
+    view: 'view-1',
+  })
+  holdPick(first)
+  holdPick(second)
+
+  const fake = `:pick[Typed]{name=${first.id}}`
+  const initial = `Adjust ${pickWords(first)} and ${pickWords(second)} and ${pickWords(first)}\n\nKeep ${fake}`
+  const { container, sent, block } = await mounted(initial)
+  await waitFor(() => block.textContent.includes('Adjust'))
+
+  const shell = container.querySelector('[data-slot="aui_composer-shell"]')
+  expect(shell).not.toBeNull()
+  expect(removePickInComposer(shell, 'pick-nonexistent')).toBe(false)
+
+  let handled = false
+  await act(async () => {
+    handled = removePickInComposer(shell, first.id)
+    await Bun.sleep(10)
+  })
+  expect(handled).toBe(true)
+
+  const send = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Send message"]',
+  )!
+  await waitFor(() => !send.disabled)
+  await click(send)
+  await waitFor(() => sent.length)
+  const payload = payloadOf(sent)
+  expect(payload).not.toContain(pickWords(first))
+  expect(payload).toContain(pickWords(second))
+  expect(payload).toContain(fake.replaceAll('[', '\\[').replaceAll(']', '\\]'))
 })
