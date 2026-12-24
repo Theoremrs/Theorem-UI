@@ -119,14 +119,16 @@ function matchesText(
   },
   query: string,
 ): boolean {
-  if (query === '') return true
-  const needle = query.toLocaleLowerCase()
-  return [
+  // Each word of the query is somewhere in the name, the id, the detail or the keywords: in any order.
+  const words = query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== '')
+  if (words.length === 0) return true
+  const texts = [
     candidate.label,
     candidate.id,
     ...(candidate.detail !== undefined ? [candidate.detail] : []),
     ...(candidate.keywords ?? []),
-  ].some((text) => text.toLocaleLowerCase().includes(needle))
+  ].map((text) => text.toLocaleLowerCase())
+  return words.every((word) => texts.some((text) => text.includes(word)))
 }
 
 /** A one-character trigger (`#`, `@`) straight after `[[` or `((` is that link's own text, not a menu of its own. */
@@ -235,6 +237,20 @@ export function InsertMenu({
   )
   const all = useActions(filter)
 
+  /**
+   * The trigger and query before the caret. A menu of the editor's own blocks takes a space inside the query
+   * (`/heading 2`) for as long as some block can still match it; a space after words nothing matches ends it.
+   */
+  const read = useCallback(
+    (before: string) => {
+      const blocks = items === undefined && !allowSpaces
+      const matched = matchTrigger(before, trigger, { allowSpaces: allowSpaces || blocks, closeSequence, maxQuery })
+      if (matched === null || !blocks || !/\s/.test(matched.query)) return matched
+      return all.some((action) => action.enabled && matchesText(action, matched.query)) ? matched : null
+    },
+    [all, allowSpaces, closeSequence, items, maxQuery, trigger],
+  )
+
   /** The query the person has now, when it is still the one `current` opened; null once the caret left it. */
   const liveQuery = useCallback(
     (current: Open) => {
@@ -242,14 +258,14 @@ export function InsertMenu({
       const before = textBeforeCaret()
       if (caret?.kind !== 'caret' || before === null) return null
       if (caret.at.blockId !== current.caret.at.blockId) return null
-      const matched = matchTrigger(before, trigger, { allowSpaces, closeSequence, maxQuery })
+      const matched = read(before)
       if (matched === null || matched.triggerStart !== current.triggerStart) return null
       return {
         caret,
         range: { start: current.start, end: caret.at.offset, before, triggerStart: current.triggerStart },
       }
     },
-    [allowSpaces, closeSequence, controller, maxQuery, trigger],
+    [controller, read, trigger],
   )
 
   // One menu answers when several match the line; the others behave as if closed.
@@ -334,11 +350,7 @@ export function InsertMenu({
       dismissedKey.current = null
       return close()
     }
-    const matched = matchTrigger(before, trigger, {
-      allowSpaces,
-      closeSequence,
-      maxQuery,
-    })
+    const matched = read(before)
     if (matched === null) {
       dismissedKey.current = null
       const typed =
@@ -371,7 +383,7 @@ export function InsertMenu({
         triggerStart,
       }
     })
-  }, [allowSpaces, close, closeSequence, controller, maxQuery, onComplete, requiresMark, trigger])
+  }, [close, closeSequence, controller, onComplete, read, requiresMark, trigger])
 
   const pick = useCallback(
     async (option: ResolvedOption) => {

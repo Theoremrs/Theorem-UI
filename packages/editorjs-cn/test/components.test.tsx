@@ -334,6 +334,51 @@ describe('components over a real Editor.js mount', () => {
     expect(inserted.holder.textContent).toBe('')
   })
 
+  const typeInto = async (text: string) => {
+    const input = mounted!.input(1)
+    await act(async () => {
+      input.textContent = text
+      mounted!.select(1, text.length)
+      input.dispatchEvent(
+        new InputEvent('input', { bubbles: true, data: text.slice(-1), inputType: 'insertText' }),
+      )
+      await settle()
+    })
+  }
+  const listed = () => Array.from(document.querySelectorAll('[role="option"]')).map((o) => o.textContent)
+
+  test('a query of two words finds a block by the words of its name, in any order', async () => {
+    mounted = await mount([paragraph('Intro'), paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu />
+      </Editorcn>,
+    )
+    await typeInto('/heading 2')
+    expect(listed()).toEqual(['Heading 2'])
+    await typeInto('/2 heading')
+    expect(listed()).toEqual(['Heading 2'])
+    await typeInto('/heading ')
+    expect(listed()).toEqual(['Heading 2', 'Heading 3'])
+  })
+
+  test('a space ends the query when no block can match it', async () => {
+    mounted = await mount([paragraph('Intro'), paragraph('')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <InsertMenu />
+      </Editorcn>,
+    )
+    await typeInto('/heading')
+    expect(listed()).toEqual(['Heading 2', 'Heading 3'])
+    await typeInto('/zzzz qq')
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
+    expect(listed()).toEqual([])
+    // The menu does not come back when the words after it are typed on.
+    await typeInto('/zzzz qq heading')
+    expect(listed()).toEqual([])
+  })
+
   test('a bare trigger that Editor.js puts in by itself, with no input event, still opens the menu', async () => {
     // Editor.js takes a `/` typed on an empty line (it inserts the character in script and fires no `input`).
     mounted = await mount([paragraph('')])
