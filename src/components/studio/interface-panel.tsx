@@ -43,8 +43,10 @@ export function InterfacePanel() {
   const opened = useQuery({
     queryKey: studioKeys.head(record ?? ''),
     enabled: record !== undefined,
-    // The session owns it once it is open.
+    // The session owns it once it is open, and what was there then is no answer for the next
+    // time this graph is opened: it has been saved since.
     staleTime: Infinity,
+    gcTime: 0,
     queryFn: async () => {
       const id = await programInterfaceId(record!)
       const base = await studioInterfaces.current.head(id)
