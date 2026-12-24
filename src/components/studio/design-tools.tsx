@@ -229,6 +229,8 @@ export function DesignTools({
                 <span className="shrink-0 text-ink-muted">
                   {held.controls.some(({ node }) => node === one.id)
                     ? 'Control'
+                    : one.type === 'ref'
+                      ? 'Component copy'
                     : one.type === 'text'
                       ? 'Words'
                       : one.children
@@ -240,6 +242,12 @@ export function DesignTools({
           ))}
         </ul>
       </Section>
+      {chosen !== undefined && !layer && (
+        // A copy's inner layers are the component's, and exist only as the editor draws them.
+        <p role="status" className="px-4 py-3 text-xs text-ink-muted">
+          What you chose is inside a component, or is not applied yet. Change it in the canvas.
+        </p>
+      )}
       {layer && (
         <Section
           title={nameOf(layer.layer)}

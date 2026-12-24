@@ -2,7 +2,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { backend } from '../../../test/blocks/artifact-backend'
 import { designText, editLayer } from './design'
 import { addControl, newInterface } from './interface'
-import { InterfaceConflict, interfaceDrafts, interfaceStore } from './store'
+import { InterfaceConflict, canvasWork, interfaceDrafts, interfaceStore } from './store'
+import { bootstrap } from '@/lib/theorem/client'
 
 const held = () =>
   addControl(newInterface('Print', { record: 'program-draft:a', content: 'program:sha256:a' }), {
@@ -93,7 +94,7 @@ test('work not saved is kept on the device and read back whole', () => {
   interfaceDrafts.drop('one')
   expect(interfaceDrafts.read('one')).toBeUndefined()
   const window_ = sessionStorage.getItem('theorem.studio.window')!
-  localStorage.setItem(`theorem.studio.draft.two/${window_}`, '{"held":{"design":{}}}')
+  localStorage.setItem(`theorem.studio.draft.nobody/two/${window_}`, '{"held":{"design":{}}}')
   expect(interfaceDrafts.read('two')).toBeUndefined()
 
   // Another window's work is its own: it is offered, and neither replaces the other's.
@@ -105,4 +106,42 @@ test('work not saved is kept on the device and read back whole', () => {
   expect(rest).toEqual([])
   expect(other).toMatchObject({ owner: window_, held: { title: 'Print' } })
   expect(interfaceDrafts.read('one')!.held.title).toBe('Second window')
+})
+
+test('S12: what one person left unsaved is not offered to the next at the same browser', async () => {
+  const real = window.fetch
+  const { happyDOM } = window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  happyDOM.setURL('http://localhost:3000/')
+  const as = async (principalId: string) => {
+    window.fetch = Object.assign(
+      async () =>
+        Response.json({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 'home',
+          principalId,
+          csrfToken: principalId,
+          projects: { items: [] },
+          uploadLimits: { maxCount: 1, maxTotalBytes: 1024 },
+        }),
+      { preconnect: real.preconnect },
+    )
+    await bootstrap(true)
+  }
+  try {
+    await as('ada')
+    interfaceDrafts.keep('chrome.program', { held: held() })
+    canvasWork.keep('chrome.program', '{}')
+    expect(interfaceDrafts.read('chrome.program')?.held.title).toBe('Print')
+    await as('grace')
+    expect(interfaceDrafts.read('chrome.program')).toBeUndefined()
+    expect(interfaceDrafts.others('chrome.program')).toEqual([])
+    expect(canvasWork.read('chrome.program')).toBeUndefined()
+    await as('ada')
+    expect(interfaceDrafts.read('chrome.program')?.held.title).toBe('Print')
+    expect(canvasWork.read('chrome.program')).toBe('{}')
+  } finally {
+    window.fetch = real
+    localStorage.clear()
+    happyDOM.setURL('about:blank')
+  }
 })

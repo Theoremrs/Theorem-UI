@@ -173,6 +173,41 @@ describe('the design', () => {
     ])
   })
 
+  test('S06: a copy of a component holds no control, and a layer inside it is never taken for the one it copies', () => {
+    const held = calculator()
+    const design = readDesign(designText(held.design))
+    const field = findLayer(design, 'increment-field')!.layer
+    const board = findLayer(design, held.artboard)!.layer
+    // The editor made the field a component and put a copy beside it: the copy names it, and
+    // its insides are only ever `copy__increment-layer`, as the editor draws them.
+    Object.assign(field, { reusable: true })
+    board.children!.push({ type: 'ref', id: 'copy', name: 'Increment', ref: field.id })
+    const copied = { ...held, design }
+    const plan = planOf(copied)
+    expect(drawnControls(plan.root)).toEqual(drawnControls(planOf(held).root))
+    expect(undrawnControls(plan, held.controls)).toEqual([])
+    expect(plan.limits).toEqual([
+      { layerId: 'copy', name: 'Increment', what: 'A page does not draw a copy of a component. Detach it in the canvas to use it here.' },
+    ])
+    for (const inner of ['copy__increment-layer', 'copy__increment-label']) {
+      expect(findLayer(design, inner)).toBeUndefined()
+      expect(() => editLayer(design, inner, { content: 'Changed' })).toThrow()
+      expect(designText(shiftLayer(design, inner, 1))).toBe(designText(design))
+    }
+    // Reordered, the component's own layers keep their ids and what is bound to them.
+    const moved = { ...copied, design: shiftLayer(design, 'copy', -1) }
+    expect(bindingsOf(moved, SOURCE).controls).toEqual(bindingsOf(held, SOURCE).controls)
+    // Detached, the copy is layers of its own under fresh ids. None of them is a control.
+    const detached = readDesign(designText(design))
+    const at = findLayer(detached, held.artboard)!.layer
+    at.children = at.children!.map((one) =>
+      one.id === 'copy' ? { type: 'frame', id: 'fresh-1', name: 'Increment', children: [{ type: 'text', id: 'fresh-2', content: 'Increment' }] } : one,
+    )
+    const after = planOf({ ...held, design: detached })
+    expect(after.limits).toEqual([])
+    expect(drawnControls(after.root)).toEqual(drawnControls(planOf(held).root))
+  })
+
   test('what this app does not read of a design is kept as it was', () => {
     const text = JSON.stringify({
       version: '1.0.0',
@@ -267,5 +302,45 @@ describe('running', () => {
     await broken.start()
     expect(answerOf(broken, held)).toEqual({ kind: 'value', value: 42 })
     expect(isStale(broken.store.getState())).toBe(true)
+  })
+
+  test('S11: a run that is refused is not asked for again, and the next press is a request of its own', async () => {
+    const held = calculator()
+    const { port, asked } = engine()
+    let refusal: unknown = Object.assign(new Error('This run needs your approval again: its price changed.'), { statusCode: 409 })
+    const runner = createRunner(() => held.controls, {
+      ...port,
+      start: async (options) => {
+        const answer = port.start(options)
+        if (refusal) throw refusal
+        return answer
+      },
+    })
+    await runner.start()
+    expect(runner.store.getState()).toEqual({ values: { value: 40, increment: 2 }, status: 'idle', starts: 1, failure: 'This run needs your approval again: its price changed.', uncertain: undefined })
+    await tick()
+    expect(asked).toHaveLength(1)
+    refusal = undefined
+    void runner.start()
+    await tick()
+    expect(new Set(asked.map(({ invocation_id }) => invocation_id)).size).toBe(2)
+  })
+
+  test('S12: when a run may no longer be seen, what was shown of it goes, and the run is left to its owner', async () => {
+    const held = calculator()
+    const { port, settle, asked } = engine()
+    const runner = createRunner(() => held.controls, port)
+    void runner.start()
+    await tick()
+    await settle(0)
+    const shut = createRunner(() => held.controls, { ...port, settled: async () => ({}), receipt: () => Promise.reject(Object.assign(new Error('Not yours to see.'), { statusCode: 403 })) })
+    shut.store.setState({ result: runner.store.getState().result })
+    await shut.start()
+    expect(shut.store.getState().failure).toBe('Not yours to see.')
+    expect(shut.store.getState().result).toBeUndefined()
+    // The graph itself could not be opened any more.
+    runner.forget()
+    expect(answerOf(runner, held)).toEqual({ kind: 'none' })
+    expect(asked).toHaveLength(2)
   })
 })

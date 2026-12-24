@@ -10,6 +10,7 @@ import type { Control, ControlTarget } from './contract'
 import { isNative, valueProblem } from './contract'
 import { NativeRefused, isAway } from './graphene'
 import type { Graphene, NativeInput, NativeOutput, NativePreview, NativeRender } from './graphene'
+import { isShut } from './runner'
 
 export type NativeTarget = Extract<ControlTarget, { kind: 'nativeInput' }>
 const isInput = (one: Control): one is Control & { target: NativeTarget } => one.target.kind === 'nativeInput'
@@ -35,6 +36,8 @@ export interface NativeState {
   look?: NativePreview
   /** Why the picture may not be what the values say. */
   stale?: string
+  /** The `.graphite` file, by its digest, while the engine that opens it is away. */
+  source?: string
   problem?: string
   /** What did not get done, to be asked for again as it was. */
   undone?: 'open' | 'look' | 'apply' | 'restore'
@@ -110,7 +113,16 @@ export function createNative(
       undone,
       // The last picture stays, and says it is not of what was asked.
       ...(isAway(error) && { stale: 'This is the last picture that could be drawn.' }),
+      // Unless it is no longer this person's to see.
+      ...(isShut(error) && { render: undefined, look: undefined, stale: undefined, source: undefined }),
     })
+  }
+
+  /** With no engine, what Theorem keeps of the document is still the person's: its last picture and its source. */
+  async function recover(turn: number) {
+    const held = await port.kept(documentId).catch(() => undefined)
+    if (!held || isOver(turn)) return
+    setState(({ render }) => ({ source: held.archive, render: render ?? held.render ?? undefined }))
   }
 
   async function look() {
@@ -152,10 +164,12 @@ export function createNative(
       })
       const shown = await port.render(documentId, seen.revision, output())
       if (isOver(turn)) return
-      setState({ status: 'ready', render: shown.render, stale: undefined })
+      setState({ status: 'ready', render: shown.render, stale: undefined, source: undefined })
       if (Object.keys(drafts).length) await look()
     } catch (error) {
-      if (!isOver(turn)) failed(error, 'open')
+      if (isOver(turn)) return
+      failed(error, 'open')
+      if (isAway(error)) await recover(turn)
     }
   }
 

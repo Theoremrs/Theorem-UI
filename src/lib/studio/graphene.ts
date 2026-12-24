@@ -7,6 +7,7 @@
 // at a revision, and every answer names the revision it is of.
 import { TheoremError } from '@theoremharness/sdk'
 import { z } from 'zod'
+import { artifactStore } from '@/lib/theorem/artifact-store'
 import { mutate } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 
@@ -76,6 +77,10 @@ const receipt = z.looseObject({
 })
 export type NativeReceipt = z.infer<typeof receipt>
 
+/** A revision as Theorem keeps it: its source, and the picture made when it was applied. */
+const kept = z.looseObject({ archive: digest, render: render.nullish() })
+export type NativeKept = z.infer<typeof kept> & { revision: string }
+
 export interface NativeEdit {
   nodeId: string
   inputIndex: number
@@ -143,6 +148,13 @@ export const graphene = {
     write(inspection, 'inspect', { documentId, ...(revision && { revision }) }),
   render: (documentId: string, revision: string, output: NativeOutput) =>
     write(z.looseObject({ revision: digest, render }), 'render', { documentId, revision, output }),
+  /** What the document's head holds, read without the engine: for when there is none. */
+  kept: async (documentId: string): Promise<NativeKept> => {
+    const { target } = await artifactStore().sourceHead(documentId)
+    if (target.kind !== 'blob') throw new Error('This is not a drawing.')
+    const record: unknown = JSON.parse(new TextDecoder().decode(await artifactStore().blob(target.digest)))
+    return { ...kept.parse(record), revision: target.digest }
+  },
   /** What the edits would look like. Nothing is written, so there is nothing to take back. */
   preview: (documentId: string, baseRevision: string, edits: ReadonlyArray<NativeEdit>, output: NativeOutput) =>
     write(previewed, 'preview', { documentId, baseRevision, edits, output }),
@@ -153,9 +165,8 @@ export const graphene = {
 }
 export type Graphene = typeof graphene
 
-/** Where a render's bytes are. They never change, so a browser may keep them. */
-export const renderUrl = ({ digest: at }: NativeRender) =>
-  `/api/apps/v1/artifacts/blobs/raw?${new URLSearchParams({ digest: at })}`
+/** Where a picture's or a source's bytes are. They never change, so a browser may keep them. */
+export const bytesUrl = (at: string) => `/api/apps/v1/artifacts/blobs/raw?${new URLSearchParams({ digest: at })}`
 
 export const documentIdOf = (title: string) =>
   `graphene.${

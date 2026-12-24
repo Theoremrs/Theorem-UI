@@ -127,14 +127,15 @@ export const isStale = ({ result, values, failure }: RunnerState) =>
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** An answer that never came says nothing about the run; a refusal does. */
-const unanswered = (error: unknown) => {
-  const { statusCode, status } = Object(error) as {
-    statusCode?: number
-    status?: number
-  }
-  return (statusCode ?? status) === undefined
+const statusOf = (error: unknown) => {
+  const { statusCode, status } = Object(error) as { statusCode?: number; status?: number }
+  return statusCode ?? status
 }
+/** An answer that never came says nothing about the run; a refusal does. */
+const unanswered = (error: unknown) => statusOf(error) === undefined
+
+/** Whether Theorem says this person may not see or do this, now: what was shown of it is put away too. */
+export const isShut = (error: unknown) => [401, 403].includes(statusOf(error) ?? 0)
 
 export function createRunner(
   controls: () => ReadonlyArray<Control>,
@@ -170,6 +171,7 @@ export function createRunner(
         status: 'idle',
         failure: words(error),
         uncertain: unanswered(error) ? options : undefined,
+        ...(isShut(error) && { result: undefined }),
       })
       return
     }
@@ -185,8 +187,9 @@ export function createRunner(
       if (!current()) return
       store.setState({ status: 'idle', result: { runId, values, receipt } })
     } catch (error) {
-      if (current())
-        store.setState({ status: 'idle', failure: `Lost contact with the run. ${words(error)}` })
+      if (!current()) return
+      if (isShut(error)) store.setState({ status: 'idle', failure: words(error), result: undefined })
+      else store.setState({ status: 'idle', failure: `Lost contact with the run. ${words(error)}` })
     }
   }
 
@@ -209,6 +212,11 @@ export function createRunner(
     stop: () => {
       watching?.abort()
       store.setState((s) => (s.status === 'running' ? { status: 'idle' } : s))
+    },
+    /** Puts away what was shown of a graph this person may no longer see. A run in progress stays its owner's. */
+    forget: () => {
+      watching?.abort()
+      store.setState({ status: 'idle', result: undefined, failure: undefined, uncertain: undefined })
     },
     /** Values for controls that came since; what the person set stays. */
     adopt: () =>

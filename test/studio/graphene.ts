@@ -47,6 +47,8 @@ export function owner(start: Array<NativeInput>) {
       await call('render')
       return { revision, render: picture(revisions.get(revision)!) }
     },
+    // Theorem's own record of the head: it does not need the engine.
+    kept: async () => ({ revision: head, archive: sha(`archive/${head}`), render: picture(revisions.get(head)!) }),
     preview: async (_, base, edits: ReadonlyArray<NativeEdit>) => {
       await call('preview')
       const now = at(base)

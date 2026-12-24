@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import { ArtifactRefused, artifactStore } from '@/lib/theorem/artifact-store'
 import type { ArtifactStore } from '@/lib/theorem/artifact-store'
+import { subscribeSessionOwner } from '@/lib/theorem/client'
 import { INTERFACE_SCHEMA, studioBindings } from './contract'
 import type { StudioBindings } from './contract'
 import { DESIGN_MEDIA_TYPE, designText, readDesign } from './design'
@@ -162,7 +163,17 @@ function windowId(): string {
   }
 }
 
-const draftKey = (id: string, owner = windowId()) => `${DRAFTS}${id}/${owner}`
+/**
+ * Who is signed in, as their work is kept under. What one person left unsaved here is
+ * never offered to the next one at this browser. A session that could not be read again
+ * is still theirs: signing out loads the page anew.
+ */
+let person = 'nobody'
+subscribeSessionOwner((owner) => {
+  if (owner) person = encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
+})
+
+const draftKey = (id: string, owner = windowId()) => `${DRAFTS}${person}/${id}/${owner}`
 
 function readDraft(key: string): InterfaceDraft | undefined {
   try {
@@ -189,7 +200,7 @@ export const interfaceDrafts = {
   drop: (id: string, owner?: string) => localStorage.removeItem(draftKey(id, owner)),
   /** What other windows left unsaved, newest first: offered to the person, never taken up unasked. */
   others(id: string): Array<InterfaceDraft & { owner: string }> {
-    const prefix = `${DRAFTS}${id}/`
+    const prefix = draftKey(id, '')
     const mine = windowId()
     return Object.keys(localStorage)
       .filter((key) => key.startsWith(prefix) && key !== `${prefix}${mine}`)
@@ -202,7 +213,7 @@ export const interfaceDrafts = {
 }
 
 const CANVAS = 'theorem.studio.canvas.'
-const canvasKey = (id: string) => `${CANVAS}${id}/${windowId()}`
+const canvasKey = (id: string) => `${CANVAS}${person}/${id}/${windowId()}`
 
 /**
  * What the design canvas holds and has not applied, kept so a lost editor or a

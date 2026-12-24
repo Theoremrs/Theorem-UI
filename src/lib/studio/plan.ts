@@ -291,7 +291,12 @@ export function compilePlan(
         ]
       }
       default:
-        limit(layer, `A page does not draw a ${layer.type} layer.`)
+        limit(
+          layer,
+          layer.type === 'ref'
+            ? 'A page does not draw a copy of a component. Detach it in the canvas to use it here.'
+            : `A page does not draw a ${layer.type} layer.`,
+        )
         return []
     }
   }

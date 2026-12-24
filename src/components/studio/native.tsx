@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useStore } from 'zustand'
 import { Button } from '@/components/ui/button'
-import { renderUrl } from '@/lib/studio/graphene'
+import { bytesUrl } from '@/lib/studio/graphene'
 import type { Control } from '@/lib/studio/contract'
 import type { Native } from '@/lib/studio/native'
 
@@ -16,13 +16,18 @@ export function Artwork({ native, label }: { native?: Native; label: string }) {
 }
 
 function Picture({ native, label }: { native: Native; label: string }) {
-  const { render, look, stale, problem, status } = useStore(native.store)
+  const { render, look, stale, problem, status, source } = useStore(native.store)
   const [lost, setLost] = useState<string>()
   const shown = look?.render ?? render
+  const file = source && (
+    <a href={bytesUrl(source)} download={`${label}.graphite`} className="text-link underline underline-offset-2">
+      Download the drawing
+    </a>
+  )
   if (!shown)
     return (
       <p role={problem ? 'alert' : 'status'} className="w-full py-6 text-center text-xs text-ink-muted">
-        {problem ?? 'Opening the drawing…'}
+        {problem ?? 'Opening the drawing…'} {file}
       </p>
     )
   return (
@@ -35,7 +40,7 @@ function Picture({ native, label }: { native: Native; label: string }) {
     >
       {/* The last picture stays until the next one is ready to show. */}
       <img
-        src={renderUrl(shown)}
+        src={bytesUrl(shown.digest)}
         alt={label}
         width={shown.width}
         height={shown.height}
@@ -50,7 +55,8 @@ function Picture({ native, label }: { native: Native; label: string }) {
             ? 'Not applied yet'
             : status === 'looking'
               ? 'Drawing…'
-              : (stale ?? '')}
+              : (stale ?? '')}{' '}
+        {file}
       </figcaption>
     </figure>
   )

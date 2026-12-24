@@ -117,6 +117,36 @@ test('S10: with the engine away the last picture stays and says so, and the same
   expect(state()).toMatchObject({ stale: undefined, problem: undefined, saved: { height: 900 } })
 })
 
+test('S10: opened with no engine, it shows the picture and the source Theorem keeps, and nothing can be set', async () => {
+  const doc = owner([dune('17', 500), dune('18', 1744)])
+  doc.fail(new NativeRefused('graphene_worker_unavailable', 503))
+  const native = createNative('graphene.dunes', () => [bound('height', '18')], doc.port)
+  await native.open()
+  const { render, source, stale, problem, revision } = native.store.getState()
+  expect(render).toBeDefined()
+  expect(source).toMatch(/^sha256:/)
+  expect({ stale, problem, revision }).toEqual({ stale: 'This is the last picture that could be drawn.', problem: 'The drawing engine is not running.', revision: undefined })
+  native.set('height', 900)
+  await settled()
+  expect(doc.calls).toEqual(['inspect'])
+  expect(native.store.getState().drafts).toEqual({})
+  doc.fail()
+  await native.retry()
+  expect(doc.calls).toEqual(['inspect', 'inspect', 'render'])
+  expect(native.store.getState().problem).toBeUndefined()
+  expect(native.store.getState().stale).toBeUndefined()
+  expect(native.store.getState().source).toBeUndefined()
+})
+
+test('S12: a drawing that is no longer theirs to see is put away, and what they were trying is not sent', async () => {
+  const { doc, native, state } = await opened()
+  expect(state().render).toBeDefined()
+  doc.fail(new NativeRefused('forbidden', 403, undefined, 'You cannot open this.'))
+  native.set('height', 900)
+  await settled()
+  expect(state()).toMatchObject({ render: undefined, look: undefined, stale: undefined, problem: 'You cannot open this.' })
+})
+
 test('S10: someone else’s change is shown when nothing is being tried, and waits when something is', async () => {
   const { doc, native, state } = await opened()
   doc.move([dune('17', 500), dune('18', 2000)])
