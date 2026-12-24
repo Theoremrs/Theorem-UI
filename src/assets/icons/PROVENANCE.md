@@ -861,3 +861,12 @@ layers by `scripts/rail-icons.mjs` for `SessionsPanel` (`Sessions`,
 | Automations | Code sidebar — Automations | `streamline/control/source/streamline-code-write-1.png` | Code Write 1 | colored | `5e4e7a3baa3e1cd44f2e7a78c2ed0eb1de3d4b89d1e5351371432bba815b0df0` |
 | CodeReview | Code sidebar — Review | `streamline/control/source/streamline-file-code-search-1.png` | File Code Search 1 | colored | `0559c52ae7092b39aedce03d89b035a119286c294ff6543a121f469715871262` |
 | CodeGraph | Code sidebar — Graph | `streamline/control/source/streamline-hierarchy-2.png` | Hierarchy 2 | colored | `9bdddb9b006fc75b46c0602bce222ff1b890a13bc1626b06ef7261ce43586fe1` |
+
+## Agent sidebar glyphs
+
+Copied unchanged from Over9k Sidebar (https://github.com/herunan/herdr-over9k, `over9k-sidebar/mods/over9k`, commit `617c8cb`, MIT; see `THIRD_PARTY_NOTICES.md`).
+
+| File | SHA-256 | Draws |
+| --- | --- | --- |
+| `tree/over9k-github.svg` | `2940a9ff2c3152e3d412f9996fa84c154e5a40219cffa9afb5dc01d3ffc96b81` | A project's GitHub link |
+| `tree/over9k-subagent.svg` | `6b9cbd785f36b7b019ce533cd6e96b6fcdf044fb6cd6358f9cfa76d2ddb2be81` | Work a subagent is doing |

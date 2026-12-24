@@ -64,6 +64,12 @@ const INTELLIGENCE_TOLERANCE = {
 
 export const STORIES: readonly StoryMeta[] = [
   {
+    id: 'agent-sidebar',
+    title: 'Agent sidebar: two computers, their projects, agents and what each agent started',
+    lane: 'translation',
+    viewport: { width: 368, height: 588 },
+  },
+  {
     id: 'design-oracle-empty',
     title: 'Design oracle F01: empty conversation',
     lane: 'original',
