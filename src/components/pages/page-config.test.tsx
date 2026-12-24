@@ -18,7 +18,7 @@ const typed = (id: string) => ({ type: 'theorem.test.typed', props: { id, v: 1 }
 const layout: LayoutData = {
   root: { props: {} },
   content: [typed('a'), { type: SPLIT_TYPE, props: { id: 'split', v: 1, first: [typed('b')], second: [] } }],
-} as unknown as LayoutData
+}
 
 const page = (config: Config, shown = layout) => (
   <PageRuntimeProvider>

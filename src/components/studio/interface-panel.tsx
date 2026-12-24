@@ -245,8 +245,8 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
   // taken down and put up again in one step when it is given another place.
   useEffect(
     () =>
-      session.store.subscribe(({ base, held }, before) => {
-        if (base !== before.base) client.setQueryData(studioKeys.head(record), { id: session.id, base, held })
+      session.store.subscribe((now, before) => {
+        if (now.base !== before.base) client.setQueryData(studioKeys.head(record), { id: session.id, base: now.base, held: now.held })
       }),
     [client, record, session],
   )
