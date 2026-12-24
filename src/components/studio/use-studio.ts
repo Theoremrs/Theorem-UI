@@ -13,7 +13,7 @@ import { graphene } from '@/lib/studio/graphene'
 import type { Graphene } from '@/lib/studio/graphene'
 import { createNative, nativeDocuments } from '@/lib/studio/native'
 import type { Native } from '@/lib/studio/native'
-import { createRunner } from '@/lib/studio/runner'
+import { createRunner, isShut } from '@/lib/studio/runner'
 import type { RunPort, Runner } from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
@@ -43,6 +43,8 @@ export const studioKeys = {
   drawing: (documentId: string) => ['studio', 'drawing', documentId] as const,
   head: (id: string) => ['studio', 'head', id] as const,
   record: (digest: string) => ['studio', 'record', digest] as const,
+  /** What is saved after the version a page shows. */
+  newer: (id: string, digest: string) => ['studio', 'head', id, 'after', digest] as const,
 }
 
 /** The interface a graph's own panel edits: one per saved graph, by its record. */
@@ -115,8 +117,10 @@ function connected(controls: ReadonlyArray<Control>, saved: Saved | undefined) {
 export function useRunner(
   controls: ReadonlyArray<Control>,
   saved: Saved | undefined,
+  error?: unknown,
 ): Runner {
   const [{ runner, follow }] = useState(() => connected(controls, saved))
+  useEffect(() => void (isShut(error) && runner.forget()), [runner, error])
   useEffect(() => follow({ controls, saved }), [controls, saved, follow])
   useEffect(() => () => runner.stop(), [runner])
   return runner

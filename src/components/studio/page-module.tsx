@@ -10,6 +10,7 @@ import { pointAt } from '@/components/chat/composer-picks'
 import { Button } from '@/components/ui/button'
 import { useNothingToShow } from '@/components/pages/layout-parts'
 import { usePagePath } from '@/components/pages/page-route'
+import { useOwnSettings } from '@/components/pages/page-settings'
 import { builtin } from '@/lib/modules/registry'
 import type { ModuleDefinition, ModuleViewProps } from '@/lib/modules/registry'
 import { newPick, usePicks } from '@/lib/studio/picks'
@@ -22,6 +23,7 @@ import { describeError } from '@/lib/theorem/client'
 import { STUDIO_MODULE } from './add-to-page'
 import { PointList, Pointing, pointable } from './pointing'
 import { StudioRegion } from './region'
+import { Version } from './review'
 import { studioInterfaces, studioKeys, useBoundProgram, useNatives, useRunner, useStanding, useStoredInterface } from './use-studio'
 
 const words = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined)
@@ -59,7 +61,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
   const { bindings, plan, title, digest } = stored
   const { controls, program } = bindings
   const loaded = useBoundProgram(program?.record)
-  const runner = useRunner(controls, loaded.data)
+  const runner = useRunner(controls, loaded.data, loaded.error)
   const natives = useNatives(controls)
   const standing = useStanding(program, controls, loaded)
   const { result, values } = useStore(runner.store)
@@ -127,17 +129,25 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
     ).then((put) => setSaid(put ? `${label} is in your message.` : 'Open a conversation to point at things in a message.'))
   }
 
-  // A newer save elsewhere is offered, never taken: the page names one revision.
-  const head = useQuery({
-    queryKey: studioKeys.head(`page/${id}`),
-    queryFn: async () => (await studioInterfaces.current.head(id)) ?? null,
-    enabled: arranging,
-  })
-  const newer = head.data && head.data.digest !== digest
+  // A newer save elsewhere is offered, never taken: the page names one revision. It can be
+  // seen in this place first, with the values and the result that are here.
+  const write = useOwnSettings(view)
+  const newer = useQuery({
+    queryKey: studioKeys.newer(id, digest),
+    queryFn: async () => {
+      const store = studioInterfaces.current
+      const head = await store.head(id)
+      return head && head.digest !== digest ? { digest: head.digest, held: await store.edit(await store.read(head.digest)) } : null
+    },
+    enabled: canEdit && write !== undefined,
+  }).data
+  const [seen, setSeen] = useState<string>()
+  const seeing = newer && write && seen === newer.digest ? newer : undefined
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div ref={box} className="relative">
+      {seeing && <Version key={seeing.digest} held={seeing.held} from={runner} natives={natives} />}
+      <div ref={box} className="relative" hidden={seeing !== undefined}>
         <div inert={pointing}>
           <StudioRegion
             title={title}
@@ -155,9 +165,11 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       <div className="flex flex-wrap items-center gap-1 px-3 pb-2 text-xs text-ink-muted">
         {!arranging && canEdit && (
           <>
-            <Button size="sm" variant={pointing ? 'secondary' : 'ghost'} aria-pressed={pointing} onClick={() => setPointing((on) => !on)}>
-              Point
-            </Button>
+            {!seeing && (
+              <Button size="sm" variant={pointing ? 'secondary' : 'ghost'} aria-pressed={pointing} onClick={() => setPointing((on) => !on)}>
+                Point
+              </Button>
+            )}
             {program && (
               <Button
                 size="sm"
@@ -169,7 +181,17 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
             )}
           </>
         )}
-        {arranging && newer && <span>A newer version of this interface is saved. Set its revision in this block’s settings to use it.</span>}
+        {newer && write && !pointing && (
+          <div role="group" aria-label="Versions of this interface" className="flex flex-wrap items-center gap-1">
+            <span role="status">{seeing ? 'This is the newer version. Nothing runs in it until you use it.' : 'A newer version is saved.'}</span>
+            <Button size="sm" variant="ghost" aria-pressed={seeing !== undefined} onClick={() => setSeen(seeing ? undefined : newer.digest)}>
+              {seeing ? 'Back to this page’s' : 'See it here'}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => write({ revision: newer.digest })}>
+              Use it on this page
+            </Button>
+          </div>
+        )}
         {said && <span role="status">{said}</span>}
       </div>
       {pointing && (
