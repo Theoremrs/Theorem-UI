@@ -3,8 +3,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { PANEL_WIDTH, useShell } from '@/components/shell/shell-state'
 import { useGenerationDefaults } from './generation'
 import { PreferencesSync, usePickedModels } from './models'
+import { useSidebarPrefs } from './sidebar-prefs'
 
 type Put = { ifMatch: string | null; body: Record<string, unknown> }
 
@@ -48,6 +50,24 @@ afterAll(() => {
   fetchSpy.mockRestore()
   page.setURL('about:blank')
 })
+function resetSidebarStores() {
+  useSidebarPrefs.getState().resetAllCustomization()
+  useSidebarPrefs.setState({
+    pins: [],
+    sessionTypes: {},
+    customTypes: [],
+    expandedThreads: {},
+    expandedLists: {},
+    codeTab: 'sessions',
+  })
+  useShell.setState({
+    organizeOpen: {},
+    projectOrder: [],
+    panelWidth: PANEL_WIDTH.default,
+    panelCollapsed: {},
+  })
+}
+
 beforeEach(() => {
   stored = { starredModels: [], defaultModel: null, revision: 3 }
   reads = 0
@@ -56,11 +76,13 @@ beforeEach(() => {
   dropsGeneration = false
   useGenerationDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
   usePickedModels.setState({ selected: undefined, starred: [] })
+  resetSidebarStores()
 })
 afterEach(async () => {
   await cleanup()
   useGenerationDefaults.setState({ defaults: {}, onServer: undefined, saved: undefined })
   usePickedModels.setState({ selected: undefined, starred: [] })
+  resetSidebarStores()
 })
 
 /** Mounts the sync and waits until it has read Theorem's copy and taken its revision. */
@@ -131,4 +153,36 @@ test('a Theorem that takes the write and drops the field is reported as not hold
   await act(async () => useGenerationDefaults.getState().change({ effort: 'low' }))
   await waitFor(() => useGenerationDefaults.getState().onServer === false)
   expect(useGenerationDefaults.getState().defaults).toEqual({ effort: 'low' })
+})
+
+test('sidebar customization and shell collapse state sync to Theorem preferences and restore in a fresh session', async () => {
+  await mount()
+  await act(async () => {
+    useSidebarPrefs.getState().setDensity('comfortable')
+    useSidebarPrefs.getState().setLetterSpacing('normal')
+    useSidebarPrefs.getState().setContextThresholds({ warn: 60, critical: 90 })
+    useSidebarPrefs.getState().setExpandedThread('t-1', false)
+    useShell.getState().setOrganizeOpen('project:p1', true)
+    useShell.getState().setProjectOrder(['p2', 'p1'])
+  })
+  await waitFor(() => puts.length === 1)
+  expect(puts[0]!.ifMatch).toBe('3')
+  expect(puts[0]!.body).toHaveProperty('sidebar')
+
+  // Simulate a brand-new browser session (empty local stores) reading back from Theorem.
+  await cleanup()
+  resetSidebarStores()
+  expect(useSidebarPrefs.getState().density).toBe('compact')
+  expect(useShell.getState().organizeOpen).toEqual({})
+
+  await mount()
+  expect(useSidebarPrefs.getState().density).toBe('comfortable')
+  expect(useSidebarPrefs.getState().letterSpacing).toBe('normal')
+  expect(useSidebarPrefs.getState().contextThresholds).toEqual({
+    warn: 60,
+    critical: 90,
+  })
+  expect(useSidebarPrefs.getState().expandedThreads).toEqual({ 't-1': false })
+  expect(useShell.getState().organizeOpen).toEqual({ 'project:p1': true })
+  expect(useShell.getState().projectOrder).toEqual(['p2', 'p1'])
 })

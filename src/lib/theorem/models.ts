@@ -2,9 +2,16 @@
 import type { Theorem } from './client'
 import { create } from 'zustand'
 import { mergeLayouts, trimLayouts, useRecordLayouts } from '@/components/records/view-state'
+import { PANEL_WIDTH, useShell } from '@/components/shell/shell-state'
 import { describeError, hasStatus, mutate, theorem } from './client'
 import { readGeneration, useGenerationDefaults } from './generation'
 import { isNotServed, theoremJson } from './passthrough'
+import {
+  buildSyncedSidebarPrefs,
+  hasCustomSidebarState,
+  readSyncedSidebarPrefs,
+  useSidebarPrefs,
+} from './sidebar-prefs'
 import { persist } from 'zustand/middleware'
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
@@ -300,6 +307,8 @@ type Preferences = {
   generation?: unknown
   /** The person's record table arrangements, by view key; sanitized by `mergeLayouts`. */
   recordLayouts?: unknown
+  /** The person's sidebar customization, row layout, pins, types and collapse state. */
+  sidebar?: unknown
   /** Any key another client keeps in the open preferences object. */
   [extra: string]: unknown
   revision: number
@@ -307,17 +316,29 @@ type Preferences = {
 
 const preferencesKey = ['theorem', 'preferences'] as const
 
+function currentSidebarShellSlice() {
+  const { organizeOpen, projectOrder, panelWidth, panelCollapsed } =
+    useShell.getState()
+  return {
+    organizeOpen,
+    projectOrder,
+    ...(panelWidth !== PANEL_WIDTH.default ? { panelWidth } : {}),
+    panelCollapsed,
+  }
+}
+
 /**
- * Keeps the starred and picked models, the response defaults and the record
- * table arrangements (`recordLayouts`, the 50 most recently changed) in step
- * with the person's Theorem preferences, so they follow the person across
- * browsers. A write replaces the whole preferences object, so every write
- * starts from the last copy Theorem returned and only overwrites the keys
- * this browser owns; keys it does not know (`decisionModel`) are sent back
- * untouched. A Theorem that refuses the defaults still takes the models and
- * layouts, and the defaults stay on this browser. Theorem's copy wins
- * when it loads and when this browser comes back to the front; after that each
- * local change is written back with If-Match, one write at a time. Where Theorem
+ * Keeps the starred and picked models, the response defaults, the record
+ * table arrangements (`recordLayouts`, the 50 most recently changed) and the
+ * sidebar customization (`sidebar`) in step with the person's Theorem
+ * preferences, so they follow the person across sessions, browsers and devices.
+ * A write replaces the whole preferences object, so every write starts from
+ * the last copy Theorem returned and only overwrites the keys this browser
+ * owns; keys it does not know (`decisionModel`) are sent back untouched. A
+ * Theorem that refuses the defaults still takes the models, layouts and
+ * sidebar, and the defaults stay on this browser. Theorem's copy wins when it
+ * loads and when this browser comes back to the front; after that each local
+ * change is written back with If-Match, one write at a time. Where Theorem
  * does not serve preferences, the local store stands alone.
  */
 export function usePreferencesSync() {
@@ -339,14 +360,22 @@ export function usePreferencesSync() {
       const { starred, selected } = usePickedModels.getState()
       const models = { starredModels: starred, defaultModel: selected ?? null }
       const trimmed = trimLayouts(useRecordLayouts.getState().layouts)
+      const sidebarPrefs = useSidebarPrefs.getState()
+      const sidebarShell = currentSidebarShellSlice()
       // Start from what Theorem last returned: the write replaces the whole object.
       const { revision: _revision, ...kept } =
         queryClient.getQueryData<Preferences>(preferencesKey) ?? ({} as Partial<Preferences>)
-      // A Theorem that never held layouts is not sent an empty map.
-      const owned =
-        Object.keys(trimmed).length || 'recordLayouts' in kept
-          ? { ...models, recordLayouts: trimmed }
-          : models
+      // A Theorem that never held layouts or sidebar prefs is not sent empty maps.
+      const owned: Record<string, unknown> = { ...models }
+      if (Object.keys(trimmed).length || 'recordLayouts' in kept) {
+        owned.recordLayouts = trimmed
+      }
+      if (
+        hasCustomSidebarState(sidebarPrefs, sidebarShell) ||
+        'sidebar' in kept
+      ) {
+        owned.sidebar = buildSyncedSidebarPrefs(sidebarPrefs, sidebarShell)
+      }
       const base = { ...kept, ...owned }
       const put = (body: object) =>
         mutate(
@@ -411,6 +440,28 @@ export function usePreferencesSync() {
       const merged = mergeLayouts(local, data.recordLayouts)
       if (merged !== local) useRecordLayouts.setState({ layouts: merged })
     }
+    if (data.sidebar !== undefined) {
+      const synced = readSyncedSidebarPrefs(data.sidebar)
+      if (synced) {
+        useSidebarPrefs.setState(synced.prefs)
+        if (synced.shell) {
+          const shellPatch: Partial<ReturnType<typeof useShell.getState>> = {}
+          if (synced.shell.organizeOpen !== undefined)
+            shellPatch.organizeOpen = synced.shell.organizeOpen
+          if (synced.shell.projectOrder !== undefined)
+            shellPatch.projectOrder = synced.shell.projectOrder
+          if (synced.shell.panelWidth !== undefined)
+            shellPatch.panelWidth = Math.max(
+              PANEL_WIDTH.min,
+              Math.min(PANEL_WIDTH.max, synced.shell.panelWidth),
+            )
+          if (synced.shell.panelCollapsed !== undefined)
+            shellPatch.panelCollapsed = synced.shell.panelCollapsed
+          if (Object.keys(shellPatch).length > 0)
+            useShell.setState(shellPatch)
+        }
+      }
+    }
     applying.current = false
   }, [data])
 
@@ -435,11 +486,43 @@ export function usePreferencesSync() {
     const stopLayouts = useRecordLayouts.subscribe((state, previous) => {
       if (state.layouts !== previous.layouts) later()
     })
+    const stopSidebarPrefs = useSidebarPrefs.subscribe((state, previous) => {
+      if (
+        state.pins !== previous.pins ||
+        state.sessionTypes !== previous.sessionTypes ||
+        state.customTypes !== previous.customTypes ||
+        state.rowLayout !== previous.rowLayout ||
+        state.sections !== previous.sections ||
+        state.knownSectionModules !== previous.knownSectionModules ||
+        state.density !== previous.density ||
+        state.titleWeight !== previous.titleWeight ||
+        state.letterSpacing !== previous.letterSpacing ||
+        state.contextThresholds !== previous.contextThresholds ||
+        state.machineLabels !== previous.machineLabels ||
+        state.expandedThreads !== previous.expandedThreads ||
+        state.expandedLists !== previous.expandedLists ||
+        state.codeTab !== previous.codeTab
+      ) {
+        later()
+      }
+    })
+    const stopSidebarShell = useShell.subscribe((state, previous) => {
+      if (
+        state.organizeOpen !== previous.organizeOpen ||
+        state.projectOrder !== previous.projectOrder ||
+        state.panelWidth !== previous.panelWidth ||
+        state.panelCollapsed !== previous.panelCollapsed
+      ) {
+        later()
+      }
+    })
     return () => {
       clearTimeout(timer)
       stopLayouts()
       stopModels()
       stopGeneration()
+      stopSidebarPrefs()
+      stopSidebarShell()
     }
   }, [save])
 }

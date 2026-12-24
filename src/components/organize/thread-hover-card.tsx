@@ -6,7 +6,15 @@
 // rows mount zero idle portals at rest, glide smoothly across adjacent rows, link via aria-describedby
 // without aria-expanded on navigation anchors, and dismiss on Escape or sidebar scroll (WCAG 1.4.13).
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip'
-import { GitBranch, Laptop } from 'lucide-react'
+import {
+  CircleGauge,
+  Gauge,
+  GitBranch,
+  Laptop,
+  Monitor,
+  Server,
+  SquareTerminal,
+} from 'lucide-react'
 import { cloneElement, createContext, useContext, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { ModelMark } from '@/components/chat/model-mark'
@@ -19,6 +27,7 @@ import {
 import { Icon } from '@/components/icons'
 import { appearancePair } from '@/lib/appearance-policy'
 import { useProjectOutputs } from '@/lib/theorem/organization'
+import { MODEL_TOKEN_CASE, vendorName } from '@/lib/theorem/thread-agent'
 import { cn } from '@/lib/utils'
 import { NoProjectMonogram, ProjectMonogram } from './project-monogram'
 import { ThreadRunStatusBadge } from './thread-row-bands'
@@ -34,6 +43,13 @@ export interface ThreadHoverCardData {
   readonly topicLabel?: string
   readonly originText?: string
   readonly modelRef?: string
+  /** Authoritative catalog display name when known from `/api/chat/v1/models`. */
+  readonly modelLabel?: string
+  readonly effortLabel?: string
+  readonly contextLabel?: string
+  readonly programLabel?: string
+  readonly machineLabel?: string
+  readonly machineKind?: 'local' | 'hosted'
   readonly status?: ThreadRowStatusInfo | null
   readonly statusDetail?: string
   readonly summaryText?: string
@@ -46,29 +62,56 @@ const HOVER_OUTPUT_MARK = {
   review: Icon.Approval,
 } as const
 
-/** Model names their makers do not write as a plain capitalized word. */
-const OWN_CASE: Readonly<Record<string, string | undefined>> = {
-  deepseek: 'DeepSeek',
-  glm: 'GLM',
-  minimax: 'MiniMax',
-}
-
 function capitalizeWord(word: string): string {
   if (!word) return word
   if (/^\d/.test(word)) return word
-  const own = OWN_CASE[word.toLowerCase()]
+  const own = MODEL_TOKEN_CASE[word.toLowerCase()]
   if (own) return own
   return word.slice(0, 1).toUpperCase() + word.slice(1)
 }
 
 /**
- * The model's name where space is short, beside its maker's mark: without the
- * family name Claude, or the month and day a build carries.
+ * Strips a redundant leading maker/family prefix when a vendor mark already stands
+ * beside the model name, plus any trailing build date stamp (`MMDD` or `YYYYMMDD`).
  */
-export const shortModelLabel = (modelRef: string) =>
-  formatHoverModelLabel(modelRef)
-    .label.replace(/^Claude /, '')
-    .replace(/ (?:0[1-9]|1[0-2])[0-3]\d$/, '')
+export function shortCatalogModelLabel(
+  modelRef: string,
+  catalogName?: string,
+): string {
+  const formatted = formatHoverModelLabel(modelRef)
+  const explicit =
+    typeof catalogName === 'string' ? catalogName.trim() : ''
+  let label = (explicit || formatted.label).replace(
+    /[ -](?:\d{8}|(?:0[1-9]|1[0-2])[0-3]\d)$/,
+    '',
+  )
+  // Strip an explicit OpenRouter-style `"Vendor: "` prefix.
+  const maker = formatted.vendor ? vendorName(formatted.vendor) : ''
+  if (maker) {
+    const escaped = maker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    label = label.replace(new RegExp(`^${escaped}:\\s*`, 'i'), '')
+  }
+  // If a vendor's flagship family prefix precedes a named sub-family (e.g. "Claude Opus 4.6"),
+  // omit the redundant umbrella prefix beside the vendor mark.
+  const firstSlash = modelRef.indexOf('/')
+  const slug = firstSlash >= 0 ? modelRef.slice(firstSlash + 1) : modelRef
+  const slugParts = slug.split(/[-_]/).filter(Boolean)
+  if (
+    slugParts.length >= 3 &&
+    /^[a-z]+$/i.test(slugParts[0]!) &&
+    /^[a-z]+$/i.test(slugParts[1]!) &&
+    slugParts[0]!.toLowerCase() !== formatted.vendor.toLowerCase()
+  ) {
+    const umbrella = slugParts[0]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const stripped = label.replace(new RegExp(`^${umbrella}\\s+`, 'i'), '')
+    if (stripped.length > 0 && stripped !== label) label = stripped
+  }
+  return label.trim()
+}
+
+/** Single-argument wrapper safe to pass directly to `Array.prototype.map`. */
+export const shortModelLabel = (modelRef: string): string =>
+  shortCatalogModelLabel(modelRef)
 
 /**
  * Formats a provider/model reference (e.g. `anthropic/claude-sonnet-4-5`,
@@ -190,6 +233,8 @@ export function ThreadHoverCardContent({
   const formattedModel = data.modelRef
     ? formatHoverModelLabel(data.modelRef)
     : null
+  const displayModelLabel = data.modelLabel ?? formattedModel?.label
+  const MachineIcon = data.machineKind === 'hosted' ? Server : Monitor
 
   return (
     <div className="flex max-w-80 min-w-0 flex-col">
@@ -241,14 +286,66 @@ export function ThreadHoverCardContent({
           </div>
         ) : null}
 
-        {formattedModel ? (
+        {formattedModel && displayModelLabel ? (
           <div className="flex min-w-0 items-center gap-2">
             <ModelMark
               vendor={formattedModel.vendor}
               className="size-3.5 shrink-0 opacity-85"
             />
             <span className="text-ink/80 min-w-0 truncate">
-              {formattedModel.label}
+              {displayModelLabel}
+            </span>
+          </div>
+        ) : null}
+
+        {data.effortLabel ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <Gauge
+              aria-hidden="true"
+              className="text-ink-muted size-3.5 shrink-0"
+              strokeWidth={1.85}
+            />
+            <span className="text-ink/80 min-w-0 truncate">
+              Effort · {data.effortLabel}
+            </span>
+          </div>
+        ) : null}
+
+        {data.contextLabel ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <CircleGauge
+              aria-hidden="true"
+              className="text-ink-muted size-3.5 shrink-0"
+              strokeWidth={1.85}
+            />
+            <span className="text-ink/80 min-w-0 truncate tabular-nums">
+              Context · {data.contextLabel}
+            </span>
+          </div>
+        ) : null}
+
+        {data.programLabel ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <SquareTerminal
+              aria-hidden="true"
+              className="text-ink-muted size-3.5 shrink-0"
+              strokeWidth={1.85}
+            />
+            <span className="text-ink/80 min-w-0 truncate">
+              {data.programLabel}
+            </span>
+          </div>
+        ) : null}
+
+        {data.machineLabel ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <MachineIcon
+              aria-hidden="true"
+              className="text-ink-muted size-3.5 shrink-0"
+              strokeWidth={1.85}
+            />
+            <span className="text-ink/80 min-w-0 truncate">
+              {data.machineLabel}
             </span>
           </div>
         ) : null}

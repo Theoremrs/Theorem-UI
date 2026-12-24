@@ -52,9 +52,13 @@ import {
 import {
   agentModelRef,
   agentVendor,
+  catalogModelForAgent,
   contextPercent,
+  formatContextTokens,
+  machineName,
   programName,
 } from '@/lib/theorem/thread-agent'
+import { useModelCatalog } from '@/lib/theorem/models'
 import { formatRelativeThreadAge } from '@/lib/theorem/thread-row-layout'
 import { useStartThreadFrom, useThreadTree } from '@/lib/theorem/thread-tree'
 import { useSeenThreads } from '@/lib/theorem/seen-threads'
@@ -64,7 +68,7 @@ import { ComposableThreadRowContent } from './thread-row-bands'
 import type { ThreadRowStatusInfo } from './thread-row-bands'
 import {
   ThreadHoverCardTrigger,
-  shortModelLabel,
+  shortCatalogModelLabel,
 } from './thread-hover-card'
 import type { ThreadHoverCardData } from './thread-hover-card'
 import { ThreadMenuItems } from './thread-menu'
@@ -227,9 +231,17 @@ function Row({
   } = useTree()
   const tenant = useTenant()
   const rowLayout = useSidebarPrefs((s) => s.rowLayout)
+  const titleWeight = useSidebarPrefs((s) => s.titleWeight)
+  const contextThresholds = useSidebarPrefs((s) => s.contextThresholds)
+  const machineLabels = useSidebarPrefs((s) => s.machineLabels)
   const pins = useSidebarPrefs((s) => s.pins)
   const movePin = useSidebarPrefs((s) => s.movePin)
+  const expanded = useSidebarPrefs(
+    (s) => s.expandedThreads[thread.threadId] ?? true,
+  )
+  const setExpandedThread = useSidebarPrefs((s) => s.setExpandedThread)
   const sessionType = useSessionType(thread.threadId)
+  const { data: modelCatalog } = useModelCatalog()
   const isThreadPinned = isPinned(pins, {
     kind: 'thread',
     id: thread.threadId,
@@ -275,7 +287,7 @@ function Row({
   }, [checkUnread, dataUpdatedAt, thread.lastMessageAtMs, refetch])
 
   const hasChildren = childThreads.length > 0
-  const [expanded, setExpanded] = useState(true)
+  const setExpanded = (next: boolean) => setExpandedThread(thread.threadId, next)
   const [renaming, setRenaming] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
@@ -329,7 +341,7 @@ function Row({
   const ageLabel =
     readAtMs > 0
       ? formatRelativeThreadAge(
-          thread.lastMessageAtMs ?? thread.createdAtMs,
+          thread.lastMessageAtMs ?? thread.updatedAtMs ?? thread.createdAtMs,
           readAtMs,
         )
       : null
@@ -352,7 +364,7 @@ function Row({
     const runAge =
       readAtMs > 0
         ? formatRelativeThreadAge(
-            thread.lastMessageAtMs ?? thread.createdAtMs,
+            thread.lastMessageAtMs ?? thread.updatedAtMs ?? thread.createdAtMs,
             readAtMs,
           )
         : null
@@ -364,6 +376,8 @@ function Row({
     status = { kind: 'done', label: 'Done' }
   } else if (thread.later) {
     status = { kind: 'scheduled', label: wakeLabel(thread.later, views) }
+  } else if (thread.lastRunOutcome === 'failed') {
+    status = { kind: 'failed', label: 'Failed' }
   }
 
   const primaryProjId = primaryProjectId(thread)
@@ -383,7 +397,9 @@ function Row({
       ? primaryReason.optionCount > 1
         ? `Review · ${primaryReason.optionCount}`
         : 'Review'
-      : undefined
+      : thread.outputCount && thread.outputCount > 0
+        ? `Outputs · ${thread.outputCount}`
+        : undefined
 
   const subagentsLabel =
     thread.later?.condition.kind === 'thread'
@@ -391,7 +407,28 @@ function Row({
       : undefined
 
   const { agent } = thread
-  const modelRef = agentModelRef(agent)
+  const catalogEntry = catalogModelForAgent(agent, modelCatalog)
+  const resolvedVendor = agentVendor(agent, catalogEntry)
+  const modelRef = agentModelRef(agent, catalogEntry)
+  const resolvedWindow = agent?.context?.window ?? catalogEntry?.contextLength
+  const resolvedContextPercent = contextPercent(agent, resolvedWindow)
+  const resolvedContextTokens = agent?.context?.tokens
+  const resolvedContextText = formatContextTokens(
+    agent?.context,
+    resolvedWindow,
+  )
+  const hoverContextLabel =
+    resolvedContextPercent !== undefined && resolvedContextText
+      ? `${resolvedContextPercent}% (${resolvedContextText})`
+      : resolvedContextPercent !== undefined
+        ? `${resolvedContextPercent}%`
+        : resolvedContextText
+  const resolvedProgramLabel = agent?.runtime
+    ? programName(agent.runtime)
+    : undefined
+  const resolvedMachineLabel = agent?.machine
+    ? machineName(agent.machine, machineLabels)
+    : undefined
 
   const originSourceTitle = thread.origin?.threadId
     ? views.byId.get(thread.origin.threadId)?.title
@@ -489,6 +526,12 @@ function Row({
     topicLabel: branchLabel,
     originText,
     modelRef,
+    modelLabel: catalogEntry?.name,
+    effortLabel: agent?.effort,
+    contextLabel: hoverContextLabel,
+    programLabel: resolvedProgramLabel,
+    machineLabel: resolvedMachineLabel,
+    machineKind: agent?.machine?.kind,
     status,
     statusDetail,
     summaryText: thread.summary?.text,
@@ -556,7 +599,9 @@ function Row({
                       )}
                       className={cn(
                         'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
-                        nested ? 'ps-6 pe-2 py-0.5' : 'ps-1 pe-2 py-0.5',
+                        nested
+                          ? 'ps-6 pe-2 py-(--sidebar-row-py,2px)'
+                          : 'ps-1 pe-2 py-(--sidebar-row-py,2px)',
                         'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                         current &&
                           'bg-selected group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
@@ -576,6 +621,9 @@ function Row({
                   <ComposableThreadRowContent
                     variant={variant}
                     layout={rowLayout}
+                    titleWeight={titleWeight}
+                    contextThresholds={contextThresholds}
+                    machineLabels={machineLabels}
                     data={{
                       title,
                       projectName: primaryProject?.title,
@@ -585,16 +633,22 @@ function Row({
                       branchLabel,
                       outputsLabel,
                       subagentsLabel,
-                      providerVendor: agentVendor(agent),
-                      modelLabel: modelRef && shortModelLabel(modelRef),
+                      providerVendor: resolvedVendor,
+                      modelLabel:
+                        modelRef &&
+                        shortCatalogModelLabel(modelRef, catalogEntry?.name),
                       effortLabel: agent?.effort,
-                      contextPercent: contextPercent(agent),
-                      programLabel: agent?.runtime && programName(agent.runtime),
+                      contextPercent: resolvedContextPercent,
+                      contextTokens: resolvedContextTokens,
+                      contextWindow: resolvedWindow,
+                      programLabel: resolvedProgramLabel,
                       machine: agent?.machine,
                       summary: thread.summary?.text,
                       status,
                       ageLabel,
-                      pinned: isThreadPinned && variant === 'card',
+                      pinned:
+                        isThreadPinned &&
+                        (place === 'pinned' || place === 'all'),
                       unread,
                       isActive: current,
                       isReceded: settled,

@@ -36,6 +36,7 @@ const MARKS: Readonly<Record<string, string>> = {
   alibaba,
   'arcee-ai': arcee,
   amazon: aws,
+  aws,
   baidu,
   bytedance,
   'bytedance-seed': bytedance,
@@ -63,6 +64,7 @@ const MARKS: Readonly<Record<string, string>> = {
   'x-ai': xai,
   xai,
   'z-ai': zai,
+  zai,
   thudm: zai,
 }
 

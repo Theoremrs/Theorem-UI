@@ -57,6 +57,46 @@ describe('the column beside the lines, and switching items on and off', () => {
       setSidebarRowItemShown(DEFAULT_SIDEBAR_ROW_LAYOUT, 'title', false),
     ).toEqual(DEFAULT_SIDEBAR_ROW_LAYOUT)
   })
+
+  test('toggling a custom-arranged item off and on restores its exact lane, position, and form', async () => {
+    const { setSidebarRowSameHeight } = await import('./thread-row-layout')
+    // Move `context` to the `end` (Trailing) lane with `tokens` form.
+    let custom = moveSidebarRowToken(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'context',
+      'end',
+      0,
+    )
+    custom = setSidebarRowTokenForm(custom, 'context', 'tokens')
+    expect(custom.end.map((t) => [t.id, t.form])).toEqual([
+      ['context', 'tokens'],
+    ])
+
+    // Toggle off -> remembered in `end` with `tokens` form.
+    const off = setSidebarRowItemShown(custom, 'context', false)
+    expect(sidebarRowShows(off, 'context')).toBe(false)
+    expect(off.remembered?.context?.line).toBe('end')
+    expect(off.remembered?.context?.form).toBe('tokens')
+
+    // Toggle back on -> restored right back to `end` with `tokens` form!
+    const backOn = setSidebarRowItemShown(off, 'context', true)
+    expect(backOn.end.map((t) => [t.id, t.form])).toEqual([
+      ['context', 'tokens'],
+    ])
+    expect(backOn.remembered?.context).toBeUndefined()
+
+    // Same height keeps `top` whenever `top` contains items and updates dynamically.
+    const withTop = moveSidebarRowToken(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'environment',
+      'top',
+      0,
+    )
+    const fixedWithTop = setSidebarRowSameHeight(withTop, true)
+    expect(fixedWithTop.keepLines).toEqual(['top', 'middle', 'bottom'])
+    const topEmptied = moveSidebarRowToken(fixedWithTop, 'environment', 'hidden', 0)
+    expect(topEmptied.keepLines).toEqual(['middle', 'bottom'])
+  })
 })
 
 describe('T3-adapted composable 3-band sidebar row layout & project monograms (N-03, N-04)', () => {

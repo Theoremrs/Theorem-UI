@@ -22,14 +22,28 @@ import {
 } from 'lucide-react'
 import { OriginMark, originLabel } from '@/components/assistant-ui/elements/thread-list.aui'
 import { ModelMark } from '@/components/chat/model-mark'
-import { machineName, vendorName } from '@/lib/theorem/thread-agent'
-import type { RunMachine } from '@/lib/theorem/thread-agent'
+import {
+  DEFAULT_CONTEXT_THRESHOLDS,
+} from '@/lib/theorem/sidebar-prefs'
+import type {
+  ContextThresholds,
+  SidebarDensity,
+  SidebarLetterSpacing,
+  SidebarTitleWeight,
+} from '@/lib/theorem/sidebar-prefs'
+import {
+  formatContextTokens,
+  machineName,
+  vendorName,
+} from '@/lib/theorem/thread-agent'
+import type { MachineLabels, RunMachine } from '@/lib/theorem/thread-agent'
 import {
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
   sidebarRowShows,
 } from '@/lib/theorem/thread-row-layout'
 import type {
+  SidebarRowItemForm,
   SidebarRowLayout,
   SidebarRowToken,
 } from '@/lib/theorem/thread-row-layout'
@@ -62,6 +76,8 @@ export interface ThreadRowBandData {
   readonly modelLabel?: string
   readonly effortLabel?: string
   readonly contextPercent?: number
+  readonly contextTokens?: number
+  readonly contextWindow?: number
   readonly programLabel?: string
   readonly machine?: RunMachine
   readonly summary?: string
@@ -181,34 +197,87 @@ export function ThreadStatusMark({
   )
 }
 
-/** How full the context is: calm, then warm from 50, then hot from 80. */
-export const contextTone = (percent: number) =>
-  percent >= 80
+/** How full the context is: calm below `warn`, warm from `warn`, hot from `critical`. */
+export function contextToneFor(
+  percent: number,
+  thresholds: ContextThresholds = DEFAULT_CONTEXT_THRESHOLDS,
+): string {
+  return percent >= thresholds.critical
     ? 'text-error-ink'
-    : percent >= 50
+    : percent >= thresholds.warn
       ? 'text-ochre-ink'
       : 'text-teal-ink'
+}
+
+/** Single-argument default threshold tone safe to pass directly to `Array.prototype.map`. */
+export const contextTone = (percent: number): string =>
+  contextToneFor(percent, DEFAULT_CONTEXT_THRESHOLDS)
 
 function ContextUsed({
   percent,
-  ring,
+  tokens,
+  window,
+  form,
+  beside,
+  thresholds,
 }: {
-  readonly percent: number
-  readonly ring: boolean
+  readonly percent?: number
+  readonly tokens?: number
+  readonly window?: number
+  readonly form: SidebarRowItemForm | null
+  readonly beside: boolean
+  readonly thresholds: ContextThresholds
 }) {
+  const tokenText =
+    tokens !== undefined
+      ? formatContextTokens({ tokens, window })
+      : undefined
+  const tone =
+    percent !== undefined
+      ? contextToneFor(percent, thresholds)
+      : 'text-ink-muted'
+
+  // Explicit `tokens` form (or fallback when `window` is unknown so no percent exists).
+  if ((form === 'tokens' || percent === undefined) && tokenText) {
+    return (
+      <span
+        title={
+          percent !== undefined
+            ? `${percent}% of context used (${tokenText})`
+            : `${tokenText} context used`
+        }
+        className={cn('shrink-0 tabular-nums', tone)}
+      >
+        {tokenText}
+        <span className="sr-only"> context used</span>
+      </span>
+    )
+  }
+
+  if (percent === undefined) return null
+
+  const ring = beside || form === 'compact'
   if (!ring)
     return (
       <span
-        title="Context used"
-        className={cn('shrink-0 tabular-nums', contextTone(percent))}
+        title={
+          tokenText
+            ? `${percent}% of context used (${tokenText})`
+            : 'Context used'
+        }
+        className={cn('shrink-0 tabular-nums', tone)}
       >
         {percent}%<span className="sr-only"> of context used</span>
       </span>
     )
   return (
     <span
-      title={`${percent}% of context used`}
-      className={cn('inline-flex shrink-0', contextTone(percent))}
+      title={
+        tokenText
+          ? `${percent}% of context used (${tokenText})`
+          : `${percent}% of context used`
+      }
+      className={cn('inline-flex shrink-0', tone)}
     >
       <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 -rotate-90">
         <circle
@@ -271,18 +340,36 @@ const SPOKEN: ReadonlySet<ThreadRowStatusKind> = new Set([
   'scheduled',
 ])
 
+const TITLE_WEIGHT_CLASS: Record<SidebarTitleWeight, string> = {
+  semibold: 'font-semibold',
+  medium: 'font-medium',
+  normal: 'font-normal',
+}
+
 /**
  * A thread row's content, as the layout arranges it. `folder` is a row listed
- * under its project, which leaves out the project the heading already names.
+ * directly beneath its own project heading, which deduplicates `projectName`
+ * unless the user set `projectName` to `Always` (`wide`). `Workspace`
+ * (`environment`) is never suppressed in folder rows.
  */
 export function ComposableThreadRowContent({
   variant,
   layout,
   data,
+  titleWeight = 'semibold',
+  density,
+  letterSpacing,
+  contextThresholds = DEFAULT_CONTEXT_THRESHOLDS,
+  machineLabels,
 }: {
   readonly variant: 'card' | 'folder'
   readonly layout: SidebarRowLayout
   readonly data: ThreadRowBandData
+  readonly titleWeight?: SidebarTitleWeight
+  readonly density?: SidebarDensity
+  readonly letterSpacing?: SidebarLetterSpacing
+  readonly contextThresholds?: ContextThresholds
+  readonly machineLabels?: MachineLabels
 }) {
   const inFolder = variant === 'folder'
   const { status } = data
@@ -304,20 +391,33 @@ export function ComposableThreadRowContent({
 
   // The status is said in words once: by its own item when that has them, else
   // in the time's place when it wants them or its mark is hidden.
-  const statusToken = [...layout.top, ...layout.middle, ...layout.bottom].find(
-    (token) => token.id === 'status',
-  )
+  const statusToken = [
+    ...layout.top,
+    ...layout.middle,
+    ...layout.bottom,
+    ...layout.end,
+  ].find((token) => token.id === 'status')
   const statusSpeaks = statusToken?.form === 'wide'
   const inTimesPlace =
     status &&
     !statusSpeaks &&
     (SPOKEN.has(status.kind) || !sidebarRowShows(layout, 'status'))
-  const showsProjectName =
-    !inFolder && data.projectName && sidebarRowShows(layout, 'projectName')
+  const projectNameToken = [
+    ...layout.start,
+    ...layout.top,
+    ...layout.middle,
+    ...layout.bottom,
+    ...layout.end,
+  ].find((token) => token.id === 'projectName')
+  const alwaysShowProject = projectNameToken?.form === 'wide'
 
-  const renderToken = (token: SidebarRowToken, beside = false): ReactNode => {
+  const renderToken = (
+    token: SidebarRowToken,
+    side?: 'start' | 'end',
+  ): ReactNode => {
+    const beside = side === 'start'
     const compact = beside || token.form === 'compact'
-    const flex = sidebarRowItemFlexClassName(token)
+    const flex = side ? 'shrink-0' : sidebarRowItemFlexClassName(token)
     switch (token.id) {
       case 'spacer':
         return null
@@ -335,7 +435,7 @@ export function ComposableThreadRowContent({
                 : 'truncate',
               receded
                 ? 'font-medium text-ink-muted'
-                : 'font-semibold text-ink',
+                : cn(TITLE_WEIGHT_CLASS[titleWeight], 'text-ink'),
             )}
           >
             {data.originKind && data.showOriginMark ? (
@@ -367,7 +467,7 @@ export function ComposableThreadRowContent({
         )
       }
       case 'projectIcon':
-        if (inFolder || !data.projectName) return null
+        if ((inFolder && !alwaysShowProject) || !data.projectName) return null
         return (
           <ProjectMonogram
             name={data.projectName}
@@ -375,7 +475,8 @@ export function ComposableThreadRowContent({
           />
         )
       case 'projectName':
-        if (!showsProjectName) return null
+        if (!data.projectName) return null
+        if (inFolder && token.form !== 'wide') return null
         return <span className={cn('truncate', flex)}>{data.projectName}</span>
       case 'model':
         if (!data.modelLabel) return null
@@ -388,8 +489,21 @@ export function ComposableThreadRowContent({
           </span>
         )
       case 'context':
-        if (data.contextPercent === undefined) return null
-        return <ContextUsed percent={data.contextPercent} ring={compact} />
+        if (
+          data.contextPercent === undefined &&
+          data.contextTokens === undefined
+        )
+          return null
+        return (
+          <ContextUsed
+            percent={data.contextPercent}
+            tokens={data.contextTokens}
+            window={data.contextWindow}
+            form={token.form}
+            beside={beside}
+            thresholds={contextThresholds}
+          />
+        )
       case 'program':
         if (!data.programLabel) return null
         return <span className={cn('truncate', flex)}>{data.programLabel}</span>
@@ -398,13 +512,13 @@ export function ComposableThreadRowContent({
         return (
           <Named
             Mark={data.machine.kind === 'local' ? Monitor : Server}
-            name={machineName(data.machine)}
+            name={machineName(data.machine, machineLabels)}
             alone={compact}
             className={flex}
           />
         )
       case 'environment':
-        if (inFolder || !data.environmentLabel) return null
+        if (!data.environmentLabel) return null
         return (
           <Named
             Mark={Laptop}
@@ -461,8 +575,12 @@ export function ComposableThreadRowContent({
     }
   }
 
-  const beside = layout.start.flatMap((token) => {
-    const node = renderToken(token, true)
+  const besideStart = layout.start.flatMap((token) => {
+    const node = renderToken(token, 'start')
+    return node ? [<Fragment key={token.key}>{node}</Fragment>] : []
+  })
+  const besideEnd = layout.end.flatMap((token) => {
+    const node = renderToken(token, 'end')
     return node ? [<Fragment key={token.key}>{node}</Fragment>] : []
   })
   const lines = resolveSidebarRowLines<ReactNode>(layout, {
@@ -477,14 +595,16 @@ export function ComposableThreadRowContent({
     <span
       data-slot="thread-row-bands"
       data-row-variant={variant}
+      data-sidebar-density={density}
+      data-sidebar-tracking={letterSpacing}
       className="flex min-w-0 flex-1 items-center gap-1.5"
     >
-      {beside.length > 0 && (
+      {besideStart.length > 0 && (
         <span
           data-row-band="start"
           className="flex shrink-0 items-center gap-1.5"
         >
-          {beside}
+          {besideStart}
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col justify-center">
@@ -499,8 +619,8 @@ export function ComposableThreadRowContent({
                 // The faint ink falls short of 4.5:1 on a selected row's fill.
                 data.isActive ? 'text-ink-muted' : 'text-ink-faint',
                 named
-                  ? 'min-h-[17px] gap-1.5 text-sm leading-[17px] [&>:not([data-slot=thread-row-title])]:text-xs'
-                  : 'min-h-[15px] text-xs leading-[15px]',
+                  ? 'min-h-(--sidebar-row-title-h,17px) gap-1.5 text-sm leading-(--sidebar-row-title-h,17px) [&>:not([data-slot=thread-row-title])]:text-xs'
+                  : 'min-h-(--sidebar-row-meta-h,15px) text-xs leading-(--sidebar-row-meta-h,15px)',
               )}
             >
               {items.map((item, index) => (
@@ -527,6 +647,17 @@ export function ComposableThreadRowContent({
           )
         })}
       </span>
+      {besideEnd.length > 0 && (
+        <span
+          data-row-band="end"
+          className={cn(
+            'flex shrink-0 items-center gap-1.5 text-xs',
+            data.isActive ? 'text-ink-muted' : 'text-ink-faint',
+          )}
+        >
+          {besideEnd}
+        </span>
+      )}
     </span>
   )
 }

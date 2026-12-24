@@ -59,6 +59,26 @@ test('an explicit placement wins over the default', () => {
   expect(resolved.instances.map((instance) => instance.id)).toEqual(['recent'])
 })
 
+test('newly shipped default modules are appended when knownModules tracks prior defaults', () => {
+  const expanded: NavComposition = {
+    ...chat,
+    modules: [...chat.modules, { id: 'new-section', module: 'new-section' }],
+  }
+  const allModules = [...modules, mod('new-section')]
+  const override = [{ id: 'recent', module: 'recent' }]
+  const resolved = resolveComposition(
+    'threads',
+    [expanded],
+    allModules,
+    override,
+    ['pinned', 'recent'],
+  )
+  expect(resolved.instances.map((instance) => instance.id)).toEqual([
+    'recent',
+    'new-section',
+  ])
+})
+
 test('an unregistered composition falls back to nothing', () => {
   const resolved = resolveComposition('nowhere', [chat], modules, undefined)
   expect(resolved.composition).toBeUndefined()

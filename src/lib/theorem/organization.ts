@@ -95,6 +95,12 @@ export type ThreadEntry = {
   later?: Later
   /** What last worked in it. Absent before its first run, and from an older Theorem. */
   agent?: ThreadAgent
+  /** Last update timestamp when reported separately from `lastMessageAtMs`. */
+  updatedAtMs?: number
+  /** Count of outputs produced in this thread, when reported by the server. */
+  outputCount?: number
+  /** Outcome of the thread's most recent run, when reported by the server. */
+  lastRunOutcome?: Theorem.RunEnding
 }
 
 export type ProjectEntry = {
@@ -345,8 +351,8 @@ export const organizationQuery = () =>
     refetchInterval: (query) => {
       const data = query.state.data
       const busy =
-        data?.librarian?.state === 'working' ||
-        data?.threads?.some((thread) => thread.attention?.running)
+        data?.librarian.state === 'working' ||
+        data?.threads.some((thread) => thread.attention.running)
       return busy ? 4_000 : 15_000
     },
   })

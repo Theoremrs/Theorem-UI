@@ -35,9 +35,21 @@ export function resolveComposition(
   compositions: readonly NavComposition[],
   modules: readonly NavModule[],
   override: readonly ModuleInstance[] | undefined,
+  knownModules?: readonly string[],
 ): ResolvedComposition {
   const composition = compositions.find((entry) => entry.id === id)
-  const placed = override ?? composition?.modules ?? FALLBACK
+  let placed = override ?? composition?.modules ?? FALLBACK
+  // When the user customized this composition earlier and Theorem later ships
+  // a brand-new default module not seen at that time, append it rather than
+  // permanently hiding new default sections behind an older snapshot.
+  if (override && composition && knownModules) {
+    const known = new Set(knownModules)
+    const present = new Set(override.map((instance) => instance.module))
+    const newcomers = composition.modules.filter(
+      (instance) => !known.has(instance.module) && !present.has(instance.module),
+    )
+    if (newcomers.length > 0) placed = [...override, ...newcomers]
+  }
   const instances = placed.map((instance): ResolvedInstance => {
     const definition = modules.find((module) => module.id === instance.module)
     if (!definition) return { ...instance, unavailable: 'missing' }

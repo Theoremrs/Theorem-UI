@@ -543,4 +543,53 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
       DEFAULT_SIDEBAR_ROW_LAYOUT,
     )
   })
+
+  test('folder rows show Workspace when enabled, support Always projectName, render trailing end lane, and display token counts when window is absent', async () => {
+    const {
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      moveSidebarRowToken,
+      setSidebarRowItemShown,
+      setSidebarRowTokenForm,
+    } = await import('@/lib/theorem/thread-row-layout')
+    const { ComposableThreadRowContent } = await import('./thread-row-bands')
+
+    let layout = setSidebarRowItemShown(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+      'environment',
+      true,
+    )
+    layout = setSidebarRowTokenForm(layout, 'projectName', 'wide')
+    layout = moveSidebarRowToken(layout, 'context', 'end', 0)
+
+    const { container } = await render(
+      <ComposableThreadRowContent
+        variant="folder"
+        layout={layout}
+        titleWeight="medium"
+        density="comfortable"
+        letterSpacing="normal"
+        data={{
+          title: 'Local llama experiment',
+          projectName: 'Theorem',
+          environmentLabel: 'Personal workspace',
+          contextTokens: 84_000,
+        }}
+      />,
+    )
+    expect(container.textContent).toContain('Personal workspace')
+    expect(container.textContent).toContain('Theorem')
+    expect(
+      container.querySelector('[data-row-band="end"]')?.textContent,
+    ).toContain('84K tok')
+    expect(
+      container
+        .querySelector('[data-slot="thread-row-bands"]')
+        ?.getAttribute('data-sidebar-density'),
+    ).toBe('comfortable')
+    expect(
+      container
+        .querySelector('[data-slot="thread-row-bands"]')
+        ?.getAttribute('data-sidebar-tracking'),
+    ).toBe('normal')
+  })
 })

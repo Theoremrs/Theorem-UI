@@ -73,6 +73,24 @@ describe('threads by machine or provider', () => {
       ['Not run yet', 1, {}, ['fresh']],
     ])
   })
+
+  test('supports groupSort, threadSort, hiding unrecorded groups, and custom machine labels', async () => {
+    const { sortThreads } = await import('./sidebar-groups')
+    const grouped = groupThreads('machine', tree, {
+      showUnrecorded: false,
+      machineLabels: { hosted: 'Production Cluster' },
+    })
+    expect(grouped.map((g) => g.label)).toEqual(['Studio', 'Production Cluster'])
+
+    const byTitle = sortThreads(
+      [
+        { ...thread('z'), title: 'Zeta', createdAtMs: 10, lastMessageAtMs: 50 },
+        { ...thread('a'), title: 'Alpha', createdAtMs: 30, lastMessageAtMs: 20 },
+      ],
+      'title',
+    )
+    expect(byTitle.map((t) => t.threadId)).toEqual(['a', 'z'])
+  })
 })
 
 describe('run facts', () => {
@@ -87,14 +105,45 @@ describe('run facts', () => {
     expect(agentVendor({})).toBeUndefined()
   })
 
-  test('context is a share of the window, and nothing without one', () => {
-    const at = (tokens: number, window: number) =>
+  test('context supports optional window, catalog fallback window, and token formatting', async () => {
+    const { catalogModelForAgent, formatContextTokens } = await import(
+      './thread-agent'
+    )
+    const at = (tokens: number, window?: number) =>
       contextPercent({ context: { tokens, window } })
-    expect([at(84_000, 200_000), at(300, 200), at(5, 0)]).toEqual([
+    expect([at(84_000, 200_000), at(300, 200), at(5, 0), at(84_000)]).toEqual([
       42,
       100,
       undefined,
+      undefined,
     ])
     expect(contextPercent({})).toBeUndefined()
+
+    // Fallback window from live model catalog resolves percent when server omits window.
+    const catalog = [
+      {
+        ref: 'openrouter/deepseek/deepseek-v4',
+        name: 'DeepSeek V4',
+        vendor: 'deepseek',
+        contextLength: 128_000,
+        source: 'openrouter' as const,
+        inputs: [],
+        tools: true,
+        reasoning: true,
+        effortLevels: [],
+      },
+    ]
+    const match = catalogModelForAgent(
+      { provider: 'openrouter', model: 'deepseek/deepseek-v4' },
+      catalog,
+    )
+    expect(match?.name).toBe('DeepSeek V4')
+    expect(
+      contextPercent({ context: { tokens: 64_000 } }, match?.contextLength),
+    ).toBe(50)
+    expect(formatContextTokens({ tokens: 84_000 })).toBe('84K tok')
+    expect(formatContextTokens({ tokens: 84_000, window: 200_000 })).toBe(
+      '84K / 200K',
+    )
   })
 })
