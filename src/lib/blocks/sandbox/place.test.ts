@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { keepPlace } from './place'
 import type { PlaceView } from './protocol'
 
@@ -481,4 +481,36 @@ test('the person acting ends the answer to a restore', async () => {
   field('#q').dispatchEvent(new Event('pointerdown', { bubbles: true }))
 
   expect(next.restoring()).toBe(false)
+})
+
+test('a debounced answer stays held when the clock jumps past the quiet window before its timer runs', async () => {
+  let now = 10_000
+  const clock = spyOn(Date, 'now').mockImplementation(() => now)
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  const place = old.read()
+  document.body.innerHTML = '<input id="q">'
+  const next = keepPlace(document, () => false)
+  try {
+    let heldWhenDebouncedRan: boolean | undefined
+    const debounced = new Promise<void>((resolve) => {
+      field('#q').addEventListener('change', () => {
+        setTimeout(() => {
+          heldWhenDebouncedRan = next.restoring()
+          resolve()
+        }, 25)
+      })
+    })
+
+    await next.restore(place)
+    // Simulate wall-clock jumping past the 1500ms quiet window while stalled.
+    now += 2_000
+    await debounced
+
+    expect(heldWhenDebouncedRan).toBe(true)
+    expect(next.restoring()).toBe(true)
+  } finally {
+    next.release()
+    clock.mockRestore()
+  }
 })
