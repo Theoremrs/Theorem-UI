@@ -7,10 +7,11 @@ import { useState } from 'react'
 import { Choice, Section } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
 import { parsePage } from '@/lib/modules/contract'
-import type { PageDocument } from '@/lib/modules/contract'
-import { newInstanceId } from '@/lib/modules/layout'
+import type { ComponentData, PageDocument } from '@/lib/modules/contract'
+import { mapLayout, newInstanceId, pageComponents } from '@/lib/modules/layout'
 import { useCreatePage, usePages, useSavePage, useVaultClient } from '@/lib/modules/store'
 import { conflictRevision, pageOwner } from '@/lib/pages/api'
+import type { PageOp } from '@/lib/pages/contract'
 import { describeError } from '@/lib/theorem/client'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { workspaceTreeKey } from '@/lib/workspace/workspaces'
@@ -18,6 +19,17 @@ import { workspaceTreeKey } from '@/lib/workspace/workspaces'
 export const STUDIO_MODULE = 'theorem.studio'
 
 const NEW = '\u0000new'
+
+const words = (value: unknown) =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined
+
+const existingPlacement = (
+  layout: PageDocument['layout'],
+  interfaceId: string,
+): ComponentData | undefined =>
+  [...pageComponents(layout)].find(
+    (one) => one.type === STUDIO_MODULE && one.props.interface === interfaceId,
+  )
 
 export function AddToPage(props: { id: string; digest: string; title: string }) {
   const { client, missing, isPending } = useVaultClient()
@@ -39,9 +51,20 @@ function Pages({ client, id, digest, title }: { client: WorkspaceClient; id: str
   const save = useSavePage(client)
   const create = useCreatePage(client)
   const [path, setPath] = useState<string>(NEW)
-  const component = () => ({
+  const [mode, setMode] = useState<'independent' | 'linked'>('independent')
+  const selectedPage =
+    path === NEW ? undefined : pages.find(({ entry }) => entry.path === path)?.page
+  const canLink = Boolean(selectedPage && existingPlacement(selectedPage.layout, id))
+  const component = (instance?: string) => ({
     type: STUDIO_MODULE,
-    props: { id: newInstanceId(STUDIO_MODULE), v: 1, title, interface: id, revision: digest },
+    props: {
+      id: newInstanceId(STUDIO_MODULE),
+      v: 1,
+      title,
+      interface: id,
+      revision: digest,
+      ...(instance && { instance }),
+    },
   })
   const place = useMutation({
     mutationFn: async () => {
@@ -52,21 +75,43 @@ function Pages({ client, id, digest, title }: { client: WorkspaceClient; id: str
         })
       const listed = pages.find(({ entry }) => entry.path === path)
       if (!listed?.page) throw new Error('That page could not be read.')
+      const link = mode === 'linked'
       const owner = pageOwner(client)
       if (owner) {
         const now = await owner.read(path)
+        const existing = link ? existingPlacement(now.page.layout, id) : undefined
+        const shared = existing ? (words(existing.props.instance) ?? crypto.randomUUID()) : undefined
+        const ops: PageOp[] = []
+        if (existing && shared && !words(existing.props.instance)) {
+          ops.push({ op: 'set_props', componentId: existing.props.id, props: { instance: shared } })
+        }
+        ops.push({
+          op: 'insert',
+          component: component(shared),
+          index: now.page.layout.content.length,
+        })
         await owner.patch({
           path,
           expectedRevision: now.revision,
-          ops: [{ op: 'insert', component: component(), index: now.page.layout.content.length }],
+          ops,
         })
       } else {
         // Read now, so what is written goes over exactly what was read.
         const file = await client.read(path)
         const now = parsePage(path, new TextDecoder().decode(file.bytes))
+        const existing = link ? existingPlacement(now.layout, id) : undefined
+        const shared = existing ? (words(existing.props.instance) ?? crypto.randomUUID()) : undefined
+        const baseLayout =
+          existing && shared && !words(existing.props.instance)
+            ? mapLayout(now.layout, (one) =>
+                one.props.id === existing.props.id
+                  ? { ...one, props: { ...one.props, instance: shared } }
+                  : one,
+              )
+            : now.layout
         const page: PageDocument = {
           ...now,
-          layout: { ...now.layout, content: [...now.layout.content, component()] },
+          layout: { ...baseLayout, content: [...baseLayout.content, component(shared)] },
         }
         await save.mutateAsync({ path, page, hash: file.hash })
       }
@@ -84,8 +129,22 @@ function Pages({ client, id, digest, title }: { client: WorkspaceClient; id: str
           { value: NEW, label: 'A new page' },
           ...pages.flatMap(({ entry, page }) => (page ? [{ value: entry.path, label: page.title }] : [])),
         ]}
-        onChange={setPath}
+        onChange={(next) => {
+          setPath(next)
+          setMode('independent')
+        }}
       />
+      {canLink && (
+        <Choice
+          label="Placement"
+          value={mode}
+          options={[
+            { value: 'independent', label: 'Independent copy' },
+            { value: 'linked', label: 'Linked to existing placement' },
+          ]}
+          onChange={setMode}
+        />
+      )}
       <Button size="sm" variant="outline" className="self-start" disabled={place.isPending} onClick={() => place.mutate()}>
         {place.isPending ? 'Adding…' : 'Add to page'}
       </Button>

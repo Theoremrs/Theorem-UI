@@ -239,8 +239,10 @@ export function createRunner(
   port: RunPort,
   held: Values = {},
 ) {
+  let localOverrides: Values = held
+  const touched = new Set<string>()
   const store = createStore<RunnerState>(() => ({
-    values: { ...initialValues(controls()), ...held },
+    values: { ...initialValues(controls()), ...localOverrides },
     status: 'idle',
     starts: 0,
   }))
@@ -400,8 +402,10 @@ export function createRunner(
 
   return {
     store,
-    set: (id: string, value: unknown) =>
-      store.setState((s) => ({ values: { ...s.values, [id]: value } })),
+    set: (id: string, value: unknown) => {
+      touched.add(id)
+      store.setState((s) => ({ values: { ...s.values, [id]: value } }))
+    },
     /** One run of the values on screen, under an invocation of its own. Refused while a value is wrong or an effect is unsettled. */
     async start(): Promise<void> {
       const { values, status, uncertain, settlement } = store.getState()
@@ -569,9 +573,22 @@ export function createRunner(
         ...(s.settlement !== undefined && { settlement: undefined }),
       }))
     },
-    /** Values for controls that came since; what the person set stays. */
-    adopt: () =>
-      store.setState((s) => ({ values: { ...initialValues(controls()), ...s.values } })),
+    /** Values for controls that came since; live edits and placement overrides stay while untouched controls adopt new defaults. */
+    adopt: (nextHeld?: Values) => {
+      if (nextHeld !== undefined) localOverrides = nextHeld
+      const defaults = initialValues(controls())
+      store.setState((s) => {
+        const values: Record<string, unknown> = { ...defaults }
+        for (const key of Object.keys(defaults)) {
+          if (touched.has(key) && Object.hasOwn(s.values, key)) {
+            values[key] = s.values[key]
+          } else if (Object.hasOwn(localOverrides, key)) {
+            values[key] = localOverrides[key]
+          }
+        }
+        return { values }
+      })
+    },
   }
 }
 

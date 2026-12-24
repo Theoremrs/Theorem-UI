@@ -90,3 +90,154 @@ test('S20: a page on the newest version offers nothing', async () => {
   await act(() => new Promise((next) => setTimeout(next, 50)))
   expect(container.textContent.includes('A newer version')).toBe(false)
 })
+
+const twoControls = addControl(held, {
+  label: 'Increment',
+  kind: 'number',
+  limits: { min: 0, max: 10, step: 1 },
+  initial: 2,
+  target: { kind: 'runTweak', nodeId: 'quick', field: 'increment' },
+})
+
+const placementView = (
+  instanceId: string,
+  settings: Record<string, unknown>,
+): ModuleViewProps =>
+  ({
+    instanceId,
+    path: instanceId,
+    arranging: false,
+    settings,
+    inputs: {},
+    output: () => {},
+    emit: () => {},
+    action: () => () => {},
+  }) as unknown as ModuleViewProps
+
+const typeNumber = async (input: HTMLInputElement, next: string) => {
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, next)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.blur()
+  })
+}
+
+test('S07: linked placements share one live instance, forking detaches with state, promoting updates head, and upgrading preserves unrelated overrides', async () => {
+  const store = studioInterfaces.current
+  const v1 = await store.save('adder', twoControls)
+  const client = new QueryClient()
+
+  let placements: Array<{ id: string; settings: Record<string, unknown> }> = [
+    {
+      id: 'p1',
+      settings: { interface: 'adder', revision: v1.digest, instance: 'shared-1', heading: 'Primary desk' },
+    },
+    {
+      id: 'p2',
+      settings: { interface: 'adder', revision: v1.digest, instance: 'shared-1' },
+    },
+    {
+      id: 'p3',
+      settings: {
+        interface: 'adder',
+        revision: v1.digest,
+        heading: 'Custom panel',
+        defaults: JSON.stringify({ value: 55 }),
+      },
+    },
+  ]
+
+  const tree = () => (
+    <QueryClientProvider client={client}>
+      <PageSettingsProvider
+        value={(id, props) => {
+          placements = placements.map((one) =>
+            one.id === id ? { ...one, settings: { ...one.settings, ...props } } : one,
+          )
+        }}
+      >
+        <div>
+          {placements.map((one) => (
+            <div key={one.id} data-placement={one.id}>
+              <StudioModule {...placementView(one.id, one.settings)} />
+            </div>
+          ))}
+        </div>
+      </PageSettingsProvider>
+    </QueryClientProvider>
+  )
+
+  const { container, rerender } = await render(tree())
+  await waitFor(() => container.querySelectorAll('[data-slot="studio-region"]').length === 3)
+
+  const boxOf = (id: string) => container.querySelector<HTMLElement>(`[data-placement="${id}"]`)!
+  const numberInput = (id: string, label: string) =>
+    [...boxOf(id).querySelectorAll<HTMLInputElement>('input')].find(
+      (one) => one.type !== 'range' && one.getAttribute('aria-labelledby') && boxOf(id).querySelector(`#${CSS.escape(one.getAttribute('aria-labelledby')!)}`)?.textContent === label,
+    ) ?? boxOf(id).querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+
+  // 1. Heading override applies to p1 and p3 without changing interface title.
+  expect(boxOf('p1').querySelector('[data-slot="studio-region"]')?.getAttribute('aria-label')).toBe('Primary desk')
+  expect(boxOf('p3').querySelector('[data-slot="studio-region"]')?.getAttribute('aria-label')).toBe('Custom panel')
+  // Local defaults override applies to p3.
+  expect(numberInput('p3', 'Value').value).toBe('55')
+  expect(numberInput('p3', 'Increment').value).toBe('2')
+
+  // 2. Linked placements p1 and p2 share one live instance.
+  expect(boxOf('p1').textContent).toContain('Linked')
+  expect(boxOf('p2').textContent).toContain('Linked')
+  await typeNumber(numberInput('p1', 'Increment'), '7')
+  expect(numberInput('p2', 'Increment').value).toBe('7')
+  // Unlinked p3 stays at 2.
+  expect(numberInput('p3', 'Increment').value).toBe('2')
+
+  // 3. Fork p2: detaches from shared-1 while keeping its current values (value=40, increment=7).
+  const forkButton = buttonNamed(boxOf('p2'), 'Fork copy')
+  expect(forkButton).toBeDefined()
+  await click(forkButton!)
+  await rerender(tree())
+  expect(placements.find((one) => one.id === 'p2')?.settings.instance).toBe('')
+  expect(boxOf('p2').textContent).not.toContain('Linked')
+  expect(numberInput('p2', 'Increment').value).toBe('7')
+
+  // Editing p1 now changes p1 only; forked p2 retains independent state (7).
+  await typeNumber(numberInput('p1', 'Increment'), '9')
+  expect(numberInput('p1', 'Increment').value).toBe('9')
+  expect(numberInput('p2', 'Increment').value).toBe('7')
+
+  // 4. Promote p1's Increment (9) to definition default.
+  const promoteButton = buttonNamed(boxOf('p1'), 'Save Increment as default')
+  expect(promoteButton).toBeDefined()
+  await click(promoteButton!)
+  await waitFor(() => buttonNamed(boxOf('p3'), 'Use it on this page'))
+  const head = await store.head('adder')
+  expect(head?.digest).not.toBe(v1.digest)
+  const storedHead = await store.read(head!.digest)
+  expect(storedHead.bindings.controls.find((c) => c.id === 'increment')?.initial).toBe(9)
+  // No placement was silently rewritten.
+  expect(placements.every((one) => one.settings.revision === v1.digest)).toBe(true)
+
+  // 5. Upgrade p3 to the new definition: untouched Increment updates from 2 -> 9,
+  // while unrelated Value override (55) and heading override ("Custom panel") survive!
+  await click(buttonNamed(boxOf('p3'), 'Use it on this page')!)
+  await rerender(tree())
+  await waitFor(() => numberInput('p3', 'Increment').value === '9')
+  expect(numberInput('p3', 'Value').value).toBe('55')
+  expect(boxOf('p3').querySelector('[data-slot="studio-region"]')?.getAttribute('aria-label')).toBe('Custom panel')
+  // Forked p2 still retains its independent Increment value (7).
+  expect(numberInput('p2', 'Increment').value).toBe('7')
+
+  // 6. Unmounting one of two linked placements must not stop or reset the remaining linked placement.
+  placements = [
+    ...placements,
+    { id: 'p4', settings: { interface: 'adder', revision: v1.digest, instance: 'shared-1' } },
+  ]
+  await rerender(tree())
+  await waitFor(() => container.querySelectorAll('[data-slot="studio-region"]').length === 4)
+  expect(numberInput('p4', 'Increment').value).toBe('9')
+  placements = placements.filter((one) => one.id !== 'p1')
+  await rerender(tree())
+  await waitFor(() => container.querySelectorAll('[data-slot="studio-region"]').length === 3)
+  expect(numberInput('p4', 'Increment').value).toBe('9')
+})

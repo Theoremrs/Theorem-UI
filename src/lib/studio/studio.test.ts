@@ -729,4 +729,35 @@ describe('running', () => {
       tracked.untrack()
     }
   })
+
+  test('S07: adopt takes updated definition defaults for untouched controls while keeping local overrides and live edits', () => {
+    const v1 = calculator()
+    const v2: StudioInterface = {
+      ...v1,
+      controls: v1.controls.map((c) =>
+        c.id === 'increment' ? { ...c, initial: 8 } : c,
+      ),
+    }
+    let current = v1
+    const { port } = engine()
+    // Placement has an unrelated override on `value` (55) and no override on `increment`.
+    const runner = createRunner(() => current.controls, port, { value: 55 })
+    expect(runner.store.getState().values).toEqual({ value: 55, increment: 2 })
+
+    // Upgrade definition from v1 -> v2: untouched `increment` adopts 8; unrelated `value` override stays 55.
+    current = v2
+    runner.adopt({ value: 55 })
+    expect(runner.store.getState().values).toEqual({ value: 55, increment: 8 })
+
+    // Live edit on `increment` (to 3) survives a subsequent definition change (to 9).
+    runner.set('increment', 3)
+    current = {
+      ...v2,
+      controls: v2.controls.map((c) =>
+        c.id === 'increment' ? { ...c, initial: 9 } : c,
+      ),
+    }
+    runner.adopt({ value: 55 })
+    expect(runner.store.getState().values).toEqual({ value: 55, increment: 3 })
+  })
 })

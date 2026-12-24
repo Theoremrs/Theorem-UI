@@ -2,9 +2,9 @@
 // history and the page's own operations treat it as any other. The page holds
 // two settings: which interface, and which saved revision of it. The interface
 // owns its layout; the page owns where it stands.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { pointAt } from '@/components/chat/composer-picks'
 import { Button } from '@/components/ui/button'
@@ -13,9 +13,13 @@ import { usePagePath } from '@/components/pages/page-route'
 import { useOwnSettings } from '@/components/pages/page-settings'
 import { builtin } from '@/lib/modules/registry'
 import type { ModuleDefinition, ModuleViewProps } from '@/lib/modules/registry'
+import { valueProblem } from '@/lib/studio/contract'
+import type { Control } from '@/lib/studio/contract'
+import { patchControl } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
 import type { PickPlace } from '@/lib/studio/picks'
-import { shownOutput } from '@/lib/studio/runner'
+import { initialValues, shownOutput } from '@/lib/studio/runner'
+import type { Values } from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import type { StoredInterface } from '@/lib/studio/store'
 import { openStudioView } from '@/lib/studio/view'
@@ -24,9 +28,30 @@ import { STUDIO_MODULE } from './add-to-page'
 import { PointList, Pointing, pointable } from './pointing'
 import { StudioRegion } from './region'
 import { Version } from './review'
-import { studioInterfaces, studioKeys, useBoundProgram, useNatives, useRunner, useStanding, useStoredInterface } from './use-studio'
+import {
+  sharedInstanceKey,
+  studioInterfaces,
+  studioKeys,
+  useBoundProgram,
+  useNatives,
+  useRunner,
+  useStanding,
+  useStoredInterface,
+} from './use-studio'
 
 const words = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined)
+
+function parseDefaults(value: unknown): Values {
+  if (typeof value !== 'string' || !value.trim()) return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Values)
+      : {}
+  } catch {
+    return {}
+  }
+}
 
 export function StudioModule(view: ModuleViewProps) {
   const id = words(view.settings.interface)
@@ -68,9 +93,16 @@ function NamedInterface({ id, digest, view }: { id: string; digest: string; view
 function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInterface; view: ModuleViewProps }) {
   const { bindings, plan, title, digest } = stored
   const { controls, program } = bindings
+  const queryClient = useQueryClient()
+  const instance = words(view.settings.instance)
+  const heading = words(view.settings.heading)
+  const shownTitle = heading ?? title
+  const rawDefaults = typeof view.settings.defaults === 'string' ? view.settings.defaults : ''
+  const localDefaults = useMemo(() => parseDefaults(rawDefaults), [rawDefaults])
+  const sharedKey = sharedInstanceKey(id, instance)
   const loaded = useBoundProgram(program?.record)
-  const runner = useRunner(controls, loaded.data, loaded.error)
-  const natives = useNatives(controls)
+  const runner = useRunner(controls, loaded.data, loaded.error, { sharedKey, defaults: localDefaults })
+  const natives = useNatives(controls, sharedKey)
   const standing = useStanding(program, controls, loaded)
   const { result, values } = useStore(runner.store)
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
@@ -79,6 +111,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
   const box = useRef<HTMLDivElement>(null)
   const [pointing, setPointing] = useState(false)
   const [said, setSaid] = useState<string>()
+  const [promoting, setPromoting] = useState<string>()
 
   // What this shows is a value of the page, for the modules beside it.
   const { output, emit, arranging } = view
@@ -115,28 +148,77 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       ? 'Finish arranging the page to run this interface.'
       : standing.held
 
+  const labelsByControl = useMemo(
+    () =>
+      Object.fromEntries(
+        pointable(plan).flatMap(({ control, label }) => (control ? [[control, label]] : [])),
+      ),
+    [plan],
+  )
+  const definitionDefaults = useMemo(() => initialValues(controls), [controls])
+  const promotable = useMemo(
+    () =>
+      controls.flatMap((control) => {
+        if (!Object.hasOwn(definitionDefaults, control.id)) return []
+        const current = values[control.id]
+        if (JSON.stringify(current) === JSON.stringify(definitionDefaults[control.id])) return []
+        if (valueProblem(control, current) !== undefined) return []
+        return [{ id: control.id, label: labelsByControl[control.id] ?? control.id, value: current }]
+      }),
+    [controls, definitionDefaults, values, labelsByControl],
+  )
+
+  const fork = () => {
+    if (!write) return
+    const merged = { ...localDefaults, ...runner.store.getState().values }
+    write({ instance: '', defaults: JSON.stringify(merged) })
+    setSaid('Forked into an independent copy.')
+  }
+
+  const promote = async (controlId: string, label: string, value: unknown) => {
+    setPromoting(controlId)
+    setSaid(undefined)
+    try {
+      const store = studioInterfaces.current
+      const head = await store.head(id)
+      const currentStored =
+        head && head.digest !== stored.digest ? await store.read(head.digest) : stored
+      const held = await store.edit(currentStored)
+      const updated = patchControl(held, controlId, {
+        initial: value as Control['initial'],
+      })
+      await store.save(id, updated, head)
+      await queryClient.invalidateQueries({ queryKey: studioKeys.head(id) })
+      if (program?.record) {
+        await queryClient.invalidateQueries({ queryKey: studioKeys.head(program.record) })
+      }
+      setSaid(`Saved ${label} as the default for new versions.`)
+    } catch (error) {
+      setSaid(`Could not save default. ${describeError(error)}`)
+    } finally {
+      setPromoting(undefined)
+    }
+  }
+
   const now = useRef({ held: viewHeld, natives })
   useEffect(() => {
     now.current = { held: viewHeld, natives }
   })
   const [viewId, setViewId] = useState<string>()
   useEffect(() => {
-    const labels = Object.fromEntries(
-      pointable(plan).flatMap(({ control, label }) => (control ? [[control, label]] : [])),
-    )
     const open = openStudioView({
       id,
-      title,
+      title: shownTitle,
       digest,
       controls: () => controls,
-      labels: () => labels,
+      labels: () => labelsByControl,
       runner,
       natives: () => now.current.natives,
       held: () => now.current.held,
     })
     setViewId(open.viewId)
     return open.untrack
-  }, [id, title, digest, controls, plan, runner])
+  }, [id, shownTitle, digest, controls, labelsByControl, runner])
 
   const byId = usePicks((s) => s.byId)
   const named = usePicks((s) => s.named)
@@ -162,8 +244,13 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       {seeing && <Version key={seeing.digest} held={seeing.held} from={runner} natives={natives} />}
       <div ref={box} className="relative" hidden={seeing !== undefined}>
         <div inert={pointing}>
+          {heading && (
+            <p data-slot="placement-heading" className="px-4 pt-3 text-xs font-medium text-ink-muted">
+              {heading}
+            </p>
+          )}
           <StudioRegion
-            title={title}
+            title={shownTitle}
             plan={plan}
             controls={controls}
             runner={runner}
@@ -191,6 +278,31 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
               >
                 Show source
               </Button>
+            )}
+            {write && !seeing && !pointing && instance && (
+              <>
+                <span role="status" className="px-1 text-ink-muted">
+                  Linked
+                </span>
+                <Button size="sm" variant="ghost" onClick={fork}>
+                  Fork copy
+                </Button>
+              </>
+            )}
+            {write && !seeing && !pointing && promotable.length > 0 && (
+              <div role="group" aria-label="Promote settings" className="flex flex-wrap items-center gap-1">
+                {promotable.map((item) => (
+                  <Button
+                    key={item.id}
+                    size="sm"
+                    variant="ghost"
+                    disabled={promoting !== undefined}
+                    onClick={() => void promote(item.id, item.label, item.value)}
+                  >
+                    {promoting === item.id ? 'Saving default…' : `Save ${item.label} as default`}
+                  </Button>
+                ))}
+              </div>
             )}
           </>
         )}
@@ -236,6 +348,27 @@ export const STUDIO_MODULES: ReadonlyArray<ModuleDefinition> = [
         kind: 'text',
         default: '',
         description: 'The version shown here. Saving the interface again does not change it.',
+      },
+      {
+        name: 'instance',
+        label: 'Shared instance',
+        kind: 'text',
+        default: '',
+        description: 'Placements with the same instance id share live values and results.',
+      },
+      {
+        name: 'heading',
+        label: 'Heading override',
+        kind: 'text',
+        default: '',
+        description: 'Optional heading shown for this placement without editing the interface.',
+      },
+      {
+        name: 'defaults',
+        label: 'Control overrides',
+        kind: 'textarea',
+        default: '',
+        description: 'Optional JSON map of placement-local initial values by control id.',
       },
     ],
     outputs: [

@@ -36,12 +36,13 @@ import type {
   RunInputs,
   RunPort,
   Runner,
+  Values,
 } from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
 import type { InterfaceStore } from '@/lib/studio/store'
 import { artifactStore } from '@/lib/theorem/artifact-store'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, subscribeSessionOwner } from '@/lib/theorem/client'
 
 /** Theorem's interfaces, and in a test the ones it gives. */
 export const studioInterfaces: { current: InterfaceStore } = {
@@ -188,27 +189,60 @@ function connected(
   controls: ReadonlyArray<Control>,
   saved: Saved | undefined,
   operations: Operations,
+  defaults: Values = {},
+  shared = false,
 ) {
-  let now = { controls, saved, operations }
+  let now = { controls, saved, operations, defaults }
   const runner = createRunner(
     () => now.controls,
     programPort(
       () => now.saved,
       () => now.operations,
     ),
+    defaults,
   )
   return {
     runner,
     follow: (next: typeof now) => {
-      const before = now.controls
-      now = next
-      if (before !== next.controls) runner.adopt()
+      const mergedDefaults =
+        shared && Object.keys(next.defaults).length === 0
+          ? now.defaults
+          : shared
+            ? { ...now.defaults, ...next.defaults }
+            : next.defaults
+      const changed =
+        now.controls !== next.controls ||
+        JSON.stringify(now.defaults) !== JSON.stringify(mergedDefaults)
+      now = { ...next, defaults: mergedDefaults }
+      if (changed) runner.adopt(mergedDefaults)
     },
   }
 }
 
+type ConnectedRunner = ReturnType<typeof connected> & {
+  key?: string
+  refs: number
+}
+
+const sharedRunners = new Map<string, ConnectedRunner>()
+let sessionOwnerScope = 'nobody'
+
+subscribeSessionOwner((owner) => {
+  sessionOwnerScope = owner
+    ? encodeURIComponent(`${owner.tenantId}/${owner.personKey ?? owner.principalId}`)
+    : 'nobody'
+})
+
+/** Scoped key shared by linked placements of the same interface under the active account. */
+export const sharedInstanceKey = (
+  interfaceId: string,
+  instance: string | undefined,
+): string | undefined =>
+  instance ? `${sessionOwnerScope}\0${interfaceId}\0${instance}` : undefined
+
 const FALLBACK_CLIENT = new QueryClient()
 const EMPTY_OPERATIONS: Operations = new Map()
+const EMPTY_DEFAULTS: Values = {}
 
 /** Reads the operation catalog when a QueryClient is present; stays inert in standalone harness tests. */
 function useOptionalOperations(): Operations {
@@ -230,24 +264,79 @@ function useOptionalOperations(): Operations {
   )
 }
 
+function acquireRunner(
+  sharedKey: string | undefined,
+  controls: ReadonlyArray<Control>,
+  saved: Saved | undefined,
+  operations: Operations,
+  defaults: Values,
+): ConnectedRunner {
+  if (sharedKey) {
+    const existing = sharedRunners.get(sharedKey)
+    if (existing) return existing
+    const created: ConnectedRunner = {
+      key: sharedKey,
+      ...connected(controls, saved, operations, defaults, true),
+      refs: 0,
+    }
+    sharedRunners.set(sharedKey, created)
+    return created
+  }
+  return {
+    ...connected(controls, saved, operations, defaults),
+    refs: 0,
+  }
+}
+
+function retainRunner(entry: ConnectedRunner): () => void {
+  entry.refs += 1
+  if (entry.key && !sharedRunners.has(entry.key)) {
+    sharedRunners.set(entry.key, entry)
+  }
+  return () => {
+    entry.refs -= 1
+    if (entry.refs <= 0) {
+      if (entry.key && sharedRunners.get(entry.key) === entry) {
+        sharedRunners.delete(entry.key)
+      }
+      entry.runner.stop()
+    }
+  }
+}
+
 /**
- * One runner for one placed interface, for as long as it is mounted. What it
- * is bound to can be restyled or rebound under it: values, results and a run in
- * progress stay.
+ * One runner for one placed interface, or one ref-counted runner shared across
+ * linked placements carrying the same `sharedKey`. What it is bound to can be
+ * restyled or rebound under it: values, results and a run in progress stay.
  */
 export function useRunner(
   controls: ReadonlyArray<Control>,
   saved: Saved | undefined,
   error?: unknown,
+  options?: { sharedKey?: string; defaults?: Values },
 ): Runner {
+  const sharedKey = options?.sharedKey
+  const defaults = options?.defaults ?? EMPTY_DEFAULTS
   const operations = useOptionalOperations()
-  const [{ runner, follow }] = useState(() =>
-    connected(controls, saved, operations),
-  )
+  const [held, setHeld] = useState<{ key: string | undefined; entry: ConnectedRunner }>(() => ({
+    key: sharedKey,
+    entry: acquireRunner(sharedKey, controls, saved, operations, defaults),
+  }))
+  const entry =
+    held.key === sharedKey
+      ? held.entry
+      : acquireRunner(sharedKey, controls, saved, operations, defaults)
+  if (held.key !== sharedKey) {
+    setHeld({ key: sharedKey, entry })
+  }
+  const { runner, follow } = entry
+
+  useEffect(() => retainRunner(entry), [entry])
+
   useEffect(() => void (isShut(error) && runner.forget()), [runner, error])
   useEffect(
-    () => follow({ controls, saved, operations }),
-    [controls, saved, operations, follow],
+    () => follow({ controls, saved, operations, defaults }),
+    [controls, saved, operations, defaults, follow],
   )
   const latestRunId = saved?.latest_run?.run_id
   useEffect(() => {
@@ -255,7 +344,6 @@ export function useRunner(
     if (requiresAuthorization(saved, operations))
       void runner.syncLatest(latestRunId)
   }, [latestRunId, saved, operations, runner])
-  useEffect(() => () => runner.stop(), [runner])
   return runner
 }
 
@@ -288,18 +376,67 @@ export function useStanding(
 
 const NONE: ReadonlyMap<string, Native> = new Map()
 
+interface SharedNativesEntry {
+  key: string
+  natives: ReadonlyMap<string, Native>
+  stops: Array<() => void>
+  controls: ReadonlyArray<Control>
+  refs: number
+}
+
+const sharedNatives = new Map<string, SharedNativesEntry>()
+
 /**
- * The native documents an interface binds, open while it is mounted. Each keeps
- * the revision it was opened at until it is applied to, and hears of a newer one.
+ * The native documents an interface binds, open while it is mounted. Linked
+ * placements sharing `sharedKey` share one ref-counted set of native stores.
  * Empty while drawings are off, so nothing is asked for.
  */
-export function useNatives(controls: ReadonlyArray<Control>): ReadonlyMap<string, Native> {
+export function useNatives(
+  controls: ReadonlyArray<Control>,
+  sharedKey?: string,
+): ReadonlyMap<string, Native> {
   const on = useStudioPart('native')
   const names = on ? nativeDocuments(controls).join('\n') : ''
   const now = useRef(controls)
   const [open, setOpen] = useState(NONE)
   useEffect(() => {
     if (!names) return
+    if (sharedKey) {
+      const fullKey = `${sharedKey}\0${names}`
+      let entry = sharedNatives.get(fullKey)
+      if (!entry) {
+        const refEntry: SharedNativesEntry = {
+          key: fullKey,
+          natives: NONE,
+          stops: [],
+          controls: now.current,
+          refs: 0,
+        }
+        const made = new Map(
+          names
+            .split('\n')
+            .map((name) => [name, createNative(name, () => refEntry.controls, studioDrawings.current)]),
+        )
+        refEntry.natives = made
+        refEntry.stops = [...made].map(([name, native]) => {
+          void native.open()
+          return studioDrawings.follow(name, native.follow)
+        })
+        sharedNatives.set(fullKey, refEntry)
+        entry = refEntry
+      }
+      entry.refs += 1
+      setOpen(entry.natives)
+      return () => {
+        setOpen(NONE)
+        entry.refs -= 1
+        if (entry.refs <= 0) {
+          if (sharedNatives.get(entry.key) === entry) sharedNatives.delete(entry.key)
+          for (const stop of entry.stops) stop()
+          for (const native of entry.natives.values()) native.stop()
+        }
+      }
+    }
     const made = new Map(
       names.split('\n').map((name) => [name, createNative(name, () => now.current, studioDrawings.current)]),
     )
@@ -313,10 +450,14 @@ export function useNatives(controls: ReadonlyArray<Control>): ReadonlyMap<string
       for (const stop of stops) stop()
       for (const native of made.values()) native.stop()
     }
-  }, [names])
+  }, [names, sharedKey])
   useEffect(() => {
     now.current = controls
+    if (sharedKey && names) {
+      const entry = sharedNatives.get(`${sharedKey}\0${names}`)
+      if (entry) entry.controls = controls
+    }
     for (const native of open.values()) native.adopt()
-  }, [controls, open])
+  }, [controls, open, sharedKey, names])
   return open
 }
