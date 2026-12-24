@@ -35,6 +35,85 @@ const SAMPLE_THREADS: ReadonlyArray<SearchableThread> = [
   },
 ]
 
+/** The live panel over the sample projects, with the Theorem project open. */
+async function renderPanel() {
+  const { AssistantRuntimeProvider, useExternalStoreRuntime } = await import(
+    '@assistant-ui/react'
+  )
+  const { QueryClient, QueryClientProvider } = await import(
+    '@tanstack/react-query'
+  )
+  const {
+    Outlet,
+    RouterProvider,
+    createMemoryHistory,
+    createRootRoute,
+    createRoute,
+    createRouter,
+  } = await import('@tanstack/react-router')
+  const { SidebarProvider } = await import('@/components/coss/sidebar')
+  const { useShell } = await import('@/components/shell/shell-state')
+  const { organizationKey } = await import('@/lib/theorem/organization')
+  const { organizationFixture } = await import(
+    '@/stories/fixtures/organization'
+  )
+  const { OrganizedPanel } = await import('./organized-panel')
+
+  const now = 1_765_400_000_000
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  client.setQueryData(organizationKey, {
+    ...organizationFixture(now),
+    served: true,
+    complete: true,
+  })
+
+  useShell.setState({
+    organizeOpen: { 'project:project-theorem': true },
+  })
+
+  function RuntimeShell() {
+    const runtime = useExternalStoreRuntime({
+      messages: [] as readonly ThreadMessageLike[],
+      convertMessage: (msg) => msg,
+      onNew: async () => {},
+    })
+    return (
+      <QueryClientProvider client={client}>
+        <AssistantRuntimeProvider runtime={runtime}>
+          <SidebarProvider>
+            <div className="h-[720px] w-[320px]">
+              <OrganizedPanel />
+              <Outlet />
+            </div>
+          </SidebarProvider>
+        </AssistantRuntimeProvider>
+      </QueryClientProvider>
+    )
+  }
+
+  const root = createRootRoute({ component: RuntimeShell })
+  const indexRoute = createRoute({ getParentRoute: () => root, path: '/' })
+  const threadRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/c/$threadId',
+  })
+  const projectRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/projects/$projectId',
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([indexRoute, threadRoute, projectRoute]),
+    history: createMemoryHistory({
+      initialEntries: ['/c/thread-app-gallery'],
+    }),
+  })
+
+  const { container } = await render(<RouterProvider router={router} />)
+  return { container, router }
+}
+
 describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () => {
   test('ThreadSearch renders adjacent New thread action, maintains valid aria-activedescendant, shows project context, and returns focus on Clear search', async () => {
     let created = 0
@@ -208,7 +287,7 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     const { ComposableThreadRowContent } = await import('./thread-row-bands')
     const { ProjectMonogram } = await import('./project-monogram')
 
-    // 1. Rich pinned card thread renders Top (faded metadata), Middle (bold title), and Bottom (model + status)
+    // 1. A rich pinned card renders the marks beside a bold title over one line of facts
     const rich = await render(
       <div>
         <ProjectMonogram name="Theorem-UI" />
@@ -222,6 +301,9 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
             outputsLabel: 'Review · 2',
             branchLabel: 'Layout',
             providerVendor: 'anthropic',
+            modelLabel: 'Opus 5.6',
+            effortLabel: 'max',
+            contextPercent: 42,
             pinned: true,
             unread: true,
             isActive: true,
@@ -236,15 +318,17 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
         .querySelector('[data-slot="project-monogram"]')
         ?.getAttribute('data-monogram'),
     ).toBe('TU')
+    const beside = rich.container.querySelector('[data-row-band="start"]')
+    expect(beside?.querySelector('[data-status="done"]')).not.toBeNull()
     expect(
-      rich.container.querySelector('[data-row-band="top"]')?.textContent,
-    ).toContain('Theorem-UI')
+      beside?.querySelector('[data-model-mark="anthropic"]'),
+    ).not.toBeNull()
     expect(
       rich.container.querySelector('[data-row-band="middle"]')?.textContent,
     ).toContain('Semantic UI 1.1 — readable source previews')
     expect(
       rich.container.querySelector('[data-row-band="bottom"]')?.textContent,
-    ).toContain('Done')
+    ).toBe('Theorem-UI·Opus 5.6·max·42% of context used·8m·Review · 2')
     await cleanup()
 
     // 2. Ordinary conversation thread with only a title folds empty Top & Bottom bands under Fit each thread
@@ -282,13 +366,20 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     )
     expect(folder.container.textContent).toContain('Python SDK client')
     expect(folder.container.textContent).toContain('Working 14m')
-    expect(folder.container.textContent).toContain('Coding')
+    expect(folder.container.textContent).toContain('2h')
+    // The session type is off until someone switches it on.
+    expect(folder.container.textContent).not.toContain('Coding')
     expect(folder.container.textContent).not.toContain('Theorem')
     await cleanup()
 
-    // 4. Same height reserves empty bands; hiding time keeps active status on Top band
+    // 4. Same height reserves empty bands; hiding status and time keeps active status on Top band
     const hiddenTimeSameHeight = setSidebarRowLineKept(
-      moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'time', 'hidden', 0),
+      moveSidebarRowToken(
+        moveSidebarRowToken(DEFAULT_SIDEBAR_ROW_LAYOUT, 'time', 'hidden', 0),
+        'status',
+        'hidden',
+        0,
+      ),
       'bottom',
       true,
     )
@@ -314,82 +405,7 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
   })
 
   test('OrganizedPanel omits redundant Projects group heading, removes expanded project left guide line/margin, and spans row & project highlights full-width', async () => {
-    const { AssistantRuntimeProvider, useExternalStoreRuntime } = await import(
-      '@assistant-ui/react'
-    )
-    const { QueryClient, QueryClientProvider } = await import(
-      '@tanstack/react-query'
-    )
-    const {
-      Outlet,
-      RouterProvider,
-      createMemoryHistory,
-      createRootRoute,
-      createRoute,
-      createRouter,
-    } = await import('@tanstack/react-router')
-    const { DndContext } = await import('@dnd-kit/core')
-    void DndContext
-    const { SidebarProvider } = await import('@/components/coss/sidebar')
-    const { useShell } = await import('@/components/shell/shell-state')
-    const { organizationKey } = await import('@/lib/theorem/organization')
-    const { organizationFixture } = await import(
-      '@/stories/fixtures/organization'
-    )
-    const { OrganizedPanel } = await import('./organized-panel')
-
-    const now = 1_765_400_000_000
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    })
-    client.setQueryData(organizationKey, {
-      ...organizationFixture(now),
-      served: true,
-      complete: true,
-    })
-
-    useShell.setState({
-      organizeOpen: { 'project:project-theorem': true },
-    })
-
-    function RuntimeShell() {
-      const runtime = useExternalStoreRuntime({
-        messages: [] as readonly ThreadMessageLike[],
-        convertMessage: (msg) => msg,
-        onNew: async () => {},
-      })
-      return (
-        <QueryClientProvider client={client}>
-          <AssistantRuntimeProvider runtime={runtime}>
-            <SidebarProvider>
-              <div className="h-[720px] w-[320px]">
-                <OrganizedPanel />
-                <Outlet />
-              </div>
-            </SidebarProvider>
-          </AssistantRuntimeProvider>
-        </QueryClientProvider>
-      )
-    }
-
-    const root = createRootRoute({ component: RuntimeShell })
-    const indexRoute = createRoute({ getParentRoute: () => root, path: '/' })
-    const threadRoute = createRoute({
-      getParentRoute: () => root,
-      path: '/c/$threadId',
-    })
-    const projectRoute = createRoute({
-      getParentRoute: () => root,
-      path: '/projects/$projectId',
-    })
-    const router = createRouter({
-      routeTree: root.addChildren([indexRoute, threadRoute, projectRoute]),
-      history: createMemoryHistory({
-        initialEntries: ['/c/thread-app-gallery'],
-      }),
-    })
-
-    const { container } = await render(<RouterProvider router={router} />)
+    const { container, router } = await renderPanel()
 
     // 1. No redundant "Projects" group heading above individual project headers.
     const groupLabels = [
@@ -418,14 +434,14 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     expect(subClasses).not.toContain('border-l')
     expect(subClasses).not.toContain('ms-4')
 
-    // 3. Expanded folder thread row button spans w-full with internal ps-8 alignment
+    // 3. Expanded folder thread row button spans w-full with its marks at the start
     // and overlaid hover actions (no external flex-sibling gutter shrinking the highlight).
     const activeThreadLink = container.querySelector<HTMLAnchorElement>(
       '#project-tree-project-theorem a[href="/c/thread-app-gallery"]',
     )
     expect(activeThreadLink).not.toBeNull()
     expect(activeThreadLink!.className).toContain('w-full')
-    expect(activeThreadLink!.className).toContain('ps-8')
+    expect(activeThreadLink!.className).toContain('ps-1')
     const actionsSlot = activeThreadLink!.parentElement?.querySelector(
       '[data-slot="thread-row-actions"]',
     )
@@ -463,5 +479,67 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     expect(hoverCard!.textContent).toContain('App gallery layout')
     expect(hoverCard!.textContent).toContain('Theorem')
     expect(hoverCard!.textContent).toContain('Gemini 2.5 Pro')
+  })
+
+  test('the customize menu takes details off a row, regroups the threads, hides a section, and puts it all back', async () => {
+    const { useSidebarPrefs } = await import('@/lib/theorem/sidebar-prefs')
+    const { DEFAULT_SIDEBAR_ROW_LAYOUT } = await import(
+      '@/lib/theorem/thread-row-layout'
+    )
+    const { container } = await renderPanel()
+    const row = () =>
+      container.querySelector('a[href="/c/thread-app-gallery"]')!
+    const groups = () =>
+      [...container.querySelectorAll('[data-slot="thread-group"] h3')].map(
+        (heading) => heading.textContent,
+      )
+    const button = (group: string, name: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          `[role="group"][aria-label="${group}"] button`,
+        ),
+      ].find((el) => el.textContent === name)!
+
+    expect(row().querySelector('[data-model-mark="google"]')).not.toBeNull()
+    expect(row().textContent).toContain('38%')
+    expect(groups()).toEqual([])
+
+    await click(container.querySelector('[aria-label="Customize sidebar"]')!)
+    await click(button('On each thread', 'Provider'))
+    await click(button('On each thread', 'Context used'))
+    await click(button('On each thread', 'Machine'))
+    expect(row().querySelector('[data-model-mark]')).toBeNull()
+    expect(row().textContent).not.toContain('38%')
+    expect(row().textContent).toContain('Laptop')
+
+    await click(button('Threads: Group by', 'Machine'))
+    expect(groups()).toEqual([
+      'Laptop',
+      'Studio Mac',
+      'Theorem cloud',
+      'Not run yet',
+    ])
+    await click(button('Threads: Group by', 'Provider'))
+    expect(groups()).toEqual([
+      'Anthropic',
+      'DeepSeek',
+      'Google',
+      'OpenAI',
+      'Not run yet',
+    ])
+
+    await click(document.querySelector('[aria-label="Show Threads"]')!)
+    expect(container.querySelector('a[href="/c/thread-app-gallery"]')).toBeNull()
+
+    await click(
+      [...document.querySelectorAll('button')].find(
+        (el) => el.textContent === 'Restore defaults',
+      )!,
+    )
+    expect(groups()).toEqual([])
+    expect(row().textContent).toContain('38%')
+    expect(useSidebarPrefs.getState().rowLayout).toEqual(
+      DEFAULT_SIDEBAR_ROW_LAYOUT,
+    )
   })
 })

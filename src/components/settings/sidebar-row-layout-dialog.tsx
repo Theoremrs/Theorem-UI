@@ -5,17 +5,24 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
+  AlignLeft,
   Bot,
+  CircleDot,
+  CircleGauge,
   Clock,
   Cpu,
   Folder,
+  Gauge,
   GitBranch,
   GripVertical,
   Laptop,
   Layers,
+  Monitor,
   Plus,
   Shuffle,
+  Sparkles,
   SquareDashed,
+  SquareTerminal,
   Type,
   X,
 } from 'lucide-react'
@@ -30,6 +37,8 @@ import {
   moveSidebarRowToken,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowItem,
+  sidebarRowLaneTakes,
 } from '@/lib/theorem/thread-row-layout'
 import type {
   SidebarRowFieldId,
@@ -41,6 +50,7 @@ import type {
 import { cn } from '@/lib/utils'
 
 const LANE_LABELS: Record<SidebarRowLine, string> = {
+  start: 'Beside',
   top: 'Top',
   middle: 'Middle',
   bottom: 'Bottom',
@@ -55,6 +65,13 @@ const FORM_LABELS: Record<SidebarRowItemForm, string> = {
 }
 
 const FIELD_ICONS: Record<SidebarRowFieldId, typeof Type> = {
+  status: CircleDot,
+  model: Cpu,
+  effort: Gauge,
+  context: CircleGauge,
+  machine: Monitor,
+  program: SquareTerminal,
+  summary: AlignLeft,
   title: Type,
   projectIcon: SquareDashed,
   projectName: Folder,
@@ -62,7 +79,7 @@ const FIELD_ICONS: Record<SidebarRowFieldId, typeof Type> = {
   branch: GitBranch,
   outputs: Layers,
   subagents: Bot,
-  provider: Cpu,
+  provider: Sparkles,
   time: Clock,
 }
 
@@ -71,11 +88,14 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Semantic UI 1.1 — readable source previews and glass optics',
       projectName: 'Theorem-UI',
-      environmentLabel: 'Travis’s Laptop',
+      machine: { kind: 'local', name: 'Laptop' },
       outputsLabel: 'PR · 214',
       branchLabel: 'Design',
       subagentsLabel: '+2',
       providerVendor: 'google',
+      modelLabel: 'Gemini 2.5 Pro',
+      effortLabel: 'high',
+      contextPercent: 38,
       pinned: true,
       status: { kind: 'working', label: 'Working 4m' },
       ageLabel: '4m',
@@ -83,8 +103,11 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Unify Spaces and Canvas Experience',
       projectName: 'Theorem',
-      environmentLabel: 'Studio Mac',
+      machine: { kind: 'local', name: 'Studio Mac' },
       providerVendor: 'anthropic',
+      modelLabel: 'Opus 5.6',
+      effortLabel: 'max',
+      contextPercent: 42,
       isActive: true,
       status: { kind: 'input', label: 'Input' },
       ageLabel: '18m',
@@ -92,10 +115,12 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Reduce Rust Compile Times on Mini',
       projectName: 'Theorem',
-      environmentLabel: 'theorem-dev',
+      machine: { kind: 'hosted', name: 'theorem-dev' },
       outputsLabel: 'Review · 2',
       branchLabel: 'Coding',
       providerVendor: 'anthropic',
+      modelLabel: 'Sonnet 5.6',
+      contextPercent: 86,
       unread: true,
       status: { kind: 'done', label: 'Done' },
       ageLabel: '36m',
@@ -103,8 +128,11 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Upgrade the artifact host safe-area contract',
       projectName: 'Platinum',
-      environmentLabel: 'Studio Mac',
+      machine: { kind: 'local', name: 'Studio Mac' },
       providerVendor: 'openai',
+      modelLabel: 'GPT-5',
+      effortLabel: 'medium',
+      contextPercent: 61,
       status: { kind: 'approval', label: 'Approval' },
       ageLabel: '1h',
     },
@@ -116,11 +144,14 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Xanadu 1.0 — collaborative block provenance & transclusion',
       projectName: 'Theorem',
-      environmentLabel: 'Travis’s Laptop',
+      machine: { kind: 'local', name: 'Laptop' },
       outputsLabel: 'Outputs · 5',
       branchLabel: 'Architecture',
       subagentsLabel: 'after SDK',
       providerVendor: 'anthropic',
+      modelLabel: 'Opus 5.6',
+      effortLabel: 'high',
+      contextPercent: 57,
       pinned: true,
       isActive: true,
       status: { kind: 'working', label: 'Working 1h 20m' },
@@ -129,9 +160,11 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
     {
       title: 'Calibrate PlayCanvas coastal-reef under matte glass',
       projectName: 'Theorem-UI',
-      environmentLabel: 'Travis’s Laptop',
+      machine: { kind: 'local', name: 'Laptop' },
       branchLabel: 'Research',
       providerVendor: 'google',
+      modelLabel: 'Gemini 2.5 Pro',
+      contextPercent: 12,
       unread: true,
       status: { kind: 'done', label: 'Done' },
       ageLabel: '12m',
@@ -141,6 +174,9 @@ const PREVIEW_VARIANTS: ReadonlyArray<ReadonlyArray<ThreadRowBandData>> = [
       projectName: 'Our Civic Atlas',
       outputsLabel: 'Review',
       providerVendor: 'openai',
+      modelLabel: 'GPT-5',
+      effortLabel: 'low',
+      contextPercent: 24,
       status: { kind: 'input', label: 'Input' },
       ageLabel: '3h',
     },
@@ -168,7 +204,7 @@ function findDropSpot(
   })
   if (!laneEl) return null
   const line = laneEl.dataset.layoutLine as SidebarRowLine
-  if (line === 'hidden' && tokenId === 'title') return null
+  if (!sidebarRowLaneTakes(line, tokenId)) return null
 
   const chips = Array.from(
     laneEl.querySelectorAll<HTMLElement>('[data-layout-key]'),
@@ -326,8 +362,13 @@ export function SidebarRowLayoutDialog({
       )
       focusChipHandle(token.key)
     } else if (event.key === 'ArrowUp' && lineIdx > 0) {
-      event.preventDefault()
       const targetLine = SIDEBAR_ROW_LINES[lineIdx - 1]!
+      if (
+        !sidebarRowLaneTakes(targetLine, token.id) ||
+        (targetLine === 'start' && token.id === 'spacer')
+      )
+        return
+      event.preventDefault()
       setRowLayout((cur) =>
         moveSidebarRowToken(cur, token.key, targetLine, cur[targetLine].length),
       )
@@ -340,7 +381,7 @@ export function SidebarRowLayoutDialog({
       lineIdx < SIDEBAR_ROW_LINES.length - 1
     ) {
       const targetLine = SIDEBAR_ROW_LINES[lineIdx + 1]!
-      if (targetLine === 'hidden' && token.id === 'title') return
+      if (!sidebarRowLaneTakes(targetLine, token.id)) return
       event.preventDefault()
       setRowLayout((cur) =>
         moveSidebarRowToken(cur, token.key, targetLine, cur[targetLine].length),
@@ -482,7 +523,7 @@ export function SidebarRowLayoutDialog({
           <div className="bg-hover/45 border-separator/80 flex justify-center rounded-xl border p-4">
             <ul
               aria-label="Sample thread rows"
-              className="bg-sheet ring-separator/80 flex w-full max-w-[19.5rem] flex-col gap-1 rounded-xl p-2 shadow-sm ring-1"
+              className="bg-sheet ring-separator/80 flex w-full max-w-[21.5rem] flex-col gap-1 rounded-xl p-2 shadow-sm ring-1"
             >
               {samples.map((sample, idx) => {
                 const active = idx === selectedPreviewIdx
@@ -559,9 +600,9 @@ export function SidebarRowLayoutDialog({
           </div>
 
           <p className="text-ink-muted text-xs leading-relaxed">
-            A thread’s status, such as Working or Done, shows in place of its
-            time. With the time hidden, the status stays at the end of the top
-            line.
+            Marks can stand beside the lines. A thread that waits on you says so
+            in place of its last reply. With both the status and the last reply
+            hidden, the status stays at the end of the top line.
           </p>
         </section>
 
@@ -787,7 +828,7 @@ function TokenChip({
     )
   }
 
-  const spec = SIDEBAR_ROW_ITEMS[token.id]
+  const spec = sidebarRowItem(token.id)
   const Mark = FIELD_ICONS[token.id]
   return (
     <div
@@ -818,10 +859,10 @@ function TokenChip({
         />
         <span className="truncate font-medium">{spec.label}</span>
       </button>
-      {spec.forms ? (
+      {spec.forms && line !== 'start' ? (
         <select
           aria-label={`${spec.label} display style`}
-          value={token.form ?? spec.defaultForm}
+          value={token.form ?? spec.defaultForm ?? undefined}
           onChange={(e) =>
             onFormChange(token.key, e.target.value as SidebarRowItemForm)
           }
@@ -829,7 +870,7 @@ function TokenChip({
         >
           {spec.forms.map((form) => (
             <option key={form} value={form}>
-              {FORM_LABELS[form]}
+              {spec.formLabels?.[form] ?? FORM_LABELS[form]}
             </option>
           ))}
         </select>

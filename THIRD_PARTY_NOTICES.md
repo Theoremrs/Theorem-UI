@@ -116,7 +116,8 @@ it came under. Packages installed from a registry carry their own licences in
 - Source: https://github.com/herunan/herdr-over9k, `over9k-sidebar`, read at
   commit `617c8cb`
 - Licence: MIT. Copyright (c) 2026 the Over9k authors
-- Where: `src/components/agent-sidebar/agent-sidebar.tsx`, and the two glyphs
+- Where: `src/components/agent-sidebar/agent-sidebar.tsx`,
+  `src/components/organize/thread-row-bands.tsx`, and the two glyphs
   copied unchanged as `src/assets/icons/tree/over9k-subagent.svg` and
   `src/assets/icons/tree/over9k-github.svg`
 - What: the sidebar's row anatomy, sizes and states, re-expressed as React

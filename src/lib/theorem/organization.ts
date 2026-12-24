@@ -13,6 +13,7 @@ import { documentThreadIds } from '@/lib/documents/ask-store'
 import { mutate, mutateProject, mutateThread, theorem } from './client'
 import type { Theorem } from './client'
 import { isNotServed } from './passthrough'
+import type { ThreadAgent } from './thread-agent'
 
 export type Actor = 'user' | 'agent' | 'librarian'
 
@@ -92,6 +93,8 @@ export type ThreadEntry = {
   summary?: { text: string; atMs: number; by: Actor }
   attention: Attention
   later?: Later
+  /** What last worked in it. Absent before its first run, and from an older Theorem. */
+  agent?: ThreadAgent
 }
 
 export type ProjectEntry = {

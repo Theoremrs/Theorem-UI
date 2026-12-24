@@ -80,6 +80,43 @@ describe('session types', () => {
 })
 
 describe('composable sidebar rowLayout persistence', () => {
+  test('a layout stored before the marks had a column of their own is still read', async () => {
+    const { readStoredRowLayout } = await import('./sidebar-prefs')
+    const { DEFAULT_SIDEBAR_ROW_LAYOUT } = await import('./thread-row-layout')
+    const first = {
+      top: [
+        'projectName',
+        { id: 'environment', form: 'wide' },
+        'spacer',
+        'outputs',
+      ],
+      middle: [{ id: 'title', form: 'truncate' }],
+      bottom: [
+        'provider',
+        { id: 'branch', form: 'wide' },
+        'subagents',
+        'spacer',
+        'time',
+      ],
+      hidden: ['projectIcon'],
+      keepLines: [],
+    }
+    // Never changed: it follows the new default.
+    expect(readStoredRowLayout(first)).toBe(DEFAULT_SIDEBAR_ROW_LAYOUT)
+    // Arranged by hand: it stays as it was, with the status its time stood for.
+    const arranged = readStoredRowLayout({ ...first, bottom: ['time'] })
+    const ids = (tokens: ReadonlyArray<{ id: string }>) => tokens.map((t) => t.id)
+    expect(ids(arranged.start)).toEqual(['status'])
+    expect(ids(arranged.top)).toEqual([
+      'projectName',
+      'environment',
+      'spacer',
+      'outputs',
+    ])
+    expect(ids(arranged.bottom)).toEqual(['time'])
+    expect(ids(arranged.hidden)).toContain('provider')
+  })
+
   test('useSidebarPrefs updates and resets rowLayout cleanly', async () => {
     const { useSidebarPrefs } = await import('./sidebar-prefs')
     const { moveSidebarRowToken, DEFAULT_SIDEBAR_ROW_LAYOUT } = await import(

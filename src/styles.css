@@ -4254,3 +4254,22 @@
   --text-sm--letter-spacing: 0px;
   letter-spacing: 0px;
 }
+
+/* The sidebar's rows are short labels read at a glance, not running text: the
+   owner asked for the letters closer together there (2026-12-24). The recipes
+   set a tracking of their own, so the rows' parts are named too. */
+[data-organize-panel],
+[data-slot='agent-sidebar'],
+[data-slot='thread-row-bands'] {
+  --text-xs--letter-spacing: -0.005em;
+  --text-sm--letter-spacing: -0.012em;
+  letter-spacing: -0.012em;
+}
+[data-organize-panel]
+  :is(
+    [data-appearance-recipe='ui.label'],
+    [data-appearance-recipe='ui.section'],
+    [data-appearance-recipe='metadata']
+  ) {
+  letter-spacing: -0.012em;
+}

@@ -5,9 +5,18 @@
 // Maps T3's composable 3-band slot grammar (Top / Middle / Bottom / Hidden + Spacers + Fit each thread vs
 // Same height) onto Theorem's actual domain fields so ordinary conversations fold absent metadata cleanly
 // while multi-project, running, scheduled, and output-producing threads compose naturally across all three bands.
+// The `start` lane beside the lines, and what a row shows until it is changed, follow Over9k Sidebar's agent row
+// (components/agent-sidebar).
 import type { ReactNode } from 'react'
 
-export const SIDEBAR_ROW_LINES = ['top', 'middle', 'bottom', 'hidden'] as const
+/** `start` is the column of marks beside the lines; `hidden` is what the row leaves out. */
+export const SIDEBAR_ROW_LINES = [
+  'start',
+  'top',
+  'middle',
+  'bottom',
+  'hidden',
+] as const
 export type SidebarRowLine = (typeof SIDEBAR_ROW_LINES)[number]
 
 export const SIDEBAR_VISIBLE_ROW_LINES = ['top', 'middle', 'bottom'] as const
@@ -21,64 +30,104 @@ export const SIDEBAR_ROW_ITEM_FORMS = [
 ] as const
 export type SidebarRowItemForm = (typeof SIDEBAR_ROW_ITEM_FORMS)[number]
 
+type SidebarRowItem = {
+  readonly label: string
+  readonly forms: readonly SidebarRowItemForm[] | null
+  readonly defaultForm: SidebarRowItemForm | null
+  /** Its forms in its own words, where "Icon and name" would be wrong. */
+  readonly formLabels?: Partial<Record<SidebarRowItemForm, string>>
+  /** It has a mark, so it can stand in the column beside the lines. */
+  readonly mark?: boolean
+  /** Where it goes when it is switched on. */
+  readonly home: Exclude<SidebarRowLine, 'hidden'>
+}
+
 /**
  * Each distinct Theorem piece of thread-row metadata, plus `spacer` for flexible
- * horizontal gaps that push trailing items to the inline end of their band.
+ * horizontal gaps that push trailing items to the inline end of their band. In
+ * the order the "Show on each thread" switches list them.
  */
 export const SIDEBAR_ROW_ITEMS = {
   title: {
     label: 'Thread title',
     forms: ['truncate', 'wrap'],
     defaultForm: 'truncate',
+    home: 'middle',
   },
-  projectIcon: {
-    label: 'Project icon',
-    forms: null,
-    defaultForm: null,
+  status: {
+    label: 'Status',
+    forms: ['compact', 'wide'],
+    defaultForm: 'compact',
+    formLabels: { compact: 'Mark only', wide: 'Mark and word' },
+    mark: true,
+    home: 'start',
+  },
+  provider: {
+    label: 'Provider',
+    forms: ['compact', 'wide'],
+    defaultForm: 'compact',
+    formLabels: { compact: 'Logo only', wide: 'Logo and name' },
+    mark: true,
+    home: 'start',
   },
   projectName: {
     label: 'Project name',
     forms: null,
     defaultForm: null,
+    home: 'bottom',
   },
-  environment: {
-    label: 'Workspace',
+  model: { label: 'Model', forms: null, defaultForm: null, home: 'bottom' },
+  effort: { label: 'Effort', forms: null, defaultForm: null, home: 'bottom' },
+  context: {
+    label: 'Context used',
     forms: ['wide', 'compact'],
     defaultForm: 'wide',
+    formLabels: { wide: 'Percent', compact: 'Ring' },
+    mark: true,
+    home: 'bottom',
+  },
+  time: { label: 'Last reply', forms: null, defaultForm: null, home: 'bottom' },
+  outputs: { label: 'Reviews', forms: null, defaultForm: null, home: 'bottom' },
+  subagents: {
+    label: 'Waiting on',
+    forms: null,
+    defaultForm: null,
+    home: 'bottom',
+  },
+  machine: {
+    label: 'Machine',
+    forms: ['wide', 'compact'],
+    defaultForm: 'wide',
+    mark: true,
+    home: 'bottom',
+  },
+  program: {
+    label: 'Agent program',
+    forms: null,
+    defaultForm: null,
+    home: 'bottom',
   },
   branch: {
     label: 'Session type',
     forms: ['wide', 'compact'],
     defaultForm: 'wide',
+    home: 'bottom',
   },
-  outputs: {
-    label: 'Outputs',
+  summary: { label: 'Summary', forms: null, defaultForm: null, home: 'bottom' },
+  environment: {
+    label: 'Workspace',
+    forms: ['wide', 'compact'],
+    defaultForm: 'wide',
+    home: 'top',
+  },
+  projectIcon: {
+    label: 'Project icon',
     forms: null,
     defaultForm: null,
+    mark: true,
+    home: 'top',
   },
-  subagents: {
-    label: 'Activity',
-    forms: null,
-    defaultForm: null,
-  },
-  provider: {
-    label: 'Model',
-    forms: null,
-    defaultForm: null,
-  },
-  time: {
-    label: 'Time and status',
-    forms: null,
-    defaultForm: null,
-  },
-} as const satisfies Record<
-  string,
-  {
-    readonly label: string
-    readonly forms: readonly SidebarRowItemForm[] | null
-    readonly defaultForm: SidebarRowItemForm | null
-  }
->
+} as const satisfies Record<string, SidebarRowItem>
 
 export type SidebarRowFieldId = keyof typeof SIDEBAR_ROW_ITEMS
 export type SidebarRowItemId = SidebarRowFieldId | 'spacer'
@@ -90,6 +139,7 @@ export interface SidebarRowToken {
 }
 
 export interface SidebarRowLayout {
+  readonly start: readonly SidebarRowToken[]
   readonly top: readonly SidebarRowToken[]
   readonly middle: readonly SidebarRowToken[]
   readonly bottom: readonly SidebarRowToken[]
@@ -105,6 +155,7 @@ export type StoredSidebarRowToken =
     }
 
 export interface StoredSidebarRowLayout {
+  readonly start?: readonly unknown[]
   readonly top?: readonly unknown[]
   readonly middle?: readonly unknown[]
   readonly bottom?: readonly unknown[]
@@ -113,27 +164,39 @@ export interface StoredSidebarRowLayout {
 }
 
 const DEFAULT_STORED_LAYOUT: Required<StoredSidebarRowLayout> = {
-  top: [
-    'projectName',
-    { id: 'environment', form: 'wide' },
-    'spacer',
-    'outputs',
-  ],
-  middle: [{ id: 'title', form: 'truncate' }],
+  start: ['status', 'provider'],
+  top: [],
+  middle: ['title'],
   bottom: [
-    'provider',
-    { id: 'branch', form: 'wide' },
-    'subagents',
-    'spacer',
+    'projectName',
+    'model',
+    'effort',
+    'context',
     'time',
+    'outputs',
+    'subagents',
   ],
-  hidden: ['projectIcon'],
+  hidden: [],
   keepLines: [],
 }
 
 const ALL_FIELD_IDS = Object.keys(
   SIDEBAR_ROW_ITEMS,
 ) as readonly SidebarRowFieldId[]
+
+/** The item's description, with its optional parts readable whichever it is. */
+export const sidebarRowItem = (id: SidebarRowFieldId): SidebarRowItem =>
+  SIDEBAR_ROW_ITEMS[id]
+
+/** Whether an item may stand in a lane: the column beside the lines takes marks, and the title is never hidden. */
+export function sidebarRowLaneTakes(
+  line: SidebarRowLine,
+  id: SidebarRowItemId,
+): boolean {
+  if (line === 'hidden') return id !== 'title'
+  if (line !== 'start') return true
+  return id === 'spacer' || Boolean(sidebarRowItem(id).mark)
+}
 
 function isFieldId(value: unknown): value is SidebarRowFieldId {
   return typeof value === 'string' && Object.hasOwn(SIDEBAR_ROW_ITEMS, value)
@@ -143,7 +206,7 @@ function resolveForm(
   id: SidebarRowFieldId,
   candidate: unknown,
 ): SidebarRowItemForm | null {
-  const spec = SIDEBAR_ROW_ITEMS[id]
+  const spec = sidebarRowItem(id)
   if (!spec.forms) return null
   return typeof candidate === 'string' &&
     (spec.forms as readonly string[]).includes(candidate)
@@ -196,6 +259,7 @@ function rekeySpacers(layout: SidebarRowLayout): SidebarRowLayout {
         : token,
     )
   return {
+    start: layout.start.filter((token) => token.id !== 'spacer'),
     top: rekey(layout.top),
     middle: rekey(layout.middle),
     bottom: rekey(layout.bottom),
@@ -212,6 +276,15 @@ export function resolveSidebarRowLayout(
   let spacerCount = 0
   const nextSpacerKey = () => `spacer-${++spacerCount}`
 
+  const start = parseStoredLine(
+    source.start?.filter((entry) => {
+      const id = typeof entry === 'object' ? (entry as { id?: unknown } | null)?.id : entry
+      return isFieldId(id) && sidebarRowLaneTakes('start', id)
+    }),
+    false,
+    seen,
+    nextSpacerKey,
+  )
   const top = parseStoredLine(source.top, true, seen, nextSpacerKey)
   const middle = parseStoredLine(source.middle, true, seen, nextSpacerKey)
   const bottom = parseStoredLine(source.bottom, true, seen, nextSpacerKey)
@@ -224,7 +297,7 @@ export function resolveSidebarRowLayout(
     if (rescued) middle.unshift(rescued)
   }
 
-  // Place any unmentioned fields into their default lane so new items appear predictably.
+  // An item the stored layout does not name came later, and waits in Hidden.
   if (!seen.has('title')) {
     seen.add('title')
     middle.unshift({
@@ -257,6 +330,7 @@ export function resolveSidebarRowLayout(
   }
 
   return rekeySpacers({
+    start,
     top,
     middle,
     bottom,
@@ -276,6 +350,7 @@ export function serializeSidebarRowLayout(
       token.form ? { id: token.id, form: token.form } : token.id,
     )
   return {
+    start: pack(layout.start),
     top: pack(layout.top),
     middle: pack(layout.middle),
     bottom: pack(layout.bottom),
@@ -304,9 +379,10 @@ export function moveSidebarRowToken(
     }
   }
   if (!found || !fromLine) return layout
-  if (toLine === 'hidden' && found.id === 'title') return layout
+  if (!sidebarRowLaneTakes(toLine, found.id)) return layout
 
   const next: Record<SidebarRowLine, SidebarRowToken[]> = {
+    start: [...layout.start],
     top: [...layout.top],
     middle: [...layout.middle],
     bottom: [...layout.bottom],
@@ -314,8 +390,8 @@ export function moveSidebarRowToken(
   }
   next[fromLine].splice(fromIndex, 1)
 
-  // Dropping a spacer into Hidden deletes that spacer.
-  if (toLine === 'hidden' && found.id === 'spacer') {
+  // A spacer means nothing in Hidden or beside the lines, so dropping it there deletes it.
+  if ((toLine === 'hidden' || toLine === 'start') && found.id === 'spacer') {
     return rekeySpacers({ ...layout, ...next })
   }
 
@@ -337,11 +413,42 @@ export function setSidebarRowTokenForm(
     })
   return {
     ...layout,
+    start: update(layout.start),
     top: update(layout.top),
     middle: update(layout.middle),
     bottom: update(layout.bottom),
     hidden: update(layout.hidden),
   }
+}
+
+export const sidebarRowShows = (
+  layout: SidebarRowLayout,
+  id: SidebarRowFieldId,
+): boolean => !layout.hidden.some((token) => token.id === id)
+
+/**
+ * Switches one item on or off. On, it goes to its home lane, after the items
+ * that come before it there by default, so off and on again changes nothing
+ * for a row nobody rearranged.
+ */
+export function setSidebarRowItemShown(
+  layout: SidebarRowLayout,
+  id: SidebarRowFieldId,
+  shown: boolean,
+): SidebarRowLayout {
+  if (sidebarRowShows(layout, id) === shown) return layout
+  if (!shown) return moveSidebarRowToken(layout, id, 'hidden', 0)
+  const { home } = sidebarRowItem(id)
+  const order = DEFAULT_SIDEBAR_ROW_LAYOUT[home].map((token) => token.id)
+  const place = order.indexOf(id)
+  const before = new Set(place < 0 ? order : order.slice(0, place))
+  const at = layout[home].findLastIndex((token) => before.has(token.id))
+  return moveSidebarRowToken(
+    layout,
+    id,
+    home,
+    place < 0 ? layout[home].length : at + 1,
+  )
 }
 
 export function insertSidebarRowSpacer(
@@ -380,8 +487,8 @@ export interface ResolvedRowLine<T = ReactNode> {
 /**
  * Evaluates each visible band against a thread's actual data, trimming dangling
  * leading/trailing/consecutive spacers and folding empty bands unless kept.
- * When `time` is placed in `hidden`, an active `topStatus` (e.g. Working or Done)
- * stays anchored at the inline end of the `top` band.
+ * When both `status` and `time` are hidden, an active `topStatus` (e.g. Working
+ * or Done) stays anchored at the inline end of the `top` band.
  */
 export function resolveSidebarRowLines<T = ReactNode>(
   layout: SidebarRowLayout,
@@ -391,7 +498,8 @@ export function resolveSidebarRowLines<T = ReactNode>(
     readonly topStatus?: T | null | undefined
   },
 ): ResolvedRowLine<T>[] {
-  const timeHidden = layout.hidden.some((t) => t.id === 'time')
+  const statusHidden =
+    !sidebarRowShows(layout, 'time') && !sidebarRowShows(layout, 'status')
   const makeSpacer =
     options.createSpacer ?? ((() => null) as unknown as (key: string) => T)
 
@@ -415,7 +523,7 @@ export function resolveSidebarRowLines<T = ReactNode>(
 
     if (
       line === 'top' &&
-      timeHidden &&
+      statusHidden &&
       options.topStatus !== null &&
       options.topStatus !== undefined
     ) {
@@ -466,13 +574,20 @@ export function sidebarRowItemFlexClassName(
   if (token.id === 'title') {
     return stretches ? 'min-w-0 shrink grow-[100] basis-0' : 'min-w-0 shrink'
   }
+  // Enough of a name to know it by; what follows is cut at the row's edge.
+  if (token.id === 'projectName' || token.id === 'model')
+    return 'max-w-max shrink-0 grow basis-[7ch]'
   if (
-    token.id === 'projectName' ||
-    (token.id === 'environment' && token.form !== 'compact') ||
-    (token.id === 'branch' && token.form !== 'compact')
+    token.id === 'program' ||
+    token.id === 'subagents' ||
+    ((token.id === 'environment' ||
+      token.id === 'machine' ||
+      token.id === 'branch') &&
+      token.form !== 'compact')
   ) {
     return 'min-w-0 max-w-max shrink grow basis-[3.5rem]'
   }
+  if (token.id === 'summary') return 'min-w-0 shrink-[100] grow basis-0'
   return 'shrink-0'
 }
 

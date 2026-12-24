@@ -1,6 +1,6 @@
 // SOURCING: zustand + zustand/middleware persist (per-browser preferences, as components/shell/shell-state keeps the rest). The pin and session-type model is docs/plans/projects-sidebar-and-session-graph.md §5.2 and §5.4.
 //
-// Two sidebar preferences that change nothing in Theorem:
+// Sidebar preferences that change nothing in Theorem:
 //
 // - Pins: references to sessions and projects the person keeps at the top of
 //   the sidebar, in their own order. A pin is not `Membership.pinned`, which
@@ -11,10 +11,14 @@
 //   Conversation. A type is appearance only: it grants no capability and
 //   starts no run.
 //
-// Theorem has no per-user preference route for either yet, so both live in
+// - Row layout and sections: what a thread's row shows and where, and which of
+//   the chat sidebar's sections show, in what order and with which settings.
+//
+// Theorem has no per-user preference route for these yet, so they live in
 // this browser. When it serves one, this store becomes its cache.
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { ModuleInstance } from '@/lib/navigation/registry'
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   resolveSidebarRowLayout,
@@ -157,6 +161,36 @@ export function typeId(label: string, existing: readonly SessionType[]) {
   return id
 }
 
+/** The row layout this browser stored before the `start` lane existed, for a person who never changed it. */
+const FIRST_ROW_LAYOUT: StoredSidebarRowLayout = {
+  top: ['projectName', { id: 'environment', form: 'wide' }, 'spacer', 'outputs'],
+  middle: [{ id: 'title', form: 'truncate' }],
+  bottom: [
+    'provider',
+    { id: 'branch', form: 'wide' },
+    'subagents',
+    'spacer',
+    'time',
+  ],
+  hidden: ['projectIcon'],
+  keepLines: [],
+}
+
+/**
+ * A stored row layout as this version reads it. One the person arranged keeps
+ * its arrangement and gains the status mark, which its time used to stand for;
+ * the untouched first default becomes today's.
+ */
+export function readStoredRowLayout(
+  stored: StoredSidebarRowLayout | undefined,
+): SidebarRowLayout {
+  if (!stored || JSON.stringify(stored) === JSON.stringify(FIRST_ROW_LAYOUT))
+    return DEFAULT_SIDEBAR_ROW_LAYOUT
+  return resolveSidebarRowLayout(
+    stored.start ? stored : { ...stored, start: ['status'] },
+  )
+}
+
 type SidebarPrefs = {
   pins: readonly Pin[]
   /** Session id → type id, only for sessions whose type the person chose. */
@@ -180,6 +214,9 @@ type SidebarPrefs = {
     next: SidebarRowLayout | ((current: SidebarRowLayout) => SidebarRowLayout),
   ) => void
   resetRowLayout: () => void
+  /** The chat sidebar's sections as the person arranged them; its own arrangement when unset. */
+  sections?: readonly ModuleInstance[]
+  setSections: (sections: readonly ModuleInstance[] | undefined) => void
 }
 
 export const useSidebarPrefs = create<SidebarPrefs>()(
@@ -234,15 +271,26 @@ export const useSidebarPrefs = create<SidebarPrefs>()(
           ),
         })),
       resetRowLayout: () => set({ rowLayout: DEFAULT_SIDEBAR_ROW_LAYOUT }),
+      setSections: (sections) => set({ sections }),
     }),
     {
       name: 'theorem-sidebar-prefs',
       version: 1,
-      partialize: ({ pins, sessionTypes, customTypes, rowLayout }) => ({
+      partialize: ({
         pins,
         sessionTypes,
         customTypes,
-        rowLayout: serializeSidebarRowLayout(rowLayout),
+        rowLayout,
+        sections,
+      }) => ({
+        pins,
+        sessionTypes,
+        customTypes,
+        // An untouched layout is not stored, so it follows the default.
+        ...(rowLayout !== DEFAULT_SIDEBAR_ROW_LAYOUT && {
+          rowLayout: serializeSidebarRowLayout(rowLayout),
+        }),
+        ...(sections && { sections }),
       }),
       merge: (persisted, current) => {
         const stored = (persisted ?? {}) as Partial<{
@@ -250,6 +298,7 @@ export const useSidebarPrefs = create<SidebarPrefs>()(
           sessionTypes: Readonly<Record<string, string>>
           customTypes: readonly SessionType[]
           rowLayout: StoredSidebarRowLayout
+          sections: readonly ModuleInstance[]
         }>
         return {
           ...current,
@@ -260,7 +309,10 @@ export const useSidebarPrefs = create<SidebarPrefs>()(
           ...(Array.isArray(stored.customTypes)
             ? { customTypes: stored.customTypes }
             : {}),
-          rowLayout: resolveSidebarRowLayout(stored.rowLayout),
+          ...(Array.isArray(stored.sections)
+            ? { sections: stored.sections }
+            : {}),
+          rowLayout: readStoredRowLayout(stored.rowLayout),
         }
       },
     },

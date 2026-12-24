@@ -13,11 +13,17 @@ import {
 import GitHubMark from '@/assets/icons/tree/over9k-github.svg?react'
 import SubagentMark from '@/assets/icons/tree/over9k-subagent.svg?react'
 import { ModelMark } from '@/components/chat/model-mark'
+import { ComposableThreadRowContent } from '@/components/organize/thread-row-bands'
+import type { ThreadRowStatusInfo } from '@/components/organize/thread-row-bands'
 import {
+  DEFAULT_SIDEBAR_ROW_LAYOUT,
   deriveProjectIdentity,
   projectIconColorClassName,
 } from '@/lib/theorem/thread-row-layout'
-import type { ProjectIconColor } from '@/lib/theorem/thread-row-layout'
+import type {
+  ProjectIconColor,
+  SidebarRowLayout,
+} from '@/lib/theorem/thread-row-layout'
 import { cn } from '@/lib/utils'
 
 export type AgentStatus = 'working' | 'needs-you' | 'failed' | 'done' | 'idle'
@@ -112,12 +118,13 @@ export function AgentSidebarAction({
 export function MachineSection({
   name,
   kind = 'local',
-  online = true,
+  online,
   trailing,
   children,
 }: {
   name: string
   kind?: 'local' | 'remote'
+  /** Whether it can be reached; left out, the header does not say. */
   online?: boolean
   /** At the header's end, such as a LocalModelChip. */
   trailing?: ReactNode
@@ -140,18 +147,20 @@ export function MachineSection({
         <h3 id={id} className="min-w-0 truncate text-sm font-semibold">
           {name}
         </h3>
-        <span
-          title={online ? 'Connected' : 'Offline'}
-          className={cn(
-            'size-2 shrink-0 rounded-full',
-            online ? 'bg-teal' : 'bg-ink-faint/60',
-          )}
-        >
-          <span className="sr-only">{online ? 'Connected' : 'Offline'}</span>
-        </span>
+        {online !== undefined && (
+          <span
+            title={online ? 'Connected' : 'Offline'}
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              online ? 'bg-teal' : 'bg-ink-faint/60',
+            )}
+          >
+            <span className="sr-only">{online ? 'Connected' : 'Offline'}</span>
+          </span>
+        )}
         {trailing && <div className="ms-auto shrink-0 ps-1">{trailing}</div>}
       </div>
-      <div className={cn('flex flex-col', !online && 'opacity-60')}>
+      <div className={cn('flex flex-col', online === false && 'opacity-60')}>
         {children}
       </div>
     </section>
@@ -174,6 +183,10 @@ export function LocalModelChip({
     </span>
   )
 }
+
+/** On a project hue: in light the hues are too pale for text, so ink deepens them. */
+export const PROJECT_INK =
+  'text-[color-mix(in_oklab,currentColor_62%,var(--ink))] dark:text-current'
 
 /** A project's heading row, its git state after its name, and its agents. */
 export function ProjectGroup({
@@ -225,11 +238,10 @@ export function ProjectGroup({
             ),
           )}
         >
-          {/* In light the project hues are too pale for text, so ink deepens them. */}
           <span
             id={id}
             title={name}
-            className="block truncate text-[color-mix(in_oklab,currentColor_62%,var(--ink))] dark:text-current"
+            className={cn('block truncate font-semibold', PROJECT_INK)}
           >
             {name}
           </span>
@@ -297,47 +309,15 @@ function GitCount({
   )
 }
 
-const STATUS: Record<AgentStatus, { label: string; dot?: string }> = {
-  working: { label: 'Working' },
-  'needs-you': { label: 'Needs you', dot: 'bg-attention' },
-  failed: { label: 'Failed', dot: 'bg-error-ink' },
-  done: { label: 'Done', dot: 'bg-teal' },
-  idle: { label: 'Idle' },
+const STATUS: Record<AgentStatus, ThreadRowStatusInfo | null> = {
+  working: { kind: 'working', label: 'Working' },
+  'needs-you': { kind: 'input', label: 'Needs you' },
+  failed: { kind: 'failed', label: 'Failed' },
+  done: { kind: 'done', label: 'Done' },
+  idle: null,
 }
 
-/** A ring while it works, a dot when it wants a look, nothing at rest. */
-export function AgentStatusMark({ status }: { status: AgentStatus }) {
-  const { label, dot } = STATUS[status]
-  return (
-    <span
-      data-slot="agent-status"
-      data-status={status}
-      title={label}
-      className="flex size-4 shrink-0 items-center justify-center"
-    >
-      {status === 'working' && (
-        <span
-          aria-hidden="true"
-          className="size-3 animate-spin rounded-full border-[1.5px] border-link/25 border-t-link border-r-link motion-reduce:animate-none"
-        />
-      )}
-      {dot && (
-        <span aria-hidden="true" className={cn('size-2 rounded-full', dot)} />
-      )}
-      <span className="sr-only">{label}</span>
-    </span>
-  )
-}
-
-/** How full the context is: calm, then warm from 50, then hot from 80. */
-export const contextTone = (percent: number) =>
-  percent >= 80
-    ? 'text-error-ink'
-    : percent >= 50
-      ? 'text-ochre-ink'
-      : 'text-teal-ink'
-
-/** One agent: its state, its model's maker, its title, and one line of facts. */
+/** One agent, as the thread rows of the live sidebar show one: the layout says what and where. */
 export function AgentRow({
   title,
   status,
@@ -348,6 +328,7 @@ export function AgentRow({
   age,
   selected = false,
   linkId,
+  layout = DEFAULT_SIDEBAR_ROW_LAYOUT,
   onSelect,
   children,
 }: {
@@ -364,27 +345,13 @@ export function AgentRow({
   selected?: boolean
   /** Set when another agent started this one; matches that StartedRow's. */
   linkId?: string
+  layout?: SidebarRowLayout
   onSelect?: () => void
   /** What it started: StartedRow. */
   children?: ReactNode
 }) {
   const link = useLink(linkId)
-  const facts: Array<{ key: string; node: ReactNode }> = [
-    { key: 'model', node: model },
-    ...details.map((detail) => ({ key: detail, node: detail })),
-  ]
-  if (contextPercent !== undefined) {
-    const percent = Math.round(contextPercent)
-    facts.push({
-      key: 'context',
-      node: (
-        <span title="Context used" className={contextTone(percent)}>
-          {percent}%<span className="sr-only"> of context used</span>
-        </span>
-      ),
-    })
-  }
-  if (age) facts.push({ key: 'age', node: age })
+  const lit = selected || link.lit
   return (
     <li>
       <div
@@ -392,47 +359,35 @@ export function AgentRow({
         data-lit={link.lit || undefined}
         {...link.handlers}
         className={cn(
-          'relative flex min-h-9 items-center rounded-lg ps-1 pe-2 pointer-coarse:min-h-11',
-          selected || link.lit ? LIT : 'hover:bg-hover',
+          'relative flex min-h-9 items-center gap-1.5 rounded-lg ps-1 pe-2 pointer-coarse:min-h-11',
+          lit ? LIT : 'hover:bg-hover',
         )}
       >
-        <AgentStatusMark status={status} />
-        <ModelMark vendor={vendor} className="ms-[7px] me-[9px] size-3.5" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onSelect}
-              aria-current={selected || undefined}
-              className={cn(rowButton, 'flex-1 text-sm leading-[17px]')}
-            >
-              <span
-                title={title}
-                className={cn(
-                  'block truncate',
-                  status === 'idle' && !selected && 'text-ink-muted',
-                )}
-              >
-                {title}
-              </span>
-            </button>
-            {linkId && <LinkChip end="target" kind="agent" />}
-          </div>
-          <p
-            className={cn(
-              'truncate text-xs leading-[15px] tabular-nums',
-              // The faint ink falls short of 4.5:1 on the tint.
-              selected || link.lit ? 'text-ink-muted' : 'text-ink-faint',
-            )}
-          >
-            {facts.map(({ key, node }, index) => (
-              <span key={key}>
-                {index > 0 && ' · '}
-                {node}
-              </span>
-            ))}
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={onSelect}
+          aria-current={selected || undefined}
+          className={cn(rowButton, 'flex flex-1')}
+        >
+          <ComposableThreadRowContent
+            variant="folder"
+            layout={layout}
+            data={{
+              title,
+              status: STATUS[status],
+              providerVendor: vendor,
+              modelLabel: model,
+              effortLabel: details.join(' · ') || undefined,
+              contextPercent:
+                contextPercent === undefined
+                  ? undefined
+                  : Math.round(contextPercent),
+              ageLabel: age,
+              isActive: lit,
+            }}
+          />
+        </button>
+        {linkId && <LinkChip end="target" kind="agent" />}
       </div>
       {children && (
         <ul

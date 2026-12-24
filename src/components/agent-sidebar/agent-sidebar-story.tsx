@@ -54,6 +54,7 @@ export function AgentSidebarStory() {
         >
           <MachineSection
             name="This computer"
+            online
             trailing={<LocalModelChip name="Qwen3.8" vendor="qwen" />}
           >
             <ProjectGroup
@@ -133,7 +134,7 @@ export function AgentSidebarStory() {
               />
             </ProjectGroup>
           </MachineSection>
-          <MachineSection name="studio-mac" kind="remote">
+          <MachineSection name="studio-mac" kind="remote" online>
             <ul>
               <AgentRow
                 {...agentProps('deploy')}

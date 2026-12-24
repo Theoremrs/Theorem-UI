@@ -7,8 +7,8 @@ import {
   MachineSection,
   ProjectGroup,
   StartedRow,
-  contextTone,
 } from './agent-sidebar'
+import { contextTone } from '@/components/organize/thread-row-bands'
 
 afterEach(cleanup)
 
@@ -43,13 +43,15 @@ describe('agent sidebar', () => {
       </ul>,
     )
     const [full, bare] = container.querySelectorAll('[data-slot=agent-row]')
-    expect(text(full?.querySelector('[data-slot=agent-status]'))).toBe(
+    expect(text(full?.querySelector('[data-slot=thread-status]'))).toBe(
       'Needs you',
     )
-    expect(text(full?.querySelector('p'))).toBe(
-      'GPT · high · 71% of context used · 4m',
+    const facts = '[data-row-band=bottom]'
+    // Waiting on a person is said in words, in the age's place.
+    expect(text(full?.querySelector(facts))).toBe(
+      'GPT·high·71% of context used·Needs you',
     )
-    expect(text(bare?.querySelector('p'))).toBe('GPT')
+    expect(text(bare?.querySelector(facts))).toBe('GPT')
   })
 
   test('a project shows only the git state it has', async () => {
@@ -99,7 +101,7 @@ describe('agent sidebar', () => {
       buttons.find((button) => button.textContent.includes(name))!
     const lit = () =>
       [...container.querySelectorAll('[data-lit] button')].map((button) =>
-        text(button),
+        text(button.querySelector('[data-slot=thread-row-title]') ?? button),
       )
     expect(lit()).toEqual([])
     await act(async () => named('Received').focus())
