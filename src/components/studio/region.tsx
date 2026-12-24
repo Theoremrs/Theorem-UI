@@ -427,7 +427,7 @@ export function StudioRegion({
                 ref={runButton}
                 // A run holds it for a moment; the keyboard's place is not lost to that.
                 focusableWhenDisabled
-                className="h-auto min-h-9 w-full whitespace-normal data-disabled:pointer-events-none data-disabled:opacity-50 pointer-coarse:min-h-11"
+                className="h-auto min-h-9 w-full wrap-anywhere whitespace-normal data-disabled:pointer-events-none data-disabled:opacity-50 pointer-coarse:min-h-11"
                 style={{ ...paintStyle(node.paint), ...textStyle(node.style) }}
                 disabled={arranging || held !== undefined || running || Object.keys(problems).length > 0}
                 onClick={() => void runner.start()}
