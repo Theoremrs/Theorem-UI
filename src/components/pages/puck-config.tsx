@@ -27,6 +27,8 @@ import type { InstanceProps, SettingSpec } from '@/lib/modules/contract'
 import { MISSING_TYPE } from '@/lib/modules/layout'
 import { useWorkAvailable } from '@/components/work/settings'
 import { allModules, useModuleCatalog } from '@/lib/modules/registry'
+import { useStudioPart } from '@/lib/studio/settings'
+import { STUDIO_MODULE } from '@/components/studio/add-to-page'
 import type { ModuleDefinition } from '@/lib/modules/registry'
 import { cn } from '@/lib/utils'
 import { BindingsField, RoutesField } from './connection-fields'
@@ -711,13 +713,15 @@ export function pageConfig(
   // The Work modules stay renderable for pages that hold them; with the
   // tracker off they are just not offered.
   offerWork = true,
+  // Nor is an interface, with interfaces on pages off.
+  offerStudio = true,
 ): Config {
   const components: Record<string, ComponentConfig> = { ...layoutComponents }
   for (const definition of modules)
     components[definition.id] = moduleComponent(definition)
   components[MISSING_TYPE] = missingComponent
   const of = (category: ModuleDefinition['category']) =>
-    modules.filter((m) => m.category === category).map((m) => m.id)
+    modules.filter((m) => m.category === category && (offerStudio || m.id !== STUDIO_MODULE)).map((m) => m.id)
   const installed = of('Installed')
   const composite = of('Composite')
   return {
@@ -767,5 +771,6 @@ export function pageConfig(
 export function usePageConfig(): Config {
   const catalog = useModuleCatalog()
   const work = useWorkAvailable()
-  return useMemo(() => pageConfig(allModules(catalog), work), [catalog, work])
+  const studio = useStudioPart('pages')
+  return useMemo(() => pageConfig(allModules(catalog), work, studio), [catalog, work, studio])
 }

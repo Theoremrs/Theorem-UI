@@ -22,6 +22,8 @@ import { Input } from '@/components/ui/input'
 import { useWorkTracker } from '@/components/work/settings'
 import { grantKey, useModuleGrants } from '@/lib/modules/grants'
 import { useModuleCatalog } from '@/lib/modules/registry'
+import { useStudioPart } from '@/lib/studio/settings'
+import { STUDIO_MODULE } from '@/components/studio/add-to-page'
 import type { ModuleDefinition } from '@/lib/modules/registry'
 import {
   newModuleId,
@@ -249,6 +251,9 @@ function ModuleLibrary({
   const installed = useInstalledModules(client)
   const catalog = useModuleCatalog()
   const vault = catalog.installed
+  // What can be placed: an interface cannot while that is off.
+  const studio = useStudioPart('pages')
+  const builtins = catalog.builtins.filter(({ id }) => studio || id !== STUDIO_MODULE)
   return (
     <>
       <Heading
@@ -265,7 +270,7 @@ function ModuleLibrary({
         Modules
       </Heading>
       <p className="px-2 pb-1 text-xs text-ink-faint-sheet">
-        {catalog.builtins.length} built in
+        {builtins.length} built in
         {vault.length > 0 && `, ${vault.length} in the vault`}
       </p>
       {installed.isPending && <Note>Reading the Modules folder…</Note>}

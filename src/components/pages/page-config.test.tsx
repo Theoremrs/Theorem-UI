@@ -3,6 +3,7 @@ import { Render } from '@puckeditor/core'
 import type { Config } from '@puckeditor/core'
 import { afterEach, expect, test } from 'bun:test'
 import { cleanup, render } from '../../../test/blocks/render'
+import { STUDIO_MODULE } from '@/components/studio/add-to-page'
 import { prepareLayout } from '@/lib/modules/layout'
 import { allModules, builtin, moduleById, registerBuiltin } from '@/lib/modules/registry'
 import type { LayoutData } from '@/lib/modules/contract'
@@ -46,4 +47,13 @@ test('a page replaced by a newer one keeps the modules both have', async () => {
   second!.value = 'kept'
   await rerender(page(pageConfig(allModules()), { ...layout, content: layout.content.slice(1) }))
   expect([...container.querySelectorAll<HTMLInputElement>('input[aria-label=typed]')].map(({ value }) => value)).toEqual(['kept'])
+})
+
+test('S01: with interfaces on pages off, one is not offered, and a page that holds one keeps it', () => {
+  registerBuiltin(builtin({ id: STUDIO_MODULE, label: 'Interface', Component: () => null }))
+  const offered = (config: Config) => config.categories!.theorem!.components as Array<string>
+  expect(offered(pageConfig(allModules(), true, true))).toContain(STUDIO_MODULE)
+  const off = pageConfig(allModules(), true, false)
+  expect(offered(off)).toEqual(offered(pageConfig(allModules(), true, true)).filter((id) => id !== STUDIO_MODULE))
+  expect(off.components[STUDIO_MODULE]).toBeDefined()
 })
