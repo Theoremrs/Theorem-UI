@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { pageCapabilities } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
-import { typingRule } from './page-typing'
+import { mayMakeBlock, typingRule } from './page-typing'
 
 const capabilities = pageCapabilities(registrationJson)
 const rule = (text: string, typed: string, kind = 'paragraph', caret = text.length) =>
@@ -71,5 +71,26 @@ describe('what typing at the start of a line makes of it', () => {
 
   test('a mark typed in pairs (**bold**) is not a block rule', () => {
     expect(rule('a **b*', '*')).toBeNull()
+  })
+})
+
+describe('which keys the page is written for before they are read', () => {
+  // Every key written to the page as it is typed is one change of its own (190 bytes for a letter) and one
+  // more for the server to admit; only a key that can complete a marker needs what was typed before it.
+  test('a letter, a digit or a punctuation mark that completes no marker is typed without writing the page', () => {
+    for (const key of ['a', 'Z', '7', '#', '.', ')', '>', '*', '[', ']', '_', '~']) expect(mayMakeBlock(key, 0)).toBe(false)
+  })
+
+  test('a space, a hyphen, a backtick and Enter near the start of a line may complete one', () => {
+    for (const key of [' ', '-', '`', 'Enter']) expect(mayMakeBlock(key, 2)).toBe(true)
+  })
+
+  test('far from the start of the line nothing is a marker, so the page is not written for it either', () => {
+    for (const key of [' ', '-', '`', 'Enter']) expect(mayMakeBlock(key, 120)).toBe(false)
+  })
+
+  test('a caret that cannot be read is asked about the page as before', () => {
+    expect(mayMakeBlock(' ', null)).toBe(true)
+    expect(mayMakeBlock('a', null)).toBe(false)
   })
 })

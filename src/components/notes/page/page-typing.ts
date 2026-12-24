@@ -49,6 +49,21 @@ const FENCE_LINE = /^```([\w+#.-]*)$/u
 const styled = (attrs: Readonly<Record<string, unknown>> | undefined) =>
   attrs?.style === 'bullet' ? { ...attrs, style: 'unordered' } : attrs
 
+/** The longest a marker and its language word can be before the caret: `#######`, `[ ] `, a fence and a language name. */
+const MARKER_REACH = 40
+
+/**
+ * Whether a key can make a block of its line, so that what was typed before it must be in the page to be read.
+ * Only a space, a hyphen, a backtick or Enter completes a marker (`# `, `1. `, `---`, ```` ``` ````), and only near
+ * the start of the line. Any other key is typed without writing the page: a write for every key is a change of
+ * its own for the device to keep and the server to admit, 190 bytes for one letter. `caret` is the offset in the
+ * block's text, null when it cannot be read.
+ */
+export function mayMakeBlock(key: string, caret: number | null): boolean {
+  if (key !== ' ' && key !== '-' && key !== '`' && key !== 'Enter') return false
+  return caret === null || caret <= MARKER_REACH
+}
+
 /** What typing `typed` at `caret` of this block makes of it, or null for ordinary typing. */
 export function typingRule(input: TypingInput): TypingRule | null {
   const { text, caret, typed, kind, capabilities } = input
@@ -128,7 +143,8 @@ export function usePageTyping({
       if (!doc || event.defaultPrevented) return
       if (event.key.length !== 1 && event.key !== 'Enter') return
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      // What the person typed a moment ago is in the page before it is read.
+      // Only a key that can complete a marker needs what was typed a moment ago in the page.
+      if (!mayMakeBlock(event.key, bindingRef.current?.caret()?.index ?? null)) return
       bindingRef.current?.flush()
       const selection = controller.captureSelection()
       if (selection?.kind !== 'caret') return
