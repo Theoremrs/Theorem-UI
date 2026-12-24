@@ -102,6 +102,22 @@ function settingField(setting: SettingSpec): Field {
   }
 }
 
+/**
+ * How a module of each type is drawn, one function for good. The config is built again
+ * whenever the catalog changes or a check comes back, and a new function is a new component
+ * to React: every module on the page would be drawn afresh, and what was typed in it lost.
+ */
+const moduleRenders = new Map<string, ComponentConfig['render']>()
+function moduleRender(type: string): ComponentConfig['render'] {
+  const known = moduleRenders.get(type)
+  if (known) return known
+  const drawn: ComponentConfig['render'] = ({ puck, editMode: _, ...props }) => (
+    <ModuleInstance type={type} props={props} arranging={isArranging(puck)} />
+  )
+  moduleRenders.set(type, drawn)
+  return drawn
+}
+
 /** A module as a Puck component: its settings as fields, its wiring too. */
 function moduleComponent(definition: ModuleDefinition): ComponentConfig {
   const fields: Fields = { title: { type: 'text', label: 'Title' } }
@@ -139,13 +155,7 @@ function moduleComponent(definition: ModuleDefinition): ComponentConfig {
     label: definition.label,
     fields,
     defaultProps,
-    render: ({ puck, editMode: _, ...props }) => (
-      <ModuleInstance
-        type={definition.id}
-        props={props}
-        arranging={isArranging(puck)}
-      />
-    ),
+    render: moduleRender(definition.id),
   }
 }
 
@@ -681,6 +691,21 @@ const missingComponent: ComponentConfig = {
 }
 
 /** The page's Puck config, for these modules. */
+/** The page itself, one function for good, as a module's is (`moduleRender`). */
+const drawRoot = ({
+  children,
+  fill,
+  frames,
+}: {
+  children?: ReactNode
+  fill?: unknown
+  frames?: unknown
+}) => (
+  <PageRoot fill={fill === true} flush={frames === 'flush'}>
+    {children}
+  </PageRoot>
+)
+
 export function pageConfig(
   modules: ReadonlyArray<ModuleDefinition>,
   // The Work modules stay renderable for pages that hold them; with the
@@ -715,19 +740,7 @@ export function pageConfig(
           ],
         },
       },
-      render: ({
-        children,
-        fill,
-        frames,
-      }: {
-        children?: ReactNode
-        fill?: unknown
-        frames?: unknown
-      }) => (
-        <PageRoot fill={fill === true} flush={frames === 'flush'}>
-          {children}
-        </PageRoot>
-      ),
+      render: drawRoot,
     },
     categories: {
       layout: { title: 'Layout', components: [...LAYOUT_TYPES] },
