@@ -7,6 +7,7 @@
 // by itself: not a drag, a hover, a mount, a design change or a restore.
 import { createStore } from 'zustand/vanilla'
 import type { ProgramRunReceipt, ProgramValueRef } from '@/lib/program/contracts'
+import { mediaValue, mixedValue, publishedValue } from '@/lib/program/media-contracts'
 import type { Control } from './contract'
 import { isNative, takesValue, valueProblem } from './contract'
 
@@ -108,7 +109,11 @@ export function shownOutput(control: Control, result: RunResult | undefined): Sh
     result.receipt.inspections[target.nodeId]?.outputs
   if (!outputs) return { kind: 'missing' }
   if (outputs.storage === 'spilled') return { kind: 'summary', summary: outputs.summary }
-  const value = at(outputs.value, target.port)
+  const direct =
+    mediaValue(outputs.value) || mixedValue(outputs.value) || publishedValue(outputs.value)
+      ? outputs.value
+      : undefined
+  const value = at(outputs.value, target.port) ?? direct
   const picked = target.pick === undefined ? value : at(value, target.pick)
   return picked === undefined ? { kind: 'missing' } : { kind: 'value', value: picked }
 }

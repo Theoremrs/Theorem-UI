@@ -11,7 +11,11 @@ import { useOpenMode } from '@/components/shell/modes'
 import type { RendererProps } from './artifact-registry'
 import { CropEditor } from './crop-editor'
 import { ArtifactPlacement, useArtifactView } from './artifact-view'
-import { ImageFileButton, MediaImage } from '@/components/program/media-image'
+import {
+  ImageFileButton,
+  MediaImage,
+  PrintImages,
+} from '@/components/program/media-image'
 import { Button } from '@/components/ui/button'
 import {
   bindSlot,
@@ -23,6 +27,8 @@ import {
 import type { MixedSlot, SlotEdit } from '@/lib/program/media-api'
 import { useReuseImage } from '@/lib/program/reuse'
 import { describeError } from '@/lib/theorem/client'
+
+export { PrintImages }
 
 type SlotChange = Omit<SlotEdit, 'expectedRevision'>
 
@@ -202,31 +208,6 @@ function Slot({
       <Failure error={upload.error ?? reuse.error} />
     </li>
   )
-}
-
-/** The print's images as they are now, each slot drawn as cropped. */
-export function PrintImages({ artifactId }: { artifactId: string }) {
-  const found = useMixedArtifact(artifactId)
-  if (found.error)
-    return (
-      <p role="alert" className="text-xs text-destructive">
-        Could not open this artifact. {describeError(found.error)}
-      </p>
-    )
-  if (!found.data)
-    return (
-      <p role="status" className="text-xs text-ink-faint">
-        Opening the artifact
-      </p>
-    )
-  return Object.values(found.data.mediaSlots).map((slot) => (
-    <MediaImage
-      key={slot.slotId}
-      assetId={slot.assetId}
-      crop={slot.crop}
-      alt={slot.prompt || `Image in slot ${slot.slotId}`}
-    />
-  ))
 }
 
 /** The editable print: its current revision, read from Theorem, with its slots. */

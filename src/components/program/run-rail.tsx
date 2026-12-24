@@ -64,15 +64,16 @@ async function authorizeAndRun(client: QueryClient) {
   if (!program) return
   // Authorization waits on Theorem; a graph closed meanwhile does not run.
   const still = sameDocument()
+  const options = openRunOptions()
   try {
-    let authorization = await programAuthorization(program)
+    let authorization = await programAuthorization(program, options)
     if (!authorization) {
-      await requestApproval(program)
+      await requestApproval(program, options)
       // Within a grant, filing the request is what authorizes the run.
-      authorization = await programAuthorization(program)
+      authorization = await programAuthorization(program, options)
     }
     if (!still()) return
-    if (authorization) await startProgramRun(openRunOptions(), authorization)
+    if (authorization) await startProgramRun(options, authorization)
     else setRunFailure('This program needs your approval before it runs.')
   } catch (failure) {
     if (still()) setRunFailure(describeError(failure))

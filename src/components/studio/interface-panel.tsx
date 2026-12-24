@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { pointAt } from '@/components/chat/composer-picks'
 import { useProgramDoc } from '@/lib/program/store'
 import { exposables, nodeLabel, startingWith } from '@/lib/studio/expose'
-import { bindingsOf, makeInterface } from '@/lib/studio/interface'
+import { bindingsOf, defaultChoice, makeInterface } from '@/lib/studio/interface'
 import type { StudioInterface } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
 import type { PickPlace } from '@/lib/studio/picks'
@@ -94,11 +94,7 @@ function OpenInterface({ record, id, base, held }: { record: string; id: string;
     const made = makeInterface(
       program.name || 'Interface',
       { record, content },
-      first.map((one) =>
-        one.kinds[0] === 'output'
-          ? { ...one, kind: 'output' as const }
-          : { ...one, kind: 'number' as const, limits: { min: 0, max: 100, step: 1 }, initial: 0 },
-      ),
+      first.map(defaultChoice),
     )
     const next = createSession(id, { held: made }, studioInterfaces.current)
     // Kept from the start: closing the panel now would otherwise lose it.

@@ -10,7 +10,8 @@ import {
   declaredParameters,
   formatDisplayLabel,
 } from '@/lib/program/parameters'
-import type { ControlKind, ControlTarget, Limits } from './contract'
+import type { Parameter } from '@/lib/program/parameters'
+import type { Control, ControlKind, ControlTarget, Limits } from './contract'
 
 /** Something on a graph that an interface can hold a control for. */
 export interface Exposable {
@@ -21,6 +22,7 @@ export interface Exposable {
   kinds: ReadonlyArray<ControlKind>
   target: ControlTarget
   limits?: Limits
+  initial?: Control['initial']
 }
 
 /** Something a person may look for here, and why it cannot be a control of a run. */
@@ -121,10 +123,83 @@ const VALUE_KINDS: ReadonlyArray<ControlKind> = [
 ]
 
 /**
- * What a graph's nodes offer an interface. Only a QuickJS cell is known to read
- * a run's `inputs` and `tweaks` by field, so only its fields are offered as
- * values of a run. What another node declares is part of the saved graph, and
- * says so instead of being offered and then ignored.
+ * External blocks whose engine adapters read `ctx.tweak` in both quoting (`plan_effect`)
+ * and execution (`programmable_graph_artifacts.rs`). Other blocks keep their declared
+ * parameters in the saved graph definition so Studio never offers a control that is ignored.
+ */
+const TWEAKABLE_PARAMETERS: Readonly<Record<string, ReadonlySet<string>>> = {
+  'theorem.media.image_generate': new Set(['prompt', 'model_id', 'aspect_ratio']),
+  'theorem.media.image_edit': new Set(['prompt', 'model_id']),
+  'theorem.spatial.observe_subject': new Set(['labelPrefix']),
+  'theorem.spatial.fuse_rig': new Set([
+    'targetSituation',
+    'cameraOrbitDeg',
+    'focalLengthMm',
+    'width',
+    'height',
+    'poseSourceIndex',
+  ]),
+  'theorem.spatial.condition_image': new Set([
+    'prompt',
+    'modelId',
+    'conditioningMode',
+    'depthAsReference',
+    'depthConsentBasis',
+    'controlChannel',
+    'controlContextScale',
+    'numInferenceSteps',
+    'trueCfgScale',
+    'seed',
+  ]),
+}
+
+function exposableParameter(
+  node: ProgramNode,
+  parameter: Parameter,
+): Pick<Exposable, 'kinds' | 'limits' | 'initial'> | undefined {
+  const raw = node.parameters?.[parameter.name] ?? parameter.defaultValue
+  if (parameter.control === 'combo' && parameter.options.length > 0)
+    return {
+      kinds: ['choice'],
+      limits: { options: parameter.options },
+      initial:
+        typeof raw === 'string' && parameter.options.includes(raw)
+          ? raw
+          : parameter.options[0],
+    }
+  if (parameter.control === 'number') {
+    const limits: Limits = {
+      ...(parameter.minimum !== undefined && { min: parameter.minimum }),
+      ...(parameter.maximum !== undefined && { max: parameter.maximum }),
+      ...(parameter.step !== undefined && { step: parameter.step }),
+    }
+    return {
+      kinds: ['number'],
+      ...(Object.keys(limits).length > 0 && { limits }),
+      initial:
+        typeof raw === 'number' && Number.isFinite(raw)
+          ? raw
+          : (parameter.minimum ?? 0),
+    }
+  }
+  if (parameter.control === 'toggle')
+    return {
+      kinds: ['boolean'],
+      initial: typeof raw === 'boolean' ? raw : false,
+    }
+  if (parameter.control === 'text' || parameter.control === 'textarea')
+    return {
+      kinds: ['text'],
+      initial: typeof raw === 'string' ? raw : '',
+    }
+  return undefined
+}
+
+/**
+ * What a graph's nodes offer an interface. QuickJS cells read a run's `inputs` and
+ * `tweaks` by field, and verified external adapters read their declared tweakable
+ * parameters in both quoting and execution. Anything else stays in the saved graph
+ * and says so instead of being offered and then ignored.
  */
 export function exposables(program: ProgramDefinition): {
   offered: Array<Exposable>
@@ -163,14 +238,38 @@ export function exposables(program: ProgramDefinition): {
           target: { kind: 'runTweak', nodeId: node.id, field },
         })
     }
-    for (const parameter of declaredParameters(node))
-      withheld.push({
-        key: `${node.id}/parameter/${parameter.name}`,
-        nodeId: node.id,
-        label: parameter.title,
-        reason: 'definition',
-        source: node.id,
-      })
+    const tweakable = TWEAKABLE_PARAMETERS[node.block_id]
+    for (const parameter of declaredParameters(node)) {
+      const mapped = tweakable?.has(parameter.name)
+        ? exposableParameter(node, parameter)
+        : undefined
+      if (mapped) {
+        const wire = program.edges.find(
+          (edge) => edge.to_node === node.id && edge.to_port === parameter.name,
+        )
+        const at = {
+          key: `${node.id}/tweak/${parameter.name}`,
+          nodeId: node.id,
+          label: parameter.title,
+        }
+        if (wire)
+          withheld.push({ ...at, reason: 'wired', source: wire.from_node })
+        else
+          offered.push({
+            ...at,
+            ...mapped,
+            target: { kind: 'runTweak', nodeId: node.id, field: parameter.name },
+          })
+      } else {
+        withheld.push({
+          key: `${node.id}/parameter/${parameter.name}`,
+          nodeId: node.id,
+          label: parameter.title,
+          reason: 'definition',
+          source: node.id,
+        })
+      }
+    }
     const returned =
       code?.runtime === 'quick_js' && code.source
         ? readFields(code.source).returned
@@ -238,7 +337,10 @@ export function bindingProblems(
       ]
     const field = 'field' in target ? target.field : ''
     const wired = withheld.some(
-      (one) => one.reason === 'wired' && one.key === `${target.nodeId}/input/${field}`,
+      (one) =>
+        one.reason === 'wired' &&
+        (one.key === `${target.nodeId}/input/${field}` ||
+          one.key === `${target.nodeId}/tweak/${field}`),
     )
     return [
       wired

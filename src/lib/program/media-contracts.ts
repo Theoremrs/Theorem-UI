@@ -66,6 +66,7 @@ export type EffectQuote = {
   inputs: Array<{ role: string; assetId?: string; fromNode?: string }>
   maxCostMicroUsd: number | null
   billable: boolean
+  requestDigest?: string
 }
 
 export type ProgramOutput = {

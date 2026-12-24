@@ -444,17 +444,25 @@ export type ProgramAuthorization = {
 }
 
 /** The durable approval a run of this exact program would be admitted with, if any. */
-export const programAuthorization = (program: ProgramDefinition) =>
+export const programAuthorization = (
+  program: ProgramDefinition,
+  options?: Record<string, unknown>,
+) =>
   read<{ authorization: ProgramAuthorization | null }>({
     action: 'authorization',
     program,
+    ...(options ? { options } : {}),
   }).then((answer) => answer.authorization)
 
 /** File, or find, the request a person approves before this exact program runs. */
-export const requestApproval = (program: ProgramDefinition) =>
+export const requestApproval = (
+  program: ProgramDefinition,
+  options?: Record<string, unknown>,
+) =>
   apply<{ proposal_id: string; created: boolean }>({
     action: 'request_approval',
     program,
+    ...(options ? { options } : {}),
   })
 
 export type AgencyProposalRow = {

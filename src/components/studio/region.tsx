@@ -6,6 +6,8 @@ import { useId, useMemo, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { Input } from '@/components/coss/input'
+import { MediaImage, PrintImages } from '@/components/program/media-image'
+import { mediaValue, mixedValue } from '@/lib/program/media-contracts'
 import {
   NumberField,
   NumberFieldDecrement,
@@ -76,7 +78,23 @@ function sizeStyle(
 }
 
 /** A value as a person reads it. */
-function Value({ value }: { value: unknown }) {
+function Value({ value, label }: { value: unknown; label?: string }) {
+  const mixed = mixedValue(value)
+  if (mixed)
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-1">
+        {mixed.title && (
+          <span className="truncate text-xs text-ink">
+            {mixed.title}
+            {mixed.revision !== undefined && `, revision ${mixed.revision}`}
+          </span>
+        )}
+        <PrintImages artifactId={mixed.artifactId} />
+      </div>
+    )
+  const media = mediaValue(value)
+  if (media)
+    return <MediaImage assetId={media.assetId} alt={media.prompt ?? label ?? 'Generated image'} />
   if (typeof value === 'number')
     return <>{Number.isInteger(value) ? value : Number(value.toPrecision(8))}</>
   if (typeof value === 'string') return <>{value}</>
@@ -112,10 +130,10 @@ function Output({
       {shown.kind === 'missing' && (
         <span className="text-ink-muted">The run left nothing here.</span>
       )}
-      {shown.kind === 'summary' && <Value value={shown.summary} />}
+      {shown.kind === 'summary' && <Value value={shown.summary} label={label} />}
       {shown.kind === 'value' && (
-        <span className={cn('min-w-0', stale && 'text-ink-muted')}>
-          <Value value={shown.value} />
+        <span className={cn('min-w-0', (mediaValue(shown.value) || mixedValue(shown.value)) && 'w-full', stale && 'text-ink-muted')}>
+          <Value value={shown.value} label={label} />
           {control.unit && ` ${control.unit}`}
         </span>
       )}

@@ -287,7 +287,7 @@ function ExposeRow({ one, onAdd }: { one: Exposable; onAdd: (kind: ControlKind, 
   const [choices, setChoices] = useState('')
   if (one.kinds.length === 1)
     return (
-      <Button size="sm" variant="outline" onClick={() => onAdd(one.kinds[0]!)}>
+      <Button size="sm" variant="outline" onClick={() => onAdd(one.kinds[0]!, one.limits)}>
         Expose
       </Button>
     )
@@ -380,7 +380,13 @@ export function ExposeList({
                   one={one}
                   onAdd={(kind, limits) =>
                     session.apply((now) =>
-                      addControl(now, { label: one.label, kind, limits, target: one.target }),
+                      addControl(now, {
+                        label: one.label,
+                        kind,
+                        limits,
+                        ...(one.initial !== undefined && { initial: one.initial }),
+                        target: one.target,
+                      }),
                     )
                   }
                 />

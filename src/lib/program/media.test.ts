@@ -16,6 +16,8 @@ import {
   forkProgram,
   issueGrant,
   loadProgram,
+  programAuthorization,
+  requestApproval,
   runPointer,
 } from './api'
 import type { CatalogEntry, ProgramDefinition } from './contracts'
@@ -508,4 +510,26 @@ test('a fork is the program, whether or not the server leaves its result around 
   expect(await fork()).toEqual(copy as never)
   answer = { Err: { code: 'fork_refused', message: 'This cannot be forked.' } }
   await expect(fork()).rejects.toThrow('This cannot be forked.')
+})
+
+test('programAuthorization and requestApproval forward option-scoped tweaks when given', async () => {
+  fake = installMediaFake({
+    tools: {
+      authorization: () => ({ authorization: null }),
+      request_approval: () => ({ proposal_id: 'proposal-opt', created: true }),
+    },
+  })
+  const program = starter('authorization_commit')
+  const options = { tweaks: { generate: { prompt: 'A quiet stone courtyard' } } }
+  await programAuthorization(program)
+  await programAuthorization(program, options)
+  await requestApproval(program)
+  await requestApproval(program, options)
+
+  const calls = fake.calls.filter((call) => call.path.endsWith('/call'))
+  expect(calls).toHaveLength(4)
+  expect(calls[0]!.body).not.toHaveProperty('options')
+  expect(calls[1]!.body.options).toEqual(options)
+  expect(calls[2]!.body).not.toHaveProperty('options')
+  expect(calls[3]!.body.options).toEqual(options)
 })

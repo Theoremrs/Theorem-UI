@@ -233,6 +233,26 @@ export function newInterface(
 /** What a person chose for each thing they exposed. */
 export type Chosen = Exposable & { kind: ControlKind; limits?: Limits; initial?: Control['initial'] }
 
+/** The default control shape for an exposed graph field when making a first interface. */
+export function defaultChoice(one: Exposable): Chosen {
+  const first = one.kinds[0] ?? 'text'
+  if (first === 'output') return { ...one, kind: 'output' }
+  if (one.kinds.length === 1) {
+    return {
+      ...one,
+      kind: first,
+      ...(one.limits !== undefined && { limits: one.limits }),
+      ...(one.initial !== undefined && { initial: one.initial }),
+    }
+  }
+  return {
+    ...one,
+    kind: 'number',
+    limits: one.limits ?? { min: 0, max: 100, step: 1 },
+    initial: one.initial ?? 0,
+  }
+}
+
 /**
  * A working panel for what was chosen: its inputs, one action that runs the
  * graph, and its results.

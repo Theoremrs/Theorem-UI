@@ -3,7 +3,7 @@ import type { ProgramDefinition, ProgramNode, ProgramRunReceipt } from '@/lib/pr
 import { BINDINGS_SCHEMA, studioBindings, valueProblem } from './contract'
 import { designText, editLayer, findLayer, readDesign, shiftLayer } from './design'
 import { bindingProblems, exposables, readFields, startingWith } from './expose'
-import { bindingsOf, makeInterface, removeControl } from './interface'
+import { bindingsOf, defaultChoice, makeInterface, removeControl } from './interface'
 import type { StudioInterface } from './interface'
 import { compilePlan, drawnControls, undrawnControls } from './plan'
 import { createRunner, isStale, shownOutput } from './runner'
@@ -131,6 +131,173 @@ describe('what a graph offers', () => {
       'node_missing',
       'node_missing',
     ])
+  })
+
+  test('external blocks offer their verified tweakable declared parameters and withhold wired or non-tweakable ones', () => {
+    const mediaProgram = {
+      name: 'Image to mixed artifact',
+      nodes: [
+        {
+          id: 'generate',
+          block_id: 'theorem.media.image_generate',
+          kind: 'sink',
+          effect: 'external',
+          bypassed: false,
+          muted: false,
+          parameters: { prompt: 'A sunlit courtyard', model_id: 'google/gemini-2.5-flash-image', aspect_ratio: '4:3' },
+          contract: {
+            id: 'contract:theorem.media.image_generate',
+            name: 'Generate Image',
+            version: '1.0.0',
+            description: '',
+            capabilities: [
+              {
+                name: 'image_generate',
+                description: '',
+                has_side_effects: true,
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    prompt: { type: 'string', title: 'Prompt', default: '', 'x-control': 'textarea' },
+                    model_id: {
+                      type: 'string',
+                      title: 'Model',
+                      enum: ['google/gemini-2.5-flash-image', 'openai/gpt-5-image'],
+                      default: 'google/gemini-2.5-flash-image',
+                    },
+                    aspect_ratio: { type: 'string', title: 'Aspect ratio', enum: ['1:1', '4:3'], default: '4:3' },
+                  },
+                },
+              },
+            ],
+          },
+          inputs: [{ id: 'prompt', shape_id: 'theorem.text.v1' }],
+          outputs: [{ id: 'asset', shape_id: 'theorem.media.asset.v1' }],
+        },
+        {
+          id: 'artifact',
+          block_id: 'theorem.artifact.compose_mixed',
+          kind: 'sink',
+          effect: 'advisory',
+          bypassed: false,
+          muted: false,
+          parameters: { title: 'Visual study' },
+          contract: {
+            id: 'contract:compose_mixed',
+            name: 'Compose Mixed',
+            version: '1.0.0',
+            description: '',
+            capabilities: [
+              {
+                name: 'compose',
+                description: '',
+                has_side_effects: false,
+                input_schema: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string', title: 'Title', default: 'Visual study' },
+                  },
+                },
+              },
+            ],
+          },
+          inputs: [{ id: 'media', shape_id: 'theorem.media.asset.v1' }],
+          outputs: [{ id: 'artifact', shape_id: 'theorem.artifact.mixed.v1' }],
+        },
+      ],
+      edges: [{ id: 'e1', from_node: 'generate', from_port: 'asset', to_node: 'artifact', to_port: 'media' }],
+      metadata: {},
+    } as unknown as ProgramDefinition
+
+    const { offered, withheld } = exposables(mediaProgram)
+    const prompt = offered.find((one) => one.key === 'generate/tweak/prompt')
+    const model = offered.find((one) => one.key === 'generate/tweak/model_id')
+    const ratio = offered.find((one) => one.key === 'generate/tweak/aspect_ratio')
+    expect(prompt).toMatchObject({
+      label: 'Prompt',
+      kinds: ['text'],
+      initial: 'A sunlit courtyard',
+      target: { kind: 'runTweak', nodeId: 'generate', field: 'prompt' },
+    })
+    expect(model).toMatchObject({
+      label: 'Model',
+      kinds: ['choice'],
+      limits: { options: ['google/gemini-2.5-flash-image', 'openai/gpt-5-image'] },
+      initial: 'google/gemini-2.5-flash-image',
+      target: { kind: 'runTweak', nodeId: 'generate', field: 'model_id' },
+    })
+    expect(ratio).toMatchObject({
+      label: 'Aspect ratio',
+      kinds: ['choice'],
+      limits: { options: ['1:1', '4:3'] },
+      initial: '4:3',
+    })
+    // Non-tweakable blocks stay withheld as graph definition parameters.
+    expect(withheld).toContainEqual(
+      expect.objectContaining({ key: 'artifact/parameter/title', reason: 'definition', source: 'artifact' }),
+    )
+
+    // defaultChoice preserves real kind, limits, and initial from node parameters.
+    const made = makeInterface('Image to mixed artifact', PROGRAM, offered.map(defaultChoice))
+    expect(made.controls.find((c) => c.id === 'prompt')).toMatchObject({ kind: 'text', initial: 'A sunlit courtyard' })
+    expect(made.controls.find((c) => c.id === 'model')).toMatchObject({
+      kind: 'choice',
+      limits: { options: ['google/gemini-2.5-flash-image', 'openai/gpt-5-image'] },
+      initial: 'google/gemini-2.5-flash-image',
+    })
+
+    // Wiring `prompt` moves it from offered into withheld (reason: 'wired').
+    const wiredProgram: ProgramDefinition = {
+      ...mediaProgram,
+      edges: [
+        ...mediaProgram.edges,
+        { id: 'e2', from_node: 'upstream', from_port: 'text', to_node: 'generate', to_port: 'prompt' },
+      ],
+    }
+    const afterWire = exposables(wiredProgram)
+    expect(afterWire.offered.map((one) => one.key)).not.toContain('generate/tweak/prompt')
+    expect(afterWire.withheld).toContainEqual(
+      expect.objectContaining({ key: 'generate/tweak/prompt', reason: 'wired', source: 'upstream' }),
+    )
+    expect(bindingProblems(made.controls, wiredProgram)).toContainEqual(
+      expect.objectContaining({ controlId: 'prompt', code: 'wired' }),
+    )
+  })
+
+  test('shownOutput reads direct media and mixed artifact values on runOutput controls', () => {
+    const assetControl = {
+      id: 'generateResult',
+      node: 'generateResult-layer',
+      kind: 'output' as const,
+      target: { kind: 'runOutput' as const, nodeId: 'generate', port: 'asset' },
+    }
+    const mediaPayload = { assetId: 'asset:sha256:abc', mediaType: 'image/png', prompt: 'Courtyard' }
+    const receipt = {
+      run_id: 'run-media',
+      receipt_id: 'program-receipt:media',
+      inspections: {
+        generate: {
+          node_id: 'generate',
+          outputs: { storage: 'inline', value: mediaPayload },
+          pinned: false,
+          stale: false,
+        },
+      },
+    } as unknown as ProgramRunReceipt
+    expect(shownOutput(assetControl, { runId: 'run-media', values: {}, receipt })).toEqual({
+      kind: 'value',
+      value: mediaPayload,
+    })
+    // Still returns missing for an arbitrary object lacking the named port.
+    const emptyReceipt = {
+      ...receipt,
+      inspections: {
+        generate: { node_id: 'generate', outputs: { storage: 'inline', value: { other: 1 } }, pinned: false, stale: false },
+      },
+    } as unknown as ProgramRunReceipt
+    expect(shownOutput(assetControl, { runId: 'run-media', values: {}, receipt: emptyReceipt })).toEqual({
+      kind: 'missing',
+    })
   })
 })
 
