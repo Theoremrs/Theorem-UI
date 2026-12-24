@@ -51,9 +51,19 @@ const stateOf = (spec: ControlSpec): ControlState => {
 /** Every registered control, with its value now. */
 export const listControls = (): Array<ControlState> => [...registered.values()].map(stateOf)
 
-// Two frames: React commits the change, then the App draws it.
+// Two frames: React commits the change, then the App draws it. A view that is hidden or
+// scrolled away is drawn none, and its request still has to be answered.
+const UNDRAWN_MS = 400
 const drawn = () =>
-  new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  new Promise<void>((resolve) => {
+    const late = setTimeout(resolve, UNDRAWN_MS)
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        clearTimeout(late)
+        resolve()
+      }),
+    )
+  })
 
 /** A number held to the control's range and step, the values its slider can reach. */
 function reachable(spec: ControlSpec, value: unknown): number {
