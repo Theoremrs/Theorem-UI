@@ -135,6 +135,15 @@ interface Field {
   set: (value: unknown) => void
 }
 
+/**
+ * How wide a number has to be to be read whole, with its buttons: its widest of
+ * now, the least and the most, as the field writes it. A cut number is another number.
+ */
+const numberWidth = (values: ReadonlyArray<number | null | undefined>) => {
+  const widest = Math.max(3, ...values.map((one) => (typeof one === 'number' ? one.toLocaleString().length : 0)))
+  return `calc(${Math.min(widest, 14)}ch + 5.75rem)`
+}
+
 /** The control for a value: a slider with its number where both ends are known. */
 function ValueControl({ control, id, labelId, label, value, problem, disabled, set }: Field) {
   const { kind, limits } = control
@@ -164,7 +173,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
         <NumberField
           id={id}
           size="sm"
-          className={ranged ? 'w-28 shrink-0' : 'min-w-0 flex-1'}
+          className={ranged ? 'w-auto max-w-full shrink-0' : 'min-w-0 flex-1'}
           value={number}
           min={limits?.min}
           max={limits?.max}
@@ -172,7 +181,7 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
           disabled={disabled}
           onValueChange={set}
         >
-          <NumberFieldGroup>
+          <NumberFieldGroup style={ranged ? { width: numberWidth([number, limits.min, limits.max]) } : undefined}>
             <NumberFieldDecrement aria-label={`Lower ${label}`} />
             <NumberFieldInput {...named} className="tabular-nums" />
             <NumberFieldIncrement aria-label={`Raise ${label}`} />

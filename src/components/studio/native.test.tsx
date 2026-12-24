@@ -3,7 +3,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SHAPE, dune, owner } from '../../../test/studio/graphene'
+import { SHAPE, dune, owner, sha } from '../../../test/studio/graphene'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { NativeRefused } from '@/lib/studio/graphene'
 import { addControl, bindingsOf, makeInterface } from '@/lib/studio/interface'
@@ -158,4 +158,40 @@ test('an input is bound by its own address, told apart from others of its name',
     limits: { min: 0, max: 3488 },
     target: { kind: 'nativeInput', documentId: 'graphene.dunes', nodeId: '18', inputIndex: 2, schema: SHAPE },
   })
+})
+
+test('S09: an input that changed shape is out of use until the person binds it again, as the same control', async () => {
+  const session = createSession('one', { held: landscape() }, interfaceStore())
+  // The same address now takes a point.
+  const reshaped = sha('point')
+  doc.move([dune('17', 500), dune('18', [3, 4], { kind: 'dvec2', schema: reshaped })])
+  function Both() {
+    const held = useStore(session.store).held
+    return (
+      <>
+        <Shown held={held} />
+        <DrawingTools held={held} session={session} />
+      </>
+    )
+  }
+  const { container } = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Both />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => button(container, 'Bind again Dune 2 Y'))
+  expect(container.textContent).toContain('This input changed shape since it was bound. Bind it again to use it.')
+  expect(doc.calls).not.toContain('preview')
+  const before = session.store.getState().held
+  await press(container, 'Bind again Dune 2 Y')
+  const after = session.store.getState().held
+  expect(after.controls.map(({ id }) => id)).toEqual(before.controls.map(({ id }) => id))
+  expect(after.design).toEqual(before.design)
+  const bound = (held: StudioInterface) => held.controls.find(({ target }) => target.kind === 'nativeInput')
+  expect(bound(after)).toMatchObject({ kind: 'point', target: { nodeId: '18', inputIndex: 2, schema: reshaped } })
+  await waitFor(() => container.querySelector('[aria-label="Dune height X"]') ?? container.querySelectorAll('input[inputmode]').length === 2)
+  expect(container.textContent).not.toContain('Bind it again to use it.')
+  // One step, which one undo takes back.
+  await act(async () => session.undo())
+  expect(bound(session.store.getState().held)).toEqual(bound(before))
 })

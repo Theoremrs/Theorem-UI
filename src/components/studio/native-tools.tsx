@@ -6,10 +6,10 @@ import { useId, useMemo, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Section } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
-import type { ControlKind, Limits } from '@/lib/studio/contract'
+import type { Control, ControlKind, Limits } from '@/lib/studio/contract'
 import { documentIdOf } from '@/lib/studio/graphene'
 import type { NativeInput } from '@/lib/studio/graphene'
-import { addControl } from '@/lib/studio/interface'
+import { addControl, patchControl } from '@/lib/studio/interface'
 import type { StudioInterface } from '@/lib/studio/interface'
 import { nativeDocuments } from '@/lib/studio/native'
 import type { Session } from '@/lib/studio/session'
@@ -117,16 +117,15 @@ export function DrawingTools({ held, session }: { held: StudioInterface; session
             name={name}
             inputs={data.inputs}
             held={held}
-            onAdd={(label, kind, one) => {
-              session.apply((now) =>
-                addControl(now, {
-                  label,
-                  kind,
-                  limits: limitsOf(one),
-                  ...(one.unit && { unit: one.unit }),
-                  target: { kind: 'nativeInput', engine: 'graphene', documentId: name, nodeId: one.nodeId, inputIndex: one.inputIndex, schema: one.schema },
-                }),
-              )
+            onBind={(label, kind, one, bound) => {
+              const wanted = {
+                kind,
+                limits: limitsOf(one),
+                unit: one.unit || undefined,
+                target: { kind: 'nativeInput' as const, engine: 'graphene' as const, documentId: name, nodeId: one.nodeId, inputIndex: one.inputIndex, schema: one.schema },
+              }
+              // Bound again, it is still the same control: its place, its words and its id stay.
+              session.apply((now) => (bound ? patchControl(now, bound.id, wanted) : addControl(now, { label, ...wanted })))
               void client.invalidateQueries({ queryKey: studioKeys.drawing(name) })
             }}
           />
@@ -140,12 +139,13 @@ function InputList({
   name,
   inputs,
   held,
-  onAdd,
+  onBind,
 }: {
   name: string
   inputs: ReadonlyArray<NativeInput>
   held: StudioInterface
-  onAdd: (label: string, kind: ControlKind, one: NativeInput) => void
+  /** Binds an input: as a new control, or as the one it was `bound` to in another shape. */
+  onBind: (label: string, kind: ControlKind, one: NativeInput, bound?: Control) => void
 }) {
   const find = useId()
   const [text, setText] = useState('')
@@ -160,24 +160,32 @@ function InputList({
       <Input id={find} size="sm" type="search" value={text} onChange={(event) => setText(event.currentTarget.value)} />
       <ul aria-label="Inputs of the drawing" className="flex flex-col gap-2">
         {found.slice(0, MOST_SHOWN).map(({ one, kind, label }) => {
-          const used = held.controls.some(
+          const bound = held.controls.find(
             ({ target }) => target.kind === 'nativeInput' && target.documentId === name && target.nodeId === one.nodeId && target.inputIndex === one.inputIndex,
           )
           const shared = one.scope !== 'instance'
+          const reshaped = bound?.target.kind === 'nativeInput' && bound.target.schema !== one.schema
           return (
             <li key={`${one.nodeId}/${one.inputIndex}`} className="flex items-center gap-2">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{label}</span>
                 <span className="block truncate text-ink-muted">
-                  {shared ? `Shared by ${one.instances} places, so it is changed in the drawing itself.` : `Now ${said(one.value)}`}
+                  {shared
+                    ? `Shared by ${one.instances} places, so it is changed in the drawing itself.`
+                    : `${reshaped ? 'Changed shape since it was bound. ' : ''}Now ${said(one.value)}`}
                 </span>
               </span>
-              {used ? (
+              {bound && !reshaped ? (
                 <span className="text-ink-muted">In use</span>
               ) : (
                 !shared && (
-                  <Button size="sm" variant="outline" aria-label={`Expose ${label}`} onClick={() => onAdd(label, kind, one)}>
-                    Expose
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`${reshaped ? 'Bind again' : 'Expose'} ${label}`}
+                    onClick={() => onBind(label, kind, one, bound)}
+                  >
+                    {reshaped ? 'Bind again' : 'Expose'}
                   </Button>
                 )
               )}
