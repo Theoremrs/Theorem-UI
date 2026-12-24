@@ -9,6 +9,10 @@ import type {
   Collection,
   CorrectionReceipt,
   FilingReceipt,
+  FilingRule,
+  FilingRuleDocument,
+  FilingRuleEdit,
+  FilingRuleList,
   IndexPolicy,
   IndexView,
   Interpretation,
@@ -47,24 +51,25 @@ export async function get<T>(
 
 /** A write with CSRF and an idempotency key; the filing routes also want the key in the body. */
 async function send<T>(
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
-  body: (headers: MutationHeaders) => unknown,
+  body?: (headers: MutationHeaders) => unknown,
   extraHeaders?: Record<string, string>,
   keepalive = false,
+  params?: Record<string, string>,
 ): Promise<T> {
   return mutate(async (headers) =>
     readTheoremJson<T>(
-      await fetch(url(path), {
+      await fetch(url(path, params), {
         method,
         credentials: 'same-origin',
         keepalive,
         headers: {
-          'content-type': 'application/json',
+          ...(body && { 'content-type': 'application/json' }),
           ...headers,
           ...extraHeaders,
         },
-        body: JSON.stringify(body(headers)),
+        body: body && JSON.stringify(body(headers)),
       }),
     ),
   )
@@ -281,6 +286,42 @@ export const createCollection = (name: string) =>
       kind: 'manual',
     }),
   )
+
+// Filing rules
+
+const rulePath = (ruleId: string) =>
+  `${DOCUMENTS}/rules/${encodeURIComponent(ruleId)}`
+
+export const listFilingRules = () => get<FilingRuleList>(`${DOCUMENTS}/rules`)
+
+export const filingRuleDocuments = (ruleId: string) =>
+  get<FilingRuleDocument[]>(`${rulePath(ruleId)}/documents`)
+
+export const turnOnFilingRule = (ruleId: string, expectedVersion: number) =>
+  send<FilingRule>('POST', `${rulePath(ruleId)}/turn-on`, () => ({
+    expectedVersion,
+  }))
+
+export const pauseFilingRule = (ruleId: string, expectedVersion: number) =>
+  send<FilingRule>('POST', `${rulePath(ruleId)}/pause`, () => ({
+    expectedVersion,
+  }))
+
+export const changeFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  edit: FilingRuleEdit,
+) =>
+  send<FilingRule>('PATCH', rulePath(ruleId), () => ({
+    expectedVersion,
+    ...edit,
+  }))
+
+/** Deletes a rule, or turns down a proposal. */
+export const deleteFilingRule = (ruleId: string, expectedVersion: number) =>
+  send<void>('DELETE', rulePath(ruleId), undefined, undefined, false, {
+    expectedVersion: String(expectedVersion),
+  })
 
 export const filingHistory = (documentId: string) =>
   get<{ receipts: FilingReceipt[] }>(

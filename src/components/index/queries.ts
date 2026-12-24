@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { isSignedOut } from '@/lib/theorem/client'
+import { hasStatus, isSignedOut } from '@/lib/theorem/client'
 import * as api from './api'
 import type { ViewDraft } from './api'
 import { scopeKey } from './contract'
@@ -33,6 +33,9 @@ const keys = {
   policy: [...INDEX, 'policy'] as const,
   library: [...INDEX, 'library'] as const,
   collections: [...INDEX, 'collections'] as const,
+  filingRules: [...INDEX, 'filing-rules'] as const,
+  filingRuleDocuments: (ruleId: string) =>
+    [...INDEX, 'filing-rule-documents', ruleId] as const,
   binding: (binding: Binding) => [...INDEX, 'binding', binding] as const,
   document: (documentId: string) => [...INDEX, 'document', documentId] as const,
   filings: (documentId: string) => [...INDEX, 'filings', documentId] as const,
@@ -51,6 +54,26 @@ export const useCollections = () =>
     queryKey: keys.collections,
     queryFn: api.listCollections,
     staleTime: 30_000,
+    retry,
+  })
+
+export const filingRulesKey = keys.filingRules
+
+export const useFilingRules = () =>
+  useQuery({
+    queryKey: keys.filingRules,
+    queryFn: api.listFilingRules,
+    staleTime: 10_000,
+    // A refusal or an absent route does not improve by asking again.
+    retry: (failures, error) =>
+      !hasStatus(error, 401, 403, 404, 405) && failures < 1,
+  })
+
+export const useFilingRuleDocuments = (ruleId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.filingRuleDocuments(ruleId),
+    queryFn: () => api.filingRuleDocuments(ruleId),
+    enabled,
     retry,
   })
 

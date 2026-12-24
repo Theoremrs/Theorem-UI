@@ -38,6 +38,7 @@ export const SETTINGS_GROUPS = [
     label: 'Your Theorem',
     sections: [
       { path: '/settings/import', label: 'Import context', Mark: Icon.Download },
+      { path: '/settings/filing-rules', label: 'Filing rules', Mark: Icon.Organize },
       // Tables of turns and a time axis: wider than a page of fields.
       { path: '/settings/observe', label: 'Observe', Mark: Icon.Eye, width: 1080 },
     ],
