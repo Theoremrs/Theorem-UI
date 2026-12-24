@@ -1499,28 +1499,45 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     stepHistory(step)
   }
   holder.addEventListener('keydown', onKey, true)
-  // Undo and redo are the page's wherever the focus is. A button a menu left the focus on, or nothing at all, has
-  // no undo of its own, so the browser undoes what it typed in an editor (its stack knows nothing of the page's
-  // steps, and what it undoes the page then takes for the person's own edit). The view the person last worked in
-  // answers the key; a text field of another kind keeps its own undo.
+  // Undo and redo are the page's when the focus is on nothing or on the page's own controls: a button a menu left
+  // the focus on has no undo of its own, so the browser would undo what it typed in an editor (its stack knows
+  // nothing of the page's steps, and what it undoes the page then takes for the person's own edit). Anything else
+  // that has the focus has the key first (a canvas, a table of records, a code editor, a text field), and the page
+  // answers only a key nobody took, in the bubbling phase, and only as the view last worked in.
   const view = { holder, step: stepHistory }
+  const pane = holder.closest('[data-note-engine]') ?? holder
+  /** The page's own: nothing focused, its pane, its menus and popovers (they are drawn apart from it), its toolbar. */
+  const isOwn = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return true
+    if (target === holder.ownerDocument.body || target === holder.ownerDocument.documentElement) return true
+    return pane.contains(target) || target.closest('[data-editorcn-chrome], [role="toolbar"][aria-label="Notes tools"]') !== null
+  }
   const onDocumentKey = (event: KeyboardEvent) => {
     if (readOnly || destroyed || active !== view || event.defaultPrevented || event.isComposing) return
     if (event.target instanceof Node && holder.contains(event.target)) return
     const step = historyKey(event)
-    if (step === null || ownsHistory(event.target) || holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return
+    if (step === null || !isOwn(event.target) || ownsHistory(event.target) || holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return
     event.preventDefault()
     event.stopPropagation()
     stepHistory(step)
   }
   const doc = holder.ownerDocument
-  doc.addEventListener('keydown', onDocumentKey, true)
-  // The browser's own history input, from a menu, a context menu or a shake: the page's step, not its own.
+  doc.addEventListener('keydown', onDocumentKey)
+  // Working elsewhere (a click on a canvas, a record, another surface) ends being the view last worked in.
+  const onElsewhere = (event: Event) => {
+    if (active === view && !isOwn(event.target)) active = null
+  }
+  doc.addEventListener('pointerdown', onElsewhere, true)
+  doc.addEventListener('focusin', onElsewhere, true)
+  // The browser's own history input, from a menu, a context menu or a shake: never its own stack's step; the page's
+  // step when the person is in this page, and nothing when they are working elsewhere.
   const onHistoryInput = (event: InputEvent) => {
     if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return
     event.preventDefault()
     event.stopPropagation()
-    if (!readOnly) stepHistory(event.inputType === 'historyRedo' ? 'redo' : 'undo')
+    if (!readOnly && (active === view || holder.contains(holder.ownerDocument.activeElement))) {
+      stepHistory(event.inputType === 'historyRedo' ? 'redo' : 'undo')
+    }
   }
   holder.addEventListener('beforeinput', onHistoryInput, true)
   const markActive = () => {
@@ -1661,7 +1678,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     observer.disconnect()
     pending = []
     holder.removeEventListener('keydown', onKey, true)
-    doc.removeEventListener('keydown', onDocumentKey, true)
+    doc.removeEventListener('keydown', onDocumentKey)
+    doc.removeEventListener('pointerdown', onElsewhere, true)
+    doc.removeEventListener('focusin', onElsewhere, true)
     doc.removeEventListener('selectionchange', onSelectionChange)
     holder.removeEventListener('beforeinput', onHistoryInput, true)
     holder.removeEventListener('focusin', markActive, true)
