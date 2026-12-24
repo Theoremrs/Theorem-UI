@@ -213,7 +213,10 @@ export function RuleEditor({
           <Pick
             label="Add a condition"
             value=""
-            onChange={(kind) => setPredicates([...predicates, BLANK[kind]])}
+            onChange={(kind) => {
+              const added = BLANK[kind]
+              if (added) setPredicates([...predicates, added])
+            }}
             className="self-start"
           >
             <option value="" disabled>
