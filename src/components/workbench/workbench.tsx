@@ -298,9 +298,9 @@ export function WorkbenchSurface({
             !disposed && mounted.reveal_terminal(workspace, session, backend),
           revealFile: (workspace, path, line, column) =>
             !disposed && mounted.reveal_file(workspace, path, line, column),
-          revealSideChat: (project, conversation, reopen) =>
+          revealSideChat: (targetProject, conversation, reopen) =>
             !disposed &&
-            mounted.reveal_side_chat(project, conversation, reopen),
+            mounted.reveal_side_chat(targetProject, conversation, reopen),
           act: (action, panel) =>
             disposed
               ? JSON.stringify({
@@ -832,8 +832,8 @@ export function Workbench({
           },
           stop() {
             stopped = true
-            setFolderTrust((shown) =>
-              shown === shared.folderTrust ? undefined : shown,
+            setFolderTrust((currentTrust) =>
+              currentTrust === shared.folderTrust ? undefined : currentTrust,
             )
             stopLayoutStatus()
             stopActivity()

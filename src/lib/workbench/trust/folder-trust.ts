@@ -71,7 +71,7 @@ const isTrust = (value: unknown): value is Trust =>
   value === 'unasked' || value === 'trusted' || value === 'restricted'
 
 function entryOf(value: unknown): FolderEntry | undefined {
-  const { path, trust, reason } = (value ?? {}) as {
+  const { path, trust, reason: entryReason } = (value ?? {}) as {
     path?: unknown
     trust?: unknown
     reason?: unknown
@@ -80,7 +80,7 @@ function entryOf(value: unknown): FolderEntry | undefined {
   return {
     path,
     trust,
-    ...(typeof reason === 'string' ? { reason } : {}),
+    ...(typeof entryReason === 'string' ? { reason: entryReason } : {}),
   }
 }
 

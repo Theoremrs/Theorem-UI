@@ -905,6 +905,7 @@ function DebugModuleView({
     [runtime, instancePath],
   )
 
+  const folderTrust = runtime?.folderTrust
   const controller = useMemo(
     () =>
       environment
@@ -916,10 +917,10 @@ function DebugModuleView({
               return environment.has(operation)
             },
             session: kept.session,
-            onRefusal: (error) => runtime.folderTrust?.noteRefusal(error),
+            onRefusal: (error) => folderTrust?.noteRefusal(error),
           })
         : undefined,
-    [environment, kept, runtime?.folderTrust],
+    [environment, kept, folderTrust],
   )
 
   const workspaceRoot = useCallback(async () => {
