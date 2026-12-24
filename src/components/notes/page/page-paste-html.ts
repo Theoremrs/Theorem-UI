@@ -195,9 +195,41 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
     else specs.push({ kind: 'paragraph', text })
   }
 
-  /** The sign of a Word list paragraph (`<span style="mso-list:Ignore">·</span>`), or null for any other element. */
-  const wordMarker = (element: Element): Element | null =>
-    element.tagName === 'P' ? element.querySelector('[style*="mso-list"][style*="ignore" i]') : null
+  const MSO_LIST_CLASS = /\bMsoListParagraph\w*\b/i
+  const MSO_ORDERED_PREFIX = /^[\s\u00a0]*(\d+|[a-z]|[ivxlcdm]+)[.)][\s\u00a0]+/i
+  const MSO_BULLET_PREFIX = /^[\s\u00a0]*([·•◦▪▫–—\-o§])[\s\u00a0]+/
+
+  /** The sign of a Word list paragraph (`<span style="mso-list:Ignore">·</span>` or `MsoListParagraph` with leading marker). */
+  const wordItem = (element: Element): { ordered: boolean; viaClass: boolean } | null => {
+    if (element.tagName !== 'P') return null
+    const marker = element.querySelector('[style*="mso-list"][style*="ignore" i]')
+    if (marker !== null) {
+      const ordered = /^(\d+|[a-z]|[ivxlcdm]+)[.)]$/i.test(marker.textContent.replace(/[\s\u00a0]+/g, ''))
+      return { ordered, viaClass: false }
+    }
+    if (!MSO_LIST_CLASS.test(element.getAttribute('class') ?? '')) return null
+    const text = element.textContent ?? ''
+    if (MSO_ORDERED_PREFIX.test(text)) return { ordered: true, viaClass: true }
+    if (MSO_BULLET_PREFIX.test(text)) return { ordered: false, viaClass: true }
+    return null
+  }
+
+  const stripLeadingMarker = (copy: Element, ordered: boolean): void => {
+    const match = (ordered ? MSO_ORDERED_PREFIX : MSO_BULLET_PREFIX).exec(copy.textContent ?? '')
+    if (match === null) return
+    let remaining = match[0].length
+    const walker = copy.ownerDocument.createTreeWalker(copy, 4 /* SHOW_TEXT */)
+    for (let node = walker.nextNode(); node !== null && remaining > 0; node = walker.nextNode()) {
+      const value = node.nodeValue ?? ''
+      if (value.length <= remaining) {
+        remaining -= value.length
+        node.nodeValue = ''
+      } else {
+        node.nodeValue = value.slice(remaining)
+        remaining = 0
+      }
+    }
+  }
 
   /** What an element holds, block by block; inline content between blocks is gathered into paragraphs. */
   const read = (parent: Element, quoted = false): void => {
@@ -208,23 +240,25 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
       run = []
       if (made !== null) specs.push(made)
     }
-    // Word's list paragraphs (a sign in a span Word marks `mso-list:Ignore`, then the words) run on into one list.
-    let word: Element[] = []
+    // Word's list paragraphs (a sign in a span Word marks `mso-list:Ignore`, or `MsoListParagraph` with a leading sign) run on into one list.
+    let word: Array<{ element: Element; ordered: boolean; viaClass: boolean }> = []
     const flushWord = () => {
       if (word.length === 0) return
-      const ordered = /^(\d+|[a-z]|[ivxlcdm]+)[.)]$/i.test(wordMarker(word[0]!)?.textContent.replace(/[\s\u00a0]+/g, '') ?? '')
-      const lines = word.map((item) => {
-        const copy = item.cloneNode(true) as Element
-        copy.querySelector('[style*="mso-list" i]')?.remove()
+      const ordered = word[0]!.ordered
+      const lines = word.map((entry) => {
+        const copy = entry.element.cloneNode(true) as Element
+        if (entry.viaClass) stripLeadingMarker(copy, entry.ordered)
+        else copy.querySelector('[style*="mso-list" i]')?.remove()
         return { ...line([...copy.childNodes], 'list'), checked: undefined }
       })
       word = []
       emitList(lines.filter((item) => item.text !== ''), ordered)
     }
     for (const node of [...parent.childNodes]) {
-      if (isElement(node) && wordMarker(node) !== null && node.tagName === 'P') {
+      const foundWord = isElement(node) ? wordItem(node) : null
+      if (foundWord !== null) {
         flush()
-        word.push(node)
+        word.push({ element: node as Element, ...foundWord })
         continue
       }
       flushWord()

@@ -93,6 +93,19 @@ describe('html blocks: what the first tests left open', () => {
     expect(htmlBlocks('', capabilities)).toBeNull()
     expect(htmlBlocks('<p></p>', capabilities)).toBeNull()
   })
+  test('offscreen and visually-hidden copy-guard elements are stripped from HTML paste', () => {
+    expect(
+      rows('<p>Visible</p><div aria-hidden="true" style="position:absolute;left:-9999px">secret</div><p>After</p>'),
+    ).toEqual([
+      { kind: 'paragraph', text: 'Visible' },
+      { kind: 'paragraph', text: 'After' },
+    ])
+    expect(
+      rows(
+        '<p>Keep<span style="opacity:0">trap1</span><span style="font-size:0">trap2</span><span style="position:absolute;clip:rect(0, 0, 0, 0)">trap3</span><span style="width:1px;height:1px;overflow:hidden">trap4</span><span aria-hidden="true" style="position:fixed;top:-500px">trap5</span></p>',
+      ),
+    ).toEqual([{ kind: 'paragraph', text: 'Keep' }])
+  })
 })
 
 describe('the plan: what the first tests left open', () => {

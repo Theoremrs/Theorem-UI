@@ -127,12 +127,58 @@ const NOT_TEXT = new Set([
   'dialog', 'head', 'meta', 'link', 'title', 'base',
 ])
 
+const ZERO_SIZE = /^0(?:\.0+)?(?:px|em|rem|pt|%|in|cm|mm)?$/
+const TINY_BOX = /^(?:0(?:\.0+)?|1(?:\.0+)?)px$/
+
 /** Whether a style or an attribute hides an element: what a browser does not show is not on the clipboard as text either. */
 function hidden(element: Element): boolean {
   if (element.hasAttribute('hidden')) return true
   const style = element.getAttribute('style')
   if (style === null) return false
-  return /(?:^|;)\s*display\s*:\s*none\b/i.test(style) || /(?:^|;)\s*visibility\s*:\s*hidden\b/i.test(style)
+  if (
+    /(?:^|;)\s*display\s*:\s*none\b/i.test(style) ||
+    /(?:^|;)\s*visibility\s*:\s*hidden\b/i.test(style)
+  ) {
+    return true
+  }
+  const opacity = styled(element, 'opacity')
+  if (opacity !== undefined && /^0(?:\.0+)?$/.test(opacity)) return true
+  const fontSize = styled(element, 'font-size')
+  if (fontSize !== undefined && ZERO_SIZE.test(fontSize)) return true
+  const clip = styled(element, 'clip')
+  if (clip !== undefined && /^rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)$/.test(clip)) {
+    return true
+  }
+  const clipPath = styled(element, 'clip-path')
+  if (clipPath !== undefined && /^inset\(\s*(?:50|100)%/.test(clipPath)) return true
+  if (
+    /(?:^|;)\s*(?:left|top|right|bottom|margin-left|text-indent)\s*:\s*-\s*[1-9]\d{2,}(?:\.\d+)?(?:px|em|rem|vw|vh|%|pt|in|cm|mm)\b/i.test(
+      style,
+    )
+  ) {
+    return true
+  }
+  const pos = styled(element, 'position')
+  if (
+    element.getAttribute('aria-hidden') === 'true' &&
+    (pos === 'absolute' || pos === 'fixed') &&
+    /(?:^|;)\s*(?:left|top|right|bottom)\s*:\s*-/i.test(style)
+  ) {
+    return true
+  }
+  const overflow = styled(element, 'overflow')
+  const width = styled(element, 'width')
+  const height = styled(element, 'height')
+  if (
+    overflow === 'hidden' &&
+    width !== undefined &&
+    height !== undefined &&
+    (ZERO_SIZE.test(width) || TINY_BOX.test(width)) &&
+    (ZERO_SIZE.test(height) || TINY_BOX.test(height))
+  ) {
+    return true
+  }
+  return false
 }
 
 interface Parsed {

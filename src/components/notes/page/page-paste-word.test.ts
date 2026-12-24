@@ -32,4 +32,15 @@ describe('Word list paragraphs', () => {
   test('a paragraph with a sign-like first word but no Word marker stays a paragraph', () => {
     expect(rows('<p>· not a list</p>')).toEqual([['paragraph', '· not a list', null]])
   })
+  test('MsoListParagraph with leading bullet or number without mso-list:Ignore still makes a list', () => {
+    expect(
+      rows('<p class="MsoListParagraph">· one <b>bold</b></p><p class="MsoListParagraph">• two</p>'),
+    ).toEqual([['list', 'one bold\ntwo', { style: 'unordered' }]])
+    expect(
+      htmlBlocks('<p class="MsoListParagraph">· one <b>bold</b></p>', capabilities)![0]!.marks,
+    ).toEqual([{ start: 4, end: 8, mark: 'bold', value: true }])
+    expect(
+      rows('<p class="MsoListParagraphCxSpFirst">1. first</p><p class="MsoListParagraphCxSpLast">2. second</p>'),
+    ).toEqual([['list', 'first\nsecond', { style: 'ordered' }]])
+  })
 })
