@@ -253,6 +253,34 @@ describe('Heading folding and in-note Find & Replace', () => {
     expect(server.textOf('p2')).toBe('Gamma alpha delta')
   })
 
+  test('typing a search brings its first match into view: a folded section holding it opens before Next is pressed', async () => {
+    const server = pagesServer({ documentId: DOCUMENT, page: makeStructuredPage() })
+    const { container } = await render(
+      <div data-note-pane={PANE}>
+        <NotePageEditor note={noteOf(server)} deps={depsFor(server)} />
+        <FindBar paneId={PANE} />
+      </div>,
+    )
+    const foldH2 = await waitFor(() =>
+      container.querySelector<HTMLButtonElement>('button.note-fold-chevron[data-note-fold="h2"]'),
+    )
+    await act(async () => {
+      foldH2.click()
+    })
+    expect(container.querySelector<HTMLElement>('.ce-block[data-id="p2"]')?.getAttribute('hidden')).toBe('until-found')
+    await act(async () => {
+      useFindBar.getState().show(PANE, false)
+    })
+    const findInput = await waitFor(() => container.querySelector<HTMLInputElement>('input[aria-label="Find"]'))
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(findInput, 'delta')
+      findInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await waitFor(() => container.querySelector('[aria-live="polite"]')?.textContent.includes('1/1'))
+    await waitFor(() => foldH2.getAttribute('aria-expanded') === 'true')
+    expect(container.querySelector<HTMLElement>('.ce-block[data-id="p2"]')?.hasAttribute('hidden')).toBe(false)
+  })
+
   test('the folds are kept with the pane, and come back when the note opens in it again', async () => {
     const params: Record<string, unknown> = {}
     const fakeApi = {

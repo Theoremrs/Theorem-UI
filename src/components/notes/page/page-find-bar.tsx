@@ -114,6 +114,13 @@ export function FindBar({ paneId }: { paneId: string }) {
       ?.scrollIntoView({ block: 'center' })
   }
 
+  // The first match of what is typed is brought into view as it is found, not only by Enter.
+  useEffect(() => {
+    if (shown && search !== '') revealMatch(0)
+    // Only a new search or new options bring the first match back: an edit elsewhere does not move the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, search, options])
+
   const go = (delta: 1 | -1) => {
     if (matches.length === 0) return
     const next = (clampedIndex + delta + matches.length) % matches.length
