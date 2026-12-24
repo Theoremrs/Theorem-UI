@@ -1,11 +1,12 @@
 // SOURCING: @tanstack/react-query for what is read; lib/program's own start,
 // follow and receipt calls for a run, so an interface's run is the same durable
 // run the graph's surface starts, under one idempotency key and invocation id.
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   dismissProposal,
   listProgramApprovals,
+  loadCatalog,
   loadProgram,
   loadRunReceipt,
   programAuthorization,
@@ -16,11 +17,7 @@ import {
 } from '@/lib/program/api'
 import type { LoadedProgram } from '@/lib/program/api'
 import { isFailedRun } from '@/lib/program/media-contracts'
-import {
-  externalNodes,
-  needsApproval,
-  useOperations,
-} from '@/lib/program/operations'
+import { externalNodes, needsApproval } from '@/lib/program/operations'
 import type { Operations } from '@/lib/program/operations'
 import {
   authorizationFrom,
@@ -210,6 +207,29 @@ function connected(
   }
 }
 
+const FALLBACK_CLIENT = new QueryClient()
+const EMPTY_OPERATIONS: Operations = new Map()
+
+/** Reads the operation catalog when a QueryClient is present; stays inert in standalone harness tests. */
+function useOptionalOperations(): Operations {
+  const client = useContext(QueryClientContext)
+  const catalog = useQuery(
+    {
+      queryKey: programKeys.catalog(),
+      queryFn: loadCatalog,
+      enabled: Boolean(client),
+    },
+    client ?? FALLBACK_CLIENT,
+  )
+  return useMemo(
+    () =>
+      catalog.data
+        ? new Map(catalog.data.map((entry) => [entry.id, entry]))
+        : EMPTY_OPERATIONS,
+    [catalog.data],
+  )
+}
+
 /**
  * One runner for one placed interface, for as long as it is mounted. What it
  * is bound to can be restyled or rebound under it: values, results and a run in
@@ -220,7 +240,7 @@ export function useRunner(
   saved: Saved | undefined,
   error?: unknown,
 ): Runner {
-  const operations = useOperations()
+  const operations = useOptionalOperations()
   const [{ runner, follow }] = useState(() =>
     connected(controls, saved, operations),
   )
