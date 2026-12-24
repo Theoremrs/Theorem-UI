@@ -946,7 +946,8 @@ async function addDrawing() {
   await panel.getByRole('button', { name: 'Expose Dune 3 Y', exact: true }).click()
   await tool('Use').click()
   await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure img')?.naturalWidth > 0)
-  return { name, ask, inspect: async () => (await ask('inspect')).value, start, dunes, dune: `${dunes[2].nodeId}/${dunes[2].inputIndex}`, wanted: Math.round(dunes[2].value - 180) }
+  // A value no other run tried: Theorem keeps for good what any run applied, by its bytes.
+  return { name, ask, inspect: async () => (await ask('inspect')).value, start, dunes, dune: `${dunes[2].nodeId}/${dunes[2].inputIndex}`, wanted: Math.round(dunes[2].value - 180) - (Date.now() % 4000) / 100 }
 }
 const looked = (within = panel) => within.locator('figure[data-look]').waitFor({ timeout: 60_000 })
 async function applyLook(within = panel) {
@@ -961,6 +962,11 @@ if (part('native')) {
     const at = request.url().split('/artifacts/graphene/')[1]
     if (at) asked.push(at)
   })
+  const looks = []
+  page.on('response', async (response) => {
+    if (response.url().endsWith('/graphene/preview') && response.ok()) looks.push(await response.json())
+  })
+  const bytes = async (digest) => (await (await session()).send(`/api/apps/v1/artifacts/blobs/raw?digest=${encodeURIComponent(digest)}`)).status
   const { ask, inspect, start, dunes, dune, wanted } = await addDrawing()
   check('S09 the drawing lists its own inputs, by id', dunes.length > 1, `${start.inputs.length} inputs, ${dunes.length} called Dune Y`)
   const accepted = await shownIn(figure)
@@ -972,7 +978,12 @@ if (part('native')) {
   const box = field('Dune 3 Y')
   check('S13 the number is read whole', await box.evaluate((one) => one.scrollWidth <= one.clientWidth), await box.inputValue())
   await shot(page, 'studio-10-look')
+  // Theorem lets go of this look, as it does after a day, before it is applied.
+  const gone = await ask('discard', { candidate: looks.at(-1).candidate.archive })
+  if (gone.status === 404 && !gone.value?.code) console.log('GAP  S09 a look can be let go of  this engine has no way to')
+  else check('S09 a look is held only for a while', gone.value.deleted === 2 && (await bytes(looks.at(-1).candidate.archive)) === 404, `${gone.status} ${JSON.stringify(gone.value)}`)
   await applyLook()
+  if (gone.status === 200) check('S09 one that is gone is made again and applied, with one press', looks.at(-1).candidate.archive === looks.at(-2).candidate.archive, `${looks.length} looks`)
   const applied = await inspect()
   const was = valuesOf(start)
   const differs = (now) => [...valuesOf(now)].filter(([key, value]) => was.get(key) !== value)
@@ -1037,7 +1048,7 @@ if (part('native')) {
   check('S09 saved and opened again: the same picture, the value set, every other input as it was', reopened.headRevision === applied.headRevision && Number((await field('Dune 3 Y').inputValue()).replaceAll(',', '')) === wanted && differs(reopened).length === 1 && (await region.getByText('Evening', { exact: true }).count()) === 1, await field('Dune 3 Y').inputValue())
 
   // Someone else moves the drawing while a value is being tried.
-  await set('Dune 3 Y', wanted + 40)
+  await set('Dune 3 Y', wanted + 50)
   await looked()
   const theirs = await ask('restore', { baseRevision: applied.headRevision, restoreRevision: start.headRevision, invocationKey: crypto.randomUUID(), output: { format: 'png', width: 600 } })
   check('another writer puts the first revision back', theirs.status < 300, `${theirs.status} ${theirs.value.code ?? ''}`)
@@ -1048,9 +1059,23 @@ if (part('native')) {
   check('S10 the value waits and theirs is not written over', (await inspect()).headRevision === theirs.value.revision)
   await later.click()
   await looked()
-  await panel.getByRole('button', { name: 'Discard', exact: true }).click()
-  await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, accepted.digest)
+  const discard = async () => {
+    const dropped = looks.at(-1)
+    await panel.getByRole('button', { name: 'Discard', exact: true }).click()
+    await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, accepted.digest)
+    return dropped
+  }
+  await discard()
   check('S09 with the first revision back, the picture is the first one, to the byte', true)
+  if (gone.status === 200) {
+    // A new value: the look above was made on two revisions, and Theorem keeps the picture they share while either has it.
+    await set('Dune 3 Y', wanted + 70)
+    await looked()
+    const { candidate, render } = await discard()
+    await page.waitForTimeout(500)
+    const left = [await bytes(candidate.archive), await bytes(render.digest), await bytes(accepted.digest)]
+    check('S09 what was discarded is gone from Theorem, and the accepted picture is not', left.join() === '404,404,200', left.join(' '))
+  }
   await shot(page, 'studio-11-restored')
 
   // A binding whose shape is not the input's any more. The document is not what changed here:
@@ -1113,7 +1138,7 @@ if (part('native')) {
     await page.waitForFunction((digest) => [...document.querySelectorAll('[data-slot=studio-region] figure')].some((one) => one.dataset.digest === digest), look.digest, { timeout: 60_000 })
     check('S09 the page opened again shows what was applied, and writes nothing', (await inspect()).headRevision === head && Number((await field('Dune 3 Y', placed).inputValue()).replaceAll(',', '')) === wanted)
     // Tried, applied and taken back, on the page itself.
-    await set('Dune 3 Y', wanted + 40, placed)
+    await set('Dune 3 Y', wanted + 60, placed)
     await applyLook(placed)
     await placed.getByRole('button', { name: 'Restore the one before' }).click()
     await page.waitForFunction((digest) => [...document.querySelectorAll('[data-slot=studio-region] figure')].some((one) => one.dataset.digest === digest && !('look' in one.dataset)), look.digest, { timeout: 60_000 })
@@ -1188,7 +1213,7 @@ if (part('away')) {
   renameSync(worker, `${worker}.away`)
   try {
     check('S10 the engine says its worker is gone', (await ask('inspect')).value.code === 'graphene_worker_unavailable')
-    await set('Dune 3 Y', wanted + 40)
+    await set('Dune 3 Y', wanted + 50)
     await alert.waitFor()
     const now = await shownIn(figure)
     check('S10 the last picture stays, marked, and the value is kept', now.digest === last.digest && 'stale' in now && !('look' in now) && (await alert.innerText()).includes('The drawing engine is not running. Your values are kept here.'), `${await alert.innerText()} | ${await figure.innerText()}`)
@@ -1218,7 +1243,7 @@ if (part('away')) {
   await panel.getByRole('button', { name: 'Try again' }).click()
   await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure') && !document.querySelector('[data-slot=interface-panel] figure[data-stale]'))
   check('S10 with the worker back, trying again draws the same picture', (await shownIn(figure)).digest === last.digest && !(await panel.getByRole('alert').count()))
-  await set('Dune 3 Y', wanted + 40)
+  await set('Dune 3 Y', wanted + 50)
   await looked()
   await panel.getByRole('button', { name: 'Discard', exact: true }).click()
 
