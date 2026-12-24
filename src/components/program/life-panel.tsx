@@ -4,6 +4,7 @@
 // inboxes it may read. The agent's reach itself runs as standing programs on the canvas.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Group } from '@/components/coss/group'
@@ -12,7 +13,7 @@ import { Textarea } from '@/components/coss/textarea'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { bootstrap, mutate } from '@/lib/theorem/client'
-import { callTool } from '@/lib/theorem/native'
+import { callTool, isMissingTool } from '@/lib/theorem/native'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
 
@@ -281,12 +282,21 @@ function Outbound() {
   })
   const template = draft.template || templates.data?.templates[0] || ''
   const send = useLifeMutation(
-    () => callTool('life_outbound_send', { ...draft, template }),
+    () =>
+      callTool<{ transmitted?: boolean }>('life_outbound_send', {
+        ...draft,
+        template,
+      }),
     [lifeKey('outbound')],
   )
+  // What the last send answered is about the draft as it was then.
+  const edit = (change: Partial<typeof draft>) => {
+    setDraft((current) => ({ ...current, ...change }))
+    send.reset()
+  }
   const change =
     (field: keyof typeof draft) => (event: { target: { value: string } }) =>
-      setDraft((current) => ({ ...current, [field]: event.target.value }))
+      edit({ [field]: event.target.value })
   return (
     <Section title="Outbound" Mark={Icon.Sink}>
       <form
@@ -300,9 +310,7 @@ function Outbound() {
           label="Template"
           value={template || undefined}
           options={templates.data?.templates ?? []}
-          onChange={(name) =>
-            setDraft((current) => ({ ...current, template: name }))
-          }
+          onChange={(name) => edit({ template: name })}
         />
         <Input
           aria-label="To"
@@ -336,7 +344,16 @@ function Outbound() {
           Send
         </Button>
       </form>
-      <ToolError error={log.error ?? send.error} />
+      {/* Only an answer that says the message left counts as sent. */}
+      {send.data && send.data.transmitted !== true && (
+        <Alert variant="warning" className="px-2.5 py-2">
+          <AlertDescription className="text-xs">
+            Not sent. The server prepared this message but did not send it.
+          </AlertDescription>
+        </Alert>
+      )}
+      <ToolError error={send.error} />
+      <ToolError error={log.error} />
       <ul className="flex flex-col gap-1.5">
         {log.data?.entries.map((entry) => (
           <li key={entry.row_id}>
@@ -389,14 +406,9 @@ function Inboxes() {
   )
   return (
     <Section title="Inboxes" Mark={Icon.Mail}>
+      <ToolError error={grants.error} />
       <ToolError
-        error={
-          grants.error ??
-          connectors.error ??
-          connect.error ??
-          toggle.error ??
-          sync.error
-        }
+        error={connectors.error ?? connect.error ?? toggle.error ?? sync.error}
       />
       {INBOXES.map(({ source, provider }) => {
         const grant = grants.data?.grants.find((row) => row.source === source)
@@ -435,7 +447,8 @@ function Inboxes() {
                 Sync
               </Button>
             )}
-            {(active || connected) && (
+            {/* Offered only once the grants are known. */}
+            {grants.data && (active || connected) && (
               <Button
                 size="xs"
                 variant={active ? 'ghost' : 'outline'}
@@ -532,74 +545,77 @@ function JmapAccounts() {
           </li>
         ))}
       </ul>
-      <form
-        className="flex flex-col gap-1.5"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!find.data) {
-            find.mutate(undefined, {
-              onSuccess: ({ mailboxes }) =>
-                setChosen(
-                  mailboxes
-                    .filter((mailbox) => mailbox.role === 'inbox')
-                    .map((mailbox) => mailbox.id),
-                ),
+      {/* A server that cannot keep connections is not handed a token. */}
+      {!isMissingTool(accounts.error) && (
+        <form
+          className="flex flex-col gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!find.data) {
+              find.mutate(undefined, {
+                onSuccess: ({ mailboxes }) =>
+                  setChosen(
+                    mailboxes
+                      .filter((mailbox) => mailbox.role === 'inbox')
+                      .map((mailbox) => mailbox.id),
+                  ),
+              })
+              return
+            }
+            connect.mutate(undefined, {
+              onSuccess: () => edit({ host_base: '', bearer_token: '' }),
             })
-            return
-          }
-          connect.mutate(undefined, {
-            onSuccess: () => edit({ host_base: '', bearer_token: '' }),
-          })
-        }}
-      >
-        <Input
-          aria-label="JMAP host"
-          size="sm"
-          placeholder="https://api.fastmail.com"
-          type="url"
-          value={draft.host_base}
-          onChange={(event) => edit({ host_base: event.target.value })}
-        />
-        <Input
-          aria-label="API token"
-          size="sm"
-          placeholder="API token"
-          type="password"
-          autoComplete="off"
-          value={draft.bearer_token}
-          onChange={(event) => edit({ bearer_token: event.target.value })}
-        />
-        {find.data?.mailboxes.map((mailbox) => (
-          <label key={mailbox.id} className="flex items-center gap-1.5">
-            <Checkbox
-              checked={chosen.includes(mailbox.id)}
-              onCheckedChange={(checked) =>
-                setChosen((current) =>
-                  checked
-                    ? [...current, mailbox.id]
-                    : current.filter((id) => id !== mailbox.id),
-                )
-              }
-            />
-            <span className="min-w-0 truncate text-ink">{mailbox.name}</span>
-          </label>
-        ))}
-        <Button
-          size="xs"
-          variant="outline"
-          type="submit"
-          className="self-start"
-          disabled={
-            !draft.host_base ||
-            !draft.bearer_token ||
-            find.isPending ||
-            connect.isPending ||
-            (find.data && chosen.length === 0)
-          }
+          }}
         >
-          {find.data ? 'Connect' : 'Find mailboxes'}
-        </Button>
-      </form>
+          <Input
+            aria-label="JMAP host"
+            size="sm"
+            placeholder="https://api.fastmail.com"
+            type="url"
+            value={draft.host_base}
+            onChange={(event) => edit({ host_base: event.target.value })}
+          />
+          <Input
+            aria-label="API token"
+            size="sm"
+            placeholder="API token"
+            type="password"
+            autoComplete="off"
+            value={draft.bearer_token}
+            onChange={(event) => edit({ bearer_token: event.target.value })}
+          />
+          {find.data?.mailboxes.map((mailbox) => (
+            <label key={mailbox.id} className="flex items-center gap-1.5">
+              <Checkbox
+                checked={chosen.includes(mailbox.id)}
+                onCheckedChange={(checked) =>
+                  setChosen((current) =>
+                    checked
+                      ? [...current, mailbox.id]
+                      : current.filter((id) => id !== mailbox.id),
+                  )
+                }
+              />
+              <span className="min-w-0 truncate text-ink">{mailbox.name}</span>
+            </label>
+          ))}
+          <Button
+            size="xs"
+            variant="outline"
+            type="submit"
+            className="self-start"
+            disabled={
+              !draft.host_base ||
+              !draft.bearer_token ||
+              find.isPending ||
+              connect.isPending ||
+              (find.data && chosen.length === 0)
+            }
+          >
+            {find.data ? 'Connect' : 'Find mailboxes'}
+          </Button>
+        </form>
+      )}
     </Section>
   )
 }

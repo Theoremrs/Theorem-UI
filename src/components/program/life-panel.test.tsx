@@ -1,0 +1,160 @@
+// SOURCING: none — bun:test over the Life panel, with test/media-theorem's fake server.
+// It shows what the panel says for the answers given here, not what Theorem produces.
+import { afterEach, beforeAll, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { installMediaFake } from '../../../test/media-theorem'
+import type { ToolHandlers } from '../../../test/media-theorem'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import { SidebarProvider } from '@/components/coss/sidebar'
+import { LifePanel } from './life-panel'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+
+let fake: ReturnType<typeof installMediaFake> | undefined
+afterEach(async () => {
+  await cleanup()
+  fake?.restore()
+  fake = undefined
+})
+
+/** A refused call, as the server answers one. */
+const refused = (status: number, message: string) => () =>
+  new Response(
+    JSON.stringify({ ok: false, capability_id: null, refusal: { message } }),
+    { status, headers: { 'content-type': 'application/json' } },
+  )
+
+/** How the server answers a tool it does not have. */
+const missing = (name: string) =>
+  refused(404, `MCP method ${name} is not supported`)
+
+const present: ToolHandlers = {
+  life_aliases: () => ({ domain: 'mail.example', aliases: [] }),
+  life_agent_identity: () => ({ identity: null }),
+  life_gate_log: () => ({ entries: [] }),
+  life_outbound_log: () => ({ entries: [] }),
+  life_outbound_templates: () => ({ templates: ['acknowledgment'] }),
+  life_grants: () => ({ grants: [] }),
+  jmap_connections: () => ({ connections: [] }),
+}
+
+async function open(tools: ToolHandlers) {
+  fake = installMediaFake({
+    tools: { ...present, ...tools },
+    routes: {
+      'GET /api/chat/v1/connectors': () => ({
+        providers: [
+          { provider: 'gmail', status: 'connected', account: null },
+          {
+            provider: 'google_calendar',
+            status: 'not_connected',
+            account: null,
+          },
+        ],
+      }),
+    },
+  })
+  const { container } = await render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <SidebarProvider>
+        <LifePanel />
+      </SidebarProvider>
+    </QueryClientProvider>,
+  )
+  return container
+}
+
+/** Fills a React-controlled field the way typing does. */
+async function type(container: HTMLElement, label: string, value: string) {
+  const field = container.querySelector<HTMLInputElement>(
+    `[aria-label="${label}"]`,
+  )!
+  const set = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value',
+  )!.set!
+  await act(async () => {
+    set.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function send(container: HTMLElement) {
+  await waitFor(() => container.textContent.includes('acknowledgment'))
+  await type(container, 'To', 'someone@example.com')
+  await type(container, 'Subject', 'Hello')
+  await click(buttonNamed(container, 'Send')!)
+}
+
+test('a message the server did not send is said to be not sent', async () => {
+  const container = await open({
+    life_outbound_send: () => ({ transmitted: false }),
+  })
+  await send(container)
+  await waitFor(() => container.textContent.includes('Not sent.'))
+  // Editing the draft clears an answer that was about the old one.
+  await type(container, 'Subject', 'Hello again')
+  expect(container.textContent).not.toContain('Not sent.')
+})
+
+test('a message the server sent carries no warning', async () => {
+  let asked = 0
+  const container = await open({
+    life_outbound_send: () => {
+      asked += 1
+      return { transmitted: true }
+    },
+  })
+  await send(container)
+  await waitFor(() => asked === 1)
+  await waitFor(() => !buttonNamed(container, 'Send')!.disabled)
+  expect(container.textContent).not.toContain('Not sent.')
+})
+
+test('a server without mail accounts says so and takes no token', async () => {
+  const container = await open({
+    jmap_connections: missing('jmap_connections'),
+    life_gate_log: missing('life_gate_log'),
+  })
+  await waitFor(
+    () =>
+      container.textContent.split('Not available on this server.').length === 3,
+  )
+  expect(container.textContent).not.toContain('MCP method')
+  expect(container.querySelector('[aria-label="API token"]')).toBeNull()
+  expect(container.textContent).not.toContain('Nothing has arrived yet.')
+})
+
+test('a server without grants offers no grant to give', async () => {
+  const container = await open({ life_grants: missing('life_grants') })
+  await waitFor(() =>
+    container.textContent.includes('Not available on this server.'),
+  )
+  // Linking the account is a different door, and it is there.
+  await waitFor(() => buttonNamed(container, 'Connect'))
+  expect(buttonNamed(container, 'Allow')).toBeUndefined()
+})
+
+test('a refusal that is not a missing tool keeps its own words', async () => {
+  const container = await open({
+    life_grants: refused(403, 'graph write scope required'),
+  })
+  await waitFor(() =>
+    container.textContent.includes('graph write scope required'),
+  )
+  expect(container.textContent).not.toContain('Not available on this server.')
+})
