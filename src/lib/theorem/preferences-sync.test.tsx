@@ -6,7 +6,11 @@ import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { PANEL_WIDTH, useShell } from '@/components/shell/shell-state'
 import { useGenerationDefaults } from './generation'
 import { PreferencesSync, usePickedModels } from './models'
-import { useSidebarPrefs } from './sidebar-prefs'
+import { clearSidebarSyncMeta, useSidebarPrefs } from './sidebar-prefs'
+import {
+  setSidebarRowItemShown,
+  sidebarRowShows,
+} from './thread-row-layout'
 
 type Put = { ifMatch: string | null; body: Record<string, unknown> }
 
@@ -51,6 +55,7 @@ afterAll(() => {
   page.setURL('about:blank')
 })
 function resetSidebarStores() {
+  clearSidebarSyncMeta()
   useSidebarPrefs.getState().resetAllCustomization()
   useSidebarPrefs.setState({
     pins: [],
@@ -66,6 +71,7 @@ function resetSidebarStores() {
     panelWidth: PANEL_WIDTH.default,
     panelCollapsed: {},
   })
+  clearSidebarSyncMeta()
 }
 
 beforeEach(() => {
@@ -215,4 +221,74 @@ test('resetting panelWidth back to default on another device resets a non-defaul
   await mount()
   expect(useShell.getState().panelWidth).toBe(PANEL_WIDTH.default)
   expect(useShell.getState().organizeOpen).toEqual({ 'project:p1': true })
+})
+
+test('fast reload before debounce fires preserves local sidebar edits over stale server revision and syncs them to server', async () => {
+  stored = {
+    starredModels: [],
+    defaultModel: null,
+    revision: 3,
+    sidebar: {
+      v: 1,
+      updatedAt: Date.now() - 5_000,
+      prefs: {
+        pins: [],
+        sessionTypes: {},
+        customTypes: [],
+        density: 'compact',
+      },
+      shell: {
+        organizeOpen: { 'project:p1': true },
+        projectOrder: [],
+        panelCollapsed: {},
+      },
+    },
+  }
+  await mount()
+
+  // Mutate sidebar rowLayout locally (hide provider and context), then unmount
+  // immediately BEFORE the 400ms debounce fires (simulating a fast page reload).
+  await act(async () => {
+    useSidebarPrefs
+      .getState()
+      .setRowLayout((layout) =>
+        setSidebarRowItemShown(
+          setSidebarRowItemShown(layout, 'provider', false),
+          'context',
+          false,
+        ),
+      )
+  })
+  await cleanup()
+  expect(puts).toHaveLength(0)
+
+  // Remount with server still at stale revision 3: local hidden items MUST NOT
+  // be clobbered, and MUST immediately push via PUT (If-Match: "3") -> rev 4.
+  await mount()
+  expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'provider')).toBe(
+    false,
+  )
+  expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'context')).toBe(
+    false,
+  )
+  await waitFor(() => puts.length === 1)
+  expect(puts[0]!.ifMatch).toBe('3')
+  expect(stored.revision).toBe(4)
+
+  // Now simulate a brand-new browser session (`localStorage.clear()` + empty
+  // local stores) and confirm revision 4 restores from Theorem.
+  await cleanup()
+  window.localStorage.clear()
+  resetSidebarStores()
+  expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'provider')).toBe(
+    true,
+  )
+
+  await mount()
+  expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'provider')).toBe(
+    false,
+  )
+  expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'context')).toBe(
+    false,
+  )
 })

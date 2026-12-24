@@ -32,6 +32,8 @@ import type {
 } from './thread-row-layout'
 
 export const SIDEBAR_PREFS_STORAGE_KEY = 'theorem-sidebar-prefs'
+export const SIDEBAR_SYNC_META_STORAGE_KEY = 'theorem-sidebar-sync-meta'
+const SHELL_STORAGE_KEY = 'theorem-ui:shell'
 
 export type PinKind = 'thread' | 'project'
 export type Pin = { kind: PinKind; id: string }
@@ -710,8 +712,141 @@ export type SyncedSidebarShell = {
 
 export type SyncedSidebarPayload = {
   readonly v: 1
+  readonly updatedAt?: number
   readonly prefs: PersistedSidebarPrefs
   readonly shell: SyncedSidebarShell
+}
+
+export type SidebarSyncMeta = {
+  readonly dirty: boolean
+  readonly updatedAt: number
+  readonly baseRevision: number | null
+  readonly prefsDirty?: boolean
+  readonly shellDirty?: boolean
+}
+
+function safeReadLocal(key: string): string | null {
+  try {
+    return typeof window === 'undefined'
+      ? null
+      : window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeWriteLocal(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(key, value)
+  } catch {
+    // Tolerate private browsing or quota errors.
+  }
+}
+
+function safeRemoveLocal(key: string): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.removeItem(key)
+  } catch {
+    // Tolerate unavailable storage.
+  }
+}
+
+export function readSidebarSyncMeta(): SidebarSyncMeta | null {
+  const raw = safeReadLocal(SIDEBAR_SYNC_META_STORAGE_KEY)
+  if (!raw) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isObject(parsed) || typeof parsed.dirty !== 'boolean') return null
+    const updatedAt =
+      typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+        ? parsed.updatedAt
+        : 0
+    const baseRevision =
+      typeof parsed.baseRevision === 'number' &&
+      Number.isFinite(parsed.baseRevision)
+        ? parsed.baseRevision
+        : null
+    const meta: SidebarSyncMeta = {
+      dirty: parsed.dirty,
+      updatedAt,
+      baseRevision,
+      ...(parsed.prefsDirty === true ? { prefsDirty: true } : {}),
+      ...(parsed.shellDirty === true ? { shellDirty: true } : {}),
+    }
+    if (meta.dirty) {
+      // If the underlying persisted store was removed (e.g. `localStorage.clear()`
+      // or `localStorage.removeItem('theorem-sidebar-prefs')`), treat local dirty
+      // state as cleared so a fresh session restores from Theorem.
+      if (meta.prefsDirty && safeReadLocal(SIDEBAR_PREFS_STORAGE_KEY) === null) {
+        safeRemoveLocal(SIDEBAR_SYNC_META_STORAGE_KEY)
+        return null
+      }
+      if (
+        !meta.prefsDirty &&
+        meta.shellDirty &&
+        safeReadLocal(SHELL_STORAGE_KEY) === null
+      ) {
+        safeRemoveLocal(SIDEBAR_SYNC_META_STORAGE_KEY)
+        return null
+      }
+      if (
+        !meta.prefsDirty &&
+        !meta.shellDirty &&
+        safeReadLocal(SIDEBAR_PREFS_STORAGE_KEY) === null
+      ) {
+        safeRemoveLocal(SIDEBAR_SYNC_META_STORAGE_KEY)
+        return null
+      }
+    }
+    return meta
+  } catch {
+    return null
+  }
+}
+
+export function writeSidebarSyncMeta(meta: SidebarSyncMeta): void {
+  safeWriteLocal(SIDEBAR_SYNC_META_STORAGE_KEY, JSON.stringify(meta))
+}
+
+export function markSidebarSyncDirty(change: {
+  readonly prefs?: boolean
+  readonly shell?: boolean
+  readonly baseRevision: number | null
+  readonly updatedAt?: number
+}): SidebarSyncMeta {
+  const existing = readSidebarSyncMeta()
+  const now = change.updatedAt ?? Date.now()
+  const meta: SidebarSyncMeta = {
+    dirty: true,
+    updatedAt: existing?.dirty ? Math.max(now, existing.updatedAt) : now,
+    baseRevision:
+      existing?.dirty && existing.baseRevision !== null
+        ? existing.baseRevision
+        : change.baseRevision,
+    ...(existing?.dirty && existing.prefsDirty
+      ? { prefsDirty: true }
+      : change.prefs
+        ? { prefsDirty: true }
+        : {}),
+    ...(existing?.dirty && existing.shellDirty
+      ? { shellDirty: true }
+      : change.shell
+        ? { shellDirty: true }
+        : {}),
+  }
+  writeSidebarSyncMeta(meta)
+  return meta
+}
+
+export function clearSidebarSyncMeta(): void {
+  safeRemoveLocal(SIDEBAR_SYNC_META_STORAGE_KEY)
+}
+
+export function readSyncedSidebarUpdatedAt(raw: unknown): number | undefined {
+  if (!isObject(raw)) return undefined
+  return typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+    ? raw.updatedAt
+    : undefined
 }
 
 /** Cap individual boolean maps so the synced `sidebar` key stays far below Theorem's 64 KiB preferences limit. */
@@ -736,7 +871,7 @@ export function hasCustomSidebarState(
     prefs.pins.length > 0 ||
     Object.keys(prefs.sessionTypes).length > 0 ||
     prefs.customTypes.length > 0 ||
-    !isDefaultSidebarRowLayout(prefs.rowLayout) ||
+    shouldPersistRowLayout(prefs.rowLayout) ||
     prefs.sections !== undefined ||
     !isDefaultSidebarAppearance(prefs) ||
     Object.keys(prefs.expandedThreads).length > 0 ||
@@ -753,9 +888,11 @@ export function hasCustomSidebarState(
 export function buildSyncedSidebarPrefs(
   prefs: SidebarPrefsData,
   shell: SyncedSidebarShell,
+  updatedAt = Date.now(),
 ): SyncedSidebarPayload {
   const build = (mapCap: number): SyncedSidebarPayload => ({
     v: 1,
+    updatedAt,
     prefs: {
       pins: [...prefs.pins],
       sessionTypes: { ...prefs.sessionTypes },

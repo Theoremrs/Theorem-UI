@@ -264,6 +264,26 @@ describe('composable sidebar rowLayout persistence', () => {
       ]),
     ).toEqual([{ id: 'ok', module: 'm.1', hidden: true }])
 
+    // A remembered-only rowLayout counts as custom sidebar state for server sync.
+    const { hasCustomSidebarState } = await import('./sidebar-prefs')
+    useSidebarPrefs.getState().resetAllCustomization()
+    useSidebarPrefs.setState({
+      pins: [],
+      sessionTypes: {},
+      customTypes: [],
+      expandedThreads: {},
+      expandedLists: {},
+      codeTab: 'sessions',
+      rowLayout: customLayout,
+    })
+    expect(
+      hasCustomSidebarState(useSidebarPrefs.getState(), {
+        organizeOpen: {},
+        projectOrder: [],
+        panelCollapsed: {},
+      }),
+    ).toBe(true)
+
     useSidebarPrefs.getState().resetAllCustomization()
     useSidebarPrefs.setState({
       pins: [],
