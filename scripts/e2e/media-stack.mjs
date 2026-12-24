@@ -223,8 +223,9 @@ export async function startStandIns() {
  * the name the stand-ins are reached by. With `live` the engine is given a real provider
  * instead of the stand-ins: `live.env` goes to the engine and to no other process, and
  * `live.chat` is the catalog row (and `live.chatModel` its `provider/model`) it chats with.
+ * `engine` is more of the engine's own settings, such as where a native worker is.
  */
-export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
+export async function startStack({ name, serverPort, uiPort, chat, outbound, engine }) {
   const say = console.log
   const label = chat
     ? 'stand-in provider and chat model |'
@@ -297,6 +298,7 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound }) {
     HTTP_PROXY: proxyUrl,
     NO_PROXY: outbound?.noProxy ?? '127.0.0.1,localhost',
     ...live?.env,
+    ...engine,
   }
   // A chat model the deployment points at its own address: a user catalog row, pinned.
   if (chat) {

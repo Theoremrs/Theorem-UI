@@ -22,7 +22,7 @@ import { describeError } from '@/lib/theorem/client'
 import { STUDIO_MODULE } from './add-to-page'
 import { PointList, Pointing, pointable } from './pointing'
 import { StudioRegion } from './region'
-import { studioInterfaces, studioKeys, useBoundProgram, useRunner, useStanding, useStoredInterface } from './use-studio'
+import { studioInterfaces, studioKeys, useBoundProgram, useNatives, useRunner, useStanding, useStoredInterface } from './use-studio'
 
 const words = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined)
 
@@ -60,6 +60,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
   const { controls, program } = bindings
   const loaded = useBoundProgram(program?.record)
   const runner = useRunner(controls, loaded.data)
+  const natives = useNatives(controls)
   const standing = useStanding(program, controls, loaded)
   const { result, values } = useStore(runner.store)
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
@@ -84,9 +85,9 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
     emit('finished', result.runId)
   }, [emit, result])
 
-  const held = useRef(standing.held)
+  const now = useRef({ held: standing.held, natives })
   useEffect(() => {
-    held.current = standing.held
+    now.current = { held: standing.held, natives }
   })
   const [viewId, setViewId] = useState<string>()
   useEffect(() => {
@@ -100,7 +101,8 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
       controls: () => controls,
       labels: () => labels,
       runner,
-      held: () => held.current,
+      natives: () => now.current.natives,
+      held: () => now.current.held,
     })
     setViewId(open.viewId)
     return open.untrack
@@ -142,6 +144,7 @@ function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInter
             plan={plan}
             controls={controls}
             runner={runner}
+            natives={natives}
             broken={standing.broken}
             held={standing.held}
             arranging={arranging}

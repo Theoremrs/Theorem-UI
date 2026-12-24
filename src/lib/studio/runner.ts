@@ -8,7 +8,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { ProgramRunReceipt, ProgramValueRef } from '@/lib/program/contracts'
 import type { Control } from './contract'
-import { takesValue, valueProblem } from './contract'
+import { isNative, takesValue, valueProblem } from './contract'
 
 export type Values = Readonly<Record<string, unknown>>
 
@@ -45,9 +45,12 @@ export interface RunnerState {
   starts: number
 }
 
+/** A run is given these; a native document's values are its own. */
+const given = (one: Control) => takesValue(one) && !isNative(one)
+
 export const initialValues = (controls: ReadonlyArray<Control>): Values =>
   Object.fromEntries(
-    controls.filter(takesValue).map((one) => [
+    controls.filter(given).map((one) => [
       one.id,
       one.initial ?? (one.kind === 'number' ? (one.limits?.min ?? 0) : one.kind === 'boolean' ? false : (one.limits?.options?.[0] ?? '')),
     ]),
@@ -59,7 +62,7 @@ export const valueProblems = (
   values: Values,
 ): Record<string, string> =>
   Object.fromEntries(
-    controls.filter(takesValue).flatMap((one) => {
+    controls.filter(given).flatMap((one) => {
       const problem = valueProblem(one, values[one.id])
       return problem ? [[one.id, problem]] : []
     }),

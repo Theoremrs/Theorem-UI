@@ -1,0 +1,146 @@
+// SOURCING: bun:test over the document owner in test/studio/graphene.ts.
+import { expect, test } from 'bun:test'
+import type { Control } from './contract'
+import { NativeRefused } from './graphene'
+import { SHAPE, dune, owner, sha } from '../../../test/studio/graphene'
+import { createNative, nativeDocuments, nativeValue } from './native'
+
+const bound = (id: string, nodeId: string): Control => ({
+  id, node: `${id}-layer`, kind: 'number', limits: { min: 0, max: 3000 },
+  target: { kind: 'nativeInput', engine: 'graphene', documentId: 'graphene.dunes', nodeId, inputIndex: 2, schema: SHAPE },
+})
+const settled = () => Bun.sleep(230)
+
+async function opened(controls = [bound('height', '18')]) {
+  // Two dunes with one name: only its id tells the bound one from the other.
+  const doc = owner([dune('17', 500), dune('18', 1744)])
+  const native = createNative('graphene.dunes', () => controls, doc.port)
+  await native.open()
+  return { doc, native, state: () => native.store.getState() }
+}
+
+test('S09: a value is a look until it is applied, and changes one input of one document', async () => {
+  const { doc, native, state } = await opened()
+  expect(nativeValue(state(), 'height')).toBe(1744)
+  const accepted = state().render
+  native.set('height', 1600)
+  native.set('height', 1564)
+  await settled()
+  // One look for one gesture, and nothing written.
+  expect(doc.calls).toEqual(['inspect', 'render', 'preview'])
+  expect(state().look!.changes).toEqual([{ nodeId: '18', inputIndex: 2, name: 'Y', before: 1744, after: 1564 }])
+  expect(state().render).toBe(accepted)
+  expect(doc.now().map(({ value }) => value)).toEqual([500, 1744])
+
+  await native.apply()
+  expect(doc.now().map(({ value }) => value)).toEqual([500, 1564])
+  expect(state()).toMatchObject({ status: 'ready', drafts: {}, revision: doc.head(), saved: { height: 1564 } })
+  expect(state().render).not.toEqual(accepted)
+
+  await native.restore()
+  expect(doc.now().map(({ value }) => value)).toEqual([500, 1744])
+  expect(nativeValue(state(), 'height')).toBe(1744)
+  expect(state().render).toEqual(accepted)
+  expect(state().before).toBeUndefined()
+})
+
+test('S09: letting a look go writes nothing and asks for nothing', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  const asked = doc.calls.length
+  native.discard()
+  expect(doc.calls).toHaveLength(asked)
+  expect(state()).toMatchObject({ drafts: {}, look: undefined, saved: { height: 1744 } })
+  await native.apply()
+  expect(doc.calls).not.toContain('commit')
+})
+
+test('S10: a look that comes back late is not shown over a later value', async () => {
+  const { doc, native, state } = await opened()
+  const go = doc.pause()
+  native.set('height', 900)
+  await settled()
+  native.set('height', 1200)
+  // Nothing on screen says 900 now, and it cannot be applied.
+  go()
+  await Bun.sleep(5)
+  expect(state().look).toBeUndefined()
+  await native.apply()
+  expect(doc.calls).not.toContain('commit')
+  await settled()
+  expect(state().look!.changes[0]!.after).toBe(1200)
+})
+
+test('S10: a document that moved is not written over, and no other input takes the place of one that went', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  // Someone deletes the bound dune; one of the same name is left.
+  const theirs = doc.move([dune('17', 500)])
+  await native.apply()
+  expect(state()).toMatchObject({ moved: theirs, look: undefined, drafts: { height: 900 } })
+  expect(doc.now()).toEqual([dune('17', 500)])
+  await native.look()
+  expect(doc.calls.at(-1)).toBe('commit')
+
+  await native.open()
+  expect(state().broken).toEqual({ height: 'This input is no longer in the drawing.' })
+  native.set('height', 10)
+  await settled()
+  expect(doc.calls.filter((one) => one === 'preview')).toHaveLength(1)
+  expect(doc.now()).toEqual([dune('17', 500)])
+})
+
+test('S10: an input that changed shape is named and not set', async () => {
+  const { doc, native, state } = await opened()
+  doc.move([dune('17', 500), dune('18', [1, 2], { kind: 'dvec2', schema: sha('dvec2') })])
+  native.follow(doc.head())
+  await Bun.sleep(5)
+  expect(state().broken).toEqual({ height: 'This input changed shape since it was bound.' })
+})
+
+test('S10: with the engine away the last picture stays and says so, and the same apply is sent again', async () => {
+  const { doc, native, state } = await opened()
+  native.set('height', 900)
+  await settled()
+  const shown = state().render
+  doc.fail(new NativeRefused('graphene_worker_unavailable', 503))
+  await native.apply()
+  expect(state().render).toBe(shown)
+  expect(state().stale).toBeDefined()
+  expect(state().problem).toBe('The drawing engine is not running.')
+  expect(state().drafts).toEqual({ height: 900 })
+  doc.fail()
+  await native.apply()
+  expect(new Set(doc.keys).size).toBe(1)
+  expect(state()).toMatchObject({ stale: undefined, problem: undefined, saved: { height: 900 } })
+})
+
+test('S10: someone else’s change is shown when nothing is being tried, and waits when something is', async () => {
+  const { doc, native, state } = await opened()
+  doc.move([dune('17', 500), dune('18', 2000)])
+  native.follow(doc.head())
+  await Bun.sleep(5)
+  expect(nativeValue(state(), 'height')).toBe(2000)
+  native.set('height', 900)
+  await settled()
+  doc.move([dune('17', 500), dune('18', 2100)])
+  native.follow(doc.head())
+  expect(state()).toMatchObject({ moved: doc.head(), saved: { height: 2000 }, drafts: { height: 900 } })
+  // The person goes on from what is there: their value is looked at again, on it.
+  await native.open()
+  expect(state().look!.changes[0]).toMatchObject({ before: 2100, after: 900 })
+})
+
+test('a value out of its limits asks for nothing', async () => {
+  const { doc, native } = await opened()
+  native.set('height', 9000)
+  await settled()
+  expect(native.problems()).toEqual({ height: 'The largest value is 3000.' })
+  expect(doc.calls).not.toContain('preview')
+})
+
+test('an interface’s documents are named once each', () => {
+  expect(nativeDocuments([bound('a', '1'), bound('b', '2')])).toEqual(['graphene.dunes'])
+})

@@ -200,3 +200,24 @@ export const interfaceDrafts = {
       .toSorted((a, b) => b.at - a.at)
   },
 }
+
+const CANVAS = 'theorem.studio.canvas.'
+const canvasKey = (id: string) => `${CANVAS}${id}/${windowId()}`
+
+/**
+ * What the design canvas holds and has not applied, kept so a lost editor or a
+ * reload returns it. It is a `.op` source and no draft of the interface: only
+ * applying it makes it one.
+ */
+export const canvasWork = {
+  keep(id: string, text: string) {
+    try {
+      localStorage.setItem(canvasKey(id), text)
+      return true
+    } catch {
+      return false
+    }
+  },
+  read: (id: string) => localStorage.getItem(canvasKey(id)) ?? undefined,
+  drop: (id: string) => localStorage.removeItem(canvasKey(id)),
+}

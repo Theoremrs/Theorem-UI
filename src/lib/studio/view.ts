@@ -8,8 +8,10 @@ import { rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type { ControlState, SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 import { z } from 'zod'
 import type { Control } from './contract'
-import { studioBindings, takesValue, valueProblem } from './contract'
+import { isNative, studioBindings, takesValue, valueProblem } from './contract'
 import { editLayer, findLayer, layers, textOf } from './design'
+import { nativeValue } from './native'
+import type { Native } from './native'
 import type { StudioInterface } from './interface'
 import { bindingsOf, patchControl } from './interface'
 import { usePicks } from './picks'
@@ -101,6 +103,8 @@ export interface OpenView {
   /** What each control is called on screen, by its id. */
   labels: () => Readonly<Record<string, string>>
   runner: Runner
+  /** The native documents its controls belong to, by id. */
+  natives?: () => ReadonlyMap<string, Native>
   /** Absent where it is only used, such as on a page. */
   session?: Session
   /** Why nothing here runs, when it does not. */
@@ -113,6 +117,12 @@ export function openStudioView(view: OpenView): TrackedView {
   const page = rpcOver(channel.port1)
   const own = rpcOver(channel.port2)
   const { runner } = view
+  const nativeOf = (control: Control) =>
+    'documentId' in control.target ? view.natives?.().get(control.target.documentId) : undefined
+  const valueOf = (control: Control) => {
+    const native = nativeOf(control)
+    return native ? nativeValue(native.store.getState(), control.id) : runner.store.getState().values[control.id]
+  }
 
   const stateOf = (control: Control): ControlState => {
     const { kind, limits, id } = control
@@ -123,7 +133,7 @@ export function openStudioView(view: OpenView): TrackedView {
         name: id,
         label,
         kind: kind === 'number' ? 'number' : kind === 'boolean' ? 'boolean' : kind === 'choice' ? 'choice' : 'text',
-        value: runner.store.getState().values[id],
+        value: valueOf(control),
         ...(limits?.min !== undefined && { min: limits.min }),
         ...(limits?.max !== undefined && { max: limits.max }),
         ...(limits?.step !== undefined && { step: limits.step }),
@@ -141,7 +151,11 @@ export function openStudioView(view: OpenView): TrackedView {
       if (!takesValue(control)) throw new Error(`"${name}" takes no value.`)
       const problem = valueProblem(control, value)
       if (problem) throw new Error(`"${name}": ${problem}`)
-      runner.set(name, value)
+      // On a drawing it is a look: the person applies it, or does not.
+      const native = nativeOf(control)
+      if (isNative(control) && !native) throw new Error('Artwork controls are off here.')
+      if (native) native.set(name, value)
+      else runner.set(name, value)
     } else {
       if (control.kind !== 'action') throw new Error(`"${name}" is not something to press.`)
       const held = view.held()
@@ -165,7 +179,7 @@ export function openStudioView(view: OpenView): TrackedView {
         kind: one.kind,
         limits: one.limits,
         unit: one.unit,
-        value: takesValue(one) ? state.values[one.id] : undefined,
+        value: takesValue(one) ? valueOf(one) : undefined,
         output: one.kind === 'output' ? shownOutput(one, state.result) : undefined,
       })),
       ...(held && {
@@ -177,6 +191,10 @@ export function openStudioView(view: OpenView): TrackedView {
           ...(layer.type === 'text' && { content: textOf(layer).slice(0, 200) }),
           may: settable(layer.type),
         })),
+      }),
+      drawings: [...(view.natives?.() ?? [])].map(([documentId, native]) => {
+        const { revision, look, stale, moved, problem } = native.store.getState()
+        return { documentId, revision, trying: look?.changes, stale, moved, problem }
       }),
       ...(state.result && { run: state.result.runId }),
     }

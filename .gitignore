@@ -25,6 +25,9 @@ terminal/target
 src/spatial-wasm
 spatial/target
 
+# OP Studio's portable editor, built from its pin (op-studio/build.sh, vendor/op-studio/PIN.json).
+src/op-studio-wasm
+
 # CADrs's Part Studio's browser build and its source checkout (studio/build.sh).
 .studio
 

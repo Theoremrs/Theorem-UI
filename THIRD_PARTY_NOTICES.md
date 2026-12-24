@@ -110,3 +110,20 @@ it came under. Packages installed from a registry carry their own licences in
 - Where: the page model and binding in `packages/automerge-editorjs` and the
   page sync adapter in `src/lib/sync/automerge`. Used as a dependency; no
   source was copied.
+
+## OP Studio's portable editor (`op-host-web`) and Jian
+
+- Source: https://github.com/ZSeven-W/op-studio, release `v0.10.1` at commit
+  `c2bf64bcc2d76df2369aa06788f21b059d1dfd72`, with its submodule Jian
+  (`vendor/jian`) at `b1cc798d614f11d62c60bd2021dce0ca12f7dfde`. Both are named in
+  `vendor/op-studio/PIN.json`, which `op-studio/build.sh` checks.
+- Licence: MIT. Copyright (c) 2026 ZSeven-W, for both
+- Where: `src/op-studio-wasm`, built and not committed. It is loaded only when a
+  person opens the design canvas, into a frame of its own.
+- What: `op-host-web` built with its `portable-editor` feature, unmodified. No file
+  of it is copied into this repository, and there are no patches.
+- Handed to it with their licences: Inter (SIL OFL 1.1, Copyright 2020 The Inter
+  Project Authors), Roboto (Apache-2.0, Copyright 2011 Google Inc.), and its catalog
+  of Lucide (ISC) and Feather (MIT) icons.
+- Before a release ships the build, the notices of the Rust crates linked into it
+  have to be gathered and put beside it. That has not been done.

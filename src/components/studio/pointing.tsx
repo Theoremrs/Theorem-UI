@@ -283,9 +283,12 @@ const place = ({ x, y, width, height }: Box) => ({ left: x, top: y, width, heigh
 /** Everything in a view that can be pointed at, as buttons: the same picks without a pointer. */
 export function PointList({
   plan,
+  nodes = [],
   onPick,
 }: {
   plan: RenderPlan
+  /** The nodes of the graph beside it, where there is one. */
+  nodes?: ReadonlyArray<{ id: string; label: string }>
   onPick: PointingProps['onPick']
 }) {
   return (
@@ -306,6 +309,18 @@ export function PointList({
             }
           >
             <span className="truncate">{thing.label}</span>
+          </Button>
+        </li>
+      ))}
+      {nodes.map(({ id, label }) => (
+        <li key={`node/${id}`}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-auto min-h-7 max-w-56 pointer-coarse:min-h-11"
+            onClick={() => onPick({ kind: 'node', node: id }, label)}
+          >
+            <span className="truncate">{label} node</span>
           </Button>
         </li>
       ))}

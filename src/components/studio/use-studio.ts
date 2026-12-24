@@ -2,17 +2,23 @@
 // follow and receipt calls for a run, so an interface's run is the same durable
 // run the graph's surface starts, under one idempotency key and invocation id.
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadProgram, loadRunReceipt, programKeys } from '@/lib/program/api'
 import type { LoadedProgram } from '@/lib/program/api'
 import { isFailedRun } from '@/lib/program/media-contracts'
 import { followRunEvents, startDetachedRun } from '@/lib/program/run'
 import type { Control } from '@/lib/studio/contract'
 import { bindingProblems } from '@/lib/studio/expose'
+import { graphene } from '@/lib/studio/graphene'
+import type { Graphene } from '@/lib/studio/graphene'
+import { createNative, nativeDocuments } from '@/lib/studio/native'
+import type { Native } from '@/lib/studio/native'
 import { createRunner } from '@/lib/studio/runner'
 import type { RunPort, Runner } from '@/lib/studio/runner'
+import { useStudioPart } from '@/lib/studio/settings'
 import { interfaceStore } from '@/lib/studio/store'
 import type { InterfaceStore } from '@/lib/studio/store'
+import { artifactStore } from '@/lib/theorem/artifact-store'
 import { describeError } from '@/lib/theorem/client'
 
 /** Theorem's interfaces, and in a test the ones it gives. */
@@ -20,7 +26,21 @@ export const studioInterfaces: { current: InterfaceStore } = {
   current: interfaceStore(),
 }
 
+/** Theorem's native drawings, and in a test the ones it gives. */
+export const studioDrawings: {
+  current: Graphene
+  /** Hears each revision a document moves to. Its revision is what its source head points at. */
+  follow: (documentId: string, on: (revision: string) => void) => () => void
+} = {
+  current: graphene,
+  follow: (documentId, on) =>
+    artifactStore().subscribeSourceHead(documentId, (event) => {
+      if (event.type === 'updated' && event.head.target.kind === 'blob') on(event.head.target.digest)
+    }),
+}
+
 export const studioKeys = {
+  drawing: (documentId: string) => ['studio', 'drawing', documentId] as const,
   head: (id: string) => ['studio', 'head', id] as const,
   record: (digest: string) => ['studio', 'record', digest] as const,
 }
@@ -127,4 +147,39 @@ export function useStanding(
           : undefined,
     }
   }, [bound, controls, data, error, isPending])
+}
+
+const NONE: ReadonlyMap<string, Native> = new Map()
+
+/**
+ * The native documents an interface binds, open while it is mounted. Each keeps
+ * the revision it was opened at until it is applied to, and hears of a newer one.
+ * Empty while drawings are off, so nothing is asked for.
+ */
+export function useNatives(controls: ReadonlyArray<Control>): ReadonlyMap<string, Native> {
+  const on = useStudioPart('native')
+  const names = on ? nativeDocuments(controls).join('\n') : ''
+  const now = useRef(controls)
+  const [open, setOpen] = useState(NONE)
+  useEffect(() => {
+    if (!names) return
+    const made = new Map(
+      names.split('\n').map((name) => [name, createNative(name, () => now.current, studioDrawings.current)]),
+    )
+    setOpen(made)
+    const stops = [...made].map(([name, native]) => {
+      void native.open()
+      return studioDrawings.follow(name, native.follow)
+    })
+    return () => {
+      setOpen(NONE)
+      for (const stop of stops) stop()
+      for (const native of made.values()) native.stop()
+    }
+  }, [names])
+  useEffect(() => {
+    now.current = controls
+    for (const native of open.values()) native.adopt()
+  }, [controls, open])
+  return open
 }

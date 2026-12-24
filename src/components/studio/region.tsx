@@ -2,7 +2,7 @@
 // input, select, switch) for every part a person uses, and CSS flexbox for the
 // layout a plan carries (lib/studio/plan.ts). Nothing of the OP editor is
 // imported: a page runs an interface without it.
-import { useId, useMemo } from 'react'
+import { useId, useMemo, useRef } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { Input } from '@/components/coss/input'
@@ -23,11 +23,15 @@ import {
 import { Switch } from '@/components/coss/switch'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { isNative } from '@/lib/studio/contract'
 import type { Control } from '@/lib/studio/contract'
+import { nativeValue } from '@/lib/studio/native'
+import type { Native } from '@/lib/studio/native'
 import type { Paint, PlanNode, RenderPlan, Size, TextStyle } from '@/lib/studio/plan'
 import { isStale, shownOutput, valueProblems } from '@/lib/studio/runner'
 import type { Runner, RunnerState } from '@/lib/studio/runner'
 import { cn } from '@/lib/utils'
+import { Artwork, DRAWINGS_OFF, NativeBar } from './native'
 
 /** What stands on a layer so pointing can find it. It is the design's own id. */
 export const LAYER_ATTRIBUTE = 'data-studio-layer'
@@ -182,6 +186,30 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
     return (
       <Switch id={id} {...named} checked={value === true} disabled={disabled} onCheckedChange={set} />
     )
+  if (kind === 'point') {
+    const [x, y] = Array.isArray(value) ? (value as Array<unknown>) : []
+    const at = [x, y].map((one) => (typeof one === 'number' ? one : null))
+    return (
+      <span role="group" {...named} aria-invalid={undefined} className="flex min-w-0 flex-1 gap-2">
+        {(['X', 'Y'] as const).map((axis, i) => (
+          <NumberField
+            key={axis}
+            id={i === 0 ? id : undefined}
+            size="sm"
+            className="min-w-0 flex-1"
+            value={at[i]}
+            step={limits?.step}
+            disabled={disabled}
+            onValueChange={(next) => set(at.map((one, n) => (n === i ? next : one)))}
+          >
+            <NumberFieldGroup>
+              <NumberFieldInput aria-label={`${label} ${axis}`} aria-invalid={problem ? true : undefined} className="tabular-nums" />
+            </NumberFieldGroup>
+          </NumberField>
+        ))}
+      </span>
+    )
+  }
   if (kind === 'choice')
     return (
       <Select
@@ -213,11 +241,50 @@ function ValueControl({ control, id, labelId, label, value, problem, disabled, s
   )
 }
 
+/** A value of a native document: what it holds, or what is being tried on it. */
+function NativeField({ native, ...field }: Omit<Field, 'value' | 'set' | 'problem'> & { native?: Native }) {
+  if (!native) return <p className="text-xs text-ink-muted">{DRAWINGS_OFF}</p>
+  return <OpenNativeField native={native} {...field} />
+}
+
+function OpenNativeField({ native, control, ...field }: Omit<Field, 'value' | 'set' | 'problem'> & { native: Native }) {
+  const state = useStore(native.store)
+  const gone = state.broken[control.id]
+  const problem = native.problems()[control.id]
+  if (gone)
+    return (
+      <p role="note" className="text-xs text-ink-muted">
+        {gone} Bind it again to use it.
+      </p>
+    )
+  return (
+    <>
+      <ValueControl
+        {...field}
+        control={control}
+        value={nativeValue(state, control.id)}
+        problem={problem}
+        disabled={field.disabled || !(control.id in state.saved) || state.status === 'applying' || state.status === 'restoring'}
+        set={(value) => native.set(control.id, value)}
+      />
+      {problem && (
+        <p id={`${field.id}-problem`} className="text-xs text-destructive">
+          {problem}
+        </p>
+      )}
+    </>
+  )
+}
+
 export interface RegionProps {
   title: string
   plan: RenderPlan
   controls: ReadonlyArray<Control>
   runner: Runner
+  /** The native documents its controls read and set, by id. */
+  natives?: ReadonlyMap<string, Native>
+  /** Drawn to be compared: nothing in it can be set, run or applied. */
+  still?: boolean
   /** Why each control cannot be used, by its id: a node or field the graph no longer has. */
   broken?: Readonly<Record<string, string>>
   /** Why nothing here runs, when it does not: a comparison, a graph that changed. */
@@ -234,6 +301,8 @@ export function StudioRegion({
   plan,
   controls,
   runner,
+  natives,
+  still = false,
   broken = {},
   held,
   arranging = false,
@@ -241,6 +310,7 @@ export function StudioRegion({
   children,
 }: RegionProps) {
   const base = useId()
+  const runButton = useRef<HTMLButtonElement>(null)
   const state = useStore(runner.store)
   const byId = useMemo(() => new Map(controls.map((one) => [one.id, one])), [controls])
   const problems = valueProblems(controls, state.values)
@@ -342,7 +412,10 @@ export function StudioRegion({
           return (
             <div key={node.id} {...box} className="flex min-w-0" style={sizeStyle(node.width, 'fit', along)}>
               <Button
-                className="h-auto min-h-9 w-full whitespace-normal pointer-coarse:min-h-11"
+                ref={runButton}
+                // A run holds it for a moment; the keyboard's place is not lost to that.
+                focusableWhenDisabled
+                className="h-auto min-h-9 w-full whitespace-normal data-disabled:pointer-events-none data-disabled:opacity-50 pointer-coarse:min-h-11"
                 style={{ ...paintStyle(node.paint), ...textStyle(node.style) }}
                 disabled={arranging || held !== undefined || running || Object.keys(problems).length > 0}
                 onClick={() => void runner.start()}
@@ -357,7 +430,31 @@ export function StudioRegion({
               <Output control={control} state={state} label={label} style={textStyle(node.style)} />
             </div>
           )
-        if (control.kind === 'artwork') return null
+        const native = 'documentId' in control.target ? natives?.get(control.target.documentId) : undefined
+        if (control.kind === 'artwork')
+          return (
+            <div key={node.id} {...box} className="flex min-w-0" style={{ ...sizeStyle(node.width, 'fit', along), ...paintStyle(node.paint) }}>
+              <Artwork native={native} label={label} />
+            </div>
+          )
+        if (isNative(control))
+          return (
+            <div
+              key={node.id}
+              {...box}
+              className="flex min-h-9 min-w-0 flex-col justify-center gap-1 pointer-coarse:min-h-11"
+              style={sizeStyle(node.width, 'fit', along)}
+            >
+              <NativeField
+                native={native}
+                control={control}
+                id={id}
+                labelId={labels.has(control.id) ? `${id}-label` : undefined}
+                label={label}
+                disabled={arranging || still}
+              />
+            </div>
+          )
         const problem = problems[control.id]
         return (
           <div
@@ -406,11 +503,30 @@ export function StudioRegion({
             {state.failure}
             {state.uncertain && ' It may have started. Trying again asks for the same run.'}
           </span>
-          <Button size="sm" variant="outline" disabled={arranging || held !== undefined} onClick={() => void runner.start()}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={arranging || held !== undefined}
+            onClick={() => {
+              // This goes as the run starts.
+              runButton.current?.focus()
+              void runner.start()
+            }}
+          >
             Try again
           </Button>
         </div>
       )}
+      {!still &&
+        [...(natives ?? [])].map(([name, native]) => (
+          <NativeBar
+            key={name}
+            native={native}
+            controls={controls}
+            labelOf={(control) => labels.get(control) ?? control}
+            disabled={arranging}
+          />
+        ))}
       {held && <p className="mx-4 mb-4 text-xs text-ink-muted">{held}</p>}
       {children}
     </section>

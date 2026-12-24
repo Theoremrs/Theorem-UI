@@ -8,12 +8,14 @@
 //
 //   UI_ORIGIN=http://127.0.0.1:3391 node scripts/e2e/studio.mjs [part ...]
 //
-// Parts: run, point, compare, page, wide. All of them when none is named.
+// Parts: run, point, words, compare, page, wide, and all of these when none is named.
+// native needs the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>.
 import { check, finish, open, shot } from './media-lib.mjs'
 import { ORIGIN, saveQuickProgram, session } from './studio-lib.mjs'
 
 const wanted = new Set(process.argv.slice(2))
-const part = (name) => wanted.size === 0 || wanted.has(name)
+const OWN = new Set(['native', 'canvas'])
+const part = (name) => (wanted.size === 0 ? !OWN.has(name) : wanted.has(name))
 
 const at = await session()
 const saved = await saveQuickProgram(at, `Calculator ${Date.now().toString(36)}`)
@@ -26,6 +28,9 @@ process.on('uncaughtException', async (error) => {
 })
 const starts = []
 const editorAssets = []
+// The dev server reloads the page by itself when it finds a module it had not prepared.
+let loads = 0
+page.on('load', () => (loads += 1))
 let pagePath
 page.on('response', async (response) => {
   if (response.url().endsWith('/api/pages/v1/save') && response.ok()) pagePath = (await response.json()).path
@@ -101,7 +106,18 @@ if (part('run')) {
   check('the run is the engine’s, for this node', starts[0]?.options?.tweaks?.quick?.increment === 2 && starts[0]?.node_id === saved.nodeId)
   await set('Increment', 3)
   check('S10 an earlier answer says it is from earlier values', (await said()).includes('From earlier values'), await said())
-  await run()
+  // The panel is changed while the run it asked for is still going.
+  const asked = starts.length
+  await region.getByRole('button', { name: 'Run', exact: true }).click()
+  await region.getByRole('button', { name: 'Running…' }).waitFor()
+  await tool('Design').click()
+  await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: 'Quick result Words' }).click()
+  await panel.getByRole('textbox', { name: 'Words' }).fill('Answer')
+  await panel.getByRole('textbox', { name: 'Words' }).blur()
+  const going = await region.getByRole('button', { name: 'Running…' }).count()
+  await tool('Use').click()
+  await region.locator('output').filter({ hasText: /^43$/ }).waitFor({ timeout: 40_000 })
+  check('S02 changing the panel during a run leaves the run, its one start and the canvas alone', starts.length === asked + 1 && (await marked()) === 1 && (await region.getByText('Answer').count()) === 1, `${going} running at the change`)
   check('3 answers 43', (await said()) === '43', await said())
   check('each press had an invocation of its own', new Set(starts.map(({ options }) => options.invocation_id)).size === starts.length)
   await shot(page, 'studio-1-run')
@@ -153,10 +169,19 @@ if (part('point')) {
   const listed = panel.getByRole('list', { name: 'Point at' }).getByRole('button', { name: 'Value', exact: true })
   await listed.focus()
   await page.keyboard.press('Enter')
+  // A node of the graph, where it is on the canvas.
+  const node = page.locator('.react-flow__node[data-id=quick]')
+  const stood = await node.evaluate((one) => one.style.transform)
+  await node.click({ position: { x: 90, y: 20 } })
   await page.waitForTimeout(300)
   const made = await chips()
-  check('S18 four picks are numbered chips in order', made.length === 4 && made[1] === '2 Run' && made[2] === '3 Area' && made[3] === '4 Value', JSON.stringify(made))
-  check('S18 pointing pressed nothing', starts.length === before)
+  check('S18 five picks are numbered chips in order', made.length === 5 && made[1] === '2 Run' && made[2] === '3 Area' && made[3] === '4 Value' && made[4] === '5 Quick', JSON.stringify(made))
+  check('S18 pointing pressed, chose and moved nothing', starts.length === before && (await node.evaluate((one) => one.style.transform)) === stood && !(await node.evaluate((one) => one.classList.contains('selected'))))
+  const mark = () => node.evaluate((one) => getComputedStyle(one, '::after').content)
+  const marks = await mark()
+  await page.locator('.react-flow__controls-zoomout').first().click()
+  await page.waitForTimeout(300)
+  check('S18 the node carries its number, through a zoom', marks === '"5"' && (await mark()) === '"5"', marks)
   check('S18 the message carries them in the same order', JSON.stringify((await context()).map((one) => one.trim())) === JSON.stringify(made), JSON.stringify(await context()))
   await shot(page, 'studio-3-point')
   await page.keyboard.press('Escape')
@@ -166,13 +191,13 @@ if (part('point')) {
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Backspace')
   await page.waitForTimeout(200)
-  check('S18 deleting a chip drops its pick', (await context()).length === 3, JSON.stringify(await context()))
+  check('S18 deleting a chip drops its pick', (await context()).length === 4 && (await mark()) === 'none', JSON.stringify(await context()))
   await page.keyboard.press('Meta+z')
   await page.waitForTimeout(200)
-  check('S18 undo brings the same pick back', (await context()).length === 4, JSON.stringify(await context()))
+  check('S18 undo brings the same pick back', (await context()).length === 5 && (await mark()) === '"5"', JSON.stringify(await context()))
   await page.keyboard.type(' [1] :pick[Increment]{name=pick-000000000000} ')
   await page.waitForTimeout(200)
-  check('S18 typed marker text points at nothing', (await context()).length === 4)
+  check('S18 typed marker text points at nothing', (await context()).length === 5)
 
   // What the engine is sent. This stack has no chat model, so the engine keeps the
   // turn, references checked, and says its run did not start.
@@ -189,12 +214,12 @@ if (part('point')) {
   check(
     'S18 the turn carries each pick once, in order, with its own target',
     JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])) ===
-      '[[1,"Increment","control"],[2,"Run","control"],[3,"Area","area"],[4,"Value","control"]]',
+      '[[1,"Increment","control"],[2,"Run","control"],[3,"Area","area"],[4,"Value","control"],[5,"Quick","node"]]',
     JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])),
   )
-  check('S16 at the definition that was on screen', references.length === 4 && references.every(({ location }) => location.revision === saved.contentId && location.resource.objectId === saved.nodeId))
+  check('S16 at the definition that was on screen', references.length === 5 && references.every(({ location }) => location.revision === saved.contentId && location.resource.objectId === saved.nodeId))
   const problem = await response.json()
-  check('the engine admits the references', references.length === 4 && problem.code === 'chat_run_start_pending' && problem.detail.includes('credential'), `${response.status()} ${problem.code} ${problem.detail}`)
+  check('the engine admits the references', references.length === 5 && problem.code === 'chat_run_start_pending' && problem.detail.includes('credential'), `${response.status()} ${problem.code} ${problem.detail}`)
   // The same turn for a graph that is not the one saved: refused, and nothing recorded.
   const stale = await page.evaluate(async (saved) => {
     const { url, headers, body } = window.__sentMessage
@@ -206,6 +231,32 @@ if (part('point')) {
     return { status: answer.status, code: (await answer.json()).code }
   }, saved.contentId)
   check('S16 a turn about a graph that has moved on is refused', stale.status === 412 && stale.code === 'context_revision_mismatch', JSON.stringify(stale))
+}
+
+/** The mouse itself: a label of a control that is only being arranged is not `enabled`, and can be written on. */
+async function double(at) {
+  await at.scrollIntoViewIfNeeded()
+  const box = await at.boundingBox()
+  await page.mouse.dblclick(box.x + Math.min(20, box.width / 2), box.y + box.height / 2)
+}
+
+if (part('words')) {
+  // Words written in the design are changed where they stand; what the graph gives is not.
+  await tool('Design').click()
+  const words = panel.getByRole('textbox', { name: 'Words' }).first()
+  await double(region.getByText('Increment', { exact: true }))
+  await words.waitFor()
+  await page.keyboard.type('Step size')
+  await page.keyboard.press('Enter')
+  check('S19 a literal is changed in place, as one step', (await region.getByText('Step size', { exact: true }).count()) === 1)
+  await double(region.getByText('Step size', { exact: true }))
+  await page.keyboard.type('Not this')
+  await page.keyboard.press('Escape')
+  check('S19 Escape leaves the words alone', (await region.getByText('Step size', { exact: true }).count()) === 1)
+  await double(region.locator('[data-studio-control=quickResult]'))
+  check('S19 an answer is not words to change', (await panel.getByRole('status').allInnerTexts()).some((one) => one.includes('what the graph answered')) && !(await region.locator('textarea').count()))
+  await tool('Undo').click()
+  check('S19 one undo takes the words back', (await region.getByText('Increment', { exact: true }).count()) === 1 && starts.length === 0)
 }
 
 if (part('compare')) {
@@ -347,7 +398,14 @@ if (part('wide')) {
       await shot(page, `studio-8-${width}`)
     }
     // From the first field to the answer without a pointer.
-    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim())
+    const focused = () => page.evaluate(() => {
+      const at = document.activeElement
+      return at === document.body ? 'nothing' : at?.getAttribute('aria-label') || at?.innerText?.trim() || at?.id || at?.tagName
+    })
+    const ready = placed.locator('[data-studio-control] > button:not([aria-disabled=true])').filter({ hasText: 'Run' })
+    await ready.waitFor()
+    await placed.evaluate((one) => (one.dataset.mark = 'walked'))
+    const loaded = loads
     await field('Value', placed).focus()
     await page.keyboard.press('Meta+a')
     await page.keyboard.type('40')
@@ -363,10 +421,110 @@ if (part('wide')) {
     const before = starts.length
     await page.keyboard.press('Enter')
     await placed.locator('output').filter({ hasText: '42' }).waitFor({ timeout: 40_000 }).catch(() => {})
-    check('S13 the keyboard alone sets, runs and keeps its place', (await said(placed)) === '42' && starts.length === before + 1 && (await focused()) === 'Run', `${walked.join(' > ')} | ${await said(placed)} | ${await focused()}`)
+    await ready.waitFor()
+    check('S13 the keyboard alone sets, runs and keeps its place', (await said(placed)) === '42' && starts.length === before + 1 && (await focused()) === 'Run', `${walked.join(' > ')} | ${await said(placed)} | ${await focused()} | ${starts.length - before} runs, ${loads - loaded} reloads, ${await page.locator('[data-mark=walked]').count()} of 1 still mounted`)
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    const moving = await placed.evaluate((region) => region.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').length)
-    check('S13 nothing in it moves when motion is reduced', moving === 0, String(moving))
+    await run(placed)
+    // A fade is not motion; anything that changes place, size or shape is.
+    const animated = await placed.evaluate((region) =>
+      region.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').map((one) => one.transitionProperty ?? one.animationName ?? 'script'),
+    )
+    check('S13 nothing in it moves when motion is reduced', animated.every((one) => /^(opacity|(background-|border-.*|outline-)?color|box-shadow)$/.test(one)), animated.join(' '))
+  }
+}
+
+if (part('native')) {
+  const asked = []
+  page.on('request', (request) => {
+    const at = request.url().split('/artifacts/graphene/')[1]
+    if (at) asked.push(at)
+  })
+  await settings({ ...ALL, native: true })
+  await page.reload()
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await region.waitFor()
+  await tool('Design').click()
+  await panel.getByLabel('Add a Graphite file').setInputFiles(process.env.GRAPHITE_FILE)
+  const picture = region.locator('figure')
+  await picture.waitFor({ timeout: 60_000 })
+  const name = await panel.getByRole('list', { name: 'Inputs of the drawing' }).evaluate(async () => {
+    const draft = Object.entries(localStorage).find(([key]) => key.startsWith('theorem.studio.draft.'))[1]
+    return JSON.parse(draft).held.controls.find(({ kind }) => kind === 'artwork').target.documentId
+  })
+  const inspect = async () => (await at.post('/api/apps/v1/artifacts/graphene/inspect', { documentId: name })).value
+  const values = ({ inputs }) => new Map(inputs.map((one) => [`${one.nodeId}/${one.inputIndex}`, JSON.stringify(one.value)]))
+  const start = await inspect()
+  const dunes = start.inputs.filter((one) => one.nodeName === 'Dune' && one.name === 'Y')
+  check('S09 the drawing lists its own inputs, by id', dunes.length > 1, `${start.inputs.length} inputs, ${dunes.length} called Dune Y`)
+  await panel.getByLabel(/Find an input among/).fill('dune y')
+  const third = panel.getByRole('button', { name: 'Expose Dune 3 Y', exact: true })
+  await third.click()
+  await tool('Use').click()
+  const shown = () => picture.evaluate((one) => ({ ...one.dataset, src: one.querySelector('img').currentSrc, drawn: one.querySelector('img').naturalWidth }))
+  await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure img')?.naturalWidth > 0)
+  const accepted = await shown()
+  await shot(page, 'studio-9-drawing')
+  const before = dunes[2].value
+  const wanted = Math.round(before - 180)
+  await set('Dune 3 Y', wanted)
+  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
+  const look = await shown()
+  check('S09 a new value is a look, and nothing is written', look.digest !== accepted.digest && (await inspect()).headRevision === start.headRevision)
+  await shot(page, 'studio-10-look')
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click()
+  await panel.getByRole('button', { name: 'Restore the one before' }).waitFor({ timeout: 60_000 })
+  const applied = await inspect()
+  const [was, is] = [values(start), values(applied)]
+  const moved = [...is].filter(([key, value]) => was.get(key) !== value)
+  check('S09 applying changes that one input and no other', moved.length === 1 && moved[0][0] === `${dunes[2].nodeId}/${dunes[2].inputIndex}` && is.size === was.size, JSON.stringify(moved))
+  check('S09 it is a new revision of the same drawing', applied.headRevision !== start.headRevision && starts.length === 0)
+  const { rasterizer } = await shown()
+  check('S23 the picture says what drew it', Boolean(rasterizer), rasterizer)
+
+  // A caption is the interface's own: the drawing engine is not asked.
+  const quiet = asked.length
+  await tool('Design').click()
+  await double(region.getByText(/^Calculator/).first())
+  await page.keyboard.type('Evening')
+  await page.keyboard.press('Enter')
+  await region.getByText('Evening', { exact: true }).waitFor()
+  await page.waitForTimeout(600)
+  check('S23 a caption asks the drawing engine for nothing', asked.length === quiet, asked.slice(quiet).join(' '))
+  await tool('Use').click()
+
+  // Someone else moves the drawing while a value is being tried.
+  await set('Dune 3 Y', wanted + 40)
+  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
+  const theirs = await at.post('/api/apps/v1/artifacts/graphene/restore', {
+    documentId: name,
+    baseRevision: applied.headRevision,
+    restoreRevision: start.headRevision,
+    invocationKey: crypto.randomUUID(),
+    output: { format: 'png', width: 600 },
+  })
+  check('another writer puts the first revision back', theirs.status < 300, `${theirs.status} ${theirs.value.code ?? ''}`)
+  const later = panel.getByRole('button', { name: 'Show it as it is now' })
+  await later.or(panel.getByRole('button', { name: 'Apply', exact: true })).first().waitFor()
+  if (!(await later.count())) await panel.getByRole('button', { name: 'Apply', exact: true }).click()
+  await later.waitFor()
+  check('S10 the value waits and theirs is not written over', (await inspect()).headRevision === theirs.value.revision)
+  await later.click()
+  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
+  await panel.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, accepted.digest)
+  check('S09 with the first revision back, the picture is the first one, to the byte', true)
+  await shot(page, 'studio-11-restored')
+
+  if (await place()) {
+    const art = placed.locator('figure')
+    await art.waitFor({ timeout: 60_000 })
+    await set('Dune 3 Y', wanted, placed)
+    await placed.locator('figure[data-look]').waitFor({ timeout: 60_000 })
+    await placed.getByRole('button', { name: 'Apply', exact: true }).click()
+    await placed.getByRole('button', { name: 'Restore the one before' }).waitFor({ timeout: 60_000 })
+    check('S09 the same control on a page writes the same input', values(await inspect()).get(`${dunes[2].nodeId}/${dunes[2].inputIndex}`) === String(wanted))
+    check('S09 and draws the same picture as beside the graph', (await art.evaluate((one) => one.dataset.digest)) === look.digest)
+    await shot(page, 'studio-12-page-drawing')
   }
 }
 

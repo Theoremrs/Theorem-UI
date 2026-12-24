@@ -188,6 +188,9 @@ export function exposables(program: ProgramDefinition): {
   return { offered, withheld }
 }
 
+/** What a node is called where an interface names it. */
+export const nodeLabel = ({ id }: Pick<ProgramNode, 'id'>) => formatDisplayLabel(id)
+
 const outputLabel = (node: ProgramNode, port: string, of: number) =>
   of === 1
     ? `${formatDisplayLabel(node.id)} result`

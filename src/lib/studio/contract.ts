@@ -184,3 +184,7 @@ export function valueProblem(
 /** Whether a control is one the person gives a value to. */
 export const takesValue = ({ kind }: Pick<Control, 'kind'>) =>
   kind !== 'action' && kind !== 'output' && kind !== 'artwork'
+
+/** Whether a control belongs to a native document, and so to none of the graph's runs. */
+export const isNative = ({ target }: Pick<Control, 'target'>) =>
+  target.kind === 'nativeInput' || target.kind === 'nativeRender'

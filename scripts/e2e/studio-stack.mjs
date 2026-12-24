@@ -11,6 +11,10 @@ const stack = await startStack({
   name: 'studio',
   serverPort: Number(process.env.STUDIO_SERVER_PORT ?? 8391),
   uiPort: Number(process.env.STUDIO_UI_PORT ?? 3391),
+  // Graphene's worker, for studio.mjs's native part. Without it the engine says it has none.
+  engine: Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => key.startsWith('THEOREM_GRAPHENE_')),
+  ),
 })
 console.log(`UI ${process.env.UI_ORIGIN}; logs in ${stack.home}`)
 for (const signal of ['SIGINT', 'SIGTERM'])

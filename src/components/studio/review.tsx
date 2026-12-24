@@ -8,6 +8,7 @@ import { GROUP_WORDS, conflictsIn, withChanges } from '@/lib/studio/compare'
 import type { Change } from '@/lib/studio/compare'
 import { bindingsOf } from '@/lib/studio/interface'
 import type { StudioInterface } from '@/lib/studio/interface'
+import type { Native } from '@/lib/studio/native'
 import { compilePlan } from '@/lib/studio/plan'
 import { createRunner } from '@/lib/studio/runner'
 import type { RunPort, Runner } from '@/lib/studio/runner'
@@ -28,7 +29,7 @@ const NO_RUNS: RunPort = {
 }
 
 /** One version, with the baseline's values and last result, on controls of its own. */
-export function Version({ held, from }: { held: StudioInterface; from: Runner }) {
+export function Version({ held, from, natives }: { held: StudioInterface; from: Runner; natives?: ReadonlyMap<string, Native> }) {
   const [runner] = useState(() => {
     const copy = createRunner(() => held.controls, NO_RUNS)
     const { values, result } = from.store.getState()
@@ -42,6 +43,8 @@ export function Version({ held, from }: { held: StudioInterface; from: Runner })
       plan={plan}
       controls={held.controls}
       runner={runner}
+      natives={natives}
+      still
       held="Compared with the values above. Nothing runs here."
     />
   )

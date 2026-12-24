@@ -3,13 +3,13 @@
 // This reads the open graph, runs it through an interface and never edits it:
 // "Edit definition" and "Go to source" select the node where the graph is edited.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { Section } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
 import { pointAt } from '@/components/chat/composer-picks'
 import { useProgramDoc } from '@/lib/program/store'
-import { exposables } from '@/lib/studio/expose'
+import { exposables, nodeLabel } from '@/lib/studio/expose'
 import { bindingsOf, makeInterface } from '@/lib/studio/interface'
 import type { StudioInterface } from '@/lib/studio/interface'
 import { newPick, usePicks } from '@/lib/studio/picks'
@@ -18,6 +18,7 @@ import { compilePlan, undrawnControls } from '@/lib/studio/plan'
 import { createSession } from '@/lib/studio/session'
 import type { Session } from '@/lib/studio/session'
 import { useStudioPart } from '@/lib/studio/settings'
+import { useCanvasSlot } from '@/lib/studio/slot'
 import { interfaceDrafts } from '@/lib/studio/store'
 import type { SavedAt } from '@/lib/studio/store'
 import { openStudioView } from '@/lib/studio/view'
@@ -27,7 +28,12 @@ import { DesignTools, ExposeList } from './design-tools'
 import { PointList, Pointing, pointable } from './pointing'
 import { StudioRegion } from './region'
 import { ReviewBar, Version } from './review'
-import { programInterfaceId, studioInterfaces, studioKeys, useRunner, useStanding } from './use-studio'
+import { InlineWords } from './inline-words'
+import { DrawingTools } from './native-tools'
+import { programInterfaceId, studioInterfaces, studioKeys, useNatives, useRunner, useStanding } from './use-studio'
+
+/** The editor's side of it is fetched when a canvas is opened, and not before. */
+const DesignCanvas = lazy(() => import('./design-canvas'))
 
 const NOWHERE = `sha256:${'0'.repeat(64)}`
 
@@ -134,9 +140,11 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
   const select = useProgramDoc((doc) => doc.select)
   const canvasOn = useStudioPart('canvas')
   const pagesOn = useStudioPart('pages')
+  const drawingsOn = useStudioPart('native')
   const [mode, setMode] = useState<'use' | 'design'>('use')
   const [chosen, setChosen] = useState<string>()
   const [pointing, setPointing] = useState(false)
+  const [drawing, setDrawing] = useState(false)
   const [instead, setInstead] = useState<StudioInterface>()
   const [said, setSaid] = useState<string>()
   const view = useRef<HTMLDivElement>(null)
@@ -147,6 +155,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     [program, content, record],
   )
   const runner = useRunner(held.controls, saved)
+  const natives = useNatives(held.controls)
   const standing = useStanding(held.program, held.controls, { data: saved, error: undefined, isPending: false })
   const blocked = settled ? standing.held : 'Saving the graph…'
 
@@ -164,9 +173,9 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
   const plan = drawn.plan ?? lastPlan
 
   const [viewId, setViewId] = useState<string>()
-  const latest = useRef({ held, plan, blocked })
+  const latest = useRef({ held, plan, blocked, natives })
   useEffect(() => {
-    latest.current = { held, plan, blocked }
+    latest.current = { held, plan, blocked, natives }
   })
   const digest = state.base?.digest
   useEffect(() => {
@@ -182,6 +191,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
             : [],
         ),
       runner,
+      natives: () => latest.current.natives,
       session,
       held: () => latest.current.blocked,
     })
@@ -209,6 +219,18 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     },
     [viewId, digest, session],
   )
+  // The graph beside it can be pointed at too, for as long as pointing is on.
+  useEffect(() => {
+    if (!pointing) return
+    useCanvasSlot.setState({
+      onNode: (node) => {
+        const found = useProgramDoc.getState().program?.nodes.find(({ id }) => id === node)
+        if (found) pick({ kind: 'node', node }, nodeLabel(found))
+      },
+    })
+    return () => useCanvasSlot.setState({ onNode: undefined })
+  }, [pointing, pick])
+  const nodes = useMemo(() => (program?.nodes ?? []).map((node) => ({ id: node.id, label: nodeLabel(node) })), [program])
   const stopPointing = useCallback(() => {
     setPointing(false)
     pointButton.current?.focus()
@@ -223,6 +245,18 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
     [program],
   )
   const design = mode === 'design'
+  const comesFrom = (layer: string) => {
+    const own = held.controls.find(({ node }) => node === layer)
+    if (!own || own.kind === 'action') return undefined
+    return own.kind === 'output'
+      ? 'This is what the graph answered, so there are no words here to change. Its label can be changed.'
+      : 'This is a value, not words. Set it in Use, or change its label.'
+  }
+  // Chosen in the canvas: the fields for it are in Design.
+  const chooseLayer = useCallback((layer: string | undefined) => {
+    setChosen(layer)
+    setMode('design')
+  }, [])
 
   return (
     // The composer and the activity bar float over the foot of this panel, so its last control can scroll clear of them.
@@ -272,13 +306,14 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
         <div ref={view} className="relative">
           <div inert={pointing}>
             {instead ? (
-              <Version key={JSON.stringify(instead.design).length + instead.title} held={instead} from={runner} />
+              <Version key={JSON.stringify(instead.design).length + instead.title} held={instead} from={runner} natives={natives} />
             ) : (
               <StudioRegion
                 title={held.title}
                 plan={plan}
                 controls={held.controls}
                 runner={runner}
+                natives={natives}
                 broken={standing.broken}
                 held={blocked}
                 arranging={design}
@@ -287,6 +322,9 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
           </div>
           {!instead && (
             <Pointing view={view} plan={plan} active={pointing} picks={picks} onPick={pick} onDone={stopPointing} />
+          )}
+          {design && !instead && !pointing && (
+            <InlineWords view={view} session={session} shows={comesFrom} onSay={setSaid} />
           )}
         </div>
       ) : (
@@ -297,9 +335,9 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
         {pointing && plan && !instead && (
           <>
             <p className="text-xs text-ink-muted">
-              Click something, or drag over a part of it. It goes in your message. Escape stops.
+              Click something here or a node of the graph, or drag over a part of this. It goes in your message. Escape stops.
             </p>
-            <PointList plan={plan} onPick={pick} />
+            <PointList plan={plan} nodes={nodes} onPick={pick} />
           </>
         )}
         {said && (
@@ -386,11 +424,33 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
 
       {review && <ReviewBar key={review.candidates.length} review={review} session={session} onShow={setInstead} />}
 
+      {canvasOn && drawing && (
+        <Suspense
+          fallback={
+            <p role="status" className="px-3 pb-3 text-xs text-ink-muted">
+              Opening the canvas…
+            </p>
+          }
+        >
+          <DesignCanvas
+            session={session}
+            title={held.title}
+            chosen={chosen}
+            onChoose={chooseLayer}
+            onClose={() => setDrawing(false)}
+          />
+        </Suspense>
+      )}
       {design && !review && (
         <>
-          {canvasOn && <p className="px-3 pb-3 text-xs text-ink-muted">The design canvas opens over the graph.</p>}
+          {canvasOn && !drawing && (
+            <Button size="sm" variant="outline" className="mx-3 mb-3 self-start" onClick={() => setDrawing(true)}>
+              Open canvas
+            </Button>
+          )}
           <DesignTools held={held} session={session} chosen={chosen} onChoose={setChosen} />
           <ExposeList offered={offered} withheld={withheld} held={held} session={session} onSource={select} />
+          {drawingsOn && <DrawingTools held={held} session={session} />}
           {drawn.plan && drawn.plan.limits.length > 0 && (
             <Section title="Drawn differently on a page">
               <ul className="flex flex-col gap-1 text-xs text-ink-muted">

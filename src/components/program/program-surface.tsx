@@ -23,6 +23,8 @@ import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { useStudioPart } from '@/lib/studio/settings'
+import { setCanvasSlot } from '@/lib/studio/slot'
+import { GraphPointing } from '@/components/studio/graph-pointing'
 import { describeError } from '@/lib/theorem/client'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Alert, AlertDescription } from '@/components/coss/alert'
@@ -312,9 +314,13 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
   return (
     <div className="flex h-full min-h-0 max-md:flex-col">
       <div className="relative min-h-0 min-w-0 flex-1">
-        <ProgramCanvas extras={extras}>
-          <ProgramHeader />
-        </ProgramCanvas>
+        {/* Set aside while its interface is designed over it, and never taken down. */}
+        <GraphPointing program={nodeId}>
+          <ProgramCanvas extras={extras}>
+            <ProgramHeader />
+          </ProgramCanvas>
+        </GraphPointing>
+        <div ref={setCanvasSlot} className="contents" />
         <div className="pointer-events-none absolute bottom-3 left-1/2 flex w-full max-w-lg -translate-x-1/2 flex-col gap-1 px-3">
           {saveError && (
             <Alert variant="error" className="bg-raised">
