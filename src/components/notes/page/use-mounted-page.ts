@@ -8,6 +8,7 @@
 // removed or renamed away) closes the editor and says why, and opens it again when it holds again.
 import EditorJS from '@editorjs/editorjs'
 import { useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MutableRefObject, RefObject } from 'react'
 import { blockView, mountPage } from '@theorem/automerge-editorjs'
@@ -367,13 +368,28 @@ async function openMount(env: MountEnv): Promise<void> {
     if (place !== undefined) restore(binding, element, place)
     else if (autoFocus !== undefined && note.editable) focusPage(binding, element, autoFocus)
   }
-  teardowns.push(
-    document.onCommitted(() => {
-      void env.queryClient.invalidateQueries({ queryKey: noteKey(note.documentId) })
-      void env.queryClient.invalidateQueries({ queryKey: noteLibraryKey })
-    }),
-  )
+  // Not a teardown: what draws this note outside an editor (a card, a row of the list) must hear the push that
+  // is accepted after the editor has gone, which is when most people's last words are accepted.
+  refreshOnCommit(document, env.queryClient)
   setters.setOpening('ready')
+}
+
+const refreshing = new WeakMap<object, WeakSet<QueryClient>>()
+
+/**
+ * Whatever draws a note outside its editor reads the note again each time the authority accepts a push of it,
+ * for as long as the document is held on this device: the document finishes a push after its last editor has
+ * gone, and the listener goes with the document, not with an editor. Once per document and cache.
+ */
+export function refreshOnCommit(document: Pick<NoteEngineDocument, 'documentId' | 'onCommitted'>, queryClient: QueryClient): void {
+  const held = refreshing.get(document) ?? new WeakSet<QueryClient>()
+  refreshing.set(document, held)
+  if (held.has(queryClient)) return
+  held.add(queryClient)
+  document.onCommitted((documentId) => {
+    void queryClient.invalidateQueries({ queryKey: noteKey(documentId) })
+    void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
+  })
 }
 
 /** How long after the last key the editor has written what it held (Editor.js reports typing up to 400 ms late). */

@@ -373,10 +373,21 @@ export function primeNote(queryClient: QueryClient, note: Note) {
   queryClient.setQueryData(noteKey(note.documentId), note)
 }
 
+/** The note the cache holds, unless the read is of an older revision (an answer that overtook a later one). */
+export function newerNote(held: Note | undefined, read: Note): Note {
+  if (held === undefined) return read
+  return BigInt(held.revision.position) > BigInt(read.revision.position) ? held : read
+}
+
 export function useNote(documentId: string, enabled = true) {
   return useQuery({
     queryKey: noteKey(documentId),
-    queryFn: () => fetchNote(documentId),
+    // Never an older answer than the one already shown: a read that left before a later push was accepted can arrive
+    // after the read that followed it.
+    queryFn: async ({ client }) => {
+      const read = await fetchNote(documentId)
+      return newerNote(client.getQueryData<Note>(noteKey(documentId)), read)
+    },
     enabled,
     // Local edits live in this entry; a refetch would drop unsaved text.
     staleTime: Infinity,
