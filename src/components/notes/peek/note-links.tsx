@@ -1,6 +1,6 @@
 // SOURCING: the contract's link DOM (`a.note-link`, `a[href^="/notes/"]`) read with event delegation on the pane's wrapper, so the editor lane's files stay theirs; useNotesWorkspace.openFrom for where a modifier opens a note, usePeek for the hover card and the modal, and the person's peek settings (commands/notes-prefs)
 import { useEffect, useRef } from 'react'
-import type { ReactNode } from 'react'
+import type { PointerEvent, ReactNode } from 'react'
 import { useAnchors } from '../commands/anchors'
 import { useNotesPrefs } from '../commands/notes-prefs'
 import { useNotesWorkspace } from '../notes-workspace-state'
@@ -45,12 +45,38 @@ export function NoteLinks({
     [],
   )
 
+  // Typing, until the pointer is moved: a link the page draws under a pointer that is resting (the one a
+  // block picked from the `((` menu becomes) was not reached for, and its card is not asked for.
+  const keyboardLed = useRef(false)
+  const pointerAt = useRef<{ x: number; y: number }>(undefined)
+
   const stopHover = () => {
     clearTimeout(hoverTimer.current)
     hovered.current = undefined
   }
   const endPress = () => {
     if (press.current) clearTimeout(press.current.timer)
+  }
+
+  const hover = (event: PointerEvent<HTMLElement>) => {
+    const at = pointerAt.current
+    if (at === undefined || at.x !== event.clientX || at.y !== event.clientY) keyboardLed.current = false
+    pointerAt.current = { x: event.clientX, y: event.clientY }
+    const link = linkTargetOf(event.target as Element)
+    if (!link || link.resolved !== 'true' || event.pointerType === 'touch' || keyboardLed.current) return
+    keepCard()
+    if (hovered.current === link.anchor) return
+    stopHover()
+    const { peekOnHover, peekDelayMs } = useNotesPrefs.getState()
+    if (!peekOnHover) return
+    hovered.current = link.anchor
+    hoverTimer.current = setTimeout(
+      () =>
+        usePeek
+          .getState()
+          .showCard({ documentId: link.documentId, fragment: link.fragment }, link.anchor),
+      peekDelayMs,
+    )
   }
 
   return (
@@ -76,27 +102,7 @@ export function NoteLinks({
           useAnchors.getState().request(link.documentId, link.fragment)
         useNotesWorkspace.getState().openFrom(link.documentId, event, paneId)
       }}
-      onPointerOver={(event) => {
-        const link = linkTargetOf(event.target as Element)
-        if (!link || link.resolved !== 'true' || event.pointerType === 'touch')
-          return
-        keepCard()
-        if (hovered.current === link.anchor) return
-        stopHover()
-        const { peekOnHover, peekDelayMs } = useNotesPrefs.getState()
-        if (!peekOnHover) return
-        hovered.current = link.anchor
-        hoverTimer.current = setTimeout(
-          () =>
-            usePeek
-              .getState()
-              .showCard(
-                { documentId: link.documentId, fragment: link.fragment },
-                link.anchor,
-              ),
-          peekDelayMs,
-        )
-      }}
+      onPointerOver={hover}
       onPointerOut={(event) => {
         const leaving = hovered.current
         if (!leaving || leaving.contains(event.relatedTarget as Node | null))
@@ -126,6 +132,7 @@ export function NoteLinks({
         }
       }}
       onPointerMove={(event) => {
+        hover(event)
         const held = press.current
         if (
           held &&
@@ -147,6 +154,12 @@ export function NoteLinks({
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') usePeek.getState().hideCard()
+        // Typing is the person's own: a card beside the line they are writing covers the next one.
+        if (event.metaKey || event.ctrlKey || event.altKey) return
+        if (event.key.length !== 1 && !['Backspace', 'Delete', 'Enter'].includes(event.key)) return
+        keyboardLed.current = true
+        stopHover()
+        usePeek.getState().hideCard()
       }}
     >
       {children}
