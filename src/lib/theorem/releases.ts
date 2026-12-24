@@ -107,7 +107,8 @@ const releaseShape = z.object({
     }),
   ),
   links: z.record(z.string(), linksShape),
-  previews: z.array(previewShape),
+  /** Absent from a release service that has no previews yet. */
+  previews: z.array(previewShape).default([]),
   updated_at: text,
   steps: z.record(z.string(), stepShape),
   progress: z.object({ running: z.boolean(), active: z.array(z.string()) }),
@@ -192,7 +193,17 @@ export const RELEASES_REFRESH_MS = 10_000
 export const releaseStatusQuery = () =>
   queryOptions({
     queryKey: ['theorem', 'releases'],
-    queryFn: ({ signal }) => readReleaseStatus(signal),
+    queryFn: ({ signal, client, queryKey }) =>
+      readReleaseStatus(signal).catch((error: unknown) => {
+        // What was read before a refusal is no longer this person's to see,
+        // also when a later read fails in another way.
+        if (isRefused(error))
+          client
+            .getQueryCache()
+            .find({ queryKey })
+            ?.setState({ data: undefined })
+        throw error
+      }),
     refetchInterval: ({ state }) =>
       isRefused(state.error) ? false : RELEASES_REFRESH_MS,
     retry: false,

@@ -174,10 +174,11 @@ const status = {
       source: {},
       gates: {},
       links: {},
-      previews: [],
+      // No `previews`: the first release services do not send it.
       steps: {
         'check.types': { state: 'failed', message: 'Not enough space' },
         'check.pair': { state: 'interrupted' },
+        'check.cad': { state: 'blocked' },
       },
       progress: { running: false, active: [] },
     },
@@ -247,7 +248,7 @@ test('the page shows what runs, what is being built and what is still open', asy
     'worker versionworker-seven',
     'Recorded by an operator, 2026-12-19',
     'Checks run on this release: running check.pair · last update',
-    'Checks run on this release: 2 run, 1 failed, 1 interrupted',
+    'Checks run on this release: 2 run, 1 failed, 1 interrupted, 1 blocked',
     'Not enough space',
     'Added some day long ago',
   ])
@@ -323,7 +324,7 @@ test('a refused read says so and shows no state', async () => {
 test('a refusal takes away what was read before it', async () => {
   for (const [code, words] of [
     [401, 'Sign in to see releases'],
-    [403, 'did not answer'],
+    [403, 'could not be read'],
     [404, 'No release status here'],
   ] as const) {
     let answer = () => Response.json(status)
@@ -332,8 +333,23 @@ test('a refusal takes away what was read before it', async () => {
     answer = () => refusal(code)
     await act(() => queries.refetchQueries())
     await waitFor(() => container.textContent.includes(words))
-    for (const gone of ['Environments', 'ssh -N', 'again every'])
-      expect(container.textContent).not.toContain(gone)
+    const gone = () => {
+      for (const text of ['Environments', 'ssh -N', 'said at'])
+        expect(container.textContent).not.toContain(text)
+    }
+    gone()
+    expect(container.textContent).not.toContain('again every')
+    // A failure that says nothing about who may read does not bring it back.
+    for (const [next, title] of [
+      [() => refusal(503), 'Theorem did not answer'],
+      [() => refusal(502), 'The release service did not answer'],
+      [() => Response.error(), 'The release status could not be read'],
+    ] as const) {
+      answer = next
+      await act(() => queries.refetchQueries())
+      await waitFor(() => container.textContent.includes(title))
+      gone()
+    }
     await cleanup()
   }
 })
@@ -399,6 +415,10 @@ test('Observe links to the page only for someone who may read it', async () => {
   answer = () => refusal(404)
   await act(() => queries.refetchQueries())
   await waitFor(() => later.textContent === '')
+  answer = () => refusal(502)
+  await act(() => queries.refetchQueries())
+  await waitFor(() => later.textContent.includes('did not answer'))
+  expect(later.textContent).not.toContain('Not deployed')
 })
 
 test('Observe keeps its way in when the service stops answering', async () => {

@@ -130,9 +130,7 @@ function Table({
 }
 
 export function ReleasesPage() {
-  const { data: read, error, isFetching, refetch } = useReleaseStatus()
-  // What was read before a refusal is no longer this person's to see.
-  const data = isRefused(error) ? undefined : read
+  const { data, error, isFetching, refetch } = useReleaseStatus()
   return (
     <SettingsPage
       title="Releases"
@@ -190,11 +188,15 @@ export function ReleasesPage() {
   )
 }
 
-/** Who did not answer, and from when the release service's words on the page are. */
+/** Who did not answer, where that is known, and from when the release service's words on the page are. */
 const silence = (error: unknown, readAt: string | undefined) =>
-  `${hasStatus(error, 503) ? 'Theorem' : 'The release service'} did not answer${
-    readAt ? `; this is what the release service said at ${when(readAt)}` : ''
-  }`
+  `${
+    hasStatus(error, 503)
+      ? 'Theorem did not answer'
+      : hasStatus(error, 502)
+        ? 'The release service did not answer'
+        : 'The release status could not be read'
+  }${readAt ? `; this is what the release service said at ${when(readAt)}` : ''}`
 
 function Failure({
   error,
@@ -436,8 +438,11 @@ function Checks({ release }: { release: Release }) {
   const { steps, progress } = release
   const states = Object.values(steps)
   if (states.length === 0) return null
-  const failed = states.filter(({ state }) => state === 'failed').length
-  const stopped = states.filter(({ state }) => state === 'interrupted').length
+  const count = (wanted: string) =>
+    states.filter(({ state }) => state === wanted).length
+  const failed = count('failed')
+  const stopped = count('interrupted')
+  const blocked = count('blocked')
   return (
     <details open={progress.running} className="px-3 py-2 text-sm">
       <summary className="cursor-pointer rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
@@ -445,9 +450,10 @@ function Checks({ release }: { release: Release }) {
         {progress.running
           ? `running ${progress.active.join(', ') || 'now'}`
           : [
-              `${states.length} run`,
+              `${states.length - blocked} run`,
               failed > 0 && `${failed} failed`,
               stopped > 0 && `${stopped} interrupted`,
+              blocked > 0 && `${blocked} blocked`,
             ]
               .filter(Boolean)
               .join(', ')}
@@ -654,7 +660,7 @@ function Main({ main }: { main: ReleaseStatus['main'] }) {
 export function ReleasesSummary() {
   const { data, error } = useReleaseStatus()
   // Only a 502 comes after Theorem said this person may read it.
-  if (isRefused(error) || (!data && !hasStatus(error, 502))) return null
+  if (!data && !hasStatus(error, 502)) return null
   return (
     <SettingsSection
       title="Releases"
