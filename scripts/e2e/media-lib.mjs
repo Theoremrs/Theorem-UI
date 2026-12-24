@@ -97,7 +97,7 @@ export async function open(options = DESKTOP) {
       elsewhere.add(url.host)
   })
   const page = await context.newPage()
-  page.setDefaultTimeout(60_000)
+  page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT ?? 60_000))
   traceRuns(page)
   // Vite's dev server covers every open page when a reload cuts off a request (as
   // scripts/e2e/lib.mjs handles it). A page that is really broken still fails its checks.

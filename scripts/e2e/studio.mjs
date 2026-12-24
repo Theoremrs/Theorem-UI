@@ -18,12 +18,32 @@ const part = (name) => wanted.size === 0 || wanted.has(name)
 const at = await session()
 const saved = await saveQuickProgram(at, `Calculator ${Date.now().toString(36)}`)
 const page = await open()
+// A step that stalls leaves what was on screen, named for the parts asked for.
+process.on('uncaughtException', async (error) => {
+  await shot(page, `studio-stalled-${[...wanted].join('-') || 'all'}`).catch(() => {})
+  console.error(String(error.stack).split('\n').slice(0, 12).join('\n'))
+  process.exit(1)
+})
 const starts = []
 const editorAssets = []
+let pagePath
+page.on('response', async (response) => {
+  if (response.url().endsWith('/api/pages/v1/save') && response.ok()) pagePath = (await response.json()).path
+})
 page.on('request', (request) => {
   const url = request.url()
   if (request.method() === 'POST' && url.endsWith('/program-runs')) starts.push(request.postDataJSON())
   if (/op_host_web|op-studio/.test(url)) editorAssets.push(url)
+})
+// The message's body is a stream Playwright does not read, so the page keeps a copy.
+await page.addInitScript(() => {
+  const send = window.fetch
+  window.fetch = async (input, init) => {
+    const request = new Request(input, init)
+    if (request.method === 'POST' && request.url.endsWith('/messages'))
+      window.__sentMessage = { url: request.url, headers: [...request.headers], body: await request.clone().text() }
+    return send(request)
+  }
 })
 const settings = (on) =>
   page.evaluate(
@@ -154,19 +174,38 @@ if (part('point')) {
   await page.waitForTimeout(200)
   check('S18 typed marker text points at nothing', (await context()).length === 4)
 
-  // What the engine is sent, and that it admits it.
-  const sent = page.waitForRequest((request) => request.method() === 'POST' && (request.postData() ?? '').includes('theorem.pick/1'), { timeout: 20_000 })
-  await page.getByRole('button', { name: /send/i }).first().click()
-  const request = await sent.catch(() => undefined)
-  const references = (() => {
-    const find = (value) =>
-      Array.isArray(value?.contextReferences) ? value.contextReferences : Object.values(value ?? {}).filter((one) => typeof one === 'object').map(find).find(Boolean)
-    return request ? find(request.postDataJSON()) : undefined
-  })()
-  const picked = references?.filter(({ excerpt }) => excerpt?.startsWith('{"pick"')).map(({ excerpt }) => JSON.parse(excerpt))
-  check('S18 the turn is sent the picks in order, at the graph’s definition', picked?.length === 4 && picked[0].number === 1 && picked[0].place.kind === 'area' ? false : picked?.length === 4, JSON.stringify(picked?.map(({ number, label, place }) => [number, label, place.kind])))
-  const response = await request?.response()
-  check('the engine admits a turn that carries them', response !== undefined && response.status() < 300, `${response?.status()} ${(await response?.text().catch(() => ''))?.slice(0, 200)}`)
+  // What the engine is sent. This stack has no chat model, so the engine keeps the
+  // turn, references checked, and says its run did not start.
+  const answered = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/messages'))
+  await page.locator('[data-slot=aui_composer-shell]').getByRole('button', { name: /^send/i }).first().click()
+  const response = await answered
+  const sent = JSON.parse(await page.evaluate(() => window.__sentMessage.body))
+  const find = (value) =>
+    Array.isArray(value?.contextReferences)
+      ? value.contextReferences
+      : Object.values(value ?? {}).filter((one) => one && typeof one === 'object').map(find).find(Boolean)
+  const references = (find(sent) ?? []).filter(({ excerpt }) => excerpt?.startsWith('{"pick"'))
+  const picks = references.map(({ excerpt }) => JSON.parse(excerpt))
+  check(
+    'S18 the turn carries each pick once, in order, with its own target',
+    JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])) ===
+      '[[1,"Increment","control"],[2,"Run","control"],[3,"Area","area"],[4,"Value","control"]]',
+    JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])),
+  )
+  check('S16 at the definition that was on screen', references.length === 4 && references.every(({ location }) => location.revision === saved.contentId && location.resource.objectId === saved.nodeId))
+  const problem = await response.json()
+  check('the engine admits the references', references.length === 4 && problem.code === 'chat_run_start_pending' && problem.detail.includes('credential'), `${response.status()} ${problem.code} ${problem.detail}`)
+  // The same turn for a graph that is not the one saved: refused, and nothing recorded.
+  const stale = await page.evaluate(async (saved) => {
+    const { url, headers, body } = window.__sentMessage
+    const answer = await fetch(url, {
+      method: 'POST',
+      headers: { ...Object.fromEntries(headers), 'idempotency-key': crypto.randomUUID() },
+      body: body.replaceAll(saved, `${saved.slice(0, -4)}${saved.endsWith('0000') ? '1111' : '0000'}`),
+    })
+    return { status: answer.status, code: (await answer.json()).code }
+  }, saved.contentId)
+  check('S16 a turn about a graph that has moved on is refused', stale.status === 412 && stale.code === 'context_revision_mismatch', JSON.stringify(stale))
 }
 
 if (part('compare')) {
@@ -209,24 +248,125 @@ if (part('compare')) {
   check('the canvas is still the same mount', (await marked()) === 1)
 }
 
-if (part('page')) {
+/** Saves the interface and puts it on a new page, opened. */
+const placed = page.locator('[data-slot=studio-region]:visible').first()
+async function place() {
   await tool('Save').click()
   await panel.getByRole('button', { name: 'Add to page' }).waitFor({ timeout: 30_000 })
   await panel.getByRole('button', { name: 'Add to page' }).click()
   const opened = panel.getByRole('button', { name: 'Open page' })
   const refused = panel.getByRole('alert')
   await opened.or(refused).first().waitFor({ timeout: 30_000 })
-  if (await refused.count()) check('S08 it is placed on a page', false, await refused.first().innerText())
-  else {
-    await opened.click()
-    const placed = page.locator('[data-slot=studio-region]:visible').first()
-    await placed.waitFor({ timeout: 40_000 })
-    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor()
-    await set('Value', 40, placed)
-    await set('Increment', 2, placed)
-    await run(placed)
-    check('the same interface runs on a page', (await said(placed)) === '42', await said(placed))
+  if (await refused.count()) {
+    check('S08 it is placed on a page', false, await refused.first().innerText())
+    return false
+  }
+  await opened.click()
+  // The panel stays drawn until the page is, so what is typed next goes to the page's own.
+  await page.waitForURL(/\/pages\//)
+  await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+  await panel.waitFor({ state: 'hidden' })
+  return true
+}
+
+if (part('page')) {
+  if (await place()) {
+    const compute = async () => {
+      await set('Value', 40, placed)
+      await set('Increment', 2, placed)
+      const started = await run(placed)
+      return started === 1 ? said(placed) : `${started} runs`
+    }
+    await placed.evaluate((one) => (one.dataset.mark = 'placed'))
+    const first = await compute()
+    check('S08 the same interface runs on a page', first === '42', first)
+    check('S08 nothing on the page was drawn again by it', (await page.locator('[data-mark=placed]').count()) === 1)
     await shot(page, 'studio-6-page')
+
+    // Its result, handed to a module beside it.
+    const listed = await (await at.send('/api/pages/v1/pages')).json().catch(() => undefined)
+    const path = pagePath ?? listed?.pages?.[0]?.path
+    const now = await (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(path)}`)).json()
+    const source = now.page.layout.content[0].props
+    check('S08 the page names one saved version, and holds none of its design', /^sha256:/.test(source.revision) && !JSON.stringify(now.page).includes('"plan"'))
+    const joined = await at.post('/api/pages/v1/patch', {
+      path,
+      expectedRevision: now.revision,
+      ops: [
+        {
+          op: 'insert',
+          index: 1,
+          component: { type: 'theorem.value', props: { id: 'theorem.value-e2e', v: 1, title: 'Answer', bind: { value: { from: source.id, port: 'result' } } } },
+        },
+      ],
+    })
+    check('S08 a second module is joined to its result', joined.status === 200, JSON.stringify(joined.value).slice(0, 200))
+    const lost = await at.post('/api/pages/v1/patch', { path, expectedRevision: now.revision, ops: [{ op: 'remove', componentId: source.id }] })
+    check('S08 a writer who had the page before that is refused', lost.status === 409, `${lost.status} ${lost.value.code}`)
+    await page.reload()
+    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+    const beside = page.getByRole('region', { name: 'Answer', exact: true })
+    await beside.waitFor()
+    check('S08 opening the page again runs nothing', (await said(placed)) === 'Not run yet')
+    const again = await compute()
+    await page.waitForTimeout(300)
+    check('S08 after a reload its answer reaches the module beside it', again === '42' && /\b42\b/.test(await beside.innerText()), `${again} | ${(await beside.innerText()).replace(/\s+/g, ' ')}`)
+    await shot(page, 'studio-7-joined')
+
+    await page.getByRole('button', { name: 'History', exact: true }).click()
+    await page.getByRole('list', { name: 'Versions' }).getByRole('listitem').nth(1).getByRole('button').first().click()
+    await page.getByRole('button', { name: 'Restore this version' }).click()
+    await beside.waitFor({ state: 'detached' })
+    const back = await (await at.send(`/api/pages/v1/page?path=${encodeURIComponent(path)}`)).json()
+    // A page's revision is its content's hash, so the history is what says one was added.
+    const kept = await (await at.send(`/api/pages/v1/history?path=${encodeURIComponent(path)}`)).json()
+    check('S08 the earlier page is back, as a new version', back.page.layout.content.length === 1 && back.page.layout.content[0].props.revision === source.revision && kept.revisions.length === 3, `${kept.revisions?.length} versions`)
+    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor()
+    const restored = await compute()
+    check('S08 and its interface still runs', restored === '42', restored)
+  }
+}
+
+if (part('wide')) {
+  if (await place()) {
+    const at = page.url()
+    for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1440, 900]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto(at)
+      await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+      const seen = await placed.evaluate((region) => {
+        const box = region.getBoundingClientRect()
+        const inside = [...region.querySelectorAll('[data-studio-layer]')].map((one) => one.getBoundingClientRect())
+        return {
+          out: inside.filter((one) => one.left < box.left - 1 || one.right > box.right + 1).length,
+          off: box.left < -1 || box.right > window.innerWidth + 1,
+          sideways: document.scrollingElement.scrollWidth - window.innerWidth,
+        }
+      })
+      check(`S13 at ${width} everything is inside its panel and the page`, seen.out === 0 && !seen.off && seen.sideways <= 0, JSON.stringify(seen))
+      await shot(page, `studio-8-${width}`)
+    }
+    // From the first field to the answer without a pointer.
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim())
+    await field('Value', placed).focus()
+    await page.keyboard.press('Meta+a')
+    await page.keyboard.type('40')
+    const walked = []
+    for (let i = 0; i < 8 && walked.at(-1) !== 'Run'; i++) {
+      await page.keyboard.press('Tab')
+      walked.push(await focused())
+      if (await field('Increment', placed).evaluate((one) => one === document.activeElement)) {
+        await page.keyboard.press('Meta+a')
+        await page.keyboard.type('2')
+      }
+    }
+    const before = starts.length
+    await page.keyboard.press('Enter')
+    await placed.locator('output').filter({ hasText: '42' }).waitFor({ timeout: 40_000 }).catch(() => {})
+    check('S13 the keyboard alone sets, runs and keeps its place', (await said(placed)) === '42' && starts.length === before + 1 && (await focused()) === 'Run', `${walked.join(' > ')} | ${await said(placed)} | ${await focused()}`)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const moving = await placed.evaluate((region) => region.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').length)
+    check('S13 nothing in it moves when motion is reduced', moving === 0, String(moving))
   }
 }
 

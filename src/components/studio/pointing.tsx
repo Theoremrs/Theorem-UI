@@ -72,7 +72,12 @@ export function pointable(plan: RenderPlan) {
         control: node.control,
         label: labels.get(node.control) ?? (node.text || node.control),
       })
-    if (node.kind === 'text') found.push({ layer: node.id, label: node.text || 'Text' })
+    // A control and the words beside it are two things; they are not called one.
+    if (node.kind === 'text')
+      found.push({
+        layer: node.id,
+        label: node.labels ? `${node.text || node.labels} label` : node.text || 'Text',
+      })
     if (node.kind === 'stack') node.children.forEach(walk)
   }
   name(plan.root)
@@ -263,7 +268,7 @@ export function Pointing({ view, plan, active, picks, onPick, onDone }: Pointing
             )}
             style={place(box)}
           >
-            <span className="absolute -start-1 -top-3 flex h-5 min-w-5 items-center justify-center rounded-full bg-teal px-1 text-xs font-medium text-artifact tabular-nums">
+            <span className="absolute -end-1 -top-3 flex h-5 min-w-5 items-center justify-center rounded-full bg-teal px-1 text-xs font-medium text-artifact tabular-nums">
               {named.indexOf(pick.id) + 1}
             </span>
           </span>

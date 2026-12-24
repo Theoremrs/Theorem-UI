@@ -25,12 +25,20 @@ export function picksIn(text: string, byId: Readonly<Record<string, Pick>>): Arr
   return [...ids].flatMap((id) => (Object.hasOwn(byId, id) ? [byId[id]!] : []))
 }
 
-/** `held` with exactly the picks `text` names, after everything else, in the message's order. */
+/**
+ * `held` with exactly the picks the message names, after everything else, in its
+ * order. Picks a message was `sent` with stay until its turn takes them, unless
+ * the next message has picks of its own: two would then share a number.
+ */
 export function withPicks(
   held: readonly ComposerReference[],
   picks: ReadonlyArray<Pick>,
+  sent?: ReadonlySet<string>,
 ): readonly ComposerReference[] {
-  const others = held.filter((one) => !pickIdOf(one))
+  const others = held.filter((one) => {
+    const id = pickIdOf(one)
+    return !id || (picks.length === 0 && sent?.has(id))
+  })
   const next = [...others, ...picks.map((one, at) => pickReference(one, at + 1))]
   const same =
     next.length === held.length &&

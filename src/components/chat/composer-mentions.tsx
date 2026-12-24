@@ -370,19 +370,24 @@ function useMentionCitesFollowText() {
 
 /**
  * Keeps what the message points at in step with its words: the same picks, in
- * the order it names them, numbered so. A send takes its references with the
- * turn a microtask after the text clears, so an empty composer waits a tick.
+ * the order it names them, numbered so. A send clears the text and says so a
+ * microtask later, so an empty composer waits a tick to learn which it was: the
+ * turn reads its references later still, once a new conversation is made.
  */
 function usePicksFollowText() {
   const text = useAuiState((state) => state.composer.text)
   const byId = usePicks((state) => state.byId)
+  const sent = useRef<ReadonlySet<string>>(new Set())
+  useAuiEvent('composer.send', () => {
+    sent.current = new Set(usePicks.getState().named)
+  })
   useEffect(() => {
     const follow = () => {
       const picks = picksIn(text, byId)
       const named = picks.map(({ id }) => id)
       if (named.join() !== usePicks.getState().named.join())
         usePicks.setState({ named })
-      useComposerReferences.getState().arrange((held) => withPicks(held, picks))
+      useComposerReferences.getState().arrange((held) => withPicks(held, picks, sent.current))
     }
     if (text.trim()) {
       follow()

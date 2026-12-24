@@ -21,6 +21,8 @@ import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
 import type { Binding, IndexItem } from '@/components/index/contract'
 import { useComposerReferences } from './composer-references'
+import { holdPick, newPick, pickIdOf } from '@/lib/studio/picks'
+import { pickWords } from './composer-picks'
 import {
   MENTION_FORMATTER,
   citeMention,
@@ -477,6 +479,38 @@ describe('the @ list in the composer', () => {
     // The runtime takes it with the turn; the cleared text is not a delete.
     expect(keys()).toEqual(['person:noor'])
     expect(useMentionCites.getState().byKey).toEqual({})
+  })
+
+  test('S18: sending keeps what the message points at for the turn; clearing it by hand does not', async () => {
+    const { container } = await mount()
+    const input = inputOf(container)
+    const made = newPick({
+      label: 'Value',
+      owner: { program: { record: 'program-draft:a', content: 'program:sha256:a' } },
+      place: { kind: 'control', control: 'value' },
+      view: 'view-1',
+    })
+    holdPick(made)
+    const picks = () => useComposerReferences.getState().references.map(pickIdOf)
+    await type(input, `Widen ${pickWords(made)} please`)
+    await waitFor(() => picks().length === 1)
+    await act(async () => {
+      input.querySelector('p')!.textContent = ''
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContent' }))
+      await Bun.sleep(10)
+    })
+    await waitFor(() => picks().length === 0)
+
+    await type(input, `Widen ${pickWords(made)} please`)
+    await waitFor(() => picks().length === 1)
+    await press(input, 'Enter', { ctrlKey: true })
+    await waitFor(() => composerText() === '')
+    // A new conversation's run reads them only after its thread is made.
+    await act(() => Bun.sleep(50))
+    expect(picks()).toEqual([made.id])
+    // Words typed while it waits take nothing from it.
+    await type(input, 'And then')
+    expect(picks()).toEqual([made.id])
   })
 
   test('an email address opens no list', async () => {

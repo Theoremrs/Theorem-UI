@@ -55,6 +55,16 @@ test('S18: a deleted chip takes its pick with it, and undoing brings the same on
   expect(sent(`${words} and ${words}`, twice)).toBe(twice)
 })
 
+test('S18: a message with picks of its own does not carry the ones sent before it', () => {
+  const before = pick('Increment', 'increment')
+  const after = pick('Value', 'value')
+  const held = sent(pickWords(before))
+  const gone = new Set([before.id])
+  expect(withPicks(held, [], gone)).toBe(held)
+  expect(withPicks(held, [after], gone).map(({ label }) => label)).toEqual(['1 Value'])
+  expect(withPicks(held, [])).toEqual([])
+})
+
 test('S18: words that look like a marker point at nothing', () => {
   pick('Increment', 'increment')
   expect(sent('[1] and [1 Increment] and :pick[Increment] and :pick[Increment]{name=pick-000000000000}')).toEqual([])

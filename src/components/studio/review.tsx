@@ -151,6 +151,26 @@ export function ReviewBar({
         {mixing && <span className="self-center px-2 text-xs text-ink-muted">Your mix</span>}
       </div>
 
+      {conflicts.length > 0 && (
+        <p role="alert" className="text-xs text-destructive">
+          {conflicts
+            .map(({ name, why }) =>
+              why === 'both' ? `Two of these set ${name} differently.` : `One of these removes ${name}, which another changes.`,
+            )
+            .join(' ')}{' '}
+          Leave one out to go on.
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="ghost" onClick={session.discard}>
+          Discard
+        </Button>
+        <Button size="sm" disabled={conflicts.length > 0 || (!mixing && !candidate)} onClick={use}>
+          {mixing ? 'Use this mix' : 'Use this'}
+        </Button>
+      </div>
+
       <details className="text-xs text-ink-muted" open={mixing || undefined}>
         <summary className="cursor-pointer rounded-sm py-1 text-ink focus-visible:outline-2 focus-visible:outline-focus">
           What changes
@@ -184,26 +204,6 @@ export function ReviewBar({
           ))}
         </ul>
       </details>
-
-      {conflicts.length > 0 && (
-        <p role="alert" className="text-xs text-destructive">
-          {conflicts
-            .map(({ name, why }) =>
-              why === 'both' ? `Two of these set ${name} differently.` : `One of these removes ${name}, which another changes.`,
-            )
-            .join(' ')}{' '}
-          Leave one out to go on.
-        </p>
-      )}
-
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={session.discard}>
-          Discard
-        </Button>
-        <Button size="sm" disabled={conflicts.length > 0 || (!mixing && !candidate)} onClick={use}>
-          {mixing ? 'Use this mix' : 'Use this'}
-        </Button>
-      </div>
     </section>
   )
 }

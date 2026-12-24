@@ -209,6 +209,8 @@ export function newInterface(
           x: 0,
           y: 0,
           width: 360,
+          // As wide as a page lets it be, up to where a label and its value still read as one line.
+          maxWidth: 560,
           height: 'fit_content',
           layout: 'vertical',
           gap: 16,

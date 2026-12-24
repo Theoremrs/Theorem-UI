@@ -51,6 +51,13 @@ export interface SessionState {
   accepted?: Accepted
 }
 
+/** Why a save failed, in words: a service that gave no reason is not quoted by its status alone. */
+const notSaved = (error: unknown) => {
+  const said = error instanceof Error ? error.message : String(error)
+  const why = /^http_\d+$/.test(said) ? `Theorem answered ${said.slice(5)} and gave no reason.` : said
+  return error instanceof InterfaceConflict ? why : `Not saved. ${why} Your changes are kept here.`
+}
+
 export function createSession(
   id: string,
   opened: { held: StudioInterface; base?: SavedAt },
@@ -128,7 +135,7 @@ export function createSession(
       } catch (error) {
         setState({
           saving: false,
-          problem: error instanceof Error ? error.message : String(error),
+          problem: notSaved(error),
           ...(error instanceof InterfaceConflict && { conflict: error.current }),
         })
         return undefined
