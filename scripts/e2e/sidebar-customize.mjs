@@ -102,8 +102,28 @@ for (const { threadId, model } of started) {
   )
 }
 
-// A first visit's sidebar, whatever an earlier run left.
-await page.evaluate(() => localStorage.removeItem('theorem-sidebar-prefs'))
+// A first visit's sidebar, whatever an earlier run left (both server preferences and browser storage).
+const initialPrefsRes = await api('/preferences')
+if (initialPrefsRes.ok()) {
+  const initialPrefs = await initialPrefsRes.json()
+  if ('sidebar' in initialPrefs) {
+    const { revision: prefsRev, sidebar: _sidebar, ...rest } = initialPrefs
+    await api('/preferences', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrfToken,
+        'Idempotency-Key': randomUUID(),
+        'If-Match': String(prefsRev),
+      },
+      data: rest,
+    })
+  }
+}
+await page.evaluate(() => {
+  localStorage.removeItem('theorem-sidebar-prefs')
+  localStorage.removeItem('theorem-sidebar-sync-meta')
+})
 await page.reload({ waitUntil: 'domcontentloaded' })
 const panel = page.locator('[data-organize-panel]')
 const [first] = started
@@ -201,6 +221,25 @@ check(
   (await groups.count()) === 0 &&
     (await mark.count()) === 1 &&
     /\d+%/.test(await row.innerText()),
+)
+
+let restoredPrefs
+const syncDeadline = Date.now() + 5_000
+do {
+  const res = await api('/preferences')
+  if (res.ok()) restoredPrefs = await res.json()
+  if (
+    !restoredPrefs?.sidebar?.prefs?.sections &&
+    !restoredPrefs?.sidebar?.prefs?.rowLayout
+  )
+    break
+  await page.waitForTimeout(50)
+} while (Date.now() < syncDeadline)
+check(
+  'Restore defaults syncs back to server preferences',
+  !restoredPrefs?.sidebar?.prefs?.sections &&
+    !restoredPrefs?.sidebar?.prefs?.rowLayout,
+  JSON.stringify(restoredPrefs?.sidebar?.prefs),
 )
 
 await finish(session)

@@ -3,7 +3,14 @@ import type { Theorem } from './client'
 import { create } from 'zustand'
 import { mergeLayouts, trimLayouts, useRecordLayouts } from '@/components/records/view-state'
 import { PANEL_WIDTH, useShell } from '@/components/shell/shell-state'
-import { describeError, hasStatus, mutate, theorem } from './client'
+import {
+  bootstrap,
+  cachedCsrfToken,
+  describeError,
+  hasStatus,
+  mutate,
+  theorem,
+} from './client'
 import { readGeneration, useGenerationDefaults } from './generation'
 import { isNotServed, theoremJson } from './passthrough'
 import {
@@ -319,6 +326,9 @@ type Preferences = {
 }
 
 const preferencesKey = ['theorem', 'preferences'] as const
+const DISCRETE_SYNC_MS = 15
+const CONTINUOUS_SYNC_MS = 400
+const KEEPALIVE_MAX_BYTES = 60_000
 
 function currentSidebarShellSlice() {
   const { organizeOpen, projectOrder, panelWidth, panelCollapsed } =
@@ -360,39 +370,71 @@ export function usePreferencesSync() {
   const backfilledRevision = useRef<number | undefined>(undefined)
   const localMutationSeq = useRef(0)
 
+  const buildPayload = () => {
+    const startedSeq = localMutationSeq.current
+    const pendingMeta = readSidebarSyncMeta()
+    const sentUpdatedAt = pendingMeta?.dirty
+      ? pendingMeta.updatedAt
+      : Date.now()
+    const { starred, selected } = usePickedModels.getState()
+    const models = { starredModels: starred, defaultModel: selected ?? null }
+    const trimmed = trimLayouts(useRecordLayouts.getState().layouts)
+    const sidebarPrefs = useSidebarPrefs.getState()
+    const sidebarShell = currentSidebarShellSlice()
+    // Start from what Theorem last returned: the write replaces the whole object.
+    const { revision: _revision, ...kept } =
+      queryClient.getQueryData<Preferences>(preferencesKey) ?? ({} as Partial<Preferences>)
+    // A Theorem that never held layouts or sidebar prefs is not sent empty maps.
+    const owned: Record<string, unknown> = { ...models }
+    if (Object.keys(trimmed).length || 'recordLayouts' in kept) {
+      owned.recordLayouts = trimmed
+    }
+    const includeSidebar =
+      hasCustomSidebarState(sidebarPrefs, sidebarShell) ||
+      Boolean(pendingMeta?.dirty) ||
+      'sidebar' in kept
+    if (includeSidebar) {
+      owned.sidebar = buildSyncedSidebarPrefs(
+        sidebarPrefs,
+        sidebarShell,
+        sentUpdatedAt,
+      )
+    }
+    const base = { ...kept, ...owned }
+    return { base, startedSeq, sentUpdatedAt, includeSidebar }
+  }
+
+  const commitSyncSuccess = (
+    saved: Preferences,
+    startedSeq: number,
+    sentUpdatedAt: number,
+    includeSidebar: boolean,
+  ) => {
+    revision.current = saved.revision
+    queryClient.setQueryData(preferencesKey, saved)
+    if (includeSidebar) {
+      if (localMutationSeq.current === startedSeq) {
+        writeSidebarSyncMeta({
+          dirty: false,
+          updatedAt: sentUpdatedAt,
+          baseRevision: saved.revision,
+        })
+      } else {
+        const current = readSidebarSyncMeta()
+        if (current?.dirty) {
+          writeSidebarSyncMeta({
+            ...current,
+            baseRevision: saved.revision,
+          })
+        }
+      }
+    }
+  }
+
   const { mutate: save } = useMutation({
     scope: { id: 'theorem-preferences' },
     mutationFn: async () => {
-      const startedSeq = localMutationSeq.current
-      const pendingMeta = readSidebarSyncMeta()
-      const sentUpdatedAt = pendingMeta?.dirty
-        ? pendingMeta.updatedAt
-        : Date.now()
-      const { starred, selected } = usePickedModels.getState()
-      const models = { starredModels: starred, defaultModel: selected ?? null }
-      const trimmed = trimLayouts(useRecordLayouts.getState().layouts)
-      const sidebarPrefs = useSidebarPrefs.getState()
-      const sidebarShell = currentSidebarShellSlice()
-      // Start from what Theorem last returned: the write replaces the whole object.
-      const { revision: _revision, ...kept } =
-        queryClient.getQueryData<Preferences>(preferencesKey) ?? ({} as Partial<Preferences>)
-      // A Theorem that never held layouts or sidebar prefs is not sent empty maps.
-      const owned: Record<string, unknown> = { ...models }
-      if (Object.keys(trimmed).length || 'recordLayouts' in kept) {
-        owned.recordLayouts = trimmed
-      }
-      const includeSidebar =
-        hasCustomSidebarState(sidebarPrefs, sidebarShell) ||
-        Boolean(pendingMeta?.dirty) ||
-        'sidebar' in kept
-      if (includeSidebar) {
-        owned.sidebar = buildSyncedSidebarPrefs(
-          sidebarPrefs,
-          sidebarShell,
-          sentUpdatedAt,
-        )
-      }
-      const base = { ...kept, ...owned }
+      const { base, startedSeq, sentUpdatedAt, includeSidebar } = buildPayload()
       const put = (body: object) =>
         mutate(
           async (headers) =>
@@ -428,28 +470,24 @@ export function usePreferencesSync() {
       return { saved, startedSeq, sentUpdatedAt, includeSidebar }
     },
     onSuccess: ({ saved, startedSeq, sentUpdatedAt, includeSidebar }) => {
-      revision.current = saved.revision
-      queryClient.setQueryData(preferencesKey, saved)
-      if (includeSidebar) {
-        if (localMutationSeq.current === startedSeq) {
-          writeSidebarSyncMeta({
-            dirty: false,
-            updatedAt: sentUpdatedAt,
-            baseRevision: saved.revision,
-          })
-        } else {
-          const current = readSidebarSyncMeta()
-          if (current?.dirty) {
-            writeSidebarSyncMeta({
-              ...current,
-              baseRevision: saved.revision,
-            })
-          }
-        }
-      }
+      commitSyncSuccess(saved, startedSeq, sentUpdatedAt, includeSidebar)
     },
     // A stale revision means another browser wrote first: take its copy.
     onError: () => void queryClient.invalidateQueries({ queryKey: preferencesKey }),
+  })
+
+  // Keep a warm CSRF token on mount so unload `keepalive` flushes never need a round-trip.
+  useEffect(() => {
+    if (data && !cachedCsrfToken()) {
+      void bootstrap().catch(() => {})
+    }
+  }, [data])
+
+  const buildPayloadRef = useRef(buildPayload)
+  const commitSyncSuccessRef = useRef(commitSyncSuccess)
+  useEffect(() => {
+    buildPayloadRef.current = buildPayload
+    commitSyncSuccessRef.current = commitSyncSuccess
   })
 
   useEffect(() => {
@@ -543,35 +581,88 @@ export function usePreferencesSync() {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const later = () => {
+    let scheduledDelay = Infinity
+    const schedule = (delayMs: number) => {
       if (applying.current || revision.current === undefined) return
+      // Never push a pending immediate/short save further out when a slower
+      // continuous update arrives, and always reset within the same tier.
+      const effectiveDelay =
+        timer !== undefined && scheduledDelay < delayMs
+          ? scheduledDelay
+          : delayMs
       clearTimeout(timer)
+      scheduledDelay = effectiveDelay
       timer = setTimeout(() => {
         timer = undefined
+        scheduledDelay = Infinity
         save()
-      }, 400)
+      }, effectiveDelay)
     }
-    const flushNow = () => {
-      if (timer === undefined || revision.current === undefined) return
+    const flushUnload = () => {
+      const hasPendingTimer = timer !== undefined
+      const hasDirtySidebar = Boolean(readSidebarSyncMeta()?.dirty)
+      if ((!hasPendingTimer && !hasDirtySidebar) || revision.current === undefined)
+        return
       clearTimeout(timer)
       timer = undefined
+      scheduledDelay = Infinity
+      const csrf = cachedCsrfToken()
+      if (csrf && typeof window !== 'undefined') {
+        const { base, startedSeq, sentUpdatedAt, includeSidebar } =
+          buildPayloadRef.current()
+        const { defaults, onServer } = useGenerationDefaults.getState()
+        const bodyObj =
+          onServer === false ? base : { ...base, generation: defaults }
+        const serialized = JSON.stringify(bodyObj)
+        if (serialized.length < KEEPALIVE_MAX_BYTES) {
+          const url = `${window.location.origin}/api/chat/v1/preferences`
+          void fetch(url, {
+            method: 'PUT',
+            keepalive: true,
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrf,
+              'Idempotency-Key': crypto.randomUUID(),
+              'If-Match': String(revision.current),
+            },
+            body: serialized,
+          })
+            .then(async (res) => {
+              if (!res.ok) return
+              const saved = (await res.json()) as Preferences
+              commitSyncSuccessRef.current(
+                saved,
+                startedSeq,
+                sentUpdatedAt,
+                includeSidebar,
+              )
+            })
+            .catch(() => {
+              // Dirty flag stays in localStorage so the next session pushes it.
+            })
+          return
+        }
+      }
       save()
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushNow()
+      if (document.visibilityState === 'hidden') flushUnload()
     }
     if (typeof window !== 'undefined') {
-      window.addEventListener('pagehide', flushNow)
+      // Capture phase runs BEFORE `forgetSessionOnLeave()` clears `cachedCsrfToken()`.
+      window.addEventListener('pagehide', flushUnload, { capture: true })
       document.addEventListener('visibilitychange', onVisibility)
     }
     const stopModels = usePickedModels.subscribe((state, previous) => {
-      if (state.starred !== previous.starred || state.selected !== previous.selected) later()
+      if (state.starred !== previous.starred || state.selected !== previous.selected)
+        schedule(DISCRETE_SYNC_MS)
     })
     const stopGeneration = useGenerationDefaults.subscribe((state, previous) => {
-      if (state.defaults !== previous.defaults) later()
+      if (state.defaults !== previous.defaults) schedule(DISCRETE_SYNC_MS)
     })
     const stopLayouts = useRecordLayouts.subscribe((state, previous) => {
-      if (state.layouts !== previous.layouts) later()
+      if (state.layouts !== previous.layouts) schedule(CONTINUOUS_SYNC_MS)
     })
     const stopSidebarPrefs = useSidebarPrefs.subscribe((state, previous) => {
       if (
@@ -597,16 +688,16 @@ export function usePreferencesSync() {
             baseRevision: revision.current ?? null,
           })
         }
-        later()
+        schedule(DISCRETE_SYNC_MS)
       }
     })
     const stopSidebarShell = useShell.subscribe((state, previous) => {
-      if (
+      const discreteChanged =
         state.organizeOpen !== previous.organizeOpen ||
         state.projectOrder !== previous.projectOrder ||
-        state.panelWidth !== previous.panelWidth ||
         state.panelCollapsed !== previous.panelCollapsed
-      ) {
+      const widthChanged = state.panelWidth !== previous.panelWidth
+      if (discreteChanged || widthChanged) {
         if (!applying.current) {
           localMutationSeq.current += 1
           markSidebarSyncDirty({
@@ -614,13 +705,13 @@ export function usePreferencesSync() {
             baseRevision: revision.current ?? null,
           })
         }
-        later()
+        schedule(discreteChanged ? DISCRETE_SYNC_MS : CONTINUOUS_SYNC_MS)
       }
     })
     return () => {
       clearTimeout(timer)
       if (typeof window !== 'undefined') {
-        window.removeEventListener('pagehide', flushNow)
+        window.removeEventListener('pagehide', flushUnload, { capture: true })
         document.removeEventListener('visibilitychange', onVisibility)
       }
       stopLayouts()

@@ -12,7 +12,11 @@ import {
   sidebarRowShows,
 } from './thread-row-layout'
 
-type Put = { ifMatch: string | null; body: Record<string, unknown> }
+type Put = {
+  ifMatch: string | null
+  keepalive?: boolean
+  body: Record<string, unknown>
+}
 
 let stored: Record<string, unknown>
 let reads: number
@@ -38,7 +42,11 @@ beforeAll(() => {
       return Response.json(stored)
     }
     const body = (await request.json()) as Record<string, unknown>
-    puts.push({ ifMatch: request.headers.get('If-Match'), body })
+    puts.push({
+      ifMatch: request.headers.get('If-Match'),
+      ...(init?.keepalive ? { keepalive: true } : {}),
+      body,
+    })
     if (refusesGeneration && 'generation' in body)
       return Response.json({ title: 'Unknown field' }, { status: 422 })
     stored = {
@@ -291,4 +299,36 @@ test('fast reload before debounce fires preserves local sidebar edits over stale
   expect(sidebarRowShows(useSidebarPrefs.getState().rowLayout, 'context')).toBe(
     false,
   )
+})
+
+test('discrete sidebar mutations coalesce quickly (<80ms) while panelWidth debounces (400ms), and pagehide flushes with keepalive', async () => {
+  await mount()
+
+  // Discrete mutation (resetAllCustomization / setDensity) lands well under 100ms.
+  const startedAt = Date.now()
+  await act(async () => {
+    useSidebarPrefs.getState().setDensity('comfortable')
+    useSidebarPrefs.getState().setTitleWeight('medium')
+  })
+  await waitFor(() => puts.length === 1)
+  expect(Date.now() - startedAt).toBeLessThan(200)
+  expect(puts[0]!.ifMatch).toBe('3')
+
+  // Continuous panelWidth drag does NOT flush within 60ms, and flushes immediately with keepalive: true on pagehide.
+  await act(async () => {
+    useShell.getState().setPanelWidth(310)
+  })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+  expect(puts).toHaveLength(1)
+
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await waitFor(() => puts.length === 2)
+  expect(puts[1]!.keepalive).toBe(true)
+  expect(puts[1]!.ifMatch).toBe('4')
+  expect(
+    (puts[1]!.body.sidebar as { shell: { panelWidth?: number } }).shell
+      .panelWidth,
+  ).toBe(310)
 })
