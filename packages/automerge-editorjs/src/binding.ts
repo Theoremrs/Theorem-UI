@@ -820,10 +820,33 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const visible = viewOrder()
     // An unresolved/empty slice shows 0 blocks; Editor.js's placeholder block in an empty editor is not the page's.
     if (sliceSpec !== undefined && visible.length === 0) return
-    for (const id of visible) {
+    // A parked block takes everything nested in it, so a block the person removed that still holds blocks they
+    // left (the selection ended inside it) hands those to its own place first, at its own depth, in their order.
+    // Deepest and last first: a block that goes later in reading order is never the parent a block was handed to.
+    let held: Map<string | null, string[]> | undefined
+    const childrenOf = (): Map<string | null, string[]> => {
+      if (held === undefined) {
+        held = new Map()
+        for (const [child] of outline(session.doc).ordered) {
+          const parent = blockView(session.doc, child).parent
+          held.set(parent, [...(held.get(parent) ?? []), child])
+        }
+      }
+      return held
+    }
+    for (const id of [...visible].reverse()) {
       if (id === protectedAnchorId) continue
       if (removed.has(id) && !inEditor.has(id)) {
         localStep()
+        const place = blockView(session.doc, id).parent
+        const kept = (childrenOf().get(id) ?? []).filter((child) => inEditor.has(child))
+        for (const child of kept) {
+          session.moveBlock(child, place, { at: 'before', block: id })
+          const siblings = (held!.get(place) ?? []).slice()
+          siblings.splice(Math.max(0, siblings.indexOf(id)), 0, child)
+          held!.set(place, siblings)
+          held!.set(id, (held!.get(id) ?? []).filter((other) => other !== child))
+        }
         session.trashBlock(id)
       }
     }
