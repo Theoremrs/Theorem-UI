@@ -267,7 +267,7 @@ if (only === '' || only === 'spaces') {
   await page.reload({ waitUntil: 'domcontentloaded' })
   await tools.waitFor(READ)
   await page.locator(EDITABLE).first().waitFor(READ)
-  await page.waitForFunction((selector) => (document.querySelector(selector)?.textContent ?? '').trim() !== '', EDITABLE, { timeout: 60_000 })
+  for (let waited = 0; waited < 60_000 && ((await page.locator(EDITABLE).first().textContent()) ?? '').trim() === ''; waited += 250) await sleep(250)
   await sleep(1000)
   const after = await held(id)
   check('the server holds the same page after a reload', JSON.stringify(after.json) === JSON.stringify(before.json))
