@@ -623,6 +623,67 @@ export class PageSession {
     })
   }
 
+  /**
+   * Several marks over one block as one write and one undo step: what `setMark` does for each, but the block's
+   * marks are read once (not once per mark, which is quadratic in the marks a block carries) and the page is
+   * written once. A span that ends before it starts is skipped.
+   */
+  setMarks(
+    id: string,
+    spans: ReadonlyArray<{ start: number; end: number; name: string; value: string | true | null; expand: MarkExpand }>,
+  ): void {
+    const wanted = spans.filter((span) => span.end > span.start)
+    if (wanted.length === 0) return
+    const existing = marksOf(this.current, id)
+    const cursorAt = (at: number) => A.getCursor(this.current, textPath(id), at)
+    const entries = wanted.map((span) => ({
+      span,
+      from: cursorAt(span.start),
+      to: cursorAt(span.end - 1),
+      prior:
+        existing.length === 0
+          ? []
+          : existing
+              .filter((mark) => mark.name === span.name && mark.end > span.start && mark.start < span.end)
+              .map((mark) => ({
+                from: cursorAt(Math.max(mark.start, span.start)),
+                to: cursorAt(Math.min(mark.end, span.end) - 1),
+                value: mark.value,
+              })),
+    }))
+    this.local(
+      'mark',
+      (d) => {
+        for (const { span } of entries) setMark(d, id, span.start, span.end, span.name, span.value, span.expand)
+      },
+      { blocks: new Set([id]), structure: false },
+    )
+    this.record((doc) => {
+      const position = (cursor: string) => A.getCursorPosition(doc, textPath(id), this.live(cursor))
+      return {
+        apply: (draft) => {
+          // Last written, first undone: what each span found is what it gives back.
+          for (const entry of [...entries].reverse()) {
+            setMark(draft, id, position(entry.from), position(entry.to) + 1, entry.span.name, null, entry.span.expand)
+            for (const mark of entry.prior) {
+              setMark(draft, id, position(mark.from), position(mark.to) + 1, entry.span.name, mark.value, entry.span.expand)
+            }
+          }
+        },
+        blocks: [id],
+        structure: false,
+        redo: () => (session) => {
+          const again = entries.flatMap((entry) => {
+            const from = positionOf(session.doc, id, entry.from, this.live)
+            const to = positionOf(session.doc, id, entry.to, this.live)
+            return from !== null && to !== null && to >= from ? [{ ...entry.span, start: from, end: to + 1 }] : []
+          })
+          session.setMarks(id, again)
+        },
+      }
+    })
+  }
+
   createBlock(id: string, block: NewBlock, parent: string | null, placement: Placement): void {
     if (this.depth > 0) {
       const index = this.siblings()

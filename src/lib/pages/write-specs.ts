@@ -67,6 +67,12 @@ export function markValue(mark: MarkSpan): string | true | null {
   return typeof mark.value === 'string' ? mark.value : true
 }
 
+/**
+ * The most marks one pasted block is written with. More is not something a person wrote (a page, an HTML clipboard or
+ * a file may say it): the block is written as its plain words, so a paste cannot keep the tab busy for seconds.
+ */
+export const MAX_MARKS_PER_BLOCK = 1000
+
 /** What the writer needs of a page: a draft being built and a live session both fit. */
 export interface SpecWriter {
   /** 'live' when a block has this id, 'parked' when it is in the trash, else 'free'. */
@@ -87,12 +93,17 @@ export interface SpecWriter {
     value: string | true,
     expand: MarkExpand,
   ) => void
+  /** All of a new block's marks at once, when the page can write them as one (a block with thousands is not written a mark at a time). */
+  setMarks?: (
+    id: string,
+    spans: ReadonlyArray<{ start: number; end: number; name: string; value: string | true; expand: MarkExpand }>,
+  ) => void
 }
 
 /** A writer over any page the package can read: `page` is the document the writes land in. */
 export function writerOver(
   page: () => PageRoot,
-  write: Pick<SpecWriter, 'createBlock' | 'setMark'>,
+  write: Pick<SpecWriter, 'createBlock' | 'setMark' | 'setMarks'>,
 ): SpecWriter {
   return {
     state: (id) =>
@@ -113,6 +124,7 @@ export function sessionWriter(session: PageSession): SpecWriter {
       session.createBlock(id, block, parent, placement),
     setMark: (id, start, end, name, value, expand) =>
       session.setMark(id, start, end, name, value, expand),
+    setMarks: (id, spans) => session.setMarks(id, spans),
   })
 }
 
@@ -215,17 +227,15 @@ function placeSpec(
     after === null ? { at: 'first' } : { at: 'after', block: after },
   )
   written.push(id)
-  for (const mark of spec.marks ?? []) {
+  // A block that comes with more marks than words could carry is written as plain words: a clipboard page may say anything.
+  const marks = (spec.marks ?? []).length > MAX_MARKS_PER_BLOCK ? [] : (spec.marks ?? [])
+  const spans = marks.flatMap((mark) => {
     const value = markValue(mark)
-    if (value === null) continue
-    writer.setMark(
-      id,
-      mark.start,
-      mark.end,
-      mark.mark,
-      value,
-      markExpand(capabilities, spec.kind, mark.mark),
-    )
-  }
+    return value === null
+      ? []
+      : [{ start: mark.start, end: mark.end, name: mark.mark, value, expand: markExpand(capabilities, spec.kind, mark.mark) }]
+  })
+  if (writer.setMarks !== undefined) writer.setMarks(id, spans)
+  else for (const span of spans) writer.setMark(id, span.start, span.end, span.name, span.value, span.expand)
   return id
 }

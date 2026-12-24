@@ -10,7 +10,7 @@ import type { Across, PasteDecision } from './page-paste-plan'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
 import type { BlockSpec } from '@/lib/pages/markdown-blocks'
-import { sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
+import { MAX_MARKS_PER_BLOCK, sessionWriter, writeSpecs } from '@/lib/pages/write-specs'
 import { EMBED_LANGUAGE } from '@/lib/theorem/embeds'
 import type { NoteEngineDocument as NotePageDocument } from '../engine/document'
 import {
@@ -321,9 +321,12 @@ function insertMarked(
   for (const name of grown) {
     if (!inside.has(name)) session.setMark(blockId, at, end, name, null, 'none')
   }
-  for (const mark of marks) {
-    session.setMark(blockId, at + mark.start, at + mark.end, mark.name, mark.value, 'none')
-  }
+  // Pasted words with more marks than a person writes are pasted as plain words (see MAX_MARKS_PER_BLOCK).
+  if (marks.length > MAX_MARKS_PER_BLOCK) return
+  session.setMarks(
+    blockId,
+    marks.map((mark) => ({ start: at + mark.start, end: at + mark.end, name: mark.name, value: mark.value, expand: 'none' as const })),
+  )
 }
 
 /** Link mark over `[start, end)` of a block, as one step; the owner's reason when it refuses. */
