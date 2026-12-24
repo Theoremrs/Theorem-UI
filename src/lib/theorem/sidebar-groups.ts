@@ -1,7 +1,13 @@
 // SOURCING: none: grouping and sorting of the organization's own threads by the run facts Theorem serves on them.
+import type { ModelOption } from './models'
 import { lastMoved } from './organization'
 import type { ProjectEntry, ThreadEntry } from './organization'
-import { agentVendor, machineName, vendorName } from './thread-agent'
+import {
+  agentVendor,
+  catalogModelForAgent,
+  machineName,
+  vendorName,
+} from './thread-agent'
 import type { MachineLabels, RunMachine } from './thread-agent'
 
 /** What the sidebar's threads are listed under. */
@@ -32,6 +38,8 @@ export type GroupThreadsOptions = {
   /** Whether to include unrecorded / "Not run yet" fallback groups (default true). */
   readonly showUnrecorded?: boolean
   readonly machineLabels?: MachineLabels
+  /** Live model catalog (`useModelCatalog().data`) so provider grouping matches `ThreadRow`. */
+  readonly catalog?: readonly ModelOption[]
 }
 
 const byThreadTitle = (a: ThreadEntry, b: ThreadEntry) =>
@@ -97,12 +105,14 @@ function placeOf(
   thread: ThreadEntry,
   by: 'machine' | 'provider',
   machineLabels?: MachineLabels,
+  catalog?: readonly ModelOption[],
 ): Place {
   const { agent } = thread
   if (!agent && !thread.lastMessageAtMs)
     return { key: `${by}:none`, label: 'Not run yet', rank: 3 }
   if (by === 'provider') {
-    const vendor = agentVendor(agent)
+    const catalogEntry = catalogModelForAgent(agent, catalog)
+    const vendor = agentVendor(agent, catalogEntry)
     return vendor
       ? { key: `provider:${vendor}`, label: vendorName(vendor), vendor, rank: 0 }
       : { key: 'provider:unknown', label: 'Provider not recorded', rank: 2 }
@@ -142,13 +152,14 @@ export function groupThreads(
     threadSort = 'default',
     showUnrecorded = true,
     machineLabels,
+    catalog,
   } = options
   const groups = new Map<
     string,
     ThreadGroup & { rank: number; ids: Set<string>; latestMs: number }
   >()
   const groupOf = (thread: ThreadEntry) => {
-    const place = placeOf(thread, by, machineLabels)
+    const place = placeOf(thread, by, machineLabels, catalog)
     if (!showUnrecorded && place.rank >= 2) return undefined
     let group = groups.get(place.key)
     if (!group) {

@@ -125,7 +125,9 @@ export function agentVendor(
   if (agent.provider) return agent.provider.toLowerCase()
   if (agent.runtime) {
     const key = agent.runtime.trim().toLowerCase()
-    return RUNTIME_META[key]?.vendor ?? (key || undefined)
+    return Object.hasOwn(RUNTIME_META, key)
+      ? RUNTIME_META[key]?.vendor
+      : undefined
   }
   return undefined
 }

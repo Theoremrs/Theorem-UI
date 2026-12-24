@@ -186,3 +186,33 @@ test('sidebar customization and shell collapse state sync to Theorem preferences
   expect(useShell.getState().organizeOpen).toEqual({ 'project:p1': true })
   expect(useShell.getState().projectOrder).toEqual(['p2', 'p1'])
 })
+
+test('local sidebar customizations backfill once on initial load when server has no sidebar key yet', async () => {
+  useSidebarPrefs.getState().setDensity('spacious')
+  await mount()
+  await waitFor(() => puts.length === 1)
+  expect(puts[0]!.ifMatch).toBe('3')
+  expect(puts[0]!.body).toHaveProperty('sidebar')
+  expect(
+    (puts[0]!.body.sidebar as { prefs: { density: string } }).prefs.density,
+  ).toBe('spacious')
+})
+
+test('resetting panelWidth back to default on another device resets a non-default local width', async () => {
+  useShell.setState({ panelWidth: 320 })
+  stored = {
+    ...stored,
+    sidebar: {
+      v: 1,
+      prefs: { pins: [], sessionTypes: {}, customTypes: [] },
+      shell: {
+        organizeOpen: { 'project:p1': true },
+        projectOrder: [],
+        panelCollapsed: {},
+      },
+    },
+  }
+  await mount()
+  expect(useShell.getState().panelWidth).toBe(PANEL_WIDTH.default)
+  expect(useShell.getState().organizeOpen).toEqual({ 'project:p1': true })
+})

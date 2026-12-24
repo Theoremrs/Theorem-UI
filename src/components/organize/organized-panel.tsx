@@ -127,6 +127,7 @@ import {
 import type { NavModule, NavModuleProps } from '@/lib/navigation/registry'
 import { configOf } from '@/lib/navigation/resolve'
 import { describeError } from '@/lib/theorem/client'
+import { useModelCatalog } from '@/lib/theorem/models'
 import {
   lastMoved,
   nestByOrigin,
@@ -1489,14 +1490,21 @@ function Grouped({
 }) {
   const { views } = useContext(PanelContext)
   const machineLabels = useSidebarPrefs((s) => s.machineLabels)
+  const { data: modelCatalog } = useModelCatalog()
   const groups = useMemo(
     () =>
       groupThreads(
         by,
         { projects: views.projects, unfiled: views.unsorted },
-        { groupSort, threadSort, showUnrecorded, machineLabels },
+        {
+          groupSort,
+          threadSort,
+          showUnrecorded,
+          machineLabels,
+          catalog: modelCatalog,
+        },
       ),
-    [by, views, groupSort, threadSort, showUnrecorded, machineLabels],
+    [by, views, groupSort, threadSort, showUnrecorded, machineLabels, modelCatalog],
   )
   return groups.map((group) => (
     <GroupSection key={group.key} group={group} projectLimit={projectLimit} />

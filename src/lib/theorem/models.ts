@@ -353,6 +353,7 @@ export function usePreferencesSync() {
   const queryClient = useQueryClient()
   const revision = useRef<number | undefined>(undefined)
   const applying = useRef(false)
+  const backfilledRevision = useRef<number | undefined>(undefined)
 
   const { mutate: save } = useMutation({
     scope: { id: 'theorem-preferences' },
@@ -419,8 +420,22 @@ export function usePreferencesSync() {
   useEffect(() => {
     if (!data || data.revision === revision.current) return
     revision.current = data.revision
-    // Nothing saved yet: this browser's stars go up with its next change.
-    if (data.revision === 0) return
+    const shouldBackfillSidebar =
+      data.sidebar === undefined &&
+      backfilledRevision.current !== data.revision &&
+      hasCustomSidebarState(
+        useSidebarPrefs.getState(),
+        currentSidebarShellSlice(),
+      )
+    // Nothing saved yet: this browser's stars go up with its next change,
+    // and any pre-existing local sidebar customization backfills once.
+    if (data.revision === 0) {
+      if (shouldBackfillSidebar) {
+        backfilledRevision.current = data.revision
+        save()
+      }
+      return
+    }
     // Theorem's own copy isn't a change to write back: that would move the
     // revision and leave every other open browser's next write stale.
     applying.current = true
@@ -445,25 +460,33 @@ export function usePreferencesSync() {
       if (synced) {
         useSidebarPrefs.setState(synced.prefs)
         if (synced.shell) {
-          const shellPatch: Partial<ReturnType<typeof useShell.getState>> = {}
+          const shellPatch: Partial<ReturnType<typeof useShell.getState>> = {
+            panelWidth:
+              synced.shell.panelWidth !== undefined
+                ? Math.max(
+                    PANEL_WIDTH.min,
+                    Math.min(PANEL_WIDTH.max, synced.shell.panelWidth),
+                  )
+                : PANEL_WIDTH.default,
+          }
           if (synced.shell.organizeOpen !== undefined)
             shellPatch.organizeOpen = synced.shell.organizeOpen
           if (synced.shell.projectOrder !== undefined)
             shellPatch.projectOrder = synced.shell.projectOrder
-          if (synced.shell.panelWidth !== undefined)
-            shellPatch.panelWidth = Math.max(
-              PANEL_WIDTH.min,
-              Math.min(PANEL_WIDTH.max, synced.shell.panelWidth),
-            )
           if (synced.shell.panelCollapsed !== undefined)
             shellPatch.panelCollapsed = synced.shell.panelCollapsed
-          if (Object.keys(shellPatch).length > 0)
-            useShell.setState(shellPatch)
+          useShell.setState(shellPatch)
         }
       }
     }
     applying.current = false
-  }, [data])
+    // Existing local sidebar customizations (from before server sync or offline)
+    // backfill once per server revision so they persist across sessions immediately.
+    if (shouldBackfillSidebar) {
+      backfilledRevision.current = data.revision
+      save()
+    }
+  }, [data, save])
 
   // Without preferences from Theorem the defaults have nowhere else to live.
   useEffect(() => {

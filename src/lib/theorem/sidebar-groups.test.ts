@@ -94,7 +94,7 @@ describe('threads by machine or provider', () => {
 })
 
 describe('run facts', () => {
-  test("the maker is the model's own, then the provider, then the program's", () => {
+  test("the maker is the model's own, then catalog, then provider, then known runtime (never fabricating unknown runtimes)", () => {
     expect(
       agentVendor({ provider: 'openrouter', model: 'deepseek/deepseek-v4' }),
     ).toBe('deepseek')
@@ -102,7 +102,34 @@ describe('run facts', () => {
       'anthropic',
     )
     expect(agentVendor({ runtime: 'codex' })).toBe('openai')
+    expect(agentVendor({ runtime: 'cursor' })).toBeUndefined()
+    expect(agentVendor({ runtime: 'custom-unknown-runtime' })).toBeUndefined()
     expect(agentVendor({})).toBeUndefined()
+  })
+
+  test('groupThreads("provider") uses the live model catalog consistently with ThreadRow', () => {
+    const bareModel = thread('bare', { model: 'gemini-2.5-pro' })
+    const catalog = [
+      {
+        ref: 'openrouter/google/gemini-2.5-pro',
+        name: 'Gemini 2.5 Pro',
+        vendor: 'google',
+        contextLength: 1_000_000,
+        source: 'openrouter' as const,
+        inputs: [],
+        tools: true,
+        reasoning: true,
+        effortLevels: [],
+      },
+    ]
+    const grouped = groupThreads(
+      'provider',
+      { projects: [], unfiled: [bareModel] },
+      { catalog },
+    )
+    expect(grouped.map((g) => [g.key, g.label, g.vendor])).toEqual([
+      ['provider:google', 'Google', 'google'],
+    ])
   })
 
   test('context supports optional window, catalog fallback window, and token formatting', async () => {
