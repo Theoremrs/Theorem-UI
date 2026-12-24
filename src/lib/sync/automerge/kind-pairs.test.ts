@@ -48,7 +48,7 @@ function scene(steps: Array<(session: PageSession) => void>) {
   session.createBlock('p', { kind: 'paragraph', text: 'one' }, null, { at: 'last' })
   session.createBlock('q', { kind: 'paragraph', text: 'two' }, null, { at: 'last' })
   session.closeGroup()
-  const accepted = A.clone(session.doc as AnyDoc)
+  const accepted = A.clone(session.doc)
   const batches: Uint8Array[] = []
   for (const step of steps) {
     const before = session.heads()
