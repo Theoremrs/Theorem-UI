@@ -86,6 +86,42 @@ describe('paste over a range or marked blocks with nested blocks', () => {
     pasteAcross(doc, { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'Z', offset: 1 } }, [line('X')])
     expect(lines(session)).toEqual(['alXed'])
   })
+
+  test('multi-block paste when to.blockId is emptied keeps its unselected nested children', () => {
+    const { session, doc } = pageOf(FAMILY)
+    pasteAcross(
+      doc,
+      { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'P', offset: 'parent'.length } },
+      [line('X'), line('Y')],
+    )
+    expect(lines(session)).toEqual(['al', 'X', 'Y', 'c1', 'child two', 'c3 unselected', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('multi-block paste when from.blockId is an emptied ancestor keeps to.blockId tail and siblings', () => {
+    const { session, doc } = pageOf(FAMILY)
+    pasteAcross(
+      doc,
+      { kind: 'range', from: { blockId: 'P', offset: 0 }, to: { blockId: 'C2', offset: 3 } },
+      [line('X'), line('Y')],
+    )
+    expect(lines(session)).toEqual(['alpha', 'X', 'Y', 'ld two', 'c3 unselected', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
+
+  test('multi-block paste starting inside a parent and ending in its child places pasted blocks in reading order', () => {
+    const { session, doc } = pageOf(FAMILY)
+    pasteAcross(
+      doc,
+      { kind: 'range', from: { blockId: 'P', offset: 2 }, to: { blockId: 'C2', offset: 3 } },
+      [line('X'), line('Y')],
+    )
+    expect(lines(session)).toEqual(['alpha', 'pa', '  X', '  Y', '  ld two', '  c3 unselected', 'zed'])
+    expect(session.undo()).toBe(true)
+    expect(lines(session)).toEqual(['alpha', 'parent', '  c1', '  child two', '  c3 unselected', 'zed'])
+  })
 })
 
 // A small seeded generator, so a failure can be run again.
@@ -125,29 +161,34 @@ describe('every word the selection did not reach is still there, in reading orde
       const pasted = next(3) === 0 ? [line('§1'), line('§2')] : [line('§1')]
       // A selection inside one block is a plain paste of the editor's own, not an "across" one: skip it.
       if (!marked && a.at === b.at) return
-      let kept: string[]
+      let prefix: string[]
+      let suffix: string[]
       if (marked) {
         const ids = [a.row.id, b.row.id]
         const from = Math.min(a.at, b.at)
         const to = Math.max(a.at, b.at)
         // What the drag marks: the blocks from the first to the last marked, in reading order (a marked block that holds
         // blocks nobody marked leaves those standing).
-        kept = [...before.slice(0, from), ...before.slice(to + 1)].map((row) => row.text)
+        prefix = before.slice(0, from).map((row) => row.text)
+        suffix = before.slice(to + 1).map((row) => row.text)
         pasteAcross(doc, { kind: 'blocks', ids }, pasted)
       } else {
         const [first, last] = a.at < b.at || (a.at === b.at && a.offset <= b.offset) ? [a, b] : [b, a]
         const same = first.at === last.at
-        kept = [
+        prefix = [
           ...before.slice(0, first.at).map((row) => row.text),
           first.row.text.slice(0, first.offset),
+        ]
+        suffix = [
           ...(same ? [] : [last.row.text.slice(last.offset)]),
           ...(same ? [first.row.text.slice(last.offset)] : []),
           ...before.slice(last.at + 1).map((row) => row.text),
         ]
         pasteAcross(doc, { kind: 'range', from: { blockId: a.row.id, offset: a.offset }, to: { blockId: b.row.id, offset: b.offset } }, pasted)
       }
-      const stream = rows(session).map((row) => row.text).join('').replace(/§\d/g, '')
-      expect(stream).toBe(kept.join(''))
+      const pastedText = pasted.map((spec) => spec.text).join('')
+      const stream = rows(session).map((row) => row.text).join('')
+      expect(stream).toBe(`${prefix.join('')}${pastedText}${suffix.join('')}`)
       expect(session.undo()).toBe(true)
       expect(lines(session)).toEqual(startedAs)
     })

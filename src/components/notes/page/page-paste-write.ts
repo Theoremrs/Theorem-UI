@@ -156,12 +156,14 @@ export function pasteAcross(
     const lastView = blockView(session.doc, to.blockId)
     const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
     takeOut(session, between)
-    const at = Math.min(from.offset, first.text.length)
-    if (first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
-    const upto = Math.min(to.offset, lastView.text.length)
-    if (upto > 0) session.deleteText(to.blockId, 0, upto)
+    const firstText = doc.capabilities.kinds.get(first.kind)?.textBearing === true
+    const lastText = doc.capabilities.kinds.get(lastView.kind)?.textBearing === true
+    const at = firstText ? Math.min(from.offset, first.text.length) : first.text.length
+    if (firstText && first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
+    const upto = lastText ? Math.min(to.offset, lastView.text.length) : 0
+    if (lastText && upto > 0) session.deleteText(to.blockId, 0, upto)
     const line = loneLine(specs)
-    if (line !== null) {
+    if (line !== null && firstText && lastText) {
       session.joinBlocks(to.blockId, from.blockId, doc.capabilities)
       insertMarked(
         session,
@@ -173,12 +175,17 @@ export function pasteAcross(
       last = from.blockId
       return
     }
+    // When `from` is an ancestor of `to`, `takeOut(between)` lifted `to` to be `from`'s first live child: inserting
+    // `specs` first under `from` keeps reading order between `from`'s prefix and `to`'s tail, and promotes them
+    // together if `from` is emptied below.
+    const nestedEnd = blockView(session.doc, to.blockId).parent === from.blockId
     const created = insertBlockSpecsInSession(session, specs, doc.capabilities, {
-      parent: first.parent,
-      after: from.blockId,
+      parent: nestedEnd ? from.blockId : first.parent,
+      after: nestedEnd ? null : from.blockId,
     })
-    for (const id of [from.blockId, to.blockId]) {
-      if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) session.trashBlock(id)
+    // Deepest end first (`to` before `from`), promoting unselected nested children before trashing any emptied end.
+    for (const id of [to.blockId, from.blockId]) {
+      if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) takeOut(session, [id])
     }
     last = created.at(-1) ?? from.blockId
   })
