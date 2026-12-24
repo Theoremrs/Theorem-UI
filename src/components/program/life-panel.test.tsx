@@ -424,6 +424,50 @@ test('a sync the provider refused says so', async () => {
   await waitFor(() => container.textContent.includes('Not synced:'))
 })
 
+test('a sync says what was cancelled and that there is more', async () => {
+  const cancelled = [1, 3]
+  const container = await open({
+    life_grants: () => ({
+      grants: [
+        {
+          source: 'gmail',
+          status: 'active',
+          scopes: [],
+          stored_at: '1',
+          share_with_workspace: true,
+        },
+      ],
+    }),
+    life_sync_inbox: () => ({
+      cancelled: cancelled.shift() ?? 0,
+      more: cancelled.length > 0,
+    }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() => container.textContent.includes('1 event was cancelled.'))
+  expect(container.textContent).toContain('There is more to fetch. Sync again.')
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() =>
+    container.textContent.includes('3 events were cancelled.'),
+  )
+  expect(container.textContent).not.toContain('There is more to fetch')
+})
+
+test('a mail sync that stopped short says so on its account', async () => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('good', 'healthy')],
+    }),
+    jmap_sync: () => ({ more: true }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() =>
+    row(container, 'good')!.textContent.includes(
+      'There is more to fetch. Sync again.',
+    ),
+  )
+})
+
 test('each share box sits in a group named for its inbox', async () => {
   const container = await open({})
   const box = await waitFor(() => shareChoice(container))

@@ -425,6 +425,31 @@ function Outbound() {
   )
 }
 
+type SyncAnswer = {
+  auth_error?: string | null
+  more?: boolean
+  cancelled?: number
+}
+
+/** What a finished sync has to say besides a refusal. */
+function SyncNotes({ answer }: { answer: SyncAnswer | undefined }) {
+  const cancelled = answer?.cancelled ?? 0
+  return (
+    <>
+      {cancelled > 0 && (
+        <p className="w-full">
+          {cancelled === 1
+            ? '1 event was cancelled.'
+            : `${cancelled} events were cancelled.`}
+        </p>
+      )}
+      {answer?.more && (
+        <p className="w-full">There is more to fetch. Sync again.</p>
+      )}
+    </>
+  )
+}
+
 function Inboxes() {
   const grants = useQuery({
     queryKey: lifeKey('grants'),
@@ -465,8 +490,7 @@ function Inboxes() {
     [lifeKey('grants')],
   )
   const sync = useLifeMutation(
-    (source: string) =>
-      callTool<{ auth_error?: string | null }>('life_sync_inbox', { source }),
+    (source: string) => callTool<SyncAnswer>('life_sync_inbox', { source }),
     [lifeKey('gate'), lifeKey('grants')],
   )
   // Allow and Revoke change the same permission, so one runs at a time.
@@ -558,6 +582,7 @@ function Inboxes() {
                 workspace.
               </p>
             )}
+            {sync.variables === source && <SyncNotes answer={sync.data} />}
             {sync.variables === source && sync.data?.auth_error && (
               <Alert variant="warning" className="w-full px-2.5 py-2">
                 <AlertDescription className="text-xs">
@@ -651,7 +676,7 @@ function JmapAccounts() {
   }
   const sync = useLifeMutation(
     (id: string) =>
-      callTool<{ auth_error?: string | null }>('jmap_sync', {
+      callTool<SyncAnswer>('jmap_sync', {
         connection_id: id,
       }),
     [lifeKey('jmap'), lifeKey('gate')],
@@ -718,6 +743,9 @@ function JmapAccounts() {
                 </Button>
               )}
               {why && <p className="w-full">{why}</p>}
+              {sync.variables === account.connection_id && (
+                <SyncNotes answer={sync.data} />
+              )}
               {sync.variables === account.connection_id &&
                 sync.data?.auth_error && (
                   <Alert variant="warning" className="w-full px-2.5 py-2">
