@@ -26,14 +26,15 @@ type Place = Pick<ThreadGroup, 'key' | 'label' | 'machine' | 'vendor'> & {
 
 function placeOf(thread: ThreadEntry, by: 'machine' | 'provider'): Place {
   const { agent } = thread
-  if (!agent) return { key: `${by}:none`, label: 'Not run yet', rank: 3 }
+  if (!agent && !thread.lastMessageAtMs)
+    return { key: `${by}:none`, label: 'Not run yet', rank: 3 }
   if (by === 'provider') {
     const vendor = agentVendor(agent)
     return vendor
       ? { key: `provider:${vendor}`, label: vendorName(vendor), vendor, rank: 0 }
       : { key: 'provider:unknown', label: 'Provider not recorded', rank: 2 }
   }
-  const { machine } = agent
+  const machine = agent?.machine
   if (!machine)
     return { key: 'machine:unknown', label: 'Machine not recorded', rank: 2 }
   return {

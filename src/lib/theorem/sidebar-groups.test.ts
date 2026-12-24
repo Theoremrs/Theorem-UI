@@ -33,13 +33,15 @@ describe('threads by machine or provider', () => {
   })
   const unnamed = thread('unnamed', { provider: 'anthropic' })
   const fresh = thread('fresh')
+  // It has messages, but the server or the run says nothing of what worked in it.
+  const silent = { ...thread('silent'), lastMessageAtMs: 5 }
   const [a, b] = [project('a'), project('b')]
   const tree = {
     projects: [
       { project: a, threads: [both, cloud] },
       { project: b, threads: [both, unnamed] },
     ],
-    unfiled: [fresh],
+    unfiled: [fresh, silent],
   }
   const shape = (by: 'machine' | 'provider') =>
     groupThreads(by, tree).map((group) => [
@@ -58,7 +60,7 @@ describe('threads by machine or provider', () => {
     expect(shape('machine')).toEqual([
       ['Studio', 1, { a: ['both'], b: ['both'] }, []],
       ['Theorem cloud', 1, { a: ['cloud'] }, []],
-      ['Machine not recorded', 1, { b: ['unnamed'] }, []],
+      ['Machine not recorded', 2, { b: ['unnamed'] }, ['silent']],
       ['Not run yet', 1, {}, ['fresh']],
     ])
   })
@@ -67,6 +69,7 @@ describe('threads by machine or provider', () => {
     expect(shape('provider')).toEqual([
       ['Anthropic', 2, { a: ['cloud'], b: ['unnamed'] }, []],
       ['OpenAI', 1, { a: ['both'], b: ['both'] }, []],
+      ['Provider not recorded', 1, {}, ['silent']],
       ['Not run yet', 1, {}, ['fresh']],
     ])
   })

@@ -225,6 +225,7 @@ export function organizationFixture(now: number): Organization {
     thread('thread-unsorted-2', 'Scratch', 'project-inbox', {
       memberships: [],
       agent: undefined,
+      lastMessageAtMs: undefined,
     }),
   ]
   return {
