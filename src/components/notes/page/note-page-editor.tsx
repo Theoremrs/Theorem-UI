@@ -194,6 +194,10 @@ export function NotePageEditor({
       onBlurCapture={() => bindingRef.current?.flush()}
       onContextMenu={() => bindingRef.current?.flush()}
       onPasteCapture={pasteDrop.onPasteCapture}
+      onCopyCapture={pasteDrop.onCopyCapture}
+      onCutCapture={pasteDrop.onCopyCapture}
+      onCopy={pasteDrop.onCopy}
+      onCut={pasteDrop.onCopy}
       onDragOver={pasteDrop.onDragOver}
       onDropCapture={pasteDrop.onDropCapture}
       onAuxClick={handleNoteAuxClick}

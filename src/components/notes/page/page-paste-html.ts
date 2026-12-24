@@ -112,7 +112,11 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
   const list = (element: Element): void => {
     const lines: Array<Line & { checked: boolean | undefined }> = []
     items(element, lines)
-    const runs: Array<typeof lines> = []
+    emitList(lines, element.tagName === 'OL')
+  }
+
+  const emitList = (lines: ReadonlyArray<Line & { checked: boolean | undefined }>, ordered: boolean): void => {
+    const runs: Array<Array<Line & { checked: boolean | undefined }>> = []
     for (const item of lines) {
       const run = runs.at(-1)
       if (run !== undefined && (run[0]?.checked !== undefined) === (item.checked !== undefined)) run.push(item)
@@ -128,7 +132,7 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
       const text = run.map((item) => item.text).join('\n')
       const withMarks = marks.length > 0 ? { marks } : {}
       if (run[0]?.checked === undefined) {
-        if (declares('list')) specs.push({ kind: 'list', text, ...withMarks, attrs: { style: element.tagName === 'OL' ? 'ordered' : 'unordered' } })
+        if (declares('list')) specs.push({ kind: 'list', text, ...withMarks, attrs: { style: ordered ? 'ordered' : 'unordered' } })
         else for (const item of run) specs.push({ kind: 'paragraph', text: item.text })
       } else if (declares('checklist')) {
         const checked = run.map((item) => item.checked === true)
@@ -191,6 +195,10 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
     else specs.push({ kind: 'paragraph', text })
   }
 
+  /** The sign of a Word list paragraph (`<span style="mso-list:Ignore">·</span>`), or null for any other element. */
+  const wordMarker = (element: Element): Element | null =>
+    element.tagName === 'P' ? element.querySelector('[style*="mso-list"][style*="ignore" i]') : null
+
   /** What an element holds, block by block; inline content between blocks is gathered into paragraphs. */
   const read = (parent: Element, quoted = false): void => {
     let run: Node[] = []
@@ -200,7 +208,26 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
       run = []
       if (made !== null) specs.push(made)
     }
+    // Word's list paragraphs (a sign in a span Word marks `mso-list:Ignore`, then the words) run on into one list.
+    let word: Element[] = []
+    const flushWord = () => {
+      if (word.length === 0) return
+      const ordered = /^(\d+|[a-z]|[ivxlcdm]+)[.)]$/i.test(wordMarker(word[0]!)?.textContent.replace(/[\s\u00a0]+/g, '') ?? '')
+      const lines = word.map((item) => {
+        const copy = item.cloneNode(true) as Element
+        copy.querySelector('[style*="mso-list" i]')?.remove()
+        return { ...line([...copy.childNodes], 'list'), checked: undefined }
+      })
+      word = []
+      emitList(lines.filter((item) => item.text !== ''), ordered)
+    }
     for (const node of [...parent.childNodes]) {
+      if (isElement(node) && wordMarker(node) !== null && node.tagName === 'P') {
+        flush()
+        word.push(node)
+        continue
+      }
+      flushWord()
       if (!isElement(node)) {
         if (node.nodeType === 3) run.push(node)
         continue
@@ -244,6 +271,7 @@ export function htmlBlocks(html: string, capabilities: PageCapabilities): BlockS
       }
     }
     flush()
+    flushWord()
   }
 
   read(body)

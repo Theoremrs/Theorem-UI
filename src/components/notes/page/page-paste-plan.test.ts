@@ -112,6 +112,14 @@ describe('what a paste means', () => {
     expect(rich('<b>over</b>', 'over', range(2, 5))).toMatchObject({ kind: 'rich', over: { start: 2, end: 5 } })
   })
 
+  test('paragraphs set apart by blank lines, formatted in the markup beside them, keep their bold and links; Markdown syntax still wins', () => {
+    const two = '<p>one <b>bold</b></p><p>two <a href="https://example.com/a">link</a></p>'
+    const formatted = decidePaste({ plain: 'one bold\n\ntwo link', html: two, selection: null, focusedId: 'p1', page, capabilities })
+    expect(formatted.kind === 'blocks' && formatted.specs.map((spec) => spec.marks?.map((mark) => mark.mark))).toEqual([['bold'], ['link']])
+    const syntax = decidePaste({ plain: '# Title\n\nbody', html: '<h1>Title</h1><p>body</p>', selection: null, focusedId: 'p1', page, capabilities })
+    expect(syntax.kind === 'blocks' && syntax.specs.map((spec) => spec.kind)).toEqual(['heading', 'paragraph'])
+  })
+
   describe('a copy from Docs, Word or a web page', () => {
     const rich = (html: string, plain: string, selection: SelectionTarget | null = caret(0)) =>
       decidePaste({ plain, html, selection, focusedId: 'p1', page, capabilities })

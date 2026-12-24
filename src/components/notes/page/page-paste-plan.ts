@@ -10,6 +10,7 @@ import type { BlockSpec } from '@/lib/pages/markdown-blocks'
 import { splitInlineSyntax } from '@/lib/pages/inline-syntax'
 import type { InlineLink } from '@/lib/pages/inline-syntax'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
+import type { CopiedBlocks } from './page-paste-copy'
 import { PASTED_MARKS, pastedAddress, readableMarkup, withoutLinkUnderline } from './page-paste-markup'
 import { htmlBlocks } from './page-paste-html'
 
@@ -219,11 +220,34 @@ export interface PasteInput {
   /** `text/html` of the clipboard, when it carries some. */
   readonly html?: string
   readonly plain: string
+  /** What this clipboard is, when the page itself copied it: the blocks and marks as they were. */
+  readonly copied?: CopiedBlocks
   readonly selection: SelectionTarget | null | undefined
   /** The block the caret is in, from the selection, the editor's focus or the event's target. */
   readonly focusedId: string | null
   readonly page: PageDocument
   readonly capabilities: PageCapabilities
+}
+
+/**
+ * What this page copied itself, pasted back: the blocks as they were (ticks, cells, marks, what is nested), or the
+ * words of part of a line with their marks. Undefined for plain words that native paste does as well.
+ */
+function copiedDecision(input: PasteInput, copied: CopiedBlocks, kind: string): PasteDecision | undefined {
+  const { focusedId } = input
+  if (!copied.inline) {
+    return copied.specs.length === 0
+      ? undefined
+      : { kind: 'blocks', specs: copied.specs, after: focusedId, over: selectedSpan(input.selection) }
+  }
+  const only = copied.specs[0]
+  if (only === undefined || focusedId === null) return undefined
+  const allowed = new Set((input.capabilities.kinds.get(kind)?.marks ?? []).map((mark) => mark.key))
+  const marks = (only.marks ?? [])
+    .filter((mark) => allowed.has(mark.mark))
+    .map((mark) => ({ start: mark.start, end: mark.end, name: mark.mark, value: mark.value as string | true }))
+  if (marks.length === 0) return undefined
+  return { kind: 'rich', blockId: focusedId, text: only.text, marks, over: selectedSpan(input.selection) }
 }
 
 /**
@@ -233,10 +257,13 @@ export interface PasteInput {
 export function decidePaste(input: PasteInput): PasteDecision {
   const trimmed = input.plain.trim()
   const { focusedId, page } = input
-  if (!trimmed) return { kind: 'native' }
+  if (!trimmed && input.copied === undefined) return { kind: 'native' }
   const focusedKind =
     focusedId && page.blocks[focusedId] ? blockView(page, focusedId).kind : 'paragraph'
   if (LITERAL_KINDS.has(focusedKind)) return { kind: 'native' }
+  const again = input.copied === undefined ? undefined : copiedDecision(input, input.copied, focusedKind)
+  if (again !== undefined) return again
+  if (!trimmed) return { kind: 'native' }
 
   if (BARE_URL.test(trimmed) && focusedId) {
     const span = selectedSpan(input.selection)
@@ -257,6 +284,11 @@ export function decidePaste(input: PasteInput): PasteDecision {
     )
   }
   const specs = importNoteBlocks(input.plain, input.capabilities)
+  // Paragraphs set apart by blank lines are not Markdown's syntax: when the clipboard carries them formatted, the formatting is what was copied.
+  if (specs.every((spec) => spec.kind === 'paragraph')) {
+    const formatted = richBlocks(input, focusedId)
+    if (formatted !== undefined) return formatted
+  }
   const isMoreThanALine =
     specs.length > 1 || (specs.length === 1 && specs[0]!.kind !== 'paragraph')
   if (!isMoreThanALine) return { kind: 'native' }

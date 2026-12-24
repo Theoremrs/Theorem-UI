@@ -141,6 +141,14 @@ const SCENES = [
   // A paste over a selection dragged across blocks replaces what is selected, as one step.
   { name: 'paste-over-blocks', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'A1\nA2' } }, rows: ['paragraph:A1', 'paragraph:A2'] },
   { name: 'paste-over-blocks-line', scene: 'plain', keys: [T('one'), K('Enter'), T('two'), K('Enter'), T('three')], then: { drag: [0, 2], paste: { html: '', plain: 'ONE' } }, rows: ['paragraph:ONE'] },
+  // A copy made inside the page (everything, with the keys) pastes back as the same blocks, marks and ticks.
+  { name: 'copy-own-bold', scene: 'plain', keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+C', 'End', 'Enter', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:hello world [bold 6-11]', 'paragraph:second line', 'paragraph:second line'] },
+  { name: 'copy-own-checklist', scene: 'plain', keys: [T('[ ] a'), K('Enter'), T('b'), K('Enter'), T('c')], then: { pre: 'li:nth-child(2) .page-check', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+C', 'End', 'Enter', 'ControlOrMeta+V'] }, rows: ['checklist:a\nb\nc\n [ticked -x-]', 'checklist:a\nb\nc [ticked -x-]'] },
+  // Paragraphs a blank line apart, formatted in the markup beside them, keep their marks; a Word list is a list.
+  { name: 'paste-two-paragraphs', scene: 'plain', keys: [], then: { paste: { html: '<p>one <b>bold</b></p><p>two <a href=\"https://example.com/a\">link</a></p>', plain: 'one bold\n\ntwo link' } }, rows: ['paragraph:one bold [bold 4-8]', 'paragraph:two link [link 4-8]'] },
+  { name: 'paste-word-list', scene: 'plain', keys: [], then: { paste: { html: '<p class=MsoNormal>Before</p><p class=MsoListParagraphCxSpFirst style=\'mso-list:l0 level1 lfo1\'><![if !supportLists]><span style=\'mso-list:Ignore\'>·<span style=\'font:7.0pt\'>&nbsp;&nbsp;&nbsp;</span></span><![endif]>one</p><p class=MsoListParagraphCxSpLast style=\'mso-list:l0 level1 lfo1\'><![if !supportLists]><span style=\'mso-list:Ignore\'>·<span style=\'font:7.0pt\'>&nbsp;&nbsp;&nbsp;</span></span><![endif]>two</p>', plain: 'Before\n·       one\n·       two' } }, rows: ['paragraph:Before', 'list:one\ntwo'] },
+  { name: 'cut-own-bold', scene: 'plain', keys: [T('hello world'), K('Enter'), T('second line')], then: { word: 'world', button: 'bold', steps: ['ControlOrMeta+A', 'ControlOrMeta+A', 'ControlOrMeta+X', 'ControlOrMeta+V'] }, rows: ['paragraph:hello world [bold 6-11]', 'paragraph:second line'] },
+  { name: 'copy-own-part', scene: 'plain', keys: [T('hello world')], then: { word: 'world', button: 'bold', steps: ['Home', 'Shift+End', 'ControlOrMeta+C', 'End', 'ControlOrMeta+V'] }, rows: ['paragraph:hello worldhello world [bold 6-11, bold 17-22]'] },
   { name: 'soft-break', scene: 'plain', keys: [T('Alpha'), K('Enter', 8), T('Beta'), K('Enter'), T('Gamma')] },
 ]
 
@@ -276,6 +284,11 @@ async function run(context, spec, mode) {
       await cdp.send(method, params)
       await sleep(method === 'Input.dispatchKeyEvent' && params.type === 'keyUp' ? SLOW_MS : 20)
     }
+  }
+  if (spec.then?.pre !== undefined) {
+    // A click first (the check box of a line, say), before the rest of what follows the typing.
+    await settled(page)
+    await page.locator(`.ce-block ${spec.then.pre}`).first().click()
   }
   if (spec.then?.word !== undefined) {
     // A word of a line selected as a person would (the selection toolbar then offers its marks), and a mark pressed.

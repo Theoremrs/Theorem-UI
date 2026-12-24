@@ -4,7 +4,7 @@
 //
 // What a paste or a drop writes into the page. Every function answers with what happened, never throws for
 // a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
-import { blockView, outline } from '@theorem/automerge-editorjs'
+import { blockView, marksOf, outline } from '@theorem/automerge-editorjs'
 import type { PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
 import type { Across, PasteDecision } from './page-paste-plan'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
@@ -143,10 +143,13 @@ export function pasteAcross(
     const line = loneLine(specs)
     if (line !== null) {
       session.joinBlocks(to.blockId, from.blockId, doc.capabilities)
-      session.insertText(from.blockId, at, line.text)
-      for (const mark of line.marks ?? []) {
-        session.setMark(from.blockId, at + mark.start, at + mark.end, mark.mark, mark.value as string | true | null, 'none')
-      }
+      insertMarked(
+        session,
+        from.blockId,
+        at,
+        line.text,
+        (line.marks ?? []).map((mark) => ({ start: mark.start, end: mark.end, name: mark.mark, value: mark.value as string | true | null })),
+      )
       last = from.blockId
       return
     }
@@ -275,6 +278,34 @@ export function writeUploaded(
   return id
 }
 
+/**
+ * `text` written into a block at `at` with `marks` over it (`start`/`end` within the text). A mark that ends or starts at
+ * the caret would grow over what is written (typing at the end of a bold word goes on in bold); pasted words
+ * carry only the marks they came with, so it is taken off them, unless the caret is inside it.
+ */
+function insertMarked(
+  session: PageSession,
+  blockId: string,
+  at: number,
+  text: string,
+  marks: ReadonlyArray<{ start: number; end: number; name: string; value: string | true | null }>,
+): void {
+  const inside = new Set(
+    marksOf(session.doc, blockId).filter((mark) => mark.start < at && mark.end > at).map((mark) => mark.name),
+  )
+  session.insertText(blockId, at, text)
+  const end = at + text.length
+  const grown = new Set(
+    marksOf(session.doc, blockId).filter((mark) => mark.end > at && mark.start < end).map((mark) => mark.name),
+  )
+  for (const name of grown) {
+    if (!inside.has(name)) session.setMark(blockId, at, end, name, null, 'none')
+  }
+  for (const mark of marks) {
+    session.setMark(blockId, at + mark.start, at + mark.end, mark.name, mark.value, 'none')
+  }
+}
+
 /** Link mark over `[start, end)` of a block, as one step; the owner's reason when it refuses. */
 export function linkSpan(
   doc: NotePageDocument,
@@ -361,8 +392,8 @@ export function pasteInline(
     }
     for (const piece of decision.pieces) {
       const text = typeof piece === 'string' ? piece : piece.display
-      session.insertText(blockId, at, text)
-      if (typeof piece !== 'string') session.setMark(blockId, at, at + text.length, 'link', piece.href, 'none')
+      const links = typeof piece === 'string' ? [] : [{ start: 0, end: text.length, name: 'link', value: piece.href }]
+      insertMarked(session, blockId, at, text, links)
       at += text.length
     }
   })
@@ -386,10 +417,7 @@ export function pasteRich(
       const to = Math.min(decision.over.end, length)
       if (to > at) session.deleteText(blockId, at, to - at)
     }
-    session.insertText(blockId, at, decision.text)
-    for (const mark of decision.marks) {
-      session.setMark(blockId, at + mark.start, at + mark.end, mark.name, mark.value, 'none')
-    }
+    insertMarked(session, blockId, at, decision.text, decision.marks)
   })
   return result.status === 'refused' ? result.message : undefined
 }
