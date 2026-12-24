@@ -916,7 +916,7 @@ function DebugModuleView({
               return environment.has(operation)
             },
             session: kept.session,
-            onRefusal: (error) => runtime?.folderTrust?.noteRefusal(error),
+            onRefusal: (error) => runtime.folderTrust?.noteRefusal(error),
           })
         : undefined,
     [environment, kept, runtime?.folderTrust],

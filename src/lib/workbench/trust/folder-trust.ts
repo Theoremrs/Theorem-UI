@@ -162,7 +162,8 @@ export function createFolderTrust(env: Source): FolderTrust {
       else if (status === 401 || status === 403) next = { status: 'loading' }
       else next = { status: 'failed' }
     }
-    if (mine !== turn || disposed) return
+    // Disposal moves the turn on too, so a late answer is dropped either way.
+    if (mine !== turn) return
     state = withRaised(next)
     publish()
   }
@@ -279,6 +280,7 @@ export function createFolderTrust(env: Source): FolderTrust {
     },
     dispose() {
       disposed = true
+      turn += 1
       stop()
       listeners.clear()
     },
