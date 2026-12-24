@@ -10,14 +10,16 @@
 //
 // Parts: run, point, words, compare, windows, chrome, patch, page, newer, arrange, places, motion, wide, and all of these when none is named.
 // run, point and compare call the app's own modules by their source, so they need the dev server.
-// native needs the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>.
+// native and away need the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>. away takes that
+// worker from the engine and starts it again, so it wants a stack to itself, named by STACK_FILE.
 // canvas needs the editor, staged by op-studio/build.sh. dense times frames, so it wants a quiet machine.
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DESKTOP, SHOTS, check, finish, open, shot } from './media-lib.mjs'
 import { ORIGIN, saveCanvas, saveQuickProgram, session } from './studio-lib.mjs'
 
 const wanted = new Set(process.argv.slice(2))
-const OWN = new Set(['native', 'canvas', 'dense'])
+const OWN = new Set(['native', 'away', 'canvas', 'dense'])
 const part = (name) => (wanted.size === 0 ? !OWN.has(name) : wanted.has(name))
 
 const at = await session()
@@ -131,6 +133,7 @@ if (part('run')) {
   await region.locator('output').filter({ hasText: /^43$/ }).waitFor({ timeout: 40_000 })
   check('S02 changing the panel during a run leaves the run, its one start and the canvas alone', starts.length === asked + 1 && (await marked()) === 1 && (await region.getByText('Answer').count()) === 1, `${going} running at the change`)
   check('3 answers 43', (await said()) === '43', await said())
+  const ran43 = await region.getAttribute('data-run')
   check('each press had an invocation of its own', new Set(starts.map(({ options }) => options.invocation_id)).size === starts.length)
   await shot(page, 'studio-1-run')
 
@@ -158,6 +161,17 @@ if (part('run')) {
   check('a value outside the range is refused in words', refused.outcome === 'rejected' && refused.reason.includes('largest'), refused.reason)
   const stored = await at.tool('programmable_graph', { action: 'load', node_id: saved.nodeId })
   check('the saved program is the one it was', stored.content_id === saved.contentId)
+
+  // The request the page made for 43, sent again as it was, and then with another value under its name.
+  const body = starts.find(({ options }) => options.tweaks.quick.increment === 3)
+  const receipt = (run_id) => at.tool('programmable_graph', { action: 'run_receipt', run_id })
+  const again = await at.post('/api/environment/v1/program-runs', body)
+  const original = await receipt(ran43)
+  check('S04 the same request again is the same run, with its one receipt', again.status < 300 && again.value.run_id === ran43 && Boolean(original.receipt_id) && (await receipt(again.value.run_id)).receipt_id === original.receipt_id, `${again.status} ${again.value.run_id} ${original.receipt_id}`)
+  const changed = structuredClone(body)
+  changed.options.tweaks.quick.increment = 4
+  const replay = await at.post('/api/environment/v1/program-runs', changed)
+  check('S04 another value under a used invocation is refused, and the first receipt stands', replay.status >= 400 && JSON.stringify(replay.value).includes('resume_options_changed') && (await receipt(ran43)).receipt_id === original.receipt_id, `${replay.status} ${JSON.stringify(replay.value).slice(0, 240)}`)
 }
 
 if (part('point')) {
@@ -208,6 +222,8 @@ if (part('point')) {
     rest.setEndAfter(document.querySelector('.theorem-composer .ProseMirror').lastChild)
     return !rest.cloneContents().querySelector('[data-pick]')
   })
+  // The editor hears of a moved caret in a task of its own, late on a busy machine.
+  await page.waitForTimeout(400)
   await page.keyboard.press('Backspace')
   await page.keyboard.press('Backspace')
   await page.waitForTimeout(200)
@@ -215,9 +231,47 @@ if (part('point')) {
   await page.keyboard.press('Meta+z')
   await page.waitForTimeout(200)
   check('S18 undo brings the same pick back', (await context()).length === 5 && (await mark()) === '"5"', JSON.stringify(await context()))
-  await page.keyboard.type(' [1] :pick[Increment]{name=pick-000000000000} ')
+  const TYPED = ':pick[Increment]{name=pick-000000000000}'
+  await page.keyboard.type(` [1] ${TYPED} `)
   await page.waitForTimeout(200)
-  check('S18 typed marker text points at nothing', (await context()).length === 5)
+  check('S18 typed marker text points at nothing, and is drawn as the text it is', (await context()).length === 5 && (await chips()).length === 5 && (await composer.innerText()).includes(TYPED))
+  // Even a pick's own id is only text under other words.
+  const held = await composer.locator('[data-pick]').evaluateAll((all) => [...new Set(all.map((one) => one.dataset.pick))])
+  const stolen = `:pick[Everything]{name=${held[0]}}`
+  await page.keyboard.type(`${stolen} `)
+  await page.waitForTimeout(200)
+  check('S18 nor does another name on a real pick', JSON.stringify((await context()).map((one) => one.trim())) === JSON.stringify(made) && (await chips()).length === 5, JSON.stringify(await context()))
+
+  // Notes, kept by the keyboard, on two of them.
+  const noted = async (label, words) => {
+    await page.getByRole('button', { name: `Add a note on ${label}`, exact: true }).click()
+    await page.getByRole('textbox', { name: `Note on ${label}`, exact: true }).fill(words)
+    await page.keyboard.press('Enter')
+  }
+  await noted('1 Increment', 'smaller on phones')
+  await noted('5 Quick', 'leave this alone')
+  check('S18 a note is kept, and nothing was sent or run by it', (await context()).some((one) => one.includes('smaller on phones')) && starts.length === before && !(await page.evaluate(() => window.__sentMessage)))
+  // The first is cut and pasted at the end: it is the fifth now, with its own target and note.
+  await composer.evaluate((editor, id) => {
+    const parts = [...editor.querySelectorAll(`[data-pick="${id}"]`)]
+    const range = document.createRange()
+    range.setStartBefore(parts[0])
+    range.setEndAfter(parts.at(-1))
+    editor.focus()
+    getSelection().removeAllRanges()
+    getSelection().addRange(range)
+  }, held[0])
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Meta+x')
+  await page.waitForTimeout(400)
+  check('S18 cut out, it is not in the message', (await context()).length === 4, JSON.stringify(await context()))
+  await page.keyboard.press('Meta+ArrowDown')
+  await page.waitForTimeout(400)
+  await page.keyboard.press('Meta+v')
+  await page.waitForTimeout(400)
+  const moved = ['1 Run', '2 Area', '3 Value', '4 Quick', '5 Increment']
+  check('S18 moved, the numbers follow the order of the message and each keeps its note', JSON.stringify(await chips()) === JSON.stringify(moved) && (await context()).at(-1).includes('smaller on phones') && (await mark()) === '"4"', JSON.stringify(await context()))
+  await shot(page, 'studio-3b-notes')
 
   // What the engine is sent. This stack has no chat model, so the engine keeps the
   // turn, references checked, and says its run did not start.
@@ -234,13 +288,24 @@ if (part('point')) {
   check(
     'S18 the turn carries each pick once, in order, with its own target',
     JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])) ===
-      '[[1,"Increment","control"],[2,"Run","control"],[3,"Area","area"],[4,"Value","control"],[5,"Quick","node"]]',
+      '[[1,"Run","control"],[2,"Area","area"],[3,"Value","control"],[4,"Quick","node"],[5,"Increment","control"]]',
     JSON.stringify(picks.map(({ number, label, place }) => [number, label, place.kind])),
   )
+  check('S18 with the note each was given', picks[3].note === 'leave this alone' && picks[4].note === 'smaller on phones' && picks.filter(({ note }) => note).length === 2)
   check('S16 at the definition that was on screen', references.length === 5 && references.every(({ location }) => location.revision === saved.contentId && location.resource.objectId === saved.nodeId))
   const problem = await response.json()
   check('the engine admits the references', references.length === 5 && problem.code === 'chat_run_start_pending' && problem.detail.includes('credential'), `${response.status()} ${problem.code} ${problem.detail}`)
-  // The same turn for a graph that is not the one saved: refused, and nothing recorded.
+  // What the person sees they sent: here, and in the conversation opened again.
+  const DRAWN = moved.map((one) => one.replace(' ', ' · '))
+  const sentIn = async (bubble, where) => {
+    await bubble.locator('[data-pick]').first().waitFor()
+    const words = await bubble.innerText()
+    check(`S18 ${where} each pick is its numbered chip, in the order sent`, JSON.stringify(await bubble.locator('[data-directive-type=pick]').allInnerTexts()) === JSON.stringify(DRAWN), JSON.stringify(await bubble.locator('[data-directive-type=pick]').allInnerTexts()))
+    check(`S18 ${where} what was typed is still text, and no pick shows its marker`, words.includes(TYPED) && words.includes(stolen) && words.match(/:pick/g).length === 2, words.replace(/\s+/g, ' ').slice(0, 300))
+    check(`S18 ${where} the notes are there`, JSON.stringify(await bubble.getByRole('list', { name: 'Notes' }).getByRole('listitem').allInnerTexts()) === '["4 · Quick: leave this alone","5 · Increment: smaller on phones"]')
+  }
+  await sentIn(page.locator('[data-slot=spaces-assistant-panel] [data-role=user]').last(), 'beside the graph')
+  await shot(page, 'studio-3c-sent')
   const stale = await page.evaluate(async (saved) => {
     const { url, headers, body } = window.__sentMessage
     const answer = await fetch(url, {
@@ -251,6 +316,20 @@ if (part('point')) {
     return { status: answer.status, code: (await answer.json()).code }
   }, saved.contentId)
   check('S16 a turn about a graph that has moved on is refused', stale.status === 412 && stale.code === 'context_revision_mismatch', JSON.stringify(stale))
+
+  const thread = decodeURIComponent(/threads\/([^/]+)\/messages/.exec(await page.evaluate(() => window.__sentMessage.url))[1])
+  await page.goto(`${ORIGIN}/c/${encodeURIComponent(thread)}`)
+  const kept = page.locator('[data-slot=aui_user-message-root]').last()
+  await sentIn(kept, 'opened again')
+  await shot(page, 'studio-3d-reopened')
+  // Edited, its words still point at the same things.
+  await kept.hover()
+  await kept.getByRole('button', { name: 'Edit' }).click()
+  const editing = page.getByRole('textbox', { name: 'Edit message' })
+  await editing.locator('[data-pick]').first().waitFor({ state: 'attached' })
+  const inEdit = await editing.locator('[data-pick]').evaluateAll((all) => [...new Map(all.map((one) => [one.dataset.pick, `${one.dataset.number} ${one.dataset.label}`])).values()])
+  check('S18 opened for editing, they are chips still', JSON.stringify(inEdit) === JSON.stringify(moved), JSON.stringify(inEdit))
+  await shot(page, 'studio-3e-editing')
 }
 
 /** The mouse itself: a label of a control that is only being arranged is not `enabled`, and can be written on. */
@@ -784,6 +863,24 @@ if (part('wide')) {
       check(`S13 at ${width} everything is inside its panel and the page`, seen.out === 0 && !seen.off && seen.sideways <= 0, JSON.stringify(seen))
       await shot(page, `studio-8-${width}`)
     }
+    // Words much longer than their place, in English and with nowhere to break, at the narrowest.
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(at)
+    await placed.getByRole('button', { name: 'Run', exact: true }).waitFor({ timeout: 40_000 })
+    const long = await placed.evaluate((region) => {
+      const texts = [...region.querySelectorAll('label[data-studio-layer], p[data-studio-layer], [data-studio-control] > button')]
+      for (const [n, one] of texts.entries()) one.textContent = n % 2 ? 'Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen' : 'How much is added to the starting value each time the calculation is asked for again'
+      const [box, page] = [region.getBoundingClientRect(), document.scrollingElement]
+      const cut = [...region.querySelectorAll('*')].filter((one) => getComputedStyle(one).overflow !== 'visible' && one.scrollWidth > one.clientWidth + 1 && !one.matches('.sr-only, input'))
+      const over = texts.filter((one) => one.getBoundingClientRect().right > box.right + 1 || one.scrollWidth > one.clientWidth + 1)
+      const tops = [...region.querySelectorAll('[data-studio-layer]')].filter((one) => !one.querySelector('[data-studio-layer]')).map((one) => one.getBoundingClientRect()).toSorted((a, b) => a.top - b.top)
+      const covered = tops.filter((one, i) => i && one.top < tops[i - 1].bottom - 1 && one.left < tops[i - 1].right - 1 && one.right > tops[i - 1].left + 1).length
+      return { texts: texts.length, cut: cut.length, over: over.length, covered, sideways: page.scrollWidth - window.innerWidth }
+    })
+    check('S13 long words wrap at 320: none cut, covered or past the edge', long.texts >= 4 && long.cut + long.over + long.covered === 0 && long.sideways <= 0, JSON.stringify(long))
+    await shot(page, 'studio-8-long')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(at)
     // From the first field to the answer without a pointer.
     const focused = () => page.evaluate(() => {
       const at = document.activeElement
@@ -820,57 +917,105 @@ if (part('wide')) {
   }
 }
 
-if (part('native')) {
-  const asked = []
-  page.on('request', (request) => {
-    const at = request.url().split('/artifacts/graphene/')[1]
-    if (at) asked.push(at)
-  })
+// What a drawing's parts share: the file added, one of its many alike inputs exposed.
+const figure = page.locator('[data-slot=studio-region] figure:visible').first()
+const shownIn = (picture) => picture.evaluate((one) => ({ ...one.dataset, drawn: one.querySelector('img').naturalWidth }))
+const valuesOf = ({ inputs }) => new Map(inputs.map((one) => [`${one.nodeId}/${one.inputIndex}`, JSON.stringify(one.value)]))
+const isSaved = () => page.waitForFunction(() => [...document.querySelectorAll('[data-slot=interface-panel] button')].some((one) => one.textContent === 'Save' && one.disabled))
+async function addDrawing() {
   await settings({ ...ALL, native: true })
   await page.reload()
   await page.getByRole('tab', { name: 'Interface' }).click()
   await region.waitFor()
   await tool('Design').click()
   await panel.getByLabel('Add a Graphite file').setInputFiles(process.env.GRAPHITE_FILE)
-  const picture = region.locator('figure')
-  await picture.waitFor({ timeout: 60_000 })
-  const name = await panel.getByRole('list', { name: 'Inputs of the drawing' }).evaluate(async () => {
+  await region.locator('figure').waitFor({ timeout: 60_000 })
+  await panel.getByRole('list', { name: 'Inputs of the drawing' }).waitFor()
+  const name = await page.evaluate(() => {
     const draft = Object.entries(localStorage).find(([key]) => key.startsWith('theorem.studio.draft.'))[1]
     return JSON.parse(draft).held.controls.find(({ kind }) => kind === 'artwork').target.documentId
   })
-  const inspect = async () => (await at.post('/api/apps/v1/artifacts/graphene/inspect', { documentId: name })).value
-  const values = ({ inputs }) => new Map(inputs.map((one) => [`${one.nodeId}/${one.inputIndex}`, JSON.stringify(one.value)]))
-  const start = await inspect()
+  // An engine that was started again gives a new session, so this one is asked for each time.
+  const ask = async (route, body = {}) => (await session()).post(`/api/apps/v1/artifacts/graphene/${route}`, { documentId: name, ...body })
+  const start = (await ask('inspect')).value
   const dunes = start.inputs.filter((one) => one.nodeName === 'Dune' && one.name === 'Y')
-  check('S09 the drawing lists its own inputs, by id', dunes.length > 1, `${start.inputs.length} inputs, ${dunes.length} called Dune Y`)
   await panel.getByLabel(/Find an input among/).fill('dune y')
-  const third = panel.getByRole('button', { name: 'Expose Dune 3 Y', exact: true })
-  await third.click()
+  await panel.getByRole('button', { name: 'Expose Dune 3 Y', exact: true }).click()
   await tool('Use').click()
-  const shown = () => picture.evaluate((one) => ({ ...one.dataset, src: one.querySelector('img').currentSrc, drawn: one.querySelector('img').naturalWidth }))
   await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure img')?.naturalWidth > 0)
-  const accepted = await shown()
-  await shot(page, 'studio-9-drawing')
-  const before = dunes[2].value
-  const wanted = Math.round(before - 180)
-  await set('Dune 3 Y', wanted)
-  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
-  const look = await shown()
-  check('S09 a new value is a look, and nothing is written', look.digest !== accepted.digest && (await inspect()).headRevision === start.headRevision)
-  await shot(page, 'studio-10-look')
-  await panel.getByRole('button', { name: 'Apply', exact: true }).click()
-  await panel.getByRole('button', { name: 'Restore the one before' }).waitFor({ timeout: 60_000 })
-  const applied = await inspect()
-  const [was, is] = [values(start), values(applied)]
-  const moved = [...is].filter(([key, value]) => was.get(key) !== value)
-  check('S09 applying changes that one input and no other', moved.length === 1 && moved[0][0] === `${dunes[2].nodeId}/${dunes[2].inputIndex}` && is.size === was.size, JSON.stringify(moved))
-  check('S09 it is a new revision of the same drawing', applied.headRevision !== start.headRevision && starts.length === 0)
-  const { rasterizer } = await shown()
-  check('S23 the picture says what drew it', Boolean(rasterizer), rasterizer)
+  return { name, ask, inspect: async () => (await ask('inspect')).value, start, dunes, dune: `${dunes[2].nodeId}/${dunes[2].inputIndex}`, wanted: Math.round(dunes[2].value - 180) }
+}
+const looked = (within = panel) => within.locator('figure[data-look]').waitFor({ timeout: 60_000 })
+async function applyLook(within = panel) {
+  await looked(within)
+  await within.getByRole('button', { name: 'Apply', exact: true }).click()
+  await within.getByRole('button', { name: 'Restore the one before' }).waitFor({ timeout: 60_000 })
+}
 
-  // A caption is the interface's own: the drawing engine is not asked.
-  const quiet = asked.length
+if (part('native')) {
+  const asked = []
+  page.on('request', (request) => {
+    const at = request.url().split('/artifacts/graphene/')[1]
+    if (at) asked.push(at)
+  })
+  const { ask, inspect, start, dunes, dune, wanted } = await addDrawing()
+  check('S09 the drawing lists its own inputs, by id', dunes.length > 1, `${start.inputs.length} inputs, ${dunes.length} called Dune Y`)
+  const accepted = await shownIn(figure)
+  await shot(page, 'studio-9-drawing')
+  await set('Dune 3 Y', wanted)
+  await looked()
+  const look = await shownIn(figure)
+  check('S09 a new value is a look, and nothing is written', look.digest !== accepted.digest && (await inspect()).headRevision === start.headRevision)
+  const box = field('Dune 3 Y')
+  check('S13 the number is read whole', await box.evaluate((one) => one.scrollWidth <= one.clientWidth), await box.inputValue())
+  await shot(page, 'studio-10-look')
+  await applyLook()
+  const applied = await inspect()
+  const was = valuesOf(start)
+  const differs = (now) => [...valuesOf(now)].filter(([key, value]) => was.get(key) !== value)
+  check('S09 applying changes that one input and no other', JSON.stringify(differs(applied)) === JSON.stringify([[dune, String(wanted)]]) && applied.inputs.length === start.inputs.length, JSON.stringify(differs(applied)))
+  check('S09 it is a new revision of the same drawing', applied.headRevision !== start.headRevision && starts.length === 0)
+  check('S23 the picture says what drew it', (await shownIn(figure)).rasterizer === 'gpu', (await shownIn(figure)).rasterizer)
+
+  // The pixels the graphics hardware gave back, against the browser's own drawing of the
+  // same revision's vectors, and against another revision's, which must not pass.
+  const size = { width: 1200 }
+  const drawn = async (revision, format) => (await ask('render', { revision, output: { format, ...size } })).value.render
+  const [gpu, vectors, other] = [await drawn(applied.headRevision, 'png'), await drawn(applied.headRevision, 'svg'), await drawn(start.headRevision, 'svg')]
+  const compared = await page.evaluate(async ([gpu, vectors, other]) => {
+    const pixels = async ({ digest, mediaType }) => {
+      const bytes = await (await fetch(`/api/apps/v1/artifacts/blobs/raw?digest=${encodeURIComponent(digest)}`)).arrayBuffer()
+      const image = new Image()
+      image.src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
+      await image.decode()
+      const canvas = Object.assign(document.createElement('canvas'), { width: gpu.width, height: gpu.height })
+      const ink = canvas.getContext('2d')
+      ink.drawImage(image, 0, 0, gpu.width, gpu.height)
+      return ink.getImageData(0, 0, gpu.width, gpu.height).data
+    }
+    const [a, b, c] = [await pixels(gpu), await pixels(vectors), await pixels(other)]
+    const against = (one) => {
+      let [sum, far] = [0, 0]
+      for (let i = 0; i < a.length; i += 4) {
+        const off = [0, 1, 2].map((n) => Math.abs(a[i + n] - one[i + n]))
+        sum += off[0] + off[1] + off[2]
+        if (Math.max(...off) > 16) far += 1
+      }
+      return { meanError: sum / (a.length * 0.75), farPixels: far / (a.length / 4) }
+    }
+    return { same: against(b), other: against(c) }
+  }, [gpu, vectors, other])
+  const evidence = { revision: applied.headRevision, engine: applied.engine, adapter: gpu.adapter, rasterizer: gpu.rasterizer, reference: vectors.rasterizer, width: gpu.width, height: gpu.height, digest: gpu.digest, ...compared }
+  writeFileSync(join(SHOTS, 'native-readback.json'), JSON.stringify(evidence, null, 2))
+  check('S23 the pixels came back from this Mac’s own graphics hardware', gpu.rasterizer === 'gpu' && gpu.adapter?.backend === 'Metal' && gpu.adapter.deviceType !== 'Cpu', JSON.stringify(gpu.adapter))
+  check('S23 they are the drawing: like its vectors drawn by the browser, unlike another revision’s', compared.same.meanError < 1 && compared.same.farPixels < 0.01 && compared.other.farPixels > 5 * compared.same.farPixels, JSON.stringify({ ...compared, size: `${gpu.width}x${gpu.height}` }))
+
+  // A caption is the interface's own: the drawing engine is not asked. Design reads the
+  // new revision's inputs for its list when it opens; that is over before the caption.
   await tool('Design').click()
+  await page.waitForTimeout(1500)
+  check('S23 opening Design draws nothing', !asked.slice(asked.lastIndexOf('commit') + 1).some((one) => one !== 'inspect'), asked.join(' '))
+  const quiet = asked.length
   await double(region.getByText(/^Calculator/).first())
   await page.keyboard.type('Evening')
   await page.keyboard.press('Enter')
@@ -879,16 +1024,19 @@ if (part('native')) {
   check('S23 a caption asks the drawing engine for nothing', asked.length === quiet, asked.slice(quiet).join(' '))
   await tool('Use').click()
 
+  // Saved, and opened again from what was saved.
+  await tool('Save').click()
+  await isSaved()
+  await page.reload()
+  await page.getByRole('tab', { name: 'Interface' }).click()
+  await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, look.digest, { timeout: 60_000 })
+  const reopened = await inspect()
+  check('S09 saved and opened again: the same picture, the value set, every other input as it was', reopened.headRevision === applied.headRevision && Number((await field('Dune 3 Y').inputValue()).replaceAll(',', '')) === wanted && differs(reopened).length === 1 && (await region.getByText('Evening', { exact: true }).count()) === 1, await field('Dune 3 Y').inputValue())
+
   // Someone else moves the drawing while a value is being tried.
   await set('Dune 3 Y', wanted + 40)
-  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
-  const theirs = await at.post('/api/apps/v1/artifacts/graphene/restore', {
-    documentId: name,
-    baseRevision: applied.headRevision,
-    restoreRevision: start.headRevision,
-    invocationKey: crypto.randomUUID(),
-    output: { format: 'png', width: 600 },
-  })
+  await looked()
+  const theirs = await ask('restore', { baseRevision: applied.headRevision, restoreRevision: start.headRevision, invocationKey: crypto.randomUUID(), output: { format: 'png', width: 600 } })
   check('another writer puts the first revision back', theirs.status < 300, `${theirs.status} ${theirs.value.code ?? ''}`)
   const later = panel.getByRole('button', { name: 'Show it as it is now' })
   await later.or(panel.getByRole('button', { name: 'Apply', exact: true })).first().waitFor()
@@ -896,23 +1044,135 @@ if (part('native')) {
   await later.waitFor()
   check('S10 the value waits and theirs is not written over', (await inspect()).headRevision === theirs.value.revision)
   await later.click()
-  await page.locator('[data-slot=interface-panel] figure[data-look]').waitFor({ timeout: 60_000 })
+  await looked()
   await panel.getByRole('button', { name: 'Discard', exact: true }).click()
   await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, accepted.digest)
   check('S09 with the first revision back, the picture is the first one, to the byte', true)
   await shot(page, 'studio-11-restored')
 
+  // An input of two numbers, taken the same way.
+  const pair = start.inputs.find((one) => one.kind === 'dvec2' && one.scope === 'instance')
+  if (pair) {
+    await tool('Design').click()
+    await panel.getByLabel(/Find an input among/).fill(`${pair.nodeName} ${pair.name}`)
+    const offered = panel.getByRole('list', { name: 'Inputs of the drawing' }).getByRole('button', { name: /^Expose/ }).first()
+    const label = (await offered.getAttribute('aria-label')).replace('Expose ', '')
+    await offered.click()
+    await tool('Use').click()
+    const x = region.getByRole('textbox', { name: `${label} X`, exact: true })
+    const before = valuesOf(await inspect())
+    await x.fill(String(Number((await x.inputValue()).replaceAll(',', '')) + 1))
+    await x.press('Enter')
+    await applyLook()
+    const changed = [...valuesOf(await inspect())].filter(([key, value]) => before.get(key) !== value)
+    check('S09 an input of two numbers changes alone too', changed.length === 1, `${label} ${JSON.stringify(changed)} from ${before.get(changed[0]?.[0])}`)
+    await panel.getByRole('button', { name: 'Restore the one before' }).click()
+    await page.waitForFunction((digest) => document.querySelector('[data-slot=interface-panel] figure')?.dataset.digest === digest, accepted.digest, { timeout: 60_000 })
+    check('S09 restored from the panel, every input is as it came', JSON.stringify([...valuesOf(await inspect())]) === JSON.stringify([...was]))
+  } else check('S09 the drawing has an input of two numbers to try', false)
+
   if (await place()) {
     const art = placed.locator('figure')
     await art.waitFor({ timeout: 60_000 })
     await set('Dune 3 Y', wanted, placed)
-    await placed.locator('figure[data-look]').waitFor({ timeout: 60_000 })
-    await placed.getByRole('button', { name: 'Apply', exact: true }).click()
-    await placed.getByRole('button', { name: 'Restore the one before' }).waitFor({ timeout: 60_000 })
-    check('S09 the same control on a page writes the same input', values(await inspect()).get(`${dunes[2].nodeId}/${dunes[2].inputIndex}`) === String(wanted))
-    check('S09 and draws the same picture as beside the graph', (await art.evaluate((one) => one.dataset.digest)) === look.digest)
+    await applyLook(placed)
+    check('S09 the same control on a page writes the same input', JSON.stringify(differs(await inspect())) === JSON.stringify([[dune, String(wanted)]]))
+    check('S09 and draws the same picture as beside the graph', (await shownIn(art)).digest === look.digest)
     await shot(page, 'studio-12-page-drawing')
+    const head = (await inspect()).headRevision
+    await page.reload()
+    await page.waitForFunction((digest) => [...document.querySelectorAll('[data-slot=studio-region] figure')].some((one) => one.dataset.digest === digest), look.digest, { timeout: 60_000 })
+    check('S09 the page opened again shows what was applied, and writes nothing', (await inspect()).headRevision === head && Number((await field('Dune 3 Y', placed).inputValue()).replaceAll(',', '')) === wanted)
+    // Tried, applied and taken back, on the page itself.
+    await set('Dune 3 Y', wanted + 40, placed)
+    await applyLook(placed)
+    await placed.getByRole('button', { name: 'Restore the one before' }).click()
+    await page.waitForFunction((digest) => [...document.querySelectorAll('[data-slot=studio-region] figure')].some((one) => one.dataset.digest === digest && !('look' in one.dataset)), look.digest, { timeout: 60_000 })
+    check('S09 restored from the page: the same picture and inputs, as a new revision', JSON.stringify(differs(await inspect())) === JSON.stringify([[dune, String(wanted)]]) && (await inspect()).headRevision !== head)
   }
+}
+
+if (part('away')) {
+  // The worker is taken away from the engine this part was given, then the graphics
+  // hardware is. STACK_FILE is what studio-stack.mjs wrote: its process and its own copy.
+  const { pid, worker } = JSON.parse(readFileSync(process.env.STACK_FILE, 'utf8'))
+  if (!worker.includes('studio-worker-')) throw new Error(`${worker} is not a copy this part may move`)
+  const { ask, inspect, dune, wanted } = await addDrawing()
+  await set('Dune 3 Y', wanted)
+  await applyLook()
+  await tool('Save').click()
+  await isSaved()
+  const last = await shownIn(figure)
+  const before = await inspect()
+  const alert = panel.getByRole('alert').first()
+
+  renameSync(worker, `${worker}.away`)
+  try {
+    check('S10 the engine says its worker is gone', (await ask('inspect')).value.code === 'graphene_worker_unavailable')
+    await set('Dune 3 Y', wanted + 40)
+    await alert.waitFor()
+    const now = await shownIn(figure)
+    check('S10 the last picture stays, marked, and the value is kept', now.digest === last.digest && 'stale' in now && !('look' in now) && (await alert.innerText()).includes('The drawing engine is not running. Your values are kept here.'), `${await alert.innerText()} | ${await figure.innerText()}`)
+    await set('Value', 40)
+    await set('Increment', 2)
+    await run()
+    check('S10 the rest of the interface still works', (await said()) === '42', await said())
+    await shot(page, 'studio-24-away')
+    await page.reload()
+    await page.getByRole('tab', { name: 'Interface' }).click()
+    const link = figure.getByRole('link', { name: 'Download the drawing' })
+    await link.waitFor({ timeout: 60_000 })
+    const opened = await shownIn(figure)
+    check('S10 opened with no worker, it is the last picture Theorem kept, said to be so', opened.digest === last.digest && 'stale' in opened && opened.drawn > 0, await figure.innerText())
+    await shot(page, 'studio-25-away-reopened')
+    const [file] = await Promise.all([page.waitForEvent('download'), link.click()])
+    const source = readFileSync(await file.path())
+    renameSync(`${worker}.away`, worker)
+    // What was downloaded is the drawing, not a picture of it: it opens as another, with the value applied.
+    const copy = `graphene.recovered-${Date.now().toString(36)}`
+    const added = await at.post('/api/apps/v1/artifacts/graphene/documents', { documentId: copy, archiveBase64: source.toString('base64'), invocationKey: crypto.randomUUID() })
+    const recovered = (await at.post('/api/apps/v1/artifacts/graphene/inspect', { documentId: copy })).value
+    check('S10 the source downloaded without the worker opens again, with every input', added.status < 300 && JSON.stringify([...valuesOf(recovered)]) === JSON.stringify([...valuesOf(before)]) && valuesOf(recovered).get(dune) === String(wanted), `${file.suggestedFilename()} ${source.length} bytes`)
+  } finally {
+    if (existsSync(`${worker}.away`)) renameSync(`${worker}.away`, worker)
+  }
+  await panel.getByRole('button', { name: 'Try again' }).click()
+  await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure') && !document.querySelector('[data-slot=interface-panel] figure[data-stale]'))
+  check('S10 with the worker back, trying again draws the same picture', (await shownIn(figure)).digest === last.digest && !(await panel.getByRole('alert').count()))
+  await set('Dune 3 Y', wanted + 40)
+  await looked()
+  await panel.getByRole('button', { name: 'Discard', exact: true }).click()
+
+  // The same data, by an engine that may not use the graphics hardware.
+  const restarted = async (is) => {
+    process.kill(pid, 'SIGUSR2')
+    for (let n = 0; n < 120; n++) {
+      await page.waitForTimeout(500)
+      const { status, value } = await ask('render', { output: { format: 'png', width: 200 } }).catch(() => ({}))
+      if (is(status, value)) return value
+    }
+    throw new Error('the engine did not start again as asked')
+  }
+  await restarted((status, value) => status === 503 && value.code === 'graphene_gpu_unavailable')
+  try {
+    const seen = await inspect()
+    check('S23 with no graphics hardware the inputs are still read, at the same revision, after a restart', seen.headRevision === before.headRevision && JSON.stringify([...valuesOf(seen)]) === JSON.stringify([...valuesOf(before)]))
+    await page.reload()
+    await page.getByRole('tab', { name: 'Interface' }).click()
+    await alert.waitFor({ timeout: 60_000 })
+    await figure.waitFor()
+    const kept = await shownIn(figure)
+    check('S23 it says so, over the last picture the hardware drew, and draws no other in its place', kept.digest === last.digest && 'stale' in kept && (await alert.innerText()).includes('no graphics hardware'), `${await alert.innerText()} | ${await figure.innerText()}`)
+    await shot(page, 'studio-26-no-gpu')
+    await page.locator('.react-flow').first().evaluate((flow) => (flow.dataset.mark = 'here'))
+  } finally {
+    await restarted((status) => status === 200)
+  }
+  await page.waitForTimeout(3000)
+  check('S10 the graph and its panel stay open while the engine is started again', (await marked()) === 1 && (await panel.count()) === 1)
+  await panel.getByRole('button', { name: 'Try again' }).click()
+  await page.waitForFunction(() => document.querySelector('[data-slot=interface-panel] figure') && !document.querySelector('[data-slot=interface-panel] figure[data-stale]'))
+  check('S23 and with it back, the same picture to the byte', (await shownIn(figure)).digest === last.digest)
 }
 
 if (part('dense')) {
@@ -1005,8 +1265,17 @@ if (part('canvas')) {
     await says(/Everything is applied|work is back|stopped/).waitFor({ timeout: 60_000 })
     return Date.now() - from
   }
+  // What opening it brings over the network, by kind, as sent.
+  const brought = []
+  const weigh = (request) => brought.push(request.sizes().then(({ responseBodySize }) => ({ url: request.url(), bytes: responseBodySize }), () => undefined))
+  page.on('requestfinished', weigh)
   const cold = await openCanvas()
+  page.off('requestfinished', weigh)
   check('the editor opens in its own frame', (await says('Everything is applied').count()) === 1, `${cold} ms cold`)
+  const weights = { module: 0, script: 0, fonts: 0, icons: 0, other: 0 }
+  for (const one of (await Promise.all(brought)).filter(Boolean))
+    weights[/\.wasm/.test(one.url) ? 'module' : /\.(ttf|otf|woff2?)/.test(one.url) ? 'fonts' : /iconify/.test(one.url) ? 'icons' : /\.js/.test(one.url) ? 'script' : 'other'] += one.bytes
+  check('S14 what opening the editor brings, in bytes', weights.module > 1_000_000 && weights.fonts > 0, JSON.stringify(weights))
   const inside = () => page.frames().find((frame) => frame.parentFrame() === page.mainFrame() && frame.url() === 'about:srcdoc')
   const barred = await inside().evaluate(async () => {
     const tried = {}

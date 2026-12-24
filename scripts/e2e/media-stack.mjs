@@ -379,7 +379,9 @@ export async function startStack({ name, serverPort, uiPort, chat, outbound, eng
     home,
     /** Kills the engine where it stands, as a crash would; its data stays. */
     killServer: () => server.kill('SIGKILL'),
-    async startServer() {
+    /** Starts the engine again on the same data, with `more` of its own settings changed. */
+    async startServer(more) {
+      Object.assign(serverEnv, more)
       server = await startServer()
     },
     /** The script reached its end: a clean exit may drop the throwaway data. */
