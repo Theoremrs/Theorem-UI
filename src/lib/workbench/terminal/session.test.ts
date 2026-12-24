@@ -543,6 +543,303 @@ describe('output and reconnect', () => {
   })
 })
 
+describe('output that arrives while a read is in flight', () => {
+  /** Hold every attach reply until the test answers it, in the order asked. */
+  function held(r: ReturnType<typeof rig>) {
+    const pending: {
+      resolve: (reply: ReturnType<typeof attachReply>) => void
+      reject: (error: unknown) => void
+    }[] = []
+    r.handlers.attach = () =>
+      new Promise((resolve, reject) => pending.push({ resolve, reject }))
+    return pending
+  }
+  const heard = (r: ReturnType<typeof rig>) =>
+    r.events
+      .filter((e) => e.type === 'output')
+      .map((e) => text((e as { bytes: Uint8Array }).bytes))
+  const fromOffsets = (r: ReturnType<typeof rig>) =>
+    r.of('attach').map((call) => call.from_offset)
+  const send = (
+    r: ReturnType<typeof rig>,
+    epoch: number,
+    offset: number,
+    data: string,
+  ) =>
+    r.live('terminal.output', {
+      session: 'pty-1',
+      epoch,
+      offset,
+      data: b64(data),
+    })
+  const answer = (offset_start: number, data: string, epoch = 1) =>
+    attachReply({
+      epoch,
+      binding: { epoch, program: 1 },
+      offset_start,
+      offset_end: offset_start + data.length,
+      data: b64(data),
+      formatted: `screen@${offset_start + data.length}`,
+    })
+
+  /** Epoch 1, ten bytes read, and a reconnect's read from offset 10 in flight. */
+  async function reading() {
+    const r = rig()
+    await opened(r)
+    send(r, 1, 0, '0123456789')
+    expect(r.session.state.offset).toBe(10)
+    const pending = held(r)
+    r.link('reconnecting')
+    r.link('open')
+    await flush()
+    expect(pending).toHaveLength(1)
+    return { r, pending }
+  }
+
+  test('is read once that read settles', async () => {
+    // The reply was computed before bytes 20..30 existed, so applying it leaves
+    // the session at 20 with nothing left to announce the rest.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    expect(pending).toHaveLength(1)
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJ'))
+    await flush()
+    expect(fromOffsets(r)).toEqual([0, 10, 20])
+    pending.shift()!.resolve(answer(20, 'abcdefghij'))
+    await flush()
+    expect(heard(r)).toEqual(['0123456789', 'ABCDEFGHIJ', 'abcdefghij'])
+    expect(r.session.state.offset).toBe(30)
+    expect(pending).toHaveLength(0)
+  })
+
+  test('a repaint of a new epoch announced during the read is still read after it', async () => {
+    // Already handled by catchUpAgain: kept as the guard that this change leaves
+    // the rebind path alone.
+    const { r, pending } = await reading()
+    send(r, 2, 0, 'repaint')
+    expect(pending).toHaveLength(1)
+    pending.shift()!.resolve({ ...answer(0, '', 2), formatted: '' })
+    await flush()
+    expect(fromOffsets(r)).toEqual([0, 10, 0])
+    pending.shift()!.resolve(answer(0, 'repaint', 2))
+    await flush()
+    expect(r.events).toContainEqual({ type: 'reset', formatted: '', epoch: 2 })
+    expect(heard(r).at(-1)).toBe('repaint')
+    expect(pending).toHaveLength(0)
+  })
+
+  test('a late frame announcing less than one already seen does not lower what is read for', async () => {
+    // Two frames join the read in flight, the one reaching further first. The
+    // mark keeps the furthest, so a reply that lands between them is still short.
+    const { r, pending } = await reading()
+    send(r, 1, 40, 'abcdefghij') // 40..50
+    send(r, 1, 20, 'klmno') // 20..25
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJKLMNOPQRSTUVWXY')) // 10..35
+    await flush()
+    expect(fromOffsets(r)).toEqual([0, 10, 35])
+    pending.shift()!.resolve(answer(35, '0123456789abcde')) // 35..50
+    await flush()
+    expect(r.session.state.offset).toBe(50)
+    expect(pending).toHaveLength(0)
+  })
+
+  test('output announced for an earlier binding does not raise what a later one is read for', async () => {
+    // Epoch 1's 40..50 was discarded. Epoch 2 then announces 4..10 of its own
+    // log and the reads answer it to 12: nothing of epoch 2 is missing.
+    const { r, pending } = await reading()
+    send(r, 1, 40, 'abcdefghij')
+    send(r, 2, 4, 'wxyz12')
+    pending.shift()!.resolve(answer(0, '0123456789ab', 2))
+    await flush()
+    pending.shift()?.resolve(answer(0, '0123456789ab', 2))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r).at(-1)).toBe(0)
+    expect(r.session.state.offset).toBe(12)
+  })
+
+  test('a program that prints continuously never holds attach() open', async () => {
+    // Each read is answered after more output has arrived, so the session is
+    // always one read behind. attach() resolves with its own reply; the reads
+    // that follow run in the background and stop when the output does.
+    const r = rig()
+    await opened(r)
+    const pending = held(r)
+    let settled = false
+    const attached = r.session
+      .attach({ terminalId: 'pty-1', fromOffset: 0 })
+      .then(() => (settled = true))
+    await flush()
+    send(r, 1, 5, '56789')
+    pending.shift()!.resolve(answer(0, '01234'))
+    await attached
+    expect(settled).toBe(true)
+    await flush()
+    expect(pending).toHaveLength(1)
+
+    send(r, 1, 10, 'abcde') // announced while that read is in flight
+    pending.shift()!.resolve(answer(5, '56789'))
+    await flush()
+    expect(pending).toHaveLength(1)
+
+    pending.shift()!.resolve(answer(10, 'abcde')) // the output has stopped
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 0, 5, 10])
+    expect(heard(r).join('')).toBe('0123456789abcde')
+  })
+
+  test('frames of a new epoch arriving through every read settle attach() after the reads that epoch needs', async () => {
+    // The catchUpAgain loop runs inside the request, so it must end on its own:
+    // it is set only by frames newer than the binding, and the first reply of
+    // the new epoch makes the binding current.
+    const r = rig()
+    await opened(r)
+    const pending = held(r)
+    let settled = false
+    const attached = r.session
+      .attach({ terminalId: 'pty-1', fromOffset: 0 })
+      .then(() => (settled = true))
+    await flush()
+    send(r, 2, 0, 'a') // newer than the binding: a read from zero must follow
+    pending.shift()!.resolve(answer(0, 'a', 2))
+    await flush()
+    send(r, 2, 1, 'b') // arrives during that read, when the binding is epoch 2
+    pending.shift()!.resolve(answer(0, 'ab', 2))
+    await attached
+    await flush()
+    expect(settled).toBe(true)
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 0, 0])
+  })
+
+  test('a reply that already covers the output that joined it needs no further read', async () => {
+    // The host computed the reply after bytes 20..30 existed: the frame was only
+    // late. Reading again would be a second request for nothing.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJabcdefghij'))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 10])
+    expect(r.session.state.offset).toBe(30)
+  })
+
+  test('a read that fails is not read again for the output that joined it', async () => {
+    // A host that cannot answer is not asked again at once: the next reconnect or
+    // resync reads from the applied offset.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    pending.shift()!.reject(new HostError(503, { code: 'unavailable' }))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 10])
+  })
+
+  test('a read that still falls short of the discarded output is not repeated', async () => {
+    // The extra read is caused by output that arrived during the read before it.
+    // If its own reply is shorter than that output claimed, nothing new arrived,
+    // so nothing asks for a third.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJ'))
+    await flush()
+    expect(pending).toHaveLength(1)
+    pending.shift()!.resolve(answer(20, 'klmno')) // ends at 25, short of 30
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 10, 20])
+  })
+
+  test('output that starts a read is not read for a second time', async () => {
+    // With nothing in flight the read this output starts is newer than it, so a
+    // reply that is still short of it is the host's answer, not a missed event.
+    const { r, pending } = await reading()
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJ'))
+    await flush()
+    send(r, 1, 30, 'abcdefghij') // 30..40, with the session at 20
+    await flush()
+    expect(pending).toHaveLength(1)
+    pending.shift()!.resolve(answer(20, 'klmno')) // ends at 25, short of 40
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 10, 20])
+  })
+
+  test('a reply that does not continue the log is not read for again', async () => {
+    // A host that answers from_offset 0 with bytes from 5 breaks the contract.
+    // The session drops them, as it always has; it must not keep asking.
+    const r = rig()
+    await opened(r)
+    const pending = held(r)
+    const attached = r.session.attach({ terminalId: 'pty-1', fromOffset: 0 })
+    await flush()
+    pending.shift()!.resolve(answer(5, '56789'))
+    await attached
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 0])
+  })
+
+  test('output announced for a binding the session has since left is not read for', async () => {
+    // The read in flight answers for epoch 2 after epoch 1's bytes 20..30 were
+    // discarded. Those bytes belong to a log the repaint replaced, and the
+    // session is at 5 of the new one, so reading to reach 30 would be wrong.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    pending.shift()!.resolve(answer(0, 'fresh', 2))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(fromOffsets(r)).toEqual([0, 10])
+    expect(r.session.state).toMatchObject({ bindingEpoch: 2, offset: 5 })
+  })
+
+  for (const ending of ['running', 'exited', 'lost', 'closed'] as const) {
+    test(`an extra read is ${ending === 'running' ? 'made' : 'not made'} when the session is ${ending}`, async () => {
+      // "running" is the positive control: the same sequence does read again.
+      const { r, pending } = await reading()
+      send(r, 1, 20, 'abcdefghij')
+      if (ending === 'exited')
+        r.live('terminal.exited', {
+          session: 'pty-1',
+          reason: 'exited',
+          exit_code: 0,
+        })
+      if (ending === 'lost')
+        r.live('terminal.exited', { session: 'pty-1', reason: 'lost' })
+      if (ending === 'closed') {
+        r.handlers.close = () => ({})
+        await r.session.detach()
+      }
+      const phases = {
+        running: 'attached',
+        exited: 'exited',
+        lost: 'lost',
+        closed: 'detached',
+      } as const
+      expect(r.session.state.phase).toBe(phases[ending])
+      pending.shift()!.resolve(answer(10, 'ABCDEFGHIJ'))
+      await flush()
+      expect(pending).toHaveLength(ending === 'running' ? 1 : 0)
+      expect(r.of('attach')).toHaveLength(ending === 'running' ? 3 : 2)
+    })
+  }
+
+  test('a failed extra read is not repeated and leaves the session attached', async () => {
+    // A background read's outcome is discarded, as it always was.
+    const { r, pending } = await reading()
+    send(r, 1, 20, 'abcdefghij')
+    pending.shift()!.resolve(answer(10, 'ABCDEFGHIJ'))
+    await flush()
+    expect(pending).toHaveLength(1)
+    pending.shift()!.reject(new HostError(503, { code: 'unavailable' }))
+    await flush()
+    expect(pending).toHaveLength(0)
+    expect(r.of('attach')).toHaveLength(3)
+    expect(r.session.state.phase).toBe('attached')
+  })
+})
+
 describe('input', () => {
   test('input carries the claim and a fresh id', async () => {
     const r = rig()
@@ -1009,6 +1306,55 @@ describe('input', () => {
       expect(r.of('inputBytes')).toHaveLength(0)
       expect(r.of('input')).toHaveLength(1)
     })
+  })
+
+  test('a paste the host could not say was written is uncertain, with the words keystrokes get', async () => {
+    const r = rig()
+    await opened(r)
+    const uncertain = {
+      session: 'pty-1',
+      accepted: false,
+      duplicate: false,
+      discarded: false,
+      uncertain: true,
+      code: 'terminal_input_uncertain',
+      next_step: 'reconcile',
+    }
+    r.handlers.input = () => uncertain
+    r.handlers.paste = () => uncertain
+    const typed = await r.session.input('x')
+    expect(typed.outcome).toBe('uncertain')
+    const pasted = await r.session.paste('x')
+    expect(pasted).toMatchObject({
+      outcome: 'uncertain',
+      reason: (typed as { reason: string }).reason,
+    })
+
+    // What the host did take, or an older host that answers nothing, is accepted as before.
+    r.handlers.paste = () => ({ session: 'pty-1', accepted: true })
+    expect(await r.session.paste('x')).toMatchObject({
+      outcome: 'accepted',
+      value: { accepted: true },
+    })
+    r.handlers.paste = () => undefined
+    expect(await r.session.paste('x')).toMatchObject({
+      outcome: 'accepted',
+      value: { accepted: true },
+    })
+
+    // Either word is enough, as it is for keystrokes: the flag alone, or the code alone.
+    r.handlers.paste = () => ({
+      session: 'pty-1',
+      accepted: false,
+      uncertain: true,
+    })
+    expect((await r.session.paste('x')).outcome).toBe('uncertain')
+    r.handlers.paste = () => ({
+      session: 'pty-1',
+      accepted: false,
+      code: 'terminal_input_uncertain',
+    })
+    expect((await r.session.paste('x')).outcome).toBe('uncertain')
   })
 
   test('a query reply the host discards is an acknowledgement, not an error', async () => {
