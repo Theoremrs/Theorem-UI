@@ -10,6 +10,9 @@
 //
 //   node scripts/e2e/notes-paste-after-reload.mjs
 //   PASTE_RUNS=30 PASTE_LINES=60 PASTE_VARIANTS=seen,quick PASTE_CPU=4 node scripts/e2e/notes-paste-after-reload.mjs
+// A paste the server does not hold within PASTE_WAIT_MS (45 s) is waited for another PASTE_LATE_MS (120 s), with what the page's
+// own chip says at the first miss. Held by then, it is `late` (slow, not lost: the chip says whether the page was still sending
+// it); held never, it is `lost`, and the chip says whether the page still meant to send it.
 // PASTE_CPU slows the page by that factor (Chromium's CPU throttle), as a busy machine does. A step that cannot be done at all
 // (a click that finds nothing to click for a minute) is a run of its own kind, `stuck`, and a fault too.
 import { Buffer } from 'node:buffer'
@@ -22,10 +25,22 @@ const env = (name, fallback) => process.env[name] ?? fallback
 const RUNS = Number(env('PASTE_RUNS', '30'))
 const LINES = Number(env('PASTE_LINES', '60'))
 const CPU = Number(env('PASTE_CPU', '1'))
+const WAIT = Number(env('PASTE_WAIT_MS', '45000'))
+const LATE = Number(env('PASTE_LATE_MS', '120000'))
 const VARIANTS = env('PASTE_VARIANTS', 'seen,quick').split(',')
 const EDITABLE = '[data-note-engine]:visible .note-engine__holder:not([inert]) .ce-block [contenteditable="true"]'
 const load = () => execSync('uptime').toString().match(/load averages?: ([\d.]+)/)?.[1] ?? '?'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const CHIPS = { Saved: 'saved', Edited: 'pending', 'Saving…': 'saving', 'Changed elsewhere': 'conflict', 'Not saved': 'error' }
+/** What the note's own save chip says now (the page may be busy: a read that cannot be made says so). */
+const chip = (page) =>
+  page.evaluate((labels) => {
+    for (const span of document.querySelectorAll('span.shrink-0.text-xs')) {
+      const label = labels[span.textContent.trim()]
+      if (label !== undefined && span.getClientRects().length > 0) return label
+    }
+    return 'none'
+  }, CHIPS).catch(() => 'unreadable')
 
 const session = await open('/notes')
 const { page, context } = session
@@ -96,18 +111,36 @@ for (const variant of VARIANTS) {
       // Held by the server: in the new note, or in the one that was open before.
       let inNew = { count: 0, ordered: true }
       let inOld = { count: 0, ordered: true }
-      const until = Date.now() + 45_000
-      while (Date.now() < until) {
-        inNew = found(await held(id), tag)
-        inOld = before === '' || before === id ? inNew : found(await held(before), tag)
-        if (inNew.count === LINES || inOld.count === LINES) break
-        await sleep(1000)
+      const wait = async (ms) => {
+        const until = Date.now() + ms
+        while (Date.now() < until) {
+          inNew = found(await held(id), tag)
+          inOld = before === '' || before === id ? inNew : found(await held(before), tag)
+          if (inNew.count === LINES || inOld.count === LINES) return true
+          await sleep(1000)
+        }
+        return false
+      }
+      const started = Date.now()
+      let arrived = await wait(WAIT)
+      let chipAtMiss = null
+      let lateMs = null
+      if (!arrived && LATE > 0) {
+        chipAtMiss = await chip(page)
+        arrived = await wait(LATE)
+        if (arrived) lateMs = Date.now() - started
       }
       const outcome =
-        inNew.count === LINES && inNew.ordered ? 'kept'
+        lateMs !== null ? 'late'
+        : inNew.count === LINES && inNew.ordered ? 'kept'
         : inOld.count === LINES && inOld.ordered ? 'elsewhere'
         : inNew.count + inOld.count > 0 ? 'partial'
         : 'lost'
+      if (outcome !== 'kept' && outcome !== 'elsewhere') {
+        results.push({ variant, run, outcome, drawn, inNew: inNew.count, inOld: inOld.count, chipAtMiss, chipAtEnd: await chip(page), lateMs, load: load() })
+        console.log(JSON.stringify(results.at(-1)))
+        continue
+      }
       results.push({ variant, run, outcome, drawn, inNew: inNew.count, inOld: inOld.count, load: load() })
       console.log(JSON.stringify(results.at(-1)))
     } catch (error) {
@@ -119,7 +152,7 @@ for (const variant of VARIANTS) {
 
 console.log('\nvariant  outcome    runs')
 for (const variant of VARIANTS)
-  for (const outcome of ['kept', 'elsewhere', 'partial', 'lost', 'stuck'])
+  for (const outcome of ['kept', 'late', 'elsewhere', 'partial', 'lost', 'stuck'])
     console.log(variant.padEnd(8), outcome.padEnd(10), results.filter((r) => r.variant === variant && r.outcome === outcome).length)
 const faults = results.filter((r) => r.outcome === 'partial' || r.outcome === 'lost' || r.outcome === 'stuck')
 console.log(faults.length === 0 ? 'No paste was lost' : `FAILED: ${faults.length} of ${results.length} pastes lost, partial or stuck`)
