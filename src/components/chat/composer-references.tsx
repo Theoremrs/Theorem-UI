@@ -214,7 +214,7 @@ function referenceLabel({ label, location }: ComposerReference): string {
 }
 
 const TOOL =
-  'flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-8'
+  'flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-11'
 
 /** What the person says about a thing they point at. It goes with that pick, wherever its chip is moved. */
 function PickNote({ id, label, onDone }: { id: string; label: string; onDone: () => void }) {
@@ -236,7 +236,12 @@ function PickNote({ id, label, onDone }: { id: string; label: string; onDone: ()
       onChange={(event) => setText(event.currentTarget.value)}
       onBlur={save}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+        if (
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          (event.key !== 'Enter' && event.key !== 'Escape')
+        )
+          return
         // Neither sends the message this is in, nor leaves pointing.
         event.preventDefault()
         event.stopPropagation()
@@ -244,7 +249,7 @@ function PickNote({ id, label, onDone }: { id: string; label: string; onDone: ()
         left.current = true
         onDone()
       }}
-      className="h-5 w-40 min-w-0 rounded-sm bg-background px-1 text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus"
+      className="h-5 w-40 min-w-0 rounded-sm bg-background px-1 text-xs text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
     />
   )
 }

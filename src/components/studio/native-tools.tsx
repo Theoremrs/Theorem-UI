@@ -88,7 +88,7 @@ export function DrawingTools({ held, session }: { held: StudioInterface; session
           type="file"
           accept=".graphite"
           disabled={add.isPending}
-          className="text-xs text-ink file:mr-2 file:h-7 file:rounded-md file:border file:border-solid file:border-border file:bg-background file:px-2 file:text-xs file:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="text-xs text-ink file:mr-2 file:h-7 file:rounded-md file:border file:border-solid file:border-border file:bg-background file:px-2 file:text-xs file:text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11 file:pointer-coarse:h-11"
           onChange={(event) => {
             const chosen = event.currentTarget.files?.[0]
             // The same file can be chosen again after a refusal.

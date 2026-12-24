@@ -1,5 +1,14 @@
-import { expect, test } from 'bun:test'
-import { useComposerReferences } from './composer-references'
+import { afterEach, expect, test } from 'bun:test'
+import { act, createElement } from 'react'
+import { holdPick, newPick, pickReference, usePicks } from '@/lib/studio/picks'
+import { cleanup, click, render } from '../../../test/blocks/render'
+import { ComposerReferences, useComposerReferences } from './composer-references'
+
+afterEach(() => {
+  cleanup()
+  useComposerReferences.setState({ references: [] })
+  usePicks.setState({ byId: {}, named: [], lit: undefined })
+})
 
 test('selecting a newer revision of the same App replaces stale composer context', () => {
   useComposerReferences.setState({ references: [] })
@@ -69,4 +78,50 @@ test('different cited sources from one message coexist and repeated additions up
       .passages.map((passage: { excerpt: string }) => passage.excerpt),
   ).toEqual(['First evidence.', 'Later evidence.'])
   expect(useComposerReferences.getState().references).toHaveLength(0)
+})
+
+test('ComposerReferences tool buttons and PickNote input meet 44px coarse-pointer targets and guard IME composition', async () => {
+  const owner = { program: { record: 'program-draft:a', content: 'program:sha256:a' } }
+  const pick = newPick({
+    label: 'Increment',
+    owner,
+    place: { kind: 'control', control: 'increment' },
+    view: 'view-1',
+  })
+  holdPick(pick)
+  useComposerReferences.setState({ references: [pickReference(pick, 1)] })
+
+  const { container } = await render(createElement(ComposerReferences))
+  const noteButton = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Add a note on 1 Increment"]',
+  )
+  const removeButton = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Remove 1 Increment"]',
+  )
+  expect(noteButton).not.toBeNull()
+  expect(removeButton).not.toBeNull()
+  expect(noteButton!.className).toContain('pointer-coarse:size-11')
+  expect(removeButton!.className).toContain('pointer-coarse:size-11')
+
+  await click(noteButton!)
+  const input = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Note on 1 Increment"]',
+  )
+  expect(input).not.toBeNull()
+  expect(input!.className).toContain('pointer-coarse:min-h-11')
+
+  // IME keyCode 229 Enter must not close or commit the note editor.
+  await act(async () => {
+    input!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  expect(
+    container.querySelector('input[aria-label="Note on 1 Increment"]'),
+  ).not.toBeNull()
 })

@@ -175,7 +175,7 @@ export function ReviewBar({
       </div>
 
       <details className="text-xs text-ink-muted" open={mixing || undefined}>
-        <summary className="cursor-pointer rounded-sm py-1 text-ink focus-visible:outline-2 focus-visible:outline-focus">
+        <summary className="cursor-pointer rounded-sm py-1 text-ink focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center">
           What changes
         </summary>
         <ul className="mt-2 flex flex-col gap-3">

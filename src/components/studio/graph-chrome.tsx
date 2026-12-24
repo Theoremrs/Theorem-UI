@@ -177,7 +177,7 @@ function Arranging({ session, parts }: { session: Session; parts: HostParts }) {
         <p role="alert" className="px-3 pb-2 text-xs text-destructive">
           {conflict ? 'This panel was changed somewhere else. Yours is kept here and nothing was written over.' : problem}{' '}
           {conflict && (
-            <Button size="xs" variant="outline" onClick={() => void session.reload()}>
+            <Button size="xs" variant="outline" className="pointer-coarse:min-h-11" onClick={() => void session.reload()}>
               Open what is saved
             </Button>
           )}

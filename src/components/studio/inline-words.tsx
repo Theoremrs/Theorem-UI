@@ -104,11 +104,12 @@ export function InlineWords({
       onBlur={(event) => commit(event.currentTarget.value)}
       onKeyDown={(event) => {
         event.stopPropagation()
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
         if (event.key === 'Escape') {
           // Its blur would otherwise put the words in.
           event.currentTarget.value = open.read
           setOpen(undefined)
-        } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+        } else if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
           commit(event.currentTarget.value)
         }

@@ -107,3 +107,37 @@ test('S19: a value says where it is set instead of turning into words', async ()
   expect(container.querySelector('textarea')).toBeNull()
   expect(session.store.getState().past).toEqual([])
 })
+
+test('InlineWords ignores Enter and Escape while IME composition is active', async () => {
+  const { session, container, double, words } = await opened()
+  await double('size2-label')
+  const field = container.querySelector('textarea')!
+  field.value = 'Composing'
+
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(words('size2-label')).toBe('Size')
+  expect(session.store.getState().past).toHaveLength(0)
+
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  expect(container.querySelector('textarea')).not.toBeNull()
+  expect(field.value).toBe('Composing')
+})

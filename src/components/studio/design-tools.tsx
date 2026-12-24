@@ -50,7 +50,15 @@ function NumberRow({
           if (next !== undefined && (!Number.isFinite(next) || (min !== undefined && next < min))) return
           if (next !== value) onCommit(next)
         }}
-        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+        onKeyDown={(event) => {
+          if (
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229 &&
+            event.key === 'Enter'
+          ) {
+            event.currentTarget.blur()
+          }
+        }}
       />
     </div>
   )
@@ -254,10 +262,10 @@ export function DesignTools({
           action={
             at >= 0 && layer.layer.id !== held.artboard ? (
               <span className="flex gap-1">
-                <Button size="xs" variant="ghost" disabled={at === 0} onClick={() => shift(-1)}>
+                <Button size="xs" variant="ghost" className="pointer-coarse:min-h-11" disabled={at === 0} onClick={() => shift(-1)}>
                   Up
                 </Button>
-                <Button size="xs" variant="ghost" disabled={at === siblings.length - 1} onClick={() => shift(1)}>
+                <Button size="xs" variant="ghost" className="pointer-coarse:min-h-11" disabled={at === siblings.length - 1} onClick={() => shift(1)}>
                   Down
                 </Button>
               </span>
