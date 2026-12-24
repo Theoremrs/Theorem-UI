@@ -56,8 +56,10 @@ accepted by chance.
 | Heading, then a different block turned into a list | no |
 | Heading 1, then Heading 2 (level only) | no |
 
-`origin/main` of the UI cannot reach this: nothing there calls `changeKind` (only the `wire-check` script does).
-Every kind change in the UI is new on `claude/editorcn-main-20261221`.
+`origin/main` of the UI does not reach this from a person's keys: no Notes menu, shortcut or undo there changes a block's
+kind. The one caller outside the `wire-check` script is the chat composer's draft (`composer-draft.ts`), whose drafts
+are never sent through page admission, so a draft's kind change and its undo are not judged by this rule. Every kind
+change a person can make in the Notes editor is new on `claude/editorcn-main-20261221`.
 
 ## The smallest server fix
 
@@ -73,7 +75,7 @@ Smaller still, if per-op staging is too much: skip `UndeclaredField` for an attr
 A delete of an undeclared field is always absent afterwards; a set that a later change deleted is absent too.
 The roster stays enforced for everything that is in the document at the end.
 
-## What the client does now (commit `21ca6406a`)
+## What the client does now (the commit "A change that alters a block's kind again starts the next push, and a refused push is taken apart")
 
 - `deliverSince` (`src/lib/sync/automerge/adapter.ts`) ends a push before the first change that writes the `kind`
   of a block an earlier change of the same push wrote, so the server judges each on its own final state. No wait,
