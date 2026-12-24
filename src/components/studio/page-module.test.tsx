@@ -32,13 +32,13 @@ const held = addControl(newInterface('Adder', { record: 'program-draft:a', conte
   target: { kind: 'runInput', nodeId: 'quick', field: 'value' },
 })
 
-const on = (revision: string, written: Array<unknown>, arranging = false) => {
+const on = (revision: string, written: Array<unknown>, client = new QueryClient()) => {
   const view = {
-    instanceId: 'one', path: 'one', arranging, settings: { interface: 'adder', revision }, inputs: {},
+    instanceId: 'one', path: 'one', arranging: false, settings: { interface: 'adder', revision }, inputs: {},
     output: () => {}, emit: () => {}, action: () => () => {},
   } as unknown as ModuleViewProps
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <PageSettingsProvider value={(id, props) => void written.push([id, props])}>
         <StudioModule {...view} />
       </PageSettingsProvider>
@@ -51,7 +51,8 @@ test('S20: a newer version is seen in its place with the values that are here, a
   const first = await store.save('adder', held)
   const second = await store.save('adder', { ...held, design: editLayer(held.design, 'interface-title', { content: 'Summer' }) }, first)
   const written: Array<unknown> = []
-  const { container } = await render(on(first.digest, written))
+  const client = new QueryClient()
+  const { container, rerender } = await render(on(first.digest, written, client))
   await waitFor(() => buttonNamed(container, 'See it here'))
   const regions = () => [...container.querySelectorAll<HTMLElement>('[data-slot="studio-region"]')]
   const [mine] = regions()
@@ -74,9 +75,15 @@ test('S20: a newer version is seen in its place with the values that are here, a
   expect(mine!.closest('[hidden]')).toBeNull()
   await click(buttonNamed(container, 'Use it on this page')!)
   expect(written).toEqual([['one', { revision: second.digest }]])
+  // The page now names the newer one: it takes the place of this one with what was set in it.
+  await rerender(on(second.digest, written, client))
+  await waitFor(() => container.textContent.includes('Summer'))
+  expect(regions()).toHaveLength(1)
+  expect(regions()[0] === mine).toBe(true)
+  expect(regions()[0]!.querySelector('input')!.value).toBe('7')
 })
 
-test('S20: a page on the newest version, or being arranged, offers nothing', async () => {
+test('S20: a page on the newest version offers nothing', async () => {
   const first = await studioInterfaces.current.save('adder', held)
   const { container } = await render(on(first.digest, []))
   await waitFor(() => container.querySelector('[data-slot="studio-region"]'))

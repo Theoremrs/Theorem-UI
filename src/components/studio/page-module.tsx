@@ -31,7 +31,6 @@ const words = (value: unknown) => (typeof value === 'string' && value.trim() ? v
 export function StudioModule(view: ModuleViewProps) {
   const id = words(view.settings.interface)
   const digest = words(view.settings.revision)
-  const stored = useStoredInterface(digest)
   useNothingToShow(!digest)
   if (!id || !digest)
     return (
@@ -39,6 +38,14 @@ export function StudioModule(view: ModuleViewProps) {
         No interface is chosen. Open a graph in Spaces, make its interface, then add it to this page.
       </p>
     )
+  return <NamedInterface key={id} id={id} digest={digest} view={view} />
+}
+
+/** One interface at the version a page names. While another version of it opens, the one here stays. */
+function NamedInterface({ id, digest, view }: { id: string; digest: string; view: ModuleViewProps }) {
+  const stored = useStoredInterface(digest)
+  const [held, setHeld] = useState(stored.data)
+  if (stored.data && stored.data !== held) setHeld(stored.data)
   if (stored.isError)
     return (
       <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
@@ -48,13 +55,14 @@ export function StudioModule(view: ModuleViewProps) {
         </Button>
       </div>
     )
-  if (!stored.data)
+  const shown = stored.data ?? held
+  if (!shown)
     return (
       <p role="status" className="p-4 text-sm text-ink-muted">
         Opening the interface…
       </p>
     )
-  return <PlacedInterface id={id} stored={stored.data} view={view} />
+  return <PlacedInterface id={id} stored={shown} view={view} />
 }
 
 function PlacedInterface({ id, stored, view }: { id: string; stored: StoredInterface; view: ModuleViewProps }) {
