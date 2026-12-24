@@ -96,7 +96,7 @@ interface BlocksApiLike {
 export interface EditorLike {
   readonly isReady: Promise<unknown>
   readonly blocks: BlocksApiLike
-  readonly caret?: { setToBlock(index: number): boolean }
+  readonly caret?: { setToBlock(index: number): boolean; setToPreviousBlock?(position?: 'end' | 'start' | 'default', offset?: number): boolean }
   /** Editor.js's read-only API; `setReadOnly` needs it. */
   readonly readOnly?: { toggle(state?: boolean): Promise<boolean>; readonly isEnabled: boolean }
   destroy(): void
@@ -1062,6 +1062,84 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * listeners). Editor.js's own bookkeeping for that block is not reachable through its API.
    */
   /**
+   * Where a caret before a checklist item's box, or inside it, really is: the start of the item's text. The box
+   * is not text, but the browser gives a caret positions before it, inside it and after it, and the item's text
+   * starts at the last of them, so Home, a click left of the text and a move into the item from above or below
+   * rest at a place that is neither the start of the text nor a place the keys leave in one press (the first
+   * two presses of the right arrow did nothing). Null when the point is not before the text of a checklist item.
+   */
+  function pastBox(node: Node, offset: number): { node: Node; offset: number } | null {
+    const element = node instanceof Element ? node : node.parentElement
+    const item = element?.closest<HTMLElement>('li')
+    if (item === null || item === undefined || !redactor.contains(item)) return null
+    if (item.parentElement?.classList.contains('page-checklist') !== true) return null
+    const children = [...item.childNodes]
+    const box = children.find((child) => child instanceof Element && child.classList.contains('page-check'))
+    if (box === undefined) return null
+    const at = children.indexOf(box)
+    if (!box.contains(node) && !(node === item && offset <= at + 1)) return null
+    const walker = holder.ownerDocument.createTreeWalker(item, 4 /* SHOW_TEXT */)
+    walker.currentNode = box
+    for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+      if (!box.contains(text) && (text.nodeValue?.length ?? 0) > 0) return { node: text, offset: 0 }
+    }
+    return { node: item, offset: at + 1 }
+  }
+  const onSelectionChange = (): void => {
+    if (readOnly || composing || destroyed) return
+    const selection = holder.ownerDocument.getSelection()
+    const anchor = selection?.anchorNode ?? null
+    const focus = selection?.focusNode ?? null
+    if (selection === null || anchor === null || focus === null) return
+    if (!holder.contains(anchor) && !holder.contains(focus)) return
+    const from = pastBox(anchor, selection.anchorOffset)
+    const to = pastBox(focus, selection.focusOffset)
+    const start = { node: from?.node ?? anchor, offset: from?.offset ?? selection.anchorOffset }
+    const end = { node: to?.node ?? focus, offset: to?.offset ?? selection.focusOffset }
+    // Already where the text starts (an empty item's caret is after its box), or being moved here now.
+    if (normalizing || (start.node === anchor && start.offset === selection.anchorOffset && end.node === focus && end.offset === selection.focusOffset)) return
+    normalizing = true
+    try {
+      selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset)
+    } finally {
+      normalizing = false
+    }
+  }
+  let normalizing = false
+  holder.ownerDocument.addEventListener('selectionchange', onSelectionChange)
+
+  /**
+   * The left arrow at the start of a checklist item's text: the end of the item before it (or of the block before
+   * the list), where the browser would go into the box, which the caret does not rest in. With Shift it takes
+   * the selection there. True when it did.
+   */
+  function leftOutOfItem(extend: boolean): boolean {
+    const selection = holder.ownerDocument.getSelection()
+    const focus = selection?.focusNode ?? null
+    if (selection === null || focus === null || (!extend && !selection.isCollapsed)) return false
+    const element = focus instanceof Element ? focus : focus.parentElement
+    const item = element?.closest<HTMLElement>('li')
+    if (item === null || item === undefined || !redactor.contains(item)) return false
+    if (item.parentElement?.classList.contains('page-checklist') !== true) return false
+    if (offsetAtPoint(item, 'paragraph', focus, selection.focusOffset) !== 0) return false
+    const previous = item.previousElementSibling
+    if (previous instanceof HTMLElement && previous.tagName === 'LI') {
+      const anchor = { node: selection.anchorNode as Node, offset: selection.anchorOffset }
+      placeCaret(previous, fromElement(previous).text.length, 'paragraph')
+      if (extend && selection.focusNode !== null) {
+        selection.setBaseAndExtent(anchor.node, anchor.offset, selection.focusNode, selection.focusOffset)
+      }
+      return true
+    }
+    // The first item: the end of the block before the list, when there is one.
+    if (!extend) {
+      const id = blockOf(item)
+      if (id !== null && editorOrder().indexOf(id) > 0) editor.caret?.setToPreviousBlock?.('end')
+    }
+    return true
+  }
+
+  /**
    * A checklist item's check box is not text and belongs at the start of its item. Chromium puts a caret in an
    * empty item before the box (the same visible place as after it), so what is typed, pasted or dictated
    * there lands before the box, and Enter after it makes two items. The text before the box is the item's:
@@ -1325,6 +1403,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
     if (readOnly) return
+    // The caret was left before a checklist item's box by the key before this one, and `selectionchange` has not
+    // moved it yet: the key moves from where the text starts, as it would a moment later.
+    if ((event.key === 'Home' || event.key === 'End' || ARROW_KEYS.has(event.key)) && !event.isComposing) onSelectionChange()
     if ((ARROW_KEYS.has(event.key) || STRUCTURAL_KEYS.has(event.key)) && !event.isComposing && event.keyCode !== 229) nameCurrentInput()
     if (STRUCTURAL_KEYS.has(event.key) && !event.isComposing && event.keyCode !== 229) {
       boxFirst()
@@ -1405,6 +1486,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
           }
         }
       }
+    }
+    if (event.key === 'ArrowLeft' && !mod && !event.altKey && !event.isComposing && leftOutOfItem(event.shiftKey)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
     }
     const step = historyKey(event)
     if (step === null) return
@@ -1562,6 +1648,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     pending = []
     holder.removeEventListener('keydown', onKey, true)
     doc.removeEventListener('keydown', onDocumentKey, true)
+    doc.removeEventListener('selectionchange', onSelectionChange)
     holder.removeEventListener('beforeinput', onHistoryInput, true)
     holder.removeEventListener('focusin', markActive, true)
     holder.removeEventListener('pointerdown', markActive, true)

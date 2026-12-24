@@ -145,3 +145,88 @@ describe('the keyboard ticks a box', () => {
     expect(holder.querySelectorAll('.page-check[aria-checked="true"]').length).toBe(1)
   })
 })
+
+describe('the caret never rests before or inside a check box', () => {
+  const where = () => {
+    const range = document.getSelection()?.getRangeAt(0)
+    return { node: range?.startContainer, offset: range?.startOffset, collapsed: range?.collapsed }
+  }
+
+  test('a caret before the box (Home, a click left of the text) is at the start of the text', async () => {
+    const { items } = await mountChecklist('abc\ndef')
+    const item = items()[1] as HTMLElement
+    caretAt(item, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+    const now = where()
+    expect(now.node?.nodeType).toBe(3)
+    expect(now.node?.textContent).toBe('def')
+    expect(now.offset).toBe(0)
+  })
+
+  test('a caret after the box is at the start of the text too, so one press of the right arrow moves one character', async () => {
+    const { items } = await mountChecklist('abc')
+    const item = items()[0] as HTMLElement
+    caretAt(item, 1)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(where().node?.textContent).toBe('abc')
+    expect(where().offset).toBe(0)
+  })
+
+  test('a key asked before the selection event has moved the caret moves from the start of the text', async () => {
+    const { items } = await mountChecklist('abc')
+    const item = items()[0] as HTMLElement
+    caretAt(item, 0)
+    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }))
+    expect(where().node?.textContent).toBe('abc')
+    expect(where().offset).toBe(0)
+  })
+
+  test('a caret inside the box goes to the start of the text; a caret in the text is left alone', async () => {
+    const { items } = await mountChecklist('abc')
+    const item = items()[0] as HTMLElement
+    const box = item.querySelector('.page-check') as HTMLElement
+    caretAt(box, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(where().node?.textContent).toBe('abc')
+    caretAt(item.lastChild as Node, 2)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(where().offset).toBe(2)
+  })
+
+  test('an empty item keeps its caret after the box', async () => {
+    const { items } = await mountChecklist('')
+    const item = items()[0] as HTMLElement
+    caretAt(item, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+    const now = where()
+    expect(now.node).toBe(item)
+    expect(now.offset).toBe(1)
+  })
+
+  test('the left arrow at the start of an item goes to the end of the item before it, and Shift extends the selection there', async () => {
+    const { items } = await mountChecklist('abc\ndef')
+    const second = items()[1] as HTMLElement
+    caretAt(second.lastChild as Node, 0)
+    const left = (shiftKey: boolean) =>
+      second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey, bubbles: true, cancelable: true }))
+    expect(left(false)).toBe(false)
+    expect(where().node?.textContent).toBe('abc')
+    expect(where().offset).toBe(3)
+    caretAt(second.lastChild as Node, 0)
+    left(true)
+    const selection = document.getSelection()
+    expect(selection?.anchorNode?.textContent).toBe('def')
+    expect(selection?.anchorOffset).toBe(0)
+    expect(selection?.focusNode?.textContent).toBe('abc')
+    expect(selection?.focusOffset).toBe(3)
+  })
+
+  test('the left arrow inside the text is the browser\'s', async () => {
+    const { items } = await mountChecklist('abc\ndef')
+    const second = items()[1] as HTMLElement
+    caretAt(second.lastChild as Node, 2)
+    const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+    second.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+  })
+})
