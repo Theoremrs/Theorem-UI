@@ -926,7 +926,8 @@ if (part('dense')) {
     'own panel': [ALL, true],
   }
   const times = Object.fromEntries(Object.keys(beside).map((one) => [one, []]))
-  for (let round = 0; round < 3; round++)
+  // DENSE_ROUNDS: a screen draws every 16.7 ms, so the slowest frames need many to be told apart.
+  for (let round = 0; round < Number(process.env.DENSE_ROUNDS ?? 3); round++)
     for (const [name, [on, own]] of Object.entries(beside)) {
       await settings(on)
       await page.evaluate((own) => localStorage.setItem('theorem.studio.chrome', JSON.stringify({ state: { program: own, patch: false }, version: 0 })), own)
@@ -963,7 +964,8 @@ if (part('dense')) {
   const at95 = (all) => all.toSorted((a, b) => a - b)[Math.floor(all.length * 0.95)]
   const p95 = Object.fromEntries(Object.entries(times).map(([name, all]) => [name, Math.round(at95(all) * 10) / 10]))
   const middle = Object.fromEntries(Object.entries(times).map(([name, all]) => [name, Math.round(all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)] * 10) / 10]))
-  check('S14 dragging on 120 nodes is no slower beside an interface or an own panel', Math.max(p95.interface, p95['own panel']) <= p95.standard * 1.25 + 4, `p95 ms a frame ${JSON.stringify(p95)}, median ${JSON.stringify(middle)}, ${Object.values(times).map((all) => all.length).join('/')} frames, load ${(await import('node:os')).loadavg()[0].toFixed(0)}`)
+  const late = Object.fromEntries(Object.entries(times).map(([name, all]) => [name, `${Math.round((all.filter((ms) => ms > 25).length / all.length) * 1000) / 10}%`]))
+  check('S14 dragging on 120 nodes is no slower beside an interface or an own panel', Math.max(p95.interface, p95['own panel']) <= p95.standard * 1.25 + 4, `p95 ms a frame ${JSON.stringify(p95)}, median ${JSON.stringify(middle)}, a frame missed ${JSON.stringify(late)}, ${Object.values(times).map((all) => all.length).join('/')} frames, load ${(await import('node:os')).loadavg()[0].toFixed(0)}`)
 }
 
 if (part('canvas')) {
