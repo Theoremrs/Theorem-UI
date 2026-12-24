@@ -31,6 +31,8 @@ export type Ask = {
   /** Its send's idempotency key, so a send whose reply was lost finds its ask. */
   sendKey?: string
   runId?: string
+  /** The run event `reply` and `marks` reach, so a replay shows no less. */
+  cursor?: number
   error?: string
   /**
    * A note the person wrote in the margin themself: no question, its text in

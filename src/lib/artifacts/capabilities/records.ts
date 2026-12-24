@@ -61,6 +61,14 @@ const PRESENTATION_FACTS = [
   "In `panel` and `expanded` the host allocates a fixed rectangle and the frame fills it, so a page that fills the workspace takes the room it is given rather than choosing a height of its own. The environment also carries what the host lays over the frame and how it is drawn: `dpr` (device pixels per CSS pixel, for backing buffers only — annotation coordinates stay CSS pixels), `exclusions` (boxes the host draws over the frame, such as its composer and its menu, in CSS pixels from the frame's top left) and `visible` (whether the frame is on screen, since one nobody can see need not draw). Each is optional on `presentation.changed`: read the ones you are sent, keep notes, controls and overlays inside the safe region that is left, and a host that sends none changes nothing.",
 ].join('\n')
 
+/**
+ * Said of every component that reads the presentation as it mounts: the host
+ * gives an App that asked the whole stage (`holdClear`), so the rest of the
+ * page has to keep itself clear of what the host lays over it.
+ */
+const takesWholeStage = (component: string) =>
+  `Calling \`theorem.presentation.now()\` or \`onChange\` tells the host the page places its own controls clear of what it lays over the expanded stage, and the host then gives the frame the whole of it. \`${component}\` makes that call, so a page that uses it gets the whole stage: keep everything else you draw, such as a heading or a button outside \`${component}\`, inside the safe region too (\`--theorem-safe-area-top\`, \`-right\`, \`-bottom\`, \`-left\`). A page that never calls either is kept clear by the host; reading the CSS values does not count.`
+
 /** The section a record carries when its output draws in a frame; `lead` says how. */
 const presentationSection = (lead: string): DocSection => ({
   id: 'presentation',
@@ -522,6 +530,8 @@ const ui: CapabilityRecord = {
       body: [
         '`<Stage aspect="16 / 9" narrowAspect="1">` is the room the subject is drawn in: inline its height comes from that aspect, so a resize never changes what it is drawing; in `panel` and `expanded` it takes the rectangle the host allocates (`--theorem-available-width` and `--theorem-available-height`) with no aspect of its own. A canvas, video or image inside it fills it. The Stage fills the frame it is given, so reset your page\'s body margin and padding or the picture sits inset.',
         '',
+        takesWholeStage('Stage'),
+        '',
         "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. It is for the controls the person keeps coming back to, not every value the model accepts. `DockRow` spans the panel for presets or secondary actions. The Dock keeps clear of the host's overlays (the composer and host menu, sent as `exclusions`), of a region the App registers with `keepClear` (`@theorem/annotate`'s `<KeepClear>` component is the one that calls it for you), and of every note the layer places: a note registers its own place, so a note and a Dock keep clear of each other. It keeps the corner it took while that corner stays clear; a region that is not showing — a closed panel, a hidden note — is not in the way. When the stage is too short for a panel beside the picture, the panel opens as a sheet over it; the bar wraps rather than shrinking text.",
         '',
         '`<StageCanvas paint>` sizes its backing buffer to the stage and the device pixel ratio and draws in CSS pixels, so circles and data units stay uniform on a wide, square or narrow stage; it pauses while the frame is hidden. `useStageSize()` is the same measured box, dpr and exclusions for an App that drives its own loop.',
@@ -623,6 +633,8 @@ const annotate: CapabilityRecord = {
         '',
         "`<KeepClear>` wraps any control that sits over the scene, and no note is placed over it; a `<Dock>` needs no wrapper, since it registers its own bar and panel. `keepClearRegions()` and `onKeepClearChange()` (from `@theorem/ui`) are what a floating control reads to keep off what the frame holds; a region that is disconnected, hidden or inert is left out. `Theme` is re-exported from `@theorem/ui`, so a scene's furniture and its controls share one theme.",
         '',
+        takesWholeStage('AnnotationLayer'),
+        '',
         '```tsx',
         "import { Annotation, AnnotationLayer, KeepClear, Note, anchorStore } from '@theorem/annotate'",
         '',
@@ -670,7 +682,7 @@ const annotate: CapabilityRecord = {
         'const binding = {',
         "  subject: construction.subject('mass/a')!,",
         '  evidence: { observation: receipt.at, state: stateOf(subject) },',
-        "  derivation: deriveOf('position.x', '1', (state) => state.position.x),",
+        "  derivation: deriveOf('position.x', '1', (state) => (state as { position: { x: number } }).position.x),",
         '}',
         '<Claim',
         '  prose="It is right of the origin because the last step overshot."',
@@ -1505,6 +1517,8 @@ const sceneryLib: CapabilityRecord = {
         '- `SceneryCompareKeep`: keep-first progressive disclosure (single `Keep Outcome` button until a baseline exists); reveals `Compare` / `Clear` and viewport-clamped delta rows with construction revision and run identity intact.',
         '- `SceneryStructuralEdit`: stage-level create/delete/undo using screen-sized `RectangularPushButton` controls with preview, contextual enablement, exclusion-aware placement, and stale-revision protection.',
         '',
+        takesWholeStage('ScenerySurface'),
+        '',
         'Entry-point & coordinate contract: Always publish explorable artifacts via `write_app` (never `write_file` to the workspace, and never reuse unrelated workspace `.html` files), and use `patch_app` with `documentId` + `revision` for incremental `<script type="text/theorem-source">` module edits on richer builds without resending unchanged files or overwriting the last working revision on a failed check. A TypeScript App is an HTML document containing `<div id="root" style="width:100vw;height:100vh"></div>` and `<script type="text/theorem-source" data-path="main.tsx">`. `main.tsx` executes as a top-level ES module and MUST mount React itself with `createRoot(document.getElementById("root")!).render(<App />)` (exporting `App` alone renders a blank page!), and may call `window.theorem.readyForInteraction()` once hydrated and rendered. There is NO component named `SceneryStack` — `scenerystack/*` is the scene-graph library. Construct `new Construction({ definitions, source: { kind: "document", documentId, position: "1", contentDigest: "sha256:..." } })` inside `useMemo`, register operations with `construction.define(...)`, and instantiate initial subjects before rendering `<ScenerySurface>`. `surface.root` is in **CSS pixels**; built-in `@theorem/scenery` components automatically transform domain coordinates via `surface.transform`, and custom Scenery `Path`/`Circle`/`Rectangle`/`Text` nodes must convert domain coordinates with `surface.transform.modelToViewXY(x, y)` (subscribing to `surface.transform.subscribe(redraw)`).',
         '',
         'Composition rules: frame the active subject prominently at desktop, tablet, and phone sizes using `transform.fitSubject(...)` (no default title header, article column, or control sidebar). Present one clear primary action (`SceneryActionBar`) with secondary options in contextual disclosure and quiet undo; never apply shrinking `scale` transforms to controls on narrow viewports. New first-party explorable artifacts MUST NOT render visible slider widgets; use direct handles, brushes, ports, probes, discrete commands, contextual numeric entry, and keyboard actions.',
@@ -1536,7 +1550,7 @@ const sceneryLib: CapabilityRecord = {
         '  const construction = useMemo(() => {',
         '    const c = new Construction({ definitions: [MASS_DEFINITION], source: SOURCE })',
         '    c.define(massMove)',
-        "    c.instantiate({ id: 'point:1', definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }, state: { position: { x: 0, y: 0 }, mass: 1 } })",
+        "    c.instantiate({ id: 'point:1', definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }, args: { x: 0, y: 0 } })",
         '    return c',
         '  }, [])',
         '',
@@ -1560,13 +1574,20 @@ const sceneryLib: CapabilityRecord = {
         '          toArgs: (p) => ({ x: p.x, y: p.y }),',
         '          label: "Draggable subject point",',
         '        })',
+        '        const undoState = () => ({',
+        '          enabled: construction.canUndo,',
+        '          count: construction.undoDepth,',
+        '          onUndo: () => construction.undo(),',
+        '        })',
         '        const actions = createSceneryActionBar({',
         '          surface,',
         '          primary: { id: "reset", label: "Reset", icon: "reset", onPress: () => void handle.moveTo(0, 0) },',
-        '          undo: { enabled: construction.canUndo, count: construction.undoDepth, onUndo: () => construction.undo() },',
+        '          undo: undoState(),',
         '          preferredAnchor: "composer-above",',
         '        })',
+        '        const unsubUndo = construction.subscribe(() => actions.update({ undo: undoState() }))',
         '        return () => {',
+        '          unsubUndo()',
         '          unsubExcl()',
         '          actions.dispose()',
         '          handle.dispose()',
@@ -1811,7 +1832,11 @@ const proceduralLib: CapabilityRecord = {
     {
       id: 'use',
       title: 'Using @theorem/procedural and Artifact Interaction Profile 0.1',
-      body: 'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or continuous swirling point/trail fields. `ProceduralStageView` provides the shared Artifact Interaction Profile 0.1 automatically (no permanent default top toolbar; one quiet frosted-glass dock dynamically placed above the measured floating composer via host exclusions; contextual spatial handles shown on selection; exact-value Selection Inspector; Construction network; and Dusk/Graphite/Pearl appearance roles). Register unfamiliar domain actions or compatible presenters through `world.registerContribution` / `world.registerPresenter` without editing host code; author missing operators via `world.prepareExtension` / `world.activateExtension`, extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
+      body: [
+        'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or continuous swirling point/trail fields. `ProceduralStageView` provides the shared Artifact Interaction Profile 0.1 automatically (no permanent default top toolbar; one quiet frosted-glass dock dynamically placed above the measured floating composer via host exclusions; contextual spatial handles shown on selection; exact-value Selection Inspector; Construction network; and Dusk/Graphite/Pearl appearance roles). Register unfamiliar domain actions or compatible presenters through `world.registerContribution` / `world.registerPresenter` without editing host code; author missing operators via `world.prepareExtension` / `world.activateExtension`, extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
+        '',
+        takesWholeStage('ProceduralStageView'),
+      ].join('\n'),
     },
   ],
 }

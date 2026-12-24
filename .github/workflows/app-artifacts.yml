@@ -10,6 +10,7 @@ on:
       - 'bun.lock'
       - 'bunfig.toml'
       - 'src/lib/blocks/**'
+      - 'src/lib/artifacts/capabilities/**'
       - 'src/lib/theorem/apps.ts'
       - 'src/lib/theorem/app-*.ts'
       - 'src/components/blocks/**'
@@ -60,6 +61,11 @@ jobs:
         env:
           THEOREM_TEST_REMOTE_DEPS: '1'
         run: bun test src/lib/blocks/app-dependencies.live.test.ts
+      - name: Type-check every library and example the capability records offer
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          THEOREM_TEST_REMOTE_DEPS: '1'
+        run: bun test src/lib/artifacts/capabilities/records.live.test.ts
       - name: Install Chromium
         id: browser
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
