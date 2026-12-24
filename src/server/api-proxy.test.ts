@@ -1,6 +1,8 @@
 // Real H3 request and iron-session cookie boundary; upstream is a named test
 // stand-in. Live Cloudflare and native server acceptance remain separate gates.
 import { afterAll, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { H3 } from 'nitro/h3'
 import { sealData, unsealData } from 'iron-session'
 import apiProxy from './api-proxy'
@@ -171,5 +173,56 @@ test('Files writes preserve bytes and preconditions and return content before th
     expect((await reader.read()).done).toBe(true)
   } finally {
     await reader.cancel()
+  }
+})
+
+test('Cloudflare Worker config routes pure proxyHandlers API prefixes directly to api-proxy', async () => {
+  const viteConfig = readFileSync(
+    resolve(import.meta.dir, '../../vite.config.ts'),
+    'utf8',
+  )
+  const prefixes = [
+    '/api/apps/v1/**',
+    '/api/pages/v1/**',
+    '/api/spaces/v1/**',
+    '/api/media/v1/**',
+    '/api/capabilities/v1/**',
+  ] as const
+  for (const prefix of prefixes) {
+    expect(viteConfig).toContain(
+      `'${prefix}': { handler: './src/server/api-proxy.ts' }`,
+    )
+  }
+
+  const cookie = await sealData(
+    {
+      accessToken: 'test-only-person-bearer',
+      scope:
+        'run:read run:write models:invoke graph:read graph:write agency:approve',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    },
+    { password },
+  )
+  const router = new H3()
+  for (const prefix of prefixes) router.all(prefix, apiProxy)
+  for (const path of [
+    '/api/apps/v1/artifacts/head',
+    '/api/pages/v1/list',
+    '/api/spaces/v1/list',
+    '/api/media/v1/assets/test',
+    '/api/capabilities/v1/status',
+  ]) {
+    let forwarded = ''
+    globalThis.fetch = (async (input) => {
+      forwarded = String(input)
+      return Response.json({ ok: true })
+    }) as typeof fetch
+    const response = await router.fetch(
+      new Request(`https://ui.test${path}`, {
+        headers: { cookie: `theorem_session=${cookie}` },
+      }),
+    )
+    expect(response.status).toBe(200)
+    expect(forwarded).toBe(`https://files-authority.test${path}`)
   }
 })

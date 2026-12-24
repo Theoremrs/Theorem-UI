@@ -641,11 +641,16 @@ const config = defineConfig({
         ...(cloudflare && {
           // Native requests must not boot the SSR router. The exact
           // dictation and terminal upgrade handlers below take precedence.
+          '/api/apps/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/capabilities/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/documents/v2/**': { handler: './src/server/api-proxy.ts' },
           '/api/chat/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/environment/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/media/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/pages/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/project-files/v1/**': { handler: './src/server/api-proxy.ts' },
+          '/api/spaces/v1/**': { handler: './src/server/api-proxy.ts' },
           '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy
