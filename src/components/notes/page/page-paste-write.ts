@@ -92,6 +92,29 @@ function liveOrder(page: PageDocument): string[] {
   return outline(page).ordered.map(([id]) => id).filter((id) => !blockView(page, id).trashed)
 }
 
+/**
+ * Takes the blocks `ids` (in reading order) out of the page. A block that holds blocks nobody selected leaves them
+ * standing: they move to the place it held, at its own depth, in their own order. A trashed block takes everything
+ * nested in it, so what stays is moved out first, deepest blocks first (a selected child is out before its parent).
+ */
+export function takeOut(session: PageSession, ids: readonly string[], after?: string | null): void {
+  let anchor = after ?? null
+  for (const id of [...ids].reverse()) {
+    const view = blockView(session.doc, id)
+    if (view.trashed) continue
+    const children = outline(session.doc).ordered
+      .map(([child]) => child)
+      .filter((child) => blockView(session.doc, child).parent === id && !blockView(session.doc, child).trashed)
+    for (const child of children) {
+      // Standing where the selection was: after `after` (what was pasted there), else where the block they were in stood.
+      if (anchor === null) session.moveBlock(child, view.parent, { at: 'before', block: id })
+      else session.moveBlock(child, blockView(session.doc, anchor).parent, { at: 'after', block: anchor })
+      if (anchor !== null) anchor = child
+    }
+    session.trashBlock(id)
+  }
+}
+
 /** A lone paragraph of plain words, which a paste into the middle of a line joins to its words. */
 function loneLine(specs: readonly BlockSpec[]): BlockSpec | null {
   const only = specs.length === 1 ? specs[0]! : undefined
@@ -117,14 +140,13 @@ export function pasteAcross(
       const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
       if (marked.length === 0) return
       const ids = order.slice(marked[0], marked.at(-1)! + 1)
-      const end = ids.at(-1)!
+      // What replaces them stands at the level of the first marked block (never inside one that is about to go).
+      const start = ids[0]!
       const created = insertBlockSpecsInSession(session, specs, doc.capabilities, {
-        parent: blockView(session.doc, end).parent,
-        after: end,
+        parent: blockView(session.doc, start).parent,
+        after: start,
       })
-      for (const id of ids) {
-        if (!blockView(session.doc, id).trashed) session.trashBlock(id)
-      }
+      takeOut(session, ids, created.at(-1) ?? null)
       last = created.at(-1) ?? null
       return
     }
@@ -133,9 +155,7 @@ export function pasteAcross(
     const first = blockView(session.doc, from.blockId)
     const lastView = blockView(session.doc, to.blockId)
     const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
-    for (const id of between) {
-      if (!blockView(session.doc, id).trashed) session.trashBlock(id)
-    }
+    takeOut(session, between)
     const at = Math.min(from.offset, first.text.length)
     if (first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
     const upto = Math.min(to.offset, lastView.text.length)
