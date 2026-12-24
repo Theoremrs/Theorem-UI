@@ -308,6 +308,101 @@ describe('paste over a range or marked blocks with nested blocks', () => {
     if (!('error' in p2)) expect(p2.anchor).toBe('H')
     expect(blockView(d2.session.doc, 'H2').trashed).toBe(false)
   })
+
+  test('4-level deep tree: pasteAcross/deleteAcross preserve unselected descendants in order and report exact anchor', () => {
+    const deep: Tree[] = [
+      { id: 'A', text: 'alpha' },
+      {
+        id: 'GP',
+        text: 'grandparent',
+        children: [
+          {
+            id: 'P1',
+            text: 'parent1',
+            children: [
+              { id: 'C1', text: 'child1', children: [{ id: 'G1', text: 'grand1' }, { id: 'G2', text: 'grand2' }] },
+              { id: 'C2', text: 'child2' },
+            ],
+          },
+          { id: 'P2', text: 'parent2' },
+        ],
+      },
+      { id: 'Z', text: 'zed' },
+    ]
+    const d1 = pageOf(deep)
+    const p1 = pasteAcross(d1.doc, { kind: 'blocks', ids: ['GP', 'C1'] }, [line('X1'), line('X2')])
+    expect('error' in p1).toBe(false)
+    if (!('error' in p1)) {
+      const liveRows = rows(d1.session)
+      expect(liveRows.map((r) => r.text)).toEqual(['alpha', 'X1', 'X2', 'grand1', 'grand2', 'child2', 'parent2', 'zed'])
+      // Returned anchor must be the last created block (`X2`), not `X1`.
+      expect(p1.anchor).toBe(liveRows[2]!.id)
+    }
+    expect(d1.session.undo()).toBe(true)
+    expect(rows(d1.session).map((r) => r.id)).toEqual(['A', 'GP', 'P1', 'C1', 'G1', 'G2', 'C2', 'P2', 'Z'])
+
+    const d2 = pageOf(deep)
+    const p2 = pasteAcross(
+      d2.doc,
+      { kind: 'range', from: { blockId: 'GP', offset: 2 }, to: { blockId: 'G1', offset: 6 } },
+      [line('X1'), line('X2')],
+    )
+    expect('error' in p2).toBe(false)
+    if (!('error' in p2)) {
+      const liveRows = rows(d2.session)
+      expect(liveRows.map((r) => r.text)).toEqual(['alpha', 'gr', 'X1', 'X2', 'grand2', 'child2', 'parent2', 'zed'])
+      expect(p2.anchor).toBe(liveRows[3]!.id)
+    }
+
+    const d3 = pageOf(deep)
+    expect('error' in pasteAcross(d3.doc, { kind: 'blocks', ids: ['A', 'GP'] }, [])).toBe(false)
+    expect(rows(d3.session).map((r) => r.id)).toEqual(['P1', 'C1', 'G1', 'G2', 'C2', 'P2', 'Z'])
+
+    // Deleting the last blocks on the page returns the preceding surviving block as anchor (`firstAt >= remaining.length`).
+    const d4 = pageOf(deep)
+    const p4 = deleteAcross(d4.doc, { kind: 'blocks', ids: ['P2', 'Z'] })
+    expect('error' in p4).toBe(false)
+    if (!('error' in p4)) expect(p4.anchor).toBe('C2')
+    expect(rows(d4.session).map((r) => r.id)).toEqual(['A', 'GP', 'P1', 'C1', 'G1', 'G2', 'C2'])
+  })
+
+  test('non-text endpoints (image, divider, table) work cleanly with pasteAcross and deleteAcross', () => {
+    const mixed: Tree[] = [
+      { id: 'A', text: 'alpha' },
+      { id: 'IMG', kind: 'image', text: '', attrs: { upload_id: 'up1' } },
+      { id: 'DIV', kind: 'divider', text: '' },
+      { id: 'TBL', kind: 'table', text: '', attrs: { rows: [['a', 'b']], with_headings: false } },
+      { id: 'B', text: 'beta' },
+    ]
+    const d1 = pageOf(mixed)
+    const p1 = pasteAcross(d1.doc, { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'IMG', offset: 0 } }, [line('X')])
+    expect('error' in p1).toBe(false)
+    expect(rows(d1.session).map((r) => `${blockView(d1.session.doc, r.id).kind}:${r.text}`)).toEqual([
+      'paragraph:al',
+      'paragraph:X',
+      'image:',
+      'divider:',
+      'table:',
+      'paragraph:beta',
+    ])
+
+    const d2 = pageOf(mixed)
+    const p2 = deleteAcross(d2.doc, { kind: 'range', from: { blockId: 'A', offset: 0 }, to: { blockId: 'IMG', offset: 0 } })
+    expect('error' in p2).toBe(false)
+    expect(rows(d2.session).map((r) => r.id)).toEqual(['IMG', 'DIV', 'TBL', 'B'])
+
+    const d3 = pageOf(mixed)
+    const p3 = deleteAcross(d3.doc, { kind: 'range', from: { blockId: 'IMG', offset: 0 }, to: { blockId: 'TBL', offset: 0 } })
+    expect('error' in p3).toBe(false)
+    if (!('error' in p3)) expect(p3.anchor).toBe('IMG')
+    expect(rows(d3.session).map((r) => r.id)).toEqual(['A', 'IMG', 'TBL', 'B'])
+
+    const d4 = pageOf(mixed)
+    const p4 = deleteAcross(d4.doc, { kind: 'range', from: { blockId: 'A', offset: 2 }, to: { blockId: 'B', offset: 2 } })
+    expect('error' in p4).toBe(false)
+    if (!('error' in p4)) expect(p4).toEqual({ anchor: 'A', offset: 2 })
+    expect(rows(d4.session).map((r) => `${r.id}:${r.text}`)).toEqual(['A:alta'])
+  })
 })
 
 // A small seeded generator, so a failure can be run again.

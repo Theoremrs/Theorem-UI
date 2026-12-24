@@ -143,4 +143,62 @@ describe('draw re-entrancy and history focus preservation', () => {
       expect(inEditor()).toBe(true)
     })
   }
+
+  test('if a tool throws inside draw(), drawing resets in finally and subsequent edits still flush cleanly', async () => {
+    const session = new PageSession(createPage('person'))
+    session.createBlock('p1', { kind: 'paragraph', text: 'hello' }, null, { at: 'last' })
+    session.closeGroup()
+
+    let reported: unknown
+    const holder = document.createElement('div')
+    document.body.append(holder)
+    mounted = await mountPage({
+      session,
+      holder,
+      EditorJS: EditorJS as unknown as EditorFactory,
+      capabilities,
+      onError: (e) => {
+        reported = e
+      },
+    })
+
+    const origInsert = mounted.editor.blocks.insert.bind(mounted.editor.blocks)
+    let shouldThrow = true
+    mounted.editor.blocks.insert = (...args: Parameters<typeof origInsert>) => {
+      if (shouldThrow) {
+        shouldThrow = false
+        throw new Error('simulated tool throw during draw')
+      }
+      return origInsert(...args)
+    }
+
+    session.createBlock('p2', { kind: 'paragraph', text: 'world' }, null, { at: 'after', block: 'p1' })
+    expect(reported).toBeInstanceOf(Error)
+
+    const editable = holder.querySelector<HTMLElement>('.ce-block[data-id="p1"] [contenteditable="true"]')!
+    editable.textContent = 'hello edited'
+    mounted.flush()
+    expect(blockView(session.doc, 'p1').text).toBe('hello edited')
+  })
+
+  test('legitimate edit immediately after draw() finishes is not dropped', async () => {
+    const session = new PageSession(createPage('person'))
+    session.createBlock('p1', { kind: 'paragraph', text: 'start' }, null, { at: 'last' })
+    session.closeGroup()
+    const holder = document.createElement('div')
+    document.body.append(holder)
+    mounted = await mountPage({
+      session,
+      holder,
+      EditorJS: EditorJS as unknown as EditorFactory,
+      capabilities,
+    })
+    session.batch('add', (s) => {
+      s.createBlock('p2', { kind: 'paragraph', text: 'second' }, null, { at: 'after', block: 'p1' })
+    })
+    const p2El = holder.querySelector<HTMLElement>('.ce-block[data-id="p2"] [contenteditable="true"]')!
+    p2El.textContent = 'second typed'
+    mounted.flush()
+    expect(blockView(session.doc, 'p2').text).toBe('second typed')
+  })
 })
