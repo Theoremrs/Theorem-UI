@@ -1,6 +1,7 @@
 // SOURCING: zod (the release service's `theorem.release-status/1` is parsed at the boundary), @tanstack/react-query (polling server state), @theoremharness/sdk TheoremError (so the shell's error helpers read these refusals too), as ./observe
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
+import { useState } from 'react'
 import { z } from 'zod'
 import { hasStatus } from './client'
 
@@ -209,4 +210,15 @@ export const releaseStatusQuery = () =>
     retry: false,
   })
 
-export const useReleaseStatus = () => useQuery(releaseStatusQuery())
+/** While nothing could be read yet, each new try clears the query's error. The last one stands until that try ends. */
+export function useReleaseStatus() {
+  const { data, error, isFetching, refetch } = useQuery(releaseStatusQuery())
+  const [last, setLast] = useState(error)
+  if (!isFetching && last !== error) setLast(error)
+  return {
+    data,
+    error: isFetching && !data ? last : error,
+    isFetching,
+    refetch,
+  }
+}

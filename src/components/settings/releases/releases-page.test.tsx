@@ -186,7 +186,10 @@ const status = {
   ],
 }
 
-async function show(node: React.ReactNode, answer: () => Response) {
+async function show(
+  node: React.ReactNode,
+  answer: () => Response | Promise<Response>,
+) {
   window.fetch = (async () => answer()) as unknown as typeof fetch
   const root = createRootRoute({ component: () => node })
   const router = createRouter({
@@ -419,6 +422,27 @@ test('Observe links to the page only for someone who may read it', async () => {
   await act(() => queries.refetchQueries())
   await waitFor(() => later.textContent.includes('did not answer'))
   expect(later.textContent).not.toContain('Not deployed')
+})
+
+test('a failure stays in view while the next read is under way', async () => {
+  for (const node of [<ReleasesPage />, <ReleasesSummary />]) {
+    let answer: () => Response | Promise<Response> = () => refusal(502)
+    const container = await show(node, () => answer())
+    await waitFor(() => container.textContent.includes('did not answer'))
+    let finish = (_: Response) => {}
+    answer = () => new Promise((done) => (finish = done))
+    await act(async () => {
+      void queries.refetchQueries()
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    expect(queries.isFetching()).toBe(1)
+    expect(container.textContent).toContain('did not answer')
+    expect(container.textContent).not.toContain('Reading the release service')
+    await act(async () => finish(Response.json(status)))
+    await waitFor(() => container.textContent.includes('Not deployed'))
+    expect(container.textContent).not.toContain('did not answer')
+    await cleanup()
+  }
 })
 
 test('Observe keeps its way in when the service stops answering', async () => {
