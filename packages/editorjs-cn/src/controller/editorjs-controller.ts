@@ -1738,7 +1738,7 @@ export class EditorJsController implements EditorController {
       )
     }
     const range = this.#domRange(chosen)
-    if (range === null) return false
+    if (range === null) return this.#focusNearest(chosen)
     const input = (
       range.startContainer.nodeType === 1
         ? (range.startContainer as Element)
@@ -1749,6 +1749,22 @@ export class EditorJsController implements EditorController {
     selection?.removeAllRanges()
     selection?.addRange(range)
     return true
+  }
+
+  /** The block a target names is gone or drawn again (an action replaced it): the caret goes to what is left. */
+  #focusNearest(target: SelectionTarget): boolean {
+    const id =
+      target.kind === 'caret'
+        ? target.at.blockId
+        : target.kind === 'range'
+          ? target.start.blockId
+          : target.blockIds[0]
+    const block = id === undefined ? null : this.#block(id)
+    if (block !== null) return this.#editor.caret.setToBlock(block, 'end')
+    const count = this.#editor.blocks.getBlocksCount()
+    if (count === 0) return false
+    const index = Math.min(Math.max(0, this.#editor.blocks.getCurrentBlockIndex()), count - 1)
+    return this.#editor.caret.setToBlock(index, 'end')
   }
 
   geometry(target?: SelectionTarget | null): DOMRect | null {

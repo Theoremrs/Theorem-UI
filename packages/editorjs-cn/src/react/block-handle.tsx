@@ -15,7 +15,7 @@ import type {
   CaretTarget,
   ExecuteResult,
 } from '../controller/types.ts'
-import { useActions, useEditorcn, useEditorState } from './context.tsx'
+import { useActions, useEditorcn, useEditorState, useMenuRun } from './context.tsx'
 import { ControlButton } from './control.tsx'
 import { format } from './labels.ts'
 import { MenuItems } from './menus.tsx'
@@ -110,7 +110,8 @@ interface Placement {
  * action, so the block keeps its identity.
  */
 export function BlockHandle() {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { controller, labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
   const editable = useEditorState((state) => state.editable)
   const focused = useEditorState((state) => state.focusedBlockId)
   const revision = useEditorState((state) => state.revision)
@@ -288,7 +289,7 @@ export function BlockHandle() {
         }}
       >
         {insertActions.length > 0 && (
-          <Menu.Root modal={false}>
+          <Menu.Root modal={false} onOpenChange={onOpenChange}>
             <Menu.Trigger
               render={
                 <ControlButton
@@ -307,6 +308,7 @@ export function BlockHandle() {
                 collisionPadding={8}
               >
                 <Menu.Popup
+                  finalFocus={finalFocus}
                   className="ec-popover ec-menu"
                   data-editorcn-chrome=""
                   aria-label={labels.addBlock}
@@ -320,7 +322,13 @@ export function BlockHandle() {
             </Menu.Portal>
           </Menu.Root>
         )}
-        <Menu.Root modal={false} onOpenChange={setMenuOpen}>
+        <Menu.Root
+          modal={false}
+          onOpenChange={(open) => {
+            onOpenChange(open)
+            setMenuOpen(open)
+          }}
+        >
           <Menu.Trigger
             render={
               <ControlButton
@@ -348,6 +356,7 @@ export function BlockHandle() {
               collisionPadding={8}
             >
               <Menu.Popup
+                finalFocus={finalFocus}
                 className="ec-popover ec-menu"
                 data-editorcn-chrome=""
                 aria-label={labels.blockActions}

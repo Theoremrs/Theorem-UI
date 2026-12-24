@@ -32,6 +32,20 @@ describe('reference Editor.js controller', () => {
     expect(warned.filter((line) => line.includes('no block with id'))).toEqual([])
   })
 
+  test('focus goes to the nearest block when the one it names is gone, so a menu action never leaves the caret nowhere', async () => {
+    mounted = await mount([paragraph('One'), paragraph('Two'), paragraph('Three')])
+    const { controller, editor, select } = mounted
+    select(1, 3)
+    const target = controller.captureSelection()
+    expect(target).not.toBeNull()
+    editor.blocks.delete(1)
+    await settle()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(controller.focus(target)).toBe(true)
+    const inside = document.getSelection()?.anchorNode
+    expect(inside === null || inside === undefined ? false : controller.root!.contains(inside)).toBe(true)
+  })
+
   test('a selection in a long page finds its block without making a handle for every block before it', async () => {
     mounted = await mount(Array.from({ length: 300 }, (_, index) => paragraph(`Line ${index}`)))
     const { controller, editor, select } = mounted

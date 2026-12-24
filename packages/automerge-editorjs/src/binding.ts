@@ -353,6 +353,23 @@ function normalizeSlice(slice: MountPageOptions['slice']): PageSliceSpec | undef
   return slice
 }
 
+/** The view the person last worked in: when the focus is on a button or nowhere, it answers undo and redo. */
+let active: { readonly holder: HTMLElement; readonly step: (step: 'undo' | 'redo') => void } | null = null
+
+/** Undo or redo, as a key says it (Mod+Z, Mod+Shift+Z, Mod+Y); null for any other key. */
+function historyKey(event: KeyboardEvent): 'undo' | 'redo' | null {
+  if (!(event.metaKey || event.ctrlKey)) return null
+  const key = event.key.toLowerCase()
+  if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) return 'redo'
+  return key === 'z' && !event.shiftKey ? 'undo' : null
+}
+
+/** A text field or another editor of its own, which undoes its own typing and not the page's. */
+function ownsHistory(target: EventTarget | null): boolean {
+  const element = target instanceof Element ? target : null
+  return element?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') != null
+}
+
 export async function mountPage(options: MountPageOptions): Promise<PageBinding> {
   const { session, holder, EditorJS } = options
   const undoPause = options.undoPauseMs ?? 1000
@@ -1000,6 +1017,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
    * page as it is then.
    */
   const redrawing = new Map<string, { again: boolean }>()
+  // What to do once the redraws that follow an undo or redo are over (put the caret back).
+  let afterRedraws: (() => void) | null = null
   function redraw(id: string): void {
     const running = redrawing.get(id)
     if (running !== undefined) {
@@ -1022,6 +1041,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         .finally(() => {
           if (!state.again) {
             redrawing.delete(id)
+            if (redrawing.size === 0 && afterRedraws !== null && !destroyed) {
+              const regain = afterRedraws
+              afterRedraws = null
+              regain()
+            }
             return
           }
           state.again = false
@@ -1382,19 +1406,70 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         }
       }
     }
-    const key = event.key.toLowerCase()
-    const redo = mod && ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey))
-    const undo = mod && key === 'z' && !event.shiftKey
-    if (!undo && !redo) return
+    const step = historyKey(event)
+    if (step === null) return
     event.preventDefault()
     event.stopPropagation()
-    flush(true)
-    const refusal = stepRefusal(sliceSpec, redo ? session.redoWriters() : session.undoWriters())
-    if (refusal !== null) options.onRefuse?.(refusal)
-    else if (redo) session.redo()
-    else session.undo()
+    stepHistory(step)
   }
   holder.addEventListener('keydown', onKey, true)
+  // Undo and redo are the page's wherever the focus is. A button a menu left the focus on, or nothing at all, has
+  // no undo of its own, so the browser undoes what it typed in an editor (its stack knows nothing of the page's
+  // steps, and what it undoes the page then takes for the person's own edit). The view the person last worked in
+  // answers the key; a text field of another kind keeps its own undo.
+  const view = { holder, step: stepHistory }
+  const onDocumentKey = (event: KeyboardEvent) => {
+    if (readOnly || destroyed || active !== view || event.defaultPrevented || event.isComposing) return
+    if (event.target instanceof Node && holder.contains(event.target)) return
+    const step = historyKey(event)
+    if (step === null || ownsHistory(event.target) || holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    stepHistory(step)
+  }
+  const doc = holder.ownerDocument
+  doc.addEventListener('keydown', onDocumentKey, true)
+  // The browser's own history input, from a menu, a context menu or a shake: the page's step, not its own.
+  const onHistoryInput = (event: InputEvent) => {
+    if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!readOnly) stepHistory(event.inputType === 'historyRedo' ? 'redo' : 'undo')
+  }
+  holder.addEventListener('beforeinput', onHistoryInput, true)
+  const markActive = () => {
+    active = view
+  }
+  holder.addEventListener('focusin', markActive, true)
+  holder.addEventListener('pointerdown', markActive, true)
+  function stepHistory(step: 'undo' | 'redo'): void {
+    flush(true)
+    const refusal = stepRefusal(sliceSpec, step === 'redo' ? session.redoWriters() : session.undoWriters())
+    if (refusal !== null) {
+      options.onRefuse?.(refusal)
+      return
+    }
+    const was = caretIn()
+    const from = blockOf(holder.ownerDocument.activeElement) ?? blockOf(holder.ownerDocument.getSelection()?.anchorNode ?? null)
+    if (step === 'redo') session.redo()
+    else session.undo()
+    // The redraw can take the caret with it (a block drawn again for its kind, a table drawn again): it goes back to
+    // the text it was in, or to the block it was in when that has no text of its own. A redraw that is still
+    // running (`update` resolves later) is waited for.
+    const regain = (): void => {
+      const focused = holder.ownerDocument.activeElement
+      const kept =
+        focused instanceof HTMLElement &&
+        holder.contains(focused) &&
+        (focused.isContentEditable || focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
+      if (kept) return
+      if (was !== null && setCaretAt(was.block, was.index)) return
+      const at = from === null || !known(from) ? -1 : editorOrder().indexOf(from)
+      if (at >= 0) editor.caret?.setToBlock(at)
+    }
+    regain()
+    afterRedraws = redrawing.size > 0 ? regain : null
+  }
   // A paragraph the browser is about to make by itself (a dictation, an autocorrect, an Android keyboard that
   // sends no Enter key) is Enter after all: Editor.js is given the Enter it would have had, and when it takes
   // it (splits the block) the browser's paragraph is not made. When nothing takes it, the browser's
@@ -1477,6 +1552,11 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     observer.disconnect()
     pending = []
     holder.removeEventListener('keydown', onKey, true)
+    doc.removeEventListener('keydown', onDocumentKey, true)
+    holder.removeEventListener('beforeinput', onHistoryInput, true)
+    holder.removeEventListener('focusin', markActive, true)
+    holder.removeEventListener('pointerdown', markActive, true)
+    if (active === view) active = null
     holder.removeEventListener('beforeinput', onBeforeInput, true)
     holder.removeEventListener('input', onInput)
     holder.removeEventListener('page-check', onCheck)
@@ -1522,6 +1602,37 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     throw error
   }
 
+  function caretIn(): { block: string; index: number } | null {
+    const selection = holder.ownerDocument.getSelection()
+    if (selection === null || selection.rangeCount === 0) return null
+    const block = blockOf(selection.getRangeAt(0).startContainer)
+    if (block === null || !known(block)) return null
+    const holderOf = blocks.getById(block)?.holder
+    const tool = toolOf(blockView(session.doc, block), hosted)
+    const site = holderOf === undefined ? null : siteOf(holderOf, tool)
+    if (site === null) return null
+    const index = site.surface !== null ? (site.surface.caret?.() ?? null) : caretOffset(site.element, tool)
+    return index === null ? null : { block, index }
+  }
+  function setCaretAt(block: string, index: number): boolean {
+    // Asked for an id it does not hold, Editor.js logs a warning: the view's own order is read first.
+    if (!known(block) || !editorOrder().includes(block)) return false
+    const holderOf = blocks.getById(block)?.holder
+    const tool = toolOf(blockView(session.doc, block), hosted)
+    const site = holderOf === undefined ? null : siteOf(holderOf, tool)
+    if (site === null) return false
+    const length = blockView(session.doc, block).text.length
+    const at = Math.max(0, Math.min(Math.trunc(index), length))
+    if (site.surface !== null) {
+      if (site.surface.setCaret === undefined) return false
+      site.surface.setCaret(at)
+      return true
+    }
+    site.element.focus({ preventScroll: true })
+    placeCaret(site.element, at, tool)
+    return true
+  }
+
   return {
     editor,
     flush: (flushOptions) => flush(true, flushOptions?.final === true),
@@ -1560,36 +1671,8 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       // Editor.js redrew every block from its own saved data: draw each from the page.
       reconcile(new Set(outline(session.doc).ordered.map(([id]) => id)), true)
     },
-    caret() {
-      const selection = holder.ownerDocument.getSelection()
-      if (selection === null || selection.rangeCount === 0) return null
-      const block = blockOf(selection.getRangeAt(0).startContainer)
-      if (block === null || !known(block)) return null
-      const holderOf = blocks.getById(block)?.holder
-      const tool = toolOf(blockView(session.doc, block), hosted)
-      const site = holderOf === undefined ? null : siteOf(holderOf, tool)
-      if (site === null) return null
-      const index = site.surface !== null ? (site.surface.caret?.() ?? null) : caretOffset(site.element, tool)
-      return index === null ? null : { block, index }
-    },
-    setCaret(block: string, index: number) {
-      // Asked for an id it does not hold, Editor.js logs a warning: the view's own order is read first.
-      if (!known(block) || !editorOrder().includes(block)) return false
-      const holderOf = blocks.getById(block)?.holder
-      const tool = toolOf(blockView(session.doc, block), hosted)
-      const site = holderOf === undefined ? null : siteOf(holderOf, tool)
-      if (site === null) return false
-      const length = blockView(session.doc, block).text.length
-      const at = Math.max(0, Math.min(Math.trunc(index), length))
-      if (site.surface !== null) {
-        if (site.surface.setCaret === undefined) return false
-        site.surface.setCaret(at)
-        return true
-      }
-      site.element.focus({ preventScroll: true })
-      placeCaret(site.element, at, tool)
-      return true
-    },
+    caret: caretIn,
+    setCaret: setCaretAt,
     isOpen,
     setOpen,
     destroy,

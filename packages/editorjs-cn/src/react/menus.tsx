@@ -2,7 +2,7 @@ import { Menu } from '@base-ui/react/menu'
 import { useCallback, type ReactNode } from 'react'
 
 import type { ActionDescriptor } from '../controller/types.ts'
-import { useActions, useEditorcn } from './context.tsx'
+import { useActions, useEditorcn, useMenuRun } from './context.tsx'
 import { ControlButton } from './control.tsx'
 
 const byGroup = (group: string) => (action: ActionDescriptor) =>
@@ -48,7 +48,8 @@ function MenuItems({
  * current type, or says the selection is mixed.
  */
 export function BlockTypeMenu({ className }: { readonly className?: string }) {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { controller, labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
   const actions = useActions(useCallback(byGroup('block'), []))
   if (actions.length === 0) return null
   const current = actions.filter((action) => action.pressed === 'on')
@@ -60,7 +61,7 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
         : labels.blockType
   const enabled = actions.some((action) => action.enabled)
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
         disabled={!enabled}
         render={
@@ -94,6 +95,7 @@ export function BlockTypeMenu({ className }: { readonly className?: string }) {
           collisionPadding={8}
         >
           <Menu.Popup
+            finalFocus={finalFocus}
             className="ec-popover ec-menu"
             data-editorcn-chrome=""
             aria-label={labels.blockType}
@@ -124,7 +126,8 @@ export function OverflowMenu({
   readonly label?: string
   readonly trigger?: ReactNode
 }) {
-  const { controller, labels, icons, container, run } = useEditorcn()
+  const { controller, labels, icons, container } = useEditorcn()
+  const { runFromMenu: run, onOpenChange, finalFocus } = useMenuRun()
   const filter = useCallback(
     (action: ActionDescriptor) =>
       groups.includes(action.group) && action.id !== 'move:to',
@@ -134,7 +137,7 @@ export function OverflowMenu({
   if (actions.length === 0) return null
   const name = label ?? labels.moreActions
   return (
-    <Menu.Root modal={false}>
+    <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Menu.Trigger
         render={
           <ControlButton
@@ -153,6 +156,7 @@ export function OverflowMenu({
           collisionPadding={8}
         >
           <Menu.Popup
+            finalFocus={finalFocus}
             className="ec-popover ec-menu"
             data-editorcn-chrome=""
             aria-label={name}

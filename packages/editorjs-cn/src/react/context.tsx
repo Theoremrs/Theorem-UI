@@ -158,6 +158,38 @@ export function useEditorState<T>(
   )
 }
 
+/**
+ * Running an action chosen in a menu: when it is done the caret is back in the editor, in the place the action
+ * left it (the block it moved, the one beside what it removed, the one it made). Without this the focus stays
+ * on the menu's button, or on nothing once the block that held it is gone, and the next key goes to the page
+ * body instead of the text. A menu closed without choosing keeps its own return of focus to its button.
+ */
+export function useMenuRun() {
+  const { controller, run } = useEditorcn()
+  const picked = useRef(false)
+  const runFromMenu = useCallback<EditorcnContextValue['run']>(
+    async (action, target, args) => {
+      picked.current = true
+      const result = await run(action, target, args)
+      if (controller.root?.isConnected === true) {
+        try {
+          // Where the owner says the selection is, else where the action was aimed (the block it changed).
+          controller.focus((result.status === 'accepted' ? result.selection : null) ?? target ?? undefined)
+        } catch {
+          // The action closed the editor (a block turned into a page of its own): nothing to give focus to.
+        }
+      }
+      return result
+    },
+    [controller, run],
+  )
+  const onOpenChange = useCallback((open: boolean) => {
+    if (open) picked.current = false
+  }, [])
+  const finalFocus = useCallback(() => !picked.current, [])
+  return { runFromMenu, onOpenChange, finalFocus }
+}
+
 const actionsCache = new WeakMap<EditorState, readonly ActionDescriptor[]>()
 
 function sameActions(
