@@ -67,7 +67,9 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
     await waitFor(() => deck.querySelector('section.present')?.textContent.includes('Second slide.'))
     await act(async () => useSlidesPrefs.getState().setEditable(true))
     const editor = await waitFor(() => deck.querySelector<HTMLElement>('[aria-label="Slide editor"]'))
-    await waitFor(() => editor.querySelector('[contenteditable="true"]'))
+    await waitFor(() =>
+      editor.querySelector('.note-engine__holder:not([inert]) [contenteditable="true"]'),
+    )
     expect(editor.textContent).toContain('Second slide.')
     expect(editor.textContent).not.toContain('bold')
     // The block handle never goes left of the editor: it has a gutter to stand in, not the first letters.
@@ -105,6 +107,37 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
     await waitFor(() => deck.querySelector('section.present')?.textContent.includes('Second slide, edited.'))
     expect(deck.querySelector('[aria-label="Slide editor"]')).not.toBeNull()
     expect(deck.querySelector('section.present')?.textContent).not.toContain('Fresh.')
+  } finally {
+    restore()
+  }
+}, 30000)
+
+test('reopening a presentation starts read-only by default and keeps back-navigation arrows visible', async () => {
+  const restore = fakeVault({ talk: MD }, { pages: true }).install()
+  try {
+    const first = await present()
+    const controls = first.deck.querySelector<HTMLElement>('.controls')
+    expect(controls?.getAttribute('data-controls-back-arrows')).toBe('visible')
+
+    const editBtn = await waitFor(() =>
+      first.deck.querySelector<HTMLButtonElement>('button[aria-pressed]'),
+    )
+    expect(editBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => editBtn.click())
+    await waitFor(() => first.deck.querySelector('[aria-label="Slide editor"]'))
+    expect(editBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Close presentation and open a new one: must start read-only again so clicking Edit slides turns editing ON.
+    cleanup()
+    await closeEngineDocuments()
+    const second = await present()
+    const editBtn2 = await waitFor(() =>
+      second.deck.querySelector<HTMLButtonElement>('button[aria-pressed]'),
+    )
+    expect(editBtn2.getAttribute('aria-pressed')).toBe('false')
+    expect(second.deck.querySelector('[aria-label="Slide editor"]')).toBeNull()
+    await act(async () => editBtn2.click())
+    await waitFor(() => second.deck.querySelector('[aria-label="Slide editor"]'))
   } finally {
     restore()
   }

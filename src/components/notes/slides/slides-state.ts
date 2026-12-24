@@ -31,6 +31,10 @@ export const useSlidesPrefs = create<SlidesPrefs>()(
       leftAt: (documentId, slide) =>
         set((s) => ({ last: { ...s.last, [documentId]: slide } })),
     }),
-    { name: 'theorem-ui:notes-slides' },
+    {
+      name: 'theorem-ui:notes-slides',
+      // Presenting always starts read-only by default; only the last slide position persists per note.
+      partialize: (state) => ({ last: state.last }),
+    },
   ),
 )

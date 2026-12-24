@@ -1,7 +1,7 @@
 // SOURCING: reveal.js 6.0.2 (the deck: slides, arrow-key and touch navigation, fragments, progress), react-markdown with remark-gfm (a slide's Markdown as the page's own elements), @tanstack/react-query through useNote, and the page editor on the slide in view (an edit made on a slide is an edit of the note's page). Capacities' presentation mode, docs.capacities.io/reference/presentation-mode.
 import Reveal from 'reveal.js'
 import 'reveal.js/reveal.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Button } from '@/components/ui/button'
@@ -66,6 +66,12 @@ export function SlideDeck({
     }
   })
 
+  // Presenting stays read-only by default every time a deck opens or closes.
+  useLayoutEffect(() => {
+    useSlidesPrefs.getState().setEditable(false)
+    return () => useSlidesPrefs.getState().setEditable(false)
+  }, [documentId])
+
   useEffect(() => {
     const element = root.current
     if (!element || !ready) return
@@ -74,6 +80,8 @@ export function SlideDeck({
       hash: false,
       history: false,
       controls: true,
+      // Reveal's default 'faded' dims enabled back arrows to opacity 0.3 (< 3:1 contrast); keep them visible.
+      controlsBackArrows: 'visible',
       progress: true,
       transition: 'slide',
       // Escape leaves the presentation rather than opening reveal's overview.
