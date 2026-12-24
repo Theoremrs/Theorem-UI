@@ -275,7 +275,7 @@ function InterfaceEditor({ session, record }: { session: Session; record: string
 
   return (
     // The composer and the activity bar float over the foot of this panel, so its last control can scroll clear of them.
-    <div data-slot="interface-panel" className="flex min-w-0 flex-col pb-56">
+    <div data-slot="interface-panel" className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-separator px-3 py-2">
         <div role="group" aria-label="What a press does" className="flex gap-1">
           {(['use', 'design'] as const).map((one) => (

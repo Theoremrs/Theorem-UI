@@ -7,7 +7,7 @@ import { Component, Suspense, lazy, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { SidebarContent } from '@/components/coss/sidebar'
-import { Section } from '@/components/program/section'
+import { Section, UnderMessageBox } from '@/components/program/section'
 import { Button } from '@/components/ui/button'
 import { CHROMES, REGION_WORDS, newChrome, placeRegion, regionsIn, useChromeLayout } from '@/lib/studio/chrome'
 import type { ChromeOf } from '@/lib/studio/chrome'
@@ -136,6 +136,7 @@ function OwnPanel({ of, parts, base, held }: { of: ChromeOf; parts: HostParts; b
           )}
         </Kept>
         {arranging && <Arranging session={session} parts={parts} />}
+        <UnderMessageBox />
       </SidebarContent>
     </>
   )
@@ -150,7 +151,7 @@ function Arranging({ session, parts }: { session: Session; parts: HostParts }) {
   const placed = regionsIn(held)
   const missing = HOST_REGIONS.filter((region) => region in parts && !placed.has(region))
   return (
-    <div className="flex flex-col border-t border-separator pb-56">
+    <div className="flex flex-col border-t border-separator">
       <div className="flex flex-wrap items-center gap-1 px-3 py-2">
         <Button size="sm" variant="ghost" disabled={!past.length} onClick={session.undo}>
           Undo

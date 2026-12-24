@@ -44,7 +44,7 @@ import { NodeInspector } from './node-inspector'
 import { ProgramCanvas } from './program-canvas'
 import { ProgramHeader } from './program-header'
 import { RunRail } from './run-rail'
-import { Section, ToolError } from './section'
+import { Section, ToolError, UnderMessageBox } from './section'
 
 /** Loaded when its tab is opened: a graph without an interface fetches nothing of it. */
 const InterfacePanel = lazy(() =>
@@ -445,6 +445,7 @@ function SidePanel() {
                   Use my own panel
                 </Button>
               </Section>
+              <UnderMessageBox />
             </SidebarContent>
           </TabsPanel>
         )}
