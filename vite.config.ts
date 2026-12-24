@@ -182,7 +182,8 @@ const designCanvasServerStub: Plugin = {
   enforce: 'pre',
   applyToEnvironment: (environment) => environment.name !== 'client',
   resolveId(id) {
-    if (id.includes('/src/op-studio-wasm/')) return '\0theorem:design-canvas-file'
+    // Named from where the glob is written, so relative.
+    if (/\/op-studio-wasm\//.test(id)) return '\0theorem:design-canvas-file'
   },
   load(id) {
     if (id === '\0theorem:design-canvas-file') return `export default ''\n`
