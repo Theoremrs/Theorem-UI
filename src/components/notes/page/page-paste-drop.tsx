@@ -37,6 +37,7 @@ import {
   pasteLink,
   placeMarkdownFile,
   placeUploaded,
+  specsEditorJs,
   specsHtml,
   specsPlainText,
   writeUploaded,
@@ -431,6 +432,7 @@ export function usePagePasteDrop({
         if (encoded !== null) clipboardData.setData(COPIED_TYPE, encoded)
         clipboardData.setData('text/plain', specsPlainText(specs))
         clipboardData.setData('text/html', specsHtml(specs))
+        clipboardData.setData('application/x-editor-js', specsEditorJs(specs))
       }
       stop()
       setPasteError(undefined)

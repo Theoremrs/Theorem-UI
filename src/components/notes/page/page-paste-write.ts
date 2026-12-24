@@ -4,8 +4,8 @@
 //
 // What a paste or a drop writes into the page. Every function answers with what happened, never throws for
 // a refusal, so the caller can show the owner's reason; none of them touches an event or a React state.
-import { blockView, marksOf, outline } from '@theorem/automerge-editorjs'
-import type { PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
+import { blockView, marksOf, outline, toHtml } from '@theorem/automerge-editorjs'
+import type { MarkSpan, PageCapabilities, PageDocument, PageSession } from '@theorem/automerge-editorjs'
 import type { Across, PasteDecision } from './page-paste-plan'
 import { importNoteBlocks } from '@/lib/pages/note-markdown'
 import { newBlockId } from '@/lib/pages/markdown-blocks'
@@ -265,9 +265,6 @@ function flattenSpecs(specs: readonly BlockSpec[], out: BlockSpec[] = []): Block
   return out
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
 /** Plain text representation of copied block specs, for external clipboard consumers. */
 export function specsPlainText(specs: readonly BlockSpec[]): string {
   return flattenSpecs(specs)
@@ -275,11 +272,28 @@ export function specsPlainText(specs: readonly BlockSpec[]): string {
     .join('\n\n')
 }
 
-/** Simple HTML representation of copied block specs, for external clipboard consumers. */
+const specMarks = (spec: BlockSpec): MarkSpan[] =>
+  (spec.marks ?? []).flatMap((mark) =>
+    mark.end > mark.start && (typeof mark.value === 'string' || mark.value === true)
+      ? [{ start: mark.start, end: mark.end, name: mark.mark, value: mark.value }]
+      : [],
+  )
+
+/** Formatted HTML representation of copied block specs, preserving inline marks for external clipboard consumers. */
 export function specsHtml(specs: readonly BlockSpec[]): string {
   return flattenSpecs(specs)
-    .map((spec) => `<p>${escapeHtml(spec.text).replace(/\n/g, '<br>')}</p>`)
+    .map((spec) => `<p>${toHtml(spec.text, specMarks(spec))}</p>`)
     .join('')
+}
+
+/** Minimal Editor.js clipboard payload so consumers inspecting `application/x-editor-js` see the cut blocks. */
+export function specsEditorJs(specs: readonly BlockSpec[]): string {
+  return JSON.stringify(
+    flattenSpecs(specs).map((spec) => ({
+      tool: 'paragraph',
+      data: { text: toHtml(spec.text, specMarks(spec)) },
+    })),
+  )
 }
 
 /** A Markdown file, imported as blocks after `anchor`; nothing to do for an empty one. */
