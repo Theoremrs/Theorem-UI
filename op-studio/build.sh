@@ -62,4 +62,5 @@ cp "$src/crates/op-host-native/assets/Roboto-Regular.ttf" "$out/fonts/Roboto-Reg
 cp "$src/crates/op-editor-ui/assets/iconify-catalog-core.json" "$out/iconify-catalog-core.json"
 cp "$src/LICENSE" "$out/LICENSE-op-studio.txt"
 cp "$src/packaging/shared/fonts/OFL-Inter.txt" "$out/fonts/OFL-Inter.txt"
+node "$here/op-studio/crate-notices.mjs" "$src" "$out/THIRD_PARTY_CRATES.txt"
 ls -l "$out" "$out/fonts"

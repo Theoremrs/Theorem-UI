@@ -126,5 +126,39 @@ it came under. Packages installed from a registry carry their own licences in
 - Handed to it with their licences: Inter (SIL OFL 1.1, Copyright 2020 The Inter
   Project Authors), Roboto (Apache-2.0, Copyright 2011 Google Inc.), and its catalog
   of Lucide (ISC) and Feather (MIT) icons.
-- Before a release ships the build, the notices of the Rust crates linked into it
-  have to be gathered and put beside it. That has not been done.
+- Rust crates linked into the `wasm32-unknown-unknown` build of
+  `op-host-web --features portable-editor` (243 crates in the resolved normal
+  runtime closure: 30 MIT workspace crates from OP Studio and Jian plus 213
+  external crates; dev-dependencies, build-dependencies, and host-side
+  proc-macros excluded; no GPL, LGPL, or AGPL crates):
+  - One crate is weak-copyleft (`MPL-2.0`) and used unmodified: `option-ext`
+    0.2.0 (repository https://github.com/soc/option-ext). Its exact published
+    source is at https://crates.io/crates/option-ext/0.2.0; the MPL-2.0 text is
+    at https://mozilla.org/MPL/2.0/.
+  - Compound and non-MIT/Apache permissive crates in that closure: `encoding_rs`
+    0.8.35 (`(Apache-2.0 OR MIT) AND BSD-3-Clause`,
+    https://github.com/hsivonen/encoding_rs), `unicode-ident` 1.0.24
+    (`(MIT OR Apache-2.0) AND Unicode-3.0`,
+    https://github.com/dtolnay/unicode-ident), `ryu` 1.0.23
+    (`Apache-2.0 OR BSL-1.0`, https://github.com/dtolnay/ryu), `blake3` 1.8.5
+    (`CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception`,
+    https://github.com/BLAKE3-team/BLAKE3), `constant_time_eq` 0.4.2
+    (`CC0-1.0 OR MIT-0 OR Apache-2.0`,
+    https://github.com/cesarb/constant_time_eq), `hexf-parse` 0.2.1 (`CC0-1.0`,
+    https://github.com/lifthrasiir/hexf), `adler2` 2.0.1
+    (`0BSD OR MIT OR Apache-2.0`, https://github.com/oyvindln/adler2),
+    `arrayref` 0.3.9 (`BSD-2-Clause`, https://github.com/droundy/arrayref),
+    `zerocopy` 0.8.48 (`BSD-2-Clause OR Apache-2.0 OR MIT`,
+    https://github.com/google/zerocopy), `deunicode` 1.6.2, `pp-rs` 0.2.1 and
+    `subtle` 2.6.1 (`BSD-3-Clause`), `moxcms` 0.8.1 and `pxfm` 0.1.29
+    (`BSD-3-Clause OR Apache-2.0`), `foldhash` 0.2.0 and `slotmap` 1.1.1
+    (`Zlib`), `bytemuck` 1.25.0, `glow` 0.17.0, `miniz_oxide` 0.8.9,
+    `raw-window-handle` 0.6.2, `zune-core` 0.5.1 and `zune-jpeg` 0.5.15
+    (`MIT`/`Apache-2.0`/`Zlib`), `aho-corasick` 1.1.4, `byteorder` 1.5.0,
+    `byteorder-lite` 0.1.0, `memchr` 2.8.0 and `termcolor` 1.4.1
+    (`Unlicense OR MIT`), and 19 ICU4X crates (`Unicode-3.0`,
+    https://github.com/unicode-org/icu4x). All remaining crates are `MIT`,
+    `Apache-2.0`, or `MIT OR Apache-2.0`.
+  - `op-studio/build.sh` generates the complete per-crate notice list into
+    `THIRD_PARTY_CRATES.txt` beside `editor.wasm` via
+    `op-studio/crate-notices.mjs` from `cargo metadata`.
