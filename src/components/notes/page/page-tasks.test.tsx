@@ -360,4 +360,65 @@ describe('converting a line to a task', () => {
     })
     expect(blockView(editor.page(), 'p1').text).toBe('original line extra')
   })
+
+  test('overlapping Convert to task requests cancel LIFO on Cmd+Z and clean up created tasks', async () => {
+    const resolvers: Array<(id: string) => void> = []
+    const deleted: string[] = []
+    const base = A.change(createPage('seed'), (doc) => {
+      createBlock(doc, 'p1', { kind: 'paragraph', text: 'task one' }, null, { at: 'last' })
+      createBlock(doc, 'p2', { kind: 'paragraph', text: 'task two' }, null, { at: 'last' })
+    })
+    const { editor, container } = await mount(base, {
+      createTask: () =>
+        new Promise<string>((resolve) => {
+          resolvers.push(resolve)
+        }),
+      deleteTask: async (id: string) => {
+        deleted.push(id)
+      },
+    })
+    const p1El = container.querySelector<HTMLElement>('.ce-block[data-id="p1"] [contenteditable="true"]')!
+    p1El.focus()
+
+    const c1 = editor.controller.execute({
+      action: 'structure:convert-to-task',
+      target: {
+        kind: 'caret',
+        documentId: DOCUMENT,
+        revision: editor.controller.getState().revision,
+        unit: 'utf16',
+        at: { blockId: 'p1', offset: 0 },
+      },
+    })
+    const c2 = editor.controller.execute({
+      action: 'structure:convert-to-task',
+      target: {
+        kind: 'caret',
+        documentId: DOCUMENT,
+        revision: editor.controller.getState().revision,
+        unit: 'utf16',
+        at: { blockId: 'p2', offset: 0 },
+      },
+    })
+    await waitFor(() => (resolvers.length === 2 ? true : null))
+
+    // Two Cmd+Z presses cancel both pending conversions LIFO without undoing page edits.
+    await act(async () => {
+      p1El.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }))
+      p1El.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }))
+    })
+
+    let r1!: { status: string }
+    let r2!: { status: string }
+    await act(async () => {
+      resolvers[0]!('created-1')
+      resolvers[1]!('created-2')
+      ;[r1, r2] = await Promise.all([c1, c2])
+    })
+    expect(r1.status).toBe('refused')
+    expect(r2.status).toBe('refused')
+    expect(blockView(editor.page(), 'p1').kind).toBe('paragraph')
+    expect(blockView(editor.page(), 'p2').kind).toBe('paragraph')
+    expect(deleted.sort()).toEqual(['created-1', 'created-2'])
+  })
 })

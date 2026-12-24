@@ -43,7 +43,8 @@ export interface TaskDeps {
     title: string
     checked: boolean
     source: string
-  }) => Promise<void>
+  }) => Promise<string | void>
+  readonly deleteTask?: (taskId: string) => Promise<void>
   readonly toggleTask?: (task: TaskView, nextDone: boolean) => Promise<void>
   readonly openTask?: (task: TaskView) => void
   /** Points a task at the block's new home, `source` being `sourceRef(document, block)`. */
@@ -394,8 +395,8 @@ async function createTaskFor(
   const source = sourceRef(documentId, plan.itemId)
   const title = plan.text || 'Untitled task'
   if (latest.deps?.createTask) {
-    await latest.deps.createTask({ title, checked: plan.checked, source })
-    return {}
+    const createdId = await latest.deps.createTask({ title, checked: plan.checked, source })
+    return typeof createdId === 'string' ? { createdId } : {}
   }
   const type = latest.type
   if (!type) {
@@ -458,16 +459,19 @@ function useConvertToTask({
   latest: RefObject<TaskLatest>
   setTaskError: (message: string | undefined) => void
 }): ActionContribution {
-  const inFlight = useRef<{ cancelled: boolean } | null>(null)
+  const inFlight = useRef<Array<{ cancelled: boolean }>>([])
 
   useEffect(() => {
     const holder = holderRef.current
     if (!holder) return
     const onBeforeUndo = (event: Event) => {
-      const pending = inFlight.current
-      if (pending !== null && !pending.cancelled) {
-        pending.cancelled = true
-        event.preventDefault()
+      for (let i = inFlight.current.length - 1; i >= 0; i -= 1) {
+        const pending = inFlight.current[i]!
+        if (!pending.cancelled) {
+          pending.cancelled = true
+          event.preventDefault()
+          return
+        }
       }
     }
     holder.addEventListener('page-before-undo', onBeforeUndo)
@@ -494,7 +498,7 @@ function useConvertToTask({
         const snapshot = { blockId: loc.blockId, kind: before.kind, text: before.text }
         const plan = planTaskLine(before, loc.offset)
         const token = { cancelled: false }
-        inFlight.current = token
+        inFlight.current.push(token)
         setTaskError(undefined)
         let createdId: string | undefined
         try {
@@ -506,11 +510,15 @@ function useConvertToTask({
           setTaskError(message)
           return { status: 'refused', reason: 'unsupported', message }
         } finally {
-          if (inFlight.current === token) inFlight.current = null
+          const idx = inFlight.current.indexOf(token)
+          if (idx >= 0) inFlight.current.splice(idx, 1)
         }
 
         const cleanupTask = () => {
-          if (createdId !== undefined && latest.current.type) {
+          if (createdId === undefined) return
+          if (latest.current.deps?.deleteTask) {
+            void latest.current.deps.deleteTask(createdId).catch(() => undefined)
+          } else if (latest.current.type) {
             void latest.current.deleteRecords.mutateAsync([createdId]).catch(() => undefined)
           }
         }
