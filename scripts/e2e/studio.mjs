@@ -12,6 +12,7 @@
 // run, point and compare call the app's own modules by their source, so they need the dev server.
 // native and away need the engine's Graphene worker and a drawing: GRAPHITE_FILE=<a .graphite>. away takes that
 // worker from the engine and starts it again, so it wants a stack to itself, named by STACK_FILE.
+// schema wants the same drawing with one input reshaped as well: SCHEMA_FILE=<a .graphite>.
 // canvas needs the editor, staged by op-studio/build.sh. dense times frames, so it wants a quiet machine.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +20,7 @@ import { DESKTOP, SHOTS, check, finish, open, shot } from './media-lib.mjs'
 import { ORIGIN, saveCanvas, saveQuickProgram, session } from './studio-lib.mjs'
 
 const wanted = new Set(process.argv.slice(2))
-const OWN = new Set(['native', 'away', 'canvas', 'dense'])
+const OWN = new Set(['native', 'schema', 'away', 'canvas', 'dense'])
 const part = (name) => (wanted.size === 0 ? !OWN.has(name) : wanted.has(name))
 
 const at = await session()
@@ -377,6 +378,8 @@ if (part('compare')) {
   check('S20 two versions stand beside the original', a.outcome === 'applied' && b.outcome === 'applied', JSON.stringify([a, b]).slice(0, 300))
   const review = page.getByRole('region', { name: 'Compare versions' })
   await review.getByRole('radio', { name: 'Original' }).click()
+  // Drawn a moment after it is chosen, and later on a busy machine.
+  await field('Value').waitFor({ timeout: 10_000 }).catch(() => {})
   check('S20 the original is still what it was', (await field('Value').count()) === 1)
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
@@ -1116,6 +1119,56 @@ if (part('native')) {
     await page.waitForFunction((digest) => [...document.querySelectorAll('[data-slot=studio-region] figure')].some((one) => one.dataset.digest === digest && !('look' in one.dataset)), look.digest, { timeout: 60_000 })
     check('S09 restored from the page: the same picture and inputs, as a new revision', JSON.stringify(differs(await inspect())) === JSON.stringify([[dune, String(wanted)]]) && (await inspect()).headRevision !== head)
   }
+}
+
+if (part('schema')) {
+  // SCHEMA_FILE is the same drawing with one bound input, Dune 3 Y, in another shape.
+  const { name, ask, inspect, start, dune, wanted } = await addDrawing()
+  await tool('Save').click()
+  await isSaved()
+  const archiveBase64 = readFileSync(process.env.SCHEMA_FILE).toString('base64')
+  const replaced = await ask('replace', { baseRevision: start.headRevision, archiveBase64, invocationKey: crypto.randomUUID(), output: { format: 'png', width: 600 } })
+  let changed = name
+  if (replaced.status < 300) check('S09 the drawing itself is given another shape, as a new revision', replaced.value.previousRevision === start.headRevision, JSON.stringify(replaced.value.otherChanges))
+  else {
+    // An engine that cannot do that takes the reshaped drawing as a document of its own, and
+    // the binding made on the first one, its fingerprint untouched, is pointed at it.
+    console.log(`GAP  S09 a drawing replaced in place  ${replaced.status} ${replaced.value.code ?? JSON.stringify(replaced.value).slice(0, 120)}`)
+    changed = `${name}-reshaped`
+    const added = await at.post('/api/apps/v1/artifacts/graphene/documents', { documentId: changed, archiveBase64, invocationKey: crypto.randomUUID() })
+    check('S09 the reshaped drawing is taken in', added.status < 300, `${added.status}`)
+    await tool('Design').click()
+    await panel.getByRole('list', { name: 'Layers' }).getByRole('button', { name: 'Value Words', exact: true }).first().click()
+    await panel.getByRole('textbox', { name: 'Words' }).fill('First number')
+    await panel.getByRole('textbox', { name: 'Words' }).blur()
+    await page.waitForTimeout(800)
+    await page.evaluate(([name, changed]) => {
+      const [key, text] = Object.entries(localStorage).find(([key]) => key.startsWith('theorem.studio.draft.'))
+      localStorage.setItem(key, text.replaceAll(`"${name}"`, `"${changed}"`))
+    }, [name, changed])
+    await page.reload()
+    await page.getByRole('tab', { name: 'Interface' }).click()
+  }
+  const there = async () => (await at.post('/api/apps/v1/artifacts/graphene/inspect', { documentId: changed })).value
+  const reshaped = await there()
+  const shapes = (one) => new Map(one.inputs.map((input) => [`${input.nodeId}/${input.inputIndex}`, input.schema]))
+  const moved = [...shapes(reshaped)].filter(([key, schema]) => shapes(start).get(key) !== schema).map(([key]) => key)
+  check('S09 that input alone has another shape, in Graphene’s own reading', JSON.stringify(moved) === JSON.stringify([dune]) && reshaped.inputs.length === start.inputs.length, JSON.stringify(moved))
+  await region.getByText('This input changed shape since it was bound.').waitFor({ timeout: 60_000 })
+  check('S09 the control that was bound to it cannot be set, and nothing is bound in its place', (await field('Dune 3 Y').count()) === 0 && (await there()).headRevision === reshaped.headRevision)
+  await shot(page, 'studio-27-reshaped')
+  if ((await panel.getByLabel(/Find an input among/).count()) === 0) await tool('Design').click()
+  await panel.getByLabel(/Find an input among/).fill('dune 3')
+  const again = panel.getByRole('button', { name: /^Bind again Dune 3 / })
+  await again.waitFor()
+  await shot(page, 'studio-28-bind-again')
+  await again.click()
+  await tool('Use').click()
+  await set('Dune 3 Y', wanted)
+  await applyLook()
+  const now = valuesOf(await there())
+  const differs = [...now].filter(([key, value]) => valuesOf(reshaped).get(key) !== value)
+  check('S09 bound again by hand, the same control writes that one input and no other', JSON.stringify(differs) === JSON.stringify([[dune, String(wanted)]]), JSON.stringify(differs))
 }
 
 if (part('away')) {
