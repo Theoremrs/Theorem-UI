@@ -18,6 +18,18 @@ import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
 
 const lifeKey = (...parts: Array<string>) => ['life', ...parts]
+/** A missing tool stays missing, so it is said at once. Other failures retry. */
+const retry = (failures: number, error: Error) =>
+  !isMissingTool(error) && failures < 3
+
+/** One connection per host: the server replaces one saved under the same name. */
+const connectionName = (hostBase: string) =>
+  URL.canParse(hostBase) ? new URL(hostBase).hostname.replaceAll('.', '-') : ''
+
+/** Clears what earlier calls answered. One still running keeps its outcome. */
+const clear = (...calls: Array<{ isPending: boolean; reset: () => void }>) => {
+  for (const call of calls) if (!call.isPending) call.reset()
+}
 
 type Alias = {
   address?: string
@@ -45,7 +57,7 @@ type Grant = {
   source: string
   status: string
   scopes: Array<string>
-  stored_at: string
+  stored_at: string | null
   share_with_workspace?: boolean
 }
 type AgentIdentity = { agent_name: string; user_display_name: string }
@@ -63,6 +75,7 @@ type JmapConnection = {
   connection_id: string
   host_base: string
   mailbox_ids: Array<string>
+  share_with_workspace?: boolean
   last_sync_at_ms?: number | null
   last_status?: string | null
 }
@@ -105,6 +118,7 @@ function useLifeMutation<TArgs, TData = unknown>(
 function Aliases({ userSlug }: { userSlug: string }) {
   const aliases = useQuery({
     queryKey: lifeKey('aliases'),
+    retry,
     queryFn: () =>
       callTool<{ domain: string; aliases: Array<Alias> }>('life_aliases', {
         user_slug: userSlug,
@@ -183,6 +197,7 @@ function Aliases({ userSlug }: { userSlug: string }) {
 function Arrivals() {
   const log = useQuery({
     queryKey: lifeKey('gate'),
+    retry,
     queryFn: () =>
       callTool<{
         entries: Array<GateEntry>
@@ -224,6 +239,7 @@ function Arrivals() {
 function Identity() {
   const identity = useQuery({
     queryKey: lifeKey('identity'),
+    retry,
     queryFn: () =>
       callTool<{ identity: AgentIdentity | null }>('life_agent_identity', {}),
   })
@@ -296,6 +312,7 @@ function Identity() {
 function Outbound() {
   const log = useQuery({
     queryKey: lifeKey('outbound'),
+    retry,
     queryFn: () =>
       callTool<{ entries: Array<SendEntry> }>('life_outbound_log', {
         limit: 50,
@@ -303,6 +320,7 @@ function Outbound() {
   })
   const templates = useQuery({
     queryKey: lifeKey('templates'),
+    retry,
     queryFn: () =>
       callTool<{ templates: Array<string> }>('life_outbound_templates', {}),
   })
@@ -324,7 +342,8 @@ function Outbound() {
   // What the last send answered is about the draft as it was then.
   const edit = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
-    send.reset()
+    // A send still in flight keeps its button held and reports when it lands.
+    if (!send.isPending) send.reset()
   }
   const change =
     (field: keyof typeof draft) => (event: { target: { value: string } }) =>
@@ -385,7 +404,11 @@ function Outbound() {
         </Alert>
       )}
       <ToolError error={send.error} />
-      <ToolError error={log.error} />
+      {/* Only the list of what was sent. Sending answers for itself above. */}
+      <ToolError
+        error={log.error}
+        missing="The list of sent messages is not available on this server."
+      />
       <ul className="flex flex-col gap-1.5">
         {log.data?.entries.map((entry) => (
           <li key={entry.row_id}>
@@ -405,6 +428,7 @@ function Outbound() {
 function Inboxes() {
   const grants = useQuery({
     queryKey: lifeKey('grants'),
+    retry,
     queryFn: () => callTool<{ grants: Array<Grant> }>('life_grants', {}),
   })
   const connectors = useQuery({
@@ -441,9 +465,12 @@ function Inboxes() {
     [lifeKey('grants')],
   )
   const sync = useLifeMutation(
-    (source: string) => callTool('life_sync_inbox', { source }),
+    (source: string) =>
+      callTool<{ auth_error?: string | null }>('life_sync_inbox', { source }),
     [lifeKey('gate'), lifeKey('grants')],
   )
+  // Allow and Revoke change the same permission, so one runs at a time.
+  const changing = allow.isPending || revoke.isPending
   return (
     <Section title="Inboxes" Mark={Icon.Mail}>
       <ToolError error={grants.error} />
@@ -461,6 +488,12 @@ function Inboxes() {
         const active = grant?.status === 'active'
         // A grant given without the yes syncs nothing until it is given again.
         const syncs = active && grant.share_with_workspace === true
+        const askAgain =
+          grant?.status === 'grant_again'
+            ? 'An earlier permission covered the whole workspace and no longer counts. Allow it again to sync.'
+            : active && !syncs
+              ? 'Allowed without sharing, so nothing is synced. Allow it again to sync.'
+              : null
         const account = connectors.data?.providers.find(
           (row) => row.provider === provider,
         )
@@ -468,7 +501,12 @@ function Inboxes() {
         // Offered only once the grants are known.
         const allowable = grants.data && connected && !syncs
         return (
-          <div key={source} className="flex flex-wrap items-center gap-1.5">
+          <div
+            key={source}
+            role="group"
+            aria-label={source}
+            className="flex flex-wrap items-center gap-1.5"
+          >
             <span className="min-w-0 flex-1 truncate text-ink capitalize">
               {source}
               {connected && account.account?.label && (
@@ -492,7 +530,10 @@ function Inboxes() {
                 size="xs"
                 variant="outline"
                 disabled={sync.isPending}
-                onClick={() => sync.mutate(source)}
+                onClick={() => {
+                  clear(connect, allow, revoke)
+                  sync.mutate(source)
+                }}
               >
                 Sync
               </Button>
@@ -501,30 +542,31 @@ function Inboxes() {
               <Button
                 size="xs"
                 variant="ghost"
-                disabled={revoke.isPending}
-                onClick={() => revoke.mutate(source)}
+                disabled={changing}
+                onClick={() => {
+                  clear(connect, allow, sync)
+                  revoke.mutate(source)
+                }}
               >
                 Revoke
               </Button>
             )}
+            {askAgain && <p className="w-full">{askAgain}</p>}
+            {active && (
+              <p className="w-full">
+                Revoke stops syncing. Items already synced stay readable in this
+                workspace.
+              </p>
+            )}
+            {sync.variables === source && sync.data?.auth_error && (
+              <Alert variant="warning" className="w-full px-2.5 py-2">
+                <AlertDescription className="text-xs">
+                  Not synced: {sync.data.auth_error}.
+                </AlertDescription>
+              </Alert>
+            )}
             {allowable && (
               <>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={allow.isPending || !shared[source]}
-                  onClick={() =>
-                    allow.mutate(source, {
-                      onSuccess: () =>
-                        setShared((current) => ({
-                          ...current,
-                          [source]: false,
-                        })),
-                    })
-                  }
-                >
-                  Allow
-                </Button>
                 <div className="w-full">
                   <ShareChoice
                     checked={shared[source] === true}
@@ -536,6 +578,23 @@ function Inboxes() {
                     }
                   />
                 </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={changing || !shared[source]}
+                  onClick={() => {
+                    clear(connect, revoke, sync)
+                    allow.mutate(source, {
+                      onSuccess: () =>
+                        setShared((current) => ({
+                          ...current,
+                          [source]: false,
+                        })),
+                    })
+                  }}
+                >
+                  Allow
+                </Button>
               </>
             )}
           </div>
@@ -550,12 +609,19 @@ type JmapMailbox = { id: string; name: string; role?: string | null }
 function JmapAccounts() {
   const accounts = useQuery({
     queryKey: lifeKey('jmap'),
+    retry,
     queryFn: () =>
       callTool<{ connections: Array<JmapConnection> }>('jmap_connections', {}),
   })
   const [draft, setDraft] = useState({ host_base: '', bearer_token: '' })
   const [chosen, setChosen] = useState<Array<string>>([])
   const [agreed, setAgreed] = useState(false)
+  const [replacing, setReplacing] = useState(false)
+  const name = connectionName(draft.host_base)
+  // A disconnected one holds no token, so nothing is lost by saving over it.
+  const replaced = accounts.data?.connections.find(
+    (row) => row.connection_id === name && row.last_status !== 'disconnected',
+  )
   // Asking the host for its mailboxes is also what proves the host and token work.
   const find = useLifeMutation(
     () =>
@@ -568,7 +634,7 @@ function JmapAccounts() {
   const connect = useLifeMutation(
     () =>
       callTool('jmap_connect', {
-        connection_id: new URL(draft.host_base).hostname.replaceAll('.', '-'),
+        connection_id: name,
         host_base: draft.host_base,
         bearer_token: draft.bearer_token,
         mailbox_ids: chosen,
@@ -580,10 +646,14 @@ function JmapAccounts() {
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
     setAgreed(false)
+    setReplacing(false)
     find.reset()
   }
   const sync = useLifeMutation(
-    (id: string) => callTool('jmap_sync', { connection_id: id }),
+    (id: string) =>
+      callTool<{ auth_error?: string | null }>('jmap_sync', {
+        connection_id: id,
+      }),
     [lifeKey('jmap'), lifeKey('gate')],
   )
   const disconnect = useLifeMutation(
@@ -602,34 +672,66 @@ function JmapAccounts() {
         }
       />
       <ul className="flex flex-col gap-1.5">
-        {accounts.data?.connections.map((account) => (
-          <li key={account.connection_id} className="flex items-center gap-1.5">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">
-                {account.connection_id}
+        {accounts.data?.connections.map((account) => {
+          const off = account.last_status === 'disconnected'
+          const why = off
+            ? 'Connect it again below to sync.'
+            : account.share_with_workspace !== true
+              ? 'Connected without sharing, so nothing is synced. Connect it again below to sync.'
+              : account.last_status === 'reconnect_required'
+                ? 'The saved token can no longer be opened. Connect it again below to sync.'
+                : null
+          return (
+            <li
+              key={account.connection_id}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ink">
+                  {account.connection_id}
+                </span>
+                <span className="block truncate">{account.last_status}</span>
               </span>
-              <span className="block truncate">{account.last_status}</span>
-            </span>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={sync.isPending}
-              onClick={() => sync.mutate(account.connection_id)}
-            >
-              Sync
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => disconnect.mutate(account.connection_id)}
-            >
-              Disconnect
-            </Button>
-          </li>
-        ))}
+              {!why && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={sync.isPending}
+                  onClick={() => {
+                    clear(disconnect)
+                    sync.mutate(account.connection_id)
+                  }}
+                >
+                  Sync
+                </Button>
+              )}
+              {!off && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    clear(sync)
+                    disconnect.mutate(account.connection_id)
+                  }}
+                >
+                  Disconnect
+                </Button>
+              )}
+              {why && <p className="w-full">{why}</p>}
+              {sync.variables === account.connection_id &&
+                sync.data?.auth_error && (
+                  <Alert variant="warning" className="w-full px-2.5 py-2">
+                    <AlertDescription className="text-xs">
+                      Not synced: {sync.data.auth_error}.
+                    </AlertDescription>
+                  </Alert>
+                )}
+            </li>
+          )
+        })}
       </ul>
-      {/* A server that cannot keep connections is not handed a token. */}
-      {!isMissingTool(accounts.error) && (
+      {/* A token is asked for only once the server has listed connections. */}
+      {accounts.data && (
         <form
           className="flex flex-col gap-1.5"
           onSubmit={(event) => {
@@ -683,6 +785,18 @@ function JmapAccounts() {
             </label>
           ))}
           {find.data && <ShareChoice checked={agreed} onChange={setAgreed} />}
+          {find.data && replaced && (
+            <label className="flex items-start gap-1.5">
+              <Checkbox
+                checked={replacing}
+                onCheckedChange={(value) => setReplacing(value === true)}
+              />
+              <span className="min-w-0 text-ink">
+                Replace the account already saved as {name}. There is one per
+                host, so its saved token and mailboxes are overwritten.
+              </span>
+            </label>
+          )}
           <Button
             size="xs"
             variant="outline"
@@ -693,7 +807,8 @@ function JmapAccounts() {
               !draft.bearer_token ||
               find.isPending ||
               connect.isPending ||
-              (find.data && (chosen.length === 0 || !agreed))
+              (find.data &&
+                (chosen.length === 0 || !agreed || (!!replaced && !replacing)))
             }
           >
             {find.data ? 'Connect' : 'Find mailboxes'}

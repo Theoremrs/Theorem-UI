@@ -140,14 +140,19 @@ export function Choice<T extends string>({
   )
 }
 
-export function ToolError({ error }: { error: unknown }) {
+export function ToolError({
+  error,
+  missing = 'Not available on this server.',
+}: {
+  error: unknown
+  /** Names what is missing, where "this" would be read as more than it is. */
+  missing?: string
+}) {
   if (!error) return null
   if (isMissingTool(error))
     return (
       <Alert variant="info" className="px-2.5 py-2">
-        <AlertDescription className="text-xs">
-          Not available on this server.
-        </AlertDescription>
+        <AlertDescription className="text-xs">{missing}</AlertDescription>
       </Alert>
     )
   return (

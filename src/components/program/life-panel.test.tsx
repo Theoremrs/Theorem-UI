@@ -67,7 +67,8 @@ async function open(tools: ToolHandlers) {
   const { container } = await render(
     <QueryClientProvider
       client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        // The app's retries, without the wait between them.
+        new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
       }
     >
       <SidebarProvider>
@@ -198,6 +199,158 @@ test('a grant stored without the yes offers no sync until it is given', async ()
   // A boolean, because a failure that prints the button takes minutes.
   expect(buttonNamed(container, 'Sync') === undefined).toBe(true)
   expect(buttonNamed(container, 'Allow')!.disabled).toBe(true)
+  expect(container.textContent).toContain('Allowed without sharing')
+  expect(container.textContent).toContain('Items already synced stay readable')
+})
+
+const gmailGrant = (status: string, share: boolean) => () => ({
+  grants: [
+    {
+      source: 'gmail',
+      status,
+      scopes: [],
+      stored_at: '1',
+      share_with_workspace: share,
+    },
+  ],
+})
+
+test('an earlier permission says why it is asked for again', async () => {
+  const container = await open({
+    life_grants: gmailGrant('grant_again', false),
+  })
+  await waitFor(() => container.textContent.includes('no longer counts'))
+  await waitFor(() => buttonNamed(container, 'Allow'))
+  expect(buttonNamed(container, 'Sync') === undefined).toBe(true)
+  expect(buttonNamed(container, 'Revoke') === undefined).toBe(true)
+})
+
+test('Allow holds Revoke while it runs and clears the refusal before it', async () => {
+  const container = await open({
+    life_grants: gmailGrant('active', false),
+    life_revoke_grant: refused(403, 'revoke was refused'),
+    life_store_grant: () => new Promise(() => {}),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Revoke')))
+  await waitFor(() => container.textContent.includes('revoke was refused'))
+  await tick(await waitFor(() => shareChoice(container)))
+  await click(buttonNamed(container, 'Allow')!)
+  await waitFor(() => buttonNamed(container, 'Revoke')!.disabled)
+  expect(container.textContent).not.toContain('revoke was refused')
+})
+
+test('a tool the server does not have is asked for once', async () => {
+  let asked = 0
+  const container = await open({
+    jmap_connections: () => {
+      asked += 1
+      return missing('jmap_connections')()
+    },
+  })
+  await waitFor(() =>
+    container.textContent.includes('Not available on this server.'),
+  )
+  expect(asked).toBe(1)
+})
+
+test('a missing sent log is not read as sending being off', async () => {
+  const container = await open({
+    life_outbound_log: missing('life_outbound_log'),
+  })
+  await waitFor(() =>
+    container.textContent.includes(
+      'The list of sent messages is not available',
+    ),
+  )
+  expect(container.textContent).not.toContain('Not available on this server.')
+  expect(buttonNamed(container, 'Send') === undefined).toBe(false)
+})
+
+const mailAccount = (
+  connection_id: string,
+  last_status: string,
+  share_with_workspace = true,
+) => ({
+  connection_id,
+  host_base: 'https://mail.example',
+  mailbox_ids: ['mb-inbox'],
+  share_with_workspace,
+  last_status,
+})
+
+const row = (container: HTMLElement, id: string) =>
+  [...container.querySelectorAll('li')].find((item) =>
+    item.textContent.startsWith(id),
+  )
+
+test('a stored mail account offers only what can work', async () => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [
+        mailAccount('good', 'healthy'),
+        mailAccount('unshared', 'healthy', false),
+        mailAccount('gone', 'disconnected'),
+        mailAccount('locked', 'reconnect_required'),
+      ],
+    }),
+  })
+  await waitFor(() => row(container, 'good'))
+  const offers = (id: string) =>
+    [...row(container, id)!.querySelectorAll('button')].map(
+      (button) => button.textContent,
+    )
+  expect(offers('good')).toEqual(['Sync', 'Disconnect'])
+  expect(offers('unshared')).toEqual(['Disconnect'])
+  expect(offers('gone')).toEqual([])
+  expect(offers('locked')).toEqual(['Disconnect'])
+  expect(row(container, 'unshared')!.textContent).toContain('without sharing')
+  expect(row(container, 'gone')!.textContent).toContain('Connect it again')
+  expect(row(container, 'locked')!.textContent).toContain('no longer be opened')
+})
+
+test('a mail sync the host refused says so on its account', async () => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('good', 'healthy')],
+    }),
+    jmap_sync: () => ({ auth_error: 'the mail host refused the token' }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() =>
+    row(container, 'good')!.textContent.includes('Not synced:'),
+  )
+})
+
+test('saving over the account of the same host is confirmed first', async () => {
+  const given: Array<unknown> = []
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: () => ({
+      mailboxes: [{ id: 'mb-inbox', name: 'Inbox', role: 'inbox' }],
+    }),
+    jmap_connect: (args) => {
+      given.push(args)
+      return { connection: {} }
+    },
+  })
+  await waitFor(() => container.querySelector('[aria-label="API token"]'))
+  const form = container
+    .querySelector('[aria-label="API token"]')!
+    .closest('form')!
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', 'token')
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await tick(await waitFor(() => shareChoice(form)))
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+  const replace = [...form.querySelectorAll('label')].find((label) =>
+    label.textContent.startsWith('Replace the account'),
+  )!
+  await tick(replace)
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => given.length === 1)
+  expect(given[0]).toMatchObject({ connection_id: 'mail-example' })
 })
 
 test('a mail account is connected only after the share choice is ticked', async () => {
@@ -226,6 +379,64 @@ test('a mail account is connected only after the share choice is ticked', async 
   await click(buttonNamed(form, 'Connect')!)
   await waitFor(() => given.length === 1)
   expect(given[0]).toMatchObject({ share_with_workspace: true })
+})
+
+test('no token is asked for before the server has listed connections', async () => {
+  const container = await open({
+    jmap_connections: () => new Promise(() => {}),
+  })
+  await waitFor(() => container.textContent.includes('acknowledgment'))
+  expect(container.querySelector('[aria-label="API token"]') === null).toBe(
+    true,
+  )
+})
+
+test('typing while a send is in flight keeps Send held and keeps the answer', async () => {
+  const answers: Array<(value: unknown) => void> = []
+  const container = await open({
+    life_outbound_send: () => new Promise((done) => answers.push(done)),
+  })
+  await send(container)
+  await waitFor(() => answers.length === 1)
+  await waitFor(() => buttonNamed(container, 'Send')!.disabled)
+  await type(container, 'Subject', 'Hello again')
+  expect(buttonNamed(container, 'Send')!.disabled).toBe(true)
+  await act(async () => answers[0]!({ transmitted: false }))
+  await waitFor(() => container.textContent.includes('Not sent.'))
+})
+
+test('a sync the provider refused says so', async () => {
+  const container = await open({
+    life_grants: () => ({
+      grants: [
+        {
+          source: 'gmail',
+          status: 'active',
+          scopes: [],
+          stored_at: '1',
+          share_with_workspace: true,
+        },
+      ],
+    }),
+    life_sync_inbox: () => ({ auth_error: 'the provider refused the token' }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() => container.textContent.includes('Not synced:'))
+})
+
+test('each share box sits in a group named for its inbox', async () => {
+  const container = await open({})
+  const box = await waitFor(() => shareChoice(container))
+  expect(box.closest('[role="group"]')?.getAttribute('aria-label')).toBe(
+    'gmail',
+  )
+  const allow = buttonNamed(container, 'Allow')!
+  // The box comes first, so tabbing from it reaches the button it unlocks.
+  expect(
+    Boolean(
+      box.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBe(true)
 })
 
 test('a refusal that is not a missing tool keeps its own words', async () => {
