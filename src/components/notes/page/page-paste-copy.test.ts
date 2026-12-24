@@ -1,6 +1,6 @@
 // A copy made inside the page pastes back as the same blocks: kinds, ticks, cells, marks, what is nested, with ids
 // of their own, in one undo step; and only for the clipboard it was made for.
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { blockView, createPage, marksOf, outline, PageSession, pageCapabilities } from '@theorem/automerge-editorjs'
 import registrationJson from '../../../../src/lib/pages/registry/blocks-registration.json'
 import type { NoteEngineDocument } from '../engine/document'
@@ -10,6 +10,12 @@ import { pasteBlocks, pasteRich } from './page-paste-write'
 
 const capabilities = pageCapabilities(registrationJson)
 const store = new Map<string, string>()
+// The browser's storage is put back after each test: other test files in the same run use it.
+const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+afterEach(() => {
+  if (original) Object.defineProperty(globalThis, 'localStorage', original)
+  else delete (globalThis as { localStorage?: unknown }).localStorage
+})
 beforeEach(() => {
   store.clear()
   Object.defineProperty(globalThis, 'localStorage', {

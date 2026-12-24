@@ -330,7 +330,6 @@ export function usePagePasteDrop({
         selectedSpan(selection),
       )
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [controller, documentRef, holderRef],
   )
   const onCopy = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
