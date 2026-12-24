@@ -24,6 +24,7 @@ import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { useChromeLayout } from '@/lib/studio/chrome'
+import { isShut } from '@/lib/studio/runner'
 import { useStudioPart } from '@/lib/studio/settings'
 import { setCanvasSlot } from '@/lib/studio/slot'
 import { GraphPointing } from '@/components/studio/graph-pointing'
@@ -300,14 +301,21 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
     return out
   }, [pins, receipt, diagnostics, verdict, proposal])
 
-  if (loaded.isError) {
+  const isOpen = program !== undefined && openId === nodeId
+  // A graph that is open stays open when reading it again fails: Theorem may only be
+  // starting up, and what is on screen may not be saved. One that is no longer this
+  // person's to see goes.
+  if (loaded.isError && (!isOpen || isShut(loaded.error))) {
     return (
-      <div className="p-6">
+      <div className="flex flex-col items-start gap-2 p-6">
         <ToolError error={loaded.error} />
+        <Button size="sm" variant="outline" disabled={loaded.isFetching} onClick={() => void loaded.refetch()}>
+          Try again
+        </Button>
       </div>
     )
   }
-  if (!program || openId !== nodeId) {
+  if (!isOpen) {
     return (
       <div
         aria-busy="true"
