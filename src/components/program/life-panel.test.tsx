@@ -620,11 +620,15 @@ test.each([
       connections: [mailAccount('mail-example', 'healthy')],
     }),
     jmap_mailboxes_discover: inbox,
+    jmap_connect: refused(422, 'the new account was refused'),
   })
   const form = await findMailboxes(container)
   await tick(shareChoice(form)!)
   await tick(await waitFor(() => replaceChoice(form)))
+  await click(buttonNamed(form, 'Connect')!)
+  await says(container, 'the new account was refused')
   await type(container, field, value)
+  expect(container.textContent).not.toContain('the new account was refused')
   expect(shareChoice(form) === undefined).toBe(true)
   await click(buttonNamed(form, 'Find mailboxes')!)
   await waitFor(() => shareChoice(form))
@@ -633,19 +637,43 @@ test.each([
 })
 
 test('an account saved meanwhile is seen when the mailboxes are found', async () => {
+  const later = held()
   let listed = 0
   const container = await open({
     // Nothing on the first read; another window has saved one by the next.
-    jmap_connections: () => ({
-      connections:
-        ++listed === 1 ? [] : [mailAccount('mail-example', 'healthy')],
-    }),
+    jmap_connections: () =>
+      ++listed === 1 ? { connections: [] } : later.tool(),
     jmap_mailboxes_discover: inbox,
   })
   const form = await findMailboxes(container)
   await tick(shareChoice(form)!)
+  // Nothing can be saved over until that read answers.
+  await waitFor(() => later.answers.length === 1)
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+  await act(async () =>
+    later.answers[0]!({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+  )
   await waitFor(() => replaceChoice(form))
   expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+})
+
+test.each([
+  ['Disconnect', 'Sync'],
+  ['Sync', 'Disconnect'],
+])('a refused %s is not left standing over a later %s', async (first, next) => {
+  const answer = (action: string) =>
+    action === first ? refused(422, `${action} was refused`) : () => ({})
+  const container = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+    jmap_sync: answer('Sync'),
+    jmap_disconnect: answer('Disconnect'),
+  })
+  await click(await waitFor(() => buttonNamed(container, first)))
+  await says(container, `${first} was refused`)
+  await click(buttonNamed(row(container, 'a')!, next)!)
+  await waitFor(() => !container.textContent.includes(`${first} was refused`))
 })
 
 test('the host and token are held while Connect runs', async () => {
