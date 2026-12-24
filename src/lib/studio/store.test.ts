@@ -18,7 +18,10 @@ const recolour = (one: ReturnType<typeof held>, content: string) => ({
   design: editLayer(one.design, 'interface-title', { content }),
 })
 
-afterEach(() => localStorage.clear())
+afterEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+})
 
 test('an interface saved, opened and saved again keeps the design it was given, and its earlier record', async () => {
   const { store } = backend()
@@ -89,6 +92,17 @@ test('work not saved is kept on the device and read back whole', () => {
   expect(interfaceDrafts.read('one')).toMatchObject(draft)
   interfaceDrafts.drop('one')
   expect(interfaceDrafts.read('one')).toBeUndefined()
-  localStorage.setItem('theorem.studio.draft.two', '{"held":{"design":{}}}')
+  const window_ = sessionStorage.getItem('theorem.studio.window')!
+  localStorage.setItem(`theorem.studio.draft.two/${window_}`, '{"held":{"design":{}}}')
   expect(interfaceDrafts.read('two')).toBeUndefined()
+
+  // Another window's work is its own: it is offered, and neither replaces the other's.
+  interfaceDrafts.keep('one', draft)
+  sessionStorage.clear()
+  expect(interfaceDrafts.read('one')).toBeUndefined()
+  interfaceDrafts.keep('one', { held: { ...held(), title: 'Second window' } })
+  const [other, ...rest] = interfaceDrafts.others('one')
+  expect(rest).toEqual([])
+  expect(other).toMatchObject({ owner: window_, held: { title: 'Print' } })
+  expect(interfaceDrafts.read('one')!.held.title).toBe('Second window')
 })

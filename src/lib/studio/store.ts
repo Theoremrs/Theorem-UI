@@ -148,7 +148,31 @@ export interface InterfaceDraft {
   at: number
 }
 
-const draftKey = (id: string) => `theorem.studio.draft.${id}`
+const DRAFTS = 'theorem.studio.draft.'
+
+/** This window, through its reloads: two windows on one interface keep a draft each. */
+function windowId(): string {
+  const key = 'theorem.studio.window'
+  try {
+    const held = sessionStorage.getItem(key) ?? crypto.randomUUID()
+    sessionStorage.setItem(key, held)
+    return held
+  } catch {
+    return 'window'
+  }
+}
+
+const draftKey = (id: string, owner = windowId()) => `${DRAFTS}${id}/${owner}`
+
+function readDraft(key: string): InterfaceDraft | undefined {
+  try {
+    const kept = JSON.parse(localStorage.getItem(key) ?? 'null') as InterfaceDraft | null
+    if (!kept) return undefined
+    return { ...kept, held: { ...kept.held, design: readDesign(designText(kept.held.design)) } }
+  } catch {
+    return undefined
+  }
+}
 
 export const interfaceDrafts = {
   keep(id: string, draft: Omit<InterfaceDraft, 'at'>) {
@@ -160,14 +184,19 @@ export const interfaceDrafts = {
       return false
     }
   },
-  read(id: string): InterfaceDraft | undefined {
-    try {
-      const kept = JSON.parse(localStorage.getItem(draftKey(id)) ?? 'null') as InterfaceDraft | null
-      if (!kept) return undefined
-      return { ...kept, held: { ...kept.held, design: readDesign(designText(kept.held.design)) } }
-    } catch {
-      return undefined
-    }
+  /** What this window left unsaved. */
+  read: (id: string) => readDraft(draftKey(id)),
+  drop: (id: string, owner?: string) => localStorage.removeItem(draftKey(id, owner)),
+  /** What other windows left unsaved, newest first: offered to the person, never taken up unasked. */
+  others(id: string): Array<InterfaceDraft & { owner: string }> {
+    const prefix = `${DRAFTS}${id}/`
+    const mine = windowId()
+    return Object.keys(localStorage)
+      .filter((key) => key.startsWith(prefix) && key !== `${prefix}${mine}`)
+      .flatMap((key) => {
+        const draft = readDraft(key)
+        return draft ? [{ ...draft, owner: key.slice(prefix.length) }] : []
+      })
+      .toSorted((a, b) => b.at - a.at)
   },
-  drop: (id: string) => localStorage.removeItem(draftKey(id)),
 }
