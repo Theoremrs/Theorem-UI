@@ -80,6 +80,15 @@ type JmapConnection = {
   last_status?: string | null
 }
 
+/** What a stored mail account's status says to a person. */
+const MAIL_STATUS: Record<string, string> = {
+  connected: 'Connected, not synced yet',
+  healthy: 'Working',
+  auth_refused: 'The mail host refused the token',
+  reconnect_required: 'Needs connecting again',
+  disconnected: 'Disconnected',
+}
+
 /** The server syncs nothing without this yes, so it starts unticked. */
 function ShareChoice({
   checked,
@@ -105,12 +114,15 @@ function ShareChoice({
 function useLifeMutation<TArgs, TData = unknown>(
   run: (args: TArgs) => Promise<TData>,
   keys: Array<ReadonlyArray<string>>,
+  // Runs as of the latest render, where a mutate() callback keeps the one it saw.
+  done?: () => void,
 ) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: run,
     onSuccess: () => {
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
+      done?.()
     },
   })
 }
@@ -529,6 +541,7 @@ function Inboxes() {
             key={source}
             role="group"
             aria-label={source}
+            tabIndex={-1}
             className="flex flex-wrap items-center gap-1.5"
           >
             <span className="min-w-0 flex-1 truncate text-ink capitalize">
@@ -607,7 +620,11 @@ function Inboxes() {
                   size="xs"
                   variant="outline"
                   disabled={changing || !shared[source]}
-                  onClick={() => {
+                  onClick={(event) => {
+                    // This button leaves once allowed, so focus goes to its row.
+                    event.currentTarget
+                      .closest<HTMLElement>('[role="group"]')
+                      ?.focus()
                     clear(connect, revoke, sync)
                     allow.mutate(source, {
                       onSuccess: () =>
@@ -654,7 +671,15 @@ function JmapAccounts() {
         'jmap_mailboxes_discover',
         draft,
       ),
-    [],
+    // Another window may have saved this host since the list was read.
+    [lifeKey('jmap')],
+  )
+  const sync = useLifeMutation(
+    (id: string) =>
+      callTool<SyncAnswer>('jmap_sync', {
+        connection_id: id,
+      }),
+    [lifeKey('jmap'), lifeKey('gate')],
   )
   const connect = useLifeMutation(
     () =>
@@ -666,6 +691,10 @@ function JmapAccounts() {
         share_with_workspace: agreed,
       }),
     [lifeKey('jmap')],
+    () => {
+      // The old token's refusal says nothing about the new one.
+      if (sync.variables === name) clear(sync)
+    },
   )
   const edit = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
@@ -673,29 +702,23 @@ function JmapAccounts() {
     setAgreed(false)
     setReplacing(false)
     find.reset()
+    clear(connect)
   }
-  const sync = useLifeMutation(
-    (id: string) =>
-      callTool<SyncAnswer>('jmap_sync', {
-        connection_id: id,
-      }),
-    [lifeKey('jmap'), lifeKey('gate')],
-  )
   const disconnect = useLifeMutation(
     (id: string) => callTool('jmap_disconnect', { connection_id: id }),
     [lifeKey('jmap')],
   )
+  // An earlier refusal left standing would be read as this action's answer.
+  const clearForm = () => {
+    clear(connect)
+    if (find.isError) find.reset()
+  }
   return (
     <Section title="Mail accounts">
-      <ToolError
-        error={
-          accounts.error ??
-          find.error ??
-          connect.error ??
-          sync.error ??
-          disconnect.error
-        }
-      />
+      <ToolError error={accounts.error ?? find.error ?? connect.error} />
+      {/* Each apart: one that answers late must not cover a refused Disconnect. */}
+      <ToolError error={sync.error} />
+      <ToolError error={disconnect.error} />
       <ul className="flex flex-col gap-1.5">
         {accounts.data?.connections.map((account) => {
           const off = account.last_status === 'disconnected'
@@ -715,7 +738,10 @@ function JmapAccounts() {
                 <span className="block truncate text-ink">
                   {account.connection_id}
                 </span>
-                <span className="block truncate">{account.last_status}</span>
+                <span className="block truncate">
+                  {MAIL_STATUS[account.last_status ?? ''] ??
+                    account.last_status}
+                </span>
               </span>
               {!why && (
                 <Button
@@ -723,6 +749,7 @@ function JmapAccounts() {
                   variant="outline"
                   disabled={sync.isPending}
                   onClick={() => {
+                    clearForm()
                     clear(disconnect)
                     sync.mutate(account.connection_id)
                   }}
@@ -735,6 +762,7 @@ function JmapAccounts() {
                   size="xs"
                   variant="ghost"
                   onClick={() => {
+                    clearForm()
                     clear(sync)
                     disconnect.mutate(account.connection_id)
                   }}
@@ -743,6 +771,12 @@ function JmapAccounts() {
                 </Button>
               )}
               {why && <p className="w-full">{why}</p>}
+              {!off && (
+                <p className="w-full">
+                  Disconnect stops syncing. Mail already synced stays readable
+                  in this workspace.
+                </p>
+              )}
               {sync.variables === account.connection_id && (
                 <SyncNotes answer={sync.data} />
               )}
@@ -785,6 +819,8 @@ function JmapAccounts() {
             size="sm"
             placeholder="https://api.fastmail.com"
             type="url"
+            // What is typed while Connect runs would be wiped when it answers.
+            disabled={connect.isPending}
             value={draft.host_base}
             onChange={(event) => edit({ host_base: event.target.value })}
           />
@@ -793,7 +829,8 @@ function JmapAccounts() {
             size="sm"
             placeholder="API token"
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
+            disabled={connect.isPending}
             value={draft.bearer_token}
             onChange={(event) => edit({ bearer_token: event.target.value })}
           />
@@ -836,7 +873,10 @@ function JmapAccounts() {
               find.isPending ||
               connect.isPending ||
               (find.data &&
-                (chosen.length === 0 || !agreed || (!!replaced && !replacing)))
+                (accounts.isFetching ||
+                  chosen.length === 0 ||
+                  !agreed ||
+                  (!!replaced && !replacing)))
             }
           >
             {find.data ? 'Connect' : 'Find mailboxes'}

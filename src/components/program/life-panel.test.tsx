@@ -179,6 +179,10 @@ test('an inbox is allowed only after the share choice is ticked', async () => {
   await click(buttonNamed(container, 'Allow')!)
   await waitFor(() => given.length === 1)
   expect(given[0]).toEqual({ source: 'gmail', share_with_workspace: true })
+  // The yes was for that Allow, and focus stays on the row the button was in.
+  await waitFor(() => ticked(box) === 'false')
+  expect(buttonNamed(container, 'Allow')!.disabled).toBe(true)
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('gmail')
 })
 
 test('a grant stored without the yes offers no sync until it is given', async () => {
@@ -228,7 +232,7 @@ test('an earlier permission says why it is asked for again', async () => {
 test('Allow holds Revoke while it runs and clears the refusal before it', async () => {
   const container = await open({
     life_grants: gmailGrant('active', false),
-    life_revoke_grant: refused(403, 'revoke was refused'),
+    life_revoke_grant: refused(422, 'revoke was refused'),
     life_store_grant: () => new Promise(() => {}),
   })
   await click(await waitFor(() => buttonNamed(container, 'Revoke')))
@@ -291,6 +295,7 @@ test('a stored mail account offers only what can work', async () => {
         mailAccount('unshared', 'healthy', false),
         mailAccount('gone', 'disconnected'),
         mailAccount('locked', 'reconnect_required'),
+        mailAccount('rejected', 'auth_refused'),
       ],
     }),
   })
@@ -306,6 +311,18 @@ test('a stored mail account offers only what can work', async () => {
   expect(row(container, 'unshared')!.textContent).toContain('without sharing')
   expect(row(container, 'gone')!.textContent).toContain('Connect it again')
   expect(row(container, 'locked')!.textContent).toContain('no longer be opened')
+  expect(row(container, 'locked')!.textContent).toContain(
+    'Needs connecting again',
+  )
+  expect(row(container, 'rejected')!.textContent).toContain(
+    'The mail host refused the token',
+  )
+  expect(container.textContent).not.toContain('reconnect_required')
+  expect(container.textContent).not.toContain('auth_refused')
+  // Said where Disconnect is offered, and only there.
+  const readable = 'Mail already synced stays readable'
+  expect(row(container, 'good')!.textContent).toContain(readable)
+  expect(row(container, 'gone')!.textContent).not.toContain(readable)
 })
 
 test('a mail sync the host refused says so on its account', async () => {
@@ -485,10 +502,227 @@ test('each share box sits in a group named for its inbox', async () => {
 
 test('a refusal that is not a missing tool keeps its own words', async () => {
   const container = await open({
-    life_grants: refused(403, 'graph write scope required'),
+    life_grants: refused(422, 'graph write scope required'),
   })
   await waitFor(() =>
     container.textContent.includes('graph write scope required'),
   )
   expect(container.textContent).not.toContain('Not available on this server.')
+})
+
+const inbox = () => ({
+  mailboxes: [{ id: 'mb-inbox', name: 'Inbox', role: 'inbox' }],
+})
+
+const mailForm = async (container: HTMLElement) =>
+  (
+    await waitFor(() => container.querySelector('[aria-label="API token"]'))
+  ).closest('form')!
+
+const replaceChoice = (root: ParentNode) =>
+  [...root.querySelectorAll('label')].find((label) =>
+    label.textContent.startsWith('Replace the account'),
+  )
+
+/** Types a host and a token and asks the host for its mailboxes. */
+async function findMailboxes(
+  container: HTMLElement,
+  host = 'https://mail.example',
+) {
+  const form = await mailForm(container)
+  await type(container, 'JMAP host', host)
+  await type(container, 'API token', 'token')
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => shareChoice(form))
+  return form
+}
+
+/** Holds each call until the test answers it. */
+function held() {
+  const answers: Array<(value: unknown) => void> = []
+  const tool = () => new Promise((done) => answers.push(done))
+  return { answers, tool }
+}
+
+const says = (container: HTMLElement, words: string) =>
+  waitFor(() => container.textContent.includes(words))
+
+test.each(['Sync', 'Disconnect'])(
+  'a refused %s is said, not the refused Connect before it',
+  async (action) => {
+    const container = await open({
+      jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+      jmap_mailboxes_discover: inbox,
+      jmap_connect: refused(422, 'the new account was refused'),
+      jmap_sync: refused(422, 'Sync was refused'),
+      jmap_disconnect: refused(422, 'Disconnect was refused'),
+    })
+    const form = await findMailboxes(container, 'https://other.example')
+    await tick(shareChoice(form)!)
+    await click(buttonNamed(form, 'Connect')!)
+    await says(container, 'the new account was refused')
+    await click(buttonNamed(row(container, 'a')!, action)!)
+    await says(container, `${action} was refused`)
+    expect(container.textContent).not.toContain('the new account was refused')
+  },
+)
+
+test('a refused Disconnect stays said when an earlier Sync fails after it', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+    jmap_sync: sync.tool,
+    jmap_disconnect: refused(422, 'disconnect was refused'),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(
+    () => sync.answers.length === 1 && buttonNamed(container, 'Sync')!.disabled,
+  )
+  await click(buttonNamed(container, 'Disconnect')!)
+  await says(container, 'disconnect was refused')
+  await act(async () => sync.answers[0]!(refused(422, 'sync was refused')()))
+  await says(container, 'sync was refused')
+  expect(container.textContent).toContain('disconnect was refused')
+})
+
+test.each(['Sync', 'Disconnect'])(
+  '%s drops a failed mailbox search and keeps one that worked',
+  async (action) => {
+    let searches = 0
+    const container = await open({
+      jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+      jmap_mailboxes_discover: () =>
+        ++searches === 1 ? refused(422, 'search was refused')() : inbox(),
+      jmap_sync: () => ({}),
+      jmap_disconnect: () => ({}),
+    })
+    const form = await mailForm(container)
+    await type(container, 'JMAP host', 'https://other.example')
+    await type(container, 'API token', 'token')
+    await click(buttonNamed(form, 'Find mailboxes')!)
+    await says(container, 'search was refused')
+    await click(buttonNamed(row(container, 'a')!, action)!)
+    await waitFor(() => !container.textContent.includes('search was refused'))
+    await click(buttonNamed(form, 'Find mailboxes')!)
+    await waitFor(() => shareChoice(form))
+    await click(buttonNamed(row(container, 'a')!, action)!)
+    expect(shareChoice(form) === undefined).toBe(false)
+  },
+)
+
+test.each([
+  // Another path on the same host, so the same saved account is at stake.
+  ['JMAP host', 'https://mail.example/jmap'],
+  ['API token', 'another-token'],
+])('a new %s takes back the mailboxes and both ticks', async (field, value) => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+  })
+  const form = await findMailboxes(container)
+  await tick(shareChoice(form)!)
+  await tick(await waitFor(() => replaceChoice(form)))
+  await type(container, field, value)
+  expect(shareChoice(form) === undefined).toBe(true)
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => shareChoice(form))
+  expect(ticked(shareChoice(form)!)).toBe('false')
+  expect(ticked(replaceChoice(form)!)).toBe('false')
+})
+
+test('an account saved meanwhile is seen when the mailboxes are found', async () => {
+  let listed = 0
+  const container = await open({
+    // Nothing on the first read; another window has saved one by the next.
+    jmap_connections: () => ({
+      connections:
+        ++listed === 1 ? [] : [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+  })
+  const form = await findMailboxes(container)
+  await tick(shareChoice(form)!)
+  await waitFor(() => replaceChoice(form))
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+})
+
+test('the host and token are held while Connect runs', async () => {
+  const connect = held()
+  const container = await open({
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+  })
+  const form = await findMailboxes(container)
+  const fields = () =>
+    ['JMAP host', 'API token'].map((label) =>
+      form.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!,
+    )
+  // A token field a browser will not fill with a saved password.
+  expect(fields()[1]!.getAttribute('autocomplete')).toBe('new-password')
+  await tick(shareChoice(form)!)
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 1)
+  await waitFor(() => fields().every((field) => field.disabled))
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await waitFor(() => fields().every((field) => !field.disabled))
+  expect(fields().map((field) => field.value)).toEqual(['', ''])
+})
+
+async function reconnect(container: HTMLElement) {
+  const form = await findMailboxes(container)
+  await tick(shareChoice(form)!)
+  await tick(await waitFor(() => replaceChoice(form)))
+  await click(buttonNamed(form, 'Connect')!)
+}
+
+test('"Not synced" goes once a new token is saved', async () => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('mail-example', 'healthy')],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: () => ({ connection: {} }),
+    jmap_sync: () => ({ auth_error: 'the mail host refused the token' }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await says(container, 'Not synced:')
+  await reconnect(container)
+  await waitFor(() => !container.textContent.includes('Not synced:'))
+})
+
+test('a Sync pressed while Connect runs still reports', async () => {
+  const connect = held()
+  const sync = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [
+        mailAccount('mail-example', 'healthy'),
+        mailAccount('b', 'healthy'),
+      ],
+    }),
+    jmap_mailboxes_discover: inbox,
+    jmap_connect: connect.tool,
+    jmap_sync: sync.tool,
+  })
+  const press = async (id: string) =>
+    click(buttonNamed(await waitFor(() => row(container, id)), 'Sync')!)
+  await press('mail-example')
+  await waitFor(() => sync.answers.length === 1)
+  await act(async () => sync.answers[0]!({ auth_error: 'refused' }))
+  await says(container, 'Not synced:')
+  const token = () =>
+    container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+  await reconnect(container)
+  // Each call is waited for until it renders as running, which is the least
+  // a person sees before pressing anything else.
+  await waitFor(() => connect.answers.length === 1 && token().disabled)
+  await press('b')
+  await waitFor(() => sync.answers.length === 2)
+  await waitFor(() => buttonNamed(row(container, 'b')!, 'Sync')!.disabled)
+  await act(async () => connect.answers[0]!({ connection: {} }))
+  await waitFor(() => token().value === '')
+  await act(async () => sync.answers[1]!({ auth_error: 'refused' }))
+  await waitFor(() => row(container, 'b')!.textContent.includes('Not synced:'))
 })
