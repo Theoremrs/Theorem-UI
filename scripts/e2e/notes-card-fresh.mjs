@@ -155,7 +155,7 @@ if (SCENES.includes('pane')) {
     for (let run = 0; run < RUNS; run += 1) {
       const token = `p${delay}x${run}`
       await link(first).click(); await editable().waitFor(READ); await sleep(500)
-      await editable().click(); await k.press('End'); await k.type(` ${token}`, { delay: 8 })
+      await editable().click(); await k.press('ControlOrMeta+a'); await k.type(`Pane ${token}`, { delay: 8 })
       await sleep(delay)
       await link(second).click()
       const result = await seen(rowOf, token)

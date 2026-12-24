@@ -58,7 +58,8 @@ test('slides of a page note at rest keep bold, links and tables', async () => {
 }, 30000)
 
 test('Edit on a slide opens the page on that slide, typing reaches the page, and an H2 added before it keeps the slide', async () => {
-  const restore = fakeVault({ talk: MD }, { pages: true }).install()
+  const vault = fakeVault({ talk: MD }, { pages: true })
+  const restore = vault.install()
   try {
     const { view, deck } = await present()
     await key(deck, 'ArrowRight')
@@ -91,9 +92,12 @@ test('Edit on a slide opens the page on that slide, typing reaches the page, and
         session.createBlock('new-p', { kind: 'paragraph', text: 'Fresh.' }, null, { at: 'after', block: 'new-h' })
       })
       const note = view.queryClient.getQueryData<Note>(noteKey('talk'))!
+      const projected = `${MD.replace('## One', '## New\n\nFresh.\n\n## One')}`.replace('Second slide.', 'Second slide, edited.')
+      // The authority recomputes its projection from the pushes it accepts; the stand-in is told what it became.
+      vault.project('talk', projected)
       view.queryClient.setQueryData<Note>(noteKey('talk'), {
         ...note,
-        markdown: `${MD.replace('## One', '## New\n\nFresh.\n\n## One')}`.replace('Second slide.', 'Second slide, edited.'),
+        markdown: projected,
         canonical: A.save(doc.session.doc),
       })
     })

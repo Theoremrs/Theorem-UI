@@ -374,6 +374,10 @@ export function fakeVault(
     markdown: markdownOf,
     /** What another tab's write does: the server's text changes under the client. */
     write: (id: string, markdown: string) => hold(notes.get(id)!, markdown),
+    /** What the authority's projection recomputes to once a push is accepted: the Markdown a later read answers, the page kept. */
+    project: (id: string, markdown: string) => {
+      notes.get(id)!.markdown = markdown
+    },
     /** Marks a note as written by an agent, which Files will not write. */
     encodeByAgent: (id: string) => {
       notes.get(id)!.origin = { kind: 'agent_encoded' }
