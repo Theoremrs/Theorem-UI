@@ -1106,7 +1106,7 @@ export function ProceduralStageView({
     (openInspector = false, trigger?: HTMLElement | null) => {
       setSelectedSubject(true)
       const bridge = getTheoremBridge()
-      void bridge?.select?.({
+      void Promise.resolve(bridge?.select?.({
         label: world.title,
         ids: handlesRef.current.map((h) => h.id),
         state: {
@@ -1115,7 +1115,7 @@ export function ProceduralStageView({
           revision: world.revision,
           time: Number(world.getTimeline().currentTime.toFixed(2)),
         },
-      })
+      })).catch(() => {})
       if (openInspector) {
         setInspectorTab('subject')
         openPanel('inspector', trigger)

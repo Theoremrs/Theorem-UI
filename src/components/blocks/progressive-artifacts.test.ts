@@ -49,6 +49,8 @@ import {
   handoffStandbyState,
 } from './block-frame'
 import { APP_CONTROL, answerAppRequest } from '@/lib/blocks/app-operations'
+import { resolveView } from '@/lib/blocks/running-apps'
+import type { ViewTarget } from '@/lib/blocks/running-apps'
 import { ProceduralWorld } from '@/lib/blocks/procedural/world'
 import { rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type {
@@ -1220,10 +1222,15 @@ describe('Procedural state handoff and live world app.control route (Gap 3)', ()
     })
 
     const fakeHost = {
-      running: {
-        list: () => [{ documentId: 'doc-live-world', title: 'Live Pavilion' }],
-        app: (id: string) => (id === 'doc-live-world' ? hostRpc : undefined),
-      },
+      view: (target: ViewTarget) =>
+        resolveView(target, [
+          {
+            viewId: 'view-1',
+            documentId: 'doc-live-world',
+            title: 'Live Pavilion',
+            rpc: hostRpc,
+          },
+        ]),
     } as never
 
     // 1. Agent inspects the already-running world through app.control

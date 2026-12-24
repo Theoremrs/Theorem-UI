@@ -262,7 +262,7 @@ export function createViews(
   const publish = () => {
     const bridge = (window as { theorem?: Bridge }).theorem
     const named = Object.keys(params).length > 0
-    void bridge?.select?.(
+    const told = bridge?.select?.(
       latest || named
         ? {
             label: latest?.label ?? 'Parameters',
@@ -270,6 +270,10 @@ export function createViews(
             state: { ...state, ...(named && { params }) },
           }
         : null,
+    )
+    // Views left where they are too large to name still draw; the question goes without them.
+    void Promise.resolve(told).catch((error: unknown) =>
+      console.warn('The selection was not passed on:', error),
     )
   }
 

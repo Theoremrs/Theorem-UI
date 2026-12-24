@@ -4,11 +4,11 @@
 //
 // A saved revision opens as source. Running it explicitly mounts an isolated
 // frame for that revision. Edits stay in the frame, and Ask references the pin.
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useState } from 'react'
 import { askAbout } from '@/components/chat/composer-references'
 import { Button } from '@/components/ui/button'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
-import { pinnedAppReference } from '@/lib/theorem/app-references'
+import { pinnedAppReference, says } from '@/lib/theorem/app-references'
 import type { TheoremArtifact } from './artifact-model'
 import { PinnedAppFrame } from './app-revision-frame'
 import { useArtifactView } from './artifact-view'
@@ -31,13 +31,23 @@ export function useOpenLatest(artifactId: string): () => void {
 }
 
 export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
-  const [selection, setSelection] = useState<AppSelection>()
+  const [selection, setSelection] = useState<{
+    made: AppSelection
+    viewId?: string
+  }>()
+  // Stable: a new one would mount the frame again.
+  const select = useCallback(
+    (made: AppSelection, viewId?: string) => setSelection({ made, viewId }),
+    [],
+  )
   const [runningRevision, setRunningRevision] = useState<string>()
   const openLatest = useOpenLatest(artifact.artifactId)
   const position = String(artifact.documentPosition ?? artifact.revision)
   const revisionKey = JSON.stringify([artifact.artifactId, artifact.revision])
   const running = runningRevision === revisionKey
-  const activeSelection = running ? selection : undefined
+  // What is selected in the running copy, while it names something.
+  const selected =
+    running && selection && says(selection.made) ? selection : undefined
   return (
     <section
       aria-label={`${artifact.title}, revision ${position}`}
@@ -65,14 +75,13 @@ export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
                     title: artifact.title,
                     position,
                   },
-                  activeSelection,
+                  selected?.made,
+                  selected?.viewId,
                 ),
               )
             }
           >
-            {activeSelection?.entityLabel || activeSelection?.text
-              ? 'Ask about selection'
-              : 'Ask about this revision'}
+            {selected ? 'Ask about selection' : 'Ask about this revision'}
           </Button>
         )}
         {artifact.content && (
@@ -97,7 +106,7 @@ export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
             key={revisionKey}
             artifact={artifact}
             interactive
-            onSelection={setSelection}
+            onSelection={select}
           />
         ) : (
           <pre

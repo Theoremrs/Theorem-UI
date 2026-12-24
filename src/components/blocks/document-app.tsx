@@ -334,17 +334,24 @@ function AppPreview({
   useEffect(() => {
     start.current = onStart
   })
+  // The handle of the frame now shown: what is selected in it is this view's.
+  const viewId = useRef<string>(undefined)
+  const shownRevision = shown && String(shown.snapshot.revision.position)
   const connected = useCallback(
     (connection: Parameters<typeof hosted.followTheme>[0]) => {
       start.current?.()
       const unfollow = hosted.followTheme(connection)
-      const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
+      const view = trackRunningApp(app.documentId, snapshot.title, connection, {
+        revision: shownRevision,
+      })
+      viewId.current = view.viewId
       return () => {
-        untrack()
+        if (viewId.current === view.viewId) viewId.current = undefined
+        view.untrack()
         unfollow()
       }
     },
-    [app.documentId, snapshot.title],
+    [app.documentId, snapshot.title, shownRevision],
   )
   const [thrown, setThrown] = useState<{
     src: string
@@ -404,9 +411,11 @@ function AppPreview({
             shownHtml,
             app.getSnapshot(),
             selection,
+            viewId.current,
           )
           onSelection(context)
         },
+        onSelectionRefused: () => onSelection(undefined),
       },
     [
       app,

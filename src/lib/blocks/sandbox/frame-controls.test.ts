@@ -18,6 +18,7 @@ import * as esbuild from 'esbuild-wasm'
 import { APP_CONTROL, answerAppRequest } from '@/lib/blocks/app-operations'
 import type { AppOperationHost, AppRequest } from '@/lib/blocks/app-operations'
 import { serveBridge } from '@/lib/blocks/bridge'
+import { resolveView } from '@/lib/blocks/running-apps'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import { bundleAppBridge, bundleNotebookRuntime } from '@/lib/blocks/export'
 import { notebookCellsScript } from '@/lib/notebooks/observable-document'
@@ -98,10 +99,15 @@ const operation = (args: Record<string, unknown>): AppRequest => ({
 })
 
 const pageOf = (running: Rpc): AppOperationHost => ({
-  running: {
-    app: (id) => (id === DOCUMENT ? running : undefined),
-    list: () => [{ documentId: DOCUMENT, title: NOTEBOOK.title }],
-  },
+  view: (target) =>
+    resolveView(target, [
+      {
+        viewId: 'view-1',
+        documentId: DOCUMENT,
+        title: NOTEBOOK.title,
+        rpc: running,
+      },
+    ]),
   inspect: async () => {
     throw new Error('app.control inspects nothing')
   },
@@ -228,6 +234,7 @@ test('a notebook cell’s parameter is named by the frame’s one registry, and 
     outcome: 'applied',
     result: {
       documentId: DOCUMENT,
+      viewId: 'view-1',
       controls: [
         {
           name: 'rate',
@@ -252,6 +259,7 @@ test('a notebook cell’s parameter is named by the frame’s one registry, and 
     outcome: 'applied',
     result: {
       documentId: DOCUMENT,
+      viewId: 'view-1',
       control: expect.objectContaining({ name: 'rate', value: 8 }),
     },
   })

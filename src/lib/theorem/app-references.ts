@@ -1,6 +1,7 @@
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import type { AppProblem } from '../blocks/app-source'
 import type { AppSelection } from '../blocks/sandbox/protocol'
+import { namesView } from '../blocks/sandbox/view-selection'
 import type { AppSnapshot } from './apps'
 
 export const APP_PENDING_CONTEXT_MESSAGE =
@@ -10,16 +11,24 @@ export type AppSelectionContext = {
   selection: AppSelection
   source: string
   revision: AppSnapshot['revision']
+  /** The open view it was made in (running-apps.ts), for an operation meant for that view. */
+  viewId?: string
 }
 
 export function captureAppSelection(
   source: string,
   snapshot: AppSnapshot | null,
   selection: AppSelection,
+  viewId?: string,
 ): AppSelectionContext | undefined {
   if (!snapshot || snapshot.pendingState || snapshot.html !== source)
     return undefined
-  return { source, revision: snapshot.revision, selection }
+  return {
+    source,
+    revision: snapshot.revision,
+    selection,
+    ...(viewId && { viewId }),
+  }
 }
 
 export function selectionForSource(
@@ -31,15 +40,20 @@ export function selectionForSource(
     : undefined
 }
 
-/** Whether a selection names anything: text, a row, a field, an entity, a notebook cell or a place in the source. */
-const says = (selection: AppSelection) =>
+/**
+ * Whether a selection names anything: text, a row, a field, an entity, a
+ * notebook cell, a place in the source, or what a view the DOM cannot see
+ * named by ids or state. A label on its own names nothing.
+ */
+export const says = (selection: AppSelection) =>
   Boolean(
     selection.text ||
     selection.rowId ||
     selection.field ||
     selection.entityId ||
     selection.cellId ||
-    selection.source,
+    selection.source ||
+    namesView(selection),
   )
 
 /**
@@ -49,12 +63,19 @@ const says = (selection: AppSelection) =>
  */
 type NotebookCellLocator = { kind: 'notebook_cell'; cellId: string }
 
+/** The most a reference may be, in bytes; the backend refuses the turn over a larger one. */
+export const MAX_REFERENCE_BYTES = 8192
+
+const sizeOf = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).length
+
 /** The reference to one App revision, with the selection made in it. */
 function revisionReference(
   app: { documentId: string; title: string },
   position: number | string | bigint,
   selection: (AppSelection & { locator?: NotebookCellLocator }) | undefined,
   label: string,
+  viewId?: string,
 ): TheoremContextReference {
   const named =
     selection?.entityLabel ||
@@ -62,7 +83,7 @@ function revisionReference(
     (selection?.cellId && `cell ${selection.cellId}`) ||
     // `Table.tsx:21:13` is named by its file and line.
     selection?.source?.replace(/:\d+$/, '')
-  return {
+  const naming = (excerpt?: Record<string, unknown>): TheoremContextReference => ({
     label: named ? `${label}: ${named}` : label,
     location: {
       resource: {
@@ -72,8 +93,31 @@ function revisionReference(
       },
       revision: String(position),
     },
-    excerpt: selection ? JSON.stringify({ selection }) : undefined,
+    excerpt: excerpt && JSON.stringify(excerpt),
+  })
+  if (!selection) return naming()
+  const view = viewId && { view: { viewId } }
+  // A selection of more records than a reference holds says how many are left
+  // out, so what was chosen is not mistaken for all that was chosen.
+  let ids = selection.ids
+  const said = () => {
+    const omitted = (selection.ids?.length ?? 0) - (ids?.length ?? 0)
+    return naming({
+      selection: { ...selection, ...(ids && { ids }) },
+      ...(omitted > 0 && { idsOmitted: omitted }),
+      ...view,
+    })
   }
+  let reference = said()
+  while (ids?.length && sizeOf(reference) > MAX_REFERENCE_BYTES) {
+    ids = ids.slice(0, Math.floor(ids.length / 2))
+    reference = said()
+  }
+  if (sizeOf(reference) > MAX_REFERENCE_BYTES)
+    throw new Error(
+      'This selection is too large to ask about. Select less of it and ask again.',
+    )
+  return reference
 }
 
 /**
@@ -88,12 +132,14 @@ export function pinnedAppReference(
     position: number | string | bigint
   },
   selection?: AppSelection,
+  viewId?: string,
 ): TheoremContextReference {
   return revisionReference(
     app,
     app.position,
     selection && says(selection) ? selection : undefined,
     `${app.title} (revision ${String(app.position)})`,
+    viewId,
   )
 }
 
@@ -108,6 +154,7 @@ export function appContextReference(
     (context?.revision ?? snapshot.revision).position,
     context?.selection,
     snapshot.title,
+    context?.viewId,
   )
 }
 
@@ -128,6 +175,7 @@ export function notebookReference(
     cellIds: ReadonlyArray<string>
   },
   selection?: AppSelection,
+  viewId?: string,
 ): TheoremContextReference {
   const selected = selection && says(selection) ? selection : undefined
   const cell =
@@ -144,6 +192,7 @@ export function notebookReference(
       ? { ...selected!, locator: { kind: 'notebook_cell', cellId: cell } }
       : selected,
     notebook.title,
+    viewId,
   )
 }
 
