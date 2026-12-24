@@ -149,6 +149,85 @@ test('a server without grants offers no grant to give', async () => {
   expect(buttonNamed(container, 'Allow')).toBeUndefined()
 })
 
+const shareChoice = (root: ParentNode) =>
+  [...root.querySelectorAll('label')].find((label) =>
+    label.textContent.startsWith('Everyone in this workspace'),
+  )
+
+const ticked = (choice: Element) =>
+  choice.querySelector('[role="checkbox"]')!.getAttribute('aria-checked')
+
+// The hidden input is what the label ticks: this DOM runs a click on the
+// drawn box twice, which leaves it as it was.
+const tick = (choice: Element) =>
+  click(choice.querySelector('input[type="checkbox"]')!)
+
+test('an inbox is allowed only after the share choice is ticked', async () => {
+  const given: Array<unknown> = []
+  const container = await open({
+    life_store_grant: (args) => {
+      given.push(args)
+      return { grant: {} }
+    },
+  })
+  const box = await waitFor(() => shareChoice(container))
+  expect(ticked(box)).toBe('false')
+  expect(buttonNamed(container, 'Allow')!.disabled).toBe(true)
+  await tick(box)
+  expect(ticked(box)).toBe('true')
+  await click(buttonNamed(container, 'Allow')!)
+  await waitFor(() => given.length === 1)
+  expect(given[0]).toEqual({ source: 'gmail', share_with_workspace: true })
+})
+
+test('a grant stored without the yes offers no sync until it is given', async () => {
+  const container = await open({
+    life_grants: () => ({
+      grants: [
+        {
+          source: 'gmail',
+          status: 'active',
+          scopes: [],
+          stored_at: '1',
+          share_with_workspace: false,
+        },
+      ],
+    }),
+  })
+  await waitFor(() => buttonNamed(container, 'Revoke'))
+  // A boolean, because a failure that prints the button takes minutes.
+  expect(buttonNamed(container, 'Sync') === undefined).toBe(true)
+  expect(buttonNamed(container, 'Allow')!.disabled).toBe(true)
+})
+
+test('a mail account is connected only after the share choice is ticked', async () => {
+  const given: Array<unknown> = []
+  const container = await open({
+    jmap_mailboxes_discover: () => ({
+      mailboxes: [{ id: 'mb-inbox', name: 'Inbox', role: 'inbox' }],
+    }),
+    jmap_connect: (args) => {
+      given.push(args)
+      return { connection: {} }
+    },
+  })
+  await waitFor(() => container.querySelector('[aria-label="API token"]'))
+  const form = container
+    .querySelector('[aria-label="API token"]')!
+    .closest('form')!
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', 'token')
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  const box = await waitFor(() => shareChoice(form))
+  expect(ticked(box)).toBe('false')
+  expect(buttonNamed(form, 'Connect')!.disabled).toBe(true)
+  await tick(box)
+  expect(ticked(box)).toBe('true')
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => given.length === 1)
+  expect(given[0]).toMatchObject({ share_with_workspace: true })
+})
+
 test('a refusal that is not a missing tool keeps its own words', async () => {
   const container = await open({
     life_grants: refused(403, 'graph write scope required'),

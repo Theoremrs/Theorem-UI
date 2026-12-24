@@ -46,6 +46,7 @@ type Grant = {
   status: string
   scopes: Array<string>
   stored_at: string
+  share_with_workspace?: boolean
 }
 type AgentIdentity = { agent_name: string; user_display_name: string }
 type Connector = {
@@ -64,6 +65,28 @@ type JmapConnection = {
   mailbox_ids: Array<string>
   last_sync_at_ms?: number | null
   last_status?: string | null
+}
+
+/** The server syncs nothing without this yes, so it starts unticked. */
+function ShareChoice({
+  checked,
+  onChange,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className="flex items-start gap-1.5">
+      <Checkbox
+        checked={checked}
+        onCheckedChange={(value) => onChange(value === true)}
+      />
+      <span className="min-w-0 text-ink">
+        Everyone in this workspace, and its agents, will be able to read what is
+        synced.
+      </span>
+    </label>
+  )
 }
 
 function useLifeMutation<TArgs, TData = unknown>(
@@ -161,12 +184,21 @@ function Arrivals() {
   const log = useQuery({
     queryKey: lifeKey('gate'),
     queryFn: () =>
-      callTool<{ entries: Array<GateEntry> }>('life_gate_log', { limit: 50 }),
+      callTool<{
+        entries: Array<GateEntry>
+        titles_unavailable_reason?: string
+      }>('life_gate_log', { limit: 50 }),
   })
   return (
     <Section title="Arrivals">
       <ToolError error={log.error} />
       {log.data?.entries.length === 0 && <p>Nothing has arrived yet.</p>}
+      {log.data?.titles_unavailable_reason && log.data.entries.length > 0 && (
+        <p>
+          Titles are hidden because everyone in this workspace can read this
+          list.
+        </p>
+      )}
       <ul className="flex flex-col gap-1.5">
         {log.data?.entries.map((entry) => (
           <li key={entry.row_id}>
@@ -395,9 +427,17 @@ function Inboxes() {
       ),
     onSuccess: ({ authorizationUrl }) => location.assign(authorizationUrl),
   })
-  const toggle = useLifeMutation(
-    ({ source, active }: { source: string; active: boolean }) =>
-      callTool(active ? 'life_revoke_grant' : 'life_store_grant', { source }),
+  const [shared, setShared] = useState<Record<string, boolean>>({})
+  const allow = useLifeMutation(
+    (source: string) =>
+      callTool('life_store_grant', {
+        source,
+        share_with_workspace: shared[source] === true,
+      }),
+    [lifeKey('grants')],
+  )
+  const revoke = useLifeMutation(
+    (source: string) => callTool('life_revoke_grant', { source }),
     [lifeKey('grants')],
   )
   const sync = useLifeMutation(
@@ -408,17 +448,27 @@ function Inboxes() {
     <Section title="Inboxes" Mark={Icon.Mail}>
       <ToolError error={grants.error} />
       <ToolError
-        error={connectors.error ?? connect.error ?? toggle.error ?? sync.error}
+        error={
+          connectors.error ??
+          connect.error ??
+          allow.error ??
+          revoke.error ??
+          sync.error
+        }
       />
       {INBOXES.map(({ source, provider }) => {
         const grant = grants.data?.grants.find((row) => row.source === source)
         const active = grant?.status === 'active'
+        // A grant given without the yes syncs nothing until it is given again.
+        const syncs = active && grant.share_with_workspace === true
         const account = connectors.data?.providers.find(
           (row) => row.provider === provider,
         )
         const connected = account?.status === 'connected'
+        // Offered only once the grants are known.
+        const allowable = grants.data && connected && !syncs
         return (
-          <div key={source} className="flex items-center gap-1.5">
+          <div key={source} className="flex flex-wrap items-center gap-1.5">
             <span className="min-w-0 flex-1 truncate text-ink capitalize">
               {source}
               {connected && account.account?.label && (
@@ -437,7 +487,7 @@ function Inboxes() {
                 Connect
               </Button>
             )}
-            {active && connected && (
+            {syncs && connected && (
               <Button
                 size="xs"
                 variant="outline"
@@ -447,16 +497,46 @@ function Inboxes() {
                 Sync
               </Button>
             )}
-            {/* Offered only once the grants are known. */}
-            {grants.data && (active || connected) && (
+            {active && (
               <Button
                 size="xs"
-                variant={active ? 'ghost' : 'outline'}
-                disabled={toggle.isPending}
-                onClick={() => toggle.mutate({ source, active })}
+                variant="ghost"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate(source)}
               >
-                {active ? 'Revoke' : 'Allow'}
+                Revoke
               </Button>
+            )}
+            {allowable && (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={allow.isPending || !shared[source]}
+                  onClick={() =>
+                    allow.mutate(source, {
+                      onSuccess: () =>
+                        setShared((current) => ({
+                          ...current,
+                          [source]: false,
+                        })),
+                    })
+                  }
+                >
+                  Allow
+                </Button>
+                <div className="w-full">
+                  <ShareChoice
+                    checked={shared[source] === true}
+                    onChange={(checked) =>
+                      setShared((current) => ({
+                        ...current,
+                        [source]: checked,
+                      }))
+                    }
+                  />
+                </div>
+              </>
             )}
           </div>
         )
@@ -475,6 +555,7 @@ function JmapAccounts() {
   })
   const [draft, setDraft] = useState({ host_base: '', bearer_token: '' })
   const [chosen, setChosen] = useState<Array<string>>([])
+  const [agreed, setAgreed] = useState(false)
   // Asking the host for its mailboxes is also what proves the host and token work.
   const find = useLifeMutation(
     () =>
@@ -491,12 +572,14 @@ function JmapAccounts() {
         host_base: draft.host_base,
         bearer_token: draft.bearer_token,
         mailbox_ids: chosen,
+        share_with_workspace: agreed,
       }),
     [lifeKey('jmap')],
   )
   const edit = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
     setChosen([])
+    setAgreed(false)
     find.reset()
   }
   const sync = useLifeMutation(
@@ -599,6 +682,7 @@ function JmapAccounts() {
               <span className="min-w-0 truncate text-ink">{mailbox.name}</span>
             </label>
           ))}
+          {find.data && <ShareChoice checked={agreed} onChange={setAgreed} />}
           <Button
             size="xs"
             variant="outline"
@@ -609,7 +693,7 @@ function JmapAccounts() {
               !draft.bearer_token ||
               find.isPending ||
               connect.isPending ||
-              (find.data && chosen.length === 0)
+              (find.data && (chosen.length === 0 || !agreed))
             }
           >
             {find.data ? 'Connect' : 'Find mailboxes'}
