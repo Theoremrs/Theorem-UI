@@ -130,6 +130,8 @@ export async function finish() {
     pageErrors.length === 0,
     pageErrors.join(' | '),
   )
+  // A film is only whole once its own context has closed.
+  for (const context of browser.contexts()) await context.close()
   await browser.close()
   console.log('\nconsole errors seen:')
   for (const line of consoleErrors) console.log(`  ${line}`)
