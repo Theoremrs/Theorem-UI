@@ -1464,7 +1464,9 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
         (focused.isContentEditable || focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
       if (kept) return
       if (was !== null && setCaretAt(was.block, was.index)) return
-      const at = from === null || !known(from) ? -1 : editorOrder().indexOf(from)
+      // A kind view's own field (a table cell, a caption) is given the focus back by the view itself, where it was
+      // in its text; a block's first field at its start would be taken for that and leave the caret at the wrong end.
+      const at = from === null || !known(from) || kindTool(toolOf(blockView(session.doc, from), hosted)) ? -1 : editorOrder().indexOf(from)
       if (at >= 0) editor.caret?.setToBlock(at)
     }
     regain()
