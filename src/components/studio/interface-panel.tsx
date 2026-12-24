@@ -1,0 +1,411 @@
+// SOURCING: the graph's side panel (program-surface.tsx) holds this as a tab;
+// its document store (lib/program/store.ts) stays the only owner of the graph.
+// This reads the open graph, runs it through an interface and never edits it:
+// "Edit definition" and "Go to source" select the node where the graph is edited.
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from 'zustand'
+import { Section } from '@/components/program/section'
+import { Button } from '@/components/ui/button'
+import { pointAt } from '@/components/chat/composer-picks'
+import { useProgramDoc } from '@/lib/program/store'
+import { exposables } from '@/lib/studio/expose'
+import { bindingsOf, makeInterface } from '@/lib/studio/interface'
+import type { StudioInterface } from '@/lib/studio/interface'
+import { newPick, usePicks } from '@/lib/studio/picks'
+import type { PickPlace } from '@/lib/studio/picks'
+import { compilePlan, undrawnControls } from '@/lib/studio/plan'
+import { createSession } from '@/lib/studio/session'
+import type { Session } from '@/lib/studio/session'
+import { useStudioPart } from '@/lib/studio/settings'
+import { interfaceDrafts } from '@/lib/studio/store'
+import type { SavedAt } from '@/lib/studio/store'
+import { openStudioView } from '@/lib/studio/view'
+import { describeError } from '@/lib/theorem/client'
+import { AddToPage } from './add-to-page'
+import { DesignTools, ExposeList } from './design-tools'
+import { PointList, Pointing, pointable } from './pointing'
+import { StudioRegion } from './region'
+import { ReviewBar, Version } from './review'
+import { programInterfaceId, studioInterfaces, studioKeys, useRunner, useStanding } from './use-studio'
+
+const NOWHERE = `sha256:${'0'.repeat(64)}`
+
+/** The open graph's interface: made here, used here, and what a page shows of it. */
+export function InterfacePanel() {
+  const record = useProgramDoc((doc) => doc.nodeId)
+  const opened = useQuery({
+    queryKey: studioKeys.head(record ?? ''),
+    enabled: record !== undefined,
+    // The session owns it once it is open.
+    staleTime: Infinity,
+    queryFn: async () => {
+      const id = await programInterfaceId(record!)
+      const base = await studioInterfaces.current.head(id)
+      if (!base) return { id }
+      const stored = await studioInterfaces.current.read(base.digest)
+      return { id, base, held: await studioInterfaces.current.edit(stored) }
+    },
+  })
+  if (!record)
+    return <p className="p-4 text-sm text-ink-muted">Save the graph once to give it an interface.</p>
+  if (opened.isPending)
+    return (
+      <p role="status" className="p-4 text-sm text-ink-muted">
+        Opening the interface…
+      </p>
+    )
+  if (opened.isError)
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2 p-4 text-sm text-ink">
+        <p>The interface could not be opened. {describeError(opened.error)}</p>
+        <Button size="sm" variant="outline" onClick={() => void opened.refetch()}>
+          Try again
+        </Button>
+      </div>
+    )
+  return <OpenInterface key={opened.data.id} record={record} {...opened.data} />
+}
+
+function OpenInterface({ record, id, base, held }: { record: string; id: string; base?: SavedAt; held?: StudioInterface }) {
+  const [session, setSession] = useState<Session | undefined>(() => {
+    const draft = interfaceDrafts.read(id)
+    const start = held ?? draft?.held
+    return start && createSession(id, { held: start, base }, studioInterfaces.current)
+  })
+  const program = useProgramDoc((doc) => doc.program)
+  const content = useProgramDoc((doc) => doc.contentId)
+  const offered = useMemo(() => program && exposables(program).offered, [program])
+  const others = useMemo(() => (session ? [] : interfaceDrafts.others(id)), [session, id])
+  if (session) return <InterfaceEditor key={id} session={session} record={record} />
+  const runnable = offered?.filter(({ kinds }) => kinds[0] !== 'output') ?? []
+  const make = () => {
+    if (!program || !content || !offered) return
+    const made = makeInterface(
+      program.name || 'Interface',
+      { record, content },
+      offered.map((one) =>
+        one.kinds[0] === 'output'
+          ? { ...one, kind: 'output' as const }
+          : { ...one, kind: 'number' as const, limits: { min: 0, max: 100, step: 1 }, initial: 0 },
+      ),
+    )
+    const next = createSession(id, { held: made }, studioInterfaces.current)
+    // Kept from the start: closing the panel now would otherwise lose it.
+    next.apply((one) => ({ ...one }))
+    setSession(next)
+  }
+  return (
+    <div className="flex flex-col items-start gap-3 p-4 text-sm">
+      <p className="text-ink">Give this graph a panel with its inputs, a Run button and its results.</p>
+      <p className="text-ink-muted">
+        {runnable.length
+          ? 'You can change what it holds and how it looks. The graph stays as it is.'
+          : 'This graph has no value that can be set for one run. The panel will run it and show its results.'}
+      </p>
+      <Button onClick={make} disabled={!content || !offered?.length}>
+        Make interface
+      </Button>
+      {others.map((draft) => (
+        <Button
+          key={draft.owner}
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            const next = createSession(id, { held: draft.held, base: draft.base }, studioInterfaces.current)
+            next.apply((one) => ({ ...one }))
+            setSession(next)
+          }}
+        >
+          Open unsaved work from {new Date(draft.at).toLocaleString()}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function InterfaceEditor({ session, record }: { session: Session; record: string }) {
+  const client = useQueryClient()
+  const state = useStore(session.store)
+  const { held, review } = state
+  const program = useProgramDoc((doc) => doc.program)
+  const content = useProgramDoc((doc) => doc.contentId)
+  const settled = useProgramDoc((doc) => doc.savedDefinition === doc.definitionRevision)
+  const select = useProgramDoc((doc) => doc.select)
+  const canvasOn = useStudioPart('canvas')
+  const pagesOn = useStudioPart('pages')
+  const [mode, setMode] = useState<'use' | 'design'>('use')
+  const [chosen, setChosen] = useState<string>()
+  const [pointing, setPointing] = useState(false)
+  const [instead, setInstead] = useState<StudioInterface>()
+  const [said, setSaid] = useState<string>()
+  const view = useRef<HTMLDivElement>(null)
+  const pointButton = useRef<HTMLButtonElement>(null)
+
+  const saved = useMemo(
+    () => (program && content ? { program, node_id: record, content_id: content } : undefined),
+    [program, content, record],
+  )
+  const runner = useRunner(held.controls, saved)
+  const standing = useStanding(held.program, held.controls, { data: saved, error: undefined, isPending: false })
+  const blocked = settled ? standing.held : 'Saving the graph…'
+
+  const drawn = useMemo(() => {
+    try {
+      const plan = compilePlan(held.design, bindingsOf(held, NOWHERE))
+      return { plan, lost: undrawnControls(plan, held.controls) }
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error), lost: [] }
+    }
+  }, [held])
+  // What a page could draw last, for as long as the design cannot be.
+  const [lastPlan, setLastPlan] = useState(drawn.plan)
+  if (drawn.plan && drawn.plan !== lastPlan) setLastPlan(drawn.plan)
+  const plan = drawn.plan ?? lastPlan
+
+  const [viewId, setViewId] = useState<string>()
+  const latest = useRef({ held, plan, blocked })
+  useEffect(() => {
+    latest.current = { held, plan, blocked }
+  })
+  const digest = state.base?.digest
+  useEffect(() => {
+    const open = openStudioView({
+      id: session.id,
+      title: session.store.getState().held.title,
+      digest,
+      controls: () => latest.current.held.controls,
+      labels: () =>
+        Object.fromEntries(
+          latest.current.plan
+            ? pointable(latest.current.plan).flatMap(({ control, label }) => (control ? [[control, label]] : []))
+            : [],
+        ),
+      runner,
+      session,
+      held: () => latest.current.blocked,
+    })
+    setViewId(open.viewId)
+    return open.untrack
+  }, [session, runner, digest])
+
+  const byId = usePicks((s) => s.byId)
+  const named = usePicks((s) => s.named)
+  const picks = named.flatMap((id) => (byId[id]?.view === viewId ? [byId[id]!] : []))
+  const pick = useCallback(
+    (place: PickPlace, label: string) => {
+      const bound = latest.current.held.program
+      if (!bound || !viewId) return
+      void pointAt(
+        newPick({
+          label,
+          place,
+          view: viewId,
+          owner: { program: bound, ...(digest && { interface: { id: session.id, digest } }) },
+        }),
+      ).then((put) =>
+        setSaid(put ? `${label} is in your message.` : 'Open a conversation beside this to point at things in a message.'),
+      )
+    },
+    [viewId, digest, session],
+  )
+  const stopPointing = useCallback(() => {
+    setPointing(false)
+    pointButton.current?.focus()
+  }, [])
+
+  const save = async () => {
+    const at = await session.save()
+    if (at) void client.invalidateQueries({ queryKey: studioKeys.head(session.id) })
+  }
+  const { offered, withheld } = useMemo(
+    () => (program ? exposables(program) : { offered: [], withheld: [] }),
+    [program],
+  )
+  const design = mode === 'design'
+
+  return (
+    <div data-slot="interface-panel" className="flex min-w-0 flex-col">
+      <div className="flex flex-wrap items-center gap-1 border-b border-separator px-3 py-2">
+        <div role="group" aria-label="What a press does" className="flex gap-1">
+          {(['use', 'design'] as const).map((one) => (
+            <Button
+              key={one}
+              size="sm"
+              variant={mode === one ? 'secondary' : 'ghost'}
+              aria-pressed={mode === one}
+              onClick={() => {
+                setMode(one)
+                setPointing(false)
+              }}
+            >
+              {one === 'use' ? 'Use' : 'Design'}
+            </Button>
+          ))}
+        </div>
+        <Button
+          ref={pointButton}
+          size="sm"
+          variant={pointing ? 'secondary' : 'ghost'}
+          aria-pressed={pointing}
+          onClick={() => {
+            setSaid(undefined)
+            setPointing((on) => !on)
+          }}
+        >
+          Point
+        </Button>
+        <span className="flex-1" />
+        <Button size="sm" variant="ghost" disabled={!state.past.length} onClick={session.undo}>
+          Undo
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!state.future.length} onClick={session.redo}>
+          Redo
+        </Button>
+        <Button size="sm" disabled={!state.dirty || state.saving} onClick={() => void save()}>
+          {state.saving ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+
+      {plan ? (
+        <div ref={view} className="relative">
+          <div inert={pointing}>
+            {instead ? (
+              <Version key={JSON.stringify(instead.design).length + instead.title} held={instead} from={runner} />
+            ) : (
+              <StudioRegion
+                title={held.title}
+                plan={plan}
+                controls={held.controls}
+                runner={runner}
+                broken={standing.broken}
+                held={blocked}
+                arranging={design}
+              />
+            )}
+          </div>
+          {!instead && (
+            <Pointing view={view} plan={plan} active={pointing} picks={picks} onPick={pick} onDone={stopPointing} />
+          )}
+        </div>
+      ) : (
+        <p className="p-4 text-sm text-ink-muted">There is nothing to draw yet.</p>
+      )}
+
+      <div className="flex flex-col gap-2 px-3 pb-3 empty:hidden">
+        {pointing && plan && !instead && (
+          <>
+            <p className="text-xs text-ink-muted">
+              Click something, or drag over a part of it. It goes in your message. Escape stops.
+            </p>
+            <PointList plan={plan} onPick={pick} />
+          </>
+        )}
+        {said && (
+          <p role="status" className="text-xs text-ink-muted">
+            {said}
+          </p>
+        )}
+        {drawn.error && (
+          <p role="alert" className="text-xs text-destructive">
+            {drawn.error} The last version that could be drawn is shown.
+          </p>
+        )}
+        {drawn.lost.length > 0 && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-ink">
+            <span className="min-w-0 flex-1">
+              The design no longer draws {drawn.lost.join(', ')}. Undo that, or remove the control.
+            </span>
+          </div>
+        )}
+        {standing.changed && content && settled && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="self-start"
+            onClick={() => session.apply((one) => ({ ...one, program: { record, content } }))}
+          >
+            Use the changed graph
+          </Button>
+        )}
+        {state.problem && !state.conflict && (
+          <p role="alert" className="text-xs text-destructive">
+            {state.problem}
+          </p>
+        )}
+        {state.conflict && (
+          <div role="alert" className="flex flex-col gap-2 text-xs text-ink">
+            <p>This interface was changed somewhere else. Your work is kept here and nothing was overwritten.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void session
+                    .rebase()
+                    .then((clashes) =>
+                      setSaid(
+                        clashes.length
+                          ? `Both changed ${clashes.join(', ')}. Undo yours there, or open what is saved.`
+                          : 'Both sets of changes are together now. Save to keep them.',
+                      ),
+                    )
+                    .catch((error: unknown) => setSaid(describeError(error)))
+                }
+              >
+                Put my changes on top
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => void session.reload().catch((error: unknown) => setSaid(describeError(error)))}>
+                Open what is saved
+              </Button>
+            </div>
+          </div>
+        )}
+        {state.accepted && (
+          <div className="flex items-center gap-2 text-xs text-ink-muted">
+            <span className="flex-1">The version you chose is in place.</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const left = session.restore()
+                setSaid(left.length ? `Restored, except ${left.join(', ')}, which you changed since.` : 'Restored.')
+              }}
+            >
+              Restore
+            </Button>
+          </div>
+        )}
+        {!state.kept && (
+          <p role="alert" className="text-xs text-destructive">
+            This device could not keep a draft. Save before you close this.
+          </p>
+        )}
+      </div>
+
+      {review && <ReviewBar key={review.candidates.length} review={review} session={session} onShow={setInstead} />}
+
+      {design && !review && (
+        <>
+          {canvasOn && <p className="px-3 pb-3 text-xs text-ink-muted">The design canvas opens over the graph.</p>}
+          <DesignTools held={held} session={session} chosen={chosen} onChoose={setChosen} />
+          <ExposeList offered={offered} withheld={withheld} held={held} session={session} onSource={select} />
+          {drawn.plan && drawn.plan.limits.length > 0 && (
+            <Section title="Drawn differently on a page">
+              <ul className="flex flex-col gap-1 text-xs text-ink-muted">
+                {drawn.plan.limits.map(({ layerId, name, what }) => (
+                  <li key={`${layerId}/${what}`}>
+                    {name}: {what}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+        </>
+      )}
+      {!design && !review && pagesOn && state.base && !state.dirty && (
+        <AddToPage id={session.id} digest={state.base.digest} title={held.title} />
+      )}
+    </div>
+  )
+}

@@ -22,7 +22,15 @@ export interface RunningView {
   revision?: string
   /** A saved revision shown apart from the live App, whose changes are not kept. */
   pinned?: boolean
+  /** What the view is, when it is not an App's frame. */
+  kind?: 'interface'
 }
+
+/** What a view that is not a frame answers beyond its controls: `studio.*` of `app.control`. */
+export type ViewOperation = (
+  action: string,
+  args: Readonly<Record<string, unknown>>,
+) => Promise<unknown>
 
 /** What an operation names: a view, or an App with one view open. */
 export interface ViewTarget {
@@ -32,7 +40,7 @@ export interface ViewTarget {
 
 /** The view an operation reaches, or why there is not exactly one. */
 export type ResolvedView =
-  | { ok: true; view: RunningView; rpc: Rpc }
+  | { ok: true; view: RunningView; rpc: Rpc; operate?: ViewOperation }
   | {
       ok: false
       code: 'none' | 'ambiguous' | 'expired' | 'mismatch' | 'absent'
@@ -41,6 +49,7 @@ export type ResolvedView =
 
 interface Running extends RunningView {
   rpc: Rpc
+  operate?: ViewOperation
 }
 
 const running: Array<Running> = []
@@ -54,12 +63,14 @@ export interface TrackedView {
   untrack: () => void
 }
 
-/** Lists `connection`'s frame as a view of `documentId` once it connects. */
+/** Lists `connection`'s frame, or a view of the page's own, as a view of `documentId` once it connects. */
 export function trackRunningApp(
   documentId: string,
   title: string,
-  connection: FrameConnection,
-  about: Pick<RunningView, 'revision' | 'pinned'> = {},
+  connection: Pick<FrameConnection, 'connected'>,
+  about: Pick<RunningView, 'revision' | 'pinned' | 'kind'> & {
+    operate?: ViewOperation
+  } = {},
 ): TrackedView {
   const viewId = `view-${crypto.randomUUID()}`
   let entry: Running | undefined
@@ -83,7 +94,7 @@ export function trackRunningApp(
   return { viewId, untrack }
 }
 
-const viewOf = ({ rpc: _, ...view }: Running): RunningView => view
+const viewOf = ({ rpc: _, operate: __, ...view }: Running): RunningView => view
 
 /** Each view open on the page, newest first. */
 export const runningApps = (): Array<RunningView> =>
@@ -108,6 +119,7 @@ export function resolveView(
     ok: true,
     view: viewOf(view),
     rpc: view.rpc,
+    ...(view.operate && { operate: view.operate }),
   })
   const listed = open.length ? ` Open now: ${choices(open)}.` : ''
   if (viewId) {

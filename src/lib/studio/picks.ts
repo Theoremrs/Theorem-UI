@@ -39,7 +39,7 @@ export interface PickOwner {
   program: { record: string; content: string }
   interface?: { id: string; digest: string }
   /** The page component that shows it. */
-  placement?: { page: string; revision: string; component: string }
+  placement?: { page: string; component: string }
 }
 
 export interface Pick {

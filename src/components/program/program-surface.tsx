@@ -4,7 +4,7 @@
 // shows what its runs report.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDebouncedValue } from '@tanstack/react-pacer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ProgramDefinition } from '@/lib/program/contracts'
 import type { LoadedProgram, ProgramLayout } from '@/lib/program/api'
 import { lintProgram } from '@/lib/program/compute'
@@ -22,6 +22,7 @@ import { NativeToolError } from '@/lib/theorem/native'
 import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { useStudioPart } from '@/lib/studio/settings'
 import { describeError } from '@/lib/theorem/client'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Alert, AlertDescription } from '@/components/coss/alert'
@@ -38,6 +39,13 @@ import { ProgramCanvas } from './program-canvas'
 import { ProgramHeader } from './program-header'
 import { RunRail } from './run-rail'
 import { ToolError } from './section'
+
+/** Loaded when its tab is opened: a graph without an interface fetches nothing of it. */
+const InterfacePanel = lazy(() =>
+  import('@/components/studio/interface-panel').then((module) => ({
+    default: module.InterfacePanel,
+  })),
+)
 
 /** What one save writes, taken when it is asked for. */
 type SaveSnapshot = {
@@ -331,12 +339,17 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
 
 function SidePanel() {
   const selected = useProgramDoc((doc) => doc.selected)
+  const interfaces = useStudioPart('graph')
   const [tab, setTab] = useState<string>('run')
   const [shownSelection, setShownSelection] = useState(selected)
   if (selected !== shownSelection) {
     setShownSelection(selected)
     if (selected) setTab('node')
   }
+  // Its tab went away with its setting.
+  const shown = tab === 'interface' && !interfaces ? 'run' : tab
+  const [opened, setOpened] = useState(false)
+  if (shown === 'interface' && !opened) setOpened(true)
   return (
     <SidebarProvider className="min-h-0 w-96 shrink-0 max-md:h-1/2 max-md:w-full">
       <Sidebar
@@ -345,15 +358,20 @@ function SidePanel() {
         className="w-full border-l border-separator bg-artifact max-md:border-t max-md:border-l-0"
       >
         <Tabs
-          value={tab}
+          value={shown}
           onValueChange={(next) => setTab(String(next))}
           className="min-h-0 flex-1 gap-0"
         >
           <SidebarHeader className="border-b border-separator p-0 px-1.5">
-            <TabsList variant="underline" className="w-full">
+            <TabsList
+              variant="underline"
+              // The shell's own button stands over the end of this row.
+              className={interfaces ? 'w-full pe-10' : 'w-full'}
+            >
               <TabsTab value="node">Node</TabsTab>
               <TabsTab value="run">Run</TabsTab>
               <TabsTab value="life">Life</TabsTab>
+              {interfaces && <TabsTab value="interface">Interface</TabsTab>}
             </TabsList>
           </SidebarHeader>
           <TabsPanel value="node" className="flex min-h-0 flex-1 flex-col">
@@ -371,6 +389,26 @@ function SidePanel() {
               <LifePanel />
             </SidebarContent>
           </TabsPanel>
+          {interfaces && (
+            // Kept while another tab is shown: a run and unsaved values stay.
+            <TabsPanel
+              value="interface"
+              keepMounted
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <SidebarContent className="gap-0">
+                <Suspense
+                  fallback={
+                    <p role="status" className="p-4 text-sm text-ink-muted">
+                      Opening the interface…
+                    </p>
+                  }
+                >
+                  {(shown === 'interface' || opened) && <InterfacePanel />}
+                </Suspense>
+              </SidebarContent>
+            </TabsPanel>
+          )}
         </Tabs>
       </Sidebar>
     </SidebarProvider>

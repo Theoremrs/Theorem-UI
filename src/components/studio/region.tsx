@@ -329,19 +329,18 @@ export function StudioRegion({
         const label = labels.get(control.id) ?? (node.text || control.id)
         const gone = broken[control.id]
         const box = {
-          key: node.id,
           ...layer,
           'data-studio-control': control.id,
         }
         if (gone)
           return (
-            <p {...box} role="note" className="text-xs text-ink-muted" style={sizeStyle(node.width, 'fit', along)}>
+            <p key={node.id} {...box} role="note" className="text-xs text-ink-muted" style={sizeStyle(node.width, 'fit', along)}>
               {gone} Bind it again to use it.
             </p>
           )
         if (control.kind === 'action')
           return (
-            <div {...box} className="flex min-w-0" style={sizeStyle(node.width, 'fit', along)}>
+            <div key={node.id} {...box} className="flex min-w-0" style={sizeStyle(node.width, 'fit', along)}>
               <Button
                 className="h-auto min-h-9 w-full whitespace-normal pointer-coarse:min-h-11"
                 style={{ ...paintStyle(node.paint), ...textStyle(node.style) }}
@@ -354,7 +353,7 @@ export function StudioRegion({
           )
         if (control.kind === 'output')
           return (
-            <div {...box} className="flex min-w-0 items-center px-2.5 py-1.5 text-sm text-ink" style={style}>
+            <div key={node.id} {...box} className="flex min-w-0 items-center px-2.5 py-1.5 text-sm text-ink" style={style}>
               <Output control={control} state={state} label={label} style={textStyle(node.style)} />
             </div>
           )
@@ -362,6 +361,7 @@ export function StudioRegion({
         const problem = problems[control.id]
         return (
           <div
+            key={node.id}
             {...box}
             className="flex min-h-9 min-w-0 flex-col justify-center gap-1 pointer-coarse:min-h-11"
             style={sizeStyle(node.width, 'fit', along)}

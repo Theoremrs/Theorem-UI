@@ -21,7 +21,8 @@ const quick = (source = 'return { value: input.value + tweak.increment };') =>
         block_id: 'theorem.code.quickjs',
         contract: { id: 'c', name: 'QuickJS', version: '1', description: '', capabilities: [] },
         inputs: [{ id: 'value', shape_id: 'any' }],
-        outputs: [{ id: 'value', shape_id: 'any' }],
+        // The catalog's own port: the engine keys the outputs by what the cell returns.
+        outputs: [{ id: 'output', shape_id: 'any' }],
         bypassed: false,
         muted: false,
         kind: 'stochastic',
@@ -81,8 +82,10 @@ describe('what a graph offers', () => {
     expect(readFields("const { rate } = tweak; return input.a + tweak['b'] + tweak.rate + input[key]")).toEqual({
       input: ['a'],
       tweak: ['rate', 'b'],
+      returned: [],
     })
-    expect(readFields('return {')).toEqual({ input: [], tweak: [] })
+    expect(readFields('const f = () => { return { no: 1 } }; if (input.a) return { total: 1 }; return { total, count: 2 }').returned).toEqual(['total', 'count'])
+    expect(readFields('return {')).toEqual({ input: [], tweak: [], returned: [] })
   })
 
   test('an input a wire feeds is shown with what feeds it, and never offered', () => {

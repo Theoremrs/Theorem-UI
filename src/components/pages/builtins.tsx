@@ -76,6 +76,7 @@ import {
   useModuleAction,
   usePageRuntime,
 } from './page-runtime'
+import { STUDIO_MODULES } from '@/components/studio/page-module'
 import { WORK_MODULES } from './work-modules'
 
 function Empty({ children }: { children: string }) {
@@ -691,6 +692,7 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
     Component: InspectorModule,
   }),
   ...WORK_MODULES,
+  ...STUDIO_MODULES,
   builtin({
     id: 'theorem.records.table',
     label: 'Records',

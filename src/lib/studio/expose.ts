@@ -4,7 +4,7 @@
 // (`ProgramRunOptions`), so an address offered here is the only guard it has.
 import { parse } from 'acorn'
 import type { Expression, Super } from 'acorn'
-import { simple } from 'acorn-walk'
+import { ancestor, simple } from 'acorn-walk'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import {
   declaredParameters,
@@ -47,25 +47,42 @@ const codeOf = (program: ProgramDefinition, nodeId: string) =>
 /**
  * The fields a QuickJS cell reads off `input` and `tweak`, in the order it
  * reads them: `tweak.increment`, `tweak['increment']` and
- * `const { increment } = tweak`. A name it builds as it runs cannot be known.
+ * `const { increment } = tweak`; and the ones it returns, which is how the
+ * engine names a run's outputs, whatever its ports are called. A name it builds
+ * as it runs cannot be known.
  */
 export function readFields(source: string): {
   input: Array<string>
   tweak: Array<string>
+  returned: Array<string>
 } {
   const found = { input: new Set<string>(), tweak: new Set<string>() }
+  const returned = new Set<string>()
   const read = (from: Expression | Super | null | undefined) =>
     from?.type === 'Identifier' && Object.hasOwn(found, from.name)
       ? found[from.name as keyof typeof found]
       : undefined
   try {
-    simple(
-      parse(source, {
-        ecmaVersion: 'latest',
-        allowReturnOutsideFunction: true,
-        allowAwaitOutsideFunction: true,
-      }),
-      {
+    const program = parse(source, {
+      ecmaVersion: 'latest',
+      allowReturnOutsideFunction: true,
+      allowAwaitOutsideFunction: true,
+    })
+    // The cell's own returns, not those of a function written inside it.
+    ancestor(program, {
+      ReturnStatement({ argument }, _state, above) {
+        if (above.some(({ type }) => type.includes('Function'))) return
+        if (argument?.type !== 'ObjectExpression') return
+        for (const property of argument.properties)
+          if (
+            property.type === 'Property' &&
+            !property.computed &&
+            property.key.type === 'Identifier'
+          )
+            returned.add(property.key.name)
+      },
+    })
+    simple(program, {
         MemberExpression({ object, property, computed }) {
           if (!computed && property.type === 'Identifier')
             read(object)?.add(property.name)
@@ -85,12 +102,15 @@ export function readFields(source: string): {
             )
               read(init)?.add(property.key.name)
         },
-      },
-    )
+      })
   } catch {
     // Code that does not parse does not run; it offers nothing until it does.
   }
-  return { input: [...found.input], tweak: [...found.tweak] }
+  return {
+    input: [...found.input],
+    tweak: [...found.tweak],
+    returned: [...returned],
+  }
 }
 
 const VALUE_KINDS: ReadonlyArray<ControlKind> = [
@@ -116,14 +136,6 @@ export function exposables(program: ProgramDefinition): {
     const code = codeOf(program, node.id)
     if (code?.runtime === 'quick_js' && code.source) {
       const fields = readFields(code.source)
-      for (const field of fields.tweak)
-        offered.push({
-          key: `${node.id}/tweak/${field}`,
-          nodeId: node.id,
-          label: formatDisplayLabel(field),
-          kinds: VALUE_KINDS,
-          target: { kind: 'runTweak', nodeId: node.id, field },
-        })
       for (const field of fields.input) {
         const wire = program.edges.find(
           (edge) => edge.to_node === node.id && edge.to_port === field,
@@ -142,6 +154,14 @@ export function exposables(program: ProgramDefinition): {
             target: { kind: 'runInput', nodeId: node.id, field },
           })
       }
+      for (const field of fields.tweak)
+        offered.push({
+          key: `${node.id}/tweak/${field}`,
+          nodeId: node.id,
+          label: formatDisplayLabel(field),
+          kinds: VALUE_KINDS,
+          target: { kind: 'runTweak', nodeId: node.id, field },
+        })
     }
     for (const parameter of declaredParameters(node))
       withheld.push({
@@ -151,20 +171,25 @@ export function exposables(program: ProgramDefinition): {
         reason: 'definition',
         source: node.id,
       })
-    for (const port of node.outputs)
+    const returned =
+      code?.runtime === 'quick_js' && code.source
+        ? readFields(code.source).returned
+        : []
+    const outputs = returned.length ? returned : node.outputs.map(({ id }) => id)
+    for (const port of outputs)
       offered.push({
-        key: `${node.id}/output/${port.id}`,
+        key: `${node.id}/output/${port}`,
         nodeId: node.id,
-        label: outputLabel(node, port.id),
+        label: outputLabel(node, port, outputs.length),
         kinds: ['output'],
-        target: { kind: 'runOutput', nodeId: node.id, port: port.id },
+        target: { kind: 'runOutput', nodeId: node.id, port },
       })
   }
   return { offered, withheld }
 }
 
-const outputLabel = (node: ProgramNode, port: string) =>
-  node.outputs.length === 1
+const outputLabel = (node: ProgramNode, port: string, of: number) =>
+  of === 1
     ? `${formatDisplayLabel(node.id)} result`
     : `${formatDisplayLabel(node.id)} ${port}`
 

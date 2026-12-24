@@ -113,7 +113,7 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `viewId` when more than one view is open; a selection's `view.viewId` names the view it was made in.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `viewId` when more than one view is open; a selection's `view.viewId`, or a pick's `evidence.view`, names the view it was made in. For an interface (a pick whose owner names an `interface`): `studio.inspect` lists its layers and controls; `studio.propose` (`name`, `picks`, `changes`) shows a named alternative beside it for the person to take or discard. It never changes the interface itself.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -133,6 +133,8 @@ export const APP_OPERATIONS = [
             'world.cancel_prepared',
             'world.extract_component',
             'world.install_component',
+            'studio.inspect',
+            'studio.propose',
           ],
         },
         documentId: {
@@ -169,6 +171,19 @@ export const APP_OPERATIONS = [
         description: { type: 'string', maxLength: 500 },
         version: { type: 'string', maxLength: 64 },
         component: { type: 'object' },
+        picks: {
+          type: 'array',
+          items: { type: 'string', maxLength: 64 },
+          maxItems: 16,
+          description: 'With studio.propose: the ids of the picks it answers. Only what they name may change.',
+        },
+        changes: {
+          type: 'array',
+          maxItems: 60,
+          items: { type: 'object' },
+          description:
+            'With studio.propose: `{ layer, set }` with properties studio.inspect lists for that layer, or `{ control, set }` with `limits`, `unit` or `initial`.',
+        },
       },
     },
   },
@@ -418,6 +433,8 @@ export interface AppControlResult {
   controls?: Array<ControlState>
   control?: ControlState
   world?: LiveConstructionResult
+  /** What an interface answered: its layers and controls, or the alternative it now shows. */
+  studio?: unknown
 }
 
 const WORLD_ACTIONS = new Set<string>([
@@ -442,9 +459,21 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
   if (!reached.ok) return { outcome: 'rejected', reason: reached.reason }
   const {
     rpc,
+    operate,
     view: { documentId, viewId },
   } = reached
   try {
+    if (typeof action === 'string' && action.startsWith('studio.')) {
+      if (!operate)
+        return {
+          outcome: 'rejected',
+          reason: `View ${viewId} is an App, not an interface.`,
+        }
+      return {
+        outcome: 'applied',
+        result: { documentId, viewId, studio: await operate(action, args) },
+      }
+    }
     if (typeof action === 'string' && WORLD_ACTIONS.has(action)) {
       const worldAction = action.slice('world.'.length) as LiveConstructionAction
       const world = await call<SandboxMethods, 'world.operate'>(rpc, 'world.operate', {

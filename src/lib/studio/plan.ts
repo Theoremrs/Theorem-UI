@@ -81,8 +81,8 @@ export const ROLE_TOKENS: Readonly<Record<string, string>> = {
   raised: '--surface-raised',
   separator: '--line-separator',
   line: '--line-control',
-  accent: '--teal',
-  'accent-ink': '--teal-ink',
+  accent: '--primary',
+  'accent-ink': '--primary-foreground',
   danger: '--error-ink',
 }
 
