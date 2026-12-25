@@ -35,7 +35,11 @@ import {
 import type { Family } from '@/lib/patch/look'
 import { uiOf, uiWith } from '@/lib/patch/place'
 import { MADE_BELOW, resultItems, resultPutAway } from '@/lib/patch/result'
-import { essentialFields, heldField } from '@/lib/patch/role'
+import {
+  essentialFields,
+  hasImageRolePorts,
+  heldField,
+} from '@/lib/patch/role'
 import { humanize, paramFields, shownValue } from '@/lib/patch/schema'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
@@ -47,6 +51,11 @@ import type {
 } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
+import {
+  ImageRoleEditor,
+  IncomingRoleSummary,
+  resolveConnectedImageWires,
+} from './image-role-editor'
 import { InputSurface } from './input-surface'
 import { ModelStand } from './model-stand'
 import { PartStand } from './part-stand'
@@ -114,11 +123,21 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
 
 // Sockets stand centred on a node's edge, each a full pointer target from the next.
 const SOCKET_STEP = 24
-/** A transformer's body: two lines of text with room around them. */
+/** Universal input anchor on the top-left shoulder, kept clear of explicit port sockets. */
+export const UNIVERSAL_HANDLE_TOP = 16
+/** First explicit input port Y coordinate, well below UNIVERSAL_HANDLE_TOP so handles never overlap. */
+export const IN_SOCKET_START = 38
+export const inputSocketTop = (index: number) =>
+  IN_SOCKET_START + index * SOCKET_STEP
+/** A block's body: two lines of text with room around them. */
 const BODY_MIN = 64
-/** How tall a transformer's body is: taller when a side has more sockets than fit. */
+/** How tall a block's body is: taller when a side has more sockets than fit. */
 const bodyHeight = (ins: number, outs: number) =>
-  Math.max(BODY_MIN, Math.max(ins, outs) * SOCKET_STEP + 16)
+  Math.max(
+    BODY_MIN,
+    ins > 0 ? IN_SOCKET_START + (ins - 1) * SOCKET_STEP + 16 : BODY_MIN,
+    outs * SOCKET_STEP + 16,
+  )
 
 /**
  * A node's sockets along one edge. Their names stay out of the way: they show while a
@@ -131,6 +150,7 @@ export function EdgeSockets({
   named,
   quiet,
   band,
+  offsetForUniversal = false,
 }: {
   side: 'in' | 'out'
   ports: ReadonlyArray<PortSpec>
@@ -140,10 +160,12 @@ export function EdgeSockets({
   /** Hide a socket that has nothing to say until the pointer is over the node. */
   quiet?: (port: PortSpec) => boolean
   /**
-   * The height of the part of the edge the sockets centre on (a transformer's body).
+   * The height of the part of the edge the sockets centre on (a block's body).
    * Without it they centre on the whole edge.
    */
   band?: number
+  /** Space input sockets below the universal drop anchor so handles never collide vertically. */
+  offsetForUniversal?: boolean
 }) {
   return (
     <>
@@ -156,9 +178,12 @@ export function EdgeSockets({
             side === 'in' ? 'start-0' : 'end-0',
           )}
           style={{
-            top: `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
-              (index - (ports.length - 1) / 2) * SOCKET_STEP
-            }px)`,
+            top:
+              side === 'in' && offsetForUniversal
+                ? `${inputSocketTop(index)}px`
+                : `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
+                    (index - (ports.length - 1) / 2) * SOCKET_STEP
+                  }px)`,
           }}
         >
           <Handle
@@ -180,12 +205,6 @@ export function EdgeSockets({
             )}
           >
             {port.title || humanize(port.name)}
-            {side === 'in' && port.kinds.length > 0 && (
-              <span className="text-ink-faint">
-                {' '}
-                {[...new Set(port.kinds.map(kindLabel))].join(', ')}
-              </span>
-            )}
           </span>
         </div>
       ))}
@@ -505,11 +524,13 @@ function StepFace({
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
   const status = usePatch((state) => state.view?.status[nodeId])
+  const allStatus = usePatch((state) => state.view?.status)
   const lastRun = usePatch((state) => state.lastRun[nodeId])
   const pendingProgram = usePatch((state) => state.pendingPrograms[nodeId])
   const running = usePatch((state) => nodeId in state.running)
   const diagnostics = usePatch((state) => state.view?.diagnostics)
   const wiring = useConnection((connection) => connection.inProgress)
+  const wiringFromNode = useConnection((connection) => connection.fromNode?.id)
   const actions = useCanvasActions()
   const open = uiOf(node).open === true
 
@@ -521,14 +542,42 @@ function StepFace({
       if (wire.to.node === nodeId) handles.add(targetHandleOf(wire, spec))
     return handles
   }, [patch?.wires, nodeId, spec])
-  // Closed, a transformer shows what it needs to be used; a setting driven by a wire stays
+  const connectedImages = useMemo(() => {
+    if (!patch || !spec) return []
+    const showEditor =
+      hasImageRolePorts(spec) ||
+      spec.id === 'generate.image' ||
+      spec.hints?.model_capability === 'image_generate'
+    if (!showEditor) return []
+    return resolveConnectedImageWires({
+      patch,
+      status: allStatus,
+      nodeId,
+      spec,
+      specFor: (op) => store.getState().specFor(op),
+    })
+  }, [patch, allStatus, nodeId, spec, store])
+  const connectedImageWireIds = useMemo(
+    () => new Set(connectedImages.map((entry) => entry.wire.id)),
+    [connectedImages],
+  )
+  const totalConnectedImages = connectedImages.reduce(
+    (sum, entry) => sum + entry.imageCount,
+    0,
+  )
+  // Hide raw `mode` select when ImageRoleEditor renders the rich SegmentedControl.
+  const hideModeWidget =
+    hasImageRolePorts(spec) && totalConnectedImages >= 2
+  // Closed, a block shows what it needs to be used; a setting driven by a wire stays
   // in view so the wire has somewhere to land.
-  const shown = open
-    ? fields
-    : fields.filter(
-        (field) =>
-          essential.includes(field) || wiredInto.has(paramHandle(field.name)),
-      )
+  const shown = (
+    open
+      ? fields
+      : fields.filter(
+          (field) =>
+            essential.includes(field) || wiredInto.has(paramHandle(field.name)),
+        )
+  ).filter((field) => !(hideModeWidget && field.name === 'mode'))
   useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
 
   if (!patch) return null
@@ -571,6 +620,8 @@ function StepFace({
   const outputs = spec?.outputs ?? []
   const family = familyOfNode(spec, look.outputs)
   const body = bodyHeight(inputs.length, outputs.length)
+  const isDropTarget =
+    wiring && inputs.length > 0 && wiringFromNode !== nodeId
 
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
@@ -582,19 +633,22 @@ function StepFace({
       data-face="transformer"
       data-family={family}
       data-selected={selected || undefined}
+      data-drop-target={isDropTarget || undefined}
       data-off={node.disabled || undefined}
       className="td-tile group/node"
     >
-      {/* Anything dropped on the node as a whole lands here; the node sorts it out. */}
+      {/* Universal block connection anchor: dropping anywhere on the block lands here. */}
       <Handle
         type="target"
         id={BODY_HANDLE}
         position={Position.Left}
-        title="Drop anything on this transformer"
-        style={{ top: body / 2 }}
+        title="Connect input to this block"
+        style={{ top: UNIVERSAL_HANDLE_TOP }}
         className={cn(
           SOCKET,
-          !wiredInto.has(BODY_HANDLE) && 'pointer-events-none opacity-0',
+          inputs.length === 0 &&
+            !wiredInto.has(BODY_HANDLE) &&
+            'pointer-events-none opacity-0',
         )}
       />
       {/* The body: what this is and which one, then its flags, then Run, set in from
@@ -710,6 +764,18 @@ function StepFace({
         </div>
       )}
 
+      {spec && connectedImages.length > 0 && (
+        <ImageRoleEditor node={node} spec={spec} />
+      )}
+
+      {spec && (
+        <IncomingRoleSummary
+          node={node}
+          spec={spec}
+          excludeWireIds={connectedImageWireIds}
+        />
+      )}
+
       {pendingProgram && status?.freshness !== 'current' && (
         <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
       )}
@@ -747,8 +813,9 @@ function StepFace({
         ports={inputs}
         idFor={inHandle}
         named={wiring || open}
+        offsetForUniversal
         quiet={(port) =>
-          !wiring && !port.required && !wiredInto.has(inHandle(port.name))
+          !wiring && !open && !wiredInto.has(inHandle(port.name))
         }
         band={body}
       />

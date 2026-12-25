@@ -1,0 +1,248 @@
+import { describe, expect, test } from 'bun:test'
+import { createLocalHost } from './local-host'
+import type { Item, OperatorSpec, Patch } from './types'
+
+const img = (id: string): Item => ({
+  kind: 'image/png',
+  body: { at: 'ref', uri: `asset:sha256:${id}` },
+  meta: { name: `${id}.png` },
+})
+
+const EDIT_IMAGE_SPEC: OperatorSpec = {
+  id: 'edit.image',
+  title: 'Edit image',
+  summary: 'Change an image with a prompt and optional reference images.',
+  family: 'media',
+  version: '1',
+  effect: 'generates',
+  hints: { model_capability: 'image_edit' },
+  inputs: [
+    {
+      name: 'image',
+      title: 'Original',
+      kinds: ['image/*'],
+      required: true,
+      many: false,
+      role: 'source',
+    },
+    {
+      name: 'prompt',
+      title: 'Instruction',
+      kinds: ['text/*'],
+      required: false,
+      many: false,
+      role: 'prompt',
+    },
+    {
+      name: 'references',
+      title: 'References',
+      kinds: ['image/*'],
+      required: false,
+      many: true,
+      role: 'reference',
+    },
+  ],
+  outputs: [{ name: 'out', title: 'Image', kinds: ['image/*'], required: false, many: true }],
+  params: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', format: 'multiline', title: 'Instruction' },
+      mode: {
+        type: 'string',
+        enum: ['combined', 'batch'],
+        default: 'combined',
+      },
+    },
+  },
+}
+
+describe('MG-P1-02: local-host routing parity & compare built-in', () => {
+  test('exposes built-in compare operator and selects the chosen output from a + b', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const desc = await host.send({ action: 'describe', op: 'compare' })
+    expect(desc.result).toBe('operator')
+    if (desc.result !== 'operator') throw new Error('expected compare spec')
+    expect(desc.spec.id).toBe('compare')
+    expect(desc.spec.title).toBe('Compare')
+    expect(desc.spec.family).toBe('media')
+    expect(desc.spec.effect).toBe('pure')
+    expect(desc.spec.inputs.map((i) => [i.name, i.role, i.many])).toEqual([
+      ['a', 'first', false],
+      ['b', 'second', true],
+    ])
+    expect(desc.spec.outputs[0]?.title).toBe('Selected')
+
+    const patch: Patch = {
+      id: 'p-compare',
+      nodes: [
+        { id: 'img1', op: 'input', params: { items: [img('one')] } },
+        { id: 'img2', op: 'input', params: { items: [img('two')] } },
+        { id: 'img3', op: 'input', params: { items: [img('three')] } },
+        { id: 'cmp', op: 'compare', params: { selected: 2, view: 'slider' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'img1' }, to: { node: 'cmp' }, order: 0 },
+        { id: 'w2', from: { node: 'img2' }, to: { node: 'cmp' }, order: 1 },
+        { id: 'w3', from: { node: 'img3' }, to: { node: 'cmp' }, order: 2 },
+      ],
+    }
+    host.seed(patch)
+    const runAns = await host.send({
+      action: 'run',
+      patch_id: 'p-compare',
+      target: { target: 'node', node_id: 'cmp' },
+    })
+    expect(runAns.result).toBe('run')
+    if (runAns.result !== 'run') throw new Error('expected run')
+    // Poll until done
+    await new Promise((r) => setTimeout(r, 10))
+    const status = await host.send({
+      action: 'run_status',
+      run_id: runAns.run.run_id,
+    })
+    if (status.result !== 'run') throw new Error('expected run_status')
+    const out = status.run.report?.nodes.cmp?.outputs?.out
+    expect(out).toHaveLength(1)
+    expect(out?.[0]?.body).toEqual({ at: 'ref', uri: 'asset:sha256:three' })
+  })
+
+  test('universal drops route 1st image to source and overflow 2nd & 3rd to references without unused items', async () => {
+    let seenInputs: Record<string, Array<Item>> = {}
+    const host = createLocalHost({
+      delayMs: 0,
+      operators: [
+        {
+          spec: EDIT_IMAGE_SPEC,
+          run: ({ inputs }) => {
+            seenInputs = inputs
+            return { out: [img('result')] }
+          },
+        },
+      ],
+    })
+    host.seed({
+      id: 'p-route',
+      nodes: [
+        { id: 'p1', op: 'input', params: { items: [img('first')] } },
+        { id: 'p2', op: 'input', params: { items: [img('second')] } },
+        { id: 'p3', op: 'input', params: { items: [img('third')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Combine studio lighting' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'p1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'p2' }, to: { node: 'ed' }, order: 1 },
+        { id: 'w3', from: { node: 'p3' }, to: { node: 'ed' }, order: 2 },
+      ],
+    })
+    const runAns = await host.send({
+      action: 'run',
+      patch_id: 'p-route',
+      target: { target: 'node', node_id: 'ed' },
+    })
+    if (runAns.result !== 'run') throw new Error('expected run')
+    await new Promise((r) => setTimeout(r, 10))
+    const status = await host.send({
+      action: 'run_status',
+      run_id: runAns.run.run_id,
+    })
+    if (status.result !== 'run') throw new Error('expected run_status')
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:first' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:second' },
+      { at: 'ref', uri: 'asset:sha256:third' },
+    ])
+    expect(status.run.report?.nodes.ed?.unused ?? []).toEqual([])
+  })
+
+  test('explicit wire.role routes to matching role port, and single-socket multi-image overflows to references', async () => {
+    let seenInputs: Record<string, Array<Item>> = {}
+    const host = createLocalHost({
+      delayMs: 0,
+      operators: [
+        {
+          spec: EDIT_IMAGE_SPEC,
+          run: ({ inputs }) => {
+            seenInputs = inputs
+            return { out: [img('result')] }
+          },
+        },
+      ],
+    })
+    // Case A: wire.role overrides order
+    host.seed({
+      id: 'p-roles',
+      nodes: [
+        { id: 'p1', op: 'input', params: { items: [img('ref-first')] } },
+        { id: 'p2', op: 'input', params: { items: [img('source-second')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Test role' } },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { node: 'p1' },
+          to: { node: 'ed' },
+          role: 'reference',
+          order: 0,
+        },
+        {
+          id: 'w2',
+          from: { node: 'p2' },
+          to: { node: 'ed' },
+          role: 'source',
+          order: 1,
+        },
+      ],
+    })
+    const runA = await host.send({
+      action: 'run',
+      patch_id: 'p-roles',
+      target: { target: 'node', node_id: 'ed' },
+    })
+    if (runA.result !== 'run') throw new Error('expected run')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:source-second' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:ref-first' },
+    ])
+
+    // Case B: multiple images wired directly to explicit single-item `image` socket overflow into `references`
+    host.seed({
+      id: 'p-overflow',
+      nodes: [
+        { id: 'p1', op: 'input', params: { items: [img('a'), img('b'), img('c')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Overflow' } },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { node: 'p1' },
+          to: { node: 'ed', port: 'image' },
+        },
+      ],
+    })
+    const runB = await host.send({
+      action: 'run',
+      patch_id: 'p-overflow',
+      target: { target: 'node', node_id: 'ed' },
+    })
+    if (runB.result !== 'run') throw new Error('expected run')
+    await new Promise((r) => setTimeout(r, 10))
+    const statusB = await host.send({
+      action: 'run_status',
+      run_id: runB.run.run_id,
+    })
+    if (statusB.result !== 'run') throw new Error('expected run_status')
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:a' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:b' },
+      { at: 'ref', uri: 'asset:sha256:c' },
+    ])
+    expect(statusB.run.report?.nodes.ed?.unused ?? []).toEqual([])
+  })
+})

@@ -271,6 +271,11 @@
   outline: 1.5px solid var(--td-select);
   outline-offset: 3px;
 }
+/* Whole-block drop target feedback while dragging a connection. */
+.patch-network .td-tile[data-drop-target] {
+  border-color: var(--td-select);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--td-select) 35%, transparent);
+}
 /* A transformer that is skipped is still there, and says so: its flag is lit, its tile is
    drawn back and the word is beside its name. */
 .patch-network .td-tile[data-off] {
