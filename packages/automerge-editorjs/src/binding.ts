@@ -499,13 +499,31 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
 
   // Editor.js draws each block as a `.ce-block[data-id]` child of the redactor.
   const redactor = holder.querySelector<HTMLElement>('.codex-editor__redactor') ?? holder
+  const ownCodex = holder.querySelector<HTMLElement>(':scope > .codex-editor')
+  const pane = holder.closest('[data-note-engine]') ?? holder
+  // True when `node` belongs directly to this editor's DOM rather than a nested transclusion editor inside it.
+  const isOwnNode = (node: EventTarget | null): boolean => {
+    if (!(node instanceof Node) || !holder.contains(node)) return false
+    const element = node instanceof Element ? node : node.parentElement
+    if (element === null) return true
+    const nearestHolder = element.closest('.note-engine__holder')
+    if (nearestHolder !== null && nearestHolder !== holder && holder.contains(nearestHolder)) return false
+    const nearestEngine = element.closest('[data-note-engine]')
+    if (nearestEngine !== null && nearestEngine !== pane && holder.contains(nearestEngine)) return false
+    const nearestCodex = element.closest('.codex-editor')
+    if (nearestCodex !== null && nearestCodex !== ownCodex && holder.contains(nearestCodex)) return false
+    const nearestRedactor = element.closest('.codex-editor__redactor')
+    if (nearestRedactor !== null && nearestRedactor !== redactor && holder.contains(nearestRedactor)) return false
+    return true
+  }
   // Editor.js binds a new block's keys from an idle callback, which typing never lets run (`idle.ts`). The
   // callbacks it asks for while it runs for this page are remembered, and run before the next key or input.
   const idle = idleCatch(holder.ownerDocument.defaultView ?? window)
   const blockOf = (node: Node | null): string | null => {
+    if (!isOwnNode(node)) return null
     const element = node instanceof Element ? node : (node?.parentElement ?? null)
     const block = element?.closest<HTMLElement>('.ce-block[data-id]')
-    return block !== null && block !== undefined && redactor.contains(block) ? (block.dataset.id ?? null) : null
+    return block !== null && block !== undefined && redactor.contains(block) && isOwnNode(block) ? (block.dataset.id ?? null) : null
   }
   function trackRows(nodes: NodeList, ids: Set<string>): void {
     for (const node of nodes) {
@@ -523,6 +541,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   const absorb = (records: MutationRecord[]) => {
     for (const record of records) {
       if (isAsideNode(record.target)) continue
+      if (redactor.contains(record.target) && !isOwnNode(record.target)) continue
       if (
         record.type === 'childList' &&
         record.addedNodes.length + record.removedNodes.length > 0 &&
@@ -1119,7 +1138,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     const anchor = selection?.anchorNode ?? null
     const focus = selection?.focusNode ?? null
     if (selection === null || anchor === null || focus === null) return
-    if (!holder.contains(anchor) && !holder.contains(focus)) return
+    if (!isOwnNode(anchor) && !isOwnNode(focus)) return
     const from = pastBox(anchor, selection.anchorOffset)
     const to = pastBox(focus, selection.focusOffset)
     const start = { node: from?.node ?? anchor, offset: from?.offset ?? selection.anchorOffset }
@@ -1412,7 +1431,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
     idle.end(token)
   }
   const beginStretch = (event: Event) => {
-    if (readOnly || destroyed) return
+    if (readOnly || destroyed || !isOwnNode(event.target)) return
     if (event.type === 'keydown' || event.type === 'beforeinput') idle.runNow()
     // A character typed makes no block: the keys that can (Enter, Tab, a shortcut) open a stretch, and so does
     // every other kind of event on the list.
@@ -1430,7 +1449,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // In a single-block `#^blockId` slice (for a non-toggle block), Enter writes a newline inside `blockId`
   // rather than letting Editor.js split into an unreferenced sibling block that would vanish on reload.
   const onKey = (event: KeyboardEvent) => {
-    if (readOnly) return
+    if (readOnly || !isOwnNode(event.target)) return
     // The caret was left before a checklist item's box by the key before this one, and `selectionchange` has not
     // moved it yet: the key moves from where the text starts, as it would a moment later.
     if ((event.key === 'Home' || event.key === 'End' || ARROW_KEYS.has(event.key)) && !event.isComposing) onSelectionChange()
@@ -1533,16 +1552,22 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // that has the focus has the key first (a canvas, a table of records, a code editor, a text field), and the page
   // answers only a key nobody took, in the bubbling phase, and only as the view last worked in.
   const view = { holder, step: stepHistory }
-  const pane = holder.closest('[data-note-engine]') ?? holder
   /** The page's own: nothing focused, its pane, its menus and popovers (they are drawn apart from it), its toolbar. */
   const isOwn = (target: EventTarget | null): boolean => {
-    if (!(target instanceof Element)) return true
-    if (target === holder.ownerDocument.body || target === holder.ownerDocument.documentElement) return true
-    return pane.contains(target) || target.closest('[data-editorcn-chrome], [role="toolbar"][aria-label="Notes tools"]') !== null
+    const element = target instanceof Element ? target : (target instanceof Node ? target.parentElement : null)
+    if (element === null) return true
+    if (element === holder.ownerDocument.body || element === holder.ownerDocument.documentElement) return true
+    if (holder.contains(element)) return isOwnNode(element)
+    if (pane.contains(element)) {
+      const nearestEngine = element.closest('[data-note-engine]')
+      if (nearestEngine !== null && nearestEngine !== pane && pane.contains(nearestEngine)) return false
+      return true
+    }
+    return element.closest('[data-editorcn-chrome], [role="toolbar"][aria-label="Notes tools"]') !== null
   }
   const onDocumentKey = (event: KeyboardEvent) => {
     if (readOnly || destroyed || active !== view || event.defaultPrevented || event.isComposing) return
-    if (event.target instanceof Node && holder.contains(event.target)) return
+    if (event.target instanceof Node && isOwnNode(event.target)) return
     const step = historyKey(event)
     if (step === null || !isOwn(event.target) || ownsHistory(event.target) || holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return
     event.preventDefault()
@@ -1561,15 +1586,16 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   // step when the person is in this page, and nothing when they are working elsewhere.
   const onHistoryInput = (event: InputEvent) => {
     if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return
+    if (!isOwnNode(event.target)) return
     event.preventDefault()
     event.stopPropagation()
-    if (!readOnly && (active === view || holder.contains(holder.ownerDocument.activeElement))) {
+    if (!readOnly && (active === view || isOwnNode(holder.ownerDocument.activeElement))) {
       stepHistory(event.inputType === 'historyRedo' ? 'redo' : 'undo')
     }
   }
   holder.addEventListener('beforeinput', onHistoryInput, true)
-  const markActive = () => {
-    active = view
+  const markActive = (event: Event) => {
+    if (isOwnNode(event.target)) active = view
   }
   holder.addEventListener('focusin', markActive, true)
   holder.addEventListener('pointerdown', markActive, true)
@@ -1633,7 +1659,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
       const focused = holder.ownerDocument.activeElement
       const kept =
         focused instanceof HTMLElement &&
-        holder.contains(focused) &&
+        isOwnNode(focused) &&
         (focused.isContentEditable || focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
       if (kept) return
       if (was !== null && setCaretAt(was.block, was.index)) return
@@ -1674,7 +1700,7 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   holder.addEventListener('beforeinput', onBeforeInput, true)
   // After what was typed, pasted or dictated: the check box goes back before the text it was typed past.
   const onInput = (event: Event) => {
-    if (readOnly || (event as InputEvent).isComposing || composing) return
+    if (readOnly || (event as InputEvent).isComposing || composing || !isOwnNode(event.target)) return
     boxFirst()
     // A space the browser typed as non-breaking is an ordinary one as soon as a letter follows it.
     const host = event.target instanceof Element ? event.target.closest<HTMLElement>('[contenteditable="true"]') : null
@@ -1685,17 +1711,20 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
   holder.addEventListener('input', onInput)
   // A checklist box is a discrete action: written now, not on the next reported edit.
-  const onCheck = () => flush(true)
+  const onCheck = (event: Event) => {
+    if (isOwnNode(event.target)) flush(true)
+  }
   holder.addEventListener('page-check', onCheck)
   const onHold = (event: Event) => {
+    if (!isOwnNode(event.target)) return
     held.add((event as CustomEvent<HeldEdit>).detail)
     scheduleObservedFlush()
   }
   holder.addEventListener('page-hold-edit', onHold)
   // The editor (its controller) is about to ask the page's owner for something that reads the page: what the
   // editor holds is written first, so the owner sees the page as the person does.
-  const onSync = () => {
-    if (!readOnly) flush(true)
+  const onSync = (event: Event) => {
+    if (!readOnly && isOwnNode(event.target)) flush(true)
   }
   holder.addEventListener('editorcn-sync', onSync)
   /** Open or close a toggle in this view: its body joins or leaves the view, drawn from the page. */
@@ -1730,11 +1759,13 @@ export async function mountPage(options: MountPageOptions): Promise<PageBinding>
   }
   holder.addEventListener('page-tone', onTone)
 
-  const startComposition = () => {
+  const startComposition = (event: Event) => {
+    if (!isOwnNode(event.target)) return
     composing = true
     clearTimeout(observedFlush)
   }
-  const endComposition = () => {
+  const endComposition = (event: Event) => {
+    if (!isOwnNode(event.target)) return
     composing = false
     scheduleObservedFlush()
   }

@@ -164,4 +164,63 @@ describe('Editor.js multi-surface document listener isolation', () => {
     expect(texts(a.session)).toEqual(['alpha one', 'beta two', 'gamma three'])
     expect(texts(b.session)).toEqual(['nested one', 'nested two'])
   })
+
+  test('Cmd+Z and Cmd+Shift+Z inside a nested transclusion undo/redo the nested editor without being swallowed by the outer host holder', async () => {
+    const holderA = document.createElement('div')
+    document.body.append(holderA)
+    const a = await mountBlocks(
+      [
+        ['n1', 'host one'],
+        ['n2', 'host two'],
+      ],
+      holderA,
+    )
+    // Give outer Editor A an undoable edit of its own so hijacking Cmd+Z would visibly mutate A.
+    a.session.batch('host edit', (s) => s.insertText('n1', 'host one'.length, ' edited'))
+    a.session.closeGroup()
+    expect(texts(a.session)).toEqual(['host one edited', 'host two'])
+
+    // Mount nested Editor B inside Editor A's DOM.
+    const nestedHost = document.createElement('div')
+    nestedHost.setAttribute('data-transclusion-live', 'note-b')
+    holderA.querySelector('.ce-block[data-id="n2"]')!.append(nestedHost)
+    const b = await mountBlocks(
+      [
+        ['b1', 'slice one'],
+        ['b2', 'slice two'],
+      ],
+      nestedHost,
+    )
+    b.session.batch('slice edit', (s) => s.trashBlock('b1'))
+    b.session.closeGroup()
+    expect(texts(b.session)).toEqual(['slice two'])
+
+    // Focus inside nested Editor B and press Cmd+Z: must undo B, never A.
+    const b2Edit = nestedHost.querySelector<HTMLElement>('.ce-block[data-id="b2"] [contenteditable="true"]')!
+    b2Edit.focus()
+    b2Edit.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }))
+    expect(texts(b.session)).toEqual(['slice one', 'slice two'])
+    expect(texts(a.session)).toEqual(['host one edited', 'host two'])
+
+    // Press Cmd+Shift+Z inside nested Editor B: must redo B, never A.
+    const b2After = nestedHost.querySelector<HTMLElement>('.ce-block[data-id="b2"] [contenteditable="true"]')!
+    b2After.focus()
+    b2After.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey: true, bubbles: true, cancelable: true }),
+    )
+    expect(texts(b.session)).toEqual(['slice two'])
+    expect(texts(a.session)).toEqual(['host one edited', 'host two'])
+
+    // Also when focus falls back to document.body after clicking inside nested Editor B,
+    // Cmd+Z on document.body must target active nested Editor B, not outer Editor A.
+    nestedHost.getClientRects = () =>
+      [{ top: 0, left: 0, width: 100, height: 40, right: 100, bottom: 40 }] as unknown as DOMRectList
+    b2After.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    b2After.blur()
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true }),
+    )
+    expect(texts(b.session)).toEqual(['slice one', 'slice two'])
+    expect(texts(a.session)).toEqual(['host one edited', 'host two'])
+  })
 })
