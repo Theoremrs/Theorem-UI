@@ -60,36 +60,33 @@ import {
   RecordChangeProposalPart,
 } from '@/components/crm/record-change-proposal-part'
 import { ProgramPart } from '@/components/chat/program-part'
+import { projectTurnActivity } from '@theoremharness/sdk'
+import type {
+  TurnActivityInputPart,
+  TurnActivityItem,
+  TurnTerminalTranscriptEntry,
+} from '@theoremharness/sdk'
 import { ModelRequests } from '@/components/chat/model-requests'
-import { CompletionFooter } from '@/components/chat/run-footer'
+import { CompletionFooter, LimitsPanel } from '@/components/chat/run-footer'
+import { firstRenderedAt, runFacts } from '@/lib/theorem/run-parts'
 import { UserMarkdown } from '@/components/chat/user-markdown'
 import { ReviewAnswerCard } from '@/components/review/review-card'
 import { PlanToolCall } from '@/components/chat/plan-graph'
 import { useRevealFile } from '@/components/ide/follow'
 import { openOf, pathOf } from '@/components/terminal/terminal-code'
-import {
-  CommandTerminal,
-  readCommand,
-  readHostCommand,
-} from '@/components/terminal/command-terminal'
+import { readHostCommand } from '@/components/terminal/command-terminal'
 import {
   readHostCommandBinding,
   readToolCommandBinding,
+  useWorkspaceOrigin,
 } from '@/lib/workbench/command-binding'
+import type { CommandWorkBinding } from '@/lib/workbench/command-binding'
 import { useShell } from '@/components/shell/shell-state'
 import type { Open } from '@/components/terminal/terminal-code'
 import { readScene, SCENE_PART } from '@/components/chat/scene-model'
 import { SceneInReply } from '@/components/chat/scene-part'
 import { Icon } from '@/components/icons'
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from '@/components/ui/trace'
+import { Button } from '@/components/ui/button'
 import { getToolCategoryIcon } from '@/components/ui/tool-calls-section-utils/tool-icons'
 import { describeError, describeRunFailure } from '@/lib/theorem/client'
 import {
@@ -355,22 +352,14 @@ export function toolCallEntries(
 }
 
 /**
- * A host function called by the native agent's program. An artifact call is
- * drawn here, by the artifact card that carries its result, and a command in
- * its terminal, printing as it runs; every other call is a row of the
- * tool-calls section under the activity line.
+ * A host function called by the native agent's program. Artifact calls draw
+ * their pending/failure cards in the reply; commands and all other routine host
+ * calls fold into the unified collapsible Activity transcript and timeline.
  */
 const HostCallPart: DataMessagePartComponent = ({ data }) => {
   const call = object(data)
   const name = str(call.name) ?? 'host call'
   const running = useAuiState((s) => s.message.status?.type === 'running')
-  const runId = useAuiState((s) => {
-    const custom = s.message.metadata.custom as
-      { theoremRunId?: unknown } | undefined
-    return str(custom?.theoremRunId)
-  })
-  const projectId = useShell((s) => s.projectId)
-  const threadId = useShell((s) => s.chatThreadId)
   // The agent retries a failed artifact call; once one lands, the miss is noise.
   const produced = useAuiState((s) =>
     s.message.content.some(
@@ -378,17 +367,6 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
     ),
   )
   const state = hostCallState(str(call.state), running)
-  const command = readHostCommand(call)
-  if (command) {
-    const binding = readHostCommandBinding(call, {
-      ...command,
-      state,
-      runId,
-      threadId,
-      projectId,
-    })
-    return <CommandTerminal {...command} state={state} binding={binding} />
-  }
   if (!ARTIFACT_TOOLS.has(name)) return null
   if (state === 'running') return <ArtifactPendingCard toolName={name} />
   if (state === 'failed' && !produced)
@@ -611,7 +589,7 @@ function approvalSubtitle({ toolName, risk }: TheoremApproval) {
   return elevated ? `${humanize(toolName)} · ${risk} risk` : humanize(toolName)
 }
 
-/** Pending Theorem approvals, artifacts, plans and commands render standalone so they are never folded into a tool group. */
+/** Only actively awaiting approvals, artifacts, and plans stand outside the collapsible Activity area. */
 export function isStandaloneToolCall(part: {
   type: string
   toolName?: string
@@ -625,9 +603,12 @@ export function isStandaloneToolCall(part: {
     (ARTIFACT_TOOLS.has(part.toolName) || part.toolName === DRAFT_PLAN)
   )
     return true
-  if (readCommand(part.args, part.result)) return true
   const approval = readApproval(part)
-  return approval !== undefined && approvalOutcome(approval) === 'awaiting'
+  return (
+    approval !== undefined &&
+    approvalOutcome(approval) === 'awaiting' &&
+    part.result === undefined
+  )
 }
 
 const TheoremApprovalCard: FC<{
@@ -638,31 +619,58 @@ const TheoremApprovalCard: FC<{
     const custom = object(s.message.metadata.custom)
     return str(custom.theoremRunId)
   })
-  const [state, setState] = useState<ApprovalState>(
-    approval.approved === undefined
-      ? 'request'
-      : approval.approved
-        ? 'done'
-        : 'denied',
-  )
-  const [error, setError] = useState<string>()
-  // The part can settle while the card is open; a request nobody answered
-  // offers no buttons, and the host's reason says why.
   const outcome = approvalOutcome(approval)
+  const [pending, setPending] = useState<{
+    approvalId: string
+    action: 'allow' | 'deny'
+  } | null>(null)
+  const [errorState, setErrorState] = useState<{
+    approvalId: string
+    message: string
+  } | null>(null)
+
+  const pendingAction =
+    outcome === 'awaiting' && pending?.approvalId === approval.approvalId
+      ? pending.action
+      : null
+  const error =
+    outcome === 'awaiting' && errorState?.approvalId === approval.approvalId
+      ? errorState.message
+      : undefined
+
   const unanswered = outcome === 'unanswered' || outcome === 'failed'
+  const cardState: ApprovalState =
+    outcome === 'approved'
+      ? 'done'
+      : outcome === 'declined' || unanswered
+        ? 'denied'
+        : pendingAction === 'allow'
+          ? 'running'
+          : pendingAction === 'deny'
+            ? 'denied'
+            : 'request'
 
   const decide = async (choice: ApprovalChoice, granted: boolean) => {
     if (!runId) {
-      setError('This approval belongs to a run that is no longer live.')
+      setErrorState({
+        approvalId: approval.approvalId,
+        message: 'This approval belongs to a run that is no longer live.',
+      })
       return
     }
-    setError(undefined)
-    setState(granted ? 'running' : 'denied')
+    setErrorState(null)
+    setPending({
+      approvalId: approval.approvalId,
+      action: granted ? 'allow' : 'deny',
+    })
     try {
       await sendApprovalDecision(runId, approval, choice)
     } catch (failure) {
-      setState('request')
-      setError(describeError(failure))
+      setPending(null)
+      setErrorState({
+        approvalId: approval.approvalId,
+        message: describeError(failure),
+      })
     }
   }
 
@@ -676,7 +684,7 @@ const TheoremApprovalCard: FC<{
   return (
     <div className="my-3 flex flex-col gap-2">
       <ApprovalCard
-        state={unanswered ? 'denied' : state}
+        state={cardState}
         statusLabel={
           unanswered
             ? (approval.reason ??
@@ -759,61 +767,27 @@ export const toolCallState = (
   isError?: boolean,
 ): CallState => CALL_STATES[toolState(status, isError) ?? 'running']
 
-function BoundCommandToolCall({
-  toolCallId,
-  args,
-  result,
-  command,
-  state,
-}: {
-  toolCallId?: string
-  args: unknown
-  result: unknown
-  command: NonNullable<ReturnType<typeof readCommand>>
-  state: CallState
-}) {
-  const runId = useAuiState((s) => {
-    const custom = s.message.metadata.custom as
-      { theoremRunId?: unknown } | undefined
-    return str(custom?.theoremRunId)
-  })
-  const projectId = useShell((s) => s.projectId)
-  const threadId = useShell((s) => s.chatThreadId)
-  const binding = readToolCommandBinding({
-    toolCallId,
-    args,
-    result,
-    ...command,
-    state,
-    runId,
-    threadId,
-    projectId,
-  })
-  return <CommandTerminal {...command} state={state} binding={binding} />
-}
-
-/** ToolFallback slot: artifact tools, plans, Theorem approvals, commands, then the generic tool card. */
+/** ToolFallback slot: artifact tools, plans, actively awaiting Theorem approvals, then the generic tool card. */
 export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
+  const terminal = useAuiState(
+    (s) =>
+      s.message.status?.type === 'complete' ||
+      s.message.status?.type === 'incomplete',
+  )
   if (ARTIFACT_TOOLS.has(props.toolName)) return <ArtifactToolCall {...props} />
   if (props.toolName === DRAFT_PLAN) return <PlanToolCall {...props} />
   const approval = readApproval(props)
-  if (approval && props.result === undefined)
+  if (
+    approval &&
+    approvalOutcome(approval) === 'awaiting' &&
+    props.result === undefined &&
+    !terminal
+  )
     return (
       <TheoremApprovalCard
         key={approval.approvalId}
         approval={approval}
         argsText={props.argsText}
-      />
-    )
-  const command = readCommand(props.args, props.result)
-  if (command)
-    return (
-      <BoundCommandToolCall
-        toolCallId={props.toolCallId}
-        args={props.args}
-        result={props.result}
-        command={command}
-        state={toolCallState(props.status, props.isError)}
       />
     )
   const open = openOf(pathOf(props.args), props.args, props.result)
@@ -881,23 +855,293 @@ const waitedSeconds = (s: AssistantState) => {
 const spokenSeconds = (seconds: number) =>
   seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 
+const formatDurationMs = (ms: number) => {
+  if (ms <= 0) return '0s'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return spokenSeconds(Math.round(ms / 1000))
+}
+
 const ACTIVITY_CONTROL =
-  '-mx-1 cursor-pointer rounded-sm px-1 outline-offset-2 outline-focus transition-colors duration-(--duration-snap) ease-snap hover:bg-hover hover:text-ink focus-visible:outline-2 data-panel-open:bg-hover data-panel-open:text-ink'
+  '-mx-3 inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-sm px-3 py-1 outline-offset-2 outline-focus transition-colors duration-(--duration-snap) ease-snap hover:bg-hover hover:text-ink focus-visible:outline-2 data-panel-open:bg-hover data-panel-open:text-ink sm:min-h-7'
+
+function transcriptEntryToBinding(
+  entry: TurnTerminalTranscriptEntry,
+  context: { runId?: string; threadId?: string; projectId?: string },
+): CommandWorkBinding | undefined {
+  const state: CallState =
+    entry.status === 'running'
+      ? 'running'
+      : entry.status === 'failed' || entry.status === 'refused'
+        ? 'failed'
+        : 'done'
+  const raw = entry.binding
+  if (raw?.terminal) {
+    return readHostCommandBinding(
+      {
+        partId: raw.hostCallId ?? entry.id,
+        workspaceId: raw.workspaceId,
+        sessionId: raw.sessionId,
+        terminalSessionId: raw.terminalSessionId,
+        agentSessionId: raw.agentSessionId,
+        runId: raw.runId,
+        terminal: raw.terminal,
+      },
+      {
+        command: entry.command,
+        stdout: entry.stdout,
+        stderr: entry.stderr,
+        exitCode: entry.exitCode,
+        state,
+        runId: raw.runId ?? context.runId,
+        threadId: raw.threadId ?? context.threadId,
+        projectId: raw.projectId ?? context.projectId,
+      },
+    )
+  }
+  return readToolCommandBinding({
+    toolCallId: raw?.toolCallId ?? entry.id,
+    args: raw?.args ?? {
+      command: entry.command,
+      ...(raw?.workspaceId ? { workspaceId: raw.workspaceId } : {}),
+      ...(raw?.sessionId ? { sessionId: raw.sessionId } : {}),
+    },
+    result: raw?.result ?? {
+      stdout: entry.stdout,
+      stderr: entry.stderr,
+      ...(entry.exitCode !== undefined ? { exitCode: entry.exitCode } : {}),
+      ...(raw?.sessionId ? { sessionId: raw.sessionId } : {}),
+      ...(raw?.workspaceId ? { workspaceId: raw.workspaceId } : {}),
+    },
+    command: entry.command,
+    stdout: entry.stdout,
+    stderr: entry.stderr,
+    exitCode: entry.exitCode,
+    state,
+    runId: raw?.runId ?? context.runId,
+    threadId: raw?.threadId ?? context.threadId,
+    projectId: raw?.projectId ?? context.projectId,
+  })
+}
+
+const ContinuousTerminalTranscript: FC<{
+  entries: readonly TurnTerminalTranscriptEntry[]
+  runId?: string
+  threadId?: string
+  projectId?: string
+}> = ({ entries, runId, threadId, projectId }) => {
+  if (entries.length === 0) return null
+  const context = { runId, threadId, projectId }
+  const bindings = entries.map((entry) =>
+    transcriptEntryToBinding(entry, context),
+  )
+  const latestBinding = [...bindings].reverse().find(Boolean)
+  const distinctSessions = new Set(
+    bindings.map((b) => b?.terminalSessionId).filter(Boolean),
+  )
+  const multipleSessions = distinctSessions.size > 1
+  const openBinding = (
+    binding: CommandWorkBinding | undefined,
+    origin: HTMLElement | null,
+  ) => {
+    if (!binding) return
+    void useWorkspaceOrigin.getState().openFromInline(binding, { origin })
+  }
+  return (
+    <div
+      data-slot="activity-terminal-transcript"
+      className="overflow-hidden rounded-lg border border-separator bg-surface-neutral/70"
+    >
+      <div className="flex items-start justify-between gap-2 border-b border-separator px-3 py-1.5 text-xs text-ink-muted">
+        <span className="inline-flex items-start gap-1.5 font-medium text-ink">
+          <Icon.Terminal
+            className="my-px size-3.5 shrink-0 text-ink-muted"
+            aria-hidden
+          />
+          <span>
+            Terminal · {entries.length}{' '}
+            {entries.length === 1 ? 'command' : 'commands'}
+          </span>
+        </span>
+        {latestBinding && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-6 px-2 text-xs text-ink-muted hover:text-ink"
+            onClick={(event) => openBinding(latestBinding, event.currentTarget)}
+          >
+            <Icon.Expand className="size-3" aria-hidden />
+            Open in workbench
+          </Button>
+        )}
+      </div>
+      <ol className="max-h-72 divide-y divide-separator/60 overflow-y-auto font-mono text-xs">
+        {entries.map((entry, index) => {
+          const binding = bindings[index]
+          const prevCwd = index > 0 ? entries[index - 1]?.cwd : undefined
+          const showCwd = Boolean(entry.cwd && entry.cwd !== prevCwd)
+          const failed =
+            entry.status === 'failed' ||
+            entry.status === 'refused' ||
+            (entry.exitCode !== undefined && entry.exitCode !== 0)
+          return (
+            <li key={entry.id} className="px-3 py-2">
+              {showCwd && (
+                <div className="mb-0.5 text-xs text-ink-faint">{entry.cwd}</div>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 break-all text-ink">
+                  <span aria-hidden className="select-none text-ink-faint">
+                    ${' '}
+                  </span>
+                  {entry.command}
+                </span>
+                {entry.isRetry && (
+                  <span className="rounded bg-raised px-1.5 py-0.5 font-sans text-xs text-ink-muted">
+                    Retry #{entry.attempt}
+                  </span>
+                )}
+                {entry.status === 'running' && (
+                  <span className="inline-flex items-center gap-1 font-sans text-xs text-ink-muted">
+                    <Icon.ToolRunning className="size-3" aria-hidden />
+                    Running
+                  </span>
+                )}
+                {failed && (
+                  <span className="inline-flex items-center gap-1 rounded bg-error-container px-1.5 py-0.5 font-sans text-xs font-medium text-error-ink">
+                    <Icon.Reject className="size-3" aria-hidden />
+                    {entry.exitCode !== undefined
+                      ? `Exit ${entry.exitCode}`
+                      : entry.status === 'refused'
+                        ? 'Refused'
+                        : 'Failed'}
+                  </span>
+                )}
+                {multipleSessions && binding && (
+                  <button
+                    type="button"
+                    onClick={(event) =>
+                      openBinding(binding, event.currentTarget)
+                    }
+                    className="rounded px-1.5 py-0.5 font-sans text-xs text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                  >
+                    Open in workbench
+                  </button>
+                )}
+              </div>
+              {entry.output && (
+                <pre className="mt-1.5 max-h-48 overflow-x-auto whitespace-pre-wrap break-words text-ink-muted">
+                  {entry.output}
+                </pre>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
+function operationCategory(item: TurnActivityItem): string {
+  if (item.kind === 'web') return 'web'
+  if (item.kind === 'file' || item.kind === 'resource') return 'documents'
+  if (item.kind === 'code' || item.kind === 'app_check') return 'development'
+  return callCategory(item.toolName)
+}
+
+function operationIcon(item: TurnActivityItem): ReactNode {
+  if (item.kind === 'approval') {
+    if (item.approval?.outcome === 'approved')
+      return <Icon.Approved className="size-3.5 text-ink-muted" aria-hidden />
+    if (item.approval?.outcome === 'declined')
+      return <Icon.Reject className="size-3.5 text-error-ink" aria-hidden />
+    return <Icon.Approval className="size-3.5 text-ink-muted" aria-hidden />
+  }
+  if (item.status === 'running')
+    return <Icon.ToolRunning className="size-3.5 text-ink-muted" aria-hidden />
+  return (
+    getToolCategoryIcon(operationCategory(item), {
+      showBackground: false,
+      size: 14,
+      width: 14,
+      height: 14,
+    }) ?? <Icon.ToolDone className="size-3.5 text-ink-muted" aria-hidden />
+  )
+}
+
+const ActivityOperationRow: FC<{
+  item: TurnActivityItem
+  label: string
+  output?: string
+}> = ({ item, label, output }) => {
+  const detailText = output ?? item.output ?? item.error
+  const failed = item.status === 'failed' || item.status === 'refused'
+  const header = (
+    <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2 gap-y-0.5 text-xs">
+      <span className="my-px shrink-0">{operationIcon(item)}</span>
+      <span className="min-w-0 break-words font-medium text-ink">{label}</span>
+      {item.subtitle && item.subtitle !== label && (
+        <span className="min-w-0 truncate text-ink-faint">{item.subtitle}</span>
+      )}
+      {item.isRetry && (
+        <span className="rounded bg-raised px-1.5 py-0.5 text-xs text-ink-muted">
+          Retry #{item.attempt}
+        </span>
+      )}
+      {item.status === 'running' && (
+        <span className="text-xs text-ink-muted">Running</span>
+      )}
+      {failed && (
+        <span className="inline-flex items-center gap-1 text-xs font-medium text-error-ink">
+          <Icon.Reject className="size-3" aria-hidden />
+          {item.status === 'refused' ? 'Declined' : 'Failed'}
+        </span>
+      )}
+    </span>
+  )
+  if (!detailText) {
+    return (
+      <li
+        data-slot="activity-operation-row"
+        className="flex items-start gap-2 py-1"
+      >
+        {header}
+      </li>
+    )
+  }
+  return (
+    <li data-slot="activity-operation-row" className="py-1">
+      <details className="group">
+        <summary className="flex cursor-pointer list-none items-start gap-2 rounded-sm outline-none hover:bg-hover/60 focus-visible:outline-2 focus-visible:outline-focus">
+          {header}
+          <Icon.ChevronDown
+            className="my-0.5 size-3 shrink-0 text-ink-faint transition-transform duration-150 group-open:rotate-180"
+            aria-hidden
+          />
+        </summary>
+        <div className="mt-1.5 ps-5">
+          <ToolOutput text={detailText} />
+        </div>
+      </details>
+    </li>
+  )
+}
 
 /**
- * What the agent is doing, then what it did, as one unboxed line by its name:
- * the live step while it works ("Theorem · Checking the examples"), and once
- * it settles how long the reply took and a Details control ("Theorem · 42s ·
- * Details"). Theorem publishes answer text at turn end, so the live step is
- * the running turn's visible state. Either opens the steps, the reasoning and
- * the tool calls on a small sheet of paper; until then the work takes no room
- * of its own. A run that stopped or did not finish says so on the line, and an
- * approval still to give keeps its card in the reply.
+ * Unified collapsible Activity area for one assistant turn:
+ * - Collapsed: concise human headline, active execution duration (excluding
+ *   permission wait), `Show activity` / `Hide activity` toggle, and factual
+ *   1-sentence summary.
+ * - Expanded: one continuous terminal transcript with "Open in workbench",
+ *   chronological structured operations (including settled approval receipts
+ *   and App checks), reasoning summaries, and a `Details` instrumentation
+ *   section showing execution accounting metrics, limits, and lazy model
+ *   request captures.
  */
 export const Activity: FC<{
   /** Whose line this is. A specialist's run in a delegation panel has no name to sit by. */
   speaker?: string | undefined
-  /** The reply's reasoning and tool calls as the thread draws them, when it has any. */
+  /** Whether the message grouped any reasoning or tool work. */
   work?: ReactNode
 }> = ({ speaker, work }) => {
   const running = useAuiState((s) => s.message.status?.type === 'running')
@@ -914,25 +1158,47 @@ export const Activity: FC<{
     )?.theoremRunId
     return typeof id === 'string' ? id : undefined
   })
-  // Select the store's own content array; deriving inside the selector would
-  // hand back a fresh array on every read and loop the subscription.
+  const projectId = useShell((s) => s.projectId)
+  const threadId = useShell((s) => s.chatThreadId)
   const content = useAuiState((s) => s.message.content)
   const calls = useMemo(() => hostCalls(content, running), [content, running])
-  const toolCalls = useMemo(
-    () => toolCallEntries(content, running),
-    [content, running],
-  )
-  const awaiting =
-    useAuiState((s) =>
-      s.message.content.some((part) => {
-        if (part.type !== 'tool-call' || part.result !== undefined) return false
-        const approval = readApproval(part)
-        return (
-          approval !== undefined && approvalOutcome(approval) === 'awaiting'
-        )
+  const projection = useMemo(
+    () =>
+      projectTurnActivity({
+        parts: content as readonly TurnActivityInputPart[],
+        running,
+        runId,
+        threadId,
+        projectId,
       }),
-    ) || calls.some(({ state }) => state === 'awaiting')
-  // What the agent's program is doing now, when no progress event says more.
+    [content, running, runId, threadId, projectId],
+  )
+  const facts = useMemo(() => runFacts(content), [content])
+  const appChecksById = useMemo(() => {
+    const map = new Map<string, { label: string; output?: string }>()
+    for (const part of content) {
+      if (part.type !== 'data' || part.name !== 'theorem-client_operation')
+        continue
+      const check = appCheckSummary(part.data, running)
+      if (!check) continue
+      const call = object(part.data)
+      const id =
+        str((part as { id?: unknown }).id) ?? str(call.requestRef) ?? ''
+      const output = [
+        appCheckEvidence(part.data),
+        check.reason,
+        appCheckProblems(part.data),
+      ]
+        .filter(Boolean)
+        .join('\n')
+      if (id) map.set(id, { label: check.words, output: output || undefined })
+    }
+    return map
+  }, [content, running])
+
+  const awaiting =
+    projection.pendingApprovals.length > 0 ||
+    calls.some(({ state }) => state === 'awaiting')
   const calling = calls.findLast(
     ({ name, state }) => state === 'running' && !isKitCall(name),
   )
@@ -944,9 +1210,6 @@ export const Activity: FC<{
     return last?.type === 'data' ? object(last.data) : {}
   }, [content])
   const status = str(progress.status)
-  // Labels are what the run was doing while live ("Working"), even on the
-  // step that completes, so the line names the outcome from the statuses: the
-  // message's, then the last step's.
   const outcome = useAuiState((s) =>
     s.message.status?.type === 'complete'
       ? 'Done'
@@ -958,40 +1221,80 @@ export const Activity: FC<{
   )
   const seconds = useAuiState(waitedSeconds)
   const [open, setOpen] = useState(false)
-  // The tool calls folded away here, as one string so the selector hands back
-  // the same value until one of them changes.
+
+  // Non-command structured items (excluding program wrappers that already group child operations).
+  const structuredItems = useMemo(
+    () =>
+      projection.items.filter(
+        (item) =>
+          item.kind !== 'command' &&
+          !(item.kind === 'program' && (item.childIds?.length ?? 0) > 0),
+      ),
+    [projection.items],
+  )
+  const hasStructuredContent =
+    projection.transcript.length > 0 ||
+    structuredItems.length > 0 ||
+    projection.reasoningSummaries.length > 0 ||
+    labels.length > 1
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const effectiveDetailsOpen =
+    detailsOpen || (!hasStructuredContent && Boolean(runId))
+
+  // Keep Theo's folded-tool markers for tool calls and host calls while collapsed.
   const folded = useAuiState((s) =>
     s.message.parts
-      .flatMap((part) =>
-        part.type === 'tool-call' && !isStandaloneToolCall(part)
-          ? [
-              [
-                part.toolCallId,
-                part.toolName,
-                toolState(part.status, part.isError) ?? '',
-              ].join('\t'),
-            ]
-          : [],
-      )
+      .flatMap((part, index) => {
+        if (part.type === 'tool-call' && !isStandaloneToolCall(part)) {
+          return [
+            [
+              part.toolCallId,
+              part.toolName,
+              toolState(part.status, part.isError) ?? '',
+            ].join('\t'),
+          ]
+        }
+        if (part.type === 'data' && part.name === 'theorem-host_call') {
+          const call = object(part.data)
+          const name = str(call.name)
+          if (!name || ARTIFACT_TOOLS.has(name)) return []
+          const id =
+            str(call.partId) ??
+            str(call.hostCallId) ??
+            str((part as { id?: unknown }).id) ??
+            `${name}-${index}`
+          return [[id, name, str(call.state) ?? ''].join('\t')]
+        }
+        return []
+      })
       .join('\n'),
   )
 
   const steps = labels.length > 1
-  const openable = steps || Boolean(work) || Boolean(runId)
+  const hasTurnWork =
+    projection.items.length > 0 ||
+    projection.settledApprovals.length > 0 ||
+    projection.reasoningSummaries.length > 0
+  const openable = hasTurnWork || steps || Boolean(work) || Boolean(runId)
+  const displaySeconds =
+    projection.activeDurationSeconds > 0
+      ? projection.activeDurationSeconds
+      : seconds
+
   const notes: ReactNode[] = []
   if (running) {
+    const liveLabel = reconnecting
+      ? 'Connection interrupted; reconnecting'
+      : awaiting
+        ? 'Waiting for your approval'
+        : ((LIVE_STATUSES.has(status ?? '')
+            ? str(progress.label)
+            : undefined) ??
+          (calling ? callWords(calling.name, 'running') : undefined) ??
+          (hasTurnWork ? projection.headline : 'Thinking'))
     const doing = (
       <ThinkingIndicator
-        label={
-          reconnecting
-            ? 'Connection interrupted; reconnecting'
-            : awaiting
-              ? 'Waiting for your approval'
-              : ((LIVE_STATUSES.has(status ?? '')
-                  ? str(progress.label)
-                  : undefined) ??
-                (calling ? callWords(calling.name, 'running') : 'Thinking'))
-        }
+        label={liveLabel}
         orb={reconnecting || awaiting ? 'breathing' : 'working'}
       />
     )
@@ -1006,27 +1309,61 @@ export const Activity: FC<{
         doing
       ),
     )
-  } else if (labels.length > 0 || work || runId) {
+    if (projection.activeDurationSeconds > 0) {
+      notes.push(
+        <span className="tabular-nums">
+          {spokenSeconds(projection.activeDurationSeconds)}
+        </span>,
+      )
+    }
+  } else if (labels.length > 0 || hasTurnWork || work || runId) {
     const result =
       outcome ??
       (DONE_STATUSES.has(status ?? 'complete') ? 'Done' : 'Did not finish')
-    if (result !== 'Done') notes.push(result)
-    if (seconds)
-      notes.push(<span className="tabular-nums">{spokenSeconds(seconds)}</span>)
-    if (openable)
+    if (result !== 'Done') {
+      notes.push(result)
+    } else if (hasTurnWork && projection.headline !== 'Done') {
+      notes.push(
+        <span className="font-medium text-ink">{projection.headline}</span>,
+      )
+    }
+    if (displaySeconds) {
+      notes.push(
+        <span className="tabular-nums">{spokenSeconds(displaySeconds)}</span>,
+      )
+    }
+    if (openable) {
       notes.push(
         <CollapsibleTrigger className={ACTIVITY_CONTROL}>
-          Details
+          <span>{open ? 'Hide activity' : 'Show activity'}</span>
+          <Icon.ChevronDown
+            className={cn(
+              'size-3.5 transition-transform duration-150',
+              open && 'rotate-180',
+            )}
+            aria-hidden
+          />
         </CollapsibleTrigger>,
       )
+    }
   }
-  const tools = <ToolTrace calls={toolCalls} />
-  if (!speaker && notes.length === 0) return tools
+
+  if (!speaker && notes.length === 0) return null
+
+  const showSummaryLine =
+    !running &&
+    (projection.items.length > 0 || projection.settledApprovals.length > 0)
+
+  const metrics = projection.metrics
+  const operationsNote =
+    metrics.discoveryOperations > 0
+      ? ` (${metrics.discoveryOperations} ${metrics.discoveryOperations === 1 ? 'lookup' : 'lookups'})`
+      : ''
 
   return (
     <Collapsible
       data-slot="activity"
-      // Theo points here for a tool call that is folded away inside.
+      // Theo points here for a tool call or command that is folded away inside.
       data-face-holder=""
       className="mb-1.5"
       open={open}
@@ -1061,7 +1398,7 @@ export const Activity: FC<{
             data-slot="activity-line"
             data-appearance-recipe="metadata"
             {...appearancePair('secondary', 'assistant-reading')}
-            className="flex min-w-0 items-center gap-x-2 text-sm text-ink-muted"
+            className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-ink-muted"
           >
             {notes.map((note, index) => (
               <Fragment key={index}>
@@ -1076,14 +1413,80 @@ export const Activity: FC<{
           </span>
         )}
       </div>
+      {showSummaryLine && (
+        <p
+          data-slot="activity-summary"
+          className="mt-0.5 text-xs text-ink-muted"
+        >
+          {projection.summary}
+        </p>
+      )}
       {openable && (
         <CollapsiblePanel>
           {/* Room for the sheet's shadow inside the panel's clip. */}
           <div className="px-2 pt-2 pb-3">
             <div
               data-slot="activity-details"
-              className="surface-paper-subtle rounded-xl px-3 py-2 text-sm"
+              className="surface-paper-subtle flex flex-col gap-3 rounded-xl px-3 py-2.5 text-sm"
             >
+              {projection.transcript.length > 0 && (
+                <ContinuousTerminalTranscript
+                  entries={projection.transcript}
+                  runId={runId}
+                  threadId={threadId}
+                  projectId={projectId}
+                />
+              )}
+              {structuredItems.length > 0 && (
+                <ol
+                  data-slot="activity-operations"
+                  className="divide-y divide-separator/60"
+                >
+                  {structuredItems.map((item) => {
+                    const appCheck = appChecksById.get(item.id)
+                    const label =
+                      appCheck?.label ??
+                      (CALLS[item.toolName]
+                        ? callWords(
+                            item.toolName,
+                            item.status === 'running'
+                              ? 'running'
+                              : item.status === 'failed' ||
+                                  item.status === 'refused'
+                                ? 'failed'
+                                : 'done',
+                          )
+                        : item.title)
+                    return (
+                      <ActivityOperationRow
+                        key={item.id}
+                        item={item}
+                        label={label}
+                        output={appCheck?.output}
+                      />
+                    )
+                  })}
+                </ol>
+              )}
+              {projection.reasoningSummaries.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  {projection.reasoningSummaries.map((text, index) => (
+                    <ReasoningRoot
+                      key={index}
+                      defaultOpen={false}
+                      variant="ghost"
+                      className="mb-0"
+                    >
+                      <ReasoningTrigger active={running} />
+                      <ReasoningContent>
+                        <ReasoningText>
+                          <p className="whitespace-pre-wrap">{text}</p>
+                        </ReasoningText>
+                      </ReasoningContent>
+                    </ReasoningRoot>
+                  ))}
+                </div>
+              )}
               {steps && (
                 <ol className="ms-5 list-decimal py-1 leading-6 text-ink-muted">
                   {labels.map((label, index) => (
@@ -1091,82 +1494,87 @@ export const Activity: FC<{
                   ))}
                 </ol>
               )}
-              {work}
-              {open && runId && <ModelRequests runId={runId} />}
+              {(hasTurnWork || Boolean(facts.limits) || Boolean(runId)) && (
+                <details
+                  data-slot="activity-instrumentation"
+                  open={effectiveDetailsOpen}
+                  onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+                  className="group/details border-t border-separator pt-2"
+                >
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-sm py-2 text-xs font-medium text-ink-muted outline-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus sm:min-h-7 sm:py-1">
+                    <Icon.ChevronDown
+                      className="size-3 shrink-0 -rotate-90 text-ink-faint transition-transform duration-150 group-open/details:rotate-0"
+                      aria-hidden
+                    />
+                    Details
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-3">
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
+                      <div>
+                        <dt className="text-ink-faint">Model requests</dt>
+                        <dd className="font-medium text-ink tabular-nums">
+                          {metrics.modelRequests > 0
+                            ? metrics.modelRequests
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-faint">Logical actions</dt>
+                        <dd className="font-medium text-ink tabular-nums">
+                          {metrics.logicalActions}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-faint">Operations</dt>
+                        <dd className="font-medium text-ink tabular-nums">
+                          {metrics.underlyingOperations}
+                          {operationsNote}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-faint">Retries</dt>
+                        <dd className="font-medium text-ink tabular-nums">
+                          {metrics.retries}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-faint">Execution time</dt>
+                        <dd className="font-medium text-ink tabular-nums">
+                          {formatDurationMs(metrics.executionMs)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-ink-faint">Awaiting permission</dt>
+                        <dd
+                          className={cn(
+                            'font-medium tabular-nums',
+                            metrics.permissionWaitMs > 0
+                              ? 'text-ink'
+                              : 'text-ink-muted',
+                          )}
+                        >
+                          {formatDurationMs(metrics.permissionWaitMs)}
+                        </dd>
+                      </div>
+                    </dl>
+                    {facts.limits && (
+                      <LimitsPanel
+                        limits={facts.limits}
+                        timing={facts.timing}
+                        firstRenderAtMs={firstRenderedAt(runId)}
+                      />
+                    )}
+                    {open && effectiveDetailsOpen && runId && (
+                      <ModelRequests runId={runId} />
+                    )}
+                  </div>
+                </details>
+              )}
             </div>
           </div>
         </CollapsiblePanel>
       )}
-      {tools}
     </Collapsible>
-  )
-}
-
-/** A call's own row: it opens to its output when it has one. */
-const ToolTraceRow: FC<{ call: ToolCallEntry }> = ({ call }) => {
-  const line = (
-    <TraceLine status={call.status}>
-      <TraceIcon>
-        {getToolCategoryIcon(call.tool_category, {
-          showBackground: false,
-          size: 14,
-          width: 16,
-          height: 16,
-        }) ?? <Icon.ToolDone />}
-      </TraceIcon>
-      <TraceTitle>{call.message}</TraceTitle>
-    </TraceLine>
-  )
-  if (!call.output) return <div>{line}</div>
-  return (
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        <ToolOutput text={call.output} />
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
-  )
-}
-
-/**
- * The reply's tool calls folded into one Trace row above the answer ("Used 3
- * tools"), opening to a row per call. The summary says in words when a call
- * is still running or did not finish, since Trace marks those by colour and
- * motion alone.
- */
-const ToolTrace: FC<{ calls: ToolCallEntry[] }> = ({ calls }) => {
-  const [choice, setChoice] = useState<boolean>()
-  if (calls.length === 0) return null
-  const count = `${calls.length} tool${calls.length === 1 ? '' : 's'}`
-  const running = calls.some(({ status }) => status === 'running')
-  const failed = calls.filter(({ status }) => status === 'error').length
-  const summary = running
-    ? `Using ${count}…`
-    : failed
-      ? `Used ${count}, ${failed} did not finish`
-      : `Used ${count}`
-  return (
-    <Trace data-slot="tool-trace" className="my-1">
-      <TraceCollapsible open={choice ?? false} onOpenChange={setChoice}>
-        <TraceCollapsibleTrigger>
-          <TraceLine
-            status={running ? 'running' : failed ? 'error' : undefined}
-          >
-            <TraceIcon>
-              {running ? <Icon.ToolRunning /> : <Icon.ToolDone />}
-            </TraceIcon>
-            <TraceTitle>{summary}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <Trace>
-            {calls.map((call, index) => (
-              <ToolTraceRow key={call.tool_name + index} call={call} />
-            ))}
-          </Trace>
-        </TraceCollapsibleContent>
-      </TraceCollapsible>
-    </Trace>
   )
 }
 

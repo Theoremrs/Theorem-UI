@@ -1,8 +1,10 @@
 // SOURCING: coss ui Menu over Base UI Menu (the WAI-ARIA menu-button pattern: arrow keys, typeahead, Escape back to the button; MenuCheckboxItem for the modes, so opening the menu changes nothing until an item is chosen; MenuSub, MenuSubTrigger and MenuSubPopup over Base UI's SubmenuRoot for Connectors and Skills, which open on hover or the right arrow; Manage tools is a link to the connections settings); Skills lists Plan and then the skills Theorem serves (lib/theorem/catalog, Theorem's native skill registry), and a pick writes assistant-ui's defaultDirectiveFormatter `:skill[title]{name=id}` into the draft through the editor's insertInComposer, as a / tool pick writes `:tool[name]`, so the runtime sends its id in the turn's structured skill selection and Theorem loads it before execution; the Web, Plan and Code mode state from ./composer-tools and the connections roster from ./composer-connections, which opens anchored to this button; Connectors lists the roster's MCP servers as switches over lib/theorem/tool-selection; Code mode opens the workbench docked beside or under the conversation through the shell store (components/workbench); MenuCheckboxItem's switch variant keeps every row on one start edge; Base UI Toggle for the marks that say a mode is on
 import { defaultDirectiveFormatter, useAuiState } from '@assistant-ui/react'
 import { Toggle } from '@base-ui/react/toggle'
-import { useRef, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { Theorem } from '@/lib/theorem/client'
 import {
   ComposerConnections,
   connectionsServed,
@@ -23,15 +25,34 @@ import {
   MenuItem,
   MenuLinkItem,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuSub,
   MenuSubPopup,
   MenuSubTrigger,
   MenuTrigger,
 } from '@/components/coss/menu'
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@/components/coss/popover'
 import { MenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
+import { Button } from '@/components/ui/button'
 import { useShell } from '@/components/shell/shell-state'
+import {
+  ACCESS_SOURCE_LABELS,
+  PERMISSION_MODES,
+  PERMISSION_MODE_INFO,
+  WEB_MODES,
+  WEB_MODE_INFO,
+  revokeFullAccess,
+  useAccessOverrides,
+  useEffectiveAccess,
+} from '@/lib/theorem/access'
+import type { PermissionMode, WebMode } from '@/lib/theorem/access'
 import { skillOrigin, useCatalogEntries } from '@/lib/theorem/catalog'
 import type { SkillEntry } from '@/lib/theorem/catalog'
 import { useConnectionTools } from '@/lib/theorem/connections'
@@ -62,9 +83,44 @@ export function ComposerPlus() {
   // What a chosen item does once the menu has closed, handing focus on.
   const next = useRef<(() => void) | undefined>(undefined)
   const [connections, setConnections] = useState(false)
-  const web = useWebSearch((state) => state.on)
-  const toggleWeb = useWebSearch((state) => state.toggle)
+  const [fullAccessOpen, setFullAccessOpen] = useState(false)
   const threadKey = useThreadKey()
+  const projectId = useShell((state) => state.projectId)
+  const queryClient = useContext(QueryClientContext)
+  const cachedProjects = queryClient?.getQueryData<Theorem.Project[]>([
+    'theorem',
+    'projects',
+  ])
+  const project = cachedProjects?.find((p) => p.projectId === projectId)
+  const access = useEffectiveAccess(threadKey, projectId)
+  const changeAccess = useAccessOverrides((state) => state.change)
+  const legacyWebOn = useWebSearch((state) => state.on)
+  const effectiveWebMode: WebMode =
+    access.threadOverride.webMode !== undefined
+      ? access.webMode
+      : legacyWebOn
+        ? 'research'
+        : access.webMode
+  const webMenuValue =
+    access.threadOverride.webMode ?? (legacyWebOn ? 'research' : 'default')
+  const permissionMenuValue = access.threadOverride.permissionMode ?? 'default'
+  const setWebMode = (value: string) => {
+    if (value === 'default') {
+      changeAccess(threadKey, { webMode: undefined })
+      useWebSearch.setState({ on: false })
+      return
+    }
+    const mode = value as WebMode
+    changeAccess(threadKey, { webMode: mode })
+    useWebSearch.setState({ on: mode === 'research' })
+  }
+  const setPermissionMode = (value: string) => {
+    if (value === 'default') {
+      changeAccess(threadKey, { permissionMode: undefined })
+      return
+    }
+    changeAccess(threadKey, { permissionMode: value as PermissionMode })
+  }
   const plan = usePlanning((state) => state.byThread[threadKey] === true)
   const setPlan = usePlanning((state) => state.set)
   const code = useCodeMode((state) => state.byThread[threadKey] === true)
@@ -172,20 +228,94 @@ export function ComposerPlus() {
           <MenuPopup
             side="bottom"
             align="start"
-            className="composer-menu w-42"
+            className="composer-menu w-46"
             // An item that opens something else hands focus to it, not back here.
             finalFocus={() => next.current === undefined}
           >
-            <MenuCheckboxItem
-              variant="switch"
-              checked={web}
-              onCheckedChange={toggleWeb}
-            >
-              <span className="flex items-center gap-2">
+            <MenuSub>
+              <MenuSubTrigger>
                 <Icon.WebSearch />
-                Web search
-              </span>
-            </MenuCheckboxItem>
+                <span className="min-w-0 flex-1">Web</span>
+                <span className="text-xs text-ink-muted">
+                  {WEB_MODE_INFO[effectiveWebMode].label}
+                </span>
+              </MenuSubTrigger>
+              <MenuSubPopup className="composer-menu w-60">
+                <MenuGroup>
+                  <MenuGroupLabel>Web access</MenuGroupLabel>
+                  <MenuRadioGroup
+                    value={webMenuValue}
+                    onValueChange={setWebMode}
+                  >
+                    <MenuRadioItem value="default">
+                      <span className="flex flex-col">
+                        <span>
+                          Default (
+                          {WEB_MODE_INFO[access.inheritedWebMode].label})
+                        </span>
+                        <span className="text-xs text-ink-muted">
+                          Inherit from project or account
+                        </span>
+                      </span>
+                    </MenuRadioItem>
+                    {WEB_MODES.map((mode) => (
+                      <MenuRadioItem key={mode} value={mode}>
+                        <span className="flex flex-col">
+                          <span>{WEB_MODE_INFO[mode].label}</span>
+                          <span className="text-xs text-ink-muted">
+                            {WEB_MODE_INFO[mode].description}
+                          </span>
+                        </span>
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuGroup>
+              </MenuSubPopup>
+            </MenuSub>
+            <MenuSub>
+              <MenuSubTrigger>
+                <Icon.Approval />
+                <span className="min-w-0 flex-1">Permissions</span>
+                <span className="text-xs text-ink-muted">
+                  {PERMISSION_MODE_INFO[access.permissionMode].label}
+                </span>
+              </MenuSubTrigger>
+              <MenuSubPopup className="composer-menu w-60">
+                <MenuGroup>
+                  <MenuGroupLabel>Permission mode</MenuGroupLabel>
+                  <MenuRadioGroup
+                    value={permissionMenuValue}
+                    onValueChange={setPermissionMode}
+                  >
+                    <MenuRadioItem value="default">
+                      <span className="flex flex-col">
+                        <span>
+                          Default (
+                          {
+                            PERMISSION_MODE_INFO[access.inheritedPermissionMode]
+                              .label
+                          }
+                          )
+                        </span>
+                        <span className="text-xs text-ink-muted">
+                          Inherit from project or account
+                        </span>
+                      </span>
+                    </MenuRadioItem>
+                    {PERMISSION_MODES.map((mode) => (
+                      <MenuRadioItem key={mode} value={mode}>
+                        <span className="flex flex-col">
+                          <span>{PERMISSION_MODE_INFO[mode].label}</span>
+                          <span className="text-xs text-ink-muted">
+                            {PERMISSION_MODE_INFO[mode].description}
+                          </span>
+                        </span>
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuGroup>
+              </MenuSubPopup>
+            </MenuSub>
             <MenuSub>
               <MenuSubTrigger>
                 <Icon.Plugins />
@@ -332,28 +462,113 @@ export function ComposerPlus() {
           </MenuPopup>
         </Menu>
       </MenuGlass>
-      {web && (
+      {effectiveWebMode === 'research' && (
         <ModeChip
-          label="Web"
-          icon={<Icon.WebSearch className="size-4" />}
-          off={toggleWeb}
-          name="web search"
+          label="Research"
+          chipKey="web"
+          icon={<Icon.WebSearch className="size-3.5" aria-hidden />}
+          off={() => setWebMode('default')}
+          name="web research"
         />
+      )}
+      {effectiveWebMode === 'off' && (
+        <ModeChip
+          label="Web off"
+          chipKey="web-off"
+          icon={<Icon.WebSearch className="size-3.5 opacity-60" aria-hidden />}
+          off={() => setWebMode('default')}
+          name="web off mode"
+        />
+      )}
+      {access.permissionMode === 'ask' &&
+        access.permissionModeSource === 'conversation' && (
+          <ModeChip
+            label="Ask permissions"
+            chipKey="permissions-ask"
+            icon={<Icon.Approval className="size-3.5" aria-hidden />}
+            off={() => setPermissionMode('default')}
+            name="ask permissions"
+          />
+        )}
+      {access.permissionMode === 'full_access' && (
+        <Popover open={fullAccessOpen} onOpenChange={setFullAccessOpen}>
+          <PopoverTrigger
+            data-composer-chip="full-access"
+            aria-label="Full access is active. Inspect boundary or revoke"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-warning/45 bg-warning/15 px-2.5 text-xs font-medium text-ink transition-colors duration-100 outline-none hover:bg-warning/25 focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <Icon.Approval className="size-3.5 shrink-0" aria-hidden />
+            <span>Full access</span>
+          </PopoverTrigger>
+          <PopoverPopup side="top" align="start" className="w-72">
+            <div
+              data-slot="full-access-boundary"
+              className="flex flex-col gap-2.5 text-xs"
+            >
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <Icon.Approval className="size-4 shrink-0" aria-hidden />
+                <span>Full access active</span>
+              </div>
+              <p className="text-ink-muted">
+                Permits granted capabilities in this environment without
+                prompting before edits or commands.
+              </p>
+              <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-separator pt-2">
+                <dt className="text-ink-faint">Scope</dt>
+                <dd className="text-ink">
+                  {ACCESS_SOURCE_LABELS[access.permissionModeSource]}
+                </dd>
+                <dt className="text-ink-faint">Environment</dt>
+                <dd className="truncate text-ink">
+                  {project?.title
+                    ? `${project.title} workspace`
+                    : 'Local workspace'}
+                </dd>
+                <dt className="text-ink-faint">Connections</dt>
+                <dd className="truncate text-ink">
+                  {roster.filter((g) => on.has(g.connectionId)).length > 0
+                    ? roster
+                        .filter((g) => on.has(g.connectionId))
+                        .map((g) => g.label)
+                        .join(', ')
+                    : 'None enabled'}
+                </dd>
+              </dl>
+              <div className="flex justify-end border-t border-separator pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    revokeFullAccess(threadKey, projectId)
+                    setFullAccessOpen(false)
+                  }}
+                >
+                  Revoke full access
+                </Button>
+              </div>
+            </div>
+          </PopoverPopup>
+        </Popover>
       )}
       {plan && (
         <ModeChip
           label="Plan"
-          icon={<Icon.Plan className="size-4" />}
+          chipKey="plan"
+          icon={<Icon.Plan className="size-4" aria-hidden />}
           off={() => setPlan(threadKey, false)}
           name="planning"
+          iconOnly
         />
       )}
       {code && (
         <ModeChip
           label="Code"
-          icon={<Icon.CodeMode className="size-4" />}
+          chipKey="code"
+          icon={<Icon.CodeMode className="size-4" aria-hidden />}
           off={() => setCode(false)}
           name="code mode"
+          iconOnly
         />
       )}
       {served && (
@@ -373,30 +588,38 @@ export function ComposerPlus() {
 }
 
 /**
- * A mode that is on shows as its mark beside the + button, in the accent with
- * nothing around it; pressing the mark turns the mode off (owner, 2026-11-17).
- * Its name is in the label.
+ * A mode that is on shows as its mark beside the + button; pressing the mark
+ * turns the mode off or resets it to default.
  */
 function ModeChip({
   label,
+  chipKey,
   icon,
   name,
   off,
+  iconOnly = false,
 }: {
   label: string
+  chipKey?: string
   icon: ReactNode
   name: string
   off: () => void
+  iconOnly?: boolean
 }) {
   return (
     <Toggle
       pressed
       onPressedChange={off}
       aria-label={`${label} is on. Turn off ${name}`}
-      data-composer-chip={label.toLowerCase()}
-      className="flex size-8 items-center justify-center rounded-md outline-none focus-visible:outline-2 focus-visible:outline-focus"
+      data-composer-chip={chipKey ?? label.toLowerCase()}
+      className={
+        iconOnly
+          ? 'flex size-8 items-center justify-center rounded-md outline-none focus-visible:outline-2 focus-visible:outline-focus'
+          : 'inline-flex h-7 items-center gap-1.5 rounded-full bg-hover/80 px-2.5 text-xs font-medium text-ink transition-colors duration-100 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus'
+      }
     >
       {icon}
+      {!iconOnly && <span>{label}</span>}
     </Toggle>
   )
 }

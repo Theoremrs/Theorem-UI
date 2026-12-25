@@ -99,19 +99,54 @@ describe('a call that runs a command', () => {
 })
 
 describe('in the conversation', () => {
-  test('a command stands in the reply rather than in the folded tool row', () => {
+  test('commands fold into the collapsible Activity transcript rather than standing standalone in the reply (REQ-P1-04)', () => {
     expect(
       isStandaloneToolCall({
         type: 'tool-call',
         toolName: 'run_command',
         args: { command: 'bun test src/tiles' },
       }),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       isStandaloneToolCall({
         type: 'tool-call',
         toolName: 'web_search',
         args: { query: 'tile cache' },
+      }),
+    ).toBe(false)
+    // Actively awaiting approvals still stand outside Activity so user attention is never buried.
+    expect(
+      isStandaloneToolCall({
+        type: 'tool-call',
+        toolName: 'run_command',
+        args: { command: 'rm -rf dist' },
+        artifact: {
+          theoremApproval: {
+            approvalId: 'appr-1',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            summary: 'Allow removing dist?',
+            status: 'requires_action',
+          },
+        },
+      }),
+    ).toBe(true)
+    // Once decided, approvals collapse out of the reply body into Activity.
+    expect(
+      isStandaloneToolCall({
+        type: 'tool-call',
+        toolName: 'run_command',
+        args: { command: 'rm -rf dist' },
+        artifact: {
+          theoremApproval: {
+            approvalId: 'appr-1',
+            toolCallId: 'call-1',
+            toolName: 'run_command',
+            summary: 'Allow removing dist?',
+            status: 'complete',
+            approved: true,
+          },
+        },
       }),
     ).toBe(false)
   })
