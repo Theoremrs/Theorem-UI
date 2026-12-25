@@ -62,6 +62,8 @@ export function selectedSpan(
 export type PasteDecision =
   /** Leave the paste to the editor. */
   | { readonly kind: 'native' }
+  /** Consume the paste without writing anything (for example external HTML that sanitizes to nothing). */
+  | { readonly kind: 'noop' }
   /** A bare address pasted over selected text: the text becomes the link. */
   | { readonly kind: 'link-selection'; readonly span: { blockId: string; start: number; end: number }; readonly url: string }
   /** A bare address pasted at the caret: a link, and the choice of what else it could be. */
@@ -242,13 +244,48 @@ function copiedDecision(input: PasteInput, copied: readonly BlockSpec[]): PasteD
 export function decidePaste(input: PasteInput): PasteDecision {
   const trimmed = input.plain.trim()
   const { focusedId, page } = input
-  if (!trimmed && input.copied === undefined) return { kind: 'native' }
+  const hasExternalHtml = input.own !== true && (input.html ?? '').trim() !== ''
+  if (!trimmed && input.copied === undefined && !hasExternalHtml) return { kind: 'native' }
   const focusedKind =
     focusedId && page.blocks[focusedId] ? blockView(page, focusedId).kind : 'paragraph'
   if (LITERAL_KINDS.has(focusedKind)) return { kind: 'native' }
   const again = input.copied === undefined ? undefined : copiedDecision(input, input.copied)
   if (again !== undefined) return again
-  if (!trimmed) return { kind: 'native' }
+  if (!trimmed) {
+    const html = input.html
+    if (!hasExternalHtml || html === undefined) return { kind: 'native' }
+    const blocks = richBlocks(input, focusedId)
+    if (blocks !== undefined) return blocks
+    if (focusedId === null) {
+      const specs = htmlBlocks(html, input.capabilities)
+      return specs === null
+        ? { kind: 'noop' }
+        : { kind: 'blocks', specs, after: null, over: selectedSpan(input.selection) }
+    }
+    const body = readableMarkup(html)
+    if (body === null) return { kind: 'noop' }
+    const parsed = fromElement(body)
+    const text = parsed.text.trim()
+    if (text === '') return { kind: 'noop' }
+    const allowed = new Set((input.capabilities.kinds.get(focusedKind)?.marks ?? []).map((mark) => mark.key))
+    const lead = parsed.text.length - parsed.text.trimStart().length
+    const marks: MarkSpan[] = []
+    for (const mark of parsed.marks) {
+      if (!PASTED_MARKS.has(mark.name) || !allowed.has(mark.name)) continue
+      const value = mark.name === 'link' ? pastedAddress(String(mark.value)) : true
+      if (value === null) continue
+      const start = Math.max(0, mark.start - lead)
+      const end = Math.min(text.length, mark.end - lead)
+      if (end > start) marks.push({ ...mark, value, start, end })
+    }
+    return {
+      kind: 'rich',
+      blockId: focusedId,
+      text,
+      marks: withoutLinkUnderline(marks),
+      over: selectedSpan(input.selection),
+    }
+  }
 
   if (BARE_URL.test(trimmed) && focusedId) {
     const span = selectedSpan(input.selection)
@@ -319,6 +356,7 @@ export function acrossOf(
  * clipboard with nothing to paste.
  */
 export function acrossSpecs(decision: PasteDecision, plain: string): BlockSpec[] {
+  if (decision.kind === 'noop') return []
   if (decision.kind === 'blocks') return [...decision.specs]
   if (decision.kind === 'rich') {
     return [

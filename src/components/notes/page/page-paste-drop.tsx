@@ -314,6 +314,10 @@ export function usePagePasteDrop({
         }
       }
       if (across !== null) {
+        if (decision.kind === 'noop') {
+          stop()
+          return
+        }
         const specs = acrossSpecs(decision, plain)
         if (specs.length === 0) return
         stop()
@@ -321,6 +325,10 @@ export function usePagePasteDrop({
         const placed = pasteAcross(doc, across, specs)
         settled(placed, null)
         if ('anchor' in placed) focusPlaced(doc, placed.anchor, placed.offset)
+        return
+      }
+      if (decision.kind === 'noop') {
+        stop()
         return
       }
       if (decision.kind === 'native') return

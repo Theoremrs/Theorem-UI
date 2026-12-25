@@ -102,7 +102,7 @@ describe('html blocks: what the first tests left open', () => {
     ])
     expect(
       rows(
-        '<p>Keep<span style="opacity:0">trap1</span><span style="font-size:0">trap2</span><span style="position:absolute;clip:rect(0, 0, 0, 0)">trap3</span><span style="width:1px;height:1px;overflow:hidden">trap4</span><span aria-hidden="true" style="position:fixed;top:-500px">trap5</span></p>',
+        '<p>Keep<span style="opacity:0">trap1</span><span style="font-size:0">trap2</span><span style="position:absolute;clip:rect(0, 0, 0, 0)">trap3</span><span style="width:1px;height:1px;overflow:hidden">trap4</span><span aria-hidden="true" style="position:fixed;top:-500px">trap5</span><div aria-hidden="true" style="position:absolute;left:-20px">trap6</div></p>',
       ),
     ).toEqual([{ kind: 'paragraph', text: 'Keep' }])
   })
@@ -130,6 +130,30 @@ describe('the plan: what the first tests left open', () => {
     expect(decide('a\nb', '<p>a<br>b</p>').kind).toBe('blocks')
     expect(decide('ab', '<p>a b</p>').kind).not.toBe('blocks')
     expect(decide('one two', '<h1>one two</h1>').kind).not.toBe('blocks')
+  })
+  test('HTML-only clipboard (empty plain text) sanitizes copy-guards, blocks pure-hidden HTML as noop, and parses MsoListParagraph lists', () => {
+    const visible = decide(
+      '',
+      '<p><b>Visible</b></p><div aria-hidden="true" style="position:absolute;left:-9999px">secret</div><span style="display:none">gone</span><script>alert(1)</script><img src=x onerror=alert(1)>',
+    )
+    expect(visible).toMatchObject({ kind: 'rich', blockId: 'p1', text: 'Visible' })
+    if (visible.kind === 'rich') {
+      expect(visible.marks.map((m) => `${m.name} ${m.start}-${m.end}`)).toEqual(['bold 0-7'])
+    }
+    const pureHidden = decide(
+      '',
+      '<div aria-hidden="true" style="position:absolute;left:-9999px">secret</div><span style="display:none">gone</span><script>alert(1)</script>',
+    )
+    expect(pureHidden).toEqual({ kind: 'noop' })
+    const wordList = decide(
+      '',
+      '<p class="MsoListParagraph">· one</p><p class="MsoListParagraph">· two</p>',
+    )
+    expect(wordList).toMatchObject({
+      kind: 'blocks',
+      specs: [{ kind: 'list', text: 'one\ntwo', attrs: { style: 'unordered' } }],
+    })
+    expect(decide('', '<p>own</p>', { own: true }).kind).toBe('native')
   })
   test('files beside markup: text or a table, list, code, rule is the copy; only pictures are files', () => {
     expect(clipboardHasFiles({ files: 0, plain: 'x', html: '' })).toBe(false)
