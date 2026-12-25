@@ -38,6 +38,7 @@ import { Route as SettingsAppearanceRouteImport } from './routes/settings/appear
 import { Route as SettingsCanvasRouteImport } from './routes/settings/canvas'
 import { Route as SettingsCompanionsRouteImport } from './routes/settings/companions'
 import { Route as SettingsConnectionsRouteImport } from './routes/settings/connections'
+import { Route as SettingsFilingRulesRouteImport } from './routes/settings/filing-rules'
 import { Route as SettingsImportRouteImport } from './routes/settings/import'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as SettingsPluginsRouteImport } from './routes/settings/plugins'
@@ -255,6 +256,11 @@ const SettingsCompanionsRoute = SettingsCompanionsRouteImport.update({
 const SettingsConnectionsRoute = SettingsConnectionsRouteImport.update({
   id: '/connections',
   path: '/connections',
+  getParentRoute: () => SettingsRoute,
+} as any)
+const SettingsFilingRulesRoute = SettingsFilingRulesRouteImport.update({
+  id: '/filing-rules',
+  path: '/filing-rules',
   getParentRoute: () => SettingsRoute,
 } as any)
 const SettingsImportRoute = SettingsImportRouteImport.update({
@@ -679,6 +685,7 @@ export interface FileRoutesByFullPath {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/filing-rules': typeof SettingsFilingRulesRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -780,6 +787,7 @@ export interface FileRoutesByTo {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/filing-rules': typeof SettingsFilingRulesRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -885,6 +893,7 @@ export interface FileRoutesById {
   '/settings/canvas': typeof SettingsCanvasRoute
   '/settings/companions': typeof SettingsCompanionsRoute
   '/settings/connections': typeof SettingsConnectionsRoute
+  '/settings/filing-rules': typeof SettingsFilingRulesRoute
   '/settings/import': typeof SettingsImportRoute
   '/settings/keys': typeof SettingsKeysRoute
   '/settings/plugins': typeof SettingsPluginsRoute
@@ -991,6 +1000,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/filing-rules'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1092,6 +1102,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/filing-rules'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1196,6 +1207,7 @@ export interface FileRouteTypes {
     | '/settings/canvas'
     | '/settings/companions'
     | '/settings/connections'
+    | '/settings/filing-rules'
     | '/settings/import'
     | '/settings/keys'
     | '/settings/plugins'
@@ -1552,6 +1564,13 @@ declare module '@tanstack/react-router' {
       path: '/connections'
       fullPath: '/settings/connections'
       preLoaderRoute: typeof SettingsConnectionsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/filing-rules': {
+      id: '/settings/filing-rules'
+      path: '/filing-rules'
+      fullPath: '/settings/filing-rules'
+      preLoaderRoute: typeof SettingsFilingRulesRouteImport
       parentRoute: typeof SettingsRoute
     }
     '/settings/import': {
@@ -2128,6 +2147,7 @@ interface SettingsRouteChildren {
   SettingsCanvasRoute: typeof SettingsCanvasRoute
   SettingsCompanionsRoute: typeof SettingsCompanionsRoute
   SettingsConnectionsRoute: typeof SettingsConnectionsRoute
+  SettingsFilingRulesRoute: typeof SettingsFilingRulesRoute
   SettingsImportRoute: typeof SettingsImportRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
   SettingsPluginsRoute: typeof SettingsPluginsRoute
@@ -2147,6 +2167,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsCanvasRoute: SettingsCanvasRoute,
   SettingsCompanionsRoute: SettingsCompanionsRoute,
   SettingsConnectionsRoute: SettingsConnectionsRoute,
+  SettingsFilingRulesRoute: SettingsFilingRulesRoute,
   SettingsImportRoute: SettingsImportRoute,
   SettingsKeysRoute: SettingsKeysRoute,
   SettingsPluginsRoute: SettingsPluginsRoute,

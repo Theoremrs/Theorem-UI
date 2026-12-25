@@ -1,7 +1,7 @@
 // SOURCING: platform fetch for the Index workspace and document filing routes (the SDK has no client for them yet), the shared CSRF/idempotency helper from lib/theorem/client, @theoremharness/sdk for document reads
 import { TheoremError } from '@theoremharness/sdk'
 import { mutate, theorem } from '@/lib/theorem/client'
-import type { MutationHeaders } from '@/lib/theorem/client'
+import type { MutationGuard, MutationHeaders } from '@/lib/theorem/client'
 import { readTheoremJson } from '@/lib/theorem/passthrough'
 import { DOCUMENT_SCHEMA, scopeParams } from './contract'
 import type {
@@ -9,6 +9,10 @@ import type {
   Collection,
   CorrectionReceipt,
   FilingReceipt,
+  FilingRule,
+  FilingRuleDocument,
+  FilingRuleEdit,
+  FilingRuleList,
   IndexPolicy,
   IndexView,
   Interpretation,
@@ -47,26 +51,30 @@ export async function get<T>(
 
 /** A write with CSRF and an idempotency key; the filing routes also want the key in the body. */
 async function send<T>(
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
-  body: (headers: MutationHeaders) => unknown,
+  body?: (headers: MutationHeaders) => unknown,
   extraHeaders?: Record<string, string>,
   keepalive = false,
+  params?: Record<string, string>,
+  guard?: MutationGuard,
 ): Promise<T> {
-  return mutate(async (headers) =>
-    readTheoremJson<T>(
-      await fetch(url(path), {
-        method,
-        credentials: 'same-origin',
-        keepalive,
-        headers: {
-          'content-type': 'application/json',
-          ...headers,
-          ...extraHeaders,
-        },
-        body: JSON.stringify(body(headers)),
-      }),
-    ),
+  return mutate(
+    async (headers) =>
+      readTheoremJson<T>(
+        await fetch(url(path, params), {
+          method,
+          credentials: 'same-origin',
+          keepalive,
+          headers: {
+            ...(body && { 'content-type': 'application/json' }),
+            ...headers,
+            ...extraHeaders,
+          },
+          body: body && JSON.stringify(body(headers)),
+        }),
+      ),
+    guard,
   )
 }
 
@@ -282,6 +290,73 @@ export const createCollection = (name: string) =>
     }),
   )
 
+// Filing rules
+
+const rulePath = (ruleId: string) =>
+  `${DOCUMENTS}/rules/${encodeURIComponent(ruleId)}`
+
+export const listFilingRules = () => get<FilingRuleList>(`${DOCUMENTS}/rules`)
+
+export const filingRuleDocuments = (ruleId: string) =>
+  get<FilingRuleDocument[]>(`${rulePath(ruleId)}/documents`)
+
+/** A rule write, sent only for the account `guard` names. */
+const sendRule = <T>(
+  method: 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body: Record<string, unknown> | undefined,
+  guard: MutationGuard | undefined,
+  params?: Record<string, string>,
+) =>
+  send<T>(method, path, body && (() => body), undefined, false, params, guard)
+
+export const turnOnFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<FilingRule>(
+    'POST',
+    `${rulePath(ruleId)}/turn-on`,
+    { expectedVersion },
+    guard,
+  )
+
+export const pauseFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<FilingRule>(
+    'POST',
+    `${rulePath(ruleId)}/pause`,
+    { expectedVersion },
+    guard,
+  )
+
+export const changeFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  edit: FilingRuleEdit,
+  guard?: MutationGuard,
+) =>
+  sendRule<FilingRule>(
+    'PATCH',
+    rulePath(ruleId),
+    { expectedVersion, ...edit },
+    guard,
+  )
+
+/** Deletes a rule, or turns down a proposal. */
+export const deleteFilingRule = (
+  ruleId: string,
+  expectedVersion: number,
+  guard?: MutationGuard,
+) =>
+  sendRule<void>('DELETE', rulePath(ruleId), undefined, guard, {
+    expectedVersion: String(expectedVersion),
+  })
+
 export const filingHistory = (documentId: string) =>
   get<{ receipts: FilingReceipt[] }>(
     `${DOCUMENTS}/documents/${encodeURIComponent(documentId)}/filings`,
@@ -307,6 +382,7 @@ export const fileDocument = (
 export const correctFiling = (
   receiptId: string,
   destinationCollectionId: string,
+  guard?: MutationGuard,
 ) =>
   send<CorrectionReceipt>(
     'POST',
@@ -317,6 +393,10 @@ export const correctFiling = (
       receiptId,
       destinationCollectionId,
     }),
+    undefined,
+    false,
+    undefined,
+    guard,
   )
 
 /** The records a document is about: the links now, every receipt, every correction. */

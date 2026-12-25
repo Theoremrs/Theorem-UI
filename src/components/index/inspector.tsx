@@ -1,5 +1,6 @@
 // SOURCING: Base UI Menu (move to a collection), ./record-links (the records the document is about), the artifact panel's MarkdownDocument (react-markdown + remark-gfm), TooltipIconButton, @tanstack/react-query hooks in ./queries for the document, its filing receipts and what it is used with
 import { Menu } from '@base-ui/react/menu'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { MarkdownDocument } from '@/components/artifacts/artifact-renderers'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
@@ -19,6 +20,7 @@ import {
   useCorrectFiling,
   useDocument,
   useFileDocument,
+  useFilingRules,
   useFilings,
   useSetPreference,
   useUndoCorrection,
@@ -30,12 +32,35 @@ const TIER_TEXT: Record<FilingReceipt['tier'], string> = {
   escalated: "Filed by Theorem's model, because nothing simpler was sure.",
 }
 
-function attributionText(attribution: FilingAttribution) {
+/**
+ * Names the rule that filed the document, and opens it where this server lists
+ * it. A server without filing rules, or one that no longer has this rule, gets
+ * the plain sentence, so there is never a link to nothing.
+ */
+function RuleAttribution({ ruleId }: { ruleId: string }) {
+  const listed = useFilingRules().data?.rules.some((rule) => rule.id === ruleId)
+  if (!listed) return `By the filing rule ${ruleId}.`
+  return (
+    <>
+      By{' '}
+      <Link
+        to="/settings/filing-rules"
+        search={{ rule: ruleId }}
+        className="underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        the filing rule {ruleId}
+      </Link>
+      .
+    </>
+  )
+}
+
+function attributionText(
+  attribution: Exclude<FilingAttribution, { kind: 'rule' }>,
+) {
   switch (attribution.kind) {
     case 'precedent':
       return `Follows document ${attribution.referenceId}.`
-    case 'rule':
-      return `By the filing rule ${attribution.ruleId}.`
     case 'features': {
       const top = Object.entries(attribution.features)
         .sort(([, a], [, b]) => b - a)
@@ -104,7 +129,12 @@ export function Filing({
             </span>
           </p>
           <p className="text-xs leading-5 text-ink-muted">
-            {TIER_TEXT[latest.tier]} {attributionText(latest.attribution)}
+            {TIER_TEXT[latest.tier]}{' '}
+            {latest.attribution.kind === 'rule' ? (
+              <RuleAttribution ruleId={latest.attribution.ruleId} />
+            ) : (
+              attributionText(latest.attribution)
+            )}
           </p>
           <div className="flex items-center gap-2">
             <div
