@@ -217,4 +217,69 @@ describe('page-paste-drop window capture listeners & belongsToHolder allow-list'
     // Conservation: clipboard + remaining === original (no duplicated child1/child2)
     expect([...cutSpecs.map((s) => s.text), ...remaining]).toEqual(['first', 'second', 'child1', 'child2', 'third'])
   })
+
+  test('nested live transclusion inside outer holder is isolated while outer note keeps .ce-block--selected', async () => {
+    const { session, holder } = await setupHarness()
+    // Mount a nested [data-note-engine] > .note-engine__holder > .codex-editor inside the outer holder.
+    const nestedEngine = document.createElement('div')
+    nestedEngine.setAttribute('data-note-engine', '')
+    const nestedHolder = document.createElement('div')
+    nestedHolder.className = 'note-engine__holder'
+    const nestedCodex = document.createElement('div')
+    nestedCodex.className = 'codex-editor'
+    const nestedBlock = document.createElement('div')
+    nestedBlock.className = 'ce-block ce-block--selected'
+    nestedBlock.dataset.id = 'nested-b1'
+    const nestedEdit = document.createElement('div')
+    nestedEdit.contentEditable = 'true'
+    nestedEdit.textContent = 'nested text'
+    nestedBlock.append(nestedEdit)
+    nestedCodex.append(nestedBlock)
+    nestedHolder.append(nestedCodex)
+    nestedEngine.append(nestedHolder)
+    holder.append(nestedEngine)
+
+    nestedEdit.focus()
+    const kd = new KeyboardEvent('keydown', { key: 'Q', bubbles: true, cancelable: true })
+    nestedEdit.dispatchEvent(kd)
+    expect(kd.defaultPrevented).toBe(false)
+
+    const bs = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+    nestedEdit.dispatchEvent(bs)
+    expect(bs.defaultPrevented).toBe(false)
+
+    const cutEv = new Event('cut', { bubbles: true, cancelable: true })
+    Object.defineProperty(cutEv, 'clipboardData', {
+      value: { setData: () => {}, getData: () => '' },
+    })
+    nestedEdit.dispatchEvent(cutEv)
+    expect(cutEv.defaultPrevented).toBe(false)
+    expect(texts(session)).toEqual(['first', 'second', 'third'])
+
+    // Even if outer blocks are NOT selected, nested `.ce-block--selected` must not be read by outer holder.
+    for (const el of holder.querySelectorAll(':scope > .ce-block--selected')) {
+      el.classList.remove('ce-block--selected')
+    }
+    const bodyBs = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+    document.body.focus()
+    document.body.dispatchEvent(bodyBs)
+    expect(bodyBs.defaultPrevented).toBe(false)
+    expect(texts(session)).toEqual(['first', 'second', 'third'])
+  })
+
+  test('events inside [data-note-find-bar] inside the same [data-note-engine] are never hijacked', async () => {
+    const { session, holder } = await setupHarness()
+    const findBar = document.createElement('div')
+    findBar.setAttribute('data-note-find-bar', '')
+    const btn = document.createElement('button')
+    btn.textContent = 'Next'
+    findBar.append(btn)
+    holder.parentElement!.append(findBar)
+
+    btn.focus()
+    const kd = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+    btn.dispatchEvent(kd)
+    expect(kd.defaultPrevented).toBe(false)
+    expect(texts(session)).toEqual(['first', 'second', 'third'])
+  })
 })

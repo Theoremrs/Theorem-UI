@@ -51,6 +51,49 @@ export interface PasteDropDeps {
   readonly createWeblink?: (url: string) => Promise<MediaObject>
 }
 
+const EXCLUDED_SURFACE = 'input, textarea, select, [data-note-find-bar], [role="dialog"]'
+
+function ownEditorOf(holder: HTMLElement): HTMLElement | null {
+  return holder.querySelector<HTMLElement>(':scope > .codex-editor')
+}
+
+/** True when `node` belongs to `holder` itself and not to a nested transclusion or editor inside it. */
+function inOwnHolder(holder: HTMLElement, node: Node | null): boolean {
+  if (node === null || !holder.contains(node)) return false
+  const el = node instanceof Element ? node : node.parentElement
+  if (el === null) return false
+  if ((el.closest('.note-engine__holder') ?? holder) !== holder) return false
+  const ownEngine = holder.closest('[data-note-engine]')
+  const nodeEngine = el.closest('[data-note-engine]')
+  if (ownEngine !== null && nodeEngine !== null && nodeEngine !== ownEngine) return false
+  const ownCodex = ownEditorOf(holder)
+  if (ownCodex !== null && (el.closest('.codex-editor') ?? ownCodex) !== ownCodex) return false
+  return true
+}
+
+function isExcludedElement(holder: HTMLElement, el: Element | null): boolean {
+  if (el === null) return false
+  if (el.closest(EXCLUDED_SURFACE) != null) return true
+  const ownRoot = holder.closest('[data-note-engine]') ?? holder
+  const elEngine = el.closest('[data-note-engine]')
+  if (elEngine !== null && elEngine !== ownRoot) return true
+  const elHolder = el.closest('.note-engine__holder')
+  if (elHolder !== null && elHolder !== holder) return true
+  const ownCodex = ownEditorOf(holder)
+  const elCodex = el.closest('.codex-editor')
+  if (ownCodex !== null && elCodex !== null && elCodex !== ownCodex) return true
+  return false
+}
+
+function selectionInHolder(holder: HTMLElement): boolean {
+  const domSel = holder.ownerDocument.getSelection()
+  return (
+    domSel !== null &&
+    inOwnHolder(holder, domSel.anchorNode) &&
+    inOwnHolder(holder, domSel.focusNode)
+  )
+}
+
 function targetBlockForDrop(
   holder: HTMLElement | null,
   controller: EditorJsController | undefined,
@@ -67,7 +110,7 @@ function targetBlockForDrop(
     const hit = document
       .elementFromPoint(clientX, clientY)
       ?.closest<HTMLElement>('.ce-block[data-id]')
-    if (hit && holder.contains(hit) && hit.dataset.id) return hit.dataset.id
+    if (hit && inOwnHolder(holder, hit) && hit.dataset.id) return hit.dataset.id
   }
   const focused = controller?.getState().focusedBlockId
   if (focused) return focused
@@ -77,9 +120,10 @@ function targetBlockForDrop(
 
 /** The blocks Editor.js marked as selected (a drag across blocks marks the first and the last). */
 function markedBlocks(holder: HTMLElement | null): string[] {
+  if (holder === null) return []
   return Array.from(
-    holder?.querySelectorAll<HTMLElement>('.ce-block--selected[data-id]') ?? [],
-    (element) => element.dataset.id ?? '',
+    holder.querySelectorAll<HTMLElement>('.ce-block--selected[data-id]'),
+    (element) => (inOwnHolder(holder, element) ? (element.dataset.id ?? '') : ''),
   ).filter((id) => id !== '')
 }
 
@@ -236,9 +280,10 @@ export function usePagePasteDrop({
     ) => {
       const doc = documentRef.current
       if (!doc || !note.editable) return
-      // A paste into a field of the page (a table cell, a caption, an address box) belongs to the field.
-      const into = target instanceof Element ? target : null
-      if (into?.closest('input, textarea, select') != null) return
+      // A paste into a field of the page (a table cell, a caption, an address box) or nested editor belongs to it.
+      const holder = holderRef.current
+      const into = target instanceof Element ? target : (target instanceof Node ? target.parentElement : null)
+      if (holder ? isExcludedElement(holder, into) : into?.closest(EXCLUDED_SURFACE) != null) return
       const plain = clipboardData.getData('text/plain')
       const html = clipboardData.getData('text/html')
       const files = Array.from(clipboardData.files)
@@ -376,12 +421,14 @@ export function usePagePasteDrop({
 
   const onPasteCapture = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
+      const holder = holderRef.current
+      if (holder && event.target instanceof Node && !inOwnHolder(holder, event.target)) return
       handlePasteData(event.clipboardData, event.target, () => {
         event.preventDefault()
         event.stopPropagation()
       })
     },
-    [handlePasteData],
+    [handlePasteData, holderRef],
   )
 
   /**
@@ -392,15 +439,17 @@ export function usePagePasteDrop({
   const onCopyCapture = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
       const doc = documentRef.current
+      const holder = holderRef.current
       copying.current = null
-      if (!doc) return
-      const into = event.target instanceof Element ? event.target : null
-      if (into?.closest('input, textarea, select') != null) return
+      if (!doc || !holder) return
+      if (event.target instanceof Node && !inOwnHolder(holder, event.target)) return
+      const into = event.target instanceof Element ? event.target : (event.target instanceof Node ? event.target.parentElement : null)
+      if (isExcludedElement(holder, into)) return
       bindingRef?.current?.flush()
       const specs = copiedFrom(
         doc.session.doc,
         doc.capabilities,
-        acrossOf(controller?.captureSelection(), markedBlocks(holderRef.current)),
+        acrossOf(controller?.captureSelection(), markedBlocks(holder)),
       )
       copying.current = specs === null ? null : encodeCopied(specs)
     },
@@ -422,16 +471,10 @@ export function usePagePasteDrop({
       const doc = documentRef.current
       const holder = holderRef.current
       if (!doc || !holder || !note.editable) return false
-      const into = target instanceof Element ? target : null
-      if (into?.closest('input, textarea, select') != null) return false
+      const into = target instanceof Element ? target : (target instanceof Node ? target.parentElement : null)
+      if (isExcludedElement(holder, into)) return false
       const marked = markedBlocks(holder)
-      const domSel = holder.ownerDocument.getSelection()
-      const selInHolder =
-        domSel !== null &&
-        domSel.anchorNode !== null &&
-        domSel.focusNode !== null &&
-        holder.contains(domSel.anchorNode) &&
-        holder.contains(domSel.focusNode)
+      const selInHolder = selectionInHolder(holder)
       const selection = selInHolder ? controller?.captureSelection() : null
       const across = acrossOf(selection, marked)
       if (across === null) return false
@@ -459,6 +502,8 @@ export function usePagePasteDrop({
 
   const onCutCapture = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
+      const holder = holderRef.current
+      if (holder && event.target instanceof Node && !inOwnHolder(holder, event.target)) return
       const handled = runAcrossCut(event.clipboardData, event.target, () => {
         event.preventDefault()
         event.stopPropagation()
@@ -466,7 +511,7 @@ export function usePagePasteDrop({
       })
       if (!handled) onCopyCapture(event)
     },
-    [onCopyCapture, runAcrossCut],
+    [holderRef, onCopyCapture, runAcrossCut],
   )
 
   // Editor.js binds `keydown`, `copy`, and `cut` on `document` (and clears DOM ranges when selecting whole
@@ -480,14 +525,16 @@ export function usePagePasteDrop({
 
     const belongsToHolder = (target: EventTarget | null): boolean => {
       if (holder.closest('[inert]') !== null || holder.getClientRects().length === 0) return false
-      const el = target instanceof Element ? target : null
-      if (el?.closest('input, textarea, select') != null) return false
+      const el = target instanceof Element ? target : (target instanceof Node ? target.parentElement : null)
+      if (isExcludedElement(holder, el)) return false
       const doc = holder.ownerDocument
+      const active = doc.activeElement
+      if (active !== null && isExcludedElement(holder, active)) return false
       const ownRoot = holder.closest('[data-note-engine]') ?? holder
-      if (target instanceof Node && ownRoot.contains(target)) return true
+      if (target instanceof Node && ownRoot.contains(target)) {
+        return active === null || ownRoot.contains(active) || active.contains(ownRoot)
+      }
       if (target === win || (target instanceof Node && target.contains(ownRoot))) {
-        const active = doc.activeElement
-        if (active?.closest('input, textarea, select') != null) return false
         return active === null || ownRoot.contains(active) || active.contains(ownRoot)
       }
       return false
@@ -502,13 +549,7 @@ export function usePagePasteDrop({
       const doc = documentRef.current
       if (!doc || !belongsToHolder(event.target)) return
       const marked = markedBlocks(holder)
-      const domSel = holder.ownerDocument.getSelection()
-      const selInHolder =
-        domSel !== null &&
-        domSel.anchorNode !== null &&
-        domSel.focusNode !== null &&
-        holder.contains(domSel.anchorNode) &&
-        holder.contains(domSel.focusNode)
+      const selInHolder = selectionInHolder(holder)
       const selection = selInHolder ? controller?.captureSelection() : null
       const across = acrossOf(selection, marked)
       if (across === null) return
@@ -533,7 +574,7 @@ export function usePagePasteDrop({
 
     const onWindowCopy = (event: globalThis.ClipboardEvent) => {
       // Events inside `holder` are already handled by React's `onCopyCapture`/`onCopy`.
-      if (event.target instanceof Node && holder.contains(event.target)) return
+      if (event.target instanceof Node && inOwnHolder(holder, event.target)) return
       if (!belongsToHolder(event.target)) return
       const doc = documentRef.current
       const marked = markedBlocks(holder)
@@ -545,7 +586,7 @@ export function usePagePasteDrop({
     }
 
     const onWindowPaste = (event: globalThis.ClipboardEvent) => {
-      if (event.target instanceof Node && holder.contains(event.target)) return
+      if (event.target instanceof Node && inOwnHolder(holder, event.target)) return
       if (!belongsToHolder(event.target) || !event.clipboardData) return
       if (markedBlocks(holder).length === 0) return
       handlePasteData(event.clipboardData, event.target, () => {
