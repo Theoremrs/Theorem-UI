@@ -194,10 +194,14 @@ type Overlay = {
 
 /** What a canvas can be asked to do from outside it. */
 export type PatchCanvasHandle = {
-  /** Open the node list in the middle of the canvas. */
+  /** Open the block creation palette in the middle of the canvas. */
   openNodeList: () => void
   /** Switch between the canvas and the same things as a plain list. */
   toggleOutline: () => void
+  /** Focus and select a specific block on the canvas. */
+  focusNode: (nodeId: string) => void
+  /** Open the fixed-screen-size inspector for a specific block. */
+  openInspector: (nodeId: string) => void
 }
 
 function Canvas({
@@ -849,6 +853,32 @@ function Canvas({
         if (!viewId) return
         views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
       },
+      focusNode: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+        const target = flow.getNode(nodeId)
+        if (target) {
+          void flow.setCenter(
+            target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
+            target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
+            { zoom: Math.max(flow.getZoom(), 1), duration: 220 },
+          )
+        }
+      },
+      openInspector: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+      },
     }),
     [flow, placeList, toFlow, viewId],
   )
@@ -1223,20 +1253,13 @@ function Canvas({
           onBeforeDelete={async () => false}
           onSelectionChange={onSelectionChange}
           onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
-            // Double-click empty canvas and start typing: the person's action is the input.
+            // Double-click empty canvas opens the capability creation palette at that point.
             if (
               (event.target as HTMLElement).classList.contains(
                 'react-flow__pane',
               )
             )
-              addHeld(
-                [],
-                toFlow({
-                  x: event.clientX,
-                  y: event.clientY,
-                }),
-                { focus: true },
-              )
+              openPaletteAt(event.clientX, event.clientY)
           }}
           onPaneClick={() => setPalette(undefined)}
           onDragOver={(event) => {
@@ -1302,8 +1325,8 @@ function Canvas({
               {patch.nodes.length === 0 && !palette && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <p className="max-w-xs rounded-md bg-raised/80 px-3 py-2 text-center text-sm text-ink-muted">
-                    Double-click and start typing, or drop or paste anything.
-                    Then drag from it to do something with it.
+                    Double-click to add a block, or drop or paste media. Then
+                    drag a wire from any block to continue.
                   </p>
                 </div>
               )}

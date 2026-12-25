@@ -179,7 +179,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           <button
             type="button"
             aria-label="Put away"
-            title="Put this away. The transformer keeps it and can show it again."
+            title="Put this away. The block keeps it and can show it again."
             onClick={() => actions.putResultAway(ownerId)}
             className="nodrag flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
           >

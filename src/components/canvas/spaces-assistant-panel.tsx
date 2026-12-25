@@ -41,7 +41,7 @@ const STEP_WORDS: Record<string, { doing: string; done: string }> = {
   read_canvas: { doing: 'Reading the canvas', done: 'read the canvas' },
   find_canvas_nodes: { doing: 'Looking up nodes', done: 'looked up nodes' },
   edit_canvas: { doing: 'Changing the canvas', done: 'changed the canvas' },
-  run_canvas_node: { doing: 'Running a transformer', done: 'ran a transformer' },
+  run_canvas_node: { doing: 'Running a block', done: 'ran a block' },
   // The standing tools. A turn usually reaches the canvas through a program
   // it writes, so that is the step a person sees most.
   codemode: { doing: 'Working on it', done: 'worked on it' },
@@ -95,24 +95,33 @@ export function SpacesAssistantPanel() {
     threadId,
     count: messages.length,
   }))
-  const [open, setOpen] = useState(false)
   const [dismissedCount, setDismissedCount] = useState(-1)
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
   const [dockClearancePx, setDockClearancePx] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
-  useEffect(() => {
-    if (threadId !== baseline.threadId) {
-      // If a brand-new thread just initialized from a Spaces prompt (undefined -> id),
-      // keep count at 0 so both the user prompt and assistant reply stay visible.
-      const nextCount =
-        !baseline.threadId && threadId
-          ? 0
-          : isRunning
-            ? Math.max(0, messages.length - 1)
-            : messages.length
-      setBaseline({ threadId, count: nextCount })
-    }
-  }, [threadId, baseline.threadId, messages.length, isRunning])
+  if (threadId !== baseline.threadId) {
+    // If a brand-new thread just initialized from a Spaces prompt (undefined -> id),
+    // keep count at 0 so both the user prompt and assistant reply stay visible.
+    const nextCount =
+      !baseline.threadId && threadId
+        ? 0
+        : isRunning
+          ? Math.max(0, messages.length - 1)
+          : messages.length
+    setBaseline({ threadId, count: nextCount })
+    setManualOpen(null)
+  }
+
+  const sessionMessages = messages.slice(
+    Math.min(baseline.count, messages.length),
+  )
+  const hasSessionActivity = sessionMessages.length > 0 || isRunning
+  const open =
+    manualOpen ??
+    (isRunning ||
+      (sessionMessages.length > 0 && messages.length !== dismissedCount))
+  const setOpen = (next: boolean) => setManualOpen(next)
 
   // Measure a workbench dock container (including any diagnostic pill) so the
   // assistant panel sits above it without overlapping. The program canvas dock that
@@ -154,25 +163,6 @@ export function SpacesAssistantPanel() {
       window.removeEventListener('resize', measure)
     }
   }, [open, composerInset.bottomPx])
-
-  const sessionMessages = messages.slice(
-    Math.min(baseline.count, messages.length),
-  )
-  const hasSessionActivity = sessionMessages.length > 0 || isRunning
-
-  // Automatically expand when a new message is sent or a turn begins running.
-  useEffect(() => {
-    if (isRunning) {
-      setOpen(true)
-      return
-    }
-    if (
-      sessionMessages.length > 0 &&
-      messages.length !== dismissedCount
-    ) {
-      setOpen(true)
-    }
-  }, [isRunning, sessionMessages.length, messages.length, dismissedCount])
 
   // Auto-scroll to latest streamed chunk while expanded.
   useEffect(() => {
@@ -295,34 +285,54 @@ export function SpacesAssistantPanel() {
         className="max-h-[36dvh] space-y-2.5 overflow-y-auto px-3.5 py-3 text-xs leading-relaxed [overscroll-behavior:contain]"
       >
         {(() => {
-          let userCountBefore = messages
+          const baseUserCount = messages
             .slice(0, Math.min(baseline.count, messages.length))
             .filter((m) => m.role === 'user').length
-          let lastTarget: SpacesTurnTarget | undefined
-          return sessionMessages.map((msg) => {
-            const { text, tools } = extractMessageText(
-              Array.isArray(msg.content) ? msg.content : [],
-            )
-            const errorText = extractMessageError(
-              'status' in msg ? msg.status : undefined,
-            )
-            const isUser = msg.role === 'user'
-            const turnIdx = isUser ? userCountBefore++ : Math.max(0, userCountBefore - 1)
-            const resolvedTarget = isUser
-              ? resolveMessageTarget(
-                  { turnTargets, latestByThread, pendingTarget },
-                  threadId,
-                  msg.id,
-                  turnIdx,
-                )
-              : (lastTarget ??
+          const rows = sessionMessages.reduce<{
+            userCount: number
+            lastTarget?: SpacesTurnTarget
+            items: Array<{
+              msg: (typeof sessionMessages)[number]
+              isUser: boolean
+              resolvedTarget: SpacesTurnTarget | undefined
+            }>
+          }>(
+            (acc, msg) => {
+              const isUser = msg.role === 'user'
+              const turnIdx = isUser
+                ? acc.userCount
+                : Math.max(0, acc.userCount - 1)
+              const resolvedTarget = isUser
+                ? resolveMessageTarget(
+                    { turnTargets, latestByThread, pendingTarget },
+                    threadId,
+                    msg.id,
+                    turnIdx,
+                  )
+                : (acc.lastTarget ??
                   resolveMessageTarget(
                     { turnTargets, latestByThread, pendingTarget },
                     threadId,
                     msg.id,
                     turnIdx,
                   ))
-            if (isUser && resolvedTarget) lastTarget = resolvedTarget
+              return {
+                userCount: isUser ? acc.userCount + 1 : acc.userCount,
+                lastTarget:
+                  isUser && resolvedTarget ? resolvedTarget : acc.lastTarget,
+                items: [...acc.items, { msg, isUser, resolvedTarget }],
+              }
+            },
+            { userCount: baseUserCount, items: [] },
+          ).items
+
+          return rows.map(({ msg, isUser, resolvedTarget }) => {
+            const { text, tools } = extractMessageText(
+              Array.isArray(msg.content) ? msg.content : [],
+            )
+            const errorText = extractMessageError(
+              'status' in msg ? msg.status : undefined,
+            )
 
             return (
               <div

@@ -42,6 +42,8 @@ export function PatchSurface({
     // the sidebar's header adds nodes to it.
     const closed = announceCanvas(store, {
       openNodeList: () => canvas.current?.openNodeList(),
+      focusNode: (nodeId) => canvas.current?.focusNode(nodeId),
+      openInspector: (nodeId) => canvas.current?.openInspector(nodeId),
     })
     return () => {
       closed()

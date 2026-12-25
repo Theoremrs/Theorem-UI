@@ -160,7 +160,7 @@ describe('patch canvas', () => {
     expect(generate.textContent).not.toContain('Needs')
     // A node whose operator is not available still draws, and says so plainly.
     expect(nodeEl('u')!.textContent).toContain(
-      'This transformer is not available here',
+      'This block is not available here',
     )
   })
 
@@ -187,7 +187,7 @@ describe('patch canvas', () => {
       [...body.querySelectorAll('.td-flags button')].map((flag) =>
         flag.getAttribute('aria-label'),
       ),
-    ).toEqual(['Skip this transformer', 'Settings'])
+    ).toEqual(['Skip this block', 'Settings'])
     // The body is at least two lines tall, and every socket is centred on it.
     const tall = Number.parseFloat(body.style.minHeight)
     expect(tall).toBeGreaterThanOrEqual(64)

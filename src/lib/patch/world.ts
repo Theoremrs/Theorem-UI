@@ -310,9 +310,8 @@ function cameraStorageKey(viewId: string): string | undefined {
 function read(viewId: string, key = cameraStorageKey(viewId)): WorldCamera {
   try {
     const raw = key && typeof window !== 'undefined' ? window.localStorage.getItem(key) : null
-    // A canvas opens on the tilted ground until its person chooses another view
-    // (owner, 2026-12-12: the three-quarter view is the one to live with).
-    if (!raw) return HOME
+    // New canvases open flat in Plan view; 3D (HOME), Front, Side and Ortho remain opt-in.
+    if (!raw) return PLAN
     const parsed = JSON.parse(raw) as Partial<WorldCamera>
     return {
       yawDeg: wrapYaw(Number(parsed.yawDeg) || 0),
@@ -324,7 +323,7 @@ function read(viewId: string, key = cameraStorageKey(viewId)): WorldCamera {
         : {}),
     }
   } catch {
-    return HOME
+    return PLAN
   }
 }
 
@@ -367,7 +366,7 @@ export function forgetWorldCamera(viewId: string): void {
   } catch {
     // Storage can be unavailable independently of the mounted view.
   }
-  useWorldCameras.setState((state) => ({ cameras: { ...state.cameras, [viewId]: HOME } }))
+  useWorldCameras.setState((state) => ({ cameras: { ...state.cameras, [viewId]: PLAN } }))
 }
 
 export function cameraOf(viewId: string): WorldCamera {
@@ -381,7 +380,7 @@ export function useWorldCamera(viewId: string | undefined): WorldCamera {
     ? ownedCanvasStorageKey('theorem:patch-world:v2', owner, viewId)
     : undefined
   const initial = useMemo(
-    () => viewId && key && !stored ? read(viewId, key) : viewId ? HOME : PLAN,
+    () => viewId && key && !stored ? read(viewId, key) : PLAN,
     [viewId, key, stored],
   )
   return stored ?? initial

@@ -4,6 +4,7 @@ import type { OperatorSpec } from '@/lib/patch/types'
 import {
   Palette,
   familyLabel,
+  paletteCategory,
   paletteGroups,
   paletteMatches,
   paletteShelves,
@@ -23,174 +24,160 @@ const spec = (id: string, extra: Partial<OperatorSpec> = {}): OperatorSpec => ({
   ...extra,
 })
 
-// Ids this interface has never heard of: the palette must still list them, from data alone.
-const CATALOG: Array<OperatorSpec> = [
-  spec('zz.quantum-loom-7', {
-    title: 'Quantum loom',
-    summary: 'Weaves sound into cloth',
-    family: 'textiles',
+const RICH_CATALOG: Array<OperatorSpec> = [
+  spec('input', {
+    title: 'Input',
+    summary: 'Holds text, images, files, or data.',
+    family: 'basics',
+    params: {
+      type: 'object',
+      properties: { items: { type: 'array', format: 'items' } },
+    },
+  }),
+  spec('edit.image', {
+    title: 'Edit image',
+    summary: 'Edit an image with a prompt and references.',
+    family: 'media',
+    effect: 'generates',
     inputs: [
-      { name: 'thread', kinds: ['audio/*'], required: true, many: false },
+      { name: 'image', kinds: ['image/*'], required: true, many: false, role: 'source' },
+      { name: 'references', kinds: ['image/*'], required: false, many: true, role: 'reference' },
     ],
   }),
-  spec('tool:lantern_maker', {
-    title: 'Lantern maker',
-    family: 'light',
+  spec('generate.image', {
+    title: 'Generate image',
+    summary: 'Generate a new image from a prompt and optional references.',
+    family: 'media',
+    effect: 'generates',
     inputs: [
-      { name: 'source', kinds: ['image/*'], required: false, many: true },
+      { name: 'prompt', kinds: ['text/*'], required: false, many: false },
+      { name: 'references', kinds: ['image/*'], required: false, many: true, role: 'reference' },
     ],
+  }),
+  spec('generate.text', {
+    title: 'Describe / Write',
+    summary: 'Analyze images or write text with a language model.',
+    family: 'language',
+    effect: 'generates',
+    inputs: [
+      { name: 'prompt', kinds: ['text/*'], required: false, many: false },
+      { name: 'images', kinds: ['image/*'], required: false, many: true },
+    ],
+  }),
+  spec('compare', {
+    title: 'Compare',
+    summary: 'Compare two or more results visually.',
+    family: 'media',
+    effect: 'pure',
+    inputs: [
+      { name: 'a', kinds: ['*/*'], required: false, many: false, role: 'first' },
+      { name: 'b', kinds: ['*/*'], required: false, many: true, role: 'second' },
+    ],
+  }),
+  spec('tool:inspect_media_asset', {
+    title: 'Inspect media asset',
+    summary: 'Read dimensions and metadata of an image.',
+    family: 'media',
+    source: 'tools',
+    effect: 'reads',
+    inputs: [{ name: 'asset', kinds: ['image/*'], required: true, many: false }],
+  }),
+  spec('tool:remove_background', {
+    title: 'Remove background',
+    summary: 'Isolate foreground subject from an image.',
+    family: 'media',
+    source: 'tools',
+    effect: 'pure',
+    inputs: [{ name: 'image', kinds: ['image/*'], required: true, many: false }],
+  }),
+  spec('tool:observe_spatial_subject', {
+    title: 'Reconstruct in 3D',
+    summary: 'Estimate depth and 3D spatial structure from images.',
+    family: 'spatial',
+    source: 'tools',
+    effect: 'reads',
+    inputs: [{ name: 'images', kinds: ['image/*'], required: true, many: true }],
+  }),
+  spec('tool:web_search', {
+    title: 'Web search',
+    summary: 'Search the web for facts.',
+    family: 'search',
+    source: 'tools',
+    effect: 'reads',
+    inputs: [{ name: 'query', kinds: ['text/*'], required: true, many: false }],
   }),
   spec('patch:abc', {
     title: 'My saved flow',
     family: 'patches',
     inputs: [{ name: 'in', kinds: [], required: false, many: true }],
   }),
-  spec('src.only', { title: 'Seed', family: 'light' }),
 ]
 
-describe('palette', () => {
-  test('groups come from the catalog families, in plain words', () => {
-    const groups = paletteGroups(CATALOG, '')
-    expect(groups.map((group) => group.label)).toEqual([
-      'Light',
-      'Textiles',
-      'Your canvases',
-    ])
-    expect(
-      groups.find((group) => group.family === 'textiles')!.operators[0]!.id,
-    ).toBe('zz.quantum-loom-7')
-    expect(familyLabel(undefined)).toBe('Other')
+describe('MG-P1-04: capability-driven Coss Command creation palette', () => {
+  test('categorizes built-ins and capability tools into scannable domain categories without nested shelves', () => {
+    expect(paletteCategory(RICH_CATALOG[1]!)).toBe('Media & images')
+    expect(paletteCategory(RICH_CATALOG[7]!)).toBe('3D & spatial')
+    expect(paletteCategory(RICH_CATALOG[3]!)).toBe('Language & analysis')
+    expect(paletteCategory(RICH_CATALOG[8]!)).toBe('Search & web')
+    expect(paletteCategory(RICH_CATALOG[9]!)).toBe('Your canvases')
+    expect(familyLabel('patches')).toBe('Your canvases')
+
+    const groups = paletteGroups(RICH_CATALOG, '')
+    const { loose, shelves } = paletteShelves(groups)
+    expect(shelves).toEqual([])
+    expect(loose.map((g) => g.label)).toContain('Media & images')
+    expect(loose.map((g) => g.label)).toContain('3D & spatial')
+    expect(loose.map((g) => g.label)).toContain('Search & web')
   })
 
-  test('a wire dropped on empty canvas narrows to nodes that could take it', () => {
-    const forImages = paletteGroups(CATALOG, '', ['image/png'])
-    const ids = forImages.flatMap((group) => group.operators.map((op) => op.id))
-    expect(ids).toEqual(['tool:lantern_maker', 'patch:abc'])
-    expect(
-      paletteGroups(CATALOG, 'weaves').flatMap((group) =>
-        group.operators.map((op) => op.id),
-      ),
-    ).toEqual(['zz.quantum-loom-7'])
+  test('paletteSuggested includes non-generates creative & analytical actions when pulling an image wire', () => {
+    const suggested = paletteSuggested(RICH_CATALOG, ['image/png']).map(
+      (s) => s.id,
+    )
+    expect(suggested).toContain('edit.image')
+    expect(suggested).toContain('compare')
+    expect(suggested).toContain('generate.text')
+    expect(suggested).toContain('tool:remove_background')
+    expect(suggested).toContain('tool:observe_spatial_subject')
+    expect(suggested).not.toContain('input')
+    expect(suggested).not.toContain('tool:web_search')
   })
 
-  test('with nothing typed it is a short list: one line per group, opened on request', async () => {
+  test('paletteSuggested from empty canvas offers input (Add media or text) and key blocks', () => {
+    const suggested = paletteSuggested(RICH_CATALOG).map((s) => s.id)
+    expect(suggested[0]).toBe('input')
+    expect(suggested).toContain('edit.image')
+    expect(suggested).toContain('compare')
+  })
+
+  test('searching ranks title matches first across all capability tools', () => {
+    const matches = paletteMatches(RICH_CATALOG, 'background')
+    expect(matches[0]?.id).toBe('tool:remove_background')
+    expect(paletteMatches(RICH_CATALOG, '3d')[0]?.id).toBe(
+      'tool:observe_spatial_subject',
+    )
+    expect(paletteMatches(RICH_CATALOG, 'nothing matches this')).toEqual([])
+  })
+
+  test('renders Coss Command palette with Add media or text and picks an operator on click', async () => {
     const picked: Array<string> = []
     const { container } = await render(
       <Palette
-        operators={CATALOG}
-        at={{ x: 0, y: 0 }}
+        operators={RICH_CATALOG}
+        at={{ x: 20, y: 20 }}
         onPick={(chosen) => picked.push(chosen.id)}
         onClose={() => {}}
       />,
     )
-    const options = () => [...container.querySelectorAll('[role="option"]')]
-    const named = (text: string) =>
-      options().find((element) => element.textContent.includes(text))
-    // An operator the code has never seen is not listed until its group is opened.
-    expect(named('Quantum loom')).toBeUndefined()
-    expect(container.textContent).toContain('Your canvases')
-    expect(container.textContent).not.toMatch(/\bpatch(es)?\b/i)
-    const group = named('Textiles')!
-    expect(group.getAttribute('aria-expanded')).toBe('false')
-    await click(group)
-    const option = named('Quantum loom')
-    expect(option).toBeTruthy()
-    expect(container.textContent).toContain('Weaves sound into cloth')
-    await click(option!)
-    expect(picked).toEqual(['zz.quantum-loom-7'])
-  })
+    expect(container.textContent).toContain('Add media or text')
+    expect(container.textContent).toContain('Edit image')
+    expect(container.textContent).toContain('Compare')
 
-  test('a source that brings many groups is one line that opens to them', async () => {
-    // Five groups from one source, two from another, and the same family name in both.
-    const big = ['ash', 'birch', 'cedar', 'elm', 'shared'].map((family) =>
-      spec(`big.${family}`, { title: `Big ${family}`, family, source: 'workshop' }),
+    const editItem = [...container.querySelectorAll('[role="option"]')].find(
+      (el) => el.textContent.includes('Edit image'),
     )
-    const small = [
-      spec('small.one', { title: 'Small one', family: 'shared', source: 'studio' }),
-      spec('small.two', { title: 'Small two', family: 'paint', source: 'studio' }),
-    ]
-    const catalog = [...big, ...small]
-    const { loose, shelves } = paletteShelves(paletteGroups(catalog, ''))
-    expect(loose.map((group) => group.label)).toEqual(['Paint', 'Shared'])
-    // The family both sources use stays two groups, not one.
-    expect(loose.find((group) => group.family === 'shared')!.operators).toHaveLength(1)
-    expect(shelves.map((shelf) => [shelf.label, shelf.count])).toEqual([
-      ['Workshop', 5],
-    ])
-
-    const { container } = await render(
-      <Palette
-        operators={catalog}
-        at={{ x: 0, y: 0 }}
-        onPick={() => {}}
-        onClose={() => {}}
-      />,
-    )
-    const options = () => [...container.querySelectorAll('[role="option"]')]
-    const named = (text: string) =>
-      options().find((element) => element.textContent.includes(text))
-    // Closed: the small source's groups and one line for the big one.
-    expect(named('Paint')).toBeTruthy()
-    expect(named('Cedar')).toBeUndefined()
-    const shelf = named('Workshop')!
-    expect(shelf.getAttribute('aria-expanded')).toBe('false')
-    await click(shelf)
-    const cedar = named('Cedar')!
-    expect(cedar.getAttribute('aria-expanded')).toBe('false')
-    expect(named('Big cedar')).toBeUndefined()
-    await click(cedar)
-    expect(named('Big cedar')).toBeTruthy()
-    // Closing the line puts everything under it away again.
-    await click(named('Workshop')!)
-    expect(named('Big cedar')).toBeUndefined()
-    expect(named('Paint')).toBeTruthy()
-  })
-
-  test('what makes something new is offered first, read from each spec', () => {
-    const catalog = [
-      ...CATALOG,
-      spec('holder', {
-        title: 'Holder',
-        params: {
-          type: 'object',
-          properties: { things: { type: 'array', format: 'items' } },
-        },
-      }),
-      spec('zz.dream', {
-        title: 'Dream up',
-        effect: 'generates',
-        inputs: [{ name: 'in', kinds: ['text/*'], required: false, many: true }],
-      }),
-    ]
-    expect(paletteSuggested(catalog).map((entry) => entry.id)).toEqual([
-      'holder',
-      'zz.dream',
-    ])
-    // From a wire, only what could take it, and never another input.
-    expect(
-      paletteSuggested(catalog, ['text/plain']).map((entry) => entry.id),
-    ).toEqual(['zz.dream'])
-    expect(paletteSuggested(catalog, ['audio/wav'])).toEqual([])
-  })
-
-  test('searching looks through everything and puts a matching name first', () => {
-    const catalog = [
-      spec('a', { title: 'Describe', summary: 'Says what is in an image' }),
-      spec('b', { title: 'Make an image' }),
-      spec('c', { title: 'Reimage' }),
-      spec('d', { title: 'Image to text' }),
-    ]
-    // A name that starts with the word, then a word in the name, then inside a word,
-    // then only in what it says it does.
-    expect(paletteMatches(catalog, 'image').map((entry) => entry.id)).toEqual([
-      'd',
-      'b',
-      'c',
-      'a',
-    ])
-    expect(paletteMatches(catalog, 'make image').map((entry) => entry.id)).toEqual(
-      ['b'],
-    )
-    expect(paletteMatches(catalog, 'nothing here')).toEqual([])
+    expect(editItem).toBeDefined()
+    await click(editItem!)
+    expect(picked).toEqual(['edit.image'])
   })
 })

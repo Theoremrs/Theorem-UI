@@ -308,19 +308,19 @@ export function NameUnder({
   )
 }
 
-/** The flag that skips a transformer: what reaches it goes straight on to what it feeds. */
+/** The flag that skips a block: what reaches it goes straight on to what it feeds. */
 function SkipFlag({ node }: { node: Node }) {
   const store = usePatchStore()
   const off = node.disabled === true
   return (
     <button
       type="button"
-      aria-label="Skip this transformer"
+      aria-label="Skip this block"
       aria-pressed={off}
       title={
         off
-          ? 'Skipped: what reaches this transformer goes straight on. Click to use it again.'
-          : 'Skip this transformer'
+          ? 'Skipped: what reaches this block goes straight on. Click to use it again.'
+          : 'Skip this block'
       }
       onClick={() =>
         store
@@ -600,7 +600,7 @@ function StepFace({
       })
     : {
         mark: 'failed' as const,
-        message: 'This transformer is not available here',
+        message: 'This block is not available here',
         outputs: undefined,
       }
   const action = runLabel(spec, status)

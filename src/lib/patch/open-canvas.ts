@@ -7,8 +7,12 @@ import type { PatchStore } from './store'
 
 /** What the drawn canvas can be asked to do from outside it. */
 export type OpenCanvasTools = {
-  /** Open the list of nodes to add, in the middle of the canvas. */
+  /** Open the list of blocks to add, in the middle of the canvas. */
   openNodeList: () => void
+  /** Focus and select a specific block on the canvas (e.g. one awaiting approval or running). */
+  focusNode?: (nodeId: string) => void
+  /** Open the fixed-screen-size inspector for a specific block. */
+  openInspector?: (nodeId: string) => void
 }
 
 type OpenCanvasState = {
