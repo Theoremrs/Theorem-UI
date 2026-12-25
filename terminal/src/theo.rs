@@ -26,7 +26,7 @@ use keybinds::{Key, KeyInput, Mods};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Position, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Widget},
 };
@@ -55,9 +55,10 @@ use theorem_workbench_core::{
     semantics::{Node, NodeAction, Role},
     stale::Binding,
 };
-use theorem_workbench_text::visible::visible;
+use theorem_workbench_text::visible::{escaped_request, visible, visible_request, wrap_pieces};
 
 use crate::blocks::{Activity, BlockKind};
+use crate::reading::{self, Reading};
 use crate::{
     Approval, Branches, DiffLine, Message, Open, Output, Part, Sent, Session, Snapshot, Token, now,
     palette, with_palette,
@@ -131,7 +132,7 @@ fn run_words(owner: &Owner) -> String {
         "waiting_approval" => match &owner.approval {
             Some(approval) => format!(
                 "Waiting for a person to approve {}.",
-                visible(&approval.tool_name)
+                visible_request(&approval.tool_name)
             ),
             None => "Waiting for a person's approval.".to_owned(),
         },
@@ -378,6 +379,35 @@ struct OwnerApproval {
     summary: String,
     /// The run's own word for how risky it is; `unknown` when it gave none.
     risk: String,
+    /// The answers the request offers. Empty or absent from an owner that names none.
+    options: Vec<OwnerChoice>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct OwnerChoice {
+    kind: String,
+}
+
+impl OwnerApproval {
+    /// Whether an answer of one of these kinds is offered. A request that names
+    /// no choices takes a plain allow or deny, as the owner sends it.
+    fn offers(&self, kinds: &[&str]) -> bool {
+        self.options.is_empty()
+            || self
+                .options
+                .iter()
+                .any(|option| kinds.contains(&option.kind.as_str()))
+    }
+
+    /// A plain allow means allow once, so a standing allow alone does not offer it.
+    fn may_allow(&self) -> bool {
+        self.offers(&["allow_once"])
+    }
+
+    fn may_deny(&self) -> bool {
+        self.offers(&["reject_once", "reject_always"])
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -435,8 +465,16 @@ impl Owner {
     }
 
     /// What the tool call an approval asks about would do, from its arguments: `$ ` and the
-    /// command a call runs, else the path it changes, else the arguments as they came.
+    /// command a call runs, or the path it changes, when that is all the call says; else the
+    /// arguments as they came.
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
+        let words = self.asked_whole(approval)?;
+        // Only plain blanks fold: any other space is left to be spelled out.
+        Some(words.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    /// [`Self::asked`] with its line breaks, as the approval region shows it.
+    fn asked_whole(&self, approval: &OwnerApproval) -> Option<String> {
         let args = self
             .messages
             .iter()
@@ -449,23 +487,39 @@ impl Owner {
             })
             .filter(|args| !args.trim().is_empty())?;
         let read: Option<Value> = serde_json::from_str(args).ok();
-        let field = |key: &str| match read.as_ref().and_then(|v| v.get(key)) {
-            Some(Value::String(text)) => Some(text.clone()),
-            Some(Value::Array(words)) => Some(
-                words
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
-            _ => None,
+        // The short form only when it is the whole call: one field, and words
+        // that read back as they were. Anything more is shown as it came.
+        let plain = |word: &&str| {
+            !word.is_empty()
+                && !word.contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
         };
-        let words = field("command")
-            .or_else(|| field("cmd"))
-            .map(|command| format!("$ {command}"))
-            .or_else(|| field("path"))
-            .unwrap_or_else(|| args.to_owned());
-        Some(words.split_whitespace().collect::<Vec<_>>().join(" "))
+        let short = read
+            .as_ref()
+            .and_then(Value::as_object)
+            .filter(|fields| fields.len() == 1)
+            .and_then(|fields| fields.iter().next())
+            .and_then(|(key, value)| {
+                let words = match value {
+                    Value::String(text) => text.clone(),
+                    Value::Array(words) => words
+                        .iter()
+                        .map(|word| word.as_str().filter(plain))
+                        .collect::<Option<Vec<_>>>()?
+                        .join(" "),
+                    _ => return None,
+                };
+                match key.as_str() {
+                    "command" | "cmd" => Some(format!("$ {words}")),
+                    "path" => Some(words),
+                    _ => None,
+                }
+            });
+        Some(
+            short
+                .unwrap_or_else(|| args.to_owned())
+                .trim_end()
+                .to_owned(),
+        )
     }
 
     fn last_user(&self) -> Option<&OwnerMessage> {
@@ -517,8 +571,11 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             _ => None,
         },
         approval: owner.approval.as_ref().map(|a| Approval {
+            id: a.approval_id.clone(),
             tool: a.tool_name.clone(),
             summary: a.summary.clone(),
+            // This panel draws its own answers; this is for the status row.
+            deny_only: !a.may_allow(),
         }),
         activity: owner.run.activity.clone(),
         messages,
@@ -530,6 +587,13 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             .and_then(OwnerHistory::position)
             .map(|(position, total)| Branches { position, total }),
     }
+}
+
+/// An approval's summary without the run's own wrap points, which would otherwise be written
+/// out as hidden characters in any long path or address. Only summaries carry them: a
+/// zero-width space in a call's own words stays.
+fn unwrapped(summary: &str) -> String {
+    wrap_pieces(summary).concat()
 }
 
 /// A part as the transcript draws it: an answered approval adds its receipt before the call
@@ -547,10 +611,11 @@ fn parts_of(part: &OwnerPart) -> Vec<Part> {
             let asked = approval_summary
                 .clone()
                 .filter(|s| !s.trim().is_empty())
+                .map(|summary| unwrapped(&summary))
                 .unwrap_or_else(|| {
                     format!(
                         "{name} {}",
-                        args.split_whitespace().collect::<Vec<_>>().join(" ")
+                        args.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
                     )
                 });
             Some(Part::Receipt {
@@ -1043,6 +1108,10 @@ pub(crate) struct TheoPanel {
     queue_first: Cell<usize>,
     /// Where the approval region and its Allow and Deny buttons were drawn.
     approval_cells: Cell<(Rect, Rect, Rect)>,
+    /// How far the waiting approval has been read in its region.
+    reading: RefCell<Reading>,
+    /// Where the approval region says there is more.
+    more_cell: Cell<Rect>,
     /// Where each footer item was drawn.
     footer_cells: RefCell<Vec<(FooterItem, Rect)>>,
     repo: Repo,
@@ -1132,6 +1201,8 @@ impl TheoPanel {
             queue_cells: RefCell::new(Vec::new()),
             queue_first: Cell::new(0),
             approval_cells: Cell::new(Default::default()),
+            reading: RefCell::default(),
+            more_cell: Cell::default(),
             footer_cells: RefCell::new(Vec::new()),
             repo: Repo::default(),
             models_asked: None,
@@ -2196,6 +2267,10 @@ impl TheoPanel {
             }
         }
         let (region, allow, deny) = self.approval_cells.get();
+        if self.more_cell.get().contains(cell) || (allow.contains(cell) && !self.offers_allow()) {
+            self.reading.borrow_mut().turn();
+            return true;
+        }
         if allow.contains(cell) {
             self.approve(true, cx);
             return true;
@@ -2225,12 +2300,31 @@ impl TheoPanel {
 
     // ---- the approval ----
 
-    /// Rows the approval region takes: what is asked and the tool's risk, the summary, the
-    /// command or change when the call carries one, and the two answers.
-    fn approval_rows(&self) -> u16 {
+    /// What the waiting approval says, whole, as rows at `width`: the summary,
+    /// then the command or change when the call carries one.
+    fn approval_text(&self, approval: &OwnerApproval, width: u16) -> Vec<(String, Color)> {
+        let p = palette();
+        // Only the summary carries the run's wrap points: in the call's own
+        // words a zero-width space is spelled out like anything else unseen.
+        let asked = self
+            .owner
+            .asked_whole(approval)
+            .map(|asked| escaped_request(&asked.replace("\r\n", "\n")));
+        let mut parts = vec![(approval.summary.trim_end(), p.ink)];
+        if let Some(asked) = &asked {
+            parts.push((asked, p.sage));
+        }
+        // The region's edge, the space beside it and one at the right.
+        reading::rows(&parts, usize::from(width.saturating_sub(3)))
+    }
+
+    /// Rows the approval region takes at `width`: what is asked and the tool's
+    /// risk, the text up to its most rows, and the two answers.
+    fn approval_rows(&self, width: u16) -> u16 {
         match &self.owner.approval {
             Some(approval) if self.bound() && !self.unreadable => {
-                3 + u16::from(self.owner.asked(approval).is_some())
+                let text = self.approval_text(approval, width).len();
+                2 + u16::try_from(text.min(reading::MAX_ROWS)).unwrap_or(1)
             }
             _ => 0,
         }
@@ -2240,6 +2334,9 @@ impl TheoPanel {
     /// heading on the conversation's own canvas, with no band behind it (owner, 2026-11-22).
     fn draw_approval(&self, buf: &mut Buffer, area: Rect) {
         self.approval_cells.set(Default::default());
+        self.more_cell.set(Rect::default());
+        let mut reading = self.reading.borrow_mut();
+        reading.hide();
         let Some(approval) = &self.owner.approval else {
             return;
         };
@@ -2258,14 +2355,17 @@ impl TheoPanel {
         );
         let width = usize::from(inner.width);
         let mut y = inner.y;
-        let risk = visible(&approval.risk);
+        let risk = visible_request(&approval.risk);
         let mut heading = vec![
             Span::styled(
                 "? ",
                 Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{} needs your approval", visible(&approval.tool_name)),
+                format!(
+                    "{} needs your approval",
+                    visible_request(&approval.tool_name)
+                ),
                 Style::new().fg(p.bright).add_modifier(Modifier::BOLD),
             ),
         ];
@@ -2277,32 +2377,12 @@ impl TheoPanel {
         }
         Line::from(heading).render(Rect::new(inner.x, y, inner.width, 1), buf);
         y += 1;
-        let summary = visible(
-            &approval
-                .summary
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
-        buf.set_stringn(
-            inner.x,
-            y,
-            clip_words(&summary, width),
-            width,
-            Style::new().fg(p.ink),
-        );
-        y += 1;
-        if let Some(asked) = self.owner.asked(approval)
-            && y + 1 < inner.bottom()
-        {
-            let command = visible(&asked.split_whitespace().collect::<Vec<_>>().join(" "));
-            buf.set_stringn(
-                inner.x,
-                y,
-                clip_words(&command, width),
-                width,
-                Style::new().fg(p.sage),
-            );
+        let text = self.approval_text(approval, area.width);
+        // Every row between the heading and the answers is the text's.
+        let height = usize::from(inner.height.saturating_sub(2));
+        let window = reading.window(&approval.approval_id, &text, height);
+        for (row, colour) in &text[window] {
+            buf.set_stringn(inner.x, y, row, width, Style::new().fg(*colour));
             y += 1;
         }
         let sent = self.answered.as_deref() == Some(approval.approval_id.as_str());
@@ -2314,16 +2394,42 @@ impl TheoPanel {
         }
         let allow = "[ Allow  y ]";
         let deny = "[ Deny  n ]";
-        let allow_at = Rect::new(inner.x, y, allow.len() as u16, 1);
-        let deny_at = Rect::new(allow_at.right() + 2, y, deny.len() as u16, 1);
-        buf.set_stringn(
-            allow_at.x,
-            y,
-            allow,
-            width,
-            Style::new().fg(p.success).add_modifier(Modifier::BOLD),
-        );
-        if deny_at.right() <= inner.right() {
+        // Only the answers the request offers are drawn.
+        let (may_allow, may_deny) = (approval.may_allow(), approval.may_deny());
+        let allow_at = if may_allow {
+            Rect::new(inner.x, y, allow.len() as u16, 1)
+        } else {
+            Rect::default()
+        };
+        let deny_x = if may_allow {
+            allow_at.right() + 2
+        } else {
+            inner.x
+        };
+        let deny_at = if may_deny {
+            Rect::new(deny_x, y, deny.len() as u16, 1)
+        } else {
+            Rect::default()
+        };
+        if may_allow {
+            // Allow is written only once the whole text has been shown.
+            let (words, style) = if reading.offers(&approval.approval_id) {
+                (
+                    allow,
+                    Style::new().fg(p.success).add_modifier(Modifier::BOLD),
+                )
+            } else if reading.refused(&approval.approval_id) {
+                // A `y` was ignored: say so where the answers are.
+                (
+                    "not read yet",
+                    Style::new().fg(p.approval).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                ("read on \u{2193}", Style::new().fg(p.muted))
+            };
+            buf.set_stringn(allow_at.x, y, words, width, style);
+        }
+        if may_deny && deny_at.right() <= inner.right() {
             buf.set_stringn(
                 deny_at.x,
                 y,
@@ -2332,7 +2438,53 @@ impl TheoPanel {
                 Style::new().fg(p.error).add_modifier(Modifier::BOLD),
             );
         }
+        // Why an answer is missing, after the ones that are there.
+        let ignored = reading.ignored(&approval.approval_id);
+        let warned = Style::new().fg(p.approval).add_modifier(Modifier::BOLD);
+        let missing = match (may_allow, may_deny) {
+            (true, true) => None,
+            (false, true) if ignored => Some(("cannot be allowed", warned)),
+            (false, true) => Some(("deny only", Style::new().fg(p.muted))),
+            (true, false) => Some(("allow only", Style::new().fg(p.muted))),
+            (false, false) => Some(("no answer offered", warned)),
+        };
+        let mut end = if may_deny {
+            deny_at.right()
+        } else {
+            allow_at.right()
+        };
+        if let Some((words, style)) = missing {
+            let x = if may_allow || may_deny {
+                end + 2
+            } else {
+                inner.x
+            };
+            if x < inner.right() {
+                buf.set_stringn(x, y, words, usize::from(inner.right() - x), style);
+                end = x + words.len() as u16;
+            }
+        }
+        let from = end + 2;
+        if let Some(cue) = reading.cue().filter(|_| from < inner.right()) {
+            let more = Rect::new(from, y, inner.right() - from, 1);
+            buf.set_stringn(
+                more.x,
+                y,
+                cue,
+                usize::from(more.width),
+                Style::new().fg(p.muted),
+            );
+            self.more_cell.set(more);
+        }
         self.approval_cells.set((area, allow_at, deny_at));
+    }
+
+    /// Whether the waiting approval may be allowed: all of it has been shown.
+    fn offers_allow(&self) -> bool {
+        self.owner
+            .approval
+            .as_ref()
+            .is_some_and(|a| a.may_allow() && self.reading.borrow().offers(&a.approval_id))
     }
 
     // ---- the footer ----
@@ -2612,6 +2764,28 @@ impl TheoPanel {
             return;
         };
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
+            return;
+        }
+        if allow && !approval.may_allow() {
+            self.reading.borrow_mut().refuse(&approval.approval_id);
+            self.session.borrow_mut().notify(if approval.may_deny() {
+                "this request can only be denied"
+            } else {
+                "this request cannot be allowed here"
+            });
+            return;
+        }
+        if !allow && !approval.may_deny() {
+            self.session
+                .borrow_mut()
+                .notify("this request cannot be denied here");
+            return;
+        }
+        if allow && !self.offers_allow() {
+            self.reading.borrow_mut().refuse(&approval.approval_id);
+            self.session
+                .borrow_mut()
+                .notify("read the request to its end to allow it");
             return;
         }
         let body = EffectBody::ConversationApproval(ConversationApproval {
@@ -3159,6 +3333,16 @@ impl TheoPanel {
         {
             return self.approve(c == 'y', cx);
         }
+        // Shift+Up and Shift+Down read an approval too long for its region, while
+        // there is no draft for them to select in.
+        if mods == Mods::SHIFT
+            && matches!(input.key(), Key::Up | Key::Down)
+            && self.composer.borrow().is_empty()
+            && self.reading.borrow().scrolls()
+        {
+            self.reading.borrow_mut().page(input.key() == Key::Down);
+            return;
+        }
         if self.block_key(input, cx) {
             return;
         }
@@ -3319,6 +3503,14 @@ impl TheoPanel {
         }
         match kind {
             PointerKind::Wheel { dy, .. } => {
+                let (region, ..) = self.approval_cells.get();
+                let at = u16::try_from(fx).ok().zip(u16::try_from(fy).ok());
+                if at.is_some_and(|(x, y)| region.contains(Position::new(x, y)))
+                    && self.reading.borrow().scrolls()
+                {
+                    self.reading.borrow_mut().scroll(dy as isize);
+                    return;
+                }
                 let mut session = self.session.borrow_mut();
                 let by = usize::from(dy.unsigned_abs());
                 session.scroll_back = if dy > 0 {
@@ -3785,13 +3977,16 @@ impl Panel for TheoPanel {
                 .height
                 .saturating_sub(1 + u16::from(referenced) + 4 + 3);
             let footer_rows = u16::from(live && available >= 1);
+            // It takes what there is, down to the heading, a row of text and the
+            // answers; the text scrolls in the rows it gets.
             let approval_rows = {
-                let wanted = if live { self.approval_rows() } else { 0 };
-                if footer_rows + wanted <= available {
-                    wanted
+                let wanted = if live {
+                    self.approval_rows(area.width)
                 } else {
                     0
-                }
+                };
+                let spare = available.saturating_sub(footer_rows);
+                if spare < 3 { 0 } else { wanted.min(spare) }
             };
             let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
                 .min(available.saturating_sub(footer_rows + approval_rows));
@@ -3841,6 +4036,7 @@ impl Panel for TheoPanel {
             .areas(area);
             // The approval is asked over the box, so the status row does not ask it again.
             session.approval_elsewhere = approval_rows > 0;
+            session.status_offers_allow = false;
             session.draw_body(buf, body);
             let empty_state = if !self.bound() {
                 Some("Connecting to the conversation…")
@@ -4195,11 +4391,12 @@ impl Panel for TheoPanel {
                     let asked = approval_summary
                         .clone()
                         .filter(|s| !s.trim().is_empty())
+                        .map(|summary| unwrapped(&summary))
                         .unwrap_or_else(|| format!("{name} {args}"));
                     let answer = match outcome.as_str() {
                         "approved" => "Allowed",
                         "declined" => "Denied",
-                        "failed" => "The answer failed",
+                        "failed" => "Failed",
                         _ => "Not answered",
                     };
                     let at = session
@@ -4210,7 +4407,7 @@ impl Panel for TheoPanel {
                     let mut receipt = Node::new(
                         &format!("r:{approval}"),
                         Role::Status,
-                        &format!("{answer}: {}", visible(asked.trim())),
+                        &format!("{answer}: {}", visible_request(asked.trim())),
                         at,
                     );
                     receipt.binding = resource.clone();
@@ -4435,31 +4632,48 @@ impl Panel for TheoPanel {
                 Role::Alert,
                 &format!(
                     "{} needs approval: {}",
-                    approval.tool_name, approval.summary
+                    visible_request(&approval.tool_name),
+                    escaped_request(&unwrapped(&approval.summary))
                 ),
                 at(region),
             );
             let mut said = Vec::new();
             if !approval.risk.is_empty() && approval.risk != "unknown" {
-                said.push(format!("{} risk", approval.risk));
+                said.push(format!("{} risk", visible_request(&approval.risk)));
             }
             if let Some(asked) = self.owner.asked(approval) {
-                said.push(asked.to_owned());
+                said.push(visible_request(&asked));
+            }
+            if !approval.may_allow() && approval.may_deny() {
+                said.push("It can only be denied".to_owned());
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
-            let mut allow = control("approval:allow", "Allow", "approval.allow", open, why);
-            allow.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(
-                allow_at,
-            )));
-            allow.shortcut = Some("Y".to_owned());
-            let mut deny = control("approval:deny", "Deny", "approval.deny", open, why);
-            deny.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(deny_at)));
-            deny.shortcut = Some("N".to_owned());
-            dialog.children = vec![allow.id.clone(), deny.id.clone()];
+            let mut answers = Vec::new();
+            if approval.may_allow() {
+                let unread = "Read the request to its end first (Shift+Down)";
+                let mut allow = control(
+                    "approval:allow",
+                    "Allow",
+                    "approval.allow",
+                    open && self.offers_allow(),
+                    if open { unread } else { why },
+                );
+                allow.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(
+                    allow_at,
+                )));
+                allow.shortcut = Some("Y".to_owned());
+                answers.push(allow);
+            }
+            if approval.may_deny() {
+                let mut deny = control("approval:deny", "Deny", "approval.deny", open, why);
+                deny.rect = Some(theorem_workbench_core::semantics::CellRect::of(at(deny_at)));
+                deny.shortcut = Some("N".to_owned());
+                answers.push(deny);
+            }
+            dialog.children = answers.iter().map(|answer| answer.id.clone()).collect();
             children.push(dialog.id.clone());
             nodes.push(dialog);
-            nodes.push(allow);
-            nodes.push(deny);
+            nodes.extend(answers);
         } else {
             let _ = waiting;
         }
@@ -5451,6 +5665,7 @@ mod tests {
             "approval": {"runId": "run-3", "approvalId": "ap-1", "toolCallId": "c1", "toolName": "shell", "summary": "delete the build folder", "risk": "high", "options": []},
         });
         r.show(1, "t1", body);
+        let _ = r.drawn();
         let allow = r.node("Allow").expect("an Allow control");
         assert!(allow.actions[0].enabled);
         assert_eq!(allow.actions[0].id.as_str(), "approval.allow");
@@ -7043,6 +7258,8 @@ mod tests {
         // Nothing typed: y answers, as a key and as text.
         let mut r = rig();
         r.show(1, "t1", approval.clone());
+        // Allow answers what has been on screen.
+        let _ = r.drawn();
         let fx = r.key(Key::Char('y'), Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
         assert_eq!(draft_json(&r)["text"], json!(""), "never taken as text");
@@ -8451,6 +8668,146 @@ mod tests {
         );
     }
 
+    fn offering(kinds: &[&str]) -> Value {
+        let mut body = waiting();
+        body["approval"]["options"] = kinds
+            .iter()
+            .map(|kind| json!({"optionId": kind, "name": kind, "kind": kind}))
+            .collect();
+        body
+    }
+
+    #[test]
+    fn a_request_that_can_only_be_denied_offers_no_allow_and_says_why() {
+        // A standing allow is not an allow once, so it does not offer one either.
+        for kinds in [&["reject_once"][..], &["allow_always", "reject_always"][..]] {
+            let mut r = rig();
+            r.show(1, "t1", offering(kinds));
+            let drawn = r.drawn();
+            assert!(!drawn.contains("Allow  y"), "{drawn}");
+            assert!(drawn.contains("[ Deny  n ]  deny only"), "{drawn}");
+            assert!(r.node("Allow").is_none());
+            assert!(r.node("Deny").expect("a Deny control").actions[0].enabled);
+
+            assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+            assert_eq!(draft_json(&r)["text"], json!(""), "never taken as text");
+            assert!(r.drawn().contains("cannot be allowed"), "{}", r.drawn());
+            let named = update(
+                &mut r.m,
+                Msg::Action {
+                    id: ActionId::new("approval.allow"),
+                    actor: Actor::Human,
+                },
+            );
+            assert!(conversation_effects(&named).is_empty(), "{named:?}");
+
+            let fx = r.key(Key::Char('n'), Mods::NONE);
+            let EffectBody::ConversationApproval(a) = &fx[0].body else {
+                panic!("{fx:?}")
+            };
+            assert_eq!(
+                a.decision,
+                theorem_workbench_core::effect::ApprovalDecision::Deny
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_offering_both_answers_or_naming_none_offers_both() {
+        for body in [
+            offering(&["allow_once", "reject_once"]),
+            offering(&[]),
+            waiting(),
+        ] {
+            let mut r = rig();
+            r.show(1, "t1", body);
+            let drawn = r.drawn();
+            assert!(drawn.contains("[ Allow  y ]  [ Deny  n ]"), "{drawn}");
+            assert!(!drawn.contains("deny only"), "{drawn}");
+            assert!(r.node("Allow").expect("an Allow control").actions[0].enabled);
+            assert!(r.node("Deny").expect("a Deny control").actions[0].enabled);
+            let fx = r.key(Key::Char('y'), Mods::NONE);
+            assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+        }
+    }
+
+    #[test]
+    fn a_call_longer_than_its_region_is_wrapped_whole_and_allowed_once_read_to_its_end() {
+        let steps: Vec<String> = (0..400).map(|n| format!("copy{n}")).collect();
+        let mut long = waiting();
+        long["approval"]["summary"] =
+            json!(format!("run {} then removeeverything", steps.join(" ")));
+        let mut r = rig();
+        r.show(1, "t1", long.clone());
+        let drawn = r.drawn();
+        // The cue shares the answers' row: after both of them it needs a region
+        // 45 columns wide.
+        let region = r.tree().nodes.into_iter().find(|n| local(n) == "approval");
+        assert!(
+            region.and_then(|n| n.rect).is_some_and(|c| c.width >= 45),
+            "{drawn}"
+        );
+        assert!(drawn.contains("run copy0 "), "{drawn}");
+        assert!(!drawn.contains("removeeverything"), "{drawn}");
+        assert!(
+            drawn.contains("read on \u{2193}") && drawn.contains("more \u{b7} shift+\u{2193}"),
+            "{drawn}"
+        );
+        // No way to allow it yet: not the button, the key or the named control.
+        assert!(!drawn.contains("[ Allow"), "{drawn}");
+        assert!(r.key(Key::Char('y'), Mods::NONE).is_empty());
+        assert_eq!(draft_json(&r)["text"], json!(""));
+        // The ignored key is said where the answers are.
+        assert!(r.drawn().contains("not read yet"), "{}", r.drawn());
+        let allow = r.node("Allow").expect("an Allow control");
+        assert!(!allow.actions[0].enabled);
+        let mut pages = 0;
+        while !r.drawn().contains("[ Allow  y ]") {
+            assert!(r.key(Key::Down, Mods::SHIFT).is_empty());
+            pages += 1;
+            assert!(pages < 100, "{}", r.drawn());
+        }
+        let drawn = r.drawn();
+        assert!(
+            drawn.contains("removeeverything") && drawn.contains("$ ls -la src"),
+            "{drawn}"
+        );
+        assert!(r.node("Allow").expect("Allow").actions[0].enabled);
+        let fx = r.key(Key::Char('y'), Mods::NONE);
+        assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+        // A click reads on too, and Deny answers at any point.
+        let mut r = rig();
+        r.show(1, "t1", long);
+        assert!(click_on(&mut r, "read on").is_empty());
+        assert!(!r.drawn().contains("run copy0 "), "{}", r.drawn());
+        let fx = r.key(Key::Char('n'), Mods::NONE);
+        assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
+    }
+
+    #[test]
+    fn a_call_saying_more_than_one_command_or_path_is_shown_as_it_came() {
+        for (args, shown) in [
+            (
+                r#"{"command":"rm","args":["-rf","/home/x"]}"#,
+                r#"{"command":"rm","args":["-rf","/home/x"]}"#,
+            ),
+            // Joined by spaces, this would read as two files.
+            (r#"{"command":["rm","a b"]}"#, r#"{"command":["rm","a b"]}"#),
+            (
+                r#"{"path":"a","content":"x"}"#,
+                r#"{"path":"a","content":"x"}"#,
+            ),
+            (r#"{"cmd":"ls -la"}"#, "$ ls -la"),
+        ] {
+            let mut body = waiting();
+            body["messages"][1]["parts"][0]["args"] = json!(args);
+            let mut r = rig();
+            r.show(1, "t1", body);
+            let drawn = r.drawn();
+            assert!(drawn.contains(shown), "{drawn}");
+        }
+    }
+
     #[test]
     fn an_answered_approval_leaves_a_receipt_where_it_was_asked() {
         let mut r = rig();
@@ -8505,6 +8862,115 @@ mod tests {
                 "Allowed: List the source folder",
                 "Denied: shell rm -rf build"
             ]
+        );
+    }
+
+    /// A summary as the run sends it: a wrap point after forty characters of a long path, and
+    /// the call's own zero-width space, which is no wrap point.
+    fn wrapped_summary() -> (String, String) {
+        let (long, rest) = ("a".repeat(40), "bbbb");
+        (
+            format!("Open {long}\u{200b}{rest} x\u{200b}y"),
+            format!("Open {long}{rest} x\\u{{200b}}y"),
+        )
+    }
+
+    fn answered(summary: &str) -> Rig {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "messages": [user("m1", "open it"), assistant("a1", json!([
+                    {"type": "tool", "id": "call-1", "name": "shell", "args": "ls",
+                     "status": "complete", "result": "a", "approvalId": "ap-1",
+                     "approvalOutcome": "approved", "approvalSummary": summary}
+                ]), "complete")],
+            }),
+        );
+        r
+    }
+
+    #[test]
+    fn a_waiting_requests_wrap_points_are_not_read_out() {
+        let (summary, shown) = wrapped_summary();
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "run": {"state": "running"},
+                "approval": {"runId": "run-1", "approvalId": "ap-1", "toolName": "shell", "summary": summary},
+            }),
+        );
+        let _ = r.drawn();
+        let label = format!("shell needs approval: {shown}");
+        assert!(r.node(&label).is_some(), "{:?}", r.tree().nodes);
+    }
+
+    #[test]
+    fn an_answered_requests_wrap_points_are_not_read_out() {
+        let (summary, shown) = wrapped_summary();
+        let r = answered(&summary);
+        let _ = r.drawn();
+        let label = format!("Allowed: {shown}");
+        assert!(r.node(&label).is_some(), "{:?}", r.tree().nodes);
+    }
+
+    #[test]
+    fn an_answered_requests_wrap_points_are_not_drawn() {
+        let (summary, shown) = wrapped_summary();
+        let drawn = answered(&summary).drawn();
+        assert!(drawn.contains(&format!("Allowed: {shown}")), "{drawn}");
+    }
+
+    /// An action the person allowed that then failed: the answer itself was received.
+    fn allowed_then_failed(args: &str, summary: Option<&str>) -> Rig {
+        let mut r = rig();
+        r.show(
+            1,
+            "t1",
+            json!({
+                "messages": [user("m1", "write it"), assistant("a1", json!([
+                    {"type": "tool", "id": "call-1", "name": "shell", "args": args,
+                     "status": "failed", "approvalId": "ap-1", "approvalOutcome": "failed",
+                     "approvalSummary": summary}
+                ]), "complete")],
+            }),
+        );
+        r
+    }
+
+    #[test]
+    fn a_failed_action_is_drawn_as_failed() {
+        let drawn = allowed_then_failed("ls", Some("Write notes.txt")).drawn();
+        assert!(
+            drawn.contains("\u{2717} Failed: Write notes.txt"),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("answer failed"), "{drawn}");
+    }
+
+    #[test]
+    fn a_failed_action_is_read_out_as_failed() {
+        let r = allowed_then_failed("ls", Some("Write notes.txt"));
+        let _ = r.drawn();
+        assert!(
+            r.node("Failed: Write notes.txt").is_some(),
+            "{:?}",
+            r.tree().nodes
+        );
+    }
+
+    #[test]
+    fn a_receipt_without_a_summary_keeps_the_calls_own_zero_width_space() {
+        let r = allowed_then_failed("echo x\u{200b}y", None);
+        let drawn = r.drawn();
+        assert!(drawn.contains("Failed: shell echo x\\u{200b}y"), "{drawn}");
+        assert!(
+            r.node("Failed: shell echo x\\u{200b}y").is_some(),
+            "{:?}",
+            r.tree().nodes
         );
     }
 

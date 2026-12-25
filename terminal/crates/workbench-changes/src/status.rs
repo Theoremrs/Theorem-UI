@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use theorem_workbench_core::completion::{BranchState, RepoState, ScmChange, ScmStatus};
-use theorem_workbench_text::visible::hidden;
+use theorem_workbench_text::visible::{hidden, selects_emoji};
 
 /// The most files a section lists. The donor draws every row each frame and so caps it.
 pub const LISTED: usize = 500;
@@ -217,12 +217,14 @@ pub fn letter(section: Section, change: &Change) -> char {
 /// trailing slash is dropped (donor `shown`).
 pub fn shown(path: &str) -> String {
     let path = path.strip_suffix('/').unwrap_or(path);
-    let plain = |c: char| !c.is_control() && !hidden(c) && c != '"' && c != '\\';
-    if path.chars().all(plain) {
+    let chars: Vec<char> = path.chars().collect();
+    let unseen =
+        |i: usize| chars[i].is_control() || (hidden(chars[i]) && !selects_emoji(&chars, i));
+    if (0..chars.len()).all(|i| !unseen(i) && !matches!(chars[i], '"' | '\\')) {
         return path.to_owned();
     }
     let mut out = String::from("\"");
-    for c in path.chars() {
+    for (i, &c) in chars.iter().enumerate() {
         match c {
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
@@ -230,7 +232,7 @@ pub fn shown(path: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if c.is_control() || hidden(c) => {
+            c if unseen(i) => {
                 let mut bytes = [0; 4];
                 for byte in c.encode_utf8(&mut bytes).bytes() {
                     out.push_str(&format!("\\{byte:03o}"));

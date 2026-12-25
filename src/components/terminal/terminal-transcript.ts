@@ -12,7 +12,11 @@ import {
   toolOutput,
 } from './terminal-code'
 import type { CodePart, Open, Output, ProsePart, Token } from './terminal-code'
-import { approvalOutcome, readApproval } from '@/components/chat/theorem-parts'
+import {
+  approvalChoice,
+  approvalOutcome,
+  readApproval,
+} from '@/components/chat/theorem-parts'
 import { describeError } from '@/lib/theorem/client'
 import { presentedViewSources } from '@/lib/generative/view-reference'
 
@@ -138,7 +142,8 @@ export function snapshotOf(
   )
   const shown = new Set<string>()
   let approval: Approval | undefined
-  let pending: { tool: string; summary: string } | undefined
+  let pending:
+    { id: string; tool: string; summary: string; denyOnly?: true } | undefined
   /** What the run says it is doing, from its latest progress part. */
   let activity: string | undefined
   const last = messages.at(-1)
@@ -247,7 +252,17 @@ export function snapshotOf(
           allow: kind('allow_once'),
           deny: kind('reject_once') ?? kind('reject_always'),
         }
-        pending = { tool: asked.toolName, summary: asked.summary }
+        // The id lets the terminal tell a new request from the last one, even
+        // when both read the same.
+        pending = {
+          id: asked.approvalId,
+          tool: asked.toolName,
+          summary: asked.summary,
+          // No choice allows it once, so the terminal must not offer to.
+          ...(approvalChoice(asked.options, true) === undefined && {
+            denyOnly: true,
+          }),
+        }
       }
       return [
         {

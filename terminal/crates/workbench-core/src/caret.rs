@@ -14,7 +14,7 @@
 //!   node's description (see [`CaretText::windowed`]).
 
 use crate::semantics::{MAX_NODE_TEXT, Node, TextSelection};
-use theorem_workbench_text::visible::{hidden, joins_emoji, visible};
+use theorem_workbench_text::visible::{hidden, shapes_emoji, visible};
 
 /// What a text node carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,10 +46,10 @@ impl CaretText {
 
 /// Escape the character at `i`: the text is shown as typed except what a
 /// terminal or reader would act on or hide. Newline and tab keep their shape,
-/// and an emoji sequence keeps its joiner.
+/// and an emoji keeps its joiner and selector.
 fn push_escaped(out: &mut String, chars: &[char], i: usize) {
     let c = chars[i];
-    if c != '\n' && c != '\t' && (c.is_control() || hidden(c)) && !joins_emoji(chars, i) {
+    if c != '\n' && c != '\t' && (c.is_control() || hidden(c)) && !shapes_emoji(chars, i) {
         out.push_str(&visible(c.encode_utf8(&mut [0; 4])));
     } else {
         out.push(c);
