@@ -96,6 +96,7 @@ import { dictationAdapter } from '@/lib/speech/dictation'
 import { useNarrateReplies } from '@/lib/speech/narrate'
 import { clientSurfaceTurnOptions } from './client-surface'
 import {
+  isIncognitoTurn,
   memoryTurnOptions,
   useActiveMemoryFork,
   useIncognitoMode,
@@ -997,15 +998,21 @@ export async function* runTurn(
     throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
-  await recoverAdmission(() => titleUntitledThread(threadId, options.messages, signal), signal)
+  const custom = options.runConfig.custom ?? {}
+  const configured = custom.theoremTurnOptions
+  // Incognito sessions must never write user prompt text as durable thread titles (SPEC §9.2, M09).
+  if (!isIncognitoTurn(threadId, turnOptions, configured)) {
+    await recoverAdmission(
+      () => titleUntitledThread(threadId, options.messages, signal),
+      signal,
+    )
+  }
   const { messages, uploadIds } = await recoverAdmission(
     () => alignWithDurableBranch(threadId, options.messages, signal),
     signal,
   )
   // The adapter retains SDK message identity across runs; model and surface
   // options belong to this invocation, even when another surface opened it.
-  const custom = options.runConfig.custom ?? {}
-  const configured = custom.theoremTurnOptions
   const result = chatAdapterFor(threadId).run({
     ...options,
     messages,

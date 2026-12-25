@@ -29,6 +29,8 @@ import {
 } from './memory'
 import {
   clearIncognitoSession,
+  createIncognitoAwareStorage,
+  isIncognitoTurn,
   memoryTurnOptions,
   pendingProcessorAnalyses,
   shouldSuppressLocalPersistence,
@@ -390,8 +392,55 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
 
   window.sessionStorage.setItem('theorem.pending-send:thread-99', 'secret')
   window.sessionStorage.setItem('theorem.refused-send:thread-99', 'secret')
+  window.sessionStorage.setItem('theorem.refused-send:thread-99:agent', 'secret')
+  window.sessionStorage.setItem(
+    'theorem.refused-send:recipient:["thread-99","agent"]',
+    'secret',
+  )
+  window.sessionStorage.setItem('theorem.run-input.thread-99', 'secret')
+  window.sessionStorage.setItem('theorem.run-input.pending:', 'secret')
+  window.sessionStorage.setItem('theorem.unrelated:keep', 'keep-me')
   clearIncognitoSession('thread-99')
   expect(shouldSuppressLocalPersistence('thread-99')).toBe(false)
   expect(window.sessionStorage.getItem('theorem.pending-send:thread-99')).toBeNull()
   expect(window.sessionStorage.getItem('theorem.refused-send:thread-99')).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.refused-send:thread-99:agent')).toBeNull()
+  expect(
+    window.sessionStorage.getItem(
+      'theorem.refused-send:recipient:["thread-99","agent"]',
+    ),
+  ).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.run-input.thread-99')).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.run-input.pending:')).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.unrelated:keep')).toBe('keep-me')
+  window.sessionStorage.removeItem('theorem.unrelated:keep')
+
+  // isIncognitoTurn covers thread flag, turnOptions, configured, and false/null cases.
+  expect(isIncognitoTurn('t-normal', undefined, null)).toBe(false)
+  expect(isIncognitoTurn('t-normal', { incognito: false }, { incognito: 'yes' })).toBe(false)
+  expect(isIncognitoTurn('t-normal', { incognito: true }, undefined)).toBe(true)
+  expect(isIncognitoTurn('t-normal', undefined, { incognito: true })).toBe(true)
+  useIncognitoMode.getState().set('t-flagged', true)
+  expect(isIncognitoTurn('t-flagged', undefined, undefined)).toBe(true)
+
+  // createIncognitoAwareStorage allows normal reads/writes and blocks when remote threadId is incognito.
+  const backingMap = new Map<string, string>()
+  const backing = {
+    getItem: (k: string) => backingMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      backingMap.set(k, v)
+    },
+    removeItem: (k: string) => {
+      backingMap.delete(k)
+    },
+  }
+  const normalStorage = createIncognitoAwareStorage('t-local', () => 't-remote', backing)
+  normalStorage.setItem('k1', 'v1')
+  expect(normalStorage.getItem('k1')).toBe('v1')
+  normalStorage.removeItem('k1')
+  expect(normalStorage.getItem('k1')).toBeNull()
+  useIncognitoMode.getState().set('t-remote', true)
+  normalStorage.setItem('k2', 'secret')
+  expect(backingMap.has('k2')).toBe(false)
+  expect(normalStorage.getItem('k2')).toBeNull()
 })

@@ -7,6 +7,9 @@ import {
 } from 'bun:test'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import {
+  clearIncognitoSession,
+  createIncognitoAwareStorage,
+  memoryTurnOptions,
   useActiveMemoryFork,
   useGenerativeModelsMode,
   useIncognitoMode,
@@ -29,7 +32,7 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   useIncognitoMode.setState({ byThread: {} })
-  useActiveMemoryFork.setState({ byThread: {} })
+  useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
   useGenerativeModelsMode.setState({ disabled: false })
 })
 
@@ -112,4 +115,53 @@ test('createSendRecovery suppresses local sessionStorage persistence for Incogni
   useIncognitoMode.getState().set('t-1', true)
   recovery.holdRefused('t-1', 'Secret refused text')
   expect(writes).toHaveLength(0)
+})
+
+test('M09: incognitoAwareStorage blocks run-input writes, clearIncognitoSession sweeps prefixed keys, and defaultFork activates turns', () => {
+  const store = new Map<string, string>()
+  const backing = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v)
+    },
+    removeItem: (k: string) => {
+      store.delete(k)
+    },
+  }
+  const guarded = createIncognitoAwareStorage('t-incog', () => 't-incog', backing)
+  useIncognitoMode.getState().set('t-incog', true)
+  guarded.setItem('theorem.run-input.t-incog', 'secret follow-up')
+  expect(store.size).toBe(0)
+  expect(guarded.getItem('theorem.run-input.t-incog')).toBeNull()
+
+  // Seed all prefixed sessionStorage keys and verify clearIncognitoSession sweeps every one.
+  window.sessionStorage.setItem('theorem.pending-send:t-incog', 'x')
+  window.sessionStorage.setItem('theorem.refused-send:t-incog:agent-1', 'x')
+  window.sessionStorage.setItem(
+    'theorem.refused-send:recipient:["t-incog","agent-1"]',
+    'x',
+  )
+  window.sessionStorage.setItem('theorem.run-input.t-incog', 'x')
+  window.sessionStorage.setItem('theorem.run-input.pending:', 'x')
+  clearIncognitoSession('t-incog')
+  expect(window.sessionStorage.getItem('theorem.pending-send:t-incog')).toBeNull()
+  expect(
+    window.sessionStorage.getItem('theorem.refused-send:t-incog:agent-1'),
+  ).toBeNull()
+  expect(
+    window.sessionStorage.getItem(
+      'theorem.refused-send:recipient:["t-incog","agent-1"]',
+    ),
+  ).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.run-input.t-incog')).toBeNull()
+  expect(window.sessionStorage.getItem('theorem.run-input.pending:')).toBeNull()
+
+  // Default fork activated from CRM applies to chat turn options.
+  useActiveMemoryFork.getState().setDefaultFork({
+    forkId: 'fork:crm',
+    label: 'Without Noor',
+    isolationMode: 'strict',
+    excludedSummary: 'person:noor',
+  })
+  expect(memoryTurnOptions('local-new', undefined).memoryForkId).toBe('fork:crm')
 })

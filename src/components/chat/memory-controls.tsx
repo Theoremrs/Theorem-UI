@@ -4,6 +4,7 @@ import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { Badge } from '@/components/coss/badge'
 import {
+  activeForkFor,
   clearIncognitoSession,
   pendingProcessorAnalyses,
   useActiveMemoryFork,
@@ -76,9 +77,16 @@ export function IncognitoToggle({
 }
 
 export function ActiveForkPill({ threadKey }: { threadKey: string }) {
-  const fork = useActiveMemoryFork((s) => s.byThread[threadKey])
+  const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   const setFork = useActiveMemoryFork((s) => s.set)
+  const setDefaultFork = useActiveMemoryFork((s) => s.setDefaultFork)
   if (!fork) return null
+  const clearFork = () => {
+    setFork(threadKey, null)
+    if (useActiveMemoryFork.getState().defaultFork?.forkId === fork.forkId) {
+      setDefaultFork(null)
+    }
+  }
   return (
     <span
       data-active-fork={fork.forkId}
@@ -95,7 +103,7 @@ export function ActiveForkPill({ threadKey }: { threadKey: string }) {
       <button
         type="button"
         aria-label={`Exit fork ${fork.label}`}
-        onClick={() => setFork(threadKey, null)}
+        onClick={clearFork}
         className="flex size-4 items-center justify-center rounded-full text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
       >
         <X aria-hidden className="size-3" />
@@ -126,7 +134,7 @@ export function ComposerMemoryControls() {
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
   const incognito = useIncognitoMode((s) => s.byThread[threadKey] === true)
-  const fork = useActiveMemoryFork((s) => s.byThread[threadKey])
+  const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
   if (!incognito && !fork && !modelsDisabled) return null
   return (
