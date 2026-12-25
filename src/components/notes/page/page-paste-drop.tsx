@@ -232,10 +232,25 @@ export function usePagePasteDrop({
   /** Places the caret cleanly after a cross-block mutation and clears any Editor.js block selection state. */
   const focusPlaced = useCallback(
     (doc: NotePageDocument, anchor: string | null, explicitOffset?: number) => {
-      const binding = bindingRef?.current ?? null
       const place = () => {
-        if (binding !== null) {
-          const blocks = binding.editor.blocks
+        const holder = holderRef.current
+        if (holder !== null && !holder.isConnected) return
+        if (bindingRef !== undefined) {
+          const binding = bindingRef.current
+          if (binding === null) return
+          const blocks = (
+            binding.editor as
+              | {
+                  blocks?: {
+                    getBlocksCount?: () => number
+                    getBlockByIndex?: (index: number) => { id: string } | undefined
+                  }
+                }
+              | undefined
+          )?.blocks
+          if (typeof blocks?.getBlocksCount !== 'function' || typeof blocks.getBlockByIndex !== 'function') {
+            return
+          }
           if (anchor === null) {
             if (blocks.getBlocksCount() > 0) binding.editor.caret?.setToBlock(0)
             return
@@ -269,7 +284,7 @@ export function usePagePasteDrop({
       // If Editor.js finishes drawing asynchronously (e.g. mocked/deferred redraws), ensure caret still lands.
       setTimeout(place, 0)
     },
-    [bindingRef, controller, note.documentId],
+    [bindingRef, controller, holderRef, note.documentId],
   )
 
   const handlePasteData = useCallback(
@@ -297,10 +312,7 @@ export function usePagePasteDrop({
         return
       }
       const selection = controller?.captureSelection()
-      const eventBlockId =
-        (target as Element | null)?.closest<HTMLElement>(
-          '.ce-block[data-id]',
-        )?.dataset.id ?? null
+      const eventBlockId = into?.closest<HTMLElement>('.ce-block[data-id]')?.dataset.id ?? null
       const focusedId =
         focusedBlockOf(selection) ??
         controller?.getState().focusedBlockId ??
@@ -346,6 +358,7 @@ export function usePagePasteDrop({
         if (controller && last && offset !== null && selection) {
           // The blocks are drawn first; the caret goes into the last one once it is.
           setTimeout(() => {
+            if (holderRef.current !== null && !holderRef.current.isConnected) return
             controller.focus({
               kind: 'caret',
               documentId: selection.documentId,
