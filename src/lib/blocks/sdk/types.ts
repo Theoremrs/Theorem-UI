@@ -267,6 +267,24 @@ export interface ExtractedDependency {
   reason: string
 }
 
+/** One exported operation on an extracted definition, bound to an owning member. */
+export interface ExtractedOperationBinding {
+  /** Public operation name exposed by the extracted definition. */
+  name: string
+  /** Member identity inside the extracted selection that owns the operation. */
+  memberId: string
+  /** Underlying semantic operation declared by that member's definition. */
+  memberOperation: string
+}
+
+/** One typed setting exported by an extracted definition. */
+export interface ExtractedSettingSpec {
+  name: string
+  label?: string
+  kind: 'text' | 'number' | 'boolean'
+  default?: unknown
+}
+
 /**
  * A definition saved from a selection of the scene (TR-04, extract), as it is
  * written down: what it composes, what it needs, and what crossed its boundary.
@@ -292,6 +310,21 @@ export interface ExtractedDefinition {
    * it: none is dropped in silence.
    */
   external: ReadonlyArray<ExtractedDependency>
+  /**
+   * Exported member operations explicitly promoted to this extracted
+   * definition's public surface (`BS-012`). Omitted when none were requested.
+   */
+  operations?: ReadonlyArray<ExtractedOperationBinding>
+  /**
+   * Typed settings preserved on this extracted definition (`BS-012`).
+   * Omitted when none were requested.
+   */
+  settings?: ReadonlyArray<ExtractedSettingSpec>
+  /**
+   * Interior signal connections preserved between members (`BS-012`).
+   * Omitted when none exist inside the selection.
+   */
+  interiorWires?: ReadonlyArray<SignalConnection>
   /** The construction revision it was cut at. */
   at: IntegerText
 }

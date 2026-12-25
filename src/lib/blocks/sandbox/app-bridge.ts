@@ -776,6 +776,55 @@ const theorem = {
         },
       ),
   },
+  /**
+   * Scoped read-only Review/SCM bridge for customized Review role variants.
+   * All ungranted mutations (stage, unstage, discard, commit, writeFile,
+   * sendChat, publishTeamRule, startJob, externalFetch) are hard-refused at
+   * the host bridge with explicit `permission_denied` diagnostics.
+   */
+  review: {
+    refresh: async (params: { sourceKind?: 'working' | 'staged' | 'branch' | 'run'; baseRef?: string } = {}) =>
+      call<PageMethods, 'review.refresh'>((await context).cells.rpc, 'review.refresh', params),
+    showDiff: async (params: { sourceKind?: 'working' | 'staged' | 'branch' | 'run'; baseRef?: string; runId?: string } = {}) =>
+      call<PageMethods, 'review.showDiff'>((await context).cells.rpc, 'review.showDiff', params),
+    selectFile: async (params: { path: string; line?: number }) =>
+      call<PageMethods, 'review.selectFile'>((await context).cells.rpc, 'review.selectFile', params),
+    openLine: async (params: { path: string; line: number }) =>
+      call<PageMethods, 'review.openLine'>((await context).cells.rpc, 'review.openLine', params),
+    inspectHistorical: async (params: { path: string; line?: number; revision?: string }) =>
+      call<PageMethods, 'review.inspectHistorical'>((await context).cells.rpc, 'review.inspectHistorical', params),
+    attachReference: async (params: {
+      requestId: string
+      targetDraftId: string
+      path: string
+      startLine: number
+      endLine: number
+      side: 'additions' | 'deletions' | 'file'
+      snippet: string
+      headOid?: string
+    }) =>
+      call<PageMethods, 'review.attachReference'>((await context).cells.rpc, 'review.attachReference', params),
+    stage: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'stage', detail }),
+    unstage: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'unstage', detail }),
+    discard: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'discard', detail }),
+    commit: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'commit', detail }),
+    writeFile: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'writeFile', detail }),
+    sendChat: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'sendChat', detail }),
+    publishTeamRule: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'publishTeamRule', detail }),
+    startJob: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'startJob', detail }),
+    externalFetch: async (detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action: 'externalFetch', detail }),
+    attemptForbidden: async (action: string, detail?: Record<string, unknown>) =>
+      call<PageMethods, 'review.forbidden'>((await context).cells.rpc, 'review.forbidden', { action, detail }),
+  },
 }
 
 /**
