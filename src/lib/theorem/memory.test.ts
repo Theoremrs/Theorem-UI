@@ -160,6 +160,8 @@ test('sources preview, connect, list, sync, observe, control, and explain hit ex
   )
 
   nextResponse = { status: 200, body: { sources: [] } }
+  await listSources({ personId: '', projectId: undefined })
+  expect(calls.at(-1)?.url.search).toBe('')
   await listSources({
     personId: 'person:avery',
     projectId: 'proj:1',
@@ -362,6 +364,9 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
   expect(shouldSuppressLocalPersistence('local-1')).toBe(false)
 
   useIncognitoMode.getState().set('local-1', true)
+  expect(shouldSuppressLocalPersistence('local-1')).toBe(true)
+  // Without a remoteId yet, local-1 remains active and is not adopted onto undefined.
+  expect(memoryTurnOptions('local-1', undefined)).toEqual({ incognito: true })
   expect(shouldSuppressLocalPersistence('local-1')).toBe(true)
   expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({ incognito: true })
   // Adopting local -> remote carries incognito forward without losing it.

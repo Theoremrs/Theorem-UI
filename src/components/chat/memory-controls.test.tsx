@@ -92,7 +92,7 @@ test('createSendRecovery suppresses local sessionStorage persistence for Incogni
     removeItem: () => {},
   }
   const fakeFetch = (async () =>
-    Response.json({ run: { runId: 'run-incog' } }, { status: 200 })) as typeof fetch
+    Response.json({ run: { runId: 'run-incog' } }, { status: 200 })) as unknown as typeof fetch
 
   const recovery = createSendRecovery(fakeStorage, fakeFetch)
   await recovery.fetch('http://localhost:3000/api/chat/v1/threads/t-1/messages', {

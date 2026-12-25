@@ -2,7 +2,6 @@ import {
   afterAll,
   afterEach,
   beforeAll,
-  beforeEach,
   expect,
   test,
 } from 'bun:test'
@@ -14,7 +13,6 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import {
@@ -104,11 +102,13 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
       personId: 'person:avery',
       projectId: 'proj:workshop',
       accountRef: '',
+      extraNumber: 123,
     }),
   ).toEqual({
     personId: 'person:avery',
     projectId: 'proj:workshop',
   })
+  expect(parseSourcesFilter({ personId: 42 as unknown as string })).toEqual({})
 
   const stages = formatStageCounts({
     read: 10,
@@ -125,32 +125,34 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
   expect(stages.find((s) => s.key === 'hypothesesPending')?.value).toBe(3)
   expect(stages.find((s) => s.key === 'quarantined')?.value).toBe(1)
 
-  const outcome = describeControlOutcome('remove_imported_data', {
-    connection: {
-      id: 'src:1',
-      adapter: 'cursor-desktop',
-      preset: 'coding_history',
-      accountRef: 'local',
-      status: 'erasing',
-      keepUpToDate: false,
-      grantRevision: 2,
-      policyEpoch: 4,
-      coveredIntervals: [],
-      gaps: [],
-      processingLocation: 'local',
-      counts: {
-        read: 10,
-        filed: 9,
-        searchable: 8,
-        hypothesesPending: 0,
-        applied: 2,
-        duplicate: 0,
-        excluded: 0,
-        quarantined: 0,
-        failed: 0,
-      },
-      actionableErrors: [],
+  const baseConnection = {
+    id: 'src:1',
+    adapter: 'cursor-desktop',
+    preset: 'coding_history',
+    accountRef: 'local',
+    status: 'erasing' as const,
+    keepUpToDate: false,
+    grantRevision: 2,
+    policyEpoch: 4,
+    coveredIntervals: [],
+    gaps: [],
+    processingLocation: 'local',
+    counts: {
+      read: 10,
+      filed: 9,
+      searchable: 8,
+      hypothesesPending: 0,
+      applied: 2,
+      duplicate: 0,
+      excluded: 0,
+      quarantined: 0,
+      failed: 0,
     },
+    actionableErrors: [],
+  }
+
+  const outcome = describeControlOutcome('remove_imported_data', {
+    connection: baseConnection,
     survivingIndependentRecords: ['commitment:materials'],
     erasureScheduled: true,
     replicaStatus: {
@@ -161,7 +163,18 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
   })
   expect(outcome).toContain('Erasure scheduled')
   expect(outcome).toContain('commitment:materials')
-  expect(outcome).toContain('1 backup')
+  expect(outcome).toContain('1 backup pending expiry')
+
+  const pluralOutcome = describeControlOutcome('pause', {
+    connection: { ...baseConnection, status: 'paused' },
+    replicaStatus: {
+      localCleared: false,
+      derivativesCleared: false,
+      pendingBackups: 2,
+    },
+  })
+  expect(pluralOutcome).toContain('Source paused')
+  expect(pluralOutcome).toContain('2 backups pending expiry')
 })
 
 async function mountSources(

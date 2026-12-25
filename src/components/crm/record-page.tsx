@@ -1,6 +1,6 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
 import { Link } from '@tanstack/react-router'
-import { ChevronLeft, FolderInput } from 'lucide-react'
+import { ChevronLeft, FolderInput, History } from 'lucide-react'
 import { useState } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
@@ -133,6 +133,7 @@ function LoadedRecord({
   const { openType, openRecord } = useCrmNavigate()
   const writes = useCrmWrites(type)
   const [tab, setTab] = useState('timeline')
+  const [beliefDrawerOpen, setBeliefDrawerOpen] = useState(false)
   const [inspectedField, setInspectedField] = useState<string | undefined>()
   const sourcesSearch =
     builtInName(type) === 'person'
@@ -153,6 +154,14 @@ function LoadedRecord({
           {type.label_plural}
         </Button>
         <span className="flex-1" />
+        <Button
+          size="xs"
+          variant={beliefDrawerOpen ? 'default' : 'outline'}
+          onClick={() => setBeliefDrawerOpen((prev) => !prev)}
+        >
+          <History aria-hidden className="size-3.5" />
+          Beliefs &amp; review
+        </Button>
         <Link
           to="/settings/import"
           search={sourcesSearch}
@@ -205,7 +214,7 @@ function LoadedRecord({
               onOpenRelated={(target, id) => void openRecord(target, id)}
               onInspectField={(fieldKey) => {
                 setInspectedField(fieldKey)
-                setTab('beliefs')
+                setBeliefDrawerOpen(true)
               }}
             />
           </div>
@@ -234,22 +243,20 @@ function LoadedRecord({
           >
             <TabsList variant="underline">
               <TabsTab value="timeline">Timeline</TabsTab>
-              <TabsTab value="beliefs">Beliefs &amp; review</TabsTab>
               <TabsTab value="related">Related</TabsTab>
             </TabsList>
           </div>
+          {beliefDrawerOpen && (
+            <div className="border-b border-separator bg-background p-4">
+              <div className="flex flex-col gap-4">
+                <BeliefInspector recordId={record.id} field={inspectedField} />
+                <ReviewQueue />
+              </div>
+            </div>
+          )}
           <TabsPanel value="timeline" className="min-h-0 overflow-y-auto">
             <BeliefActivityFeed recordId={record.id} />
             <Timeline type={type} record={record} />
-          </TabsPanel>
-          <TabsPanel
-            value="beliefs"
-            className="min-h-0 overflow-y-auto p-4"
-          >
-            <div className="flex flex-col gap-4">
-              <BeliefInspector recordId={record.id} field={inspectedField} />
-              <ReviewQueue />
-            </div>
           </TabsPanel>
           <TabsPanel value="related" className="min-h-0 overflow-y-auto">
             <Related type={type} record={record} />

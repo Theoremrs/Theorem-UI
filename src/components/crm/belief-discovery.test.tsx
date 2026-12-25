@@ -161,8 +161,10 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
   // Uncalibrated assessment MUST NOT produce a percentage.
   const uncalibrated = formatConfidenceDisplay(sampleAssessment())
   expect(uncalibrated.calibrated).toBe(false)
-  expect(uncalibrated.summary).not.toContain('%')
-  expect(uncalibrated.independentSources).toBe(2)
+  if (!uncalibrated.calibrated) {
+    expect(uncalibrated.summary).not.toContain('%')
+    expect(uncalibrated.independentSources).toBe(2)
+  }
 
   // Calibrated assessment DOES produce percentage + predicts + coverage + date.
   const calibrated = formatConfidenceDisplay(
@@ -177,8 +179,10 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
     }),
   )
   expect(calibrated.calibrated).toBe(true)
-  expect(calibrated.percentLabel).toBe('78%')
-  expect(calibrated.predicts).toContain('new language suggestion')
+  if (calibrated.calibrated) {
+    expect(calibrated.percentLabel).toBe('78%')
+    expect(calibrated.predicts).toContain('new language suggestion')
+  }
 
   const dates = extractBeliefDates(sampleAssessment().dates)
   expect(dates.reconstructed).toBe(true)
