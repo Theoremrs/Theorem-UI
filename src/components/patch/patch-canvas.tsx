@@ -1346,8 +1346,9 @@ function Canvas({
                       }}
                       onBranchOutput={() => {
                         if (!singleId) return
-                        const items = resultItems(status?.[singleId])
-                        if (items?.length) actions.keep(singleId, items)
+                        const out = resultItems(status?.[singleId])
+                        const items = out ? Object.values(out).flat() : []
+                        if (items.length > 0) actions.keep(singleId, items)
                       }}
                       onCombineOrCompare={() => {
                         const current = store.getState().view?.patch

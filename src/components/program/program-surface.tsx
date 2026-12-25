@@ -22,6 +22,7 @@ import { NativeToolError } from '@/lib/theorem/native'
 import { layoutProgram } from '@/lib/program/flow'
 import { reattachProgramRun, stopFollowing } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
+import { announceProgramCanvas } from '@/lib/patch/open-canvas'
 import { describeError } from '@/lib/theorem/client'
 import { SharedCanvasProvider } from '@/components/canvas-host/shared-canvas-host'
 import { Alert, AlertDescription } from '@/components/coss/alert'
@@ -283,6 +284,31 @@ function OpenProgram({ nodeId }: { nodeId: string }) {
     }
     return out
   }, [pins, receipt, diagnostics, verdict, proposal])
+
+  const client = useQueryClient()
+  const selectedId = useProgramDoc((doc) => doc.selected)
+  useEffect(() => {
+    if (!program || openId !== nodeId) return
+    const selectedNode = selectedId
+      ? program.nodes.find((n) => n.id === selectedId)
+      : undefined
+    return announceProgramCanvas({
+      graphId: nodeId,
+      title: program.name,
+      selectedNodeIds: selectedNode ? [selectedNode.id] : [],
+      selectedNodes: selectedNode
+        ? [
+            {
+              nodeId: selectedNode.id,
+              label: selectedNode.id,
+              op: selectedNode.block_id,
+            },
+          ]
+        : [],
+      onRefresh: () =>
+        client.invalidateQueries({ queryKey: programKeys.load(nodeId) }),
+    })
+  }, [client, nodeId, openId, program, selectedId])
 
   if (loaded.isError) {
     return (

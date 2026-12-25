@@ -35,6 +35,8 @@ import {
 } from '@/components/artifacts/artifact-model'
 import { MediaImage } from '@/components/program/media-image'
 import { SlotRunCard } from '@/components/artifacts/slot-run-card'
+import { setPatchTransport } from '@/lib/patch/api'
+import { createLocalHost } from '@/lib/patch/local-host'
 import { ProgramRunPart } from './program-run-part'
 
 const page = (
@@ -627,4 +629,36 @@ test('a later saved graph run cannot replace the requested slot', async () => {
   await waitFor(() => container.textContent.includes('later version'))
   expect(buttonNamed(container, 'Use image in second')).toBeUndefined()
   expect(fake.at('POST', SLOT)).toEqual([])
+})
+
+test('MG-P3-01: Open on canvas materializes an editable patch canvas from ProgramRunCard', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(localHost.send)
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => finished,
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{ ...part, state: 'started', runId: 'run-1' }}
+      />,
+    )
+    const openCanvasBtn = await waitFor(() =>
+      buttonNamed(container, 'Open on canvas'),
+    )
+    await click(openCanvasBtn)
+    await waitFor(() =>
+      localHost.requests.some((r) => r.action === 'create') ? true : undefined,
+    )
+    expect(localHost.requests.some((r) => r.action === 'create')).toBe(true)
+  } finally {
+    restorePatch()
+  }
 })

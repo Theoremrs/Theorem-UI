@@ -53,8 +53,7 @@ export function SelectionToolbar({
   const primary = selectedNodes[0]!
   const single = selectedNodes.length === 1
   const bypassed = selectedNodes.every((node) => node.disabled === true)
-  const hasOutput =
-    single && Boolean(resultItems(statusMap?.[primary.id])?.length)
+  const hasOutput = single && Boolean(resultItems(statusMap?.[primary.id]))
 
   const runSelected = (force: 'none' | 'target') => {
     for (const node of selectedNodes) {

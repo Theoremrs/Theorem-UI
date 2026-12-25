@@ -107,21 +107,28 @@ export function currentSpacesTargetSnapshot(
 export function buildSpacesCanvasContextReference(
   mode: SpacesScopeMode = useSpacesAssistantScope.getState().mode,
 ): { reference?: TheoremContextReference; target: SpacesTurnTarget } {
+  const open = mode === 'canvas' ? openCanvasSnapshot() : undefined
   const target = currentSpacesTargetSnapshot(mode)
   if (target.mode !== 'canvas' || !target.canvasId) return { target }
   const label = target.selectedNodeLabel
     ? `Canvas: ${target.canvasName} · ${target.selectedNodeLabel}`
     : `Canvas: ${target.canvasName}`
+  const excerptPayload = {
+    selectedNodeIds: target.selectedNodeIds,
+    ...(open?.selectedNodes?.length
+      ? { selectedNodes: open.selectedNodes }
+      : {}),
+  }
   const reference = {
     location: {
       resource: {
         kind: 'canvas',
         objectId: target.canvasId,
-        objectType: CANVAS_OBJECT_TYPE,
+        objectType: open?.objectType ?? CANVAS_OBJECT_TYPE,
       },
     },
     label,
-    excerpt: JSON.stringify({ selectedNodeIds: target.selectedNodeIds }),
+    excerpt: JSON.stringify(excerptPayload),
   } as unknown as TheoremContextReference
   return { reference, target }
 }

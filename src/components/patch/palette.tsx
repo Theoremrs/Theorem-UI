@@ -439,14 +439,15 @@ export function Palette({
         }
       }}
     >
-      <Command<PaletteEntry>
+      <Command
         items={groups}
         value={query}
         onValueChange={setQuery}
         filter={null}
-        itemToStringValue={(entry) =>
-          `${entry.label} ${entry.spec.id} ${entry.summary ?? ''}`
-        }
+        itemToStringValue={(raw) => {
+          const entry = raw as PaletteEntry
+          return `${entry.label} ${entry.spec.id} ${entry.summary ?? ''}`
+        }}
       >
         <div className="border-b border-separator">
           <CommandInput

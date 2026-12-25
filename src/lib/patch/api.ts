@@ -10,6 +10,7 @@ import type { MutationGuard } from '@/lib/theorem/client'
 import { NativeToolError, callTool } from '@/lib/theorem/native'
 import type {
   OperatorSpec,
+  Patch,
   PatchRequest,
   PatchResponse,
   PatchSummary,
@@ -314,7 +315,7 @@ export async function listPatches(
 }
 
 export async function createPatch(
-  args: { title?: string; space_id?: string },
+  args: { title?: string; space_id?: string; patch?: Patch },
   send?: PatchTransport,
 ): Promise<PatchView> {
   if (!send) return runPatchWrite((bound) => createPatch(args, bound))
