@@ -293,6 +293,44 @@ describe('components over a real Editor.js mount', () => {
     )
   })
 
+  test('KeyboardShortcuts does not swallow Mod+Z or formatting shortcuts targeting a nested editor', async () => {
+    mounted = await mount([paragraph('outer one'), paragraph('outer two')])
+    await render(
+      <Editorcn controller={mounted.controller}>
+        <KeyboardShortcuts />
+      </Editorcn>,
+    )
+    const nestedHolder = document.createElement('div')
+    nestedHolder.className = 'note-engine__holder'
+    const nestedCodex = document.createElement('div')
+    nestedCodex.className = 'codex-editor'
+    const nestedEditable = document.createElement('div')
+    nestedEditable.contentEditable = 'true'
+    nestedCodex.append(nestedEditable)
+    nestedHolder.append(nestedCodex)
+    mounted.holder.querySelector('.ce-block[data-id="b1"]')!.append(nestedHolder)
+
+    let innerSawUndo = false
+    nestedHolder.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'z' && (e.metaKey || e.ctrlKey)) innerSawUndo = true
+      },
+      true,
+    )
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+    const ev = new KeyboardEvent('keydown', {
+      key: 'z',
+      metaKey: mac,
+      ctrlKey: !mac,
+      bubbles: true,
+      cancelable: true,
+    })
+    nestedEditable.dispatchEvent(ev)
+    expect(innerSawUndo).toBe(true)
+    expect(ev.defaultPrevented).toBe(false)
+  })
+
   test('typing the insert trigger lists registered blocks and Enter inserts one', async () => {
     mounted = await mount([paragraph('Intro'), paragraph('')])
     await render(

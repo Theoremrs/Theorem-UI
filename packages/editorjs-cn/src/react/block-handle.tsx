@@ -66,8 +66,22 @@ export function KeyboardShortcuts() {
       if (parts.includes('Alt') !== event.altKey) return false
       return event.key.toLowerCase() === key.toLowerCase()
     }
+    const isOwnTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Node) || !root.contains(target)) return false
+      const el = target instanceof Element ? target : target.parentElement
+      if (el === null) return true
+      const ownCodex = root.querySelector<HTMLElement>(':scope > .codex-editor')
+      const nearestCodex = el.closest('.codex-editor')
+      if (nearestCodex !== null && nearestCodex !== ownCodex && root.contains(nearestCodex)) return false
+      const nearestHolder = el.closest('.note-engine__holder')
+      if (nearestHolder !== null && nearestHolder !== root && root.contains(nearestHolder)) return false
+      const ownEngine = root.closest('[data-note-engine]')
+      const nearestEngine = el.closest('[data-note-engine]')
+      if (nearestEngine !== null && nearestEngine !== ownEngine && root.contains(nearestEngine)) return false
+      return true
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (event.isComposing || event.keyCode === 229 || !isOwnTarget(event.target)) return
       const action = actions.find(
         (candidate) =>
           candidate.shortcut !== undefined &&

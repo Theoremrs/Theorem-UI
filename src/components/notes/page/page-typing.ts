@@ -141,6 +141,17 @@ export function usePageTyping({
     const onKeyDown = (event: KeyboardEvent) => {
       const doc = documentRef.current
       if (!doc || event.defaultPrevented) return
+      const target = event.target
+      if (target instanceof Node && holder.contains(target)) {
+        const el = target instanceof Element ? target : target.parentElement
+        if (el !== null) {
+          const ownCodex = holder.querySelector<HTMLElement>(':scope > .codex-editor')
+          const nearestCodex = el.closest('.codex-editor')
+          if (nearestCodex !== null && nearestCodex !== ownCodex && holder.contains(nearestCodex)) return
+          const nearestHolder = el.closest('.note-engine__holder')
+          if (nearestHolder !== null && nearestHolder !== holder && holder.contains(nearestHolder)) return
+        }
+      }
       if (event.key.length !== 1 && event.key !== 'Enter') return
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       // Only a key that can complete a marker needs what was typed a moment ago in the page.

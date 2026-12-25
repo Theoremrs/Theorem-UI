@@ -457,7 +457,23 @@ export function InsertMenu({
   useEffect(() => {
     const root = controller.root
     if (root === null) return
-    const onKeyDown = (event: KeyboardEvent) => keys.current(event)
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target
+      if (target instanceof Node && root.contains(target)) {
+        const el = target instanceof Element ? target : target.parentElement
+        if (el !== null) {
+          const ownCodex = root.querySelector<HTMLElement>(':scope > .codex-editor')
+          const nearestCodex = el.closest('.codex-editor')
+          if (nearestCodex !== null && nearestCodex !== ownCodex && root.contains(nearestCodex)) return
+          const nearestHolder = el.closest('.note-engine__holder')
+          if (nearestHolder !== null && nearestHolder !== root && root.contains(nearestHolder)) return
+          const ownEngine = root.closest('[data-note-engine]')
+          const nearestEngine = el.closest('[data-note-engine]')
+          if (nearestEngine !== null && nearestEngine !== ownEngine && root.contains(nearestEngine)) return
+        }
+      }
+      keys.current(event)
+    }
     // Capture, so Editor.js does not split the block on the Enter we consume.
     root.addEventListener('keydown', onKeyDown, true)
     return () => root.removeEventListener('keydown', onKeyDown, true)
