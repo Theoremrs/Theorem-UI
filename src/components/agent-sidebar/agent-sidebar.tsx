@@ -359,7 +359,7 @@ export function AgentRow({
         data-lit={link.lit || undefined}
         {...link.handlers}
         className={cn(
-          'relative flex min-h-9 items-center gap-1.5 rounded-lg ps-1 pe-2 pointer-coarse:min-h-11',
+          'relative flex min-h-9 items-center gap-1.5 rounded-lg ps-2.5 pe-2 pointer-coarse:min-h-11',
           lit ? LIT : 'hover:bg-hover',
         )}
       >

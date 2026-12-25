@@ -299,7 +299,7 @@ function StartingRow() {
         data-organize-row="primary"
         data-appearance-recipe="ui.label"
         aria-current
-        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-8 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
+        className="bg-selected/80 ring-separator/60 relative z-[1] w-full translate-x-0 gap-2 ps-2 pe-2.5 py-1.5 font-normal ring-1 ring-inset"
         render={<button type="button" onClick={() => void focusComposer()} />}
       >
         <SquarePen aria-hidden="true" className="text-ochre-ink size-3.5 shrink-0" />
@@ -356,7 +356,7 @@ function ThreadRows({
         <SidebarMenuSubItem className={TREE_TICK}>
           <SidebarMenuSubButton
             data-appearance-recipe="ui.label"
-            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-8 pe-2.5"
+            className="text-ink-muted hover:text-ink w-full translate-x-0 ps-2 pe-2.5"
             render={
               <button
                 type="button"
@@ -631,7 +631,7 @@ function ProjectNode({
           />
           {project.outputCount > 0 && <ProjectOutputs project={project} />}
           {threads.length === 0 && project.outputCount === 0 && (
-            <li className="ps-8 pe-2.5 py-1 text-xs text-ink-muted">
+            <li className="ps-2 pe-2.5 py-1 text-xs text-ink-muted">
               No sessions yet. Drag one here, or start a new thread.
             </li>
           )}
@@ -661,7 +661,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
             data-appearance-recipe="ui.label"
             aria-expanded={open}
             aria-controls={list}
-            className="w-full translate-x-0 gap-1.5 ps-8 pe-2.5 hover:bg-hover"
+            className="w-full translate-x-0 gap-1.5 ps-2 pe-2.5 hover:bg-hover"
             render={<button type="button" onClick={() => setOpen(!open)} />}
           >
             <FilesystemMarks
@@ -697,12 +697,12 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
           className="mx-0 translate-x-0 gap-px border-0 px-0 *:before:hidden"
         >
           {outputs.isPending && (
-            <li className="ps-11 pe-2.5 py-1 text-xs text-ink-muted">
+            <li className="ps-6 pe-2.5 py-1 text-xs text-ink-muted">
               Reading…
             </li>
           )}
           {outputs.error && (
-            <li role="alert" className="ps-11 pe-2.5 py-1 text-xs text-error-ink">
+            <li role="alert" className="ps-6 pe-2.5 py-1 text-xs text-error-ink">
               {describeError(outputs.error)}
             </li>
           )}
@@ -713,7 +713,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
                 <SidebarMenuSubButton
                   data-appearance-recipe="ui.label"
                   title={`${output.title}, from its session`}
-                  className="w-full translate-x-0 ps-11 pe-2.5 hover:bg-hover"
+                  className="w-full translate-x-0 ps-6 pe-2.5 hover:bg-hover"
                   render={
                     <Link
                       to="/c/$threadId"
@@ -1163,11 +1163,9 @@ function SidebarSearch({
 function ChatContextHeader({
   views,
   projects,
-  onNewThread,
 }: {
   views: ReturnType<typeof useOrganizedViews>
   projects: readonly ProjectEntry[]
-  onNewThread: (projectId?: string) => void
 }) {
   const { threadId } = useParams({ strict: false })
   const activeProjectId = useShell((s) => s.projectId)
@@ -1229,23 +1227,14 @@ function ChatContextHeader({
             : 'Keep this thread at the top of the sidebar',
           onAct: () => togglePin(pin),
         },
-        {
-          label: 'New thread',
-          primary: true,
-          title: project
-            ? `Start a thread in ${project.title}`
-            : 'Start a thread',
-          onAct: () => onNewThread(project?.projectId),
-        },
       ],
     }
-    return <ContextHeader model={model} />
+    return <ContextHeader model={model} className="px-3.5" />
   }
 
   const project =
     projectOf(activeProjectId) ?? projects.find((entry) => entry.isInbox)
   if (!project) return null
-  // Counted from the threads the list below shows, so the two never disagree.
   const filed = views.projects.find(
     (entry) => entry.project.projectId === project.projectId,
   )
@@ -1254,26 +1243,8 @@ function ChatContextHeader({
     title: filed ? project.title : 'All threads',
     mark: <Icon.Folder className="size-[18px]" />,
     note: filed ? project.state?.text : undefined,
-    facts: filed
-      ? [
-          { label: 'Threads', value: filed.threads.length },
-          { label: 'Outputs', value: project.outputCount },
-        ]
-      : [
-          { label: 'Threads', value: views.byId.size },
-          { label: 'Projects', value: views.projects.length },
-          { label: 'Need you', value: views.attention.length },
-        ],
-    actions: [
-      {
-        label: 'New thread',
-        primary: true,
-        title: filed ? `Start a thread in ${project.title}` : 'Start a thread',
-        onAct: () => onNewThread(project.projectId),
-      },
-    ],
   }
-  return <ContextHeader model={model} />
+  return <ContextHeader model={model} className="px-3.5" />
 }
 
 function useFreshAfterRuns(known: (threadId: string) => boolean) {
@@ -1287,13 +1258,12 @@ function useFreshAfterRuns(known: (threadId: string) => boolean) {
 }
 
 function OpenSection() {
-  const { views, organization, onNewThread } = useContext(PanelContext)
+  const { views, organization } = useContext(PanelContext)
   return (
     <div className="-mx-1.5 shrink-0">
       <ChatContextHeader
         views={views}
         projects={organization?.projects ?? []}
-        onNewThread={onNewThread}
       />
     </div>
   )
@@ -1528,7 +1498,7 @@ function GroupSection({
       className="border-separator [[data-slot=thread-group]+&]:mt-2 [[data-slot=thread-group]+&]:border-t [[data-slot=thread-group]+&]:pt-0.5"
     >
       <h3>
-        <CollapsibleTrigger className="group/heading hover:bg-hover focus-visible:outline-focus flex min-h-8 w-full items-center gap-2 rounded-lg ps-1.5 pe-2 text-start text-sm font-semibold outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11">
+        <CollapsibleTrigger className="group/heading hover:bg-hover focus-visible:outline-focus flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-start text-sm font-semibold outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 pointer-coarse:min-h-11">
           {group.machine && (
             <Machine
               aria-hidden="true"
@@ -1676,7 +1646,7 @@ function GroupedProject({
               <ContextMenu.Trigger
                 render={
                   <SidebarMenuButton
-                    className="min-h-7.5 min-w-0 flex-1 gap-2 px-2.5 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                    className="min-h-7.5 min-w-0 flex-1 gap-2 px-2 hover:bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                     render={
                       <Link
                         to="/projects/$projectId"
@@ -1793,7 +1763,7 @@ function GroupedUnfiled({
       className={cn(isOver && takes(active, null) && dropRing)}
     >
       {showHeading && (
-        <p className="text-ink-muted flex min-h-7.5 items-center px-2.5 text-sm font-medium">
+        <p className="text-ink-muted flex min-h-7.5 items-center px-2 text-sm font-medium">
           No project
         </p>
       )}
