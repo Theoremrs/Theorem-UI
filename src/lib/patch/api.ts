@@ -371,6 +371,27 @@ export async function getView(
     .view
 }
 
+export async function adoptProgramRun(
+  patchId: string,
+  nodeId: string,
+  programRunId: string,
+  send?: PatchTransport,
+): Promise<PatchView> {
+  if (!send)
+    return runPatchWrite((bound) =>
+      adoptProgramRun(patchId, nodeId, programRunId, bound),
+    )
+  return answerOf(
+    await send({
+      action: 'adopt_program_run',
+      patch_id: patchId,
+      node_id: nodeId,
+      program_run_id: programRunId,
+    }),
+    'patch',
+  ).view
+}
+
 export function runOf(response: PatchResponse): RunView {
   return answerOf(response, 'run').run
 }

@@ -52,6 +52,7 @@ import { ModelStand } from './model-stand'
 import { PartStand } from './part-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
 import type { Mark } from './node-state'
+import { NodeProgramApproval } from './node-program-approval'
 import { ParamControl } from './param-widgets'
 
 export type PatchFlowNode = FlowNode<{ nodeId: string; label: string }, 'patch'>
@@ -68,6 +69,8 @@ const EFFECT_HINT: Record<Effect, string | undefined> = {
 
 const MARK_DOT: Record<Mark, string> = {
   running: 'bg-primary animate-pulse',
+  awaiting_approval: 'bg-sky-500/85',
+  parked: 'bg-amber-500/85',
   done: 'bg-emerald-500/85',
   stale: 'border border-ink-faint bg-transparent',
   waiting: 'bg-amber-500/85',
@@ -503,6 +506,7 @@ function StepFace({
   const patch = usePatch((state) => state.view?.patch)
   const status = usePatch((state) => state.view?.status[nodeId])
   const lastRun = usePatch((state) => state.lastRun[nodeId])
+  const pendingProgram = usePatch((state) => state.pendingPrograms[nodeId])
   const running = usePatch((state) => nodeId in state.running)
   const diagnostics = usePatch((state) => state.view?.diagnostics)
   const wiring = useConnection((connection) => connection.inProgress)
@@ -536,7 +540,15 @@ function StepFace({
     return other.label || store.getState().specFor(other.op)?.title || other.op
   }
   const look = spec
-    ? nodeLook({ nodeId, patch, status, lastRun, running, titleOf })
+    ? nodeLook({
+        nodeId,
+        patch,
+        status,
+        lastRun,
+        pendingProgram,
+        running,
+        titleOf,
+      })
     : {
         mark: 'failed' as const,
         message: 'This transformer is not available here',
@@ -698,9 +710,15 @@ function StepFace({
         </div>
       )}
 
-      {(look.message || notes.length > 0 || conversions.length > 0) && (
+      {pendingProgram && status?.freshness !== 'current' && (
+        <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
+      )}
+
+      {((!pendingProgram && look.message) ||
+        notes.length > 0 ||
+        conversions.length > 0) && (
         <div className="td-part flex flex-col gap-0.5 px-4 py-2 text-[11px] leading-snug">
-          {look.message && (
+          {!pendingProgram && look.message && (
             <p
               role={look.mark === 'failed' ? 'alert' : undefined}
               className={

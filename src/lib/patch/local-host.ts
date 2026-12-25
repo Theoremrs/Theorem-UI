@@ -1055,6 +1055,72 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
         job.cancel.cancelled = true
         return { result: 'run', run: runView(request.run_id, job, 0) }
       }
+      case 'adopt_program_run': {
+        const stored = patches.get(request.patch_id)
+        if (!stored) return notFound(request.patch_id)
+        const node = stored.patch.nodes.find((n) => n.id === request.node_id)
+        if (!node)
+          return refused(
+            'not_found',
+            `No node \`${request.node_id}\` exists on canvas \`${request.patch_id}\``,
+          )
+        const ops = operators()
+        const op = ops.get(node.op)
+        if (!op)
+          return refused(
+            'unknown_operator',
+            `Nothing called \`${node.op}\` is available here`,
+          )
+        // Resolve upstream current outputs so the computed input key matches status().
+        const current = new Map<string, Outputs>()
+        for (const level of order(
+          stored.patch,
+          upstreamOf(stored.patch, node.id),
+        )) {
+          for (const id of level) {
+            if (id === node.id) continue
+            const candidate = stored.patch.nodes.find((n) => n.id === id)
+            const candidateOp = candidate ? ops.get(candidate.op) : undefined
+            if (!candidate || !candidateOp) continue
+            const g = gather(stored.patch, candidate, candidateOp.spec, (src) =>
+              current.get(src),
+            )
+            const cached = cache.get(g.key)
+            if (cached) {
+              current.set(id, cached)
+            } else if (candidate.op === 'input') {
+              const out = { out: itemsOf(candidate.params?.items) }
+              cache.set(g.key, out)
+              remembered.set(id, { key: g.key, outputs: out })
+              current.set(id, out)
+            }
+          }
+        }
+        const gathered = gather(stored.patch, node, op.spec, (src) =>
+          current.get(src),
+        )
+        const portName = op.spec.outputs[0]?.name ?? 'out'
+        const adopted: Item = {
+          kind: 'image/png',
+          body: {
+            at: 'ref',
+            uri: `asset:sha256:${request.program_run_id}`,
+            digest: `sha256:${request.program_run_id}`,
+            bytes: 1024,
+          },
+          meta: {
+            contentUrl: `/api/media/v1/assets/${encodeURIComponent(`asset:sha256:${request.program_run_id}`)}`,
+            mediaType: 'image/png',
+            width: 512,
+            height: 512,
+            programRunId: request.program_run_id,
+          },
+        }
+        const outputs: Outputs = { [portName]: [adopted] }
+        cache.set(gathered.key, outputs)
+        remembered.set(node.id, { key: gathered.key, outputs })
+        return { result: 'patch', view: view(stored) }
+      }
     }
   }
 

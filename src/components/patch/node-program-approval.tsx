@@ -1,0 +1,529 @@
+// SOURCING: @tanstack/react-query, coss Alert / Badge / Popover, ui Button,
+// components/program EffectQuotes & RunSettlement, and lib/program/* (approveProposal,
+// issueGrant, startDetachedRun, followRunEvents, runResult, cancelRun, resumeRun).
+// Renders custody-governed media execution (quote, approval, grants, live SSE follow,
+// adoption into PatchStore, cancel, resume, and effect settlement) directly inside a
+// canvas block so users never leave the canvas to approve or recover a media run.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  Clock,
+  Loader2,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/coss/alert'
+import { Badge } from '@/components/coss/badge'
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@/components/coss/popover'
+import { EffectQuotes, dollars } from '@/components/program/effect-quotes'
+import {
+  CancelNotice,
+  RunSettlement,
+} from '@/components/program/run-settlement'
+import { Button } from '@/components/ui/button'
+import { usePatchStore } from '@/lib/patch/store'
+import type { PendingProgramRun } from '@/lib/patch/types'
+import {
+  cancelRun,
+  issueGrant,
+  loadProgram,
+  programAuthorization,
+  programKeys,
+  resumeRun,
+  runPointer,
+  runResult,
+} from '@/lib/program/api'
+import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
+import {
+  authorizationFrom,
+  followRunEvents,
+  startDetachedRun,
+} from '@/lib/program/run'
+import type { LiveRunEvent } from '@/lib/program/store'
+import { describeError } from '@/lib/theorem/client'
+
+const POLL_MS = 1200
+const EVENTS_SHOWN = 3
+const GRANT_HOURS = 24
+const GRANT_RUNS = 5
+
+function useFollowProgramRun(runId: string | undefined, active: boolean) {
+  const client = useQueryClient()
+  const [seen, setSeen] = useState<{
+    runId?: string
+    events: Array<LiveRunEvent>
+  }>({ events: [] })
+
+  useEffect(() => {
+    if (!runId || !active) return
+    const controller = new AbortController()
+    void followRunEvents(runId, controller.signal, (event) => {
+      setSeen((held) => {
+        const events = held.runId === runId ? held.events : []
+        const last = events.at(-1)
+        return last && event.sequence <= last.sequence
+          ? held
+          : { runId, events: [...events, event] }
+      })
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          void client.invalidateQueries({ queryKey: programKeys.result(runId) })
+        }
+      })
+    return () => controller.abort()
+  }, [runId, active, client])
+
+  return seen.runId === runId ? seen.events : []
+}
+
+export function NodeProgramApproval({
+  patchNodeId,
+  pending,
+}: {
+  patchNodeId: string
+  pending: PendingProgramRun
+}) {
+  const store = usePatchStore()
+  const client = useQueryClient()
+  const [startedRunId, setStartedRunId] = useState<string | undefined>()
+  const [grantOpen, setGrantOpen] = useState(false)
+  const [adoptError, setAdoptError] = useState<string | undefined>()
+  const adoptedRunRef = useRef<string | undefined>(undefined)
+
+  const saved = useQuery({
+    queryKey: programKeys.load(pending.nodeId),
+    queryFn: () => loadProgram(pending.nodeId),
+    retry: false,
+  })
+
+  const runId = pending.runId ?? startedRunId ?? runPointer(saved.data)
+
+  const result = useQuery({
+    queryKey: programKeys.result(runId),
+    queryFn: () => runResult(runId!),
+    enabled: Boolean(runId),
+    retry: false,
+    refetchInterval: (query) =>
+      isLiveRun(query.state.data?.status) ? POLL_MS : false,
+  })
+
+  const status = result.data?.status
+  const live =
+    isLiveRun(status) || Boolean(runId && !result.data && !result.error)
+  const events = useFollowProgramRun(runId, live)
+
+  // Keep store's pending state synchronized with live/parked transitions for reload recovery.
+  useEffect(() => {
+    if (!runId) return
+    const nextState: PendingProgramRun['state'] | undefined =
+      status === 'parked'
+        ? 'parked'
+        : isLiveRun(status)
+          ? 'running'
+          : undefined
+    if (
+      nextState &&
+      (pending.state !== nextState || pending.runId !== runId)
+    ) {
+      store.getState().setPendingProgram(patchNodeId, {
+        ...pending,
+        state: nextState,
+        runId,
+      })
+    }
+  }, [patchNodeId, pending, runId, status, store])
+
+  // Automatically adopt finished program runs back into the canvas block cache.
+  useEffect(() => {
+    if (
+      !runId ||
+      status !== 'finished' ||
+      adoptedRunRef.current === runId
+    ) {
+      return
+    }
+    adoptedRunRef.current = runId
+    void store
+      .getState()
+      .adoptProgramRun(patchNodeId, runId)
+      .then((view) => {
+        if (view) {
+          setAdoptError(undefined)
+        } else {
+          adoptedRunRef.current = undefined
+          setAdoptError(
+            store.getState().error ??
+              'Could not load the finished image onto this block.',
+          )
+        }
+      })
+  }, [patchNodeId, runId, status, store])
+
+  const totalQuoteMicroUsd = useMemo(
+    () =>
+      pending.effects.reduce(
+        (sum, quote) => sum + (quote.maxCostMicroUsd ?? 0),
+        0,
+      ),
+    [pending.effects],
+  )
+  const suggestedGrantMicroUsd = Math.max(
+    100_000,
+    totalQuoteMicroUsd * GRANT_RUNS,
+  )
+
+  const launchApprovedRun = async () => {
+    const loaded = saved.data ?? (await loadProgram(pending.nodeId))
+    const program = loaded.program
+    const authorization =
+      (await programAuthorization(program)) ??
+      (await authorizationFrom(pending.proposalId!).catch(async (error) => {
+        const held = await programAuthorization(program)
+        if (!held) throw error
+        return held
+      }))
+    const id = await startDetachedRun(
+      program,
+      authorization,
+      {
+        invocation_id: `patch:${patchNodeId}:${pending.programId}`,
+        pinned_nodes: loaded.layout?.pins ?? {},
+        tweaks: {},
+      },
+      pending.nodeId,
+    )
+    setStartedRunId(id)
+    store.getState().setPendingProgram(patchNodeId, {
+      ...pending,
+      state: 'started',
+      runId: id,
+    })
+    return id
+  }
+
+  const approve = useMutation({
+    mutationFn: launchApprovedRun,
+    onSettled: () => {
+      void client.invalidateQueries({
+        queryKey: programKeys.load(pending.nodeId),
+      })
+    },
+  })
+
+  const grantAndRun = useMutation({
+    mutationFn: async () => {
+      await issueGrant({
+        proposalId: pending.proposalId!,
+        maximumFrequency: GRANT_RUNS,
+        maximumCostMicroUsd: suggestedGrantMicroUsd,
+        expiresAtMs: Date.now() + GRANT_HOURS * 60 * 60 * 1000,
+      })
+      setGrantOpen(false)
+      return launchApprovedRun()
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: programKeys.grants() })
+      void client.invalidateQueries({
+        queryKey: programKeys.load(pending.nodeId),
+      })
+    },
+  })
+
+  const cancel = useMutation({
+    mutationFn: cancelRun,
+    onSettled: (_answer, _error, id) => {
+      void client.invalidateQueries({ queryKey: programKeys.result(id) })
+    },
+  })
+
+  const awaiting = !runId && pending.state === 'awaiting_approval'
+  const failed = isFailedRun(status)
+  const parked = status === 'parked' || pending.state === 'parked'
+  const variant = failed
+    ? 'error'
+    : parked
+      ? 'warning'
+      : awaiting
+        ? 'info'
+        : 'default'
+
+  const dismiss = () => {
+    store.getState().setPendingProgram(patchNodeId, undefined)
+  }
+
+  return (
+    <div
+      data-slot="node-program-approval"
+      data-state={status ?? pending.state}
+      className="nodrag nowheel td-part px-3 py-2.5 text-xs"
+    >
+      <Alert variant={variant} className="gap-y-2 rounded-md px-2.5 py-2 text-xs">
+        {failed ? (
+          <XCircle aria-hidden="true" className="size-3.5" />
+        ) : parked ? (
+          <AlertTriangle aria-hidden="true" className="size-3.5" />
+        ) : live ? (
+          <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+        ) : (
+          <Clock aria-hidden="true" className="size-3.5" />
+        )}
+
+        <AlertTitle className="flex items-center justify-between gap-2 text-xs">
+          <span>
+            {awaiting
+              ? 'Approval needed'
+              : live
+                ? 'Running media block'
+                : parked
+                  ? 'Confirmation needed'
+                  : failed
+                    ? 'Run did not finish'
+                    : status === 'finished'
+                      ? 'Saving result…'
+                      : pending.name}
+          </span>
+          <Badge
+            size="sm"
+            variant={
+              failed
+                ? 'error'
+                : parked
+                  ? 'warning'
+                  : live
+                    ? 'info'
+                    : 'secondary'
+            }
+          >
+            {awaiting
+              ? 'Quote ready'
+              : (status ?? pending.state).replaceAll('_', ' ')}
+          </Badge>
+        </AlertTitle>
+
+        <AlertDescription className="gap-2 text-[11px] leading-snug text-ink-muted">
+          {(awaiting || (live && !result.data?.outputs.length)) && (
+            <EffectQuotes
+              quotes={pending.effects}
+              quoted={
+                saved.data && saved.data.content_id === pending.programId
+                  ? { program: saved.data.program }
+                  : undefined
+              }
+            />
+          )}
+
+          {awaiting && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <Button
+                type="button"
+                size="xs"
+                className="min-h-7"
+                disabled={
+                  !pending.proposalId ||
+                  approve.isPending ||
+                  grantAndRun.isPending
+                }
+                onClick={() => approve.mutate()}
+              >
+                {approve.isPending ? 'Starting…' : 'Approve and run'}
+              </Button>
+              {pending.proposalId && (
+                <Popover open={grantOpen} onOpenChange={setGrantOpen}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        className="min-h-7 gap-1"
+                        disabled={approve.isPending || grantAndRun.isPending}
+                      />
+                    }
+                  >
+                    <ShieldCheck aria-hidden="true" className="size-3" />
+                    Auto-approve…
+                  </PopoverTrigger>
+                  <PopoverPopup
+                    align="start"
+                    className="nodrag nowheel w-64 p-3 text-xs"
+                  >
+                    <div className="flex flex-col gap-2">
+                      <p className="font-medium text-ink">
+                        Allow similar runs for {GRANT_HOURS}h
+                      </p>
+                      <p className="text-[11px] text-ink-muted">
+                        Issues a person-signed grant for up to {GRANT_RUNS} runs
+                        (max {dollars(suggestedGrantMicroUsd)} total) so repeat
+                        iterations start immediately.
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          className="min-h-7"
+                          disabled={grantAndRun.isPending}
+                          onClick={() => grantAndRun.mutate()}
+                        >
+                          {grantAndRun.isPending
+                            ? 'Granting…'
+                            : `Grant ${GRANT_RUNS} runs & start`}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="min-h-7"
+                          onClick={() => setGrantOpen(false)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  </PopoverPopup>
+                </Popover>
+              )}
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="min-h-7"
+                onClick={dismiss}
+              >
+                Dismiss
+              </Button>
+            </div>
+          )}
+
+          {live && runId && (
+            <div className="flex flex-col gap-1.5">
+              <p role="status">
+                Running in Theorem. Reloading will pick this run back up.
+              </p>
+              {events.length > 0 && (
+                <ol
+                  aria-label="Run progress"
+                  className="flex flex-col gap-0.5 text-[11px]"
+                >
+                  {events.slice(-EVENTS_SHOWN).map((event) => (
+                    <li key={event.sequence}>
+                      {event.node_id} {event.kind.replaceAll('_', ' ')}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  className="min-h-7"
+                  disabled={cancel.isPending}
+                  onClick={() => cancel.mutate(runId)}
+                >
+                  {cancel.isPending ? 'Cancelling…' : 'Cancel run'}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {cancel.variables === runId && (
+            <CancelNotice answer={cancel.data} status={status} />
+          )}
+
+          {result.data && (
+            <RunSettlement
+              result={result.data}
+              onResume={() =>
+                resumeRun(result.data.run_id).then(() =>
+                  client.invalidateQueries({
+                    queryKey: programKeys.result(result.data.run_id),
+                  }),
+                )
+              }
+            />
+          )}
+
+          {failed && result.data?.settlement?.code !== 'effect_resolved' && (
+            <div className="flex flex-col gap-1.5">
+              <p role="alert" className="break-words text-destructive">
+                {result.data?.settlement?.message ??
+                  result.data?.settlement?.code ??
+                  `The run ended ${status}.`}
+              </p>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="min-h-7 self-start"
+                onClick={dismiss}
+              >
+                Dismiss
+              </Button>
+            </div>
+          )}
+
+          {approve.error && (
+            <p role="alert" className="break-words text-destructive">
+              {describeError(approve.error)}
+            </p>
+          )}
+          {grantAndRun.error && (
+            <p role="alert" className="break-words text-destructive">
+              {describeError(grantAndRun.error)}
+            </p>
+          )}
+          {cancel.error && (
+            <p role="alert" className="break-words text-destructive">
+              {describeError(cancel.error)}
+            </p>
+          )}
+          {result.error && (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="break-words text-destructive">
+                Could not check run status. {describeError(result.error)}
+              </p>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="min-h-7 self-start"
+                onClick={() => void result.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {adoptError && (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="break-words text-destructive">
+                {adoptError}
+              </p>
+              {runId && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="min-h-7 self-start"
+                  onClick={() => {
+                    adoptedRunRef.current = undefined
+                    setAdoptError(undefined)
+                    void store.getState().adoptProgramRun(patchNodeId, runId)
+                  }}
+                >
+                  Retry loading result
+                </Button>
+              )}
+            </div>
+          )}
+        </AlertDescription>
+      </Alert>
+    </div>
+  )
+}

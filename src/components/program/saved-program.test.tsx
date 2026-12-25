@@ -52,5 +52,7 @@ test('the saved graph shows the original nodes and connections without an editor
   expect(html).toContain('Read only')
   expect(html).toContain('a.rows → b.input')
   expect(html).toContain('Saved definition and layout')
+  expect(html).toContain('Open in editor')
+  expect(html).toContain('/spaces?mediaGraph=graph%3A42')
   expect(html).not.toContain('contenteditable="true"')
 })
