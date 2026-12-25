@@ -309,6 +309,92 @@ describe('paste over a range or marked blocks with nested blocks', () => {
     expect(blockView(d2.session.doc, 'H2').trashed).toBe(false)
   })
 
+  test('section slice: deleteAcross and pasteAcross touching root heading preserve heading text and keep body edits inside slice', () => {
+    const mk = () =>
+      pageOf(
+        [
+          { id: 'BEFORE', text: 'before' },
+          { id: 'H', kind: 'heading', text: 'Alpha Section', attrs: { level: 2 } },
+          { id: 'P1', text: 'one' },
+          { id: 'P2', text: 'two' },
+          { id: 'H2', kind: 'heading', text: 'Beta Section', attrs: { level: 2 } },
+        ],
+        { kind: 'section', headingBlockId: 'H' },
+      )
+
+    // 1. deleteAcross blocks ['H', 'P1']: H preserves 'Alpha Section', P1 trashed, anchor lands on P2 (editable body)
+    const d1 = mk()
+    const r1 = deleteAcross(d1.doc, { kind: 'blocks', ids: ['H', 'P1'] })
+    expect('error' in r1).toBe(false)
+    if (!('error' in r1)) expect(r1).toEqual({ anchor: 'P2', offset: 0 })
+    expect(blockView(d1.session.doc, 'H')).toMatchObject({ kind: 'heading', text: 'Alpha Section', trashed: false })
+    expect(blockView(d1.session.doc, 'P1').trashed).toBe(true)
+    expect(blockView(d1.session.doc, 'P2').trashed).toBe(false)
+    expect(d1.session.undo()).toBe(true)
+    expect(blockView(d1.session.doc, 'P1').trashed).toBe(false)
+
+    // 2. deleteAcross range H:2 -> P1:2: H preserves 'Alpha Section', P1 keeps 'e' (no join into locked heading)
+    const d2 = mk()
+    const r2 = deleteAcross(d2.doc, { kind: 'range', from: { blockId: 'H', offset: 2 }, to: { blockId: 'P1', offset: 2 } })
+    expect('error' in r2).toBe(false)
+    if (!('error' in r2)) expect(r2).toEqual({ anchor: 'P1', offset: 0 })
+    expect(blockView(d2.session.doc, 'H')).toMatchObject({ kind: 'heading', text: 'Alpha Section', trashed: false })
+    expect(blockView(d2.session.doc, 'P1').text).toBe('e')
+
+    // 3. deleteAcross range H:0 -> P1:3 (emptying P1): H preserves 'Alpha Section', P1 trashed, anchor lands on P2
+    const d3 = mk()
+    const r3 = deleteAcross(d3.doc, { kind: 'range', from: { blockId: 'H', offset: 0 }, to: { blockId: 'P1', offset: 3 } })
+    expect('error' in r3).toBe(false)
+    if (!('error' in r3)) expect(r3).toEqual({ anchor: 'P2', offset: 0 })
+    expect(blockView(d3.session.doc, 'H').text).toBe('Alpha Section')
+    expect(blockView(d3.session.doc, 'P1').trashed).toBe(true)
+
+    // 4. pasteAcross blocks ['H', 'P1'] with [X]: H preserves 'Alpha Section', P1 replaced by X
+    const d4 = mk()
+    const r4 = pasteAcross(d4.doc, { kind: 'blocks', ids: ['H', 'P1'] }, [line('X')])
+    expect('error' in r4).toBe(false)
+    expect(blockView(d4.session.doc, 'H').text).toBe('Alpha Section')
+    expect(blockView(d4.session.doc, 'P1').trashed).toBe(true)
+    expect(sectionBlocks(d4.session.doc, 'H').map((id) => blockView(d4.session.doc, id).text)).toEqual([
+      'Alpha Section',
+      'X',
+      'two',
+    ])
+
+    // 5. pasteAcross range H:2 -> P1:2 with loneLine [X]: does NOT join into H, keeps 'Alpha Section', inserts X before P1 tail 'e'
+    const d5 = mk()
+    const r5 = pasteAcross(
+      d5.doc,
+      { kind: 'range', from: { blockId: 'H', offset: 2 }, to: { blockId: 'P1', offset: 2 } },
+      [line('X')],
+    )
+    expect('error' in r5).toBe(false)
+    expect(blockView(d5.session.doc, 'H').text).toBe('Alpha Section')
+    expect(sectionBlocks(d5.session.doc, 'H').map((id) => blockView(d5.session.doc, id).text)).toEqual([
+      'Alpha Section',
+      'X',
+      'e',
+      'two',
+    ])
+
+    // 6. pasteAcross range H:0 -> P1:3 (emptying P1) with [X, Y]
+    const d6 = mk()
+    const r6 = pasteAcross(
+      d6.doc,
+      { kind: 'range', from: { blockId: 'H', offset: 0 }, to: { blockId: 'P1', offset: 3 } },
+      [line('X'), line('Y')],
+    )
+    expect('error' in r6).toBe(false)
+    expect(blockView(d6.session.doc, 'H').text).toBe('Alpha Section')
+    expect(blockView(d6.session.doc, 'P1').trashed).toBe(true)
+    expect(sectionBlocks(d6.session.doc, 'H').map((id) => blockView(d6.session.doc, id).text)).toEqual([
+      'Alpha Section',
+      'X',
+      'Y',
+      'two',
+    ])
+  })
+
   test('4-level deep tree: pasteAcross/deleteAcross preserve unselected descendants in order and report exact anchor', () => {
     const deep: Tree[] = [
       { id: 'A', text: 'alpha' },

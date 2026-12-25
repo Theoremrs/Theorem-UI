@@ -104,6 +104,10 @@ function liveOrder(session: PageSession): string[] {
     .filter((id) => !blockView(page, id).trashed && (allowed === null || allowed.has(id)))
 }
 
+function sectionRootOf(session: PageSession): string | null {
+  return sliceOf(session)?.kind === 'section' ? protectedRootOf(session) : null
+}
+
 /**
  * Takes the blocks `ids` (in reading order) out of the page. A block that holds blocks nobody selected leaves them
  * standing: they move to the place it held, at its own depth, in their own order. A trashed block takes everything
@@ -118,13 +122,14 @@ export function takeOut(
   keep?: readonly string[],
 ): void {
   const protectedRoot = protectedRootOf(session)
+  const isSectionSlice = sliceOf(session)?.kind === 'section'
   const skip = new Set(keep ?? [])
   let anchor = after ?? null
   for (const id of [...ids].reverse()) {
     const view = blockView(session.doc, id)
     if (view.trashed) continue
     if (id === protectedRoot) {
-      if (view.text.length > 0) session.deleteText(id, 0, view.text.length)
+      if (!isSectionSlice && view.text.length > 0) session.deleteText(id, 0, view.text.length)
       continue
     }
     const children = outline(session.doc).ordered
@@ -188,7 +193,9 @@ export function pasteAcross(
     const lastView = blockView(session.doc, to.blockId)
     const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
     takeOut(session, between)
-    const firstText = doc.capabilities.kinds.get(first.kind)?.textBearing === true
+    const sectionRoot = sectionRootOf(session)
+    const keepFirst = from.blockId === sectionRoot
+    const firstText = !keepFirst && doc.capabilities.kinds.get(first.kind)?.textBearing === true
     const lastText = doc.capabilities.kinds.get(lastView.kind)?.textBearing === true
     const at = firstText ? Math.min(from.offset, first.text.length) : first.text.length
     if (firstText && first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
@@ -217,10 +224,12 @@ export function pasteAcross(
       after: nestedEnd ? null : from.blockId,
     })
     // Deepest end first (`to` before `from`), promoting unselected nested children before trashing any emptied end.
-    for (const id of [to.blockId, from.blockId]) {
+    for (const id of keepFirst ? [to.blockId] : [to.blockId, from.blockId]) {
       if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) takeOut(session, [id])
     }
-    last = created.at(-1) ?? from.blockId
+    last =
+      created.at(-1) ??
+      (keepFirst && !blockView(session.doc, to.blockId).trashed ? to.blockId : from.blockId)
   })
   return result.status === 'refused'
     ? { error: result.message }
@@ -238,6 +247,7 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
   let offset = 0
   const result = doc.owner.edit('delete blocks', (session) => {
     const order = liveOrder(session)
+    const sectionRoot = sectionRootOf(session)
     if (across.kind === 'blocks') {
       const marked = order.map((id, at) => (across.ids.includes(id) ? at : -1)).filter((at) => at >= 0)
       if (marked.length === 0) return
@@ -249,7 +259,11 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
         anchor = null
         offset = 0
       } else if (firstAt < remaining.length) {
-        anchor = remaining[firstAt]!
+        const candidate = remaining[firstAt]!
+        anchor =
+          candidate === sectionRoot
+            ? (remaining.find((id) => id !== sectionRoot) ?? candidate)
+            : candidate
         offset = 0
       } else {
         const prev = remaining.at(-1)!
@@ -265,7 +279,8 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
     const lastView = blockView(session.doc, to.blockId)
     const between = order.slice(order.indexOf(from.blockId) + 1, order.indexOf(to.blockId))
     takeOut(session, between)
-    const firstText = doc.capabilities.kinds.get(first.kind)?.textBearing === true
+    const keepFirst = from.blockId === sectionRoot
+    const firstText = !keepFirst && doc.capabilities.kinds.get(first.kind)?.textBearing === true
     const lastText = doc.capabilities.kinds.get(lastView.kind)?.textBearing === true
     const at = firstText ? Math.min(from.offset, first.text.length) : first.text.length
     if (firstText && first.text.length > at) session.deleteText(from.blockId, at, first.text.length - at)
@@ -277,12 +292,19 @@ export function deleteAcross(doc: NotePageDocument, across: Across): Placed {
       offset = at
       return
     }
-    for (const id of [to.blockId, from.blockId]) {
+    for (const id of keepFirst ? [to.blockId] : [to.blockId, from.blockId]) {
       if (isEmptyTextLine(doc.capabilities, blockView(session.doc, id))) takeOut(session, [id])
     }
     const remaining = liveOrder(session)
-    anchor = !blockView(session.doc, from.blockId).trashed ? from.blockId : (remaining[0] ?? null)
-    offset = anchor === from.blockId ? at : 0
+    if (keepFirst) {
+      anchor = !blockView(session.doc, to.blockId).trashed
+        ? to.blockId
+        : (remaining.find((id) => id !== sectionRoot) ?? sectionRoot)
+      offset = 0
+    } else {
+      anchor = !blockView(session.doc, from.blockId).trashed ? from.blockId : (remaining[0] ?? null)
+      offset = anchor === from.blockId ? at : 0
+    }
   })
   return result.status === 'refused' ? { error: result.message } : { anchor, offset }
 }
