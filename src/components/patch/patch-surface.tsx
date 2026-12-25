@@ -28,7 +28,14 @@ export function PatchSurface({
   send?: PatchTransport
 }) {
   // One store per mounted canvas; Spaces mounts a new surface for each canvas id.
-  const store = useMemo(() => createPatchStore(send ? { send } : {}), [send])
+  const store = useMemo(
+    () =>
+      createPatchStore({
+        ...(send ? { send } : {}),
+        autoEvalPure: true,
+      }),
+    [send],
+  )
   const loading = useStore(store, (state) => state.loading)
   const loaded = useStore(store, (state) => state.view !== undefined)
   const error = useStore(store, (state) => state.error)

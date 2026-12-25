@@ -14,10 +14,12 @@ import type { OpenPatchTransport, PatchAuthority, PatchTransport } from './api'
 import { applyEdits, diffEdits, invertEdits } from './edit'
 import type {
   Force,
+  Item,
   JsonValue,
   NodeRun,
   NodeStatus,
   OperatorSpec,
+  Outputs,
   Patch,
   PatchEdit,
   PatchView,
@@ -36,6 +38,14 @@ export type RunTrack = {
   done: boolean
 }
 
+export type OutputHistoryEntry = {
+  id: string
+  createdAt: number
+  modelId?: string
+  summary?: string
+  items: Array<Item>
+}
+
 export type PatchState = {
   patchId?: string
   /** What is drawn: the host's last view with unconfirmed edits applied. */
@@ -51,6 +61,8 @@ export type PatchState = {
   lastRun: Record<string, NodeRun>
   /** Custody-governed media program runs pending approval, active, or parked per patch node. */
   pendingPrograms: Record<string, PendingProgramRun>
+  /** Up to 8 recent output snapshots per node across runs/model switches. */
+  outputHistory: Record<string, Array<OutputHistoryEntry>>
   undoStack: Array<Action>
   redoStack: Array<Action>
   error?: string
@@ -75,6 +87,8 @@ export type PatchState = {
     nodeId: string,
     programRunId: string,
   ) => Promise<PatchView | undefined>
+  /** Preview a recorded output snapshot on a block without losing current history. */
+  previewHistoryEntry: (nodeId: string, entryId: string) => void
   /** Resolves when every edit has been answered. */
   settled: () => Promise<void>
   /** Wait for admitted edits and reject if any were refused. */
@@ -101,6 +115,38 @@ export type PatchStoreOptions = {
   send?: PatchTransport
   /** Milliseconds between run polls. */
   pollMs?: number
+  /** Automatically re-evaluate cheap deterministic (`effect: 'pure'`) downstream blocks after edits. */
+  autoEvalPure?: boolean
+}
+
+const MAX_HISTORY_PER_NODE = 8
+
+function outputItemsFrom(outputs: Outputs | undefined): Array<Item> {
+  if (!outputs) return []
+  const first = Object.values(outputs).find((bundle) => bundle.length > 0)
+  return first ? structuredClone(first) : []
+}
+
+function appendHistory(
+  history: Record<string, Array<OutputHistoryEntry>>,
+  nodeId: string,
+  items: Array<Item>,
+  modelId?: string,
+): Record<string, Array<OutputHistoryEntry>> {
+  if (items.length === 0) return history
+  const existing = history[nodeId] ?? []
+  const sig = JSON.stringify(items)
+  if (existing[0] && JSON.stringify(existing[0].items) === sig) return history
+  const entry: OutputHistoryEntry = {
+    id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: Date.now(),
+    ...(modelId ? { modelId } : {}),
+    items,
+  }
+  return {
+    ...history,
+    [nodeId]: [entry, ...existing].slice(0, MAX_HISTORY_PER_NODE),
+  }
 }
 
 const describe = (error: unknown) =>
@@ -288,6 +334,7 @@ function transientPollFailure(error: unknown): boolean {
 export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const send = options.send ?? sendPatch
   const pollMs = options.pollMs ?? 400
+  const autoEvalPure = options.autoEvalPure === true
   let inflight = false
   let disposed = false
   let generation = 0
@@ -478,9 +525,40 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           )
         }
         const view = answerOf(answer, 'patch').view
+        const priorPatch = confirmed.patch
         set({ pending: get().pending.slice(1) })
         adopt(view, 'write')
         if (saveError) recheckUndoAfterFailure(view)
+        if (autoEvalPure && get().pending.length === 0) {
+          const changed = affectedNodes(priorPatch, view.patch)
+          for (const nodeId of changed) {
+            const node = view.patch.nodes.find((n) => n.id === nodeId)
+            const spec = node ? get().specFor(node.op) : undefined
+            if (
+              !node ||
+              node.disabled ||
+              !spec ||
+              spec.effect !== 'pure' ||
+              spec.hints?.runnable === false ||
+              spec.inputs.length === 0
+            )
+              continue
+            const status = view.status[nodeId]
+            if (status?.freshness === 'current') continue
+            // Only auto-evaluate pure blocks when no paid upstream is required to run.
+            const hasPaidUpstream = view.patch.wires.some((wire) => {
+              if (wire.to.node !== nodeId) return false
+              const up = view.patch.nodes.find((n) => n.id === wire.from.node)
+              const upSpec = up ? get().specFor(up.op) : undefined
+              return (
+                upSpec !== undefined &&
+                upSpec.effect !== 'pure' &&
+                view.status[up!.id]?.freshness !== 'current'
+              )
+            })
+            if (!hasPaidUpstream) void get().run(nodeId, 'none')
+          }
+        }
       } catch (error) {
         // Remaining history steps were computed from the optimistic history chain.
         const rest = get()
@@ -524,6 +602,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const running = { ...state.running }
       const lastRun = { ...state.lastRun }
       const pendingPrograms = { ...state.pendingPrograms }
+      let outputHistory = state.outputHistory
       let pendingChanged = false
       let view = state.view
       let confirmed = state.confirmed
@@ -578,6 +657,22 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             prior:
               earlier && earlier.status === previous ? earlier.prior : previous,
           })
+          const items = outputItemsFrom(settled.outputs)
+          if (items.length > 0 && settled.state === 'done') {
+            const node = view?.patch.nodes.find(
+              (n) => n.id === settled.node_id,
+            )
+            const modelId =
+              typeof node?.params?.model === 'string'
+                ? node.params.model
+                : undefined
+            outputHistory = appendHistory(
+              outputHistory,
+              settled.node_id,
+              items,
+              modelId,
+            )
+          }
           if (view)
             view = {
               ...view,
@@ -604,6 +699,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       set({
         running,
         lastRun,
+        outputHistory,
         ...(pendingChanged ? { pendingPrograms } : {}),
         view,
         confirmed,
@@ -819,6 +915,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       running: {},
       lastRun: {},
       pendingPrograms: {},
+      outputHistory: {},
       undoStack: [],
       redoStack: [],
       loading: false,
@@ -846,6 +943,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               redoStack: [],
               lastRun: {},
               pendingPrograms: {},
+              outputHistory: {},
             })
             return connect(opened)
           })
@@ -1052,16 +1150,29 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           writePersistedPendingPrograms(patchId, view.revision, nextPending)
           const nextLastRun = { ...get().lastRun }
           delete nextLastRun[nodeId]
+          const adoptedItems = outputItemsFrom(view.status[nodeId]?.outputs)
+          const node = view.patch.nodes.find((n) => n.id === nodeId)
+          const modelId =
+            typeof node?.params?.model === 'string'
+              ? node.params.model
+              : undefined
+          const outputHistory = appendHistory(
+            get().outputHistory,
+            nodeId,
+            adoptedItems,
+            modelId,
+          )
           set({
             pendingPrograms: nextPending,
             lastRun: nextLastRun,
+            outputHistory,
             error: undefined,
           })
           adopt(view, 'write')
           if (
             continuationTargetId &&
             continuationTargetId !== nodeId &&
-            view.patch.nodes.some((node) => node.id === continuationTargetId)
+            view.patch.nodes.some((candidate) => candidate.id === continuationTargetId)
           ) {
             void get().run(continuationTargetId, 'none')
           }
@@ -1070,6 +1181,32 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           if (current(opened)) set({ error: describe(error) })
           return undefined
         }
+      },
+
+      previewHistoryEntry(nodeId, entryId) {
+        const state = get()
+        const entry = state.outputHistory[nodeId]?.find(
+          (item) => item.id === entryId,
+        )
+        const view = state.view
+        if (!entry || !view) return
+        const spec = state.specFor(
+          view.patch.nodes.find((n) => n.id === nodeId)?.op ?? '',
+        )
+        const portName = spec?.outputs[0]?.name ?? 'out'
+        const currentStatus = view.status[nodeId] ?? { freshness: 'current' }
+        set({
+          view: {
+            ...view,
+            status: {
+              ...view.status,
+              [nodeId]: {
+                ...currentStatus,
+                outputs: { [portName]: structuredClone(entry.items) },
+              },
+            },
+          },
+        })
       },
 
       async cancel(nodeId) {

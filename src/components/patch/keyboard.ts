@@ -11,6 +11,7 @@ export type KeyAction =
   | 'copy'
   | 'paste'
   | 'palette'
+  | 'bypass'
 
 export type KeyLike = {
   key: string
@@ -37,5 +38,6 @@ export function keyAction(event: KeyLike): KeyAction | null {
   if (!mod && !event.altKey && (key === 'delete' || key === 'backspace'))
     return 'delete'
   if (!mod && !event.altKey && key === '/') return 'palette'
+  if (!mod && !event.altKey && key === 'b') return 'bypass'
   return null
 }

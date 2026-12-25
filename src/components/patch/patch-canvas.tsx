@@ -84,6 +84,7 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
+import { BlockInspector } from './block-inspector'
 import { CanvasActionsContext, askFocus, askOpen } from './canvas-actions'
 import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
@@ -95,6 +96,7 @@ import { PatchNode } from './patch-node'
 import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
+import { SelectionToolbar } from './selection-toolbar'
 import { itemForText } from './use-item-intake'
 import './network.css'
 import { CanvasGround, WorldViewContext } from './ground-grid'
@@ -257,6 +259,7 @@ function Canvas({
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set())
   const [palette, setPalette] = useState<PaletteState>()
   const [combineTarget, setCombineTarget] = useState<string>()
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const connected = useRef(false)
   const pointer = useRef<Point>({ x: 120, y: 120 })
 
@@ -878,6 +881,7 @@ function Canvas({
           next[nodeId] = { ...next[nodeId], selected: true }
           return next
         })
+        setInspectorOpen(true)
       },
     }),
     [flow, placeList, toFlow, viewId],
@@ -1137,6 +1141,22 @@ function Canvas({
           event.preventDefault()
           openPaletteAt(pointer.current.x, pointer.current.y)
           return
+        case 'bypass': {
+          if (chosen.nodes.length === 0) return
+          event.preventDefault()
+          const picked = current.nodes.filter((node) =>
+            chosen.nodes.includes(node.id),
+          )
+          const allOff = picked.every((node) => node.disabled === true)
+          edit(
+            picked.map((node): PatchEdit => ({
+              edit: 'set_disabled',
+              node_id: node.id,
+              disabled: !allOff,
+            })),
+          )
+          return
+        }
       }
     },
     [
@@ -1291,22 +1311,120 @@ function Canvas({
                   onClose={() => setPalette(undefined)}
                 />
               )}
-              {combinable.length > 1 && (
-                <div className="absolute top-3 left-1/2 z-30 -translate-x-1/2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const current = store.getState().view?.patch
-                      const combined =
-                        current && combineInputs(current, combinable, heldOf)
-                      if (combined) edit(combined.edits)
-                    }}
-                    className="rounded-md border border-separator bg-raised/95 px-2.5 py-1 text-xs font-medium text-ink shadow-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    Combine into one
-                  </button>
-                </div>
-              )}
+              {(() => {
+                const chosen = selection()
+                const selectedNodeIds = [
+                  ...new Set([...chosen.nodes, ...chosen.results]),
+                ]
+                if (selectedNodeIds.length === 0) return null
+                const singleId =
+                  selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined
+                return (
+                  <>
+                    <SelectionToolbar
+                      selectedIds={selectedNodeIds}
+                      inspectorOpen={inspectorOpen && Boolean(singleId)}
+                      onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+                      onDuplicate={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        const picked = current.nodes.filter((node) =>
+                          selectedNodeIds.includes(node.id),
+                        )
+                        const inner = current.wires.filter(
+                          (wire) =>
+                            selectedNodeIds.includes(wire.from.node) &&
+                            selectedNodeIds.includes(wire.to.node),
+                        )
+                        edit(
+                          copyNodes(
+                            current,
+                            { nodes: picked, wires: inner },
+                            { x: 40, y: 40 },
+                          ),
+                        )
+                      }}
+                      onBranchOutput={() => {
+                        if (!singleId) return
+                        const items = resultItems(status?.[singleId])
+                        if (items?.length) actions.keep(singleId, items)
+                      }}
+                      onCombineOrCompare={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        if (combinable.length > 1) {
+                          const combined = combineInputs(
+                            current,
+                            combinable,
+                            heldOf,
+                          )
+                          if (combined) return edit(combined.edits)
+                        }
+                        if (selectedNodeIds.length >= 2) {
+                          const takenNodes = new Set(
+                            current.nodes.map((n) => n.id),
+                          )
+                          const takenWires = new Set(
+                            current.wires.map((w) => w.id),
+                          )
+                          const cmpId = freshId('n', (c) => takenNodes.has(c))
+                          const anchors = current.nodes.filter((n) =>
+                            selectedNodeIds.includes(n.id),
+                          )
+                          const maxX = Math.max(
+                            ...anchors.map((n, i) => positionOf(n, i).x),
+                          )
+                          const avgY =
+                            anchors.reduce(
+                              (sum, n, i) => sum + positionOf(n, i).y,
+                              0,
+                            ) / anchors.length
+                          const wireEdits: Array<PatchEdit> = anchors.map(
+                            (n, idx) => {
+                              const wId = freshId('w', (c) => takenWires.has(c))
+                              takenWires.add(wId)
+                              return {
+                                edit: 'connect',
+                                wire: {
+                                  id: wId,
+                                  from: { node: n.id },
+                                  to: {
+                                    node: cmpId,
+                                    port: idx === 0 ? 'a' : 'b',
+                                  },
+                                  role: idx === 0 ? 'first' : 'second',
+                                  order: idx,
+                                },
+                              }
+                            },
+                          )
+                          edit([
+                            {
+                              edit: 'add_node',
+                              node: {
+                                id: cmpId,
+                                op: 'compare',
+                                params: { selected: 0, view: 'slider' },
+                                ui: {
+                                  x: Math.round(maxX + 340),
+                                  y: Math.round(avgY),
+                                },
+                              },
+                            },
+                            ...wireEdits,
+                          ])
+                        }
+                      }}
+                    />
+                    {inspectorOpen && singleId && (
+                      <BlockInspector
+                        nodeId={singleId}
+                        onClose={() => setInspectorOpen(false)}
+                      />
+                    )}
+                  </>
+                )
+              })()}
               {error && (
                 <div
                   role="status"

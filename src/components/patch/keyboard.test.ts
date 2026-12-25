@@ -22,6 +22,7 @@ describe('canvas keys', () => {
       expect(keyAction({ key: 'Delete', target })).toBeNull()
       expect(keyAction({ key: 'z', metaKey: true, target })).toBeNull()
       expect(keyAction({ key: 'd', ctrlKey: true, target })).toBeNull()
+      expect(keyAction({ key: 'b', target })).toBeNull()
     }
   })
 
@@ -48,6 +49,8 @@ describe('canvas keys', () => {
     )
     expect(keyAction({ key: 'c', metaKey: true, target: plain })).toBe('copy')
     expect(keyAction({ key: '/', target: plain })).toBe('palette')
+    expect(keyAction({ key: 'b', target: plain })).toBe('bypass')
+    expect(keyAction({ key: 'B', target: plain })).toBe('bypass')
     expect(keyAction({ key: 'Enter', target: plain })).toBeNull()
   })
 })

@@ -11,11 +11,15 @@ import {
   NodeResizeControl,
   Position,
   useConnection,
+  useStore as useFlowStore,
   useUpdateNodeInternals,
 } from '@xyflow/react'
 import type { NodeProps, Node as FlowNode } from '@xyflow/react'
 import { Eye, Plus, Power, SlidersHorizontal } from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
+import { isEditableFocusTarget } from '@/components/canvas-host/shared-canvas-host'
+import { Badge } from '@/components/coss/badge'
+import { assetUrl } from '@/lib/patch/assets'
 import {
   BODY_HANDLE,
   inHandle,
@@ -44,13 +48,17 @@ import { humanize, paramFields, shownValue } from '@/lib/patch/schema'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
   Effect,
+  Item,
   JsonValue,
   Node,
   OperatorSpec,
   PortSpec,
 } from '@/lib/patch/types'
+import { zoomTierFor } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
+import { OutputHistoryStrip } from './block-inspector'
 import { useCanvasActions } from './canvas-actions'
+import { CompareFace } from './compare-node'
 import {
   ImageRoleEditor,
   IncomingRoleSummary,
@@ -356,6 +364,8 @@ function InputFace({
   const store = usePatchStore()
   const actions = useCanvasActions()
   const open = uiOf(node).open === true
+  const rawZoomTier = useFlowStore((state) => zoomTierFor(state.transform[2]))
+  const zoomTier = open ? 'focused' : rawZoomTier
   // An input is its content. Anything else it can be told is behind the settings mark.
   const others = useMemo(
     () => paramFields(spec).filter((field) => field.name !== held),
@@ -381,6 +391,7 @@ function InputFace({
       data-face="input"
       data-bare={bare ? '' : undefined}
       data-family={family}
+      data-zoom-tier={zoomTier}
       data-selected={selected || undefined}
       className={cn(
         bare ? 'td-bare' : 'td-tile',
@@ -533,6 +544,14 @@ function StepFace({
   const wiringFromNode = useConnection((connection) => connection.fromNode?.id)
   const actions = useCanvasActions()
   const open = uiOf(node).open === true
+  const rawZoomTier = useFlowStore((state) => zoomTierFor(state.transform[2]))
+  const [focusLocked, setFocusLocked] = useState(false)
+  const zoomTier = open
+    ? 'focused'
+    : focusLocked && (rawZoomTier === 'distant' || rawZoomTier === 'overview')
+      ? 'working'
+      : rawZoomTier
+  const isCompare = spec?.id === 'compare'
 
   const fields = useMemo(() => paramFields(spec), [spec])
   const essential = useMemo(() => essentialFields(spec, fields), [spec, fields])
@@ -571,14 +590,21 @@ function StepFace({
   // Closed, a block shows what it needs to be used; a setting driven by a wire stays
   // in view so the wire has somewhere to land.
   const shown = (
-    open
+    open || zoomTier === 'focused'
       ? fields
       : fields.filter(
           (field) =>
             essential.includes(field) || wiredInto.has(paramHandle(field.name)),
         )
-  ).filter((field) => !(hideModeWidget && field.name === 'mode'))
-  useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
+  ).filter(
+    (field) =>
+      !(hideModeWidget && field.name === 'mode') &&
+      !(isCompare && (field.name === 'selected' || field.name === 'view')),
+  )
+  useSocketsMoved(
+    nodeId,
+    `${open}:${zoomTier}:${shown.map((field) => field.name).join()}`,
+  )
 
   if (!patch) return null
   // The title says what kind of transformer this is; the name under it says which one.
@@ -622,6 +648,23 @@ function StepFace({
   const body = bodyHeight(inputs.length, outputs.length)
   const isDropTarget =
     wiring && inputs.length > 0 && wiringFromNode !== nodeId
+  const previewThumbUrl = (() => {
+    const outItems: Array<Item> = Object.values(look.outputs ?? {}).flat()
+    const firstImg = outItems.find((item) =>
+      item.kind.toLowerCase().startsWith('image/'),
+    )
+    if (firstImg) {
+      const contentUrl = firstImg.meta?.contentUrl
+      if (typeof contentUrl === 'string' && contentUrl) return contentUrl
+      if (firstImg.body.at === 'ref')
+        return assetUrl(firstImg.body.uri, { preview: 256 })
+    }
+    return connectedImages[0]?.thumbnailUrl
+  })()
+  const activeModelName =
+    typeof node.params?.model === 'string' && node.params.model
+      ? node.params.model.split('/').at(-1)
+      : undefined
 
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
@@ -632,9 +675,17 @@ function StepFace({
       data-node-id={nodeId}
       data-face="transformer"
       data-family={family}
+      data-zoom-tier={zoomTier}
       data-selected={selected || undefined}
       data-drop-target={isDropTarget || undefined}
       data-off={node.disabled || undefined}
+      onFocusCapture={(event) => {
+        if (isEditableFocusTarget(event.target)) setFocusLocked(true)
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setFocusLocked(false)
+      }}
       className="td-tile group/node"
     >
       {/* Universal block connection anchor: dropping anywhere on the block lands here. */}
@@ -718,13 +769,53 @@ function StepFace({
         />
       )}
 
-      {open && about && (
+      {zoomTier === 'distant' && previewThumbUrl && (
+        <div className="td-part p-1.5">
+          <img
+            src={previewThumbUrl}
+            alt={title}
+            className="h-16 w-full rounded-sm object-cover"
+          />
+        </div>
+      )}
+
+      {zoomTier === 'overview' && (
+        <div className="td-part flex flex-col gap-1.5 px-3 py-2 text-[11px] text-ink-muted">
+          {previewThumbUrl && (
+            <img
+              src={previewThumbUrl}
+              alt={title}
+              className="h-24 w-full rounded-sm object-cover"
+            />
+          )}
+          <div className="flex flex-wrap items-center gap-1">
+            {activeModelName && (
+              <Badge size="sm" variant="secondary" className="text-[10px]">
+                {activeModelName}
+              </Badge>
+            )}
+            {totalConnectedImages > 0 && (
+              <span className="tabular-nums">
+                {hasImageRolePorts(spec)
+                  ? `1 original · ${Math.max(0, totalConnectedImages - 1)} refs`
+                  : `${totalConnectedImages} ${totalConnectedImages === 1 ? 'image' : 'images'}`}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {spec && isCompare && (
+        <CompareFace node={node} spec={spec} zoomTier={zoomTier} />
+      )}
+
+      {(zoomTier === 'working' || zoomTier === 'focused') && open && about && (
         <p className="td-part px-4 py-2 text-[11px] leading-snug text-ink-faint">
           {about}
         </p>
       )}
 
-      {shown.length > 0 && (
+      {(zoomTier === 'working' || zoomTier === 'focused') && shown.length > 0 && (
         <div className="td-part flex flex-col gap-2 py-2.5">
           {shown.map((field) => {
             const driven = wiredInto.has(paramHandle(field.name))
@@ -768,20 +859,33 @@ function StepFace({
         </div>
       )}
 
-      {spec && connectedImages.length > 0 && (
-        <ImageRoleEditor node={node} spec={spec} />
-      )}
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        spec &&
+        !isCompare &&
+        connectedImages.length > 0 && (
+          <ImageRoleEditor node={node} spec={spec} />
+        )}
 
-      {spec && (
-        <IncomingRoleSummary
-          node={node}
-          spec={spec}
-          excludeWireIds={connectedImageWireIds}
-        />
-      )}
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        spec &&
+        !isCompare && (
+          <IncomingRoleSummary
+            node={node}
+            spec={spec}
+            excludeWireIds={connectedImageWireIds}
+          />
+        )}
 
-      {pendingProgram && status?.freshness !== 'current' && (
-        <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        pendingProgram &&
+        status?.freshness !== 'current' && (
+          <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
+        )}
+
+      {zoomTier === 'focused' && (
+        <div className="td-part px-3 py-2 empty:hidden">
+          <OutputHistoryStrip nodeId={nodeId} compact />
+        </div>
       )}
 
       {((!pendingProgram && look.message) ||
