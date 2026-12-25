@@ -1,0 +1,48 @@
+name: Automatic runs
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/automatic-runs.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+      - 'src/components/chat/automatic-runs*'
+      - 'src/components/chat/composer-plus.tsx'
+      - 'src/components/shell/signed-in-chat.tsx'
+      - 'src/components/ui/**'
+      - 'src/lib/theorem/automatic-runs.ts'
+      - 'src/lib/theorem/client.ts'
+      - 'src/lib/theorem/passthrough.ts'
+      - 'scripts/e2e/automatic-runs.mjs'
+      - 'scripts/e2e/automatic-runs/**'
+      - 'scripts/e2e/start-storage.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automatic-runs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Automatic runs in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build pinned output frame imports and declarations
+        run: bun run build:output-frame
+      - name: Install Chromium
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Start, watch, stop, answer, refusal and reload against a stand-in server
+        run: bun run e2e:automatic-runs

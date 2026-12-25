@@ -3,6 +3,7 @@ import { defaultDirectiveFormatter, useAuiState } from '@assistant-ui/react'
 import { Toggle } from '@base-ui/react/toggle'
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useAutomaticRunsDialog } from '@/components/chat/automatic-runs-store'
 import {
   ComposerConnections,
   connectionsServed,
@@ -32,6 +33,7 @@ import {
 import { MenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
+import { useAutomaticRunsOffered } from '@/lib/theorem/automatic-runs'
 import { skillOrigin, useCatalogEntries } from '@/lib/theorem/catalog'
 import type { SkillEntry } from '@/lib/theorem/catalog'
 import { useConnectionTools } from '@/lib/theorem/connections'
@@ -53,7 +55,7 @@ const useThreadKey = () =>
  * The composer's + button, in the owner's order: Web search, Connectors (the MCP
  * servers this conversation may use, named Connectors at the owner's request,
  * 2026-11-17), Skills (Plan, then Theorem's skills),
- * Code mode, and Manage tools,
+ * Code mode, Automatic run where Theorem offers it, and Manage tools,
  * which opens the MCP and tool settings. The modes that are on show as marks
  * beside it, so nothing on is out of sight.
  */
@@ -62,6 +64,7 @@ export function ComposerPlus() {
   // What a chosen item does once the menu has closed, handing focus on.
   const next = useRef<(() => void) | undefined>(undefined)
   const [connections, setConnections] = useState(false)
+  const automatic = useAutomaticRunsOffered()
   const web = useWebSearch((state) => state.on)
   const toggleWeb = useWebSearch((state) => state.toggle)
   const threadKey = useThreadKey()
@@ -324,6 +327,22 @@ export function ComposerPlus() {
                 Code mode
               </span>
             </MenuCheckboxItem>
+            {automatic && (
+              <MenuItem
+                onClick={() =>
+                  (next.current = () => {
+                    // The dialog gives focus back to where it was opened from.
+                    anchor.current?.focus()
+                    const dialog = useAutomaticRunsDialog.getState()
+                    dialog.show(undefined)
+                    dialog.setOpen(true)
+                  })
+                }
+              >
+                <Icon.Plan />
+                Automatic run
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuLinkItem render={<Link to="/settings/connections" />}>
               <Icon.Settings />

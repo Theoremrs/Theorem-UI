@@ -4,6 +4,7 @@ import { AgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { OrganizationAgentsDialog } from '@/components/agent/organization-agents-dialog'
 import { ArtifactLibraryPublication } from '@/components/artifacts/openui/publication'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
+import { AutomaticRunsDialog } from '@/components/chat/automatic-runs-dialog'
 import { ConversationRecipientProvider } from '@/lib/theorem/conversation-recipient'
 import { CapabilityRecordsPublication } from '@/lib/artifacts/capabilities/publication'
 import { PreferencesSync } from '@/lib/theorem/models'
@@ -55,6 +56,8 @@ export default function SignedInChat({
         {/* Mounted wherever the palette is, which opens it. */}
         <AgentProfileDialog />
         <OrganizationAgentsDialog />
+        {/* The composer's + menu opens it. */}
+        <AutomaticRunsDialog />
         <DailyHost />
         {/* One of each for every editor: a pasted link's choice and the query picker. */}
         <UrlChoice />
