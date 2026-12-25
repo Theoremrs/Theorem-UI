@@ -294,7 +294,18 @@ describe('components over a real Editor.js mount', () => {
   })
 
   test('KeyboardShortcuts does not swallow Mod+Z or formatting shortcuts targeting a nested editor', async () => {
-    mounted = await mount([paragraph('outer one'), paragraph('outer two')])
+    let outerUndoCalls = 0
+    mounted = await mount([paragraph('outer one'), paragraph('outer two')], {
+      history: {
+        state: () => ({ canUndo: true, canRedo: false }),
+        subscribe: () => () => {},
+        undo: () => {
+          outerUndoCalls += 1
+          return true
+        },
+        redo: () => true,
+      },
+    })
     await render(
       <Editorcn controller={mounted.controller}>
         <KeyboardShortcuts />
@@ -311,10 +322,12 @@ describe('components over a real Editor.js mount', () => {
     mounted.holder.querySelector('.ce-block[data-id="b1"]')!.append(nestedHolder)
 
     let innerSawUndo = false
+    let innerSawBold = false
     nestedHolder.addEventListener(
       'keydown',
       (e) => {
         if (e.key === 'z' && (e.metaKey || e.ctrlKey)) innerSawUndo = true
+        if (e.key === 'b' && (e.metaKey || e.ctrlKey)) innerSawBold = true
       },
       true,
     )
@@ -327,8 +340,35 @@ describe('components over a real Editor.js mount', () => {
       cancelable: true,
     })
     nestedEditable.dispatchEvent(ev)
+    expect(outerUndoCalls).toBe(0)
     expect(innerSawUndo).toBe(true)
     expect(ev.defaultPrevented).toBe(false)
+
+    const evB = new KeyboardEvent('keydown', {
+      key: 'b',
+      metaKey: mac,
+      ctrlKey: !mac,
+      bubbles: true,
+      cancelable: true,
+    })
+    nestedEditable.dispatchEvent(evB)
+    expect(innerSawBold).toBe(true)
+    expect(evB.defaultPrevented).toBe(false)
+
+    // Positive control: Mod+Z on the outer editor's own block invokes outer undo.
+    const outerEv = new KeyboardEvent('keydown', {
+      key: 'z',
+      metaKey: mac,
+      ctrlKey: !mac,
+      bubbles: true,
+      cancelable: true,
+    })
+    await act(async () => {
+      mounted!.input(0).dispatchEvent(outerEv)
+      await settle()
+    })
+    expect(outerEv.defaultPrevented).toBe(true)
+    expect(outerUndoCalls).toBe(1)
   })
 
   test('typing the insert trigger lists registered blocks and Enter inserts one', async () => {
