@@ -209,7 +209,7 @@ function SortableThumbCard({
       data-role={entry.isOriginal ? 'source' : 'reference'}
       data-wire-id={entry.wire.id}
       className={cn(
-        'group/thumb relative flex w-20 shrink-0 flex-col gap-1 rounded-md border border-separator bg-sheet p-1',
+        'group/thumb relative flex w-24 shrink-0 flex-col gap-1 rounded-md border border-separator bg-sheet p-1',
         entry.isOriginal && 'border-focus/80',
         isDragging && 'z-20 scale-[1.03] shadow-md',
       )}

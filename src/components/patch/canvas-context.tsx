@@ -363,7 +363,7 @@ export function CanvasContextHeader({
           onClick={() => tools?.openNodeList()}
         >
           <Plus aria-hidden="true" className="size-3" />
-          + Add block
+          Add block
         </Button>
         {busy ? (
           <Button

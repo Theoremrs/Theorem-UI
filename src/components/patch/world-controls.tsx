@@ -31,8 +31,8 @@ export function WorldViewControls({
   ]
   return (
     // The sheet's Layout button stands in the canvas's top-right corner: the row keeps
-    // to its left.
-    <Panel position="top-right" style={{ marginRight: 56 }}>
+    // to its left on desktop and hides on narrow mobile widths so it never overlaps mobile nav icons.
+    <Panel position="top-right" style={{ marginRight: 56 }} className="hidden sm:block">
       <div
         role="toolbar"
         aria-label="View"

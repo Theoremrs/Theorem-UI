@@ -10,6 +10,7 @@ import {
   Handle,
   NodeResizeControl,
   Position,
+  ResizeControlVariant,
   useConnection,
   useStore as useFlowStore,
   useUpdateNodeInternals,
@@ -75,7 +76,7 @@ import { ParamControl } from './param-widgets'
 export type PatchFlowNode = FlowNode<{ nodeId: string; label: string }, 'patch'>
 
 /** A connector: a tab on the tile's edge, in the colour of what it takes or gives. */
-export const SOCKET = 'td-socket transition-opacity'
+export const SOCKET = 'td-socket !z-10 transition-opacity'
 
 const EFFECT_HINT: Record<Effect, string | undefined> = {
   pure: undefined,
@@ -409,10 +410,11 @@ function InputFace({
         className={cn(SOCKET, '!top-4 pointer-events-none opacity-0')}
       />
       <NodeResizeControl
+        variant={ResizeControlVariant.Line}
         position="right"
         minWidth={192}
         maxWidth={960}
-        className="!w-2 !border-0 !bg-transparent"
+        className="!z-[1] !w-2 !border-0 !bg-transparent"
         onResizeEnd={(_, size) =>
           store.getState().edit([
             {
@@ -809,6 +811,12 @@ function StepFace({
         <CompareFace node={node} spec={spec} zoomTier={zoomTier} />
       )}
 
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        pendingProgram &&
+        status?.freshness !== 'current' && (
+          <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
+        )}
+
       {(zoomTier === 'working' || zoomTier === 'focused') && open && about && (
         <p className="td-part px-4 py-2 text-[11px] leading-snug text-ink-faint">
           {about}
@@ -874,12 +882,6 @@ function StepFace({
             spec={spec}
             excludeWireIds={connectedImageWireIds}
           />
-        )}
-
-      {(zoomTier === 'working' || zoomTier === 'focused') &&
-        pendingProgram &&
-        status?.freshness !== 'current' && (
-          <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
         )}
 
       {zoomTier === 'focused' && (

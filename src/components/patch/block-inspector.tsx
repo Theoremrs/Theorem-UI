@@ -21,6 +21,8 @@ import { ImageRoleEditor, resolveConnectedImageWires } from './image-role-editor
 import { NodeProgramApproval } from './node-program-approval'
 import { ParamControl } from './param-widgets'
 
+const EMPTY_HISTORY: ReadonlyArray<OutputHistoryEntry> = []
+
 function previewThumb(items: ReadonlyArray<Item>): string | undefined {
   for (const item of items) {
     if (!item.kind.toLowerCase().startsWith('image/')) continue
@@ -43,7 +45,9 @@ export function OutputHistoryStrip({
   compact?: boolean
 }) {
   const store = usePatchStore()
-  const history = usePatch((state) => state.outputHistory[nodeId] ?? [])
+  const history = usePatch(
+    (state) => state.outputHistory[nodeId] ?? EMPTY_HISTORY,
+  )
   const patch = usePatch((state) => state.view?.patch)
 
   if (history.length === 0) {

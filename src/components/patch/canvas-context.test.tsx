@@ -93,7 +93,7 @@ describe('MG-P1-04: contextual CanvasContextHeader', () => {
     await act(() => store.getState().settled())
     expect(store.getState().view?.patch.title).toBe('Lighthouses')
 
-    await click(buttonNamed('+ Add block')!)
+    await click(buttonNamed('Add block')!)
     expect(events).toEqual(['list'])
 
     await click(buttonNamed('Run')!)

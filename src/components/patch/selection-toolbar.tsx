@@ -74,7 +74,7 @@ export function SelectionToolbar({
   return (
     <div
       data-slot="selection-toolbar"
-      className="td-chrome pointer-events-auto absolute top-3 left-1/2 z-30 -translate-x-1/2"
+      className="td-chrome pointer-events-auto absolute top-14 left-1/2 z-30 max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto sm:top-3"
     >
       <Toolbar
         aria-label="Selected block actions"
@@ -195,7 +195,9 @@ export function SelectionToolbar({
                 }
               >
                 <Layers aria-hidden="true" className="size-3.5" />
-                Compare / Group
+                {selectedNodes.every((n) => n.op === 'input')
+                  ? 'Combine into one'
+                  : 'Compare / Group'}
               </TooltipTrigger>
               <TooltipPopup>Compare or combine selected blocks</TooltipPopup>
             </Tooltip>
