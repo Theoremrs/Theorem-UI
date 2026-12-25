@@ -601,7 +601,7 @@ function Row({
                         'min-h-(--appearance-navigation-min,2.25rem) h-auto w-full min-w-0 translate-x-0 font-normal data-[organize-row=also]:bg-hover',
                         nested
                           ? 'ps-6 pe-2 py-(--sidebar-row-py,2px)'
-                          : 'ps-1 pe-2 py-(--sidebar-row-py,2px)',
+                          : 'ps-2 pe-2 py-(--sidebar-row-py,2px)',
                         'relative z-[1] hover:bg-hover group-hover/thread:bg-hover group-data-[actions-open]/thread:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                         current &&
                           'bg-selected group-hover/thread:bg-selected ring-separator/60 ring-1 ring-inset',
