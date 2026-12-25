@@ -43,6 +43,7 @@ import {
 } from '@/lib/program/run'
 import { sameDocument, useProgramDoc } from '@/lib/program/store'
 import { describeError } from '@/lib/theorem/client'
+import { RunFailure } from './publish-dialog'
 import { RunOutputs } from './run-outputs'
 import { CancelNotice, RunSettlement } from './run-settlement'
 import { Choice, Json, Labeled, Section, ToolError } from './section'
@@ -252,7 +253,7 @@ export function RunRail() {
           />
         )}
         <ToolError error={cancel.error} />
-        <ToolError error={run?.failure} />
+        <RunFailure failure={run?.failure} />
       </Section>
       {external.length > 0 && program && (
         <Section title="Sends outside Theorem">
