@@ -12,6 +12,7 @@ import {
   theorem,
 } from './client'
 import { readGeneration, useGenerationDefaults } from './generation'
+import { readAccessPolicy, useAccessDefaults } from './access'
 import { isNotServed, theoremJson } from './passthrough'
 import {
   buildSyncedSidebarPrefs,
@@ -316,6 +317,8 @@ type Preferences = {
   defaultModel: string | null
   /** The response defaults; a Theorem that does not keep them sends none. */
   generation?: unknown
+  /** The access policy defaults (`webMode`, `permissionMode`); optional on older servers. */
+  access?: unknown
   /** The person's record table arrangements, by view key; sanitized by `mergeLayouts`. */
   recordLayouts?: unknown
   /** The person's sidebar customization, row layout, pins, types and collapse state. */
@@ -445,26 +448,47 @@ export function usePreferencesSync() {
             })) as unknown as Preferences,
         )
       const { defaults, onServer } = useGenerationDefaults.getState()
+      const { defaults: accessDefaults, onServer: accessOnServer } =
+        useAccessDefaults.getState()
+      const includeAccess =
+        accessOnServer !== false &&
+        (Object.keys(accessDefaults).length > 0 ||
+          'access' in base ||
+          accessOnServer === true)
+      const withOptionalFields = {
+        ...base,
+        ...(onServer === false ? {} : { generation: defaults }),
+        ...(includeAccess ? { access: accessDefaults } : {}),
+      }
       let saved: Preferences
       // A Theorem that has not held the defaults this session is not asked again.
-      if (onServer === false) {
+      if (onServer === false && !includeAccess) {
         saved = await put(base)
       } else {
         try {
-          saved = await put({ ...base, generation: defaults })
-          // Theorem holds exactly what was sent: turns stop carrying the
-          // defaults until a later change makes the two differ again. A change
-          // made while this write was on its way is not what got saved, so it
-          // keeps riding with the turns until its own save confirms it.
-          useGenerationDefaults.setState({
-            onServer: saved.generation !== undefined,
-            saved: saved.generation !== undefined ? defaults : undefined,
-          })
+          saved = await put(withOptionalFields)
+          if (onServer !== false) {
+            useGenerationDefaults.setState({
+              onServer: saved.generation !== undefined,
+              saved: saved.generation !== undefined ? defaults : undefined,
+            })
+          }
+          if (includeAccess) {
+            useAccessDefaults.setState({
+              onServer: saved.access !== undefined,
+              saved: saved.access !== undefined ? accessDefaults : undefined,
+            })
+          }
         } catch (error) {
-          // A Theorem that does not know the field refuses the whole write.
+          // A Theorem that does not know a newer field refuses the whole write.
           if (!hasStatus(error, 400, 422)) throw error
           saved = await put(base)
-          useGenerationDefaults.setState({ onServer: false, saved: undefined })
+          if (onServer !== false) {
+            useGenerationDefaults.setState({ onServer: false, saved: undefined })
+          }
+          if (includeAccess) {
+            useAccessDefaults.setState({ onServer: false, saved: undefined })
+          }
         }
       }
       return { saved, startedSeq, sentUpdatedAt, includeSidebar }
@@ -531,6 +555,13 @@ export function usePreferencesSync() {
         onServer: true,
         saved: generation,
       })
+    const access = readAccessPolicy(data.access)
+    if (access)
+      useAccessDefaults.setState({
+        defaults: access,
+        onServer: true,
+        saved: access,
+      })
     if (data.recordLayouts !== undefined) {
       const local = useRecordLayouts.getState().layouts
       const merged = mergeLayouts(local, data.recordLayouts)
@@ -576,7 +607,10 @@ export function usePreferencesSync() {
 
   // Without preferences from Theorem the defaults have nowhere else to live.
   useEffect(() => {
-    if (isError) useGenerationDefaults.setState({ onServer: false })
+    if (isError) {
+      useGenerationDefaults.setState({ onServer: false })
+      useAccessDefaults.setState({ onServer: false })
+    }
   }, [isError])
 
   useEffect(() => {
@@ -661,6 +695,9 @@ export function usePreferencesSync() {
     const stopGeneration = useGenerationDefaults.subscribe((state, previous) => {
       if (state.defaults !== previous.defaults) schedule(DISCRETE_SYNC_MS)
     })
+    const stopAccess = useAccessDefaults.subscribe((state, previous) => {
+      if (state.defaults !== previous.defaults) schedule(DISCRETE_SYNC_MS)
+    })
     const stopLayouts = useRecordLayouts.subscribe((state, previous) => {
       if (state.layouts !== previous.layouts) schedule(CONTINUOUS_SYNC_MS)
     })
@@ -717,6 +754,7 @@ export function usePreferencesSync() {
       stopLayouts()
       stopModels()
       stopGeneration()
+      stopAccess()
       stopSidebarPrefs()
       stopSidebarShell()
     }

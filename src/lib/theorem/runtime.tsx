@@ -39,7 +39,7 @@ import type { RefreshCursor } from './conversation-refresh'
 import type { ReactNode } from 'react'
 import { toastManager } from '@/components/coss/toast'
 import { useComposerReferences } from '@/components/chat/composer-references'
-import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning, webTurnOptions } from '@/components/chat/composer-tools'
+import { codingTurnOptions, planningTurnOptions, useCodeMode, usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { skillTurnOptions } from './skill-selection'
 import { connectionTurnOptions } from './tool-selection'
 import { DRAFT_PLAN } from './plans'
@@ -77,6 +77,13 @@ import { chatAttachments, turnUploads } from './chat-attachments'
 import { isModelSetupFailure, RefusedSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
+import {
+  accessTurnOptions,
+  resolveEffectiveAccess,
+  saveThreadAccess,
+  takeThreadAccess,
+  useAccessOverrides,
+} from './access'
 import { modelTurnOptions } from './models'
 import { bindRunInput } from './run-input-runtime'
 
@@ -477,6 +484,45 @@ export async function* tailRun(
     },
   })
 
+  const PRESERVED_APPROVAL_KEYS = [
+    'toolName',
+    'summary',
+    'options',
+    'acpPermission',
+    'risk',
+    'partId',
+    'approvalId',
+    'toolCallId',
+  ] as const
+
+  const AWAITING_APPROVAL_STATUSES = new Set([
+    'requires_action',
+    'requires-action',
+    'pending',
+    'open',
+  ])
+
+  const asRecord = (value: unknown): Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {}
+
+  const mergeApprovalPayload = (
+    previous: Record<string, unknown>,
+    incoming: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const merged: Record<string, unknown> = { ...previous }
+    for (const [key, value] of Object.entries(incoming)) {
+      if (value !== undefined) merged[key] = value
+    }
+    for (const key of PRESERVED_APPROVAL_KEYS) {
+      if (merged[key] === undefined && previous[key] !== undefined) {
+        merged[key] = previous[key]
+      }
+    }
+    return merged
+  }
+
   const applyEvent = (
     event: Theorem.RunEvent,
   ): { yieldStep?: ChatModelRunResult; terminalStatus?: RunStatus } => {
@@ -495,10 +541,166 @@ export async function* tailRun(
         typeof part?.partId === 'string' &&
         typeof part.type === 'string'
       ) {
+        const previous = parts.get(part.partId)
+        const payload =
+          part.type === 'tool_approval' && previous?.type === 'tool_approval'
+            ? mergeApprovalPayload(asRecord(previous.payload), part)
+            : part
         parts.set(part.partId, {
           partId: part.partId,
           type: part.type,
-          payload: part,
+          payload,
+        })
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (event.sourceEventType === 'CHAT.APPROVAL.REQUESTED') {
+      const payload = asRecord(event.payload)
+      const requestedPart = asRecord(payload.part)
+      if (
+        requestedPart.type === 'tool_approval' &&
+        typeof requestedPart.partId === 'string'
+      ) {
+        const previous = parts.get(requestedPart.partId)
+        parts.set(requestedPart.partId, {
+          partId: requestedPart.partId,
+          type: 'tool_approval',
+          payload: previous
+            ? mergeApprovalPayload(asRecord(previous.payload), requestedPart)
+            : requestedPart,
+        })
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      } else if (
+        typeof payload.approvalId === 'string' &&
+        typeof payload.toolCallId === 'string'
+      ) {
+        const partId =
+          typeof payload.partId === 'string'
+            ? payload.partId
+            : `approval:${payload.approvalId}`
+        const previous = parts.get(partId)
+        parts.set(partId, {
+          partId,
+          type: 'tool_approval',
+          payload: mergeApprovalPayload(asRecord(previous?.payload), {
+            ...payload,
+            type: 'tool_approval',
+            partId,
+            status:
+              typeof payload.status === 'string'
+                ? payload.status
+                : 'requires_action',
+          }),
+        })
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (event.sourceEventType === 'CHAT.APPROVAL.DECIDED') {
+      const payload = asRecord(event.payload)
+      const decidedPart = asRecord(payload.part)
+      const streamPart = asRecord(payload.streamPart)
+      const approvalId =
+        typeof decidedPart.approvalId === 'string'
+          ? decidedPart.approvalId
+          : typeof payload.approvalId === 'string'
+            ? payload.approvalId
+            : undefined
+      const explicitToolCallId =
+        typeof decidedPart.toolCallId === 'string'
+          ? decidedPart.toolCallId
+          : typeof payload.toolCallId === 'string'
+            ? payload.toolCallId
+            : undefined
+      let matchedKey: string | undefined
+      let previousApproval: Record<string, unknown> = {}
+      for (const [key, stored] of parts.entries()) {
+        if (stored.type !== 'tool_approval') continue
+        const existing = asRecord(stored.payload)
+        if (
+          (approvalId && existing.approvalId === approvalId) ||
+          (!approvalId &&
+            explicitToolCallId &&
+            existing.toolCallId === explicitToolCallId)
+        ) {
+          matchedKey = key
+          previousApproval = existing
+          break
+        }
+      }
+      const toolCallId =
+        explicitToolCallId ??
+        (typeof previousApproval.toolCallId === 'string'
+          ? previousApproval.toolCallId
+          : undefined)
+      if (toolCallId) {
+        const decision =
+          typeof payload.decision === 'string'
+            ? payload.decision
+            : typeof decidedPart.decision === 'string'
+              ? decidedPart.decision
+              : undefined
+        const approved =
+          typeof decidedPart.approved === 'boolean'
+            ? decidedPart.approved
+            : typeof payload.approved === 'boolean'
+              ? payload.approved
+              : typeof streamPart.approved === 'boolean'
+                ? streamPart.approved
+                : decision === 'allow'
+        const selectedOptionId =
+          'selectedOptionId' in decidedPart
+            ? decidedPart.selectedOptionId
+            : 'selectedOptionId' in payload
+              ? payload.selectedOptionId
+              : 'selectedOptionId' in streamPart
+                ? streamPart.selectedOptionId
+                : null
+        const reason =
+          'reason' in decidedPart
+            ? decidedPart.reason
+            : 'reason' in payload
+              ? payload.reason
+              : 'reason' in streamPart
+                ? streamPart.reason
+                : null
+        const resolvedStatus =
+          typeof decidedPart.status === 'string' &&
+          !AWAITING_APPROVAL_STATUSES.has(decidedPart.status)
+            ? decidedPart.status
+            : 'complete'
+        const partId =
+          matchedKey ??
+          (typeof decidedPart.partId === 'string'
+            ? decidedPart.partId
+            : `approval:${approvalId ?? toolCallId}`)
+        const merged = mergeApprovalPayload(
+          previousApproval,
+          decidedPart.type === 'tool_approval' ? decidedPart : {},
+        )
+        parts.set(partId, {
+          partId,
+          type: 'tool_approval',
+          payload: {
+            ...merged,
+            type: 'tool_approval',
+            partId,
+            toolCallId,
+            ...(approvalId ? { approvalId } : {}),
+            status: resolvedStatus,
+            approved,
+            ...(decision !== undefined ? { decision } : {}),
+            selectedOptionId,
+            reason,
+          },
         })
         yieldStep = {
           content: contentOf(parts),
@@ -711,6 +913,7 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
     signal ? admissionReadOptions(signal) : undefined,
   )
   takeThreadGeneration(snapshot.thread)
+  takeThreadAccess(snapshot.thread)
   if (isUntitledTitle(snapshot.thread.title) && !recoveredTitle(snapshot.thread)) {
     // Restore legacy titles from history already loaded for this conversation.
     const title = threadTitle(snapshot)
@@ -1145,19 +1348,37 @@ function useTheoremThreadRuntime() {
               spacesScope.target,
             )
           }
-          // A new chat's response settings were kept as a draft until it had a thread to belong to.
-          if (isNew) useGenerationOverrides.getState().adopt(remoteId)
-          // The override belongs on the thread; what is not there yet goes with the turn below.
+          // A new chat's response and access settings were kept as a draft until it had a thread to belong to.
+          if (isNew) {
+            useGenerationOverrides.getState().adopt(remoteId)
+            useAccessOverrides.getState().adopt(remoteId, localId)
+          }
+          // The overrides belong on the thread; what is not there yet goes with the turn below.
           await saveThreadGeneration(remoteId)
+          await saveThreadAccess(remoteId)
           await conversationStyleSettled(remoteId)
           const style = styleTurnOptions(remoteId)
           // The composer's model pick; read at each send, so switching mid-thread takes effect.
           const custom = options.runConfig.custom ?? {}
           const configured = custom.theoremTurnOptions as Record<string,unknown> | undefined
-          // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
+          // The composer's context, Web/Permission access policy, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
+          const projectId = useShell.getState().projectId
+          const resolvedAccess = resolveEffectiveAccess({
+            threadKey: remoteId,
+            projectId,
+          })
+          const access =
+            resolvedAccess.webModeSource === 'default' &&
+            useWebSearch.getState().on
+              ? {
+                  ...accessTurnOptions(remoteId, projectId),
+                  webMode: 'research' as const,
+                  webResearch: true as const,
+                }
+              : accessTurnOptions(remoteId, projectId)
+          const added = {...(references.length ? {contextReferences:references} : {}),...access,...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
