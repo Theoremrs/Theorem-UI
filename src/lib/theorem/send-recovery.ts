@@ -1,4 +1,5 @@
 import { TheoremError } from '@theoremharness/sdk'
+import { shouldSuppressLocalPersistence } from './memory-session'
 
 const PREFIX = 'theorem.pending-send:'
 const REFUSED_PREFIX = 'theorem.refused-send:'
@@ -52,6 +53,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 type TurnPayload = {
   role?: unknown
+  incognito?: unknown
   clientSurface?: Record<string, unknown>
   clientOperations?: Array<{ name: string }>
 }
@@ -301,12 +303,18 @@ export function createSendRecovery(
     if (request.method !== 'POST' || !match?.[1]) return transport(request)
     const body = await request.clone().text()
     const payload = JSON.parse(body) as TurnPayload
-    if ('role' in payload) return transport(request)
+    const threadId = decodeURIComponent(match[1])
+    if (
+      'role' in payload ||
+      payload.incognito === true ||
+      shouldSuppressLocalPersistence(threadId)
+    ) {
+      return transport(request)
+    }
     // A send with no key has no identity to replay under, and a replay would be a
     // new invocation: leave it unsaved rather than let recovery invent one.
     const key = request.headers.get('Idempotency-Key')
     if (!key) return transport(request)
-    const threadId = decodeURIComponent(match[1])
     const owner = owners.get(request.headers.get('X-CSRF-Token') ?? '')
     const pending = {
       body,
@@ -447,6 +455,7 @@ export function createSendRecovery(
     },
     /** Keeps a refused send's text, which only this holds, for its chat's composer. */
     holdRefused(threadId: string, text: string, agent?: string) {
+      if (shouldSuppressLocalPersistence(threadId)) return
       const held = storage.getItem(refusedSlot(threadId, agent))
       storage.setItem(refusedSlot(threadId, agent), held ? `${held}\n\n${text}` : text)
     },

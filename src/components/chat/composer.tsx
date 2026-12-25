@@ -31,6 +31,10 @@ import {
   useComposerReferences,
 } from '@/components/chat/composer-references'
 import { ComposerPlus } from '@/components/chat/composer-plus'
+import {
+  ComposerIncognitoButton,
+  ComposerMemoryControls,
+} from '@/components/chat/memory-controls'
 import { ComposerToolTrigger } from '@/components/chat/composer-tools'
 import { ModelPicker } from '@/components/chat/model-picker'
 import {
@@ -288,6 +292,7 @@ export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   review,
 }) => (
   <>
+    <ComposerMemoryControls />
     <RunInputStatus />
     {review && <ComposerReviewTarget target={review} />}
     <ComposerReferences />
@@ -485,6 +490,7 @@ export const ComposerTools: FC = () => {
       <ComposerDragHandle />
       <ComposerAddAttachment />
       <ComposerPlus />
+      <ComposerIncognitoButton />
       {artifactTools}
     </>
   )

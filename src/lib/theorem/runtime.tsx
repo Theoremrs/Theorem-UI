@@ -95,6 +95,11 @@ import { speechAdapter } from '@/lib/speech/adapter'
 import { dictationAdapter } from '@/lib/speech/dictation'
 import { useNarrateReplies } from '@/lib/speech/narrate'
 import { clientSurfaceTurnOptions } from './client-surface'
+import {
+  memoryTurnOptions,
+  useActiveMemoryFork,
+  useIncognitoMode,
+} from './memory-session'
 import { agentTurnOptions, chosenAgentId, recipientDraftKey, useChosenAgent } from './organization-agents'
 
 type RemoteThreadMetadata = Awaited<
@@ -1157,7 +1162,7 @@ function useTheoremThreadRuntime() {
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...memoryTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
@@ -1202,6 +1207,8 @@ function useTheoremThreadRuntime() {
         useChosenAgent.getState().adopt(id, remoteId)
         usePlanning.getState().adopt(id, remoteId)
         useCodeMode.getState().adopt(id, remoteId)
+        useIncognitoMode.getState().adopt(id, remoteId)
+        useActiveMemoryFork.getState().adopt(id, remoteId)
       }
     }
     follow()

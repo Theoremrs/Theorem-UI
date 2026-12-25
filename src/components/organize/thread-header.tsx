@@ -12,6 +12,7 @@ import {
 } from '@/components/coss/breadcrumb'
 import { Input } from '@/components/coss/input'
 import { Menu, MenuPopup, MenuTrigger } from '@/components/coss/menu'
+import { ThreadHeaderMemoryControls } from '@/components/chat/memory-controls'
 import { Icon } from '@/components/icons'
 import {
   primaryProjectId,
@@ -31,6 +32,9 @@ const headerButton =
 export function ThreadHeader({ actions }: { actions?: ReactNode }) {
   // On a project's home there is no open thread: the header names the project.
   const { threadId, projectId: home } = useParams({ strict: false })
+  const activeThreadKey = useAuiState(
+    (s) => threadId ?? s.threadListItem.remoteId ?? s.threadListItem.id,
+  )
   const title = useThreadDisplayTitle()
   const running = useAuiState((s) => s.thread.isRunning)
   const { data: organization } = useOrganization()
@@ -144,6 +148,9 @@ export function ThreadHeader({ actions }: { actions?: ReactNode }) {
             />
           </MenuPopup>
         </Menu>
+      )}
+      {!homeProject && (
+        <ThreadHeaderMemoryControls threadKey={activeThreadKey} />
       )}
       {actions && <div className="ms-auto flex shrink-0">{actions}</div>}
     </header>
