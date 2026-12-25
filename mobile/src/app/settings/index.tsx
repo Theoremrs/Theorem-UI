@@ -1,8 +1,10 @@
-// SOURCING: session.bootstrap (signed-in identity), remoteWorkspaces.list (execution workspaces), expo-constants (app version), react-native Alert and Switch; the theorem-session computers() and sessionSupport(); the Show terminal preference
-import { Alert, Switch, View } from 'react-native'
+// SOURCING: settings search and page list from features/settings/registry.ts (UPSTREAM-ADAPTED T3 settings-search); session.bootstrap (signed-in identity), remoteWorkspaces.list (execution workspaces), expo-constants (app version), react-native Alert and Switch; the theorem-session computers() and sessionSupport(); the Show terminal preference
+import { useState } from 'react'
+import { Alert, Switch, TextInput, View } from 'react-native'
 import Constants from 'expo-constants'
 import { router } from 'expo-router'
 import { refreshComputers, useComputers } from '@/features/agents/computers'
+import { SETTINGS, type SettingsPage, filterSettingsSections } from '@/features/settings/registry'
 import { signOut, useAuth } from '@/lib/auth'
 import { config } from '@/lib/config'
 import { setShowTerminal, useShowTerminal } from '@/lib/preferences'
@@ -15,13 +17,72 @@ import { Screen, Section } from '@/ui/screen'
 import { StatusLabel } from '@/ui/status'
 import { Text } from '@/ui/text'
 import { useTheme, type Preference } from '@/ui/theme'
-import { computers, sessionSupport, type Computer } from '../../modules/theorem-session'
+import { computers, sessionSupport, type Computer } from '../../../modules/theorem-session'
 
 const appearances: Array<{ id: Preference; label: string }> = [
   { id: 'system', label: 'Match the system' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
 ]
+
+const PAGE_TITLES: Record<SettingsPage, string> = {
+  account: 'Account',
+  appearance: 'Appearance',
+  responses: 'Responses and models',
+  models: 'Responses and models',
+  conversations: 'Responses and models',
+  editor: 'Workspace editor',
+  computers: 'Computers',
+  about: 'About',
+}
+
+/** Where a page's settings are: its own screen, or a section on this one. */
+const PAGE_ROUTES: Partial<Record<SettingsPage, string>> = {
+  responses: '/settings/responses',
+  models: '/settings/responses',
+  conversations: '/settings/responses',
+}
+
+/** Search across every registered setting, by label, page and the words it is known by. */
+function SettingsSearch() {
+  const { palette } = useTheme()
+  const [query, setQuery] = useState('')
+  const sections = Object.entries(
+    SETTINGS.reduce<Record<string, { id: string; label: string; terms: readonly string[]; page: SettingsPage }[]>>((pages, entry) => {
+      const title = PAGE_TITLES[entry.page]
+      ;(pages[title] ??= []).push({ id: entry.id, label: entry.label, terms: [...(entry.terms ?? []), entry.owner], page: entry.page })
+      return pages
+    }, {}),
+  ).map(([title, rows]) => ({ title, rows }))
+  const matches = query.trim() ? filterSettingsSections(sections, query) : []
+  return (
+    <View style={{ paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.sm }}>
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Search settings"
+        placeholderTextColor={palette.inkMuted}
+        autoCorrect={false}
+        clearButtonMode="while-editing"
+        accessibilityLabel="Search settings"
+        style={{ minHeight: 44, paddingHorizontal: space.md, borderRadius: 12, borderWidth: 1, borderColor: palette.lineControl, backgroundColor: palette.raised, color: palette.ink }}
+      />
+      {query.trim() && matches.length === 0 ? <Text tone="muted">No setting matches “{query.trim()}”.</Text> : null}
+      {matches.map((section) => (
+        <View key={section.title} style={{ borderRadius: 12, overflow: 'hidden', backgroundColor: palette.raised }}>
+          {section.rows.map((row) => (
+            <Row
+              key={row.id}
+              title={row.label}
+              detail={section.title}
+              onPress={PAGE_ROUTES[row.page] ? () => router.push(PAGE_ROUTES[row.page] as never) : undefined}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  )
+}
 
 export default function SettingsScreen() {
   const auth = useAuth()
@@ -64,6 +125,16 @@ export default function SettingsScreen() {
 
   return (
     <Screen scroll>
+      <SettingsSearch />
+      <Section title="Conversations">
+        <Row
+          wrap
+          title="Responses and models"
+          detail="Response style for your account, a project or one conversation; reasoning effort, detail and default model"
+          trailing={<Text tone="faint">›</Text>}
+          onPress={() => router.push('/settings/responses')}
+        />
+      </Section>
       <Section title="Account">
         <Row wrap title="Theorem" detail={host} />
         <Row

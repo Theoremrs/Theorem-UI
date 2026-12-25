@@ -4,6 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { AgentPane } from '@/features/agents/agent-pane'
 import { ConversationPane } from '@/features/chat/conversation-pane'
+import { ShareToolbar } from '@/ui/header'
 import { NewConversation } from '@/features/chat/new-conversation'
 import { paramsOf, selectionOf, type Selection, type SelectionParams } from '@/features/chat/selection'
 import { SPLIT_WIDTH, ThreadList } from '@/features/chat/thread-list'
@@ -149,6 +150,7 @@ export default function ChatScreen() {
       <View style={[styles.list, { borderRightColor: palette.lineSeparator }]}>
         <ThreadList selected={selected} onOpen={open} projectId={project?.projectId} onProject={chooseProject} />
       </View>
+      {selected?.kind === 'theorem' ? <ShareToolbar threadId={selected.threadId} git /> : null}
       <View style={styles.detail}>{selected ? conversation : (
         <View style={styles.placeholder}>
           <Text tone="muted">Choose a conversation, or start a new one.</Text>
