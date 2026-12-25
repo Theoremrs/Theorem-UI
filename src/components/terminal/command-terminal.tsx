@@ -1,5 +1,6 @@
 // SOURCING: the agent terminal's own crate (terminal/src/command.rs, built into src/terminal-wasm): in the reply where a call ran a command (chat/theorem-parts' tool-call slot, and a host call's part, which the server rewrites with what the command has printed while it runs), Ratzilla draws the command on the prompt's line and what it printed through the VT interpreter the workbench's process panes use; loadWasm from terminal-screen loads it and paints it in the workspace's terminal colours, on the agent terminal's canvas and in its type (cell-grid.css data-terminal-type), its height counted in that type's rows; the frame is the elements' lifted frame (surfaces). It opens and closes as assistant-ui's Reasoning element does (open while it works, closed after unless the reader chose), the crate drawing the shimmer and the clock, and cell-grid.css turning the prompt down while the output shows; framer-motion's useReducedMotion holds the shimmer still. While output streams it takes the column so wider lines never widen it, lines past the fold slide in as the crate reports the scroll, and every open and close glides without overshoot. The output scrolls by wheel, by keys once it has focus and by a finger's drag, the page scrolling once the output can go no further; opening a cut command shows all of it, and the copy in the top right gutter copies the command and what it printed, as plain text, with useCopyToClipboard and the Copy/Copied icons, as the code block's header does (markdown-text). Should the terminal not load, the command and what it printed show as text.
 import { useReducedMotion } from 'framer-motion'
+import { trimEnd } from 'lodash-es'
 import { useEffect, useId, useRef, useState } from 'react'
 import { liftedFrame } from '@/components/assistant-ui/elements/surfaces'
 import { Icon } from '@/components/icons'
@@ -151,8 +152,9 @@ export function copiedText({
   stdout,
   stderr,
 }: Pick<CommandRun, 'command' | 'stdout' | 'stderr'>) {
+  // Not `[\r\n]+$`, which takes quadratic time on many blank lines of output.
   const printed = [stdout, stderr]
-    .map((text) => text.replace(ESCAPES, '').replace(/[\r\n]+$/, ''))
+    .map((text) => trimEnd(text.replace(ESCAPES, ''), '\r\n'))
     .filter((text) => text !== '')
   return printed.length === 0
     ? command
@@ -164,7 +166,7 @@ export const printedAnything = ({
   stdout,
   stderr,
 }: Pick<CommandRun, 'stdout' | 'stderr'>) =>
-  [stdout, stderr].some((text) => text.replace(/[\r\n]+$/, '') !== '')
+  [stdout, stderr].some((text) => trimEnd(text, '\r\n') !== '')
 
 /**
  * Whether what is under its line shows (the rest of a command too long for

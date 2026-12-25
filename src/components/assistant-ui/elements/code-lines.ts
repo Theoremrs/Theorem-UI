@@ -1,5 +1,7 @@
 // SOURCING: none: a unified diff read line by line for the code block's gutter (each row's new-file number, whether the diff added or removed it). jsdiff's parsePatch, which the terminal's transcript uses (terminal-code.ts), refuses a hunk whose line counts disagree with its header, and the diffs a model writes in a reply often miscount, so this reads the header's starting line and the markers alone.
 
+import { trimEnd } from 'lodash-es'
+
 /** How a diff touched a line: added, removed, or a hunk's `@@` header. Absent for an unchanged line. */
 export type LineChange = 'add' | 'remove' | 'hunk'
 
@@ -22,7 +24,8 @@ export interface CodeLines {
 
 /** Plain code: every line numbered from one. */
 export function plainLines(code: string): CodeLines {
-  const text = code.replace(/\n+$/, '')
+  // Not `\n+$`, which takes quadratic time on many blank lines of code.
+  const text = trimEnd(code, '\n')
   return {
     text,
     lines: text.split('\n').map((_, index) => ({ number: index + 1 })),
@@ -75,7 +78,7 @@ function needsRawDiff(source: readonly string[]) {
  * retain the original diff, with patch-line numbers and the diff grammar.
  */
 export function diffLines(code: string): CodeLines {
-  const source = code.replace(/\n+$/, '').split('\n')
+  const source = trimEnd(code, '\n').split('\n')
   if (needsRawDiff(source)) {
     return {
       text: code,

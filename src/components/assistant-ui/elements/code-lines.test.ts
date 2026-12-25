@@ -8,6 +8,13 @@ test('plain code numbers every row from one', () => {
   })
 })
 
+test('many blank lines inside code do not freeze the block', () => {
+  const code = `${'\n'.repeat(128_000)}x`
+  const began = performance.now()
+  expect(plainLines(code).text).toBe(code)
+  expect(performance.now() - began).toBeLessThan(5000)
+}, 20_000)
+
 test('a unified diff reads as the new file, numbered as it numbers', () => {
   const read = diffLines(
     [

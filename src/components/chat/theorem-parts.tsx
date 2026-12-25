@@ -797,7 +797,15 @@ export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
   if (props.toolName === DRAFT_PLAN) return <PlanToolCall {...props} />
   const approval = readApproval(props)
   if (approval && props.result === undefined)
-    return <TheoremApprovalCard approval={approval} argsText={props.argsText} />
+    // Keyed by the request: a second one for the same call is its own card,
+    // never the last one's answer or the button under the pointer.
+    return (
+      <TheoremApprovalCard
+        key={approval.approvalId}
+        approval={approval}
+        argsText={props.argsText}
+      />
+    )
   const command = readCommand(props.args, props.result)
   if (command)
     return (
