@@ -1,7 +1,7 @@
 // SOURCING: Unified Sources surface (SPEC §1, §2, §3.5, §10; M13, M14) composing StartingChoices, TransportDisclosure, SourcePreviewPanel, SourceConnectionRow, and ArchivePanel over lib/theorem/memory
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cpu, Filter, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Switch } from '@/components/coss/switch'
 import { Button } from '@/components/ui/button'
@@ -34,7 +34,9 @@ import { ArchivePanel } from './archive-panel'
 import {
   DEFAULT_GRANTS,
   STARTING_CHOICES,
+  effectiveAllowRemoteModel,
   resolveTransportGuard,
+  validateConnectGuard,
 } from './model'
 import { SourceConnectionRow } from './source-detail-drawer'
 import { SourcePreviewPanel } from './source-preview-panel'
@@ -126,6 +128,77 @@ function SetupActionRow({
   )
 }
 
+function executePreview(args: {
+  guard: ReturnType<typeof resolveTransportGuard>
+  adapter: string
+  preset: StartingPreset
+  deviceRef: string | undefined
+  mode: ProcessingMode
+  allowRemoteModel: boolean
+}) {
+  if (args.guard.blocked) {
+    return Promise.reject(
+      new Error('Transfer is blocked by the active transport boundary.'),
+    )
+  }
+  return previewSource({
+    adapter: args.adapter,
+    preset: args.preset,
+    deviceRef: args.deviceRef,
+    processingMode: args.mode,
+    allowRemoteModel: args.allowRemoteModel,
+  })
+}
+
+function executeConnect(args: {
+  preview: SourcePreviewResponse | null
+  mode: ProcessingMode
+  guard: ReturnType<typeof resolveTransportGuard>
+  grants: SourceGrants
+  allowRemoteModel: boolean
+  purposes: readonly string[]
+  keepUpToDate: boolean
+  excludedItems: ReadonlySet<string>
+}) {
+  if (!args.preview) {
+    return Promise.reject(new Error('Preview required first.'))
+  }
+  const check = validateConnectGuard({
+    mode: args.mode,
+    guard: args.guard,
+    preview: args.preview,
+  })
+  if (check.blocked) {
+    return Promise.reject(new Error(check.message ?? 'Connect blocked.'))
+  }
+  return connectSource({
+    previewId: args.preview.previewId,
+    grants: {
+      ...args.grants,
+      allowRemoteModel: args.allowRemoteModel,
+      purposes: [...args.purposes],
+    },
+    keepUpToDate: args.keepUpToDate,
+    excludedItems: [...args.excludedItems],
+    retention: 'standard',
+  })
+}
+
+function suggestedExclusions(res: SourcePreviewResponse): Set<string> {
+  return new Set(
+    res.mixedContentWarnings
+      .filter((item) => item.suggestedExclusion)
+      .map((item) => item.itemRef),
+  )
+}
+
+function toggleItem(prev: Set<string>, itemRef: string): Set<string> {
+  const next = new Set(prev)
+  if (next.has(itemRef)) next.delete(itemRef)
+  else next.add(itemRef)
+  return next
+}
+
 function SourceSetupFlow({
   preset,
   localProcessorAvailable,
@@ -154,37 +227,50 @@ function SourceSetupFlow({
     localProcessorAvailable,
     grants,
   })
+  const allowRemoteModel = effectiveAllowRemoteModel(mode, grants)
+  const connectGuard = preview
+    ? validateConnectGuard({ mode, guard, preview })
+    : { blocked: guard.blocked }
+
+  useEffect(() => {
+    setPreview(null)
+  }, [
+    preset,
+    mode,
+    pairing?.url,
+    localProcessorAvailable,
+    grants.allowServerStorage,
+    grants.allowRemoteModel,
+  ])
 
   const previewMut = useMutation({
     mutationFn: () =>
-      previewSource({
+      executePreview({
+        guard,
         adapter: choice.defaultAdapter,
         preset,
         deviceRef: pairing?.url,
-        processingMode: mode,
-        allowRemoteModel: grants.allowRemoteModel,
+        mode,
+        allowRemoteModel,
       }),
     onSuccess: (res) => {
       setPreview(res)
       setKeepUpToDate(false)
-      setExcludedItems(
-        new Set(
-          res.mixedContentWarnings
-            .filter((item) => item.suggestedExclusion)
-            .map((item) => item.itemRef),
-        ),
-      )
+      setExcludedItems(suggestedExclusions(res))
     },
   })
 
   const connectMut = useMutation({
     mutationFn: () =>
-      connectSource({
-        previewId: preview!.previewId,
-        grants: { ...grants, purposes: [...choice.defaultPurposes] },
+      executeConnect({
+        preview,
+        mode,
+        guard,
+        grants,
+        allowRemoteModel,
+        purposes: choice.defaultPurposes,
         keepUpToDate,
-        excludedItems: [...excludedItems],
-        retention: 'standard',
+        excludedItems,
       }),
     onSuccess: () => {
       setPreview(null)
@@ -193,12 +279,7 @@ function SourceSetupFlow({
   })
 
   const toggleExclusion = (itemRef: string) =>
-    setExcludedItems((prev) => {
-      const next = new Set(prev)
-      if (next.has(itemRef)) next.delete(itemRef)
-      else next.add(itemRef)
-      return next
-    })
+    setExcludedItems((prev) => toggleItem(prev, itemRef))
 
   const error = previewMut.error ?? connectMut.error
 
@@ -231,6 +312,8 @@ function SourceSetupFlow({
           onKeepUpToDateChange={setKeepUpToDate}
           onConnect={() => connectMut.mutate()}
           connecting={connectMut.isPending}
+          connectDisabled={connectGuard.blocked}
+          connectBlockedReason={connectGuard.message}
           onCancel={() => setPreview(null)}
         />
       )}
@@ -251,6 +334,7 @@ function SourcesListBody({
   eventsBySource,
   onSync,
   onControl,
+  onImportNewerExport,
   onReviewAssumptions,
 }: {
   isPending: boolean
@@ -264,6 +348,7 @@ function SourcesListBody({
     command: SourceControlCommand,
     retain?: boolean,
   ) => Promise<import('@/lib/theorem/memory').SourceControlResponse>
+  onImportNewerExport: (source: SourceConnectionView) => void
   onReviewAssumptions?: (source: SourceConnectionView) => void
 }) {
   if (isPending)
@@ -293,6 +378,7 @@ function SourcesListBody({
           busy={busy}
           onSync={onSync}
           onControl={onControl}
+          onImportNewerExport={onImportNewerExport}
           onReviewAssumptions={onReviewAssumptions}
           recentEvents={eventsBySource[source.id]}
         />
@@ -384,6 +470,7 @@ function ConnectedSourcesList({
           busy={syncMut.isPending || controlMut.isPending}
           eventsBySource={eventsBySource}
           onSync={(item) => syncMut.mutate(item)}
+          onImportNewerExport={(item) => syncMut.mutate(item)}
           onControl={(item, command, retain) =>
             controlMut.mutateAsync({
               source: item,

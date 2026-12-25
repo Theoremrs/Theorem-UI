@@ -148,6 +148,52 @@ export function resolveTransportGuard(
   return { ...base, blocked: false, recoveryOptions: [] }
 }
 
+/** Remote model inference is strictly forbidden on local-only and paired-device paths (SPEC §2, M14). */
+export function effectiveAllowRemoteModel(
+  mode: ProcessingMode,
+  grants: Pick<SourceGrants, 'allowRemoteModel'>,
+): boolean {
+  return mode === 'hosted_opt_in' && grants.allowRemoteModel === true
+}
+
+export interface ConnectGuardResult {
+  readonly blocked: boolean
+  readonly message?: string
+}
+
+/** Enforces transport and disclosure invariants before connecting a previewed source. */
+export function validateConnectGuard(input: {
+  mode: ProcessingMode
+  guard: Pick<TransportGuardResult, 'blocked'>
+  preview: {
+    processingLocation: string
+    remoteProcessingDisclosed: boolean
+  }
+}): ConnectGuardResult {
+  if (input.guard.blocked) {
+    return {
+      blocked: true,
+      message: 'Transfer is blocked by the active transport boundary.',
+    }
+  }
+  const isHostedPreview = input.preview.processingLocation === 'hosted'
+  if (input.mode !== 'hosted_opt_in' && isHostedPreview) {
+    return {
+      blocked: true,
+      message:
+        'Refused: local-only and paired-device modes cannot connect a hosted processing preview.',
+    }
+  }
+  if (isHostedPreview && !input.preview.remoteProcessingDisclosed) {
+    return {
+      blocked: true,
+      message:
+        'Refused: remote processing location was not disclosed in the preview.',
+    }
+  }
+  return { blocked: false }
+}
+
 export function parseSourcesFilter(
   search: Record<string, unknown>,
 ): SourceListFilter {

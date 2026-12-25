@@ -1,6 +1,6 @@
 // SOURCING: SPEC §3.5 & M13 one-file portable memory export and staged restore with explicit principal remapping & collision preview
 import { useMutation } from '@tanstack/react-query'
-import { Download, Lock, Upload } from 'lucide-react'
+import { Copy, Download, Lock, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
@@ -17,6 +17,49 @@ import type {
   ArchivePreviewResponse,
   ArchiveRestoreResponse,
 } from '@/lib/theorem/memory'
+
+function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
+  const [copied, setCopied] = useState(false)
+  const downloadHref = `data:application/octet-stream;base64,${exported.archiveBase64}`
+  const filename = `theorem-memory-${exported.manifest.formatVersion}.archive`
+
+  const copyBase64 = async () => {
+    await navigator.clipboard?.writeText(exported.archiveBase64).catch(() => {})
+    setCopied(true)
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-2.5 text-ink-muted">
+      <p className="font-medium text-ink">
+        Archive ready ({exported.manifest.formatVersion}) · SHA-256:{' '}
+        <code className="font-mono">
+          {exported.manifest.sha256.slice(0, 16)}…
+        </code>
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <a
+          href={downloadHref}
+          download={filename}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator px-2.5 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <Download aria-hidden className="size-3" />
+          Download archive
+        </a>
+        <Button size="xs" variant="outline" onClick={() => void copyBase64()}>
+          <Copy aria-hidden className="size-3" />
+          {copied ? 'Copied base64' : 'Copy base64'}
+        </Button>
+      </div>
+      {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
+        <p className="text-ochre-ink">
+          References-only export:{' '}
+          {exported.manifest.offlineUnreconstructableRefs.length} items cannot
+          be reconstructed offline without raw payloads.
+        </p>
+      )}
+    </div>
+  )
+}
 
 function ExportArchiveSection() {
   const [includeRawPayloads, setIncludeRawPayloads] = useState(false)
@@ -70,23 +113,7 @@ function ExportArchiveSection() {
           {exportMut.isPending ? 'Exporting…' : 'Export memory'}
         </Button>
       </div>
-      {exported && (
-        <div className="rounded-md border border-separator bg-background p-2.5 text-ink-muted">
-          <p className="font-medium text-ink">
-            Archive ready ({exported.manifest.formatVersion}) · SHA-256:{' '}
-            <code className="font-mono">
-              {exported.manifest.sha256.slice(0, 16)}…
-            </code>
-          </p>
-          {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
-            <p className="mt-1 text-ochre-ink">
-              References-only export:{' '}
-              {exported.manifest.offlineUnreconstructableRefs.length} items
-              cannot be reconstructed offline without raw payloads.
-            </p>
-          )}
-        </div>
-      )}
+      {exported && <ExportReadyCard exported={exported} />}
       {exportMut.error && (
         <p role="alert" className="text-error-ink">
           {describeError(exportMut.error)}

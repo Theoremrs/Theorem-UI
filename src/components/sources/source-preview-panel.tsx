@@ -105,6 +105,8 @@ export function SourcePreviewPanel({
   onKeepUpToDateChange,
   onConnect,
   connecting,
+  connectDisabled = false,
+  connectBlockedReason,
   onCancel,
 }: {
   preview: SourcePreviewResponse
@@ -114,6 +116,8 @@ export function SourcePreviewPanel({
   onKeepUpToDateChange: (next: boolean) => void
   onConnect: () => void
   connecting: boolean
+  connectDisabled?: boolean
+  connectBlockedReason?: string
   onCancel: () => void
 }) {
   const counts = Object.entries(preview.approxCounts)
@@ -171,6 +175,12 @@ export function SourcePreviewPanel({
       />
       <PreviewSamplesCard samples={preview.samples} />
 
+      {connectBlockedReason && (
+        <p role="alert" className="text-error-ink">
+          {connectBlockedReason}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
         <label className="flex items-center gap-2 text-xs text-ink">
           <Switch
@@ -187,7 +197,11 @@ export function SourcePreviewPanel({
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button size="sm" disabled={connecting} onClick={onConnect}>
+          <Button
+            size="sm"
+            disabled={connecting || connectDisabled}
+            onClick={onConnect}
+          >
             {connecting ? 'Connecting…' : 'Connect source'}
           </Button>
         </div>

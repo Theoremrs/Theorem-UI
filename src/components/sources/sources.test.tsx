@@ -19,9 +19,11 @@ import {
   DEFAULT_GRANTS,
   STARTING_CHOICES,
   describeControlOutcome,
+  effectiveAllowRemoteModel,
   formatStageCounts,
   parseSourcesFilter,
   resolveTransportGuard,
+  validateConnectGuard,
 } from './model'
 import { SourcesSurface } from './sources-surface'
 
@@ -67,6 +69,16 @@ test('starting choices and transport guard enforce explicit permissions and proh
     'opt_in_hosted',
   ])
 
+  // Paired device path without a paired device MUST block with paired_device_required.
+  const pairedMissing = resolveTransportGuard({
+    mode: 'paired_device',
+    hasPairedDevice: false,
+    localProcessorAvailable: true,
+    grants: DEFAULT_GRANTS,
+  })
+  expect(pairedMissing.blocked).toBe(true)
+  expect(pairedMissing.reason).toBe('paired_device_required')
+
   // Paired device path when paired & available allows local/paired transfer without server storage.
   const pairedOk = resolveTransportGuard({
     mode: 'paired_device',
@@ -76,6 +88,72 @@ test('starting choices and transport guard enforce explicit permissions and proh
   })
   expect(pairedOk.blocked).toBe(false)
   expect(pairedOk.storageDisclosure).toContain('paired local device')
+
+  // Remote model flag is ONLY allowed on hosted_opt_in when explicitly checked.
+  expect(
+    effectiveAllowRemoteModel('local_only', {
+      ...DEFAULT_GRANTS,
+      allowRemoteModel: true,
+    }),
+  ).toBe(false)
+  expect(
+    effectiveAllowRemoteModel('paired_device', {
+      ...DEFAULT_GRANTS,
+      allowRemoteModel: true,
+    }),
+  ).toBe(false)
+  expect(
+    effectiveAllowRemoteModel('hosted_opt_in', {
+      ...DEFAULT_GRANTS,
+      allowRemoteModel: true,
+    }),
+  ).toBe(true)
+
+  // validateConnectGuard blocks blocked guard, hosted preview on local_only, or undisclosed remote processing.
+  expect(
+    validateConnectGuard({
+      mode: 'local_only',
+      guard: blocked,
+      preview: { processingLocation: 'local', remoteProcessingDisclosed: true },
+    }).blocked,
+  ).toBe(true)
+  expect(
+    validateConnectGuard({
+      mode: 'local_only',
+      guard: pairedOk,
+      preview: { processingLocation: 'hosted', remoteProcessingDisclosed: true },
+    }).blocked,
+  ).toBe(true)
+  expect(
+    validateConnectGuard({
+      mode: 'hosted_opt_in',
+      guard: pairedOk,
+      preview: {
+        processingLocation: 'hosted',
+        remoteProcessingDisclosed: false,
+      },
+    }).blocked,
+  ).toBe(true)
+  expect(
+    validateConnectGuard({
+      mode: 'hosted_opt_in',
+      guard: pairedOk,
+      preview: {
+        processingLocation: 'hosted',
+        remoteProcessingDisclosed: true,
+      },
+    }).blocked,
+  ).toBe(false)
+  expect(
+    validateConnectGuard({
+      mode: 'local_only',
+      guard: pairedOk,
+      preview: {
+        processingLocation: 'local',
+        remoteProcessingDisclosed: false,
+      },
+    }).blocked,
+  ).toBe(false)
 
   // Hosted opt-in requires explicit server storage permission checkbox before transfer.
   const hostedNeedsGrant = resolveTransportGuard({
@@ -432,4 +510,129 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
     b.textContent?.includes('Preview source'),
   )!
   expect(previewBtn.disabled).toBe(true)
+})
+
+test('SourcesSurface clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download/copy', async () => {
+  const requests: Array<{ path: string; method: string; body?: unknown }> = []
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    const raw =
+      typeof init?.body === 'string'
+        ? init.body
+        : input instanceof Request
+          ? await input.clone().text()
+          : undefined
+    const body = raw ? JSON.parse(raw) : undefined
+    requests.push({ path: url.pathname, method, body })
+    if (url.pathname === '/api/chat/v1/bootstrap') {
+      return Response.json({
+        schema: 'theorem.chat.bootstrap.v1',
+        csrfToken: 'csrf-1',
+        tenantId: 't1',
+        principalId: 'p1',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources') {
+      return Response.json({
+        sources: [
+          {
+            id: 'src:file-archive',
+            adapter: 'chat-archive',
+            preset: 'full_history',
+            accountRef: 'exports/chatgpt.json',
+            status: 'active',
+            keepUpToDate: false,
+            grantRevision: 1,
+            policyEpoch: 1,
+            coveredIntervals: [],
+            gaps: [],
+            processingLocation: 'local',
+            counts: {
+              read: 5,
+              filed: 5,
+              searchable: 5,
+              hypothesesPending: 0,
+              applied: 1,
+              duplicate: 0,
+              excluded: 0,
+              quarantined: 0,
+              failed: 0,
+            },
+            actionableErrors: [],
+          },
+        ],
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources/preview') {
+      return Response.json({
+        previewId: 'prev-stale',
+        expiresAt: '2026-12-25T07:00:00Z',
+        adapter: 'cursor-desktop',
+        preset: 'coding_history',
+        capabilities: {
+          liveSync: true,
+          fileImportOnly: false,
+          incrementalCursor: true,
+        },
+        approxCounts: { sessions: 2 },
+        dateCoverage: {},
+        overlaps: [],
+        mixedContentWarnings: [],
+        sensitiveWarnings: [],
+        storageLocation: 'Local',
+        processingLocation: 'local',
+        remoteProcessingDisclosed: true,
+        samples: [],
+        destinations: [],
+      })
+    }
+    if (url.pathname === '/api/memory/v1/archive/export') {
+      return Response.json({
+        archiveBase64: 'YWJjMTIz',
+        manifest: {
+          formatVersion: '1.0',
+          exportedAt: '2026-12-25T06:00:00Z',
+          ownerId: 'p1',
+          includeRawPayloads: false,
+          encrypted: false,
+          counts: { revisions: 3 },
+          offlineUnreconstructableRefs: [],
+          sha256: 'deadbeef1234567890abcdef',
+        },
+      })
+    }
+    return Response.json({ runId: 'run:reimport', status: 'completed', counts: {}, receiptId: 'r1' })
+  }) as typeof fetch
+
+  const { container } = await mountSources('/settings/import', {
+    filter: {},
+    localProcessorAvailable: true,
+  })
+  await waitFor(() => container.textContent.includes('Import a newer export'))
+
+  // Preview source, then switch transport mode -> stale preview MUST clear.
+  const previewBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Preview source'),
+  )!
+  await click(previewBtn)
+  await waitFor(() => container.textContent.includes('Preview: cursor-desktop'))
+
+  const hostedBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Opt-in hosted ingestion'),
+  )!
+  await click(hostedBtn)
+  await waitFor(() => !container.textContent.includes('Preview: cursor-desktop'))
+
+  // Export memory exposes Download archive & Copy base64 actions.
+  const exportBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Export memory'),
+  )!
+  await click(exportBtn)
+  await waitFor(() => container.textContent.includes('Download archive'))
+  expect(container.textContent).toContain('Copy base64')
 })
