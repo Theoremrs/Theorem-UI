@@ -39,7 +39,14 @@ import type {
   PageMethods,
   SandboxMethods,
 } from './protocol'
-import { applyPresentation, onPresentation, presentationNow } from './presentation'
+import {
+  applyPresentation,
+  onPresentation,
+  presentationNow,
+  whenPresentationRead,
+} from './presentation'
+import { keepPlace } from './place'
+import { DroppedByRestore, holdRestoreWrites } from './restore-writes'
 import { THEME_EVENT, applyAppTheme, applyTheme } from './theme'
 
 type ModuleListener = (values: ModuleValues) => void
@@ -84,6 +91,9 @@ type LiveConstructionHandler = (
 
 let handoffExporter: HandoffExporter | undefined
 let handoffAdopter: HandoffAdopter | undefined
+/** How long a new revision has to register the adopter an old one's state waits for. */
+const ADOPTER_WAIT_MS = 2000
+const adopterWaiters = new Set<() => void>()
 let handoffDeltaExporter: HandoffDeltaExporter | undefined
 let handoffDeltaApplier: HandoffDeltaApplier | undefined
 let liveConstructionHandler: LiveConstructionHandler | undefined
@@ -112,8 +122,14 @@ const readMetaReadinessPolicy = (): FrameReadinessPolicy | undefined => {
   return undefined
 }
 
+// Listening from before the App's scripts run, to know what the person changed.
+const place = keepPlace(document)
+
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
+  // What the App writes in answer to a restored field was written when the
+  // person filled it in, by the revision this one replaces.
+  holdRestoreWrites(rpc, place.restoring)
   const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
   const databases = new Databases(rpc)
   serve<SandboxMethods, 'db.changed'>(rpc, 'db.changed', ({ id, outcome }) => {
@@ -138,6 +154,7 @@ const context = connectToPage().then((port) => {
     rpc,
     'module.action',
     ({ name, payload }) => {
+      place.release()
       for (const listener of actionListeners.get(name) ?? []) listener(payload)
       return null
     },
@@ -162,15 +179,46 @@ const context = connectToPage().then((port) => {
     return null
   })
   serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () => listControls())
-  serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => actOnControl(act))
+  serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => {
+    place.release()
+    return actOnControl(act)
+  })
+  serve<SandboxMethods, 'frame.read_place'>(rpc, 'frame.read_place', () => place.read())
+  serve<SandboxMethods, 'frame.restore_place'>(rpc, 'frame.restore_place', async (params) => {
+    await place.restore(params.place, params.before, params.within)
+    return null
+  })
+  serve<SandboxMethods, 'frame.focus_place'>(rpc, 'frame.focus_place', () => {
+    place.focus()
+    return null
+  })
   serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => {
     if (!handoffExporter) return null
     return await handoffExporter()
   })
+  serve<SandboxMethods, 'frame.await_adopter'>(
+    rpc,
+    'frame.await_adopter',
+    async () => {
+      if (handoffAdopter) return { waited: false }
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer)
+          adopterWaiters.delete(done)
+          resolve()
+        }
+        const timer = setTimeout(done, ADOPTER_WAIT_MS)
+        adopterWaiters.add(done)
+      })
+      return { waited: true }
+    },
+  )
   serve<SandboxMethods, 'frame.adopt_state'>(
     rpc,
     'frame.adopt_state',
     async ({ snapshot }) => {
+      // What the fields hold before the App restores its own state into them.
+      place.remember()
       if (!handoffAdopter) {
         return snapshot.required
           ? {
@@ -181,7 +229,9 @@ const context = connectToPage().then((port) => {
           : { ok: true, summary: 'No adopter registered; optional handoff skipped.' }
       }
       try {
-        return await handoffAdopter(snapshot)
+        const outcome = await handoffAdopter(snapshot)
+        if (outcome.ok) place.adopted()
+        return outcome
       } catch (error) {
         return {
           ok: false,
@@ -343,6 +393,13 @@ const context = connectToPage().then((port) => {
   }
   document.addEventListener('pointerdown', used, true)
   document.addEventListener('keydown', used, true)
+  whenPresentationRead(() => {
+    void call<PageMethods, 'presentation.read'>(
+      rpc,
+      'presentation.read',
+      {},
+    ).catch(() => {})
+  })
 
   // Relay in-iframe pointer drag and IME composition lifecycle to the host so
   // standby swaps safely defer across the iframe boundary (events inside an
@@ -455,6 +512,8 @@ window.addEventListener('error', (event) => {
   })
 })
 window.addEventListener('unhandledrejection', (event) => {
+  // A write held back during a restore is not the App failing.
+  if (event.reason instanceof DroppedByRestore) return event.preventDefault()
   report(thrown(event.reason))
 })
 
@@ -685,8 +744,24 @@ const theorem = {
     )
   },
   /**
-   * Live state handoff hooks for preserving simulation, procedural graph,
-   * timeline, and camera state across double-buffered standby replacement.
+   * Keeps what an App holds in script when the person or the agent changes its
+   * source. The new revision runs in a new frame, hidden until it is ready, and
+   * replaces the old one; a patch that fails leaves the old frame as it was.
+   *
+   * The host carries the person's place in the App's form fields by itself: the
+   * fields they changed (by `id`, else `name`, else position), the focused
+   * field, caret and scroll. It never reads password, file or hidden inputs.
+   * Everything else starts again: canvas and game state, a camera, a score, a
+   * timeline, the open tab, anything in JavaScript variables. Register an
+   * exporter and an adopter to keep it. The exporter runs in the old frame
+   * just before the swap and returns `{ schema, payload }` (JSON only) or null.
+   * The adopter runs in the new frame before it is shown, applies the payload
+   * and returns `{ ok: true }`; `{ ok: false, reason }` keeps the old frame
+   * running. Set `required: true` to refuse a revision that cannot adopt.
+   * Register both as the App starts: a new revision is given about two seconds
+   * after it loads to register its adopter. To say when it may take over, add
+   * `<meta name="theorem:readiness" content="explicit">` and call
+   * `readyForInteraction()`.
    */
   handoff: {
     registerExporter: (exporter: HandoffExporter): (() => void) => {
@@ -697,6 +772,7 @@ const theorem = {
     },
     registerAdopter: (adopter: HandoffAdopter): (() => void) => {
       handoffAdopter = adopter
+      for (const done of adopterWaiters) done()
       return () => {
         if (handoffAdopter === adopter) handoffAdopter = undefined
       }

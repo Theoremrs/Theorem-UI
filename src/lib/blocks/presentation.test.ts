@@ -9,7 +9,12 @@ import {
   hostExclusions,
   inlineFillHeight,
 } from './presentation'
-import { applyPresentation } from './sandbox/presentation'
+import {
+  applyPresentation,
+  onPresentation,
+  presentationNow,
+  whenPresentationRead,
+} from './sandbox/presentation'
 import { rpcOver, serve } from './sandbox/protocol'
 import type { Presentation, SandboxMethods } from './sandbox/protocol'
 import { observeSizes } from '../../../test/layout'
@@ -431,4 +436,13 @@ test('N-07 / AC-26: computePresentationSafeArea and applyPresentation derive saf
   expect(rootStyle.getPropertyValue('--theorem-safe-area-right')).toBe('0px')
   expect(rootStyle.getPropertyValue('--theorem-clear-x')).toBe('260px')
   expect(rootStyle.getPropertyValue('--theorem-clear-width')).toBe('1130px')
+})
+
+test('an App that asks where it is shown is reported to the page once', () => {
+  let told = 0
+  whenPresentationRead(() => told++)
+  presentationNow()
+  presentationNow()
+  onPresentation(() => {})()
+  expect(told).toBe(1)
 })

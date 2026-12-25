@@ -49,6 +49,15 @@ import {
   readMixedArtifactPart,
 } from '@/components/artifacts/artifact-model'
 import { ArtifactMessage } from '@/components/artifacts/artifact-message'
+import {
+  byteCount,
+  lostContact,
+  progressState,
+  readToolProgress,
+  TOOL_PROGRESS_PART,
+  useStaleCalls,
+} from '@/components/artifacts/tool-progress'
+import type { ContentPart } from '@/components/artifacts/tool-progress'
 import { ProgramRunPart } from '@/components/chat/program-run-part'
 import { LiveMixedArtifact } from '@/components/artifacts/live-mixed-artifact'
 import { DELEGATION_RENDERERS } from '@/components/chat/delegation-parts'
@@ -1380,50 +1389,89 @@ function DataRenderer({
   return null
 }
 
-const progressRecord = (value: unknown): Record<string, unknown> =>
-  value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-
+/**
+ * The line a `tool_progress` part leaves in the reply: how much of the source
+ * has arrived and what became of the call. It runs nothing.
+ */
 function ToolProgressPart({ data }: { data: unknown }) {
-  const payload = progressRecord(data)
-  const streaming = payload.streaming === true
-  const toolName = str(payload.toolName) ?? 'write_app'
-  const title = str(payload.title)
-  const bytes = typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
-  const modules: Array<Record<string, unknown>> = Array.isArray(payload.modules)
-    ? payload.modules
-        .map((entry: unknown) => progressRecord(entry))
-        .filter((entry) => typeof entry.path === 'string')
-    : []
-  const verb = toolName === 'patch_app' ? 'Updating' : 'Building'
-  const label = title ? `${verb} ${title}` : `${verb} interactive artifact`
-  const readyCount = modules.filter((m) => m.status === 'ready').length
-  if (!streaming && modules.length === 0) return null
+  const progress = readToolProgress(data)
+  const id = useAuiState((s) => s.message.id)
+  const content = useAuiState(
+    (s) => s.message.content as ReadonlyArray<ContentPart>,
+  )
+  const stale = useStaleCalls(id, content)
+  // Read from the message, as what became of the call is what follows it.
+  const state = useAuiState((s) => {
+    if (!progress) return undefined
+    const content = s.message.content as ReadonlyArray<ContentPart>
+    const index = content.findIndex(
+      (part) =>
+        part.name === TOOL_PROGRESS_PART &&
+        readToolProgress(part.data)?.partId === progress.partId,
+    )
+    return progressState(
+      content,
+      progress,
+      index,
+      s.message.status?.type === 'running' ||
+        s.message.status?.type === 'requires-action',
+      stale,
+      lostContact(s.message),
+    )
+  })
+  if (!progress || !state) return null
+  const { title, modules, bytes, lines } = progress
+  const patch = progress.toolName === 'patch_app'
+  const writing = state === 'writing'
+  const failed =
+    state === 'refused' ||
+    state === 'interrupted' ||
+    state === 'unsaved' ||
+    state === 'unknown'
+  if (!writing && !failed && modules.length === 0 && bytes === 0) return null
+  const label = `${patch ? 'Updating' : 'Building'} ${title ?? 'interactive artifact'}`
+  const name = title ?? 'Artifact'
+  const ready = modules.filter((module) => module.status === 'ready').length
   return (
     <div
       data-part="theorem-tool-progress"
-      data-streaming={streaming ? 'true' : 'false'}
+      data-streaming={writing ? 'true' : 'false'}
+      data-state={state}
       className="my-1 flex flex-wrap items-center gap-2 rounded-md border border-separator/70 bg-surface-muted/40 px-2.5 py-1.5 text-xs text-ink-muted"
     >
-      {streaming && (
+      {writing && (
         <progress
           aria-label={label}
           className="h-1.5 w-16 overflow-hidden rounded-full accent-current motion-reduce:animate-none"
         />
       )}
-      <span className="font-medium text-ink">
-        {streaming ? `${label}…` : `${title ?? 'Artifact'} source received`}
+      <span className={cn('font-medium text-ink', failed && 'text-error-ink')}>
+        {writing
+          ? `${label}…`
+          : state === 'refused'
+            ? patch
+              ? `Update to ${title ?? 'the artifact'} wasn't applied`
+              : `${name} wasn't accepted`
+            : state === 'interrupted'
+              ? `${patch ? `Update to ${title ?? 'the artifact'}` : name} stopped before it finished`
+              : state === 'unsaved'
+                ? `${name}: no ${patch ? 'update' : 'app'} saved from this draft`
+                : state === 'unknown'
+                  ? `${name}: outcome unknown`
+                : `${name} source received`}
       </span>
       {modules.length > 0 && (
         <span className="tabular-nums text-ink-muted">
-          {readyCount}/{modules.length} modules
+          {ready}/{modules.length} modules
           {modules.length <= 4
-            ? ` (${modules.map((m) => String(m.path)).join(', ')})`
+            ? ` (${modules.map((module) => module.path).join(', ')})`
             : ''}
         </span>
       )}
       {bytes > 0 && (
         <span className="tabular-nums text-ink-muted">
-          {(bytes / 1024).toFixed(1)} KB
+          {byteCount(bytes)}
+          {lines > 0 ? ` · ${lines} lines` : ''}
         </span>
       )}
     </div>

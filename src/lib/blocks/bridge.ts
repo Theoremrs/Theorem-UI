@@ -15,6 +15,7 @@ import {
   MAX_OUTLINE,
   MAX_SNAPSHOT,
   call,
+  isComputeReadOnly,
   serve,
 } from './sandbox/protocol'
 import type {
@@ -133,6 +134,8 @@ export interface BridgeHost {
   /** `fills`: the page is laid out by its viewport, so the page chooses its height. */
   onResize?: (height: number, fills?: boolean) => void
   onSelection?: (selection: AppSelection) => void
+  /** The App asked where it is shown (`theorem.presentation`). */
+  onPresentationRead?: () => void
   /** The frame's code threw and nothing caught it. */
   onError?: (error: FrameError) => void
   /** A notebook cell first showed its value or its failure. */
@@ -457,6 +460,10 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     host.onSelection?.(params.selection.parse(raw))
     return null
   })
+  serve<PageMethods, 'presentation.read'>(rpc, 'presentation.read', () => {
+    host.onPresentationRead?.()
+    return null
+  })
   const { capabilities } = host
   const any = () => true
   const mayRead = capabilities ? matcher(capabilities.read) : any
@@ -752,22 +759,6 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
 export interface AuthorityGate {
   isAuthoritative: () => boolean
   reason?: () => string
-}
-
-const READ_ONLY_COMPUTE_ACTIONS = new Set([
-  'list',
-  'status',
-  'inspect',
-  'targets',
-  'capabilities',
-  'get',
-  'read',
-])
-
-function isComputeReadOnly(request: unknown): boolean {
-  if (!request || typeof request !== 'object') return false
-  const action = (request as { action?: unknown }).action
-  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
 }
 
 export function createAuthoritativeHost(

@@ -357,6 +357,26 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   Everything the page reaches is checked against the entry page's
   declarations.
 
+- **A new revision.** An artifact's App whose source is changed runs again in a
+  new frame, hidden until ready, which then takes the old one's place; a change
+  that fails leaves the old frame as it was. The page relays the person's place
+  in form fields from the old frame to the new one (changed fields, focus,
+  caret, scroll; never password, file or hidden inputs), reading only its shape
+  and size. A new revision with no `theorem:readiness` tag takes over only once
+  its document has loaded; it has about two seconds more to register an adopter.
+  Fields are restored before the swap: it waits up to two seconds for ones not
+  rendered yet, and nothing is set after that. A field is matched by its id, its
+  name or a label no other has, never by position alone; a checkbox, radio or
+  field in a row whose words changed is left alone. Restoring fires the new
+  App's `input` and `change` handlers, and the revision it replaces already
+  saved what they save, so host writes made in answer (`state`, `files`, `db`
+  changes, capability and compute actions) are not sent, until 1.5 seconds
+  after the last field or until the person acts. A write the App makes of its
+  own in that moment cannot be told apart and is held too. Everything else the
+  App holds, canvas and game state included, starts again unless it registers `theorem.handoff.registerExporter` and
+  `registerAdopter` ([the contract agents read](../../src/lib/artifacts/capabilities/records.ts),
+  `library:@theorem/ui`, section `revisions`).
+
 - **Running.** An app runs when it is opened: opening it counts as the Run.
   A change to any file in its folder reloads it.
 - **One page.** An app is one page. Following a link to another of its pages

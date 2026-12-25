@@ -54,6 +54,17 @@ let refusals: Response[] = []
 /** What the third send waits for before it is answered. */
 let thirdHeld: Promise<void> | undefined
 
+/** How the next reads of a run's events are answered, in place of a reply. */
+let eventAnswers: Array<() => Response> = []
+const streamOf =
+  (...list: object[]) =>
+  () =>
+    new Response(
+      list.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+const refusedRead = () => Response.json({ code: 'refused' }, { status: 401 })
+
 const revisionConflict = () =>
   Response.json(
     {
@@ -112,10 +123,26 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     })
   }
   if (path.endsWith('/events')) {
+    const answer = eventAnswers.shift()
+    if (answer) return answer()
     return new Response(events(path.split('/').at(-2)!), {
       headers: { 'content-type': 'text/event-stream' },
     })
   }
+  // A run's snapshot, asked for when its stream drops: still running.
+  if (/\/runs\/[^/]+$/.test(path))
+    return Response.json({
+      schema: 'theorem.chat.run-snapshot/v1',
+      runId: path.split('/').at(-1),
+      threadId: 'thread-1',
+      status: 'running',
+      terminal: false,
+      actor: 'agent',
+      events: [],
+      nextAfterSeq: 1,
+      hasMore: false,
+      undeliveredMessages: [],
+    })
   if (path.endsWith('/cancel')) {
     cancelled.push(path.split('/').at(-2)!)
     return Response.json({})
@@ -191,6 +218,7 @@ const settled = (note: AskedNote, id: string, status: string) =>
   waitFor(() => stored(note, id)?.status === status)
 
 beforeEach(() => {
+  eventAnswers = []
   runIds.clear()
   sends = []
   cancelled = []
@@ -578,6 +606,80 @@ describe('a send Theorem refuses for good', () => {
     await settled(note, second, 'done')
     expect(stored(note, second)?.runId).toBe('run-1')
   })
+})
+
+describe('a run read in steps that carry no content', () => {
+  const answered = {
+    seq: 2,
+    sourceEventType: 'CHAT.MESSAGE.PART',
+    payload: { part: { partId: 'p1', type: 'text', text: 'The answer.' } },
+  }
+  const started = { seq: 1, sourceEventType: 'RUN.STARTED', payload: {} }
+  const ending = (sourceEventType: string, payload: object = {}) => ({
+    seq: 3,
+    sourceEventType,
+    payload,
+  })
+
+  /** A note reopened on an ask whose run was still going. */
+  async function reopened(reply = '') {
+    const key = `note-${crypto.randomUUID()}`
+    useDocumentAsks.getState().add(key, {
+      id: 'a',
+      question: 'Why?',
+      passage: { exact: 'x' },
+      part: 'body',
+      reply,
+      marks: [],
+      edits: {},
+      status: 'running',
+      runId: `run-${key}`,
+    })
+    resumeAsks(key)
+    const ask = () => useDocumentAsks.getState().asks[key]![0]!
+    await waitFor(() => ask().status !== 'running', { timeout: 4_000 })
+    return ask()
+  }
+
+  test('a run that fails before its first part shows its own error', async () => {
+    eventAnswers = [
+      streamOf(ending('RUN.FAILED', { message: 'The model refused.' })),
+    ]
+    expect(await reopened()).toMatchObject({
+      status: 'failed',
+      error: 'The model refused.',
+    })
+  })
+
+  test('a run cancelled before its first part is stopped', async () => {
+    eventAnswers = [streamOf(ending('RUN.CANCELLED'))]
+    const ask = await reopened()
+    expect(ask.status).toBe('stopped')
+    expect(ask.error).toBeUndefined()
+  })
+
+  test('a stream dropped before the first part is followed to the answer', async () => {
+    eventAnswers = [streamOf(started), streamOf(answered, ending('RUN.CLOSED'))]
+    expect(await reopened()).toMatchObject({
+      status: 'done',
+      reply: 'The answer.',
+    })
+  })
+
+  test.each([
+    ['on the first read', [refusedRead]],
+    ['after a dropped stream', [streamOf(started), refusedRead]],
+  ] as const)(
+    'a read refused %s keeps the stored reply and says why',
+    async (_, answers) => {
+      eventAnswers = [...answers]
+      const ask = await reopened('Stored words.')
+      expect(ask.status).toBe('failed')
+      expect(ask.reply).toBe('Stored words.')
+      expect(ask.error).toBeDefined()
+      expect(ask.error).not.toContain('filter')
+    },
+  )
 })
 
 test('a model that cannot start fails the ask without holding up the next', async () => {

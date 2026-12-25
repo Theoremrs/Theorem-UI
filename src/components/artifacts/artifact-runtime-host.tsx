@@ -43,12 +43,17 @@ import { useArtifactView } from './artifact-view'
 import {
   expandedViewId,
   isInteractive,
+  isWorkspaceStageOpen,
   runtimesOfArtifact,
   surfaceOf,
   useArtifactRuntimes,
 } from './artifact-runtime'
 import { RuntimeSurfaceContext } from './output-frame-context'
-import type { RuntimeRecord, RuntimeSurface } from './artifact-runtime'
+import type {
+  RuntimeRecord,
+  RuntimeSurface,
+  UpdateNotice,
+} from './artifact-runtime'
 import {
   isDraftLifecycle,
   persistenceReceipts,
@@ -56,6 +61,7 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
+import { stageClearance } from './stage-clearance'
 
 /**
  * What the composer is made of while a construction owns the workspace: glass,
@@ -367,6 +373,54 @@ type Placed = {
   style: string
 }
 
+const CHROME_INLINE_SIZE = '--artifact-host-chrome-inline-size'
+
+/**
+ * The workspace's stage is full bleed, and an App that asks where the host's
+ * overlays are keeps its own controls clear of them (N-07). One that has never
+ * asked cannot, so it is given what they leave uncovered: beside a floating
+ * sidebar, below the control that shows the conversation, above the composer.
+ * A change of size only: the frame is never moved or made again.
+ */
+function holdClear(
+  view: HTMLElement | null,
+  runtime: HTMLElement,
+  stage: HTMLElement | null,
+) {
+  const unread =
+    view &&
+    [...runtime.querySelectorAll('iframe[data-host-geometry="unread"]')].some(
+      // A revision still loading behind the one in use does not speak for it.
+      (frame) =>
+        !frame.closest(
+          '[data-slot-state="standby"], [data-slot-state="retiring"]',
+        ),
+    )
+  let padding = ''
+  if (unread) {
+    const area = view.getBoundingClientRect()
+    const { start, bottom } = stageClearance(area, runtime)
+    // The control's own row: an update's notice wrapping under it resizes nothing.
+    const control = stage?.querySelector(
+      '[data-slot="artifact-runtime-chrome"] > [data-runtime-exclusion]',
+    )
+    const top = control
+      ? Math.max(
+          0,
+          Math.round(control.getBoundingClientRect().bottom - area.top),
+        )
+      : 0
+    padding = `${top}px 0px ${bottom}px ${start}px`
+  }
+  if (view && view.style.padding !== padding) view.style.padding = padding
+  // An App stood clear of the host's control leaves no room for it a second time.
+  if (unread) {
+    if (runtime.style.getPropertyValue(CHROME_INLINE_SIZE) !== '0px')
+      runtime.style.setProperty(CHROME_INLINE_SIZE, '0px')
+  } else if (runtime.style.getPropertyValue(CHROME_INLINE_SIZE))
+    runtime.style.removeProperty(CHROME_INLINE_SIZE)
+}
+
 /** Lays each runtime's element over its holder's slot, every frame while any runs. */
 function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
   const count = useArtifactRuntimes((s) => Object.keys(s.runtimes).length)
@@ -381,6 +435,11 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
         if (!element) continue
         const holder = record.shared ? undefined : record.holder
         const slot = holder ? slots.get(holder) : undefined
+        holdClear(
+          expanded === record.id ? (slot?.element.parentElement ?? null) : null,
+          element,
+          stage.current,
+        )
         // What the holder shows the runtime as (D1): its surface's wire mode
         // and the slot whose rectangle the frame fills.
         const surface = holder ? surfaceOf(record, holder) : undefined
@@ -592,7 +651,10 @@ export function ArtifactRuntimeHost() {
   }, [])
   const runtimes = useArtifactRuntimes((s) => s.runtimes)
   const expanded = useArtifactRuntimes((s) => s.expanded)
-  useWorkspaceComposerMaterial(expanded !== undefined)
+  // One borrower for the workspace, a runtime's or a draft's, so handing it
+  // over never returns the composer's material in between.
+  useWorkspaceComposerMaterial(useArtifactRuntimes(isWorkspaceStageOpen))
+  const update = useArtifactRuntimes((s) => s.update)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const chrome = useRef<HTMLDivElement>(null)
@@ -696,23 +758,7 @@ export function ArtifactRuntimeHost() {
       const rect = workspace.getBoundingClientRect()
       // Offset "Show conversation" clear of any full-height floating navigation
       // sidebar or drawer overlaying the full-bleed stage's start edge (N-07).
-      let leftClear = 0
-      for (const overlay of document.querySelectorAll<HTMLElement>(
-        '[data-runtime-exclusion]',
-      )) {
-        if (node.contains(overlay) || overlay.closest('[inert], [hidden]'))
-          continue
-        const box = overlay.getBoundingClientRect()
-        if (box.width <= 0 || box.height <= 0) continue
-        if (
-          box.left <= rect.left + 28 &&
-          box.right > rect.left &&
-          box.right - rect.left < rect.width * 0.6 &&
-          box.height >= rect.height * 0.45
-        ) {
-          leftClear = Math.max(leftClear, Math.round(box.right - rect.left + 8))
-        }
-      }
+      const leftClear = stageClearance(rect, node).start
       const nextTransform = `translate(${rect.left + leftClear}px, ${rect.top}px)`
       if (node.style.transform !== nextTransform) {
         node.style.transform = nextTransform
@@ -798,6 +844,13 @@ export function ArtifactRuntimeHost() {
       className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
       <div ref={layer} data-slot="artifact-runtime-layer" />
+      <UpdateAnnouncer
+        update={
+          update && update.documentId === shownExpanded?.documentId
+            ? update
+            : undefined
+        }
+      />
       {/* The focused workspace's one standing control: over the scene, so the
           stage is edge to edge, and marked as an overlay so the frame keeps
           what it draws out of it. */}
@@ -805,7 +858,7 @@ export function ArtifactRuntimeHost() {
         <div
           ref={chrome}
           data-slot="artifact-runtime-chrome"
-          className="pointer-events-none absolute top-0 left-0 flex p-2"
+          className="pointer-events-none absolute top-0 left-0 flex max-w-[calc(100vw-1rem)] flex-wrap items-center gap-2 p-2"
         >
           <div data-runtime-exclusion="" className="pointer-events-auto">
             <Button
@@ -822,6 +875,9 @@ export function ArtifactRuntimeHost() {
               Show conversation
             </Button>
           </div>
+          {update && update.documentId === shownExpanded.documentId && (
+            <UpdatePill update={update} />
+          )}
         </div>
       )}
       {shownExpanded &&
@@ -840,6 +896,71 @@ export function ArtifactRuntimeHost() {
       })}
     </dialog>,
     document.body,
+  )
+}
+
+const UPDATES: Record<UpdateNotice['state'], string> = {
+  writing: 'Updating · you can keep using this',
+  checking: 'Checking the update · you can keep using this',
+  refused: 'Update not applied · still the previous version',
+  interrupted: 'Update stopped · still the previous version',
+  unsaved: 'No update saved · still the previous version',
+  unknown: 'Connection lost · update not confirmed',
+}
+
+/** The notice's words. After another revision, the App is not the previous one. */
+const updateWords = ({ state, revised }: UpdateNotice) =>
+  revised
+    ? UPDATES[state].replace(' · still the previous version', '')
+    : UPDATES[state]
+
+/**
+ * Says an update's changes of state to a screen reader: the conversation, and
+ * whatever it announces, is inert while the App holds the workspace. Only an
+ * update that was watched happening has its ending said.
+ */
+function UpdateAnnouncer({ update }: { update: UpdateNotice | undefined }) {
+  const region = useRef<HTMLSpanElement>(null)
+  const watched = useRef<string | undefined>(undefined)
+  const state = update?.state
+  const documentId = update?.documentId
+  const words = update && updateWords(update)
+  useEffect(() => {
+    const open = state === 'writing' || state === 'checking'
+    if (open) watched.current = documentId
+    const say = state && (open || watched.current === documentId)
+    if (region.current) region.current.textContent = say ? (words ?? '') : ''
+  }, [state, documentId, words])
+  return (
+    <span
+      ref={region}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-slot="artifact-update-announcer"
+      className="sr-only"
+    />
+  )
+}
+
+/**
+ * What is happening to the App while it runs, under the workspace's own
+ * control. It is out of that control's flow, so the width the App is told to
+ * keep clear of does not change with it, and it takes no input.
+ */
+function UpdatePill({ update }: { update: UpdateNotice }) {
+  const failed = update.state !== 'writing' && update.state !== 'checking'
+  return (
+    <div
+      data-slot="artifact-update-notice"
+      data-state={update.state}
+      className={cn(
+        'pointer-events-none absolute top-full left-2 w-max max-w-[calc(100vw-1rem)] truncate rounded-artifact border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink-muted',
+        failed && 'text-error-ink',
+      )}
+    >
+      {update.named ? updateWords(update) : 'An app update is being written'}
+    </div>
   )
 }
 

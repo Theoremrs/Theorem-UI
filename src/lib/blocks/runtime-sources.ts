@@ -11,8 +11,10 @@ import designCollector from '../../../packages/design-feedback/collect.mjs?raw'
 import display from './sandbox/display.ts?raw'
 import notebook from './sandbox/notebook.ts?raw'
 import outline from './sandbox/outline.ts?raw'
+import place from './sandbox/place.ts?raw'
 import presentation from './sandbox/presentation.ts?raw'
 import protocol from './sandbox/protocol.ts?raw'
+import restoreWrites from './sandbox/restore-writes.ts?raw'
 import standalone from './sandbox/standalone.ts?raw'
 import theme from './sandbox/theme.ts?raw'
 import values from './sandbox/values.ts?raw'
@@ -30,8 +32,10 @@ export const runtimeSources: Record<string, string> = {
   display,
   notebook,
   outline,
+  place,
   presentation,
   protocol,
+  'restore-writes': restoreWrites,
   standalone,
   theme,
   values,

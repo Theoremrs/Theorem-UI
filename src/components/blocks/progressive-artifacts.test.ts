@@ -1172,6 +1172,40 @@ describe('Procedural state handoff and live world app.control route (Gap 3)', ()
     })
   })
 
+  test('the state is read again when the standby took a while to register its adopter', async () => {
+    const activeCh = new MessageChannel()
+    let clicks = 0
+    serve<SandboxMethods, 'frame.export_state'>(
+      rpcOver(activeCh.port2),
+      'frame.export_state',
+      () => ({ schema: 'clicks/1', payload: { clicks: ++clicks } }),
+    )
+    const standbyCh = new MessageChannel()
+    const standby = rpcOver(standbyCh.port2)
+    const adopted: Array<unknown> = []
+    serve<SandboxMethods, 'frame.await_adopter'>(
+      standby,
+      'frame.await_adopter',
+      () => ({ waited: true }),
+    )
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      standby,
+      'frame.adopt_state',
+      ({ snapshot }) => {
+        adopted.push(snapshot.payload)
+        return { ok: true }
+      },
+    )
+
+    const outcome = await handoffStandbyState(
+      { connected: Promise.resolve(rpcOver(standbyCh.port1)) } as unknown as FrameConnection,
+      { connected: Promise.resolve(rpcOver(activeCh.port1)) } as unknown as FrameConnection,
+    )
+
+    expect(outcome).toEqual({ ok: true })
+    expect(adopted).toEqual([{ clicks: 2 }])
+  })
+
   test('app.control reaches an already-running ProceduralWorld through the real product path, preserving unrelated human edits and detecting conflicts', async () => {
     const world = buildSampleProceduralWorld(false)
     const ch = new MessageChannel()

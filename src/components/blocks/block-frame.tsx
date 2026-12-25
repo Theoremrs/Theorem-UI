@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { Button } from '@/components/ui/button'
 import { createAuthoritativeHost } from '@/lib/blocks/bridge'
+import { carryPlace, focusPlace, readPlace } from '@/lib/blocks/carried-place'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import type { CompiledCell } from '@/lib/blocks/compile'
 import { FrameConnection, openFrame } from '@/lib/blocks/executor'
@@ -173,6 +174,32 @@ export async function handoffStandbyState(
         error instanceof Error ? error.message : String(error)
       }`,
     }
+  }
+  // A new revision may register its adopter a little after it first renders.
+  // After waiting for it the state is read again, as the swap will find it.
+  try {
+    const { waited } = await withTimeout(
+      call<SandboxMethods, 'frame.await_adopter'>(
+        standbyRpc,
+        'frame.await_adopter',
+        {},
+      ),
+      3000,
+      () => ({ waited: false }),
+    )
+    if (waited)
+      snapshot =
+        (await withTimeout(
+          call<SandboxMethods, 'frame.export_state'>(
+            activeRpc,
+            'frame.export_state',
+            {},
+          ),
+          2000,
+          () => null,
+        )) ?? snapshot
+  } catch {
+    // An older bridge is asked to adopt at once.
   }
   try {
     const outcome = await call<SandboxMethods, 'frame.adopt_state'>(
@@ -393,6 +420,9 @@ export function BlockFrame({
 
         if (previous) {
           const prevSlot = previous.handle
+          // Asked before `inert` blurs it: the keyboard follows only if it was
+          // in the old frame, never out of the composer or another field.
+          const hadFocus = document.activeElement === prevSlot.frame
           prevSlot.wrapper.inert = true
           prevSlot.wrapper.setAttribute('inert', '')
           prevSlot.wrapper.dataset.slotState = 'retiring'
@@ -401,6 +431,10 @@ export function BlockFrame({
           prevSlot.undo?.()
           prevSlot.undo = undefined
           nextSlot.undo = connect.current?.(nextSlot.connection)
+          if (hadFocus) {
+            nextSlot.frame.focus({ preventScroll: true })
+            focusPlace(nextSlot.connection)
+          }
         }
         presenting.current = nextSlot.presented
         resize.current = nextSlot.resize
@@ -493,6 +527,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     wrapper.append(frame)
 
     let content = { height: 0, fills: false }
@@ -520,6 +555,7 @@ export function BlockFrame({
     let explicitReadyObserved = false
     let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
     let layoutSeen = false
+    let loaded = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const STANDBY_SETTLE_MS = 180
 
@@ -530,7 +566,9 @@ export function BlockFrame({
         controller.markLayoutReady(slotId)
         return
       }
-      if (settleTimer !== undefined) return
+      // An App's scripts may not have run at its first layout report, so its
+      // replacement waits for the document to load.
+      if (!loaded || settleTimer !== undefined) return
       // Compatibility startup window for ordinary HTML/React apps that do not
       // declare explicit scene readiness. 3D/procedural scenes disable this path.
       settleTimer = setTimeout(() => {
@@ -570,18 +608,20 @@ export function BlockFrame({
           if (!connectionRef) {
             return { ok: false, reason: 'Frame connection unavailable' }
           }
-          const handedOff = await handoffStandbyState(
-            connectionRef,
-            active?.handle.connection,
-          )
+          const from = active?.handle.connection
+          const before = from && (await readPlace(from))
+          const handedOff = await handoffStandbyState(connectionRef, from)
           if (!handedOff.ok) return handedOff
           if (verifyReadyRef.current) {
-            return verifyReadyRef.current(
+            const checked = await verifyReadyRef.current(
               connectionRef,
               signal,
-              active?.handle.connection,
+              from,
             )
+            if (!checked.ok) return checked
           }
+          // Last, so it holds the person's place as it is at the swap.
+          if (from) await carryPlace(from, connectionRef, before)
           return { ok: true }
         },
       },
@@ -594,6 +634,9 @@ export function BlockFrame({
     const authoritativeHost = createAuthoritativeHost(
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onError: (error: FrameError) => {
           const abortedStandby = controller.reportError(slotId, error)
           if (!abortedStandby) host.onError?.(error)
@@ -650,6 +693,14 @@ export function BlockFrame({
     )
     connectionRef = connection
 
+    frame.addEventListener(
+      'load',
+      () => {
+        loaded = true
+        scheduleFallbackLayoutReady()
+      },
+      { once: true },
+    )
     frame.src = src
     parent.append(wrapper)
     const presented = followPresentation(
@@ -720,6 +771,7 @@ export function BlockFrame({
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
+    frame.dataset.hostGeometry = 'unread'
     let undo: (() => void) | undefined
     let activated = false
     let content = { height: 0, fills: false }
@@ -794,6 +846,9 @@ export function BlockFrame({
       frame,
       {
         ...host,
+        onPresentationRead: () => {
+          frame.dataset.hostGeometry = 'read'
+        },
         onResize: (height, fills) => {
           content = { height, fills: Boolean(fills) }
           size()
