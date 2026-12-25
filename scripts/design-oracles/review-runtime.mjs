@@ -340,7 +340,7 @@ try {
     .first()
   await longRow.waitFor()
   const neverVisited = page
-    .getByRole('link', { name: /^PR learning loop/ })
+    .getByRole('link', { name: /PR learning loop/ })
     .filter({ visible: true })
     .first()
   await neverVisited.waitFor()
@@ -363,7 +363,9 @@ try {
   )
   const row = await longRow.evaluate((element) => ({
     name: element.textContent,
-    working: element.querySelector('[data-status-kind="running"]')?.innerText,
+    working: element
+      .querySelector('[data-status-kind="running"], [data-status="working"]')
+      ?.textContent?.trim(),
     title: element.title,
     width: element.getBoundingClientRect().width,
     clientWidth: element.clientWidth,
