@@ -474,8 +474,8 @@ export function ImageRoleEditor({
           </SegmentedControl>
           <p className="text-[10.5px] text-ink-faint">
             {mode === 'combined'
-              ? `1 output using Original + ${Math.max(1, totalImages - 1)} ${totalImages - 1 === 1 ? 'reference' : 'references'}.`
-              : `${totalImages} independent edits using the same instruction & model.`}
+              ? `1 output · Original + ${Math.max(1, totalImages - 1)} ${totalImages - 1 === 1 ? 'ref' : 'refs'}`
+              : `${totalImages} outputs · 1 per image`}
           </p>
         </div>
       )}

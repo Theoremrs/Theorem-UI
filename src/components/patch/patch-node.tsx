@@ -755,7 +755,11 @@ function StepFace({
                     field={field}
                     value={shownValue(field, node.params)}
                     bare={!open}
+                    spec={spec}
+                    params={node.params}
+                    connectedImageCount={totalConnectedImages}
                     onChange={(value) => setParam(field.name, value)}
+                    onSetParam={setParam}
                   />
                 )}
               </div>

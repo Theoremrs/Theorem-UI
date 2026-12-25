@@ -22,6 +22,8 @@ import type { Mark } from './node-state'
 
 const STATE: Record<Mark, ContextState> = {
   running: { label: 'Running', tone: 'live' },
+  awaiting_approval: { label: 'Approval needed', tone: 'warn' },
+  parked: { label: 'Needs attention', tone: 'warn' },
   failed: { label: 'Failed', tone: 'bad' },
   waiting: { label: 'Waiting', tone: 'warn' },
   stale: { label: 'Out of date', tone: 'quiet' },
@@ -48,6 +50,7 @@ function useCanvasState(store: PatchStore): ContextState | undefined {
             patch,
             status: state.view?.status[node.id],
             lastRun: state.lastRun[node.id],
+            pendingProgram: state.pendingPrograms[node.id],
             running: node.id in state.running,
             titleOf: (id) => id,
           }).mark,
