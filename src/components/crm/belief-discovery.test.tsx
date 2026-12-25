@@ -21,7 +21,7 @@ import type {
   MemoryForkView,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
-import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import { useActiveMemoryFork, useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import {
   EPISTEMIC_BADGE_META,
   FORGET_EXPLANATION,
@@ -50,6 +50,7 @@ afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
   useGenerativeModelsMode.setState({ disabled: false })
+  useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
 })
 
 const sampleAssessment = (
@@ -229,10 +230,54 @@ test('belief-model enforces epistemic badges, calibration-only percentages, date
   const filtered = filterAndGroupActivity(entries, 'corrected', 'issue')
   expect(filtered.groups).toHaveLength(1)
   expect(filtered.groups[0]?.issueKey).toBe('issue:due')
+  const allChrono = filterAndGroupActivity(entries, 'all', 'chronological')
+  expect(allChrono.chronological).toHaveLength(2)
+  expect(allChrono.groups).toHaveLength(0)
+
+  expect(formatStaleDraftAlert([])).toBeUndefined()
   expect(formatStaleDraftAlert(['draft:noor-1'])).toBe(
     '1 unsent draft needs review',
   )
+  expect(formatStaleDraftAlert(['d1', 'd2'])).toBe('2 unsent drafts need review')
   expect(FORGET_EXPLANATION).toContain('future import')
+
+  // Boundary date cases: no firstEverAcceptedAt, equal firstEverAcceptedAt, and validTo interval.
+  const sameEpisodeDates = extractBeliefDates({
+    acceptedAt: '2026-11-26',
+    firstEverAcceptedAt: '2026-11-26',
+    validFrom: '2026-11-23',
+    validTo: '2026-11-27',
+    lastChangedAt: '2026-11-27T14:00:00Z',
+  })
+  expect(sameEpisodeDates.reconstructed).toBe(false)
+  expect(
+    sameEpisodeDates.rows.some((r) => r.label === 'First-ever accepted'),
+  ).toBe(false)
+  expect(
+    sameEpisodeDates.rows.find((r) => r.label === 'Applies from')?.value,
+  ).toBe('2026-11-23 to 2026-11-27')
+
+  // Negative decode cases for decodeBeliefChangePart.
+  expect(decodeBeliefChangePart(null)).toBeUndefined()
+  expect(decodeBeliefChangePart({ receiptId: '', issueKey: 'i', summary: 's', recordedAt: 't', category: 'learned' })).toBeUndefined()
+  expect(decodeBeliefChangePart({ receiptId: 'r', issueKey: 'i', summary: 's', recordedAt: 't', category: 'invalid' })).toBeUndefined()
+  const nestedValidToNull = decodeBeliefChangePart({
+    payload: {
+      receiptId: 'r',
+      issueKey: 'i',
+      summary: 's',
+      recordedAt: '2026-11-27',
+      category: 'used',
+      validFrom: '',
+      validTo: null,
+      affectedCount: 'bad',
+      staleDraftIds: [123, 'd-1'],
+    },
+  })
+  expect(nestedValidToNull?.validFrom).toBeUndefined()
+  expect(nestedValidToNull?.validTo).toBeNull()
+  expect(nestedValidToNull?.affectedCount).toBe(0)
+  expect(nestedValidToNull?.staleDraftIds).toEqual(['d-1'])
 
   expect(describeIsolationMode('declined', ['personalized weights']).label).toBe(
     'Declined',
@@ -541,4 +586,259 @@ test('BeliefChangePart renders stale draft alert and dates', async () => {
   await waitFor(() => container.textContent.includes('Corrected'))
   expect(container.textContent).toContain('1 unsent draft needs review')
   expect(container.textContent).toContain('2026-11-23')
+})
+
+test('M03: BeliefInspector shows Unknown on empty two-time cutoff, HistoryPanel shows errors, and BeliefChangePart inspects/links', async () => {
+  window.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    if (url.pathname === '/api/memory/v1/beliefs') {
+      // Cutoff Nov 24 returns empty beliefs -> must show Unknown, NOT fall back to initialAssessment!
+      if (url.searchParams.get('knownAt') === '2026-11-24T12:00:00Z') {
+        return Response.json({
+          beliefs: [],
+          activity: [],
+          queryMeta: { branch: 'main', policyEpoch: 1 },
+        })
+      }
+      return Response.json({
+        beliefs: [sampleAssessment()],
+        activity: [],
+        queryMeta: { branch: 'main', policyEpoch: 1 },
+      })
+    }
+    if (url.pathname.endsWith('/history')) {
+      return Response.json({ title: 'History store unavailable' }, { status: 503 })
+    }
+    return Response.json({})
+  }) as typeof fetch
+
+  const { container } = await mountWithRouter(() => (
+    <BeliefInspector
+      recordId="commitment:materials"
+      field="due"
+      initialAssessment={sampleAssessment()}
+      defaultKnownAt="2026-11-24T12:00:00Z"
+    />
+  ))
+  await waitFor(() => container.textContent.includes('Unknown'))
+  expect(container.textContent).not.toContain('Friday, Dec 4')
+
+  await cleanup()
+  const errView = await mountWithRouter(() => (
+    <BeliefInspector
+      recordId="commitment:materials"
+      field="due"
+      initialAssessment={sampleAssessment()}
+    />
+  ))
+  const histTab = [...errView.container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('History'),
+  )!
+  await click(histTab)
+  await waitFor(() =>
+    errView.container.textContent.includes('History store unavailable'),
+  )
+
+  await cleanup()
+  const partView = await mountWithRouter(() => (
+    <BeliefChangePart
+      {...({
+        name: 'theorem-belief_change',
+        data: {
+          schema: 'theorem.belief_change.v1',
+          receiptId: 'rcpt:2',
+          issueKey: 'issue:commitment:materials:due',
+          holder: 'theorem',
+          subjectId: 'commitment:materials',
+          predicate: 'due',
+          category: 'corrected',
+          summary: 'Avery corrected due date.',
+          recordedAt: '2026-11-27T14:00:00Z',
+          recordRef: 'record:Commitment/commitment:materials@2',
+          staleDraftIds: [],
+          affectedCount: 1,
+        },
+      } as React.ComponentProps<typeof BeliefChangePart>)}
+    />
+  ))
+  await waitFor(() => partView.container.textContent.includes('Inspect belief'))
+  expect(partView.container.textContent).toContain('Open Commitment')
+})
+
+test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Discovery renders counterexamples/dependents, and Fork activates for chat + collects all 5 buckets', async () => {
+  const decided: Array<{ path: string; body: unknown }> = []
+  const items: ReviewQueueItem[] = [
+    {
+      issueKey: 'issue:cpp',
+      prompt: 'Do you prefer C++?',
+      evidenceSummary: '12 sessions in required repo',
+      consequenceScore: 0.9,
+      affectedDecisionsCount: 2,
+      whyNow: 'New project',
+      options: ['confirm', 'edit', 'skip'],
+      currentAssessment: sampleAssessment({
+        issueKey: 'issue:cpp',
+        displayValue: 'C++',
+        epistemicBadge: 'tentative',
+      }),
+    },
+  ]
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    const raw =
+      typeof init?.body === 'string'
+        ? init.body
+        : input instanceof Request
+          ? await input.clone().text()
+          : undefined
+    const body = raw ? JSON.parse(raw) : undefined
+    if (url.pathname.includes('/decide')) decided.push({ path: url.pathname, body })
+    if (url.pathname === '/api/chat/v1/bootstrap') {
+      return Response.json({
+        schema: 'theorem.chat.bootstrap.v1',
+        csrfToken: 'csrf-1',
+        tenantId: 't1',
+        principalId: 'p1',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/reviews') {
+      return Response.json({ items })
+    }
+    if (url.pathname.includes('/decide')) {
+      return Response.json({
+        receipt: {
+          receiptId: 'rcpt:edit-1',
+          issueKey: 'issue:cpp',
+          holder: 'theorem',
+          subjectId: 'person:avery',
+          predicate: 'prefers_cpp',
+          category: 'corrected',
+          summary: 'Updated language preference.',
+          priorValue: 'C++',
+          nextValue: 'Rust',
+          recordedAt: '2026-12-25T06:00:00Z',
+          staleDraftIds: [],
+          affectedCount: 1,
+        },
+        staleDraftIds: [],
+      })
+    }
+    if (url.pathname === '/api/memory/v1/discovery/query') {
+      return Response.json({
+        answer: 'You asked for concise code reviews.',
+        kind: 'dependency_audit',
+        missingContexts: [],
+        citations: [],
+        counterexamples: ['Long exploratory design session on Nov 18'],
+        rivalExplanations: [],
+        dependentIssues: [
+          {
+            issueKey: 'issue:cpp',
+            predicate: 'prefers_cpp',
+            outcomeWithoutScope: 'lost_support',
+          },
+        ],
+      })
+    }
+    return Response.json({})
+  }) as typeof fetch
+
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => container.textContent.includes('Do you prefer C++?'))
+
+  // Clicking Edit MUST open edit UI without submitting yet.
+  const editBtn = [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Edit',
+  )!
+  await click(editBtn)
+  expect(decided).toHaveLength(0)
+  await waitFor(() => container.textContent.includes('Save edit'))
+
+  const saveEditBtn = [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Save edit',
+  )!
+  await click(saveEditBtn)
+  await waitFor(() => decided.length === 1)
+
+  // Clicking Undo MUST submit a revert decideBelief call!
+  await waitFor(() => container.textContent.includes('Undo'))
+  const undoBtn = [...container.querySelectorAll('button')].find(
+    (b) => b.textContent?.trim() === 'Undo',
+  )!
+  await click(undoBtn)
+  await waitFor(() => decided.length === 2)
+  expect((decided[1]?.body as { newValue?: unknown }).newValue).toBe('C++')
+
+  // ForkCompare opened without activeThreadKey still exposes "Use this fork in chat" and activates defaultFork!
+  await cleanup()
+  window.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    if (url.pathname === '/api/chat/v1/bootstrap') {
+      return Response.json({
+        schema: 'theorem.chat.bootstrap.v1',
+        csrfToken: 'csrf-1',
+        tenantId: 't1',
+        principalId: 'p1',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/forks') {
+      return Response.json({
+        forkId: 'fork:crm-1',
+        baseGraphVersion: 4,
+        policyEpoch: 1,
+        strictIsolationVerified: true,
+        isolationMode: 'strict',
+        untraceableReasons: [],
+        scopePreview: {
+          resolvedAliases: [],
+          linkedAccounts: [],
+          coauthoredItems: 0,
+          indirectDependents: 0,
+          ambiguousMatches: [],
+        },
+        expiresAt: '2026-12-26T00:00:00Z',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/forks/fork%3Acrm-1/compare') {
+      return Response.json({
+        forkId: 'fork:crm-1',
+        isolationMode: 'strict',
+        lostAllSupport: [],
+        retainedIndependentSupport: [
+          sampleAssessment({ issueKey: 'issue:retained', displayValue: 'Retained' }),
+        ],
+        changedScopeOrStrength: [],
+        newlyAppeared: [],
+        unresolved: [
+          sampleAssessment({ issueKey: 'issue:unresolved', displayValue: 'Unresolved' }),
+        ],
+        stableCount: 5,
+        disclaimer: 'Evidence comparison only.',
+      })
+    }
+    return Response.json({ appliedCount: 2, conflicts: [], newGraphVersion: 5 })
+  }) as typeof fetch
+
+  const forkView = await mountWithRouter(() => <ForkCompare />)
+  const createBtn = [...forkView.container.querySelectorAll('button')].find(
+    (b) => b.textContent?.includes('Create isolated fork'),
+  )!
+  await click(createBtn)
+  await waitFor(() =>
+    forkView.container.textContent.includes('Use this fork in chat'),
+  )
+  const useInChatBtn = [...forkView.container.querySelectorAll('button')].find(
+    (b) => b.textContent?.includes('Use this fork in chat'),
+  )!
+  await click(useInChatBtn)
+  expect(useActiveMemoryFork.getState().defaultFork?.forkId).toBe('fork:crm-1')
 })

@@ -1,4 +1,4 @@
-// SOURCING: SPEC §6.1 & §6.2 consequence-ordered Review Queue, batch review with undo receipt, scope/lifecycle actions with Forget truthfulness, and open Discovery inquiry box
+// SOURCING: SPEC §6.1 & §6.2 consequence-ordered Review Queue, inline Edit flow, batch review with real Undo revert, scope/lifecycle actions with Forget truthfulness, and open Discovery inquiry box
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Compass, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
@@ -14,13 +14,14 @@ import {
 } from '@/lib/theorem/memory'
 import type {
   BeliefDecisionAction,
+  DiscoveryDependentIssue,
   DiscoveryQueryResponse,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import { FORGET_EXPLANATION } from './belief-model'
 import { EpistemicStatusBadge } from './belief-inspector'
 
-const PRIMARY_ACTIONS: ReadonlyArray<{
+const DIRECT_ACTIONS: ReadonlyArray<{
   action: BeliefDecisionAction
   label: string
 }> = [
@@ -28,7 +29,6 @@ const PRIMARY_ACTIONS: ReadonlyArray<{
   { action: 'had_to_use', label: 'I had to use it' },
   { action: 'dislike', label: 'I dislike it' },
   { action: 'it_depends', label: 'It depends' },
-  { action: 'edit', label: 'Edit' },
   { action: 'skip', label: 'Skip' },
 ]
 
@@ -43,43 +43,77 @@ const SCOPE_ACTIONS: ReadonlyArray<{
   { action: 'forget', label: 'Forget' },
 ]
 
+const DEPENDENT_OUTCOME_LABEL: Record<
+  DiscoveryDependentIssue['outcomeWithoutScope'],
+  { label: string; variant: 'error' | 'secondary' | 'warning' }
+> = {
+  lost_support: { label: 'Lost support', variant: 'error' },
+  unchanged: { label: 'Unchanged', variant: 'secondary' },
+  newly_unresolved: { label: 'Newly unresolved', variant: 'warning' },
+}
+
+interface ReviewReceiptRecord {
+  readonly receiptId: string
+  readonly issueKey: string
+  readonly summary: string
+  readonly priorValue: unknown
+}
+
+function InlineEditBar({
+  value,
+  busy,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  value: string
+  busy: boolean
+  onChange: (next: string) => void
+  onSave: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-separator bg-raised p-2">
+      <Input
+        size="sm"
+        aria-label="Edit belief value"
+        className="min-w-44 flex-1"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <Button size="xs" disabled={busy || !value.trim()} onClick={onSave}>
+        Save edit
+      </Button>
+      <Button size="xs" variant="ghost" onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  )
+}
+
 function ScopeActionDrawer({
-  editValue,
   effectiveFrom,
   showForgetNote,
   busy,
-  onEditValueChange,
   onEffectiveFromChange,
   onAction,
 }: {
-  editValue: string
   effectiveFrom: string
   showForgetNote: boolean
   busy: boolean
-  onEditValueChange: (v: string) => void
   onEffectiveFromChange: (v: string) => void
   onAction: (action: BeliefDecisionAction) => void
 }) {
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-2">
-      <div className="flex flex-wrap gap-2">
-        <Input
-          size="sm"
-          placeholder="Edited value"
-          aria-label="Edited value"
-          className="w-44"
-          value={editValue}
-          onChange={(e) => onEditValueChange(e.target.value)}
-        />
-        <Input
-          size="sm"
-          placeholder="Changed on (YYYY-MM-DD)"
-          aria-label="Changed on date"
-          className="w-44"
-          value={effectiveFrom}
-          onChange={(e) => onEffectiveFromChange(e.target.value)}
-        />
-      </div>
+      <Input
+        size="sm"
+        placeholder="Changed on (YYYY-MM-DD)"
+        aria-label="Changed on date"
+        className="w-44"
+        value={effectiveFrom}
+        onChange={(e) => onEffectiveFromChange(e.target.value)}
+      />
       <div className="flex flex-wrap gap-1.5">
         {SCOPE_ACTIONS.map(({ action, label }) => (
           <Button
@@ -98,6 +132,49 @@ function ScopeActionDrawer({
           {FORGET_EXPLANATION}
         </p>
       )}
+    </div>
+  )
+}
+
+function ReviewActionButtons({
+  editing,
+  showMore,
+  busy,
+  onDirectAction,
+  onToggleEdit,
+  onToggleMore,
+}: {
+  editing: boolean
+  showMore: boolean
+  busy: boolean
+  onDirectAction: (action: BeliefDecisionAction) => void
+  onToggleEdit: () => void
+  onToggleMore: () => void
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {DIRECT_ACTIONS.map(({ action, label }) => (
+        <Button
+          key={action}
+          size="xs"
+          variant={action === 'confirm' ? 'default' : 'outline'}
+          disabled={busy}
+          onClick={() => onDirectAction(action)}
+        >
+          {label}
+        </Button>
+      ))}
+      <Button
+        size="xs"
+        variant={editing ? 'default' : 'outline'}
+        disabled={busy}
+        onClick={onToggleEdit}
+      >
+        Edit
+      </Button>
+      <Button size="xs" variant="ghost" onClick={onToggleMore}>
+        {showMore ? 'Hide scope options' : 'Scope & forget…'}
+      </Button>
     </div>
   )
 }
@@ -124,8 +201,9 @@ function ReviewCard({
   busy: boolean
 }) {
   const [allowPersonalization, setAllowPersonalization] = useState(false)
-  const [showMore, setShowMore] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(item.currentAssessment.displayValue)
+  const [showMore, setShowMore] = useState(false)
   const [effectiveFrom, setEffectiveFrom] = useState('')
   const [showForgetNote, setShowForgetNote] = useState(false)
 
@@ -158,31 +236,32 @@ function ReviewCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {PRIMARY_ACTIONS.map(({ action, label }) => (
-          <Button
-            key={action}
-            size="xs"
-            variant={action === 'confirm' ? 'default' : 'outline'}
-            disabled={busy}
-            onClick={() =>
-              onDecide(item.issueKey, action, {
-                allowPersonalization,
-                ...(action === 'edit' ? { newValue: editValue } : {}),
-              })
-            }
-          >
-            {label}
-          </Button>
-        ))}
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => setShowMore((prev) => !prev)}
-        >
-          {showMore ? 'Hide scope options' : 'Scope & forget…'}
-        </Button>
-      </div>
+      <ReviewActionButtons
+        editing={editing}
+        showMore={showMore}
+        busy={busy}
+        onDirectAction={(action) =>
+          onDecide(item.issueKey, action, { allowPersonalization })
+        }
+        onToggleEdit={() => setEditing((prev) => !prev)}
+        onToggleMore={() => setShowMore((prev) => !prev)}
+      />
+
+      {editing && (
+        <InlineEditBar
+          value={editValue}
+          busy={busy}
+          onChange={setEditValue}
+          onSave={() => {
+            setEditing(false)
+            onDecide(item.issueKey, 'edit', {
+              allowPersonalization,
+              newValue: editValue.trim(),
+            })
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      )}
 
       <label className="flex items-center gap-2 text-ink">
         <Checkbox
@@ -194,16 +273,44 @@ function ReviewCard({
 
       {showMore && (
         <ScopeActionDrawer
-          editValue={editValue}
           effectiveFrom={effectiveFrom}
           showForgetNote={showForgetNote}
           busy={busy}
-          onEditValueChange={setEditValue}
           onEffectiveFromChange={setEffectiveFrom}
           onAction={handleScopeAction}
         />
       )}
     </article>
+  )
+}
+
+function DependentIssuesList({
+  issues,
+}: {
+  issues: readonly DiscoveryDependentIssue[] | undefined
+}) {
+  if (!issues?.length) return null
+  return (
+    <div className="flex flex-col gap-1 border-t border-separator pt-2">
+      <p className="font-medium text-ink">Dependent conclusions</p>
+      <ul className="flex flex-col gap-1">
+        {issues.map((dep) => {
+          const meta = DEPENDENT_OUTCOME_LABEL[dep.outcomeWithoutScope]
+          return (
+            <li
+              key={dep.issueKey}
+              className="flex flex-wrap items-center gap-2 text-ink-muted"
+            >
+              <span className="font-medium text-ink">{dep.predicate}</span>
+              <span>({dep.issueKey})</span>
+              <Badge variant={meta.variant} size="sm">
+                {meta.label}
+              </Badge>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -236,6 +343,12 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
           ))}
         </ul>
       )}
+      {result.counterexamples.length > 0 && (
+        <div className="text-ink-muted">
+          <span className="font-medium text-ink">Counterexamples: </span>
+          {result.counterexamples.join(' · ')}
+        </div>
+      )}
       {result.rivalExplanations.length > 0 && (
         <p className="text-ink-muted">
           Rival explanations: {result.rivalExplanations.join(' · ')}
@@ -246,6 +359,7 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
           Reversible experiment: {result.suggestedExperiment}
         </p>
       )}
+      <DependentIssuesList issues={result.dependentIssues} />
     </div>
   )
 }
@@ -361,6 +475,51 @@ function ReviewItemsList({
   )
 }
 
+function UndoReceiptsBar({
+  receipts,
+  undoing,
+  onUndo,
+  onDismiss,
+}: {
+  receipts: readonly ReviewReceiptRecord[]
+  undoing: boolean
+  onUndo: () => void
+  onDismiss: () => void
+}) {
+  if (!receipts.length) return null
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink"
+    >
+      <span>
+        Recorded {receipts.length}{' '}
+        {receipts.length === 1 ? 'decision' : 'decisions'}:{' '}
+        {receipts.map((r) => `${r.receiptId} (${r.summary})`).join('; ')}
+      </span>
+      <div className="flex items-center gap-1.5">
+        <Button size="xs" variant="outline" disabled={undoing} onClick={onUndo}>
+          <RotateCcw aria-hidden className="size-3" />
+          {undoing ? 'Undoing…' : 'Undo'}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+async function revertReceipts(itemsToUndo: readonly ReviewReceiptRecord[]) {
+  for (const rec of [...itemsToUndo].reverse()) {
+    await decideBelief(rec.issueKey, {
+      action: rec.priorValue !== undefined ? 'edit' : 'skip',
+      ...(rec.priorValue !== undefined ? { newValue: rec.priorValue } : {}),
+      rationale: `Undo receipt ${rec.receiptId}`,
+    })
+  }
+}
+
 export function ReviewQueue({
   projectId,
   contextTask,
@@ -370,13 +529,16 @@ export function ReviewQueue({
 }) {
   const queryClient = useQueryClient()
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [undoReceipt, setUndoReceipt] = useState<string | null>(null)
+  const [receipts, setReceipts] = useState<ReviewReceiptRecord[]>([])
 
   const reviewsQuery = useQuery({
     queryKey: ['theorem', 'memory', 'reviews', projectId, contextTask],
     queryFn: () => listReviews({ projectId, contextTask, limit: 10 }),
     retry: false,
   })
+
+  const refreshReviews = () =>
+    queryClient.invalidateQueries({ queryKey: ['theorem', 'memory', 'reviews'] })
 
   const decideMut = useMutation({
     mutationFn: ({
@@ -395,18 +557,33 @@ export function ReviewQueue({
       decideBelief(issueKey, {
         action,
         allowPersonalization,
-        ...(newValue !== undefined ? { newValue } : {}),
-        ...(effectiveFrom ? { effectiveFrom } : {}),
+        newValue,
+        effectiveFrom,
       }),
     onSuccess: (res) => {
-      setUndoReceipt(`Recorded (${res.receipt.receiptId}): ${res.receipt.summary}`)
-      void queryClient.invalidateQueries({
-        queryKey: ['theorem', 'memory', 'reviews'],
-      })
+      setReceipts((prev) => [
+        ...prev,
+        {
+          receiptId: res.receipt.receiptId,
+          issueKey: res.receipt.issueKey,
+          summary: res.receipt.summary,
+          priorValue: res.receipt.priorValue,
+        },
+      ])
+      void refreshReviews()
+    },
+  })
+
+  const undoMut = useMutation({
+    mutationFn: revertReceipts,
+    onSuccess: () => {
+      setReceipts([])
+      void refreshReviews()
     },
   })
 
   const batchDecide = async (action: 'confirm' | 'skip') => {
+    setReceipts([])
     for (const issueKey of selected) {
       await decideMut.mutateAsync({
         issueKey,
@@ -453,32 +630,23 @@ export function ReviewQueue({
           )}
         </div>
 
-        {undoReceipt && (
-          <div
-            role="status"
-            className="flex items-center justify-between gap-2 rounded-md border border-separator bg-raised px-3 py-2 text-xs text-ink"
-          >
-            <span>{undoReceipt}</span>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => setUndoReceipt(null)}
-            >
-              <RotateCcw aria-hidden className="size-3" />
-              Dismiss receipt
-            </Button>
-          </div>
-        )}
+        <UndoReceiptsBar
+          receipts={receipts}
+          undoing={undoMut.isPending}
+          onUndo={() => undoMut.mutate(receipts)}
+          onDismiss={() => setReceipts([])}
+        />
 
         <ReviewItemsList
           isPending={reviewsQuery.isPending}
           items={reviewsQuery.data?.items ?? []}
           selected={selected}
-          busy={decideMut.isPending}
+          busy={decideMut.isPending || undoMut.isPending}
           onToggle={toggle}
-          onDecide={(issueKey, action, opts) =>
+          onDecide={(issueKey, action, opts) => {
+            setReceipts([])
             decideMut.mutate({ issueKey, action, ...opts })
-          }
+          }}
         />
       </section>
 

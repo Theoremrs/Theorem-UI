@@ -16,6 +16,7 @@ import { Badge } from '@/components/coss/badge'
 import { Input } from '@/components/coss/input'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import { Button } from '@/components/ui/button'
+import { describeError } from '@/lib/theorem/client'
 import { getBeliefHistory, queryBeliefs } from '@/lib/theorem/memory'
 import type {
   BeliefAssessmentView,
@@ -244,6 +245,13 @@ function HistoryPanel({ issueKey }: { issueKey: string }) {
   })
   if (historyQuery.isPending)
     return <p className="text-xs text-ink-muted">Loading belief history…</p>
+  if (historyQuery.error) {
+    return (
+      <p role="alert" className="text-xs text-error-ink">
+        Could not load belief history: {describeError(historyQuery.error)}
+      </p>
+    )
+  }
   if (!historyQuery.data?.episodes.length) {
     return (
       <p className="text-xs text-ink-muted">
@@ -370,12 +378,38 @@ function InspectorTabs({
 function InspectorBody({
   assessment,
   isPending,
+  cutoffActive,
+  validOn,
+  knownAt,
   activeThreadKey,
 }: {
   assessment: BeliefAssessmentView | undefined
   isPending: boolean
+  cutoffActive: boolean
+  validOn: string
+  knownAt: string
   activeThreadKey?: string
 }) {
+  if (!assessment && cutoffActive && !isPending) {
+    return (
+      <div
+        role="status"
+        className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5 text-xs"
+      >
+        <div className="flex items-center gap-2">
+          <EpistemicStatusBadge badge="unknown" />
+          <span className="font-medium text-ink">
+            Unknown at the selected time cutoff
+          </span>
+        </div>
+        <p className="text-ink-muted">
+          No eligible belief existed
+          {validOn ? ` applying on ${validOn}` : ''}
+          {knownAt ? ` known as of ${knownAt}` : ''}.
+        </p>
+      </div>
+    )
+  }
   if (!assessment) {
     return (
       <p className="text-xs text-ink-muted">
@@ -390,21 +424,35 @@ function InspectorBody({
   )
 }
 
+function resolveInspectorAssessment(
+  cutoffActive: boolean,
+  isSuccess: boolean,
+  queried: BeliefAssessmentView | undefined,
+  initial: BeliefAssessmentView | undefined,
+): BeliefAssessmentView | undefined {
+  return cutoffActive && isSuccess ? queried : (queried ?? initial)
+}
+
 export function BeliefInspector({
   recordId,
   field,
   initialAssessment,
+  defaultValidOn = '',
+  defaultKnownAt = '',
   activeThreadKey,
 }: {
   recordId?: string
   field?: string
   initialAssessment?: BeliefAssessmentView
+  defaultValidOn?: string
+  defaultKnownAt?: string
   activeThreadKey?: string
 }) {
-  const [validOn, setValidOn] = useState('')
-  const [knownAt, setKnownAt] = useState('')
+  const [validOn, setValidOn] = useState(defaultValidOn)
+  const [knownAt, setKnownAt] = useState(defaultKnownAt)
   const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
   const pendingAnalyses = pendingProcessorAnalyses(modelsDisabled)
+  const cutoffActive = Boolean(validOn || knownAt)
 
   const beliefQuery = useQuery({
     queryKey: [
@@ -423,9 +471,16 @@ export function BeliefInspector({
         validOn: validOn || undefined,
         knownAt: knownAt || undefined,
       }),
-    enabled: Boolean(recordId || validOn || knownAt),
+    enabled: Boolean(recordId || cutoffActive),
     retry: false,
   })
+
+  const assessment = resolveInspectorAssessment(
+    cutoffActive,
+    beliefQuery.isSuccess,
+    beliefQuery.data?.beliefs[0],
+    initialAssessment,
+  )
 
   return (
     <section
@@ -444,8 +499,11 @@ export function BeliefInspector({
         </p>
       )}
       <InspectorBody
-        assessment={beliefQuery.data?.beliefs[0] ?? initialAssessment}
+        assessment={assessment}
         isPending={beliefQuery.isPending}
+        cutoffActive={cutoffActive}
+        validOn={validOn}
+        knownAt={knownAt}
         activeThreadKey={activeThreadKey}
       />
     </section>

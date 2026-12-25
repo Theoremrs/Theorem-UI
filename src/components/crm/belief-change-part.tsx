@@ -1,12 +1,17 @@
-// SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2)
+// SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2, §6.1)
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { AlertTriangle, History } from 'lucide-react'
+import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { Button } from '@/components/ui/button'
 import {
   ACTIVITY_CATEGORY_LABELS,
   decodeBeliefChangePart,
   formatStaleDraftAlert,
 } from './belief-model'
+import { BeliefInspector } from './belief-inspector'
+import { RecordLink } from './context-manifest-part'
+import { parseEvidence } from './proposal'
 import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
 
 const CATEGORY_VARIANT: Record<
@@ -20,8 +25,49 @@ const CATEGORY_VARIANT: Record<
   used: 'secondary',
 }
 
+function BeliefChangeActions({
+  entry,
+  inspecting,
+  onToggleInspect,
+}: {
+  entry: BeliefActivityEntry
+  inspecting: boolean
+  onToggleInspect: () => void
+}) {
+  const parsedRef = entry.recordRef ? parseEvidence(entry.recordRef) : undefined
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <Button size="xs" variant="outline" onClick={onToggleInspect}>
+          {inspecting ? 'Hide belief inspector' : 'Inspect belief'}
+        </Button>
+        {parsedRef && (
+          <RecordLink
+            type={undefined}
+            typeName={parsedRef.objectType}
+            recordId={parsedRef.recordId}
+            className="text-xs"
+          >
+            {`Open ${parsedRef.objectType}`}
+          </RecordLink>
+        )}
+      </div>
+      {inspecting && (
+        <div className="pt-1">
+          <BeliefInspector
+            recordId={parsedRef?.recordId ?? (entry.subjectId || undefined)}
+            field={entry.predicate || undefined}
+          />
+        </div>
+      )}
+    </>
+  )
+}
+
 export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
+  const [inspecting, setInspecting] = useState(false)
   const staleAlert = formatStaleDraftAlert(entry.staleDraftIds)
+
   return (
     <section
       aria-label={`Belief change: ${ACTIVITY_CATEGORY_LABELS[entry.category]}`}
@@ -55,6 +101,11 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
           {staleAlert} ({entry.staleDraftIds.join(', ')})
         </p>
       )}
+      <BeliefChangeActions
+        entry={entry}
+        inspecting={inspecting}
+        onToggleInspect={() => setInspecting((prev) => !prev)}
+      />
     </section>
   )
 }

@@ -246,8 +246,10 @@ function collectSelectedEdits(
   const all = compare
     ? [
         ...compare.lostAllSupport,
+        ...compare.retainedIndependentSupport,
         ...compare.changedScopeOrStrength,
         ...compare.newlyAppeared,
+        ...compare.unresolved,
       ]
     : []
   return all
@@ -385,6 +387,15 @@ function buildActiveFork(
   }
 }
 
+function clearForkActivation(
+  forkId: string,
+  activeThreadKey: string | undefined,
+) {
+  const store = useActiveMemoryFork.getState()
+  if (activeThreadKey) store.set(activeThreadKey, null)
+  if (store.defaultFork?.forkId === forkId) store.setDefaultFork(null)
+}
+
 function ForkOutcomeView({
   fork,
   personId,
@@ -405,6 +416,7 @@ function ForkOutcomeView({
   const [selectedEdits, setSelectedEdits] = useState<Set<string>>(new Set())
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const setThreadFork = useActiveMemoryFork((s) => s.set)
+  const setDefaultFork = useActiveMemoryFork((s) => s.setDefaultFork)
 
   const compareQuery = useQuery({
     queryKey: ['theorem', 'memory', 'fork-compare', fork.forkId],
@@ -431,14 +443,17 @@ function ForkOutcomeView({
   const discardMut = useMutation({
     mutationFn: () => discardMemoryFork(fork.forkId),
     onSuccess: () => {
-      if (activeThreadKey) setThreadFork(activeThreadKey, null)
+      clearForkActivation(fork.forkId, activeThreadKey)
       onDiscarded('Fork discarded. Parent memory remains unchanged.')
     },
   })
 
-  const activateFork = activeThreadKey
-    ? () => setThreadFork(activeThreadKey, buildActiveFork(fork, personId, sourceId))
-    : undefined
+  const activateFork = () => {
+    const active = buildActiveFork(fork, personId, sourceId)
+    if (activeThreadKey) setThreadFork(activeThreadKey, active)
+    else setDefaultFork(active)
+    setStatusMessage(`Fork "${active.label}" is now active for chat.`)
+  }
 
   const error = compareQuery.error ?? applyMut.error ?? discardMut.error
 
