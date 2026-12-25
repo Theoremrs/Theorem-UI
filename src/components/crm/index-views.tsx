@@ -1,4 +1,5 @@
 // SOURCING: the CRM's own table, record page and preview (./crm-table, ./record-page, ./record-preview), drawn as the Index's record views: a type's table is `default:records:<name>`, a record's page `default:record:<name>/<id>`, and a record opened beside a view is the Index's item. Twenty's empty workspace for the records home's first-run shape (what will be added, one button); the schema register's reading (components/records/queries) and what this sign-in may do (lifeContext); the app's Button
+import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { ObjectType } from '@/components/records/contract'
 import { useDataModel } from '@/components/records/queries'
@@ -328,15 +329,22 @@ function FirstRun({ scope }: { scope: CrmScope }) {
           ))}
         </ul>
         <div className="flex flex-col gap-2">
-          <Button
-            className="self-start"
-            disabled={install.isPending}
-            onClick={() => install.mutate()}
-          >
-            {install.isPending
-              ? 'Adding'
-              : 'Add people, organizations, commitments…'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={install.isPending}
+              onClick={() => install.mutate()}
+            >
+              {install.isPending
+                ? 'Adding'
+                : 'Add people, organizations, commitments…'}
+            </Button>
+            <Link
+              to="/settings/import"
+              className="inline-flex h-8 items-center rounded-md border border-separator px-3 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              Bring coding or full history (Sources)
+            </Link>
+          </div>
           {install.isError && (
             <p role="alert" className="text-xs leading-5 text-error-ink">
               Nothing was added. {crmErrorText(install.error, undefined)}

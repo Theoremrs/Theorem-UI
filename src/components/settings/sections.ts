@@ -37,7 +37,7 @@ export const SETTINGS_GROUPS = [
     // What your Theorem knows and how it is running.
     label: 'Your Theorem',
     sections: [
-      { path: '/settings/import', label: 'Import context', Mark: Icon.Download },
+      { path: '/settings/import', label: 'Sources & import', Mark: Icon.Download },
       // Tables of turns and a time axis: wider than a page of fields.
       { path: '/settings/observe', label: 'Observe', Mark: Icon.Eye, width: 1080 },
     ],

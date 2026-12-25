@@ -14,6 +14,8 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { useActiveProject } from '@/components/shell/projects'
+import { SourcesSurface } from '@/components/sources/sources-surface'
+import { parseSourcesFilter } from '@/components/sources/model'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
@@ -22,6 +24,8 @@ import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
 import { isNotServed } from '@/lib/theorem/passthrough'
 
 export const Route = createFileRoute('/settings/import')({
+  validateSearch: (search: Record<string, unknown>) =>
+    parseSourcesFilter(search),
   component: ImportSettings,
 })
 
@@ -29,16 +33,18 @@ export const Route = createFileRoute('/settings/import')({
 const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
+  const filter = Route.useSearch()
   const { project, isPending, error } = useActiveProject()
   return (
     <SettingsPage
-      title="Import context"
+      title="Sources & import"
       description={
         project
-          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, your chats recall the parts that matter without you attaching anything, and your own statements in them can update your UserModel.`
-          : 'Bring pages, files, notes and chat exports into a project, where your chats can recall them.'
+          ? `Connect local or hosted sources, export/restore portable memory archives, or bring one-off pages, files, notes, and chat exports into ${project.title}.`
+          : 'Connect local or hosted sources, export/restore portable memory archives, or bring one-off imports into a project.'
       }
     >
+      <SourcesSurface filter={filter} />
       {project ? (
         <>
           <AddImport projectId={project.projectId} />
@@ -53,7 +59,7 @@ function ImportSettings() {
         !isPending && (
           <Empty className="rounded-lg border border-separator">
             <EmptyTitle>No project yet</EmptyTitle>
-            <EmptyDescription>Imports belong to a project. Create one from the sidebar first.</EmptyDescription>
+            <EmptyDescription>One-off imports belong to a project. Create one from the sidebar first.</EmptyDescription>
           </Empty>
         )
       )}

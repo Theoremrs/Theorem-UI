@@ -1,0 +1,422 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router'
+import { act } from 'react'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import {
+  DEFAULT_GRANTS,
+  STARTING_CHOICES,
+  describeControlOutcome,
+  formatStageCounts,
+  parseSourcesFilter,
+  resolveTransportGuard,
+} from './model'
+import { SourcesSurface } from './sources-surface'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+const realFetch = window.fetch
+
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+
+afterEach(async () => {
+  await cleanup()
+  window.fetch = realFetch
+  useGenerativeModelsMode.setState({ disabled: false })
+})
+
+test('starting choices and transport guard enforce explicit permissions and prohibit silent remote fallback', () => {
+  expect(STARTING_CHOICES.map((c) => c.preset)).toEqual([
+    'coding_history',
+    'full_history',
+    'start_fresh',
+  ])
+  expect(STARTING_CHOICES[0]?.leavesOut).toContain('general life profile')
+
+  expect(DEFAULT_GRANTS.allowServerStorage).toBe(false)
+  expect(DEFAULT_GRANTS.allowCrossDeviceSync).toBe(false)
+  expect(DEFAULT_GRANTS.allowRemoteModel).toBe(false)
+  expect(DEFAULT_GRANTS.allowTraining).toBe(false)
+
+  // Local-only path with unavailable local processor MUST block and offer recovery, never silent remote fallback.
+  const blocked = resolveTransportGuard({
+    mode: 'local_only',
+    hasPairedDevice: false,
+    localProcessorAvailable: false,
+    grants: DEFAULT_GRANTS,
+  })
+  expect(blocked.blocked).toBe(true)
+  expect(blocked.allowSilentRemoteFallback).toBe(false)
+  expect(blocked.recoveryOptions).toEqual([
+    'pair_device',
+    'wait_for_local',
+    'opt_in_hosted',
+  ])
+
+  // Paired device path when paired & available allows local/paired transfer without server storage.
+  const pairedOk = resolveTransportGuard({
+    mode: 'paired_device',
+    hasPairedDevice: true,
+    localProcessorAvailable: true,
+    grants: DEFAULT_GRANTS,
+  })
+  expect(pairedOk.blocked).toBe(false)
+  expect(pairedOk.storageDisclosure).toContain('paired local device')
+
+  // Hosted opt-in requires explicit server storage permission checkbox before transfer.
+  const hostedNeedsGrant = resolveTransportGuard({
+    mode: 'hosted_opt_in',
+    hasPairedDevice: false,
+    localProcessorAvailable: false,
+    grants: DEFAULT_GRANTS,
+  })
+  expect(hostedNeedsGrant.blocked).toBe(true)
+  expect(hostedNeedsGrant.reason).toBe('server_storage_permission_required')
+
+  const hostedOk = resolveTransportGuard({
+    mode: 'hosted_opt_in',
+    hasPairedDevice: false,
+    localProcessorAvailable: false,
+    grants: { ...DEFAULT_GRANTS, allowServerStorage: true },
+  })
+  expect(hostedOk.blocked).toBe(false)
+})
+
+test('filter parsing, stage counts, and control outcomes format truthfully', () => {
+  expect(
+    parseSourcesFilter({
+      personId: 'person:avery',
+      projectId: 'proj:workshop',
+      accountRef: '',
+    }),
+  ).toEqual({
+    personId: 'person:avery',
+    projectId: 'proj:workshop',
+  })
+
+  const stages = formatStageCounts({
+    read: 10,
+    filed: 9,
+    searchable: 8,
+    hypothesesPending: 3,
+    applied: 2,
+    duplicate: 1,
+    excluded: 1,
+    quarantined: 1,
+    failed: 0,
+  })
+  expect(stages).toHaveLength(9)
+  expect(stages.find((s) => s.key === 'hypothesesPending')?.value).toBe(3)
+  expect(stages.find((s) => s.key === 'quarantined')?.value).toBe(1)
+
+  const outcome = describeControlOutcome('remove_imported_data', {
+    connection: {
+      id: 'src:1',
+      adapter: 'cursor-desktop',
+      preset: 'coding_history',
+      accountRef: 'local',
+      status: 'erasing',
+      keepUpToDate: false,
+      grantRevision: 2,
+      policyEpoch: 4,
+      coveredIntervals: [],
+      gaps: [],
+      processingLocation: 'local',
+      counts: {
+        read: 10,
+        filed: 9,
+        searchable: 8,
+        hypothesesPending: 0,
+        applied: 2,
+        duplicate: 0,
+        excluded: 0,
+        quarantined: 0,
+        failed: 0,
+      },
+      actionableErrors: [],
+    },
+    survivingIndependentRecords: ['commitment:materials'],
+    erasureScheduled: true,
+    replicaStatus: {
+      localCleared: true,
+      derivativesCleared: true,
+      pendingBackups: 1,
+    },
+  })
+  expect(outcome).toContain('Erasure scheduled')
+  expect(outcome).toContain('commitment:materials')
+  expect(outcome).toContain('1 backup')
+})
+
+async function mountSources(
+  initialPath = '/settings/import?personId=person:avery',
+  props: {
+    filter?: { personId?: string; projectId?: string; accountRef?: string }
+    localProcessorAvailable?: boolean
+  } = {},
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const root = createRootRoute({
+    component: () => (
+      <SourcesSurface
+        filter={props.filter ?? { personId: 'person:avery' }}
+        localProcessorAvailable={props.localProcessorAvailable ?? true}
+      />
+    ),
+  })
+  const importRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/import',
+    component: () => null,
+  })
+  const indexRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/index',
+    component: () => null,
+  })
+  const connectionsRoute = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/connections',
+    component: () => null,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([importRoute, indexRoute, connectionsRoute]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
+  })
+  await router.load()
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+test('SourcesSurface renders preview, keep-up-to-date off initially, active source controls, and archive restore preview', async () => {
+  const requests: Array<{ path: string; method: string; body?: unknown }> = []
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    const raw =
+      typeof init?.body === 'string'
+        ? init.body
+        : input instanceof Request
+          ? await input.clone().text()
+          : undefined
+    const body = raw ? JSON.parse(raw) : undefined
+    requests.push({ path: url.pathname, method, body })
+
+    if (url.pathname === '/api/chat/v1/bootstrap') {
+      return Response.json({
+        schema: 'theorem.chat.bootstrap.v1',
+        csrfToken: 'csrf-1',
+        tenantId: 't1',
+        principalId: 'p1',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources' && method === 'GET') {
+      return Response.json({
+        sources: [
+          {
+            id: 'src:cursor-1',
+            adapter: 'cursor-desktop',
+            preset: 'coding_history',
+            accountRef: 'local-mac',
+            status: 'active',
+            keepUpToDate: false,
+            grantRevision: 1,
+            policyEpoch: 1,
+            lastSuccessAt: '2026-12-24T12:00:00Z',
+            coveredIntervals: [
+              { start: '2026-11-20', end: '2026-12-24' },
+            ],
+            gaps: [
+              {
+                start: '2026-12-01',
+                end: '2026-12-02',
+                reason: 'device_offline',
+              },
+            ],
+            nextCheckAt: '2026-12-25T12:00:00Z',
+            processingLocation: 'local',
+            counts: {
+              read: 12,
+              filed: 11,
+              searchable: 10,
+              hypothesesPending: 2,
+              applied: 4,
+              duplicate: 1,
+              excluded: 1,
+              quarantined: 1,
+              failed: 0,
+            },
+            actionableErrors: [
+              {
+                code: 'quarantine_parse_error',
+                message: '1 session row failed mapping',
+                retryRef: 'retry-1',
+              },
+            ],
+          },
+        ],
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources/preview') {
+      return Response.json({
+        previewId: 'prev-42',
+        expiresAt: '2026-12-25T07:00:00Z',
+        adapter: 'cursor-desktop',
+        preset: 'coding_history',
+        capabilities: {
+          liveSync: true,
+          fileImportOnly: false,
+          incrementalCursor: true,
+        },
+        approxCounts: { sessions: 12, messages: 240 },
+        dateCoverage: { earliest: '2026-11-01', latest: '2026-12-24' },
+        overlaps: ['Claude Code archive (3 overlapping sessions)'],
+        mixedContentWarnings: [
+          {
+            itemRef: 'session:personal-tax',
+            reason: 'Contains personal finance discussion',
+            suggestedExclusion: true,
+          },
+        ],
+        sensitiveWarnings: ['API key pattern redacted in 1 snippet'],
+        storageLocation: 'Local embedded store (this machine)',
+        processingLocation: 'local',
+        remoteProcessingDisclosed: true,
+        samples: [
+          {
+            nativeId: 'sess-1',
+            summary: 'Refactored C++ build script',
+            redacted: true,
+          },
+        ],
+        destinations: ['Coding context'],
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources/connect') {
+      return Response.json({
+        connection: { id: 'src:new', status: 'active' },
+        initialRunId: 'run:new',
+      })
+    }
+    if (url.pathname === '/api/memory/v1/sources/src%3Acursor-1/control') {
+      return Response.json({
+        connection: {
+          id: 'src:cursor-1',
+          adapter: 'cursor-desktop',
+          preset: 'coding_history',
+          accountRef: 'local-mac',
+          status: 'disconnected',
+          keepUpToDate: false,
+          grantRevision: 2,
+          policyEpoch: 2,
+          coveredIntervals: [],
+          gaps: [],
+          processingLocation: 'local',
+          counts: {
+            read: 12,
+            filed: 11,
+            searchable: 10,
+            hypothesesPending: 0,
+            applied: 4,
+            duplicate: 1,
+            excluded: 1,
+            quarantined: 0,
+            failed: 0,
+          },
+          actionableErrors: [],
+        },
+        survivingIndependentRecords: ['commitment:materials'],
+        erasureScheduled: false,
+      })
+    }
+    return Response.json({})
+  }) as typeof fetch
+
+  const { container } = await mountSources()
+  await waitFor(() => container.textContent.includes('Bring my coding history'))
+  expect(container.textContent).toContain('Bring my full history')
+  expect(container.textContent).toContain('Start fresh')
+  expect(container.textContent).toContain('Filtered by person: person:avery')
+
+  // Active source row shows stage counts, errors, and gap info.
+  await waitFor(() => container.textContent.includes('cursor-desktop'))
+  expect(container.textContent).toContain('1 session row failed mapping')
+  expect(container.textContent).toContain('Review assumptions')
+
+  // Run preview and verify keep-up-to-date starts OFF and mixed-content exclusion is shown.
+  const previewBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Preview source'),
+  )!
+  await click(previewBtn)
+  await waitFor(() => container.textContent.includes('session:personal-tax'))
+  expect(container.textContent).toContain('API key pattern redacted')
+  expect(container.textContent).toContain('Keep up to date')
+
+  const connectBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Connect source'),
+  )!
+  await click(connectBtn)
+  await waitFor(() =>
+    requests.some((r) => r.path === '/api/memory/v1/sources/connect'),
+  )
+  const connectReq = requests.find(
+    (r) => r.path === '/api/memory/v1/sources/connect',
+  )!
+  expect((connectReq.body as { keepUpToDate: boolean }).keepUpToDate).toBe(false)
+  expect(
+    (connectReq.body as { excludedItems?: string[] }).excludedItems,
+  ).toContain('session:personal-tax')
+})
+
+test('SourcesSurface blocks local-only transfer when local processor is unavailable and offers recovery choices', async () => {
+  window.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(
+      input instanceof Request ? input.url : String(input),
+      'http://localhost:3000',
+    )
+    if (url.pathname === '/api/memory/v1/sources') {
+      return Response.json({ sources: [] })
+    }
+    return Response.json({})
+  }) as typeof fetch
+
+  const { container } = await mountSources('/settings/import', {
+    filter: {},
+    localProcessorAvailable: false,
+  })
+  await waitFor(() =>
+    container.textContent.includes('Local processor unavailable'),
+  )
+  expect(container.textContent).toContain('Pair a local device')
+  expect(container.textContent).toContain('Wait for local processor')
+  expect(container.textContent).toContain('Switch to explicit hosted opt-in')
+  const previewBtn = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Preview source'),
+  )!
+  expect(previewBtn.disabled).toBe(true)
+})
