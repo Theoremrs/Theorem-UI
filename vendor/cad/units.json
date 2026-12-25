@@ -22,7 +22,7 @@
     "patches/@vscode%2Fvscode-languagedetection@1.0.23.patch",
     "patches/nitro@3.0.260903-beta.patch",
     "vendor/rustyreddb-browser-0.2.0.tgz",
-    "vendor/theoremharness-sdk-0.6.0-alpha.21.tgz"
+    "vendor/theoremharness-sdk-0.6.0-alpha.22.tgz"
   ],
   "builder": {
     "runner": "ubuntu-24.04",
