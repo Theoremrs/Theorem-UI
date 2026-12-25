@@ -477,14 +477,10 @@ export function usePagePasteDrop({
       const doc = holder.ownerDocument
       const ownRoot = holder.closest('[data-note-engine]') ?? holder
       if (target instanceof Node && ownRoot.contains(target)) return true
-      if (target === doc.body || target === doc.documentElement || target === win) {
+      if (target === win || (target instanceof Node && target.contains(ownRoot))) {
         const active = doc.activeElement
-        return (
-          active === null ||
-          active === doc.body ||
-          active === doc.documentElement ||
-          ownRoot.contains(active)
-        )
+        if (active?.closest('input, textarea, select') != null) return false
+        return active === null || ownRoot.contains(active) || active.contains(ownRoot)
       }
       return false
     }

@@ -173,9 +173,11 @@ describe('page-paste-drop window capture listeners & belongsToHolder allow-list'
     expect(texts(session)).toEqual(['first', 'second', 'third'])
   })
 
-  test('body-targeted keydown IS handled when activeElement is body (Editor.js cross-block selection)', async () => {
-    const { session } = await setupHarness()
-    document.body.focus()
+  test('body-targeted keydown IS handled when activeElement is body or an ancestor pane container', async () => {
+    const { session, holder } = await setupHarness()
+    const pane = holder.parentElement!
+    pane.tabIndex = -1
+    pane.focus()
     const ev = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
     act(() => {
       document.body.dispatchEvent(ev)
