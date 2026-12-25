@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { useDataModel } from '@/components/records/queries'
+import { formatStaleDraftAlert } from './belief-model'
 import { RecordLink } from './context-manifest-part'
 import { DocumentLink, WorkItemLink } from './made-links'
 import { staleRecordEverywhere } from './queries'
@@ -180,6 +181,31 @@ export function RecordChangeProposalView({
             </li>
           ))}
         </ul>
+      )}
+
+      {proposal.staleDraftIds.length > 0 && (
+        <p
+          role="alert"
+          className="flex items-center gap-1.5 rounded-sm border border-separator bg-background px-2 py-1.5 text-xs font-medium text-ochre-ink"
+        >
+          <CircleAlert aria-hidden className="size-3.5 shrink-0" />
+          <span>
+            {formatStaleDraftAlert(proposal.staleDraftIds)}
+            {proposal.basisRevision !== null
+              ? ` (used basis revision ${proposal.basisRevision})`
+              : ''}
+            : {proposal.staleDraftIds.join(', ')}
+          </span>
+        </p>
+      )}
+
+      {proposal.basisAssessmentId && (
+        <p className="text-xs text-ink-muted tabular-nums">
+          Basis assessment: {proposal.basisAssessmentId}
+          {proposal.basisRevision !== null
+            ? ` · revision ${proposal.basisRevision}`
+            : ''}
+        </p>
       )}
 
       {proposal.reason && (

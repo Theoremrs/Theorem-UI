@@ -67,6 +67,11 @@ export type ContextManifest = {
    * what it asked for. Absent for the records the reply began with.
    */
   lookUp: { names: string[]; recordIds: string[]; types: string[] } | undefined
+  /** Memory & Discovery 1.0 extensions (api-contract.md §1). */
+  memoryForkId: string | undefined
+  incognito: boolean
+  policyEpoch: number | undefined
+  pendingAnalyses: string[]
 }
 
 function decodeWhy(raw: unknown): ManifestWhy {
@@ -173,6 +178,12 @@ export function decodeManifestPart(data: unknown): ContextManifest | undefined {
           types: texts(part.lookUp.types),
         }
       : undefined,
+    memoryForkId: text(manifest.memoryForkId) ?? text(manifest.memory_fork_id),
+    incognito: manifest.incognito === true,
+    policyEpoch: count(manifest.policyEpoch) ?? count(manifest.policy_epoch),
+    pendingAnalyses: texts(
+      manifest.pendingAnalyses ?? manifest.pending_analyses,
+    ),
   }
 }
 
@@ -183,7 +194,10 @@ export const manifestSaysSomething = (manifest: ContextManifest) =>
   manifest.ambiguous.length > 0 ||
   manifest.degraded.length > 0 ||
   manifest.overBudget > 0 ||
-  manifest.lookUp !== undefined
+  manifest.lookUp !== undefined ||
+  manifest.incognito ||
+  manifest.memoryForkId !== undefined ||
+  manifest.pendingAnalyses.length > 0
 
 const plural = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`

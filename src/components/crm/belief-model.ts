@@ -1,0 +1,325 @@
+// SOURCING: SPEC-THEOREM-MEMORY-AND-DISCOVERY-1.0 §4, §6, §9 & api-contract.md §1, §3, §4 — pure domain presentation models for epistemic badges, calibration-only percentages, seven distinct dates, activity feed filtering/grouping, forget truthfulness, and fork isolation
+import type {
+  ActivityCategory,
+  BeliefActivityEntry,
+  BeliefAssessmentView,
+  BeliefDates,
+  EpistemicBadge,
+  ForkIsolationMode,
+} from '@/lib/theorem/memory'
+
+export type EpistemicIconKind =
+  | 'user'
+  | 'check'
+  | 'help'
+  | 'alert'
+  | 'x'
+  | 'dashed'
+  | 'eye_off'
+  | 'clock'
+
+export interface EpistemicBadgeMeta {
+  readonly label: string
+  readonly variant:
+    | 'info'
+    | 'success'
+    | 'secondary'
+    | 'warning'
+    | 'error'
+    | 'outline'
+  readonly icon: EpistemicIconKind
+  readonly description: string
+}
+
+/** Epistemic status badges rendered independently of confidence, pairing hue + text + icon. */
+export const EPISTEMIC_BADGE_META: Record<EpistemicBadge, EpistemicBadgeMeta> =
+  {
+    you_told_me: {
+      label: 'You told me',
+      variant: 'info',
+      icon: 'user',
+      description: 'Directly stated by you.',
+    },
+    you_confirmed: {
+      label: 'You confirmed',
+      variant: 'success',
+      icon: 'check',
+      description: 'Reviewed and confirmed by you.',
+    },
+    tentative: {
+      label: 'Tentative',
+      variant: 'secondary',
+      icon: 'help',
+      description: 'Proposed hypothesis awaiting review.',
+    },
+    disputed: {
+      label: 'Disputed',
+      variant: 'warning',
+      icon: 'alert',
+      description: 'Conflicting or undercut evidence exists.',
+    },
+    no_longer_supported: {
+      label: 'No longer supported',
+      variant: 'error',
+      icon: 'x',
+      description: 'Sole supporting evidence disappeared or was defeated.',
+    },
+    unknown: {
+      label: 'Unknown',
+      variant: 'outline',
+      icon: 'dashed',
+      description: 'No eligible evidence established a value at this cutoff.',
+    },
+    withheld: {
+      label: 'Withheld',
+      variant: 'outline',
+      icon: 'eye_off',
+      description: 'Kept out by your current privacy or scope permissions.',
+    },
+    incomplete: {
+      label: 'Incomplete',
+      variant: 'warning',
+      icon: 'clock',
+      description:
+        'Evaluation truncated, cyclic, or awaiting background recomputation.',
+    },
+  }
+
+export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
+  learned: 'Learned',
+  challenged: 'Challenged',
+  corrected: 'Corrected',
+  no_longer_applies: 'No longer applies',
+  used: 'Used',
+}
+
+export const FORGET_EXPLANATION =
+  'Full erasure removes stored copies and derivatives; without retaining a minimal suppression marker, a brand-new future import could re-introduce the same statement.'
+
+export type ConfidenceDisplay =
+  | {
+      readonly calibrated: true
+      readonly percentLabel: string
+      readonly predicts: string
+      readonly sampleCoverage: number
+      readonly calibratedAt: string
+      readonly modelVersion: string
+    }
+  | {
+      readonly calibrated: false
+      readonly level: BeliefAssessmentView['strength']['level']
+      readonly independentSources: number
+      readonly counterexamples: number
+      readonly summary: string
+      readonly recency: string
+    }
+
+/**
+ * Displays a percentage ONLY when validated calibration metadata is present.
+ * Otherwise surfaces evidence strength, independent source count, recency, and counterexamples.
+ */
+export function formatConfidenceDisplay(
+  assessment: BeliefAssessmentView,
+): ConfidenceDisplay {
+  const cal = assessment.calibration
+  if (cal) {
+    return {
+      calibrated: true,
+      percentLabel: `${Math.round(cal.probability * 100)}%`,
+      predicts: cal.predicts,
+      sampleCoverage: cal.sampleCoverage,
+      calibratedAt: cal.calibratedAt,
+      modelVersion: cal.modelVersion,
+    }
+  }
+  return {
+    calibrated: false,
+    level: assessment.strength.level,
+    independentSources: assessment.strength.independentSources,
+    counterexamples: assessment.strength.counterexamples,
+    summary: assessment.strength.summary,
+    recency: assessment.dates.lastChangedAt,
+  }
+}
+
+export interface BeliefDateRow {
+  readonly label: string
+  readonly value: string
+}
+
+export function extractBeliefDates(dates: BeliefDates): {
+  readonly rows: BeliefDateRow[]
+  readonly reconstructed: boolean
+  readonly reconstructedAt?: string
+  readonly reportedFormedAt?: string
+} {
+  const rows: BeliefDateRow[] = []
+  const push = (label: string, value: string | null | undefined) => {
+    if (value) rows.push({ label, value })
+  }
+  push('First proposed', dates.firstProposedAt)
+  push('Accepted', dates.acceptedAt)
+  if (
+    dates.firstEverAcceptedAt &&
+    dates.firstEverAcceptedAt !== dates.acceptedAt
+  ) {
+    push('First-ever accepted', dates.firstEverAcceptedAt)
+  }
+  push(
+    'Applies from',
+    dates.validFrom && dates.validTo
+      ? `${dates.validFrom} to ${dates.validTo}`
+      : dates.validFrom,
+  )
+  push('Last changed', dates.lastChangedAt)
+  push('Used by', dates.usedAt)
+  return {
+    rows,
+    reconstructed: Boolean(dates.reconstructedAt),
+    reconstructedAt: dates.reconstructedAt,
+    reportedFormedAt: dates.reportedFormedAt,
+  }
+}
+
+export interface ActivityIssueGroup {
+  readonly issueKey: string
+  readonly entries: BeliefActivityEntry[]
+}
+
+export function filterAndGroupActivity(
+  entries: readonly BeliefActivityEntry[],
+  filter: ActivityCategory | 'all',
+  groupBy: 'chronological' | 'issue',
+): {
+  readonly chronological: BeliefActivityEntry[]
+  readonly groups: ActivityIssueGroup[]
+} {
+  const visible =
+    filter === 'all'
+      ? [...entries]
+      : entries.filter((entry) => entry.category === filter)
+  if (groupBy === 'chronological') {
+    return { chronological: visible, groups: [] }
+  }
+  const byIssue = new Map<string, BeliefActivityEntry[]>()
+  for (const entry of visible) {
+    const list = byIssue.get(entry.issueKey) ?? []
+    list.push(entry)
+    byIssue.set(entry.issueKey, list)
+  }
+  const groups = [...byIssue.entries()].map(([issueKey, list]) => ({
+    issueKey,
+    entries: list,
+  }))
+  return { chronological: visible, groups }
+}
+
+export function formatStaleDraftAlert(
+  staleDraftIds: readonly string[],
+): string | undefined {
+  if (!staleDraftIds.length) return undefined
+  return staleDraftIds.length === 1
+    ? '1 unsent draft needs review'
+    : `${staleDraftIds.length} unsent drafts need review`
+}
+
+export interface IsolationBadgeMeta {
+  readonly label: string
+  readonly variant: 'success' | 'warning' | 'error'
+  readonly detail: string
+}
+
+const ISOLATION_META: Record<ForkIsolationMode, IsolationBadgeMeta> = {
+  strict: {
+    label: 'Strict isolation',
+    variant: 'success',
+    detail:
+      'Excluded evidence, aliases, summaries, caches, and re-acquisition tools are isolated from this fork.',
+  },
+  limited: {
+    label: 'Limited isolation',
+    variant: 'warning',
+    detail:
+      'Some inseparable or untraceable material prevents full strict isolation.',
+  },
+  declined: {
+    label: 'Declined',
+    variant: 'error',
+    detail:
+      'Strict comparison was declined because excluded material could not be isolated cleanly.',
+  },
+}
+
+export function describeIsolationMode(
+  mode: ForkIsolationMode,
+  untraceableReasons: readonly string[] = [],
+): IsolationBadgeMeta & { readonly reasons: readonly string[] } {
+  return { ...ISOLATION_META[mode], reasons: untraceableReasons }
+}
+
+const VALID_CATEGORIES = new Set<ActivityCategory>([
+  'learned',
+  'challenged',
+  'corrected',
+  'no_longer_applies',
+  'used',
+])
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+const nonEmpty = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.length > 0 ? v : undefined
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((x): x is string => typeof x === 'string')
+    : []
+}
+
+function readValidTo(value: unknown): string | null | undefined {
+  return value === null ? null : nonEmpty(value)
+}
+
+function unwrapPayload(data: unknown): Record<string, unknown> {
+  const outer = isObj(data) ? data : {}
+  return isObj(outer.payload) ? outer.payload : outer
+}
+
+function hasRequiredChangeFields(raw: Record<string, unknown>): boolean {
+  const category = raw.category as ActivityCategory
+  return (
+    Boolean(
+      nonEmpty(raw.receiptId) &&
+        nonEmpty(raw.issueKey) &&
+        nonEmpty(raw.summary) &&
+        nonEmpty(raw.recordedAt),
+    ) && VALID_CATEGORIES.has(category)
+  )
+}
+
+/** Decodes `theorem.belief_change.v1` from `theorem-belief_change` data parts. */
+export function decodeBeliefChangePart(
+  data: unknown,
+): BeliefActivityEntry | undefined {
+  const raw = unwrapPayload(data)
+  if (!hasRequiredChangeFields(raw)) return undefined
+  return {
+    receiptId: nonEmpty(raw.receiptId)!,
+    issueKey: nonEmpty(raw.issueKey)!,
+    holder: nonEmpty(raw.holder) ?? 'theorem',
+    subjectId: nonEmpty(raw.subjectId) ?? '',
+    predicate: nonEmpty(raw.predicate) ?? '',
+    category: raw.category as ActivityCategory,
+    summary: nonEmpty(raw.summary)!,
+    priorValue: raw.priorValue,
+    nextValue: raw.nextValue,
+    validFrom: nonEmpty(raw.validFrom),
+    validTo: readValidTo(raw.validTo),
+    recordedAt: nonEmpty(raw.recordedAt)!,
+    occurredAt: nonEmpty(raw.occurredAt),
+    recordRef: nonEmpty(raw.recordRef),
+    staleDraftIds: stringArray(raw.staleDraftIds),
+    affectedCount:
+      typeof raw.affectedCount === 'number' ? raw.affectedCount : 0,
+  }
+}

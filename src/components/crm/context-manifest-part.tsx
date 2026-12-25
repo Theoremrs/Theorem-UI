@@ -293,6 +293,28 @@ export function ContextManifestView({
             </p>
           )}
 
+          {manifest.incognito && (
+            <p className="text-xs leading-5 text-ink">
+              Incognito session: personal context and durable memory writes were
+              disabled for this turn.
+            </p>
+          )}
+
+          {manifest.memoryForkId && (
+            <p className="text-xs leading-5 text-ink">
+              Isolated memory fork: {manifest.memoryForkId}
+              {manifest.policyEpoch !== undefined
+                ? ` · policy epoch ${manifest.policyEpoch}`
+                : ''}
+            </p>
+          )}
+
+          {manifest.pendingAnalyses.length > 0 && (
+            <p className="text-xs leading-5 text-ochre-ink">
+              Awaiting processor: {manifest.pendingAnalyses.join(' · ')}
+            </p>
+          )}
+
           {tokens && manifest.included.length > 0 && (
             <p className="text-xs leading-5 text-ink-faint tabular-nums">
               {tokens}

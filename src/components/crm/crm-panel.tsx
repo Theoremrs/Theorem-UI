@@ -1,6 +1,6 @@
 // SOURCING: Twenty's navigation drawer for the anatomy (one row per record type with its mark, plural label and count), drawn inside the Index panel (components/index/index-panel) with its rows' geometry and states; lucide-react marks
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { EyeOff, Plus, UserRound } from 'lucide-react'
+import { EyeOff, FolderInput, Plus, UserRound } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useIndexNavigate } from '@/components/index/navigation'
 import { RECORDS_HOME_VIEW_ID } from '@/components/index/programs'
@@ -35,9 +35,18 @@ function Heading({ children }: { children: ReactNode }) {
  * count, and adding the built-in types. Each opens in the Index.
  */
 export function RecordsSection() {
+  const navigate = useNavigate()
   return (
     <CrmNavigationBoundary>
       <Me />
+      <button
+        type="button"
+        className={ROW}
+        onClick={() => void navigate({ to: '/settings/import' })}
+      >
+        <FolderInput aria-hidden strokeWidth={1.75} className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Sources &amp; archive</span>
+      </button>
       <Types />
     </CrmNavigationBoundary>
   )

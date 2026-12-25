@@ -1,6 +1,6 @@
 // SOURCING: the pieces the record preview and the record page share — Twenty's record side panel for the anatomy (an editable title over label and value rows); the schema register's inline editors (components/records/fields); coss ui Switch; the app's Dialog and Button; the composer's reference store (components/chat/composer-references) and the shell's open conversation (components/shell/shell-state) for "Ask Theorem"; lucide-react marks
 import { useNavigate } from '@tanstack/react-router'
-import { Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { History, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -351,6 +351,7 @@ function PropertyRow({
   writable,
   whole,
   onOpenRelated,
+  onInspectField,
 }: {
   type: ObjectType
   record: CrmRecord
@@ -359,6 +360,7 @@ function PropertyRow({
   writable: boolean
   whole: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
+  onInspectField?: (fieldKey: string) => void
 }) {
   const edit = useFieldEdit(record.id, field.key)
   // What the record was when this row's editor opened; null while it is shut.
@@ -452,6 +454,23 @@ function PropertyRow({
               )}
             </span>
             <EditMark edit={edit} />
+            {onInspectField && (
+              <button
+                type="button"
+                aria-label={`Inspect belief for ${field.label}`}
+                title="Inspect belief provenance & history"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onInspectField(field.key)
+                }}
+                className={cn(
+                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                  written && 'mt-1.5',
+                )}
+              >
+                <History aria-hidden className="size-3" />
+              </button>
+            )}
             {opens && (
               <button
                 type="button"
@@ -495,6 +514,7 @@ export function PropertyList({
   writable,
   whole = false,
   onOpenRelated,
+  onInspectField,
 }: {
   type: ObjectType
   record: CrmRecord
@@ -503,6 +523,7 @@ export function PropertyList({
   /** Show writing in full, on as many lines as it takes. */
   whole?: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
+  onInspectField?: (fieldKey: string) => void
 }) {
   const identifier = identifierField(type)
   const fields = shownFields(type).filter(
@@ -520,6 +541,7 @@ export function PropertyList({
           writable={writable}
           whole={whole}
           onOpenRelated={onOpenRelated}
+          onInspectField={onInspectField}
         />
       ))}
     </div>

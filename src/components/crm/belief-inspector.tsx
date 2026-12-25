@@ -1,0 +1,453 @@
+// SOURCING: SPEC §4, §6.1, §10 shared Belief Inspector (What I think, Why, History, What used this, Try without) with two-time inspection controls (validOn / knownAt) and epistemic badge + calibration-only display rules
+import { useQuery } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  CircleDashed,
+  Clock,
+  EyeOff,
+  HelpCircle,
+  User,
+  XCircle,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Badge } from '@/components/coss/badge'
+import { Input } from '@/components/coss/input'
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
+import { Button } from '@/components/ui/button'
+import { getBeliefHistory, queryBeliefs } from '@/lib/theorem/memory'
+import type {
+  BeliefAssessmentView,
+  BeliefJustification,
+  BeliefUse,
+  EpistemicBadge,
+} from '@/lib/theorem/memory'
+import {
+  pendingProcessorAnalyses,
+  useGenerativeModelsMode,
+} from '@/lib/theorem/memory-session'
+import {
+  EPISTEMIC_BADGE_META,
+  extractBeliefDates,
+  formatConfidenceDisplay,
+} from './belief-model'
+import type { EpistemicIconKind } from './belief-model'
+import { ForkCompare } from './fork-compare'
+
+const BADGE_ICON: Record<EpistemicIconKind, typeof User> = {
+  user: User,
+  check: CheckCircle2,
+  help: HelpCircle,
+  alert: AlertTriangle,
+  x: XCircle,
+  dashed: CircleDashed,
+  eye_off: EyeOff,
+  clock: Clock,
+}
+
+export function EpistemicStatusBadge({ badge }: { badge: EpistemicBadge }) {
+  const meta = EPISTEMIC_BADGE_META[badge]
+  const IconComp = BADGE_ICON[meta.icon]
+  return (
+    <Badge variant={meta.variant} size="sm" title={meta.description}>
+      <IconComp aria-hidden className="size-3" />
+      {meta.label}
+    </Badge>
+  )
+}
+
+function ConfidenceSection({
+  assessment,
+}: {
+  assessment: BeliefAssessmentView
+}) {
+  const conf = formatConfidenceDisplay(assessment)
+  if (conf.calibrated) {
+    return (
+      <div className="rounded-md border border-separator bg-background p-2.5 text-xs">
+        <p className="font-medium text-ink tabular-nums">
+          Calibrated estimate: {conf.percentLabel}
+        </p>
+        <p className="text-ink-muted">
+          Predicts: {conf.predicts} · Coverage: {conf.sampleCoverage} samples ·
+          Calibrated {conf.calibratedAt} ({conf.modelVersion})
+        </p>
+      </div>
+    )
+  }
+  return (
+    <div className="rounded-md border border-separator bg-background p-2.5 text-xs">
+      <p className="font-medium text-ink">
+        Evidence strength: {conf.level} · {conf.independentSources} independent{' '}
+        {conf.independentSources === 1 ? 'source' : 'sources'} ·{' '}
+        {conf.counterexamples} counterexamples
+      </p>
+      <p className="text-ink-muted">
+        {conf.summary} · Updated {conf.recency}
+      </p>
+    </div>
+  )
+}
+
+function WhatIThinkPanel({ assessment }: { assessment: BeliefAssessmentView }) {
+  const dates = extractBeliefDates(assessment.dates)
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-ink">
+          {assessment.displayValue}
+        </span>
+        <EpistemicStatusBadge badge={assessment.epistemicBadge} />
+        {dates.reconstructed && (
+          <Badge variant="outline" size="sm">
+            Reconstructed
+          </Badge>
+        )}
+        {assessment.crmFieldRef?.stale && (
+          <Badge variant="warning" size="sm">
+            Stale field
+          </Badge>
+        )}
+      </div>
+
+      <ConfidenceSection assessment={assessment} />
+
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-md border border-separator bg-background p-2.5 tabular-nums">
+        {dates.rows.map((row) => (
+          <div key={row.label}>
+            <dt className="text-[11px] text-ink-muted">{row.label}</dt>
+            <dd className="font-medium text-ink">{row.value}</dd>
+          </div>
+        ))}
+        {dates.reportedFormedAt && (
+          <div>
+            <dt className="text-[11px] text-ink-muted">Reported formed</dt>
+            <dd className="font-medium text-ink">{dates.reportedFormedAt}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  )
+}
+
+function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
+  const [expanded, setExpanded] = useState(false)
+  const visibleJustifications: readonly BeliefJustification[] = expanded
+    ? assessment.justifications
+    : assessment.justifications.slice(0, 1)
+
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      {visibleJustifications.map((just) => (
+        <div
+          key={just.id}
+          className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-ink">Rule: {just.ruleId}</span>
+            <Badge
+              variant={just.status === 'active' ? 'success' : 'warning'}
+              size="sm"
+            >
+              {just.status}
+            </Badge>
+          </div>
+          <ul className="flex flex-col gap-1.5">
+            {just.premises.map((p) => (
+              <li
+                key={p.evidenceId}
+                className="border-s-2 border-separator ps-2 text-ink-muted"
+              >
+                {p.quote && <p className="text-ink">“{p.quote}”</p>}
+                <p>
+                  {p.speaker} · {p.sourceRef}
+                  {p.occurredAt ? ` · ${p.occurredAt}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+
+      {assessment.contradictions.length > 0 && (
+        <div className="rounded-md border border-separator bg-background p-2.5">
+          <p className="font-medium text-ochre-ink">
+            Contradictions & undercutters
+          </p>
+          <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
+            {assessment.contradictions.map((c) => (
+              <li key={c.evidenceId}>
+                [{c.kind}] {c.summary}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {assessment.justifications.length > 1 && (
+        <Button
+          size="xs"
+          variant="ghost"
+          className="self-start"
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {expanded
+            ? 'Show shortest sufficient explanation'
+            : `Show all ${assessment.justifications.length} justification paths`}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
+  if (!uses.length) {
+    return (
+      <p className="text-xs text-ink-muted">
+        No recorded drafts, responses, or actions have used this belief yet.
+      </p>
+    )
+  }
+  return (
+    <ul className="flex flex-col gap-2 text-xs">
+      {uses.map((use) => (
+        <li
+          key={use.useId}
+          className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-ink">
+              {use.targetKind}: {use.targetId}
+            </span>
+            {use.stale && (
+              <Badge variant="warning" size="sm">
+                Stale · used rev {use.revisionUsed}
+              </Badge>
+            )}
+          </div>
+          <p className="text-ink-muted">{use.summary}</p>
+          <span className="text-[11px] text-ink-faint tabular-nums">
+            Used {use.usedAt}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function HistoryPanel({ issueKey }: { issueKey: string }) {
+  const historyQuery = useQuery({
+    queryKey: ['theorem', 'memory', 'belief-history', issueKey],
+    queryFn: () => getBeliefHistory(issueKey),
+    retry: false,
+  })
+  if (historyQuery.isPending)
+    return <p className="text-xs text-ink-muted">Loading belief history…</p>
+  if (!historyQuery.data?.episodes.length) {
+    return (
+      <p className="text-xs text-ink-muted">
+        No prior belief episodes recorded.
+      </p>
+    )
+  }
+  return (
+    <ol className="flex flex-col gap-2 text-xs">
+      {historyQuery.data.episodes.map((ep) => (
+        <li
+          key={ep.assessmentId}
+          className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
+        >
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-ink">{ep.displayValue}</span>
+            <EpistemicStatusBadge badge={ep.epistemicBadge} />
+          </div>
+          <p className="text-ink-muted tabular-nums">
+            Applies from {ep.dates.validFrom ?? 'unknown'} · Last changed{' '}
+            {ep.dates.lastChangedAt}
+          </p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function TwoTimeControls({
+  validOn,
+  knownAt,
+  onValidOnChange,
+  onKnownAtChange,
+}: {
+  validOn: string
+  knownAt: string
+  onValidOnChange: (next: string) => void
+  onKnownAtChange: (next: string) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-b border-separator pb-2.5 text-xs">
+      <label className="flex flex-col gap-1">
+        <span className="flex items-center gap-1 text-[11px] text-ink-muted">
+          <Calendar aria-hidden className="size-3" />
+          Applies on
+        </span>
+        <Input
+          size="sm"
+          placeholder="YYYY-MM-DD"
+          aria-label="Applies on"
+          className="w-36"
+          value={validOn}
+          onChange={(e) => onValidOnChange(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="flex items-center gap-1 text-[11px] text-ink-muted">
+          <Clock aria-hidden className="size-3" />
+          Known as of
+        </span>
+        <Input
+          size="sm"
+          placeholder="ISO timestamp"
+          aria-label="Known as of"
+          className="w-44"
+          value={knownAt}
+          onChange={(e) => onKnownAtChange(e.target.value)}
+        />
+      </label>
+      {(validOn || knownAt) && (
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            onValidOnChange('')
+            onKnownAtChange('')
+          }}
+        >
+          Reset to now
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function InspectorTabs({
+  assessment,
+  activeThreadKey,
+}: {
+  assessment: BeliefAssessmentView
+  activeThreadKey?: string
+}) {
+  return (
+    <Tabs defaultValue="think" className="gap-2.5">
+      <TabsList variant="underline">
+        <TabsTab value="think">What I think</TabsTab>
+        <TabsTab value="why">Why</TabsTab>
+        <TabsTab value="history">History</TabsTab>
+        <TabsTab value="used">What used this</TabsTab>
+        <TabsTab value="fork">Try without</TabsTab>
+      </TabsList>
+      <TabsPanel value="think">
+        <WhatIThinkPanel assessment={assessment} />
+      </TabsPanel>
+      <TabsPanel value="why">
+        <WhyPanel assessment={assessment} />
+      </TabsPanel>
+      <TabsPanel value="history">
+        <HistoryPanel issueKey={assessment.issueKey} />
+      </TabsPanel>
+      <TabsPanel value="used">
+        <UsesPanel uses={assessment.uses} />
+      </TabsPanel>
+      <TabsPanel value="fork">
+        <ForkCompare
+          defaultExcludeIssueKey={assessment.issueKey}
+          activeThreadKey={activeThreadKey}
+        />
+      </TabsPanel>
+    </Tabs>
+  )
+}
+
+function InspectorBody({
+  assessment,
+  isPending,
+  activeThreadKey,
+}: {
+  assessment: BeliefAssessmentView | undefined
+  isPending: boolean
+  activeThreadKey?: string
+}) {
+  if (!assessment) {
+    return (
+      <p className="text-xs text-ink-muted">
+        {isPending
+          ? 'Loading belief provenance…'
+          : 'No belief assessment recorded for this selection.'}
+      </p>
+    )
+  }
+  return (
+    <InspectorTabs assessment={assessment} activeThreadKey={activeThreadKey} />
+  )
+}
+
+export function BeliefInspector({
+  recordId,
+  field,
+  initialAssessment,
+  activeThreadKey,
+}: {
+  recordId?: string
+  field?: string
+  initialAssessment?: BeliefAssessmentView
+  activeThreadKey?: string
+}) {
+  const [validOn, setValidOn] = useState('')
+  const [knownAt, setKnownAt] = useState('')
+  const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
+  const pendingAnalyses = pendingProcessorAnalyses(modelsDisabled)
+
+  const beliefQuery = useQuery({
+    queryKey: [
+      'theorem',
+      'memory',
+      'beliefs',
+      recordId,
+      field,
+      validOn,
+      knownAt,
+    ],
+    queryFn: () =>
+      queryBeliefs({
+        recordId,
+        field,
+        validOn: validOn || undefined,
+        knownAt: knownAt || undefined,
+      }),
+    enabled: Boolean(recordId || validOn || knownAt),
+    retry: false,
+  })
+
+  return (
+    <section
+      aria-label="Belief inspector"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-raised p-3.5"
+    >
+      <TwoTimeControls
+        validOn={validOn}
+        knownAt={knownAt}
+        onValidOnChange={setValidOn}
+        onKnownAtChange={setKnownAt}
+      />
+      {pendingAnalyses.length > 0 && (
+        <p className="text-xs text-ochre-ink">
+          Awaiting processor (models disabled): {pendingAnalyses.join(' · ')}
+        </p>
+      )}
+      <InspectorBody
+        assessment={beliefQuery.data?.beliefs[0] ?? initialAssessment}
+        isPending={beliefQuery.isPending}
+        activeThreadKey={activeThreadKey}
+      />
+    </section>
+  )
+}

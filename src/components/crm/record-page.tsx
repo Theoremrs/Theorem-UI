@@ -1,17 +1,20 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
 import { Link } from '@tanstack/react-router'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, FolderInput } from 'lucide-react'
 import { useState } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
 import { Button } from '@/components/ui/button'
 import { RecordAccessError, RecordMissingError } from './api'
 import type { CrmRecord, RecordChange } from './api'
+import { BeliefActivityFeed } from './belief-activity-feed'
+import { BeliefInspector } from './belief-inspector'
 import { RecordChip } from './cells'
 import { useCrmScope } from './context'
 import {
   accessFor,
   actorName,
+  builtInName,
   changeLines,
   relatedGroups,
   revisionStep,
@@ -21,6 +24,7 @@ import { OftenOpenedWith } from './often-opened-with'
 import { originText } from './proposal'
 import { useCrmNavigate } from './navigation'
 import { useCrmRecord, useCrmWrites, useRecordChanges } from './queries'
+import { ReviewQueue } from './review-queue'
 import {
   AskTheoremButton,
   DeleteControl,
@@ -129,6 +133,11 @@ function LoadedRecord({
   const { openType, openRecord } = useCrmNavigate()
   const writes = useCrmWrites(type)
   const [tab, setTab] = useState('timeline')
+  const [inspectedField, setInspectedField] = useState<string | undefined>()
+  const sourcesSearch =
+    builtInName(type) === 'person'
+      ? { personId: record.id }
+      : { projectId: record.id }
   return (
     <section
       aria-label={type.label_singular}
@@ -144,6 +153,14 @@ function LoadedRecord({
           {type.label_plural}
         </Button>
         <span className="flex-1" />
+        <Link
+          to="/settings/import"
+          search={sourcesSearch}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator px-2 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <FolderInput aria-hidden className="size-3.5 text-ink-muted" />
+          Sources
+        </Link>
         <AskTheoremButton type={type} record={record} />
         <DeleteControl
           type={type}
@@ -186,6 +203,10 @@ function LoadedRecord({
               writable={writable}
               whole
               onOpenRelated={(target, id) => void openRecord(target, id)}
+              onInspectField={(fieldKey) => {
+                setInspectedField(fieldKey)
+                setTab('beliefs')
+              }}
             />
           </div>
           <DocumentsAbout type={type} recordId={record.id} />
@@ -213,11 +234,22 @@ function LoadedRecord({
           >
             <TabsList variant="underline">
               <TabsTab value="timeline">Timeline</TabsTab>
+              <TabsTab value="beliefs">Beliefs &amp; review</TabsTab>
               <TabsTab value="related">Related</TabsTab>
             </TabsList>
           </div>
           <TabsPanel value="timeline" className="min-h-0 overflow-y-auto">
+            <BeliefActivityFeed recordId={record.id} />
             <Timeline type={type} record={record} />
+          </TabsPanel>
+          <TabsPanel
+            value="beliefs"
+            className="min-h-0 overflow-y-auto p-4"
+          >
+            <div className="flex flex-col gap-4">
+              <BeliefInspector recordId={record.id} field={inspectedField} />
+              <ReviewQueue />
+            </div>
           </TabsPanel>
           <TabsPanel value="related" className="min-h-0 overflow-y-auto">
             <Related type={type} record={record} />
