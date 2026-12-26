@@ -318,6 +318,36 @@ describe('U2: one follower per pending run, no card needed', () => {
       expect(starts()).toHaveLength(1)
     })
 
+    test('while a granted request starts it does not ask: the card says it is starting and offers no Approve and run', async () => {
+      fake = installMediaFake({
+        routes: {
+          // The approval never answers, so the start stays under way.
+          'POST /api/environment/v1/program-approvals': () => new Promise<never>(() => {}),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+        },
+      })
+      const { store } = await mountGranted(GRANTED, () => (
+        <>
+          <ProgramRunFollowers />
+          <NodeProgramApproval patchNodeId="gen" pending={GRANTED} />
+        </>
+      ))
+      const card = await waitFor(() =>
+        document.querySelector('[data-slot="node-program-approval"]'),
+      )
+      expect(card.textContent).toContain('Starting')
+      expect(buttonNamed(card, 'Approve and run')).toBeUndefined()
+      expect(store.getState().pendingPrograms.gen?.runId).toBeNull()
+    })
+
     test('a request that is not granted never starts', async () => {
       fakeStart()
       await mountGranted({ ...GRANTED, granted: false }, () => <ProgramRunFollowers />)

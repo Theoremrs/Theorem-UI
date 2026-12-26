@@ -244,3 +244,30 @@ describe('R1: a pending request wins over a current picture', () => {
       ).toBe('done')
   })
 })
+
+describe('a granted request is starting, not waiting', () => {
+  test('reads as running with its picture kept, not as Awaiting approval', () => {
+    const look = nodeLook({
+      nodeId: 'edit',
+      patch: patch({ nodes: [{ id: 'edit', op: 'edit.image' }] }),
+      status: { freshness: 'current' },
+      lastRun: undefined,
+      pendingProgram: {
+        kind: 'program_run',
+        partId: null,
+        nodeId: 'graph-1',
+        programId: 'prog-1',
+        name: 'Edit image',
+        state: 'awaiting_approval',
+        proposalId: 'prop-1',
+        runId: null,
+        granted: true,
+        outputs: [],
+        effects: [],
+      },
+      running: false,
+      titleOf: (id) => id,
+    })
+    expect(look.mark).toBe('running')
+  })
+})

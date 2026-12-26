@@ -165,6 +165,8 @@ export function NodeProgramApproval({
   })
 
   const awaiting = !runId && pending.state === 'awaiting_approval'
+  // A grant covers this request: it starts by itself (the follower), so it does not ask.
+  const autoStarting = awaiting && pending.granted === true && !startError
   const failed = isFailedRun(status)
   const parked = status === 'parked' || pending.state === 'parked'
   const variant = failed
@@ -328,7 +330,9 @@ export function NodeProgramApproval({
         <AlertTitle className="flex items-center justify-between gap-2 text-xs">
           <span>
             {awaiting
-              ? 'Approval needed'
+              ? autoStarting
+                ? 'Starting your approved run'
+                : 'Approval needed'
               : live
                 ? 'Running media block'
                 : parked
@@ -352,7 +356,9 @@ export function NodeProgramApproval({
             }
           >
             {awaiting
-              ? 'Quote ready'
+              ? autoStarting
+                ? 'Auto-approved'
+                : 'Quote ready'
               : (status ?? pending.state).replaceAll('_', ' ')}
           </Badge>
         </AlertTitle>
@@ -369,7 +375,7 @@ export function NodeProgramApproval({
             />
           )}
 
-          {awaiting && (
+          {awaiting && !autoStarting && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <Button
                 type="button"
