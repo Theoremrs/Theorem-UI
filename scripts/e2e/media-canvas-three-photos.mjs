@@ -11,6 +11,9 @@
 // - Model switch to Qwen Image 3, Compare block, reload with zero repeat generation
 // - Chat -> "Open on canvas" for real engine-saved single (1+2) and batch (3) programs
 // - 3D mode (3D / Front / Side / Ortho / RMB orbit / tilted-ground double-click)
+// - Runs that outlive their card (step 14, needs the engine that files a new request for a
+//   rerun or retry): rerun makes a different picture, failed run -> Try again, edit mid-run,
+//   zoomed far out, inspector open, close and reopen in a new page, an unmade picture removed
 //
 //   THEOREM_SERVER=/path/to/rustyred-thg-server node scripts/e2e/media-canvas-three-photos.mjs
 import { spawn } from 'node:child_process'
@@ -1381,6 +1384,292 @@ try {
     'all 9 image edits hit loopback provider and zero unexpected outbound hosts were attempted',
     provider.capturedRequests.length === 9 && unexpectedOutbound.length === 0,
     `loopbackReqs=${provider.capturedRequests.length} unexpectedOutbound=${unexpectedOutbound.join(', ') || 'none'}`,
+  )
+
+  // 14. Runs that outlive the card, the tab and the settings that made them. A small canvas of
+  //     its own (one photo -> Change an image -> Compare), so the 9-edit count above stays true.
+  //     Needs the engine that files a NEW request for a rerun or a retry.
+  const wireLog = []
+  const watchPatchCalls = (watched) =>
+    watched.on('request', (request) => {
+      if (request.method() !== 'POST') return
+      if (!request.url().includes('/tools/patch/call')) return
+      try {
+        const body = JSON.parse(request.postData() ?? '{}')
+        if (body.action === 'adopt_program_run')
+          wireLog.push({ type: 'adopt', node: body.node_id, run: body.program_run_id })
+        if (body.action === 'run')
+          wireLog.push({ type: 'run', node: body.target?.node_id })
+      } catch {
+        // Not a patch call we can read: nothing to log.
+      }
+    })
+  watchPatchCalls(page)
+  const resultSrcOf = (on) =>
+    on.locator('[data-slot="result-node"] img').first().getAttribute('src')
+  const waitForNewPicture = (on, previous, timeout = 120_000) =>
+    on.waitForFunction(
+      (before) => {
+        const img = document.querySelector('[data-slot="result-node"] img')
+        return Boolean(
+          img &&
+            img.complete &&
+            img.naturalWidth > 0 &&
+            img.getAttribute('src') !== before,
+        )
+      },
+      previous,
+      { timeout },
+    )
+  const runAndApprove = async (on, block, approvalCard) => {
+    await block.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
+    await approvalCard.waitFor({ timeout: 30_000 })
+    await approvalCard.getByRole('button', { name: /Approve and run/i }).click()
+  }
+
+  await page.goto(`${ORIGIN}/spaces`, { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: /^New canvas$/ }).first().click()
+  await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
+  const smallUrl = page.url()
+  const smallPatchId = new URL(smallUrl).searchParams.get('patch')
+  await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
+  await settle(page, 800)
+  await page.mouse.dblclick(300, 300)
+  await palette().waitFor({ timeout: 10_000 })
+  await palette().locator('[role="option"]', { hasText: 'Add media or text' }).first().click()
+  const smallInput = inputs().first()
+  await smallInput.locator('input[type="file"]').setInputFiles({
+    name: FIXTURES.photoA.name,
+    mimeType: 'image/png',
+    buffer: FIXTURES.photoA.buffer,
+  })
+  await smallInput.locator('img').first().waitFor({ timeout: 30_000 })
+  await smallInput.hover()
+  await smallInput.getByRole('button', { name: 'Do something with this' }).click()
+  await palette().waitFor({ timeout: 10_000 })
+  await palette().locator('[role="option"]', { hasText: 'Change an image' }).first().click()
+  const smallEdit = page.locator('[data-slot="patch-node"][data-face="transformer"]').first()
+  await smallEdit.waitFor({ timeout: 15_000 })
+  const smallEditId = await smallEdit.getAttribute('data-node-id')
+  await smallEdit.getByPlaceholder('What to change').fill('Make it warmer')
+  await page.keyboard.press('Tab')
+  await settle(page, 500)
+  const smallApproval = smallEdit.locator('[data-slot="node-program-approval"]')
+
+  // 14a. First run, then a rerun with nothing changed: a second, different picture, one more call.
+  await runAndApprove(page, smallEdit, smallApproval)
+  await waitForNewPicture(page, null)
+  const firstPicture = await resultSrcOf(page)
+  const callsAfterFirst = provider.capturedRequests.length
+  await settle(page, 600)
+  await runAndApprove(page, smallEdit, smallApproval)
+  await waitForNewPicture(page, firstPicture)
+  const secondPicture = await resultSrcOf(page)
+  check(
+    'rerun with unchanged settings makes a second, different picture with exactly one more provider call',
+    Boolean(firstPicture && secondPicture) &&
+      firstPicture !== secondPicture &&
+      provider.capturedRequests.length === callsAfterFirst + 1,
+    `calls=${callsAfterFirst}->${provider.capturedRequests.length} first=${firstPicture} second=${secondPicture}`,
+  )
+
+  // 14b. A failed run, then Try again: the retry files a new request and succeeds.
+  const callsBeforeFail = provider.capturedRequests.length
+  provider.failNext = 1
+  await runAndApprove(page, smallEdit, smallApproval)
+  await smallApproval.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 120_000 })
+  const dismissBesideRetry = await smallApproval.getByRole('button', { name: 'Dismiss' }).isVisible()
+  await smallApproval.getByRole('button', { name: 'Try again' }).click()
+  await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
+  await waitForNewPicture(page, secondPicture)
+  const thirdPicture = await resultSrcOf(page)
+  check(
+    'a failed run offers Try again beside Dismiss, and Try again files a new request that succeeds',
+    dismissBesideRetry &&
+      thirdPicture !== secondPicture &&
+      provider.capturedRequests.length === callsBeforeFail + 2,
+    `dismiss=${dismissBesideRetry} calls=${callsBeforeFail}->${provider.capturedRequests.length}`,
+  )
+
+  // 14c. Editing the prompt while a run is in flight keeps its picture and says it is out of date.
+  provider.delayMs = 5_000
+  await runAndApprove(page, smallEdit, smallApproval)
+  await smallApproval.getByText(/Running media block/i).waitFor({ timeout: 30_000 })
+  const runWhileRunning = await smallEdit.getByRole('button', { name: /^(Run|Update|Another)$/ }).count()
+  await smallEdit.getByPlaceholder('What to change').fill('Make it cooler')
+  await page.keyboard.press('Tab')
+  await waitForNewPicture(page, thirdPicture)
+  const editedPicture = await resultSrcOf(page)
+  await settle(page, 600)
+  provider.delayMs = 0
+  const editedText = await smallEdit.innerText()
+  check(
+    'editing the prompt mid-run keeps the paid picture, shows Out of date, offers no Run while running',
+    editedPicture !== thirdPicture && /Out of date/i.test(editedText) && runWhileRunning === 0,
+    `runButtons=${runWhileRunning} text=${editedText.replace(/\s+/g, ' ').slice(0, 160)}`,
+  )
+
+  // 14d. Zoomed far out the block still says it waits (in words), and a run that finishes while
+  //      nobody is looking at the card still brings its picture in.
+  const zoomOutFar = async () => {
+    for (let i = 0; i < 8; i++) {
+      await page.getByRole('button', { name: /Zoom Out/i }).first().click()
+      await settle(page, 120)
+    }
+    await settle(page, 400)
+  }
+  const zoomBack = async () => {
+    for (let i = 0; i < 8; i++) {
+      await page.getByRole('button', { name: /Zoom In/i }).first().click()
+      await settle(page, 120)
+    }
+    await settle(page, 400)
+  }
+  await smallEdit.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
+  await smallApproval.waitFor({ timeout: 30_000 })
+  await zoomOutFar()
+  const farBlock = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
+  const farTier = await farBlock.getAttribute('data-zoom-tier')
+  const awaitingWords = await farBlock.locator('[data-slot="attention-label"]').innerText().catch(() => '')
+  await zoomBack()
+  provider.delayMs = 5_000
+  await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
+  await smallApproval.getByText(/Running media block/i).waitFor({ timeout: 30_000 })
+  const adoptsBeforeFar = wireLog.filter((e) => e.type === 'adopt').length
+  await zoomOutFar()
+  await waitForNewPicture(page, editedPicture)
+  provider.delayMs = 0
+  await zoomBack()
+  check(
+    'zoomed far out a block waiting for approval says so in words, and its run still lands its picture',
+    farTier !== 'working' &&
+      /Awaiting approval/i.test(awaitingWords) &&
+      wireLog.filter((e) => e.type === 'adopt').length === adoptsBeforeFar + 1,
+    `tier=${farTier} words=${JSON.stringify(awaitingWords)} adopts=${adoptsBeforeFar}->${wireLog.filter((e) => e.type === 'adopt').length}`,
+  )
+
+  // 14e. Inspector open during a run: one adoption, and the block downstream runs once.
+  await page.mouse.dblclick(900, 300)
+  await palette().waitFor({ timeout: 10_000 })
+  await palette().locator('input').first().fill('compare')
+  await settle(page, 300)
+  await palette().locator('[role="option"]', { hasText: /^Compare/i }).first().click()
+  await settle(page, 800)
+  const smallCompare = page.locator('[data-slot="patch-node"]').filter({ hasText: 'Compare' }).last()
+  const smallCompareId = await smallCompare.getAttribute('data-node-id')
+  for (const sourceId of [smallEditId, await smallInput.getAttribute('data-node-id')]) {
+    const from = page.locator(`.react-flow__node[data-id="${sourceId}"]`)
+    await from.hover()
+    await dragWire(page, await centerOf(from.locator('.react-flow__handle.source').first()), await centerOf(smallCompare))
+  }
+  await smallEdit.getByPlaceholder('What to change').fill('Make it sepia')
+  await page.keyboard.press('Tab')
+  await settle(page, 500)
+  provider.delayMs = 5_000
+  wireLog.length = 0
+  await smallCompare.locator('.td-title').first().click()
+  await page.locator('[data-slot="selection-toolbar"]').getByRole('button', { name: /Run through block/i }).click()
+  await smallApproval.waitFor({ timeout: 30_000 })
+  await smallEdit.locator('.td-title').first().click()
+  await page.locator('[data-slot="selection-toolbar"]').getByRole('button', { name: /Inspect/i }).click()
+  const smallInspector = page.locator('[data-slot="block-inspector"]')
+  await smallInspector.waitFor({ timeout: 10_000 })
+  const cardsOpen = await page.locator('[data-slot="node-program-approval"]').count()
+  await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
+  const pictureBeforeInspector = await resultSrcOf(page)
+  await waitForNewPicture(page, pictureBeforeInspector)
+  await settle(page, 1500)
+  provider.delayMs = 0
+  const adoptsSeen = wireLog.filter((e) => e.type === 'adopt' && e.node === smallEditId)
+  const firstAdopt = wireLog.findIndex((e) => e.type === 'adopt')
+  const runsAfterAdopt = wireLog
+    .slice(firstAdopt + 1)
+    .filter((e) => e.type === 'run' && e.node === smallCompareId)
+  check(
+    'inspector open during a run: the run is adopted exactly once and the block downstream runs exactly once',
+    cardsOpen >= 2 && adoptsSeen.length === 1 && runsAfterAdopt.length === 1,
+    `cards=${cardsOpen} adopts=${adoptsSeen.length} downstreamRuns=${runsAfterAdopt.length} log=${JSON.stringify(wireLog)}`,
+  )
+  await smallInspector.getByRole('button', { name: /Close inspector/i }).click()
+  await settle(page, 300)
+
+  // 14f. Close the page mid-run and open the canvas in a NEW page of the same browser context:
+  //      the run is still followed, and the history strip still has the earlier pictures.
+  provider.delayMs = 6_000
+  const callsBeforeReopen = provider.capturedRequests.length
+  await smallEdit.getByPlaceholder('What to change').fill('Make it golden')
+  await page.keyboard.press('Tab')
+  await settle(page, 500)
+  await runAndApprove(page, smallEdit, smallApproval)
+  await smallApproval.getByText(/Running media block/i).waitFor({ timeout: 30_000 })
+  const pictureBeforeClose = await resultSrcOf(page)
+  await page.goto('about:blank')
+  const reopened = await context.newPage()
+  const reopenedErrors = []
+  reopened.on('pageerror', (error) => reopenedErrors.push(String(error).slice(0, 200)))
+  watchPatchCalls(reopened)
+  await reopened.goto(smallUrl, { waitUntil: 'domcontentloaded' })
+  const reopenedEdit = reopened.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
+  await reopenedEdit.waitFor({ timeout: 60_000 })
+  const stillRunning = await reopenedEdit
+    .locator('[data-slot="node-program-approval"]')
+    .getByText(/Running media block/i)
+    .waitFor({ timeout: 30_000 })
+    .then(() => true, () => false)
+  await waitForNewPicture(reopened, pictureBeforeClose)
+  provider.delayMs = 0
+  await reopenedEdit.locator('.td-title').first().click()
+  await reopened.locator('[data-slot="selection-toolbar"]').getByRole('button', { name: /Inspect/i }).click()
+  await reopened.locator('[data-slot="block-inspector"]').getByRole('tab', { name: /History/i }).click()
+  const historyEntries = await reopened.locator('[data-slot="output-history"] li').count()
+  check(
+    'closing the page mid-run and reopening in a new page follows the same run and still shows history',
+    stillRunning &&
+      provider.capturedRequests.length === callsBeforeReopen + 1 &&
+      historyEntries >= 2 &&
+      reopenedErrors.length === 0,
+    `running=${stillRunning} calls=${callsBeforeReopen}->${provider.capturedRequests.length} history=${historyEntries} errors=${reopenedErrors.join('|')}`,
+  )
+  await reopened.close()
+
+  // 14g. A picture not made yet can be removed: the wire is disconnected, and it is never sent.
+  await page.goto(smallUrl, { waitUntil: 'domcontentloaded' })
+  await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
+  await settle(page, 1000)
+  await page.mouse.dblclick(300, 600)
+  await palette().waitFor({ timeout: 10_000 })
+  await palette().locator('input').first().fill('Make an image')
+  await settle(page, 300)
+  await palette().locator('[role="option"]', { hasText: /^Make an image/i }).first().click()
+  await settle(page, 800)
+  const maker = page.locator('[data-slot="patch-node"]').filter({ hasText: 'Make an image' }).last()
+  const makerId = await maker.getAttribute('data-node-id')
+  const editFlow = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
+  await dragWire(
+    page,
+    await centerOf(page.locator(`.react-flow__node[data-id="${makerId}"] .react-flow__handle.source`).first()),
+    await centerOf(editFlow),
+  )
+  await settle(page, 800)
+  const callsBeforeRemove = provider.capturedRequests.length
+  const pendingCard = editFlow.locator('[data-slot="image-role-item"][data-asset-key^="pending:"]')
+  await pendingCard.waitFor({ timeout: 15_000 })
+  const wiresBefore = (await callPatchTool(page, { action: 'get', patch_id: smallPatchId }))?.view?.patch?.wires?.length ?? 0
+  const hasDrag = await pendingCard.locator('button[aria-label^="Reorder "]').count()
+  await pendingCard.getByRole('button', { name: /Disconnect .* \(not made yet\)/ }).click()
+  const afterRemove = await waitForPatch(
+    page,
+    smallPatchId,
+    (res) => (res?.view?.patch?.wires?.length ?? 0) === wiresBefore - 1,
+  )
+  const editParams = afterRemove?.view?.patch?.nodes?.find((n) => n.id === smallEditId)?.params ?? {}
+  check(
+    'a picture not made yet cannot be dragged, its remove button disconnects the wire, and it is never named or sent',
+    hasDrag === 0 &&
+      (afterRemove?.view?.patch?.wires?.length ?? 0) === wiresBefore - 1 &&
+      !JSON.stringify(editParams).includes('pending:') &&
+      provider.capturedRequests.length === callsBeforeRemove,
+    `drag=${hasDrag} wires=${wiresBefore}->${afterRemove?.view?.patch?.wires?.length} params=${JSON.stringify(editParams).slice(0, 160)}`,
   )
 
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.

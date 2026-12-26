@@ -115,6 +115,10 @@ export const provider = {
   requests: 0,
   held: [],
   capturedRequests: [],
+  /** Milliseconds the next answers wait before they are sent, so a run can be caught mid-flight. */
+  delayMs: 0,
+  /** How many of the next requests it refuses (a content filter, as `mode: 'refuse'` does). */
+  failNext: 0,
 }
 export const answerImage = (response, cost) => {
   const png = picture(384, 256, provider.requests).toString('base64')
@@ -156,17 +160,25 @@ const listener = createServer((request, response) => {
     })
     if (provider.mode === 'hold') return provider.held.push(response)
     if (provider.mode === 'drop') return response.socket.destroy()
-    if (provider.mode === 'refuse') {
-      response.writeHead(200, { 'content-type': 'application/json' })
-      return response.end(
-        JSON.stringify({
-          id: `gen-standin-${provider.requests}`,
-          choices: [{ finish_reason: 'content_filter', message: {} }],
-          usage: { cost: 0 },
-        }),
-      )
+    const refused = provider.mode === 'refuse' || provider.failNext > 0
+    if (provider.failNext > 0) provider.failNext -= 1
+    const cost = provider.mode !== 'nocost'
+    const index = provider.requests
+    const answer = () => {
+      if (refused) {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        return response.end(
+          JSON.stringify({
+            id: `gen-standin-${index}`,
+            choices: [{ finish_reason: 'content_filter', message: {} }],
+            usage: { cost: 0 },
+          }),
+        )
+      }
+      answerImage(response, cost)
     }
-    answerImage(response, provider.mode !== 'nocost')
+    if (provider.delayMs > 0) setTimeout(answer, provider.delayMs)
+    else answer()
   })
 })
 /** The stand-in chat model: what it was asked, for a failing script to show. */

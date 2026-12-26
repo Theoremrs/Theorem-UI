@@ -634,6 +634,7 @@ describe('patch canvas', () => {
           !el.closest('.sr-only'),
       )
       expect(shown.length).toBeGreaterThan(0)
+      expect(block.querySelector('[data-slot="attention-label"]')?.textContent).toBe('Awaiting approval')
     },
   )
 
