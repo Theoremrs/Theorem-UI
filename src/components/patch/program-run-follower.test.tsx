@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   ASSET,
   installMediaFake,
+  problem,
   settledStream,
 } from '../../../test/media-theorem'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
@@ -11,7 +12,7 @@ import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Patch, PendingProgramRun } from '@/lib/patch/types'
 import { NodeProgramApproval } from './node-program-approval'
-import { ProgramRunFollowers } from './program-run-follower'
+import { PROGRAM_POLL, ProgramRunFollowers } from './program-run-follower'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -201,5 +202,41 @@ describe('U2: one follower per pending run, no card needed', () => {
     await waitFor(() => store.getState().pendingPrograms.gen === undefined)
     expect(adoptions(host)).toHaveLength(0)
     expect(store.getState().error).toMatch(/without a picture/i)
+  })
+
+  test('a first read of the run that fails does not end the following: it is tried again until a result is read', async () => {
+    const slow = PROGRAM_POLL.unread
+    PROGRAM_POLL.unread = 40
+    let reads = 0
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'finished' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => {
+          reads += 1
+          return reads === 1
+            ? problem(503, 'not_ready', 'The run record is not visible yet.')
+            : FINISHED
+        },
+      },
+    })
+    try {
+      const { host, store } = await mount(() => <ProgramRunFollowers />)
+      await waitFor(
+        () => store.getState().view?.status.gen?.freshness === 'current',
+      )
+      expect(reads).toBeGreaterThanOrEqual(2)
+      expect(adoptions(host)).toHaveLength(1)
+    } finally {
+      PROGRAM_POLL.unread = slow
+    }
   })
 })

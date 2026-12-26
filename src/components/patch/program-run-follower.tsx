@@ -14,7 +14,8 @@ import {
 } from '@/lib/program/api'
 import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
 
-const POLL_MS = 1200
+/** Milliseconds between reads: while the run is live, and while no read has ever worked. */
+export const PROGRAM_POLL = { live: 1200, unread: 5000 }
 
 /**
  * The run a pending entry is about, and what the host says of it. A request not yet
@@ -35,8 +36,14 @@ export function useProgramRun(pending: PendingProgramRun, quote: boolean) {
     queryFn: () => runResult(runId!),
     enabled: Boolean(runId),
     retry: false,
+    // Until a read has worked there is no status to go on, so keep trying, slowly: a blip
+    // or a record not yet visible must not leave a paid run uncollected.
     refetchInterval: (query) =>
-      isLiveRun(query.state.data?.status) ? POLL_MS : false,
+      query.state.data === undefined
+        ? PROGRAM_POLL.unread
+        : isLiveRun(query.state.data.status)
+          ? PROGRAM_POLL.live
+          : false,
   })
   return { saved, runId, result, status: result.data?.status }
 }
@@ -81,10 +88,15 @@ function ProgramRunFollower({
         .abandonProgramRun(nodeId, 'The run finished without a picture.')
       return
     }
-    void store
-      .getState()
-      .adoptProgramRun(nodeId, runId, pending.programNodeId)
-  }, [nodeId, pending.programNodeId, result.data?.outputs.length, runId, status, store])
+    void store.getState().adoptProgramRun(nodeId, runId, pending.programNodeId)
+  }, [
+    nodeId,
+    pending.programNodeId,
+    result.data?.outputs.length,
+    runId,
+    status,
+    store,
+  ])
 
   return null
 }
