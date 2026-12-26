@@ -1,0 +1,201 @@
+{
+  "ui": "http://localhost:3102",
+  "server": "98a360affd",
+  "app": "2337b68c",
+  "note": "Notes/Properties hub npmy4q3uhf.md",
+  "vault": {
+    "entries": 4963,
+    "properties": 2,
+    "shared": {
+      "name": "level-npmy4q3uhf",
+      "type": "text",
+      "count": 3
+    }
+  },
+  "visits": [
+    {
+      "visit": "first open",
+      "files": [
+        {
+          "read": "vault",
+          "atMs": 885,
+          "status": 200,
+          "tookMs": 155
+        },
+        {
+          "read": "vault",
+          "atMs": 937,
+          "status": 200,
+          "tookMs": 777
+        },
+        {
+          "read": "vault",
+          "atMs": 1226,
+          "status": 200,
+          "tookMs": 933
+        },
+        {
+          "read": "properties/catalog",
+          "atMs": 2128,
+          "status": 200,
+          "tookMs": 31
+        },
+        {
+          "read": "backlinks",
+          "atMs": 2128,
+          "status": 200,
+          "tookMs": 60
+        },
+        {
+          "read": "resolve",
+          "atMs": 2128,
+          "status": 200,
+          "tookMs": 66
+        },
+        {
+          "read": "links",
+          "atMs": 3830,
+          "status": 200,
+          "tookMs": 271
+        }
+      ],
+      "propertyShownAtMs": 2198,
+      "firstBoxType": "text",
+      "catalogAppliedAtMs": 2208,
+      "relatedAtMs": 4573,
+      "linkResolvedAtMs": 4576,
+      "related": [
+        "Properties target npmy4q3uhf",
+        "Properties source npmy4q3uhf"
+      ],
+      "opened": {
+        "catalogs": 1,
+        "catalogTookMs": [
+          31
+        ],
+        "wholeListings": 0,
+        "linksTookMs": [
+          271
+        ],
+        "backlinksTookMs": [
+          60
+        ],
+        "resolveTookMs": [
+          66
+        ]
+      }
+    },
+    {
+      "visit": "second open",
+      "files": [
+        {
+          "read": "vault",
+          "atMs": 1003,
+          "status": 200,
+          "tookMs": 358
+        },
+        {
+          "read": "vault",
+          "atMs": 1045,
+          "status": 200,
+          "tookMs": 1281
+        },
+        {
+          "read": "vault",
+          "atMs": 1340,
+          "status": 200,
+          "tookMs": 1561
+        },
+        {
+          "read": "properties/catalog",
+          "atMs": 2548,
+          "status": 200,
+          "tookMs": 721
+        },
+        {
+          "read": "backlinks",
+          "atMs": 2549,
+          "status": 200,
+          "tookMs": 720
+        },
+        {
+          "read": "resolve",
+          "atMs": 2549,
+          "status": 200,
+          "tookMs": 735
+        },
+        {
+          "read": "links",
+          "atMs": 5281,
+          "status": 200,
+          "tookMs": 41
+        }
+      ],
+      "propertyShownAtMs": 2909,
+      "firstBoxType": "number",
+      "catalogAppliedAtMs": 3772,
+      "relatedAtMs": 5629,
+      "linkResolvedAtMs": 5652,
+      "related": [
+        "Properties target npmy4q3uhf",
+        "Properties source npmy4q3uhf"
+      ],
+      "opened": {
+        "catalogs": 1,
+        "catalogTookMs": [
+          721
+        ],
+        "wholeListings": 0,
+        "linksTookMs": [
+          41
+        ],
+        "backlinksTookMs": [
+          720
+        ],
+        "resolveTookMs": [
+          735
+        ]
+      }
+    }
+  ],
+  "answers": {
+    "property catalog": {
+      "bytes": 137,
+      "ms": [
+        64,
+        25,
+        60
+      ]
+    },
+    "links by id": {
+      "bytes": 473,
+      "ms": [
+        16,
+        43,
+        54
+      ]
+    },
+    "whole listing": {
+      "bytes": 3027736,
+      "ms": [
+        1214,
+        1196,
+        1686
+      ]
+    },
+    "save one note": {
+      "ms": [
+        4135,
+        2572,
+        2872
+      ]
+    }
+  },
+  "problems": [
+    "404 GET /api/chat/v1/dictation/status",
+    "403 GET /api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+    "403 GET /api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+    "404 GET /api/chat/v1/dictation/status",
+    "403 GET /api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals"
+  ]
+}

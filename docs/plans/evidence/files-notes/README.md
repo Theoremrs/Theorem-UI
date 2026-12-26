@@ -124,14 +124,44 @@ before the probe put the Info tool in front. The account's saved arrangement
 had the Properties tool there, which reads the catalog to show it, so one
 catalog read on a first open may be that tool's.
 
+## Opening a note that has properties (live_local, 2026-12-26)
+
+Theorem now answers the property catalog from saved counts (theorem
+`120560cabc`, `98a360affd`) instead of reading every note.
+`note-properties-probe.mjs` opens a note with two properties twice. One of them
+reads as a number there and as text in two other notes, so its box turns to
+text only once the catalog is applied. One run each, 4,962 and 4,963 entries,
+debug server build, app `2337b68c`. The machine was busier in the second run:
+the whole listing, which did not change, took 1.2 to 1.7 s against 0.9 to 1.0 s.
+
+| | Before | After |
+| --- | --- | --- |
+| Server | `982bd78f2e` | `98a360affd` |
+| Record | `note-properties-before.json` | `note-properties.json` |
+| Catalog, asked alone | 905 / 831 / 940 ms | 64 / 25 / 60 ms |
+| Catalog during an open, first / second | 1279 / 1338 ms | 31 / 721 ms |
+| Backlinks during an open | 1284 / 1339 ms | 60 / 720 ms |
+| Vault's type applied after the note shows | 1355 / 1318 ms | 10 / 863 ms |
+| Related concepts shown | 4.0 / 4.7 s | 4.6 / 5.6 s |
+| Saving one small note | 2313 / 2396 / 2273 ms | 4135 / 2572 / 2872 ms |
+
+The catalog no longer holds up the vault, but the note's related notes do not
+show sooner. Two causes are left. Something else held the vault for about 0.7 s
+in the second open: `GET /vault`, which reads almost nothing, waited up to 1.6 s
+in both runs. This probe does not record what, since it leaves out `/events` and
+writes. And the app asks for the note's links only 1.3 to 2.4 s after the note
+shows. The slower saves are not explained by this run: the machine was busier,
+and a save was not timed again on an idle one.
+
 ## What still reads every note
 
-- A note that has properties: the catalog, once per open. So does the
-  Properties tool while it is in front.
+- Saving a note, on the server: it builds the whole tree before and after the
+  write and reads every note's text for the names it declares.
 - Mentions, link suggestions, Tags, the Graph tool, Calendar and Publish, when
   chosen; marking notes in the sidebar; making a note from a link that leads
   nowhere; a media object page's backlinks.
-- Saving an edit lists the vault to find the note's path, at most once in 15 s.
+- Saving an edit, in the app: it lists the vault to find the note's path, at
+  most once in 15 s.
 
 An older Theorem refuses these requests with 400, so this app needs a server at
 or after `982bd78f2e`.
