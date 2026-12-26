@@ -89,7 +89,7 @@ check(
 )
 check(
   'M14: Sources displays filter badge for personId',
-  await page.getByText(`Filtered by person: ${avery}`).first().isVisible(),
+  await page.getByText('Showing one person’s sources').first().isVisible(),
 )
 check(
   'M14: Storage & processing boundary disclosure is visible before transfer',
@@ -97,19 +97,30 @@ check(
 )
 await shot('1-sources')
 
-const previewRes = await memoryApi('/api/memory/v1/sources/preview', {
-  method: 'POST',
-  body: {
-    adapter: 'cursor-desktop',
-    preset: 'coding_history',
-    processingMode: 'local_only',
-  },
-})
-check(
-  'M14: POST /api/memory/v1/sources/preview responds cleanly',
-  previewRes.status === 200 && Boolean(previewRes.body?.previewId),
-  `status=${previewRes.status}`,
+const listed = await memoryApi('/api/memory/v1/sources/adapters')
+const coding = listed.body?.adapters?.find(
+  (adapter) => adapter.kind === 'coding' && adapter.available,
 )
+check(
+  'M14: GET /api/memory/v1/sources/adapters lists an available coding source on this machine',
+  listed.status === 200 && Boolean(coding),
+  `status=${listed.status}`,
+)
+if (coding) {
+  const previewRes = await memoryApi('/api/memory/v1/sources/preview', {
+    method: 'POST',
+    body: {
+      adapter: coding.id,
+      preset: 'coding_history',
+      processingMode: 'local_only',
+    },
+  })
+  check(
+    'M14: POST /api/memory/v1/sources/preview responds cleanly',
+    previewRes.status === 200 && Boolean(previewRes.body?.previewId),
+    `status=${previewRes.status}`,
+  )
+}
 
 // --- M13: Portable memory archive export, staged preview, restore (grantsRestored === 0) & models-disabled ---
 const exportRes = await memoryApi('/api/memory/v1/archive/export', {
@@ -125,10 +136,7 @@ check(
 if (exportRes.body?.archiveBase64) {
   const stageRes = await memoryApi('/api/memory/v1/archive/preview', {
     method: 'POST',
-    body: {
-      archiveBase64: exportRes.body.archiveBase64,
-      targetOwnerId: `owner-target-${run}`,
-    },
+    body: { archiveBase64: exportRes.body.archiveBase64 },
   })
   check(
     'M13: POST /api/memory/v1/archive/preview validates integrity and stagingId',
