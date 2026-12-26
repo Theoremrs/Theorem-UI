@@ -392,7 +392,9 @@ export function describeError(
     const detail = explainStorageCapacity(body?.code, text(body?.detail))
     let message =
       detail ?? text(body?.title) ?? text(body?.message) ?? text(body?.error)
-    if (error instanceof RefusedSend) {
+    if (body?.code === 'incognito_session_active') {
+      message = 'This conversation is still in Incognito, so your message was not sent.'
+    } else if (error instanceof RefusedSend) {
       // The title, as the detail talks in revision numbers.
       const reason = text(body?.title) ?? detail
       message = reason

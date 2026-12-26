@@ -15,6 +15,8 @@ import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 export interface StubbedRequest {
   readonly method: string
   readonly url: URL
+  readonly headers: Headers
+  readonly keepalive: boolean
   readonly body: Record<string, unknown> | undefined
 }
 
@@ -51,6 +53,10 @@ export function stubTheorem(
     const request: StubbedRequest = {
       method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
       url,
+      headers: new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      ),
+      keepalive: init?.keepalive === true,
       body: raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined,
     }
     seen.push(request)

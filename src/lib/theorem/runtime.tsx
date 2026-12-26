@@ -98,6 +98,7 @@ import { clientSurfaceTurnOptions } from './client-surface'
 import {
   isIncognitoTurn,
   memoryTurnOptions,
+  noteIncognitoConflict,
   useActiveMemoryFork,
   useIncognitoMode,
 } from './memory-session'
@@ -1186,6 +1187,8 @@ function useTheoremThreadRuntime() {
           }
         } catch (error) {
           if (options.abortSignal.aborted) throw error
+          const thread = aui.threadListItem.getState()
+          noteIncognitoConflict(error, thread.remoteId ?? thread.id)
           // Keep SDK exceptions intact for recovery above; only format at
           // the presentation boundary consumed by MessagePrimitive.Error.
           throw new Error(describeError(error), { cause: error })

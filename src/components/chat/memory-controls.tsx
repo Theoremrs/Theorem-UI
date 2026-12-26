@@ -1,11 +1,12 @@
 // SOURCING: SPEC §9.1, §9.2, §10 Incognito toggle with external-action boundary disclosure, Active MemoryFork pill, and deterministic models-disabled indicator for Composer & ThreadHeader
 import { useAuiState } from '@assistant-ui/react'
 import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { describeError } from '@/lib/theorem/client'
 import {
   activeForkFor,
-  clearIncognitoSession,
+  endIncognito,
   pendingProcessorAnalyses,
   useActiveMemoryFork,
   useGenerativeModelsMode,
@@ -26,20 +27,15 @@ export function IncognitoToggle({
 }) {
   const active = useIncognitoMode((s) => s.byThread[threadKey] === true)
   const setIncognito = useIncognitoMode((s) => s.set)
-
-  // Clear transient incognito state on page unload/close cleanly.
-  useEffect(() => {
-    if (!active || typeof window === 'undefined') return
-    const onUnload = () => clearIncognitoSession(threadKey)
-    window.addEventListener('pagehide', onUnload)
-    return () => {
-      window.removeEventListener('pagehide', onUnload)
-    }
-  }, [active, threadKey])
+  const [endError, setEndError] = useState<unknown>(null)
 
   const toggle = () => {
-    if (active) clearIncognitoSession(threadKey)
-    else setIncognito(threadKey, true)
+    if (!active) {
+      setIncognito(threadKey, true)
+      return
+    }
+    setEndError(null)
+    endIncognito(threadKey).catch(setEndError)
   }
 
   return (
@@ -59,6 +55,11 @@ export function IncognitoToggle({
         <EyeOff aria-hidden className="size-3.5 shrink-0" />
         <span>{active ? 'Incognito on' : 'Incognito'}</span>
       </button>
+      {endError !== null && (
+        <p role="alert" className="text-[11px] text-error-ink">
+          Incognito is still on: {describeError(endError)}
+        </p>
+      )}
       {active && !compact && (
         <p
           role="note"
@@ -71,6 +72,51 @@ export function IncognitoToggle({
           />
           <span>{INCOGNITO_BOUNDARY_DISCLOSURE}</span>
         </p>
+      )}
+    </div>
+  )
+}
+
+/** The server still holds this thread's Incognito session after the page lost it. */
+export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
+  const conflict = useIncognitoMode((s) => s.conflicts[threadKey] === true)
+  const [endError, setEndError] = useState<unknown>(null)
+  if (!conflict) return null
+  const resolve = () =>
+    useIncognitoMode.setState(({ conflicts }) => {
+      const { [threadKey]: _resolved, ...rest } = conflicts
+      return { conflicts: rest }
+    })
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-2 rounded-md border border-separator bg-raised px-2.5 py-1.5 text-xs text-ink"
+    >
+      <span>This conversation is still in Incognito.</span>
+      <button
+        type="button"
+        className="font-medium underline underline-offset-2"
+        onClick={() => {
+          useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+          useIncognitoMode.getState().set(threadKey, true)
+          resolve()
+        }}
+      >
+        Continue Incognito
+      </button>
+      <button
+        type="button"
+        className="font-medium underline underline-offset-2"
+        onClick={() => {
+          setEndError(null)
+          useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+          endIncognito(threadKey).then(resolve, setEndError)
+        }}
+      >
+        End Incognito
+      </button>
+      {endError !== null && (
+        <span className="text-error-ink">{describeError(endError)}</span>
       )}
     </div>
   )
@@ -134,11 +180,13 @@ export function ComposerMemoryControls() {
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
   const incognito = useIncognitoMode((s) => s.byThread[threadKey] === true)
+  const conflict = useIncognitoMode((s) => s.conflicts[threadKey] === true)
   const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
-  if (!incognito && !fork && !modelsDisabled) return null
+  if (!incognito && !conflict && !fork && !modelsDisabled) return null
   return (
     <div className="flex flex-wrap items-start gap-2 px-1 pb-1">
+      <IncognitoConflictNotice threadKey={threadKey} />
       {incognito && <IncognitoToggle threadKey={threadKey} />}
       <ActiveForkPill threadKey={threadKey} />
       <ModelsDisabledPill />
@@ -160,6 +208,13 @@ export function ThreadHeaderMemoryControls({
 }: {
   threadKey: string
 }) {
+  // Leaving a thread ends its Incognito session; the one arrived at starts clean.
+  const left = useRef(threadKey)
+  useEffect(() => {
+    if (left.current === threadKey) return
+    void endIncognito(left.current).catch(() => undefined)
+    left.current = threadKey
+  }, [threadKey])
   return (
     <div className="flex items-center gap-1.5 ps-2">
       <IncognitoToggle threadKey={threadKey} compact />

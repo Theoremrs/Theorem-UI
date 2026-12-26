@@ -1,5 +1,8 @@
 // SOURCING: zustand per-thread state (same pattern as composer-tools.tsx) for Incognito mode, active MemoryFork, and generativeModelsDisabled deterministic mode
+import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
+import { cachedCsrfToken, subscribeSessionOwner } from './client'
+import { closeIncognitoSession } from './memory'
 import type { ForkIsolationMode } from './memory'
 
 export interface ActiveMemoryFork {
@@ -11,6 +14,10 @@ export interface ActiveMemoryFork {
 
 interface IncognitoState {
   byThread: Readonly<Record<string, true>>
+  /** Threads a turn was sent on while Incognito, so the server holds a session to destroy. */
+  live: Readonly<Record<string, true>>
+  /** Threads the server refused a normal turn on because their Incognito session is still there. */
+  conflicts: Readonly<Record<string, true>>
   set: (threadKey: string, on: boolean) => void
   adopt: (from: string, to: string) => void
   clearAll: () => void
@@ -41,6 +48,8 @@ function omitKey<T>(
 /** Per-thread Incognito state (ephemeral, never written to localStorage/sessionStorage). */
 export const useIncognitoMode = create<IncognitoState>()((set) => ({
   byThread: {},
+  live: {},
+  conflicts: {},
   set: (threadKey, on) =>
     set(({ byThread }) => ({
       byThread: on
@@ -53,7 +62,7 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
         ? { byThread: { ...omitKey(byThread, from), [to]: true } }
         : {},
     ),
-  clearAll: () => set({ byThread: {} }),
+  clearAll: () => set({ byThread: {}, live: {}, conflicts: {} }),
 }))
 
 /** Per-thread and default active MemoryFork for "Try without" isolated conversations. */
@@ -164,6 +173,75 @@ export function clearIncognitoSession(threadKey: string): void {
   }
 }
 
+const withoutKey = (key: string) => (state: IncognitoState) => ({
+  live: omitKey(state.live, key),
+  conflicts: omitKey(state.conflicts, key),
+})
+
+/**
+ * Destroys the server's Incognito session for a thread, then the client's own
+ * state. If the server cannot be reached the thread stays in Incognito, so a
+ * person is never told it ended when it did not.
+ */
+export async function endIncognito(threadKey: string): Promise<void> {
+  if (useIncognitoMode.getState().live[threadKey]) {
+    await closeIncognitoSession(threadKey)
+  }
+  useIncognitoMode.setState(withoutKey(threadKey))
+  clearIncognitoSession(threadKey)
+}
+
+let heldCsrfToken: string | undefined
+let watchingLifecycle = false
+let knownOwnerKey: string | undefined
+
+/** Page close and an account change end every session held; neither can wait for an answer. */
+function endAllIncognitoSessions(keepalive: boolean): void {
+  const { live } = useIncognitoMode.getState()
+  for (const threadKey of Object.keys(live)) {
+    void closeIncognitoSession(threadKey, {
+      keepalive,
+      csrfToken: heldCsrfToken,
+    }).catch(() => undefined)
+    useIncognitoMode.setState(withoutKey(threadKey))
+    clearIncognitoSession(threadKey)
+  }
+}
+
+function watchIncognitoLifecycle(): void {
+  if (watchingLifecycle || typeof window === 'undefined') return
+  watchingLifecycle = true
+  // The client forgets its CSRF token on this event, so the one held here is what leaves with the page.
+  window.addEventListener('pagehide', () => endAllIncognitoSessions(true))
+  subscribeSessionOwner((owner) => {
+    const key = owner ? `${owner.tenantId}:${owner.principalId}` : undefined
+    if (knownOwnerKey !== undefined && key !== knownOwnerKey) {
+      endAllIncognitoSessions(false)
+    }
+    knownOwnerKey = key
+  })
+}
+
+function markIncognitoSessionLive(threadKey: string): void {
+  heldCsrfToken = cachedCsrfToken() ?? heldCsrfToken
+  useIncognitoMode.setState(({ live }) => ({ live: { ...live, [threadKey]: true } }))
+  watchIncognitoLifecycle()
+}
+
+/** Records the refusal of a normal turn on a thread whose Incognito session is still live. */
+export function noteIncognitoConflict(error: unknown, threadKey: string): boolean {
+  const code =
+    error instanceof TheoremError && error.statusCode === 409 &&
+    error.body && typeof error.body === 'object'
+      ? (error.body as { code?: unknown }).code
+      : undefined
+  if (code !== 'incognito_session_active') return false
+  useIncognitoMode.setState(({ conflicts }) => ({
+    conflicts: { ...conflicts, [threadKey]: true },
+  }))
+  return true
+}
+
 export type MinimalStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 /**
@@ -210,6 +288,7 @@ export function memoryTurnOptions(
   }
   const key = remoteId ?? localId
   const incognito = useIncognitoMode.getState().byThread[key] === true
+  if (incognito) markIncognitoSessionLive(key)
   const fork = activeForkFor(useActiveMemoryFork.getState(), key)
   const disabled = useGenerativeModelsMode.getState().disabled
   return {

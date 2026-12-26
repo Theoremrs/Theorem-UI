@@ -5,11 +5,15 @@ import {
   expect,
   test,
 } from 'bun:test'
+import { TheoremError } from '@theoremharness/sdk'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { problem, stubTheorem } from '../crm/memory-test-kit'
+import { bootstrap } from '@/lib/theorem/client'
 import {
   clearIncognitoSession,
   createIncognitoAwareStorage,
   memoryTurnOptions,
+  noteIncognitoConflict,
   useActiveMemoryFork,
   useGenerativeModelsMode,
   useIncognitoMode,
@@ -18,8 +22,10 @@ import { createSendRecovery } from '@/lib/theorem/send-recovery'
 import {
   ActiveForkPill,
   INCOGNITO_BOUNDARY_DISCLOSURE,
+  IncognitoConflictNotice,
   IncognitoToggle,
   ModelsDisabledPill,
+  ThreadHeaderMemoryControls,
 } from './memory-controls'
 
 const page = (
@@ -29,8 +35,12 @@ const page = (
 beforeAll(() => page.setURL('http://localhost:3000/'))
 afterAll(() => page.setURL('about:blank'))
 
+const realFetch = window.fetch
+
 afterEach(async () => {
   await cleanup()
+  window.fetch = realFetch
+  useIncognitoMode.setState({ byThread: {}, live: {}, conflicts: {} })
   useIncognitoMode.setState({ byThread: {} })
   useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
   useGenerativeModelsMode.setState({ disabled: false })
@@ -164,4 +174,114 @@ test('M09: incognitoAwareStorage blocks run-input writes, clearIncognitoSession 
     excludedSummary: 'person:noor',
   })
   expect(memoryTurnOptions('local-new', undefined).memoryForkId).toBe('fork:crm')
+})
+
+const closes = (seen: Array<{ method: string; url: URL }>) =>
+  seen.filter((r) => r.method === 'DELETE' && r.url.pathname.includes('/incognito/'))
+
+/** A person turns Incognito on and sends a turn, so the server holds a session. */
+async function startIncognitoTurn(threadKey: string) {
+  useIncognitoMode.getState().set(threadKey, true)
+  expect(memoryTurnOptions(threadKey, threadKey).incognito).toBe(true)
+}
+
+test('E-02: turning Incognito off destroys the server session, and stays on when that fails', async () => {
+  let refuse = true
+  const seen = stubTheorem(({ method }) =>
+    method === 'DELETE' && refuse
+      ? problem(500, 'Could not end the session')
+      : { purged: true, postExitCatchupQueued: 0 },
+  )
+  await startIncognitoTurn('thread-1')
+  const { container } = await render(<IncognitoToggle threadKey="thread-1" />)
+
+  await click(container.querySelector('button')!)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.textContent).toContain('Could not end the session')
+  expect(useIncognitoMode.getState().byThread['thread-1']).toBe(true)
+
+  refuse = false
+  await click(container.querySelector('button')!)
+  await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
+  const deletes = closes(seen)
+  expect(deletes.at(-1)!.url.pathname).toBe('/api/memory/v1/incognito/thread-1')
+  // No session is left to destroy, so turning it on and off again sends nothing more.
+  const before = closes(seen).length
+  await click(container.querySelector('button')!)
+  await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === true)
+  await click(container.querySelector('button')!)
+  await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
+  expect(closes(seen)).toHaveLength(before)
+})
+
+test('E-02: leaving the page sends the delete with keepalive and the held CSRF token', async () => {
+  const seen = stubTheorem(() => ({ purged: true, postExitCatchupQueued: 0 }))
+  await bootstrap()
+  await startIncognitoTurn('thread-2')
+  window.dispatchEvent(new Event('pagehide'))
+  await waitFor(() => closes(seen).length === 1)
+  const [leave] = closes(seen) as typeof seen
+  expect(leave!.keepalive).toBe(true)
+  expect(leave!.headers.get('X-CSRF-Token')).toBe('csrf-1')
+  expect(useIncognitoMode.getState().byThread['thread-2']).toBeUndefined()
+})
+
+test('E-02: changing thread ends the Incognito session of the thread left', async () => {
+  const seen = stubTheorem(() => ({ purged: true, postExitCatchupQueued: 0 }))
+  await startIncognitoTurn('thread-a')
+  const view = await render(<ThreadHeaderMemoryControls threadKey="thread-a" />)
+  await view.rerender(<ThreadHeaderMemoryControls threadKey="thread-b" />)
+  await waitFor(() => closes(seen).length === 1)
+  expect(closes(seen)[0]!.url.pathname).toBe('/api/memory/v1/incognito/thread-a')
+})
+
+test('E-02: a different account signing in ends the sessions held for the earlier one', async () => {
+  let principal = 'p1'
+  const seen = stubTheorem(({ method }) =>
+    method === 'DELETE' ? { purged: true, postExitCatchupQueued: 0 } : undefined,
+  )
+  const original = window.fetch
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost:3000')
+    if (url.pathname === '/api/chat/v1/bootstrap')
+      return Promise.resolve(
+        Response.json({ schema: 'theorem.chat.bootstrap.v1', csrfToken: 'csrf-1', tenantId: 't1', principalId: principal }),
+      )
+    return original(input, init)
+  }) as typeof fetch
+  await bootstrap(true)
+  await startIncognitoTurn('thread-3')
+  principal = 'p2'
+  await bootstrap(true)
+  await waitFor(() => closes(seen).length === 1)
+  expect(useIncognitoMode.getState().byThread['thread-3']).toBeUndefined()
+})
+
+test('E-02: a refused turn on a thread that is still Incognito lets the person continue or end it', async () => {
+  const seen = stubTheorem(() => ({ purged: true, postExitCatchupQueued: 0 }))
+  const refusal = new TheoremError({
+    message: 'Theorem answered 409',
+    statusCode: 409,
+    body: { code: 'incognito_session_active', title: 'incognito_session_active' },
+  })
+  expect(noteIncognitoConflict(refusal, 'thread-4')).toBe(true)
+  expect(noteIncognitoConflict(new Error('other'), 'thread-5')).toBe(false)
+
+  const { container } = await render(<IncognitoConflictNotice threadKey="thread-4" />)
+  expect(container.textContent).toContain('still in Incognito')
+  await click(
+    [...container.querySelectorAll('button')].find((b) => b.textContent === 'Continue Incognito')!,
+  )
+  expect(useIncognitoMode.getState().byThread['thread-4']).toBe(true)
+  expect(useIncognitoMode.getState().conflicts['thread-4']).toBeUndefined()
+
+  noteIncognitoConflict(refusal, 'thread-4')
+  await render(<IncognitoConflictNotice threadKey="thread-4" />)
+  await click(
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'End Incognito')!,
+  )
+  await waitFor(() => closes(seen).length === 1)
+  expect(closes(seen)[0]!.url.pathname).toBe('/api/memory/v1/incognito/thread-4')
+  expect(useIncognitoMode.getState().conflicts['thread-4']).toBeUndefined()
+  expect(useIncognitoMode.getState().byThread['thread-4']).toBeUndefined()
 })
