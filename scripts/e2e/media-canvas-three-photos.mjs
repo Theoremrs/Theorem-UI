@@ -1466,20 +1466,31 @@ try {
   watchPatchCalls(page)
   const resultSrcOf = (on) =>
     on.locator('[data-slot="result-node"] img').first().getAttribute('src')
-  const waitForNewPicture = (on, previous, timeout = 120_000) =>
-    on.waitForFunction(
-      (before) => {
-        const img = document.querySelector('[data-slot="result-node"] img')
-        return Boolean(
-          img &&
-            img.complete &&
-            img.naturalWidth > 0 &&
-            img.getAttribute('src') !== before,
-        )
-      },
-      previous,
-      { timeout },
-    )
+  const waitForNewPicture = async (on, previous, timeout = 120_000) => {
+    try {
+      await on.waitForFunction(
+        (before) => {
+          const img = document.querySelector('[data-slot="result-node"] img')
+          return Boolean(
+            img &&
+              img.complete &&
+              img.naturalWidth > 0 &&
+              img.getAttribute('src') !== before,
+          )
+        },
+        previous,
+        { timeout },
+      )
+    } catch (error) {
+      // Say what the blocks and their cards said, so a failure here is a finding, not a guess.
+      const said = await on
+        .locator('[data-slot="patch-node"], [data-slot="node-program-approval"]')
+        .allInnerTexts()
+        .catch(() => [])
+      console.log(`no new picture in ${timeout} ms. blocks said: ${JSON.stringify(said).slice(0, 1500)} wireLog=${JSON.stringify(wireLog)}`)
+      throw error
+    }
+  }
   const runAndApprove = async (on, block, approvalCard) => {
     await block.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
     await approvalCard.waitFor({ timeout: 30_000 })
