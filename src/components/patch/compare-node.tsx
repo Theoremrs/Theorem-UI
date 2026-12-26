@@ -19,7 +19,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { assetUrl } from '@/lib/patch/assets'
-import { itemsOf } from '@/lib/patch/kinds'
+import { wireItems } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
@@ -77,13 +77,7 @@ function resolveCompareCandidates(
     if (!source) continue
     const sourceSpec = specFor(source.op)
     const sourceLabel = nodeName(patch, source, sourceSpec?.title ?? source.op)
-    const outputs = status?.[source.id]?.outputs
-    let items: Array<Item> = []
-    if (outputs) {
-      const port = wire.from.port || Object.keys(outputs)[0] || 'out'
-      items = outputs[port] ?? []
-    }
-    if (items.length === 0) items = itemsOf(source.params?.items)
+    const items = wireItems(patch, status, wire)
     items.forEach((item, subIndex) => {
       const label =
         items.length > 1 ? `${sourceLabel} #${subIndex + 1}` : sourceLabel

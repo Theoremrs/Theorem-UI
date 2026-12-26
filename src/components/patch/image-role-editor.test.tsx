@@ -631,6 +631,27 @@ describe('MG-P1-02: ImageRoleEditor', () => {
       expect(undone.find((w) => w.id === 'w2')!.to.port).toBe('references')
     })
 
+    test('pictures added to an input after it last ran are in the block it feeds at once (an input is what it holds, not its old result)', () => {
+      const patch: Patch = {
+        id: 'p-held',
+        nodes: [
+          { id: 'n1', op: 'input', params: { items: [photo('A'), photo('B'), photo('C')] } },
+          { id: 'ed', op: 'edit.image', params: {} },
+        ],
+        wires: [{ id: 'w1', from: { node: 'n1' }, to: { node: 'ed' }, order: 0 }],
+      }
+      const resolved = resolveConnectedImages({
+        patch,
+        status: {
+          n1: { freshness: 'stale', outputs: { out: [photo('A')] } },
+        },
+        node: patch.nodes[1]!,
+        spec: EDIT_IMAGE_SPEC,
+        specFor: () => EDIT_IMAGE_SPEC,
+      })
+      expect(resolved.active.map((entry) => entry.key.replace('asset:sha256:', ''))).toEqual(['A', 'B', 'C'])
+    })
+
     // R2: whichever way the first picture changes, its wire becomes the explicit source, so a
     // picture that is remade later (new name) cannot take Original back.
     const EDIT_RUN = (seen: { inputs: Record<string, Array<Item>> }) => ({

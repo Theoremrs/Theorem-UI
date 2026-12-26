@@ -1,7 +1,7 @@
 // SOURCING: none. Kind matching from theorem-patch/src/item.rs (`kind_matches`,
 // `patterns_overlap`, `kind_label`), for palette filtering and previews. Kinds are open
 // MIME-shaped strings; nothing here lists them.
-import type { Item, JsonValue } from './types'
+import type { Item, JsonValue, NodeStatus, Patch, Wire } from './types'
 
 const isWildcard = (pattern: string) =>
   pattern === '' || pattern === '*' || pattern === '*/*'
@@ -65,14 +65,7 @@ export function kindLabel(pattern: string): string {
 
 /** How an item should be shown. */
 export type PreviewKind =
-  | 'image'
-  | 'video'
-  | 'audio'
-  | 'model'
-  | 'markdown'
-  | 'text'
-  | 'json'
-  | 'file'
+  'image' | 'video' | 'audio' | 'model' | 'markdown' | 'text' | 'json' | 'file'
 
 export function previewKind(item: Item): PreviewKind {
   const family = familyOf(item.kind)
@@ -176,4 +169,26 @@ export function kindForUrl(url: string): string {
 
 export function looksLikeUrl(text: string): boolean {
   return /^(https?:\/\/|data:)\S+$/i.test(text.trim())
+}
+
+/**
+ * What a wire carries into its target: an input is what it holds now (its items), not the
+ * result it last gave, so pictures added after it last ran count at once. Any other block
+ * gives its latest result, current or the stale one it still shows, else what it holds.
+ */
+export function wireItems(
+  patch: Patch,
+  status: Record<string, NodeStatus> | undefined,
+  wire: Wire,
+): Array<Item> {
+  const from = patch.nodes.find((node) => node.id === wire.from.node)
+  if (!from) return []
+  if (from.op === 'input') return itemsOf(from.params?.items)
+  const outputs = status?.[from.id]?.outputs
+  if (outputs) {
+    const port = wire.from.port || Object.keys(outputs)[0] || 'out'
+    const found = outputs[port]
+    if (found && found.length > 0) return found
+  }
+  return itemsOf(from.params?.items)
 }

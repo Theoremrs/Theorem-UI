@@ -39,7 +39,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { assetUrl } from '@/lib/patch/assets'
 import { outputKinds } from '@/lib/patch/connect'
-import { itemName, itemsOf } from '@/lib/patch/kinds'
+import { itemName, wireItems } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
 import { hasImageRolePorts, inferConnectionRole } from '@/lib/patch/role'
 import type { ConnectionRoleChoice } from '@/lib/patch/role'
@@ -99,21 +99,7 @@ function thumbnailForItem(item: Item): string | undefined {
   return undefined
 }
 
-function itemsFromUpstream(
-  patch: Patch,
-  status: Record<string, NodeStatus> | undefined,
-  wire: Wire,
-): Array<Item> {
-  const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
-  if (!fromNode) return []
-  const outputs = status?.[fromNode.id]?.outputs
-  if (outputs) {
-    const port = wire.from.port || Object.keys(outputs)[0] || 'out'
-    const found = outputs[port]
-    if (found && found.length > 0) return found
-  }
-  return itemsOf(fromNode.params?.items)
-}
+const itemsFromUpstream = wireItems
 
 function stringListParam(value: JsonValue | undefined): Array<string> {
   if (!Array.isArray(value)) return []
