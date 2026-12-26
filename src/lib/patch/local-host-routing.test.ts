@@ -378,5 +378,61 @@ describe('MG-P1-02: local-host routing parity & compare built-in', () => {
       { at: 'ref', uri: 'asset:sha256:C' },
     ])
     expect(r4?.unused ?? []).toEqual([])
+
+    // 5) Stacked untyped auto-wire [A, D] followed by explicit source [B, C] ->
+    //    displaced A splices at sourceAutoRefPos (before D): Original = B, References = [A, D, C]
+    const r5 = await runEdit({
+      id: 'p-stack-5',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('A'), img('D')] } },
+        { id: 'in2', op: 'input', params: { items: [img('B'), img('C')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'in2' },
+          to: { node: 'ed', port: 'image' },
+          order: 1,
+        },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:A' },
+      { at: 'ref', uri: 'asset:sha256:D' },
+      { at: 'ref', uri: 'asset:sha256:C' },
+    ])
+    expect(r5?.unused ?? []).toEqual([])
+
+    // 6) Explicit to.port = 'references' with role = 'source' must NOT displace source
+    const r6 = await runEdit({
+      id: 'p-stack-6',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('A')] } },
+        { id: 'in2', op: 'input', params: { items: [img('B')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'in2' },
+          to: { node: 'ed', port: 'references' },
+          role: 'source',
+          order: 1,
+        },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:A' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+    ])
+    expect(r6?.unused ?? []).toEqual([])
   })
 })

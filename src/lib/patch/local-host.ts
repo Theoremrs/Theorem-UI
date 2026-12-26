@@ -583,6 +583,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
         (candidate.role === 'reference' || candidate.name === 'references'),
     )
     let sourceAutoPlaced = false
+    let sourceAutoRefPos = 0
 
     for (const wire of wires) {
       const sourceNode = patch.nodes.find(
@@ -613,7 +614,7 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
       }
       const isExplicitSource = Boolean(
         sourcePort &&
-          (toPort === sourcePort.name || wire.role === 'source'),
+          (toPort === sourcePort.name || (!toPort && wire.role === 'source')),
       )
       const isAuto = !toPort && !wire.role
       for (const item of items) {
@@ -630,8 +631,22 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
             if (landed) sourceAutoPlaced = false
           } else if (sourceAutoPlaced) {
             const displaced = heldSource.splice(0, heldSource.length)
+            const refList = (inputs[refPort.name] ??= [])
+            let insertAt = Math.min(sourceAutoRefPos, refList.length)
             for (const prior of displaced) {
-              if (!land(refPort, prior)) {
+              if (accepts(refPort.kinds, prior.kind)) {
+                refList.splice(insertAt, 0, prior)
+                insertAt += 1
+              } else if (canConvert(refPort, prior)) {
+                refList.splice(insertAt, 0, text(itemText(prior)))
+                conversions.push({
+                  port: refPort.name,
+                  from: prior.kind,
+                  to: 'text/plain',
+                  via: 'json.to_text',
+                })
+                insertAt += 1
+              } else {
                 unused.push({
                   wire_id: wire.id,
                   kind: prior.kind,
@@ -653,7 +668,10 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
               (inputs[sourcePort.name]?.length ?? 0) === 0,
           )
           landed = chosen ? land(chosen, item) : false
-          if (landed && placingIntoEmptySource) sourceAutoPlaced = true
+          if (landed && placingIntoEmptySource) {
+            sourceAutoPlaced = true
+            sourceAutoRefPos = refPort ? (inputs[refPort.name]?.length ?? 0) : 0
+          }
         } else {
           const chosen = explicit ?? choosePort(item, wire.role)
           landed = chosen ? land(chosen, item) : false

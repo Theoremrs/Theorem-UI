@@ -178,6 +178,7 @@ export function resolveConnectedImages(args: {
   const sourceBucket: Array<RawImageCandidate> = []
   const refBucket: Array<RawImageCandidate> = []
   let sourceAutoPlaced = false
+  let sourceAutoRefPos = 0
 
   for (const wire of wires) {
     const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
@@ -265,10 +266,12 @@ export function resolveConnectedImages(args: {
 
     const toPort = wire.to.port ?? ''
     const isExplicitSource = Boolean(
-      (sourcePort && toPort === sourcePort.name) || wire.role === 'source',
+      sourcePort &&
+        (toPort === sourcePort.name || (!toPort && wire.role === 'source')),
     )
     const isExplicitRef = Boolean(
-      (refPort && toPort === refPort.name) || wire.role === 'reference',
+      refPort &&
+        (toPort === refPort.name || (!toPort && wire.role === 'reference')),
     )
 
     for (const candidate of candidates) {
@@ -277,7 +280,12 @@ export function resolveConnectedImages(args: {
           sourceBucket.push(candidate)
           sourceAutoPlaced = false
         } else if (sourceAutoPlaced) {
-          refBucket.push(sourceBucket.pop()!)
+          const displaced = sourceBucket.splice(0, sourceBucket.length)
+          refBucket.splice(
+            Math.min(sourceAutoRefPos, refBucket.length),
+            0,
+            ...displaced,
+          )
           sourceBucket.push(candidate)
           sourceAutoPlaced = false
         } else {
@@ -289,6 +297,7 @@ export function resolveConnectedImages(args: {
         if (sourceBucket.length === 0) {
           sourceBucket.push(candidate)
           sourceAutoPlaced = true
+          sourceAutoRefPos = refBucket.length
         } else {
           refBucket.push(candidate)
         }

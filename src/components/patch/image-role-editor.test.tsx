@@ -350,6 +350,81 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     expect(resolved.distinctActiveAssetCount).toBe(4)
   })
 
+  test('resolveConnectedImages splices displaced auto source at sourceAutoRefPos ([A, D] + explicit [B, C] -> B, [A, D, C]) and respects explicit non-source to.port', () => {
+    const patchSplice: Patch = {
+      id: 'p-splice',
+      nodes: [
+        {
+          id: 'ad',
+          op: 'input',
+          label: 'AD',
+          params: { items: [photo('A'), photo('D')] },
+        },
+        {
+          id: 'bc',
+          op: 'input',
+          label: 'BC',
+          params: { items: [photo('B'), photo('C')] },
+        },
+        { id: 'ed', op: 'edit.image', params: {} },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'ad' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'bc' },
+          to: { node: 'ed', port: 'image' },
+          order: 1,
+        },
+      ],
+    }
+    const spliced = resolveConnectedImages({
+      patch: patchSplice,
+      status: undefined,
+      node: patchSplice.nodes.find((n) => n.id === 'ed')!,
+      spec: EDIT_IMAGE_SPEC,
+      specFor: () => EDIT_IMAGE_SPEC,
+    })
+    expect(spliced.active.map((e) => e.key)).toEqual([
+      'asset:sha256:B',
+      'asset:sha256:A',
+      'asset:sha256:D',
+      'asset:sha256:C',
+    ])
+    expect(spliced.active[0]?.isOriginal).toBe(true)
+
+    const patchExplicitRef: Patch = {
+      id: 'p-explicit-ref-role',
+      nodes: [
+        { id: 'a', op: 'input', label: 'A', params: { items: [photo('A')] } },
+        { id: 'b', op: 'input', label: 'B', params: { items: [photo('B')] } },
+        { id: 'ed', op: 'edit.image', params: {} },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'b' },
+          to: { node: 'ed', port: 'references' },
+          role: 'source',
+          order: 1,
+        },
+      ],
+    }
+    const nonDisplaced = resolveConnectedImages({
+      patch: patchExplicitRef,
+      status: undefined,
+      node: patchExplicitRef.nodes.find((n) => n.id === 'ed')!,
+      spec: EDIT_IMAGE_SPEC,
+      specFor: () => EDIT_IMAGE_SPEC,
+    })
+    expect(nonDisplaced.active.map((e) => e.key)).toEqual([
+      'asset:sha256:A',
+      'asset:sha256:B',
+    ])
+    expect(nonDisplaced.active[0]?.isOriginal).toBe(true)
+  })
+
   test('IncomingRoleSummary displays inferred creative roles for non-image wires', async () => {
     const patchWithPrompt: Patch = {
       ...THREE_PHOTO_PATCH,
