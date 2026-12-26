@@ -30,6 +30,10 @@
 // is called at all: scripts/e2e/context-standin.mjs sits in OpenRouter's place,
 // keeps each request and answers from the saved records in it.
 //
+// With E2E_MEMORY_STANDIN set, for reviewing the memory screens only and never
+// for acceptance, the UI reaches Theorem through scripts/e2e/memory-standin.mjs,
+// which invents the /api/memory/v1 answers no server gives yet.
+//
 // With E2E_IDE_HOST_BIN (a built theorem-ide-host) and E2E_HERDR_HC (a herdr-core binary) set,
 // for scripts/e2e/workbench.mjs, a real IDE host runs beside the server on E2E_IDE_HOST_PORT, with
 // Herdr terminals in a core session of its own (scripts/e2e/ide-host.mjs), and the server is bound
@@ -65,6 +69,8 @@ import {
   DATA_DIR,
   IDENTITY,
   IDENTITY_MODE,
+  MEMORY_STANDIN,
+  MEMORY_STANDIN_PORT,
   NEON,
   NEON_ACCOUNTS,
   OTHER_ACCOUNT,
@@ -443,6 +449,15 @@ start('server', server, [], {
 await ready('server', `${API}/.well-known/oauth-authorization-server`)
 
 const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
+if (process.env.E2E_MEMORY_STANDIN) {
+  start('memory-standin', process.execPath, ['scripts/e2e/memory-standin.mjs'], {
+    ...process.env,
+    E2E_MEMORY_STANDIN_PORT: String(MEMORY_STANDIN_PORT),
+    E2E_MEMORY_UPSTREAM: API,
+  })
+  await ready('memory stand-in (UI review only)', `${MEMORY_STANDIN}/__standin/log`)
+}
+
 // A stack can serve the built UI instead of the dev server (`bun run build`,
 // then --built or E2E_UI_BUILT=1). Nothing is hot-reloaded, so nothing reloads under a
 // scenario, and a long run does not race whoever is editing the worktree.
@@ -471,6 +486,12 @@ start(
       NITRO_PORT: String(UI_PORT),
     }),
     THEOREM_API_URL: API,
+    ...(process.env.E2E_MEMORY_STANDIN && {
+      THEOREM_API_URL: MEMORY_STANDIN,
+      // Sign-in still goes to the real issuer.
+      THEOREM_OAUTH_ISSUER: API,
+      THEOREM_OAUTH_DISCOVERY: 'oidc',
+    }),
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
     THEOREM_SESSION_SECRET: secret.uiSessionSecret,
     // Another stack on another port would otherwise overwrite this sign-in.
