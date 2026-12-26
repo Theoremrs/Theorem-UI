@@ -53,21 +53,25 @@ afterEach(async () => {
   useGenerativeModelsMode.setState({ disabled: false })
 })
 
+/** A person clicks the switch's words. */
+const flip = (container: ParentNode) =>
+  click(container.querySelector('[role="switch"]')!.closest('label')!)
+
 test('IncognitoToggle toggles mode, discloses external action boundaries, and clears transient state on exit', async () => {
   window.sessionStorage.setItem('theorem.pending-send:t-incog', 'transient')
   const { container } = await render(<IncognitoToggle threadKey="t-incog" />)
 
-  const toggleBtn = container.querySelector('button')!
-  expect(toggleBtn.textContent).toContain('Incognito')
-  expect(toggleBtn.getAttribute('aria-pressed')).toBe('false')
+  const toggleBtn = container.querySelector<HTMLElement>('[role="switch"]')!
+  expect(toggleBtn.closest('label')!.textContent).toContain('Incognito')
+  expect(toggleBtn.getAttribute('aria-checked')).toBe('false')
 
-  await click(toggleBtn)
+  await flip(container)
   await waitFor(() => useIncognitoMode.getState().byThread['t-incog'] === true)
-  expect(container.textContent).toContain('Incognito on')
+  expect(toggleBtn.getAttribute('aria-checked')).toBe('true')
   expect(container.textContent).toContain(INCOGNITO_BOUNDARY_DISCLOSURE)
 
   // Exiting Incognito clears transient session state.
-  await click(container.querySelector('button')!)
+  await flip(container)
   await waitFor(
     () => useIncognitoMode.getState().byThread['t-incog'] === undefined,
   )
@@ -197,21 +201,21 @@ test('E-02: turning Incognito off destroys the server session, and stays on when
   await startIncognitoTurn('thread-1')
   const { container } = await render(<IncognitoToggle threadKey="thread-1" />)
 
-  await click(container.querySelector('button')!)
+  await flip(container)
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('Could not end the session')
   expect(useIncognitoMode.getState().byThread['thread-1']).toBe(true)
 
   refuse = false
-  await click(container.querySelector('button')!)
+  await flip(container)
   await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
   const deletes = closes(seen)
   expect(deletes.at(-1)!.url.pathname).toBe('/api/memory/v1/incognito/thread-1')
   // No session is left to destroy, so turning it on and off again sends nothing more.
   const before = closes(seen).length
-  await click(container.querySelector('button')!)
+  await flip(container)
   await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === true)
-  await click(container.querySelector('button')!)
+  await flip(container)
   await waitFor(() => useIncognitoMode.getState().byThread['thread-1'] === undefined)
   expect(closes(seen)).toHaveLength(before)
 })
@@ -339,13 +343,13 @@ function Composer() {
   )
 }
 
-test('E-15: the composer has one Incognito button, and the disclosure stays in view', async () => {
+test('E-15: the composer has one Incognito switch, and the disclosure stays in view', async () => {
   const { container } = await render(<Composer />)
   const toggles = () =>
-    [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent.includes('Incognito'),
+    [...container.querySelectorAll<HTMLElement>('[role="switch"]')].filter((node) =>
+      node.closest('label')?.textContent.includes('Incognito'),
     )
-  await click(toggles()[0]!)
+  await click(toggles()[0]!.closest('label')!)
   await waitFor(() => container.textContent.includes(INCOGNITO_BOUNDARY_DISCLOSURE))
   expect(toggles()).toHaveLength(1)
 })

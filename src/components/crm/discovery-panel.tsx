@@ -10,7 +10,9 @@ import type {
   DiscoveryDependentIssue,
   DiscoveryQueryResponse,
 } from '@/lib/theorem/memory'
+import { formatDay } from './belief-model'
 import { SidePanel } from './side-panel'
+import { Chip } from './twenty/chip'
 import { Tag } from './twenty/tag'
 import type { TagTone } from './twenty/tag'
 
@@ -65,8 +67,8 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
         <Tag variant="outline">{DISCOVERY_KIND_LABEL[result.kind]}</Tag>
         {result.coveredInterval && (
           <span className="text-ink-muted tabular-nums">
-            Covered: {result.coveredInterval.start} –{' '}
-            {result.coveredInterval.end}
+            Covered: {formatDay(result.coveredInterval.start)} –{' '}
+            {formatDay(result.coveredInterval.end)}
           </span>
         )}
       </div>
@@ -77,10 +79,22 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
         </p>
       )}
       {result.citations.length > 0 && (
-        <ul className="flex flex-col gap-1 border-s-2 border-separator ps-2 text-ink-muted">
+        <ul aria-label="Sources" className="flex flex-wrap gap-1.5">
           {result.citations.map((c) => (
-            <li key={c.evidenceId}>
-              “{c.quote}”{c.occurredAt ? ` (${c.occurredAt})` : ''}
+            <li key={c.evidenceId} className="max-w-full">
+              <Chip
+                variant="outline"
+                title={c.quote}
+                endElement={
+                  c.occurredAt && (
+                    <span className="shrink-0 text-ink-muted tabular-nums">
+                      {formatDay(c.occurredAt)}
+                    </span>
+                  )
+                }
+              >
+                “{c.quote}”
+              </Chip>
             </li>
           ))}
         </ul>

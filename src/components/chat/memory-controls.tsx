@@ -3,6 +3,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { Switch } from '@/components/coss/switch'
 import { describeError } from '@/lib/theorem/client'
 import {
   activeForkFor,
@@ -11,18 +12,17 @@ import {
   useGenerativeModelsMode,
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
-import { cn } from '@/lib/utils'
 
-/** Explicit boundary disclosure shown in Incognito mode before external actions (SPEC §9.2). */
+/** What Incognito does and where it stops, in one line (SPEC §9.2). */
 export const INCOGNITO_BOUNDARY_DISCLOSURE =
-  'Incognito starts with empty personal context and writes no durable memory or local draft recovery. Explicitly saved files, external service requests, independent provider retention, or future third-party exports can outlive this session.'
+  'Starts empty and remembers nothing; saved files and outside services can outlive it.'
 
 function IncognitoDisclosure() {
   return (
     <p
       role="note"
       data-incognito-disclosure=""
-      className="flex items-start gap-1.5 rounded-md border border-separator bg-raised px-2.5 py-1.5 text-[11px] leading-4 text-ink-muted"
+      className="flex items-start gap-1.5 text-[11px] leading-4 text-ink-muted"
     >
       <ShieldAlert
         aria-hidden
@@ -55,21 +55,16 @@ export function IncognitoToggle({
 
   return (
     <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        aria-pressed={active}
-        data-incognito={active ? 'on' : 'off'}
-        onClick={toggle}
-        className={cn(
-          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors outline-none focus-visible:outline-2 focus-visible:outline-focus',
-          active
-            ? 'border-focus bg-raised text-ink'
-            : 'border-separator bg-background text-ink-muted hover:bg-hover hover:text-ink',
-        )}
-      >
+      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-ink-muted">
+        <Switch
+          data-incognito={active ? 'on' : 'off'}
+          checked={active}
+          onCheckedChange={toggle}
+          className="[--thumb-size:--spacing(3.5)] sm:[--thumb-size:--spacing(3)]"
+        />
         <EyeOff aria-hidden className="size-3.5 shrink-0" />
-        <span>{active ? 'Incognito on' : 'Incognito'}</span>
-      </button>
+        Incognito
+      </label>
       {endError !== null && (
         <p role="alert" className="text-[11px] text-error-ink">
           Incognito is still on: {describeError(endError)}

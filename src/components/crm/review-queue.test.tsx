@@ -217,8 +217,10 @@ test('a discovery answer shows its interval, gaps, quotes, rivals, experiment an
   await enter(byLabel(container, 'Discovery question')!, 'How do I review?')
   await click(buttonNamed(container, 'Ask')!)
   await waitFor(() => container.textContent.includes('You mostly review concisely.'))
-  for (const words of ['What depends on this', 'Covered: 2026-11-01', 'pair sessions', 'Keep it short', 'One long design session', 'Deadline pressure', 'Ask for a long review once', 'Lost support'])
+  for (const words of ['What depends on this', 'Covered: Nov 1, 2026', 'pair sessions', 'Keep it short', 'One long design session', 'Deadline pressure', 'Ask for a long review once', 'Lost support'])
     expect(container.textContent).toContain(words)
+  // Its sources are chips.
+  expect(container.querySelector('[aria-label="Sources"] li')!.textContent).toContain('Keep it short')
   expect(container.textContent).not.toContain('issue:x')
 })
 

@@ -220,7 +220,7 @@ if (forkRes.body?.forkId && forkRes.body.isolationMode !== 'declined') {
 // --- M09: Incognito toggle, boundary disclosure, and zero local storage persistence ---
 await page.goto(UI, { waitUntil: 'domcontentloaded', timeout: 120_000 })
 await page.getByRole('textbox').first().waitFor({ timeout: 60_000 })
-const incognitoBtn = page.locator('button[data-incognito]').first()
+const incognitoBtn = page.locator('[data-incognito]').first()
 await incognitoBtn.waitFor({ timeout: 30_000 })
 await incognitoBtn.click()
 await page.locator('[data-incognito-disclosure]').first().waitFor({ timeout: 15_000 })
