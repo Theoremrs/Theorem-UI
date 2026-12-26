@@ -18,7 +18,7 @@ import { SHOTS, check, finish, log, open } from './lib.mjs'
 import { records, reset } from './crm-records.mjs'
 import { turns } from './turns.mjs'
 
-const session = await open('/settings/import')
+const session = await open('/index?view=default:sources')
 const { page, problems } = session
 const api = records(session)
 const chat = turns(session)
@@ -73,24 +73,27 @@ await create('Commitment', {
   status: 'open',
 })
 
-// --- M14: Unified Sources surface, coding-only choice, storage disclosure, keep-up-to-date off initially ---
-await page.goto(`${UI}/settings/import?personId=${encodeURIComponent(avery)}`, {
-  waitUntil: 'domcontentloaded',
-  timeout: 120_000,
-})
+// --- M14: Sources in the Index, coding-only choice, storage disclosure before anything moves ---
+await page.goto(
+  `${UI}/index?view=${encodeURIComponent(`default:sources:person:${avery}`)}`,
+  { waitUntil: 'domcontentloaded', timeout: 120_000 },
+)
+await page
+  .getByText('Showing one person’s sources')
+  .first()
+  .waitFor({ timeout: 60_000 })
+check('M14: Sources narrows to the person named', true)
+await page.getByRole('button', { name: 'Add source' }).click()
 await page
   .getByText('Bring my coding history')
   .first()
   .waitFor({ timeout: 60_000 })
 check(
-  'M14: Sources renders Bring my coding history, Bring my full history, and Start fresh',
+  'M14: the first card offers Bring my coding history, Bring my full history, and Start fresh',
   (await page.getByText('Bring my full history').first().isVisible()) &&
     (await page.getByText('Start fresh').first().isVisible()),
 )
-check(
-  'M14: Sources displays filter badge for personId',
-  await page.getByText('Showing one person’s sources').first().isVisible(),
-)
+await page.getByRole('button', { name: 'Next' }).click()
 check(
   'M14: Storage & processing boundary disclosure is visible before transfer',
   await page.getByText('Where bytes live:').first().isVisible(),
@@ -161,24 +164,36 @@ if (exportRes.body?.archiveBase64) {
   }
 }
 
-// --- M03: RecordPage Belief Inspector two-time controls & CRM activity feed ---
+// --- M03: the record's one Timeline, and the belief panel's "as of" day ---
 await page.goto(
   `${UI}/index?view=${encodeURIComponent(`default:record:commitment/${commitment}`)}`,
   { waitUntil: 'domcontentloaded', timeout: 120_000 },
 )
-await page.getByText('Beliefs & review').first().waitFor({ timeout: 60_000 })
-check(
-  'M03: RecordPage exposes CRM Belief Activity Feed filters',
-  await page.getByRole('group', { name: 'Filter belief activity' }).isVisible(),
+const timelineFilter = page.getByRole('button', { name: 'Filter the timeline' })
+await timelineFilter.waitFor({ timeout: 60_000 })
+check('M03: the record Timeline carries the belief activity filter', true)
+const held = await memoryApi(
+  `/api/memory/v1/beliefs?recordId=${encodeURIComponent(commitment)}`,
 )
-await page.getByText('Beliefs & review').first().click()
-await page.getByLabel('Applies on').waitFor({ timeout: 30_000 })
-check(
-  'M03: BeliefInspector exposes Applies on (validOn) and Known as of (knownAt) two-time inputs',
-  (await page.getByLabel('Applies on').isVisible()) &&
-    (await page.getByLabel('Known as of').isVisible()),
-)
-await shot('2-belief-inspector')
+const belief = held.body?.beliefs?.[0]
+if (belief) {
+  await page.goto(
+    `${UI}/index?item=${encodeURIComponent(`belief:${belief.issueKey}`)}`,
+    { waitUntil: 'domcontentloaded', timeout: 120_000 },
+  )
+  await page.getByRole('button', { name: 'History', exact: true }).click()
+  check(
+    'M03: the belief panel takes one "as of" day',
+    await page.getByLabel('As of').isVisible(),
+  )
+} else {
+  check(
+    'M03: the server holds a belief for the commitment to open',
+    false,
+    `status=${held.status}`,
+  )
+}
+await shot('2-belief-panel')
 
 // --- M08: Try without MemoryFork creation & comparison ---
 const forkRes = await memoryApi('/api/memory/v1/forks', {
