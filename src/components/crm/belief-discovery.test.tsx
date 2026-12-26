@@ -659,14 +659,17 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
   await click(saveEditBtn)
   await waitFor(() => decided.length === 1)
 
-  // Clicking Undo MUST submit a revert decideBelief call!
+  // Undo withdraws that one receipt; it never writes a new statement.
   await waitFor(() => container.textContent.includes('Undo'))
   const undoBtn = [...container.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === 'Undo',
   )!
   await click(undoBtn)
   await waitFor(() => decided.length === 2)
-  expect((decided[1]?.body as { newValue?: unknown }).newValue).toBe('C++')
+  expect(decided[1]?.body).toMatchObject({
+    action: 'revert',
+    revertsReceiptId: 'rcpt:edit-1',
+  })
 
   // ForkCompare opened without activeThreadKey still exposes "Use this fork in chat" and activates defaultFork!
   await cleanup()

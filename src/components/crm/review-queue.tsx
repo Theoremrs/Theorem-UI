@@ -18,7 +18,7 @@ import type {
   DiscoveryQueryResponse,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
-import { FORGET_EXPLANATION } from './belief-model'
+import { FORGET_EXPLANATION, describeDecisionError } from './belief-model'
 import { EpistemicStatusBadge } from './belief-inspector'
 
 const DIRECT_ACTIONS: ReadonlyArray<{
@@ -52,11 +52,34 @@ const DEPENDENT_OUTCOME_LABEL: Record<
   newly_unresolved: { label: 'Newly unresolved', variant: 'warning' },
 }
 
+/** A decision that returned a receipt, so it can be withdrawn. */
 interface ReviewReceiptRecord {
   readonly receiptId: string
   readonly issueKey: string
   readonly summary: string
-  readonly priorValue: unknown
+  /** The belief revision after the decision, which a revert is checked against. */
+  readonly revision?: number
+}
+
+interface DecideOptions {
+  allowPersonalization: boolean
+  newValue?: string
+  effectiveFrom?: string
+}
+
+type DecideHandler = (
+  item: ReviewQueueItem,
+  action: BeliefDecisionAction,
+  opts: DecideOptions,
+) => void
+
+function ErrorLine({ error }: { error: unknown }) {
+  if (!error) return null
+  return (
+    <p role="alert" className="text-xs text-error-ink">
+      {describeDecisionError(error)}
+    </p>
+  )
 }
 
 function InlineEditBar({
@@ -108,7 +131,7 @@ function ScopeActionDrawer({
     <div className="flex flex-col gap-2 border-t border-separator pt-2">
       <Input
         size="sm"
-        placeholder="Changed on (YYYY-MM-DD)"
+        type="date"
         aria-label="Changed on date"
         className="w-44"
         value={effectiveFrom}
@@ -120,7 +143,7 @@ function ScopeActionDrawer({
             key={action}
             size="xs"
             variant="outline"
-            disabled={busy}
+            disabled={busy || (action === 'changed_on' && !effectiveFrom)}
             onClick={() => onAction(action)}
           >
             {label}
@@ -189,15 +212,7 @@ function ReviewCard({
   item: ReviewQueueItem
   selected: boolean
   onToggleSelect: () => void
-  onDecide: (
-    issueKey: string,
-    action: BeliefDecisionAction,
-    opts: {
-      allowPersonalization: boolean
-      newValue?: string
-      effectiveFrom?: string
-    },
-  ) => void
+  onDecide: DecideHandler
   busy: boolean
 }) {
   const [allowPersonalization, setAllowPersonalization] = useState(false)
@@ -209,9 +224,9 @@ function ReviewCard({
 
   const handleScopeAction = (action: BeliefDecisionAction) => {
     if (action === 'forget') setShowForgetNote(true)
-    onDecide(item.issueKey, action, {
+    onDecide(item, action, {
       allowPersonalization,
-      ...(action === 'changed_on' && effectiveFrom ? { effectiveFrom } : {}),
+      ...(action === 'changed_on' ? { effectiveFrom } : {}),
     })
   }
 
@@ -241,7 +256,7 @@ function ReviewCard({
         showMore={showMore}
         busy={busy}
         onDirectAction={(action) =>
-          onDecide(item.issueKey, action, { allowPersonalization })
+          onDecide(item, action, { allowPersonalization })
         }
         onToggleEdit={() => setEditing((prev) => !prev)}
         onToggleMore={() => setShowMore((prev) => !prev)}
@@ -254,7 +269,7 @@ function ReviewCard({
           onChange={setEditValue}
           onSave={() => {
             setEditing(false)
-            onDecide(item.issueKey, 'edit', {
+            onDecide(item, 'edit', {
               allowPersonalization,
               newValue: editValue.trim(),
             })
@@ -284,6 +299,14 @@ function ReviewCard({
   )
 }
 
+const DISCOVERY_KIND_LABEL: Record<DiscoveryQueryResponse['kind'], string> = {
+  direct_evidence: 'Direct evidence',
+  conjecture: 'Conjecture',
+  abstain: 'Not enough evidence',
+  comparison: 'Comparison',
+  dependency_audit: 'What depends on this',
+}
+
 function DependentIssuesList({
   issues,
 }: {
@@ -302,7 +325,6 @@ function DependentIssuesList({
               className="flex flex-wrap items-center gap-2 text-ink-muted"
             >
               <span className="font-medium text-ink">{dep.predicate}</span>
-              <span>({dep.issueKey})</span>
               <Badge variant={meta.variant} size="sm">
                 {meta.label}
               </Badge>
@@ -319,7 +341,7 @@ function DiscoveryResultView({ result }: { result: DiscoveryQueryResponse }) {
     <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" size="sm">
-          {result.kind}
+          {DISCOVERY_KIND_LABEL[result.kind]}
         </Badge>
         {result.coveredInterval && (
           <span className="text-ink-muted tabular-nums">
@@ -428,6 +450,7 @@ function DiscoveryBox({ projectId }: { projectId?: string }) {
 
 function ReviewItemsList({
   isPending,
+  error,
   items,
   selected,
   busy,
@@ -435,22 +458,22 @@ function ReviewItemsList({
   onDecide,
 }: {
   isPending: boolean
+  error: unknown
   items: readonly ReviewQueueItem[]
   selected: ReadonlySet<string>
   busy: boolean
   onToggle: (issueKey: string) => void
-  onDecide: (
-    issueKey: string,
-    action: BeliefDecisionAction,
-    opts: {
-      allowPersonalization: boolean
-      newValue?: string
-      effectiveFrom?: string
-    },
-  ) => void
+  onDecide: DecideHandler
 }) {
   if (isPending) {
     return <p className="text-xs text-ink-muted">Loading review queue…</p>
+  }
+  if (error) {
+    return (
+      <p role="alert" className="text-xs text-error-ink">
+        Could not load the review queue: {describeDecisionError(error)}
+      </p>
+    )
   }
   if (!items.length) {
     return (
@@ -495,7 +518,7 @@ function UndoReceiptsBar({
       <span>
         Recorded {receipts.length}{' '}
         {receipts.length === 1 ? 'decision' : 'decisions'}:{' '}
-        {receipts.map((r) => `${r.receiptId} (${r.summary})`).join('; ')}
+        {receipts.map((r) => r.summary).join('; ')}
       </span>
       <div className="flex items-center gap-1.5">
         <Button size="xs" variant="outline" disabled={undoing} onClick={onUndo}>
@@ -508,16 +531,6 @@ function UndoReceiptsBar({
       </div>
     </div>
   )
-}
-
-async function revertReceipts(itemsToUndo: readonly ReviewReceiptRecord[]) {
-  for (const rec of [...itemsToUndo].reverse()) {
-    await decideBelief(rec.issueKey, {
-      action: rec.priorValue !== undefined ? 'edit' : 'skip',
-      ...(rec.priorValue !== undefined ? { newValue: rec.priorValue } : {}),
-      rationale: `Undo receipt ${rec.receiptId}`,
-    })
-  }
 }
 
 export function ReviewQueue({
@@ -536,29 +549,29 @@ export function ReviewQueue({
     queryFn: () => listReviews({ projectId, contextTask, limit: 10 }),
     retry: false,
   })
+  const items = reviewsQuery.data?.items ?? []
 
   const refreshReviews = () =>
     queryClient.invalidateQueries({ queryKey: ['theorem', 'memory', 'reviews'] })
 
   const decideMut = useMutation({
     mutationFn: ({
-      issueKey,
+      item,
       action,
       allowPersonalization,
       newValue,
       effectiveFrom,
-    }: {
-      issueKey: string
+    }: DecideOptions & {
+      item: ReviewQueueItem
       action: BeliefDecisionAction
-      allowPersonalization: boolean
-      newValue?: string
-      effectiveFrom?: string
     }) =>
-      decideBelief(issueKey, {
+      decideBelief(item.issueKey, {
         action,
         allowPersonalization,
         newValue,
         effectiveFrom,
+        expectedRevision: item.currentAssessment.revision,
+        ...(action === 'changed_on' ? { effectiveMode: 'rescheduled' } : {}),
       }),
     onSuccess: (res) => {
       setReceipts((prev) => [
@@ -567,7 +580,7 @@ export function ReviewQueue({
           receiptId: res.receipt.receiptId,
           issueKey: res.receipt.issueKey,
           summary: res.receipt.summary,
-          priorValue: res.receipt.priorValue,
+          revision: res.assessment?.revision,
         },
       ])
       void refreshReviews()
@@ -575,23 +588,37 @@ export function ReviewQueue({
   })
 
   const undoMut = useMutation({
-    mutationFn: revertReceipts,
-    onSuccess: () => {
-      setReceipts([])
-      void refreshReviews()
+    mutationFn: async (toUndo: readonly ReviewReceiptRecord[]) => {
+      for (const rec of [...toUndo].reverse()) {
+        await decideBelief(rec.issueKey, {
+          action: 'revert',
+          revertsReceiptId: rec.receiptId,
+          expectedRevision: rec.revision,
+        })
+        setReceipts((prev) => prev.filter((r) => r.receiptId !== rec.receiptId))
+      }
     },
+    onSettled: () => void refreshReviews(),
   })
 
   const batchDecide = async (action: 'confirm' | 'skip') => {
     setReceipts([])
-    for (const issueKey of selected) {
-      await decideMut.mutateAsync({
-        issueKey,
-        action,
-        allowPersonalization: false,
+    for (const item of items.filter((i) => selected.has(i.issueKey))) {
+      try {
+        await decideMut.mutateAsync({
+          item,
+          action,
+          allowPersonalization: false,
+        })
+      } catch {
+        return // the mutation's error is shown; what is left stays selected
+      }
+      setSelected((prev) => {
+        const next = new Set(prev)
+        next.delete(item.issueKey)
+        return next
       })
     }
-    setSelected(new Set())
   }
 
   const toggle = (issueKey: string) =>
@@ -637,15 +664,18 @@ export function ReviewQueue({
           onDismiss={() => setReceipts([])}
         />
 
+        <ErrorLine error={decideMut.error ?? undoMut.error} />
+
         <ReviewItemsList
           isPending={reviewsQuery.isPending}
-          items={reviewsQuery.data?.items ?? []}
+          error={reviewsQuery.error}
+          items={items}
           selected={selected}
           busy={decideMut.isPending || undoMut.isPending}
           onToggle={toggle}
-          onDecide={(issueKey, action, opts) => {
+          onDecide={(item, action, opts) => {
             setReceipts([])
-            decideMut.mutate({ issueKey, action, ...opts })
+            decideMut.mutate({ item, action, ...opts })
           }}
         />
       </section>

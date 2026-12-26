@@ -1,0 +1,174 @@
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
+import type { BeliefActivityEntry, ReviewQueueItem } from '@/lib/theorem/memory'
+import {
+  byLabel,
+  enter,
+  mountWithRouter,
+  problem,
+  sampleAssessment,
+  stubTheorem,
+} from './memory-test-kit'
+import type { StubbedRequest } from './memory-test-kit'
+import { ReviewQueue } from './review-queue'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+const realFetch = window.fetch
+
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+afterEach(async () => {
+  await cleanup()
+  window.fetch = realFetch
+})
+
+const item = (issueKey: string, prompt: string, revision = 4): ReviewQueueItem => ({
+  issueKey,
+  prompt,
+  evidenceSummary: 'Seen in 12 sessions',
+  consequenceScore: 0.9,
+  affectedDecisionsCount: 2,
+  whyNow: 'New project',
+  options: ['confirm', 'skip'],
+  currentAssessment: sampleAssessment({
+    issueKey,
+    revision,
+    displayValue: 'C++',
+    epistemicBadge: 'tentative',
+  }),
+})
+
+const receipt = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry => ({
+  receiptId: 'rcpt:1',
+  issueKey: 'issue:cpp',
+  holder: 'theorem',
+  subjectId: 'person:avery',
+  predicate: 'prefers_cpp',
+  category: 'learned',
+  summary: 'You confirmed C++.',
+  recordedAt: '2026-12-25T06:00:00Z',
+  staleDraftIds: [],
+  affectedCount: 0,
+  ...over,
+})
+
+const decisions = (seen: StubbedRequest[]) =>
+  seen.filter((r) => r.url.pathname.endsWith('/decide'))
+
+test('E-05: a failed review list shows the failure, not a quiet day', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? problem(500, 'Review service is down')
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.textContent).toContain('Review service is down')
+  expect(container.textContent).not.toContain('Quiet day')
+})
+
+test('E-05: a refused decision is shown, and a decision carries the belief revision', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:cpp', 'Do you prefer C++?')] }
+      : url.pathname.endsWith('/decide')
+        ? problem(409, 'stale')
+        : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => buttonNamed(container, 'Yes'))
+  await click(buttonNamed(container, 'Yes')!)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(decisions(seen)[0]!.body).toMatchObject({ action: 'confirm', expectedRevision: 4 })
+  expect(container.querySelector('[role="alert"]')!.textContent).toContain(
+    'changed since you opened it',
+  )
+})
+
+test('E-06: Undo sends a revert of that receipt, never a skip or an edit, and clears the receipt only when it worked', async () => {
+  let undoFails = true
+  const seen = stubTheorem(({ url, body }) => {
+    if (url.pathname === '/api/memory/v1/reviews')
+      return { items: [item('issue:cpp', 'Do you prefer C++?')] }
+    if (url.pathname.endsWith('/decide'))
+      return body?.action === 'revert' && undoFails
+        ? problem(409, 'receipt_not_revertible')
+        : {
+            receipt: receipt(),
+            assessment: sampleAssessment({ issueKey: 'issue:cpp', revision: 5 }),
+            staleDraftIds: [],
+          }
+    return undefined
+  })
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => buttonNamed(container, 'Yes'))
+  await click(buttonNamed(container, 'Yes')!)
+  await waitFor(() => buttonNamed(container, 'Undo'))
+  expect(container.textContent).not.toContain('rcpt:1')
+
+  await click(buttonNamed(container, 'Undo')!)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(decisions(seen)[1]!.body).toMatchObject({
+    action: 'revert',
+    revertsReceiptId: 'rcpt:1',
+    expectedRevision: 5,
+  })
+  expect(buttonNamed(container, 'Undo')).toBeDefined()
+
+  undoFails = false
+  await click(buttonNamed(container, 'Undo')!)
+  await waitFor(() => !buttonNamed(container, 'Undo'))
+  expect(decisions(seen).map((r) => r.body!.action)).toEqual(['confirm', 'revert', 'revert'])
+})
+
+test('E-01: "Changed on" needs a date and is sent as a change on that day', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:cpp', 'Do you prefer C++?')] }
+      : url.pathname.endsWith('/decide')
+        ? { receipt: receipt({ category: 'corrected' }), staleDraftIds: [] }
+        : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => buttonNamed(container, 'Scope & forget…'))
+  await click(buttonNamed(container, 'Scope & forget…')!)
+  expect(buttonNamed(container, 'Changed on…')!.disabled).toBe(true)
+  await enter(byLabel(container, 'Changed on date')!, '2026-12-04')
+  await click(buttonNamed(container, 'Changed on…')!)
+  await waitFor(() => decisions(seen).length === 1)
+  expect(decisions(seen)[0]!.body).toMatchObject({
+    action: 'changed_on',
+    effectiveFrom: '2026-12-04',
+    effectiveMode: 'rescheduled',
+    expectedRevision: 4,
+  })
+})
+
+test('E-05: a batch that fails part way stops, says so and keeps the rest selected', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [item('issue:a', 'Prefer A?'), item('issue:b', 'Prefer B?')] }
+      : url.pathname.includes('issue%3Ab')
+        ? problem(422, 'Access revoked')
+        : url.pathname.endsWith('/decide')
+          ? { receipt: receipt({ issueKey: 'issue:a' }), staleDraftIds: [] }
+          : undefined,
+  )
+  const unhandled: unknown[] = []
+  const onRejection = (e: unknown) => unhandled.push(e)
+  process.on('unhandledRejection', onRejection)
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => container.querySelector('[aria-label="Select Prefer A?"]'))
+  await click(container.querySelector('[aria-label="Select Prefer A?"]')!)
+  await click(container.querySelector('[aria-label="Select Prefer B?"]')!)
+  await click(buttonNamed(container, /Confirm selected/)!)
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(decisions(seen)).toHaveLength(2)
+  expect(container.textContent).toContain('Access revoked')
+  expect(buttonNamed(container, /Confirm selected \(1\)/)).toBeDefined()
+  await new Promise((r) => setTimeout(r, 20))
+  process.off('unhandledRejection', onRejection)
+  expect(unhandled).toHaveLength(0)
+})
