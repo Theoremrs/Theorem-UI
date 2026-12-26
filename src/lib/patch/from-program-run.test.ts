@@ -4,8 +4,44 @@ import {
   buildPatchFromProgramRun,
   materializeProgramRunOnCanvas,
 } from './from-program-run'
+import type { OperatorSpec, PatchRequest, PatchResponse } from './types'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
 import type { ProgramRunPart, RunResult } from '@/lib/program/media-contracts'
+
+const EDIT_IMAGE_SPEC: OperatorSpec = {
+  id: 'edit.image',
+  title: 'Change an image',
+  version: '1',
+  effect: 'generates',
+  inputs: [
+    {
+      name: 'image',
+      title: 'Original',
+      kinds: ['image/*'],
+      required: true,
+      many: false,
+      role: 'source',
+    },
+    {
+      name: 'references',
+      title: 'References',
+      kinds: ['image/*'],
+      required: false,
+      many: true,
+      role: 'reference',
+    },
+  ],
+  outputs: [{ name: 'out', kinds: ['image/*'], required: false, many: true }],
+  params: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string' },
+      model: { type: 'string' },
+      aspect_ratio: { type: 'string' },
+      mode: { type: 'string', enum: ['combined', 'batch'], default: 'combined' },
+    },
+  },
+}
 
 function makeProgram(
   overrides: Partial<ProgramDefinition>,
@@ -159,7 +195,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
     })
   })
 
-  test('resolves real engine chat_program shape where source arrives via source-image node + edge without inline assetId', () => {
+  test('resolves real engine chat_program shape where source arrives via source-image node + edge without inline assetId and adopts exact output URI', async () => {
     const chatPart: ProgramRunPart = {
       ...EDIT_PART,
       effects: [
@@ -180,7 +216,8 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
       ],
     }
     const chatProgram = makeProgram({
-      name: 'Continue edit',
+      name: 'Chat image edit',
+      intent: 'Continue',
       nodes: [
         {
           id: 'source-image',
@@ -231,29 +268,101 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
     expect(adoptions).toEqual([{ patchNodeId: 'gen', programNodeId: 'edit' }])
     const inputs = patch.nodes.filter((n) => n.op === 'input')
     expect(inputs).toHaveLength(3)
-    expect(
-      (inputs[0]?.params?.items as Array<{ body: { uri: string } }>)[0]?.body
-        .uri,
-    ).toBe('asset:sha256:outdoor')
-    expect(
-      (inputs[1]?.params?.items as Array<{ body: { uri: string } }>)[0]?.body
-        .uri,
-    ).toBe('asset:sha256:guide1')
-    expect(
-      (inputs[2]?.params?.items as Array<{ body: { uri: string } }>)[0]?.body
-        .uri,
-    ).toBe('asset:sha256:guide2')
+    const inputUris = inputs.map(
+      (n) => (n.params?.items as Array<{ body: { uri: string } }>)[0]?.body.uri,
+    )
+    expect(inputUris).toEqual([
+      'asset:sha256:outdoor',
+      'asset:sha256:guide1',
+      'asset:sha256:guide2',
+    ])
     const primary = patch.nodes.find((n) => n.id === 'gen')!
     expect(primary.op).toBe('edit.image')
     expect(primary.params?.mode).toBe('combined')
     expect(primary.params?.prompt).toBe('Continue')
     expect(primary.params?.aspect_ratio).toBe('4:3')
+
+    // Materialize against a host that returns the exact program output URI for `edit`
+    const runResult: RunResult = {
+      run_id: 'run-chat-1plus2',
+      program_id: 'content-1',
+      status: 'finished',
+      outputs: [
+        {
+          name: 'image',
+          nodeId: 'edit',
+          port: 'asset',
+          kind: 'media',
+          value: { assetId: 'asset:sha256:edited-single', mediaType: 'image/png' },
+        },
+      ],
+      effects: [],
+    }
+    const baseHost = createLocalHost({
+      delayMs: 0,
+      operators: [{ spec: EDIT_IMAGE_SPEC, run: () => ({ out: [] }) }],
+    })
+    const send = async (request: PatchRequest): Promise<PatchResponse> => {
+      const answer = await baseHost.send(request)
+      if (
+        request.action === 'adopt_program_run' &&
+        answer.result === 'patch'
+      ) {
+        const matched = runResult.outputs.filter(
+          (o) => !request.program_node_id || o.nodeId === request.program_node_id,
+        )
+        answer.view.status[request.node_id] = {
+          freshness: 'current',
+          outputs: {
+            out: matched.map((o) => ({
+              kind: 'image/png',
+              body: {
+                at: 'ref',
+                uri: (o.value as { assetId: string }).assetId,
+              },
+            })),
+          },
+        }
+      }
+      return answer
+    }
+    const patchId = await materializeProgramRunOnCanvas({
+      part: chatPart,
+      program: chatProgram,
+      runResult,
+      send,
+    })
+    const adoptReq = baseHost.requests.find(
+      (r) => r.action === 'adopt_program_run' && r.patch_id === patchId,
+    )
+    expect(adoptReq).toEqual({
+      action: 'adopt_program_run',
+      patch_id: patchId,
+      node_id: 'gen',
+      program_run_id: 'run-chat-1plus2',
+      program_node_id: 'edit',
+    })
+    const adoptedView = await send({
+      action: 'adopt_program_run',
+      patch_id: patchId,
+      node_id: 'gen',
+      program_run_id: 'run-chat-1plus2',
+      program_node_id: 'edit',
+    })
+    expect(adoptedView.result).toBe('patch')
+    if (adoptedView.result === 'patch') {
+      expect(
+        adoptedView.view.status.gen?.outputs?.out?.map((i) =>
+          i.body.at === 'ref' ? i.body.uri : undefined,
+        ),
+      ).toEqual(['asset:sha256:edited-single'])
+    }
   })
 
-  test('reconstructs homogeneous batch_edit_program into 3 inputs wired into ONE edit.image with mode: batch', () => {
+  test('reconstructs homogeneous batch_edit_program into 3 inputs wired into ONE edit.image with mode: batch and adopts all 3 distinct output URIs', async () => {
     const batchPart: ProgramRunPart = {
       ...EDIT_PART,
-      name: 'Batch edit 3 photos',
+      name: 'Chat image edit',
       effects: [0, 1, 2].map((i) => ({
         nodeId: `edit-${i}`,
         operation: 'theorem.media.image_edit',
@@ -265,9 +374,10 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
         billable: true,
       })),
     }
-    const uris = ['asset:sha256:photoA', 'asset:sha256:photoB', 'asset:sha256:photoC']
+    const uris = ['asset:sha256:photoC', 'asset:sha256:photoA', 'asset:sha256:photoB']
     const batchProgram = makeProgram({
-      name: 'Batch edit 3 photos',
+      name: 'Chat image edit',
+      intent: 'Continue batch',
       nodes: uris.flatMap((assetId, i): Array<ProgramNode> => [
         {
           id: `source-image-${i}`,
@@ -289,7 +399,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
           contract: CONTRACT_EDIT,
           parameters: {
             model_id: 'google/gemini-2.5-flash-image',
-            prompt: 'Continue',
+            prompt: 'Continue batch',
             aspect_ratio: '4:3',
           },
           inputs: [],
@@ -322,7 +432,80 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
     expect(editNodes[0]?.params?.image_order).toEqual(uris)
     const inputs = patch.nodes.filter((n) => n.op === 'input')
     expect(inputs).toHaveLength(3)
+    expect(
+      inputs.map(
+        (n) => (n.params?.items as Array<{ body: { uri: string } }>)[0]?.body.uri,
+      ),
+    ).toEqual(uris)
     expect(patch.wires).toHaveLength(3)
+
+    const batchOutUris = [
+      'asset:sha256:batch-out-0',
+      'asset:sha256:batch-out-1',
+      'asset:sha256:batch-out-2',
+    ]
+    const batchRunResult: RunResult = {
+      run_id: 'run-batch-3',
+      program_id: 'content-1',
+      status: 'finished',
+      outputs: batchOutUris.map((assetId, i) => ({
+        name: `image-${i}`,
+        nodeId: `edit-${i}`,
+        port: 'asset',
+        kind: 'media',
+        value: { assetId, mediaType: 'image/png' },
+      })),
+      effects: [],
+    }
+    const baseHost = createLocalHost({
+      delayMs: 0,
+      operators: [{ spec: EDIT_IMAGE_SPEC, run: () => ({ out: [] }) }],
+    })
+    let adoptedOutputUris: Array<string> = []
+    const send = async (request: PatchRequest): Promise<PatchResponse> => {
+      const answer = await baseHost.send(request)
+      if (
+        request.action === 'adopt_program_run' &&
+        answer.result === 'patch'
+      ) {
+        const matched = batchRunResult.outputs.filter(
+          (o) => !request.program_node_id || o.nodeId === request.program_node_id,
+        )
+        adoptedOutputUris = matched.map(
+          (o) => (o.value as { assetId: string }).assetId,
+        )
+        answer.view.status[request.node_id] = {
+          freshness: 'current',
+          outputs: {
+            out: adoptedOutputUris.map((uri) => ({
+              kind: 'image/png',
+              body: { at: 'ref', uri },
+            })),
+          },
+        }
+      }
+      return answer
+    }
+
+    const patchId = await materializeProgramRunOnCanvas({
+      part: batchPart,
+      program: batchProgram,
+      runResult: batchRunResult,
+      send,
+    })
+    expect(
+      baseHost.requests.filter(
+        (r) => r.action === 'adopt_program_run' && r.patch_id === patchId,
+      ),
+    ).toEqual([
+      {
+        action: 'adopt_program_run',
+        patch_id: patchId,
+        node_id: 'gen',
+        program_run_id: 'run-batch-3',
+      },
+    ])
+    expect(adoptedOutputUris).toEqual(batchOutUris)
   })
 
   test('never silently downgrades unresolved image_edit source to generate.image and records warning', () => {

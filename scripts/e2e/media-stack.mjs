@@ -184,6 +184,24 @@ const imageCall = (prompt, editable) => ({
   ].join('\n'),
 })
 
+/** Finds `image_edit`, describes it, and invokes it with combined (default) or batch mode. */
+const imageEditCall = ({ source, refs, prompt, ratio, mode }) => ({
+  language: 'python',
+  code: [
+    "found = search_tools(query='edit an existing durable image')['hits']",
+    "target = [h['canonical_id'] for h in found if h['canonical_id'].endswith('image_edit')][0]",
+    "binding = describe_tool(target=target)['binding_id']",
+    `invoke(binding=binding, arguments=${JSON.stringify({
+      modelId: 'google/gemini-2.5-flash-image',
+      prompt,
+      sourceAssetId: source,
+      referenceAssetIds: refs,
+      aspectRatio: ratio,
+      ...(mode ? { mode } : {}),
+    })})['result']`,
+  ].join('\n'),
+})
+
 /** One reply: a call of the tool for a person's request, one sentence after it. */
 function reply({ messages = [], tools = [] }) {
   const last = messages.at(-1)
@@ -191,18 +209,67 @@ function reply({ messages = [], tools = [] }) {
     typeof last?.content === 'string'
       ? last.content
       : (last?.content ?? []).map((part) => part.text ?? '').join(' ')
-  const wanted = /Make a [^.]*photograph[^.]*\./.exec(text)
-  if (last?.role === 'user' && wanted && tools.length) {
-    const call = imageCall(wanted[0], /print/i.test(text))
-    return {
-      tool_calls: [
-        {
-          index: 0,
-          id: `call_${chatModel.requests.length}`,
-          type: 'function',
-          function: { name: 'codemode', arguments: JSON.stringify(call) },
-        },
-      ],
+  if (last?.role === 'user' && tools.length) {
+    const editCombined =
+      /Edit chat 1plus2:\s*source=(asset:[^\s]+)\s+refs=(asset:[^\s,]+),(asset:[^\s]+)\s+prompt="([^"]+)"\s+ratio="([^"]+)"/.exec(
+        text,
+      )
+    if (editCombined) {
+      const [, source, ref1, ref2, prompt, ratio] = editCombined
+      const call = imageEditCall({
+        source,
+        refs: [ref1, ref2],
+        prompt,
+        ratio,
+      })
+      return {
+        tool_calls: [
+          {
+            index: 0,
+            id: `call_${chatModel.requests.length}`,
+            type: 'function',
+            function: { name: 'codemode', arguments: JSON.stringify(call) },
+          },
+        ],
+      }
+    }
+    const editBatch =
+      /Edit chat batch3:\s*source=(asset:[^\s]+)\s+refs=(asset:[^\s,]+),(asset:[^\s]+)\s+prompt="([^"]+)"\s+ratio="([^"]+)"/.exec(
+        text,
+      )
+    if (editBatch) {
+      const [, source, ref1, ref2, prompt, ratio] = editBatch
+      const call = imageEditCall({
+        source,
+        refs: [ref1, ref2],
+        prompt,
+        ratio,
+        mode: 'batch',
+      })
+      return {
+        tool_calls: [
+          {
+            index: 0,
+            id: `call_${chatModel.requests.length}`,
+            type: 'function',
+            function: { name: 'codemode', arguments: JSON.stringify(call) },
+          },
+        ],
+      }
+    }
+    const wanted = /Make a [^.]*photograph[^.]*\./.exec(text)
+    if (wanted) {
+      const call = imageCall(wanted[0], /print/i.test(text))
+      return {
+        tool_calls: [
+          {
+            index: 0,
+            id: `call_${chatModel.requests.length}`,
+            type: 'function',
+            function: { name: 'codemode', arguments: JSON.stringify(call) },
+          },
+        ],
+      }
     }
   }
   return { content: 'The request is waiting for your approval.' }

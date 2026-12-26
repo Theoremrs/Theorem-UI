@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
-import { provider, startStack, turnedAway } from './media-stack.mjs'
+import { chatModel, provider, startStack, turnedAway } from './media-stack.mjs'
 
 const DEFAULT_SCRATCH_SHOTS =
   '/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/de0c085b-4e71-46a1-beb3-ed9618fb6cb0/scratch/e2e-shots'
@@ -31,11 +31,11 @@ const stack = await startStack({
   name: 'media-canvas-three-photos',
   serverPort: 18389,
   uiPort: 3319,
+  chat: true,
 })
 
-const { ORIGIN, SHOTS, check, finish, open, readTool, shot } = await import(
-  './media-lib.mjs'
-)
+const { ORIGIN, SHOTS, answerTo, check, finish, open, readTool, shot } =
+  await import('./media-lib.mjs')
 
 /** Real PNG buffer with unique dimensions, RGB colors, and center pattern (square or circle). */
 function distinctPng({ bg, accent, width, height, shape = 'square' }) {
@@ -169,63 +169,52 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
-async function approveAndRunSavedProgram(page, savedNodeId, proposalId) {
-  return page.evaluate(
-    async ({ savedNodeId: nodeId, proposalId: propId }) => {
-      const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
-      const headers = {
-        'content-type': 'application/json',
-        'x-csrf-token': boot.csrfToken,
-      }
-      const callTool = async (tool, body) => {
-        const res = await fetch(`/api/environment/v1/tools/${tool}/call`, {
-          method: 'POST',
-          headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
-          body: JSON.stringify(body),
-        })
-        const json = await res.json()
-        return json?.result?.result ?? json?.result ?? json
-      }
-      const loaded = await callTool('programmable_graph', {
-        action: 'load',
-        node_id: nodeId,
-      })
-      const approvalRes = await fetch('/api/environment/v1/program-approvals', {
-        method: 'POST',
-        headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
-        body: JSON.stringify({ agency_proposal_id: propId }),
-      })
-      const approval = await approvalRes.json()
-      const startRes = await fetch('/api/environment/v1/program-runs', {
-        method: 'POST',
-        headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
-        body: JSON.stringify({
-          program: loaded.program,
-          node_id: nodeId,
-          agency_proposal_id: propId,
-          approval_receipt_id: approval.approval_receipt_id,
-          options: {
-            invocation_id: `e2e:${crypto.randomUUID()}`,
-            pinned_nodes: loaded.layout?.pins ?? {},
-            tweaks: {},
-          },
-        }),
-      })
-      const started = await startRes.json()
-      const runId = started.run_id
-      let runResult = null
-      for (let i = 0; i < 60; i++) {
-        runResult = await callTool('programmable_graph', {
-          action: 'run_result',
-          run_id: runId,
-        })
-        if (runResult?.status && runResult.status !== 'running') break
-        await new Promise((r) => setTimeout(r, 300))
-      }
-      return { loaded, runId, runResult }
-    },
-    { savedNodeId, proposalId },
+/** Send a prompt in the real chat UI, wait for its `<ProgramRunCard>` and approve button. */
+async function askInChat(page, words) {
+  const card = page.locator('[data-slot="program-run"]').last()
+  const approve = card.getByRole('button', { name: 'Approve and run' })
+  const composer = page.getByRole('textbox', { name: 'Message input' })
+  await composer.waitFor({ timeout: 60_000 })
+  await composer.fill(words)
+  const sent = await answerTo(
+    page,
+    (response) =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/messages'),
+    () => composer.press('Enter'),
   )
+  await card.waitFor({ timeout: 120_000 }).catch(async (error) => {
+    const last = chatModel.requests.at(-1)
+    console.log(
+      `no program_run card; message status=${sent.status} chatRequests=${chatModel.requests.length} lastMsg=${JSON.stringify(last?.messages?.at(-1)).slice(0, 400)}`,
+    )
+    throw error
+  })
+  await approve.waitFor({ timeout: 60_000 })
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-slot="program-run"] button')].some(
+      (button) => button.textContent === 'Approve and run' && !button.disabled,
+    ),
+  )
+  return { card, approve }
+}
+
+/** Read the latest `program_run` part payload from the active chat thread URL. */
+async function readLatestProgramRunPart(page) {
+  return page.evaluate(async () => {
+    const slug = location.pathname.split('/c/')[1]
+    if (!slug) return null
+    const id = decodeURIComponent(slug.split(/[?#]/)[0])
+    const thread = await (
+      await fetch(`/api/chat/v1/threads/${encodeURIComponent(id)}`)
+    ).json()
+    const parts = (thread.messages ?? [])
+      .flatMap((m) => m.parts ?? [])
+      .filter((p) => p?.type === 'program_run' || p?.name === 'program_run')
+    const raw = parts.at(-1)
+    if (!raw) return null
+    return raw.nodeId ? raw : (raw.payload ?? raw.data ?? raw)
+  })
 }
 
 const page = await open()
@@ -600,10 +589,20 @@ try {
     ),
   )
   const ratioSelect = editBlock.locator('select').filter({ hasText: '4:3' }).first()
-  if ((await ratioSelect.count()) > 0) {
-    await ratioSelect.selectOption(JSON.stringify('4:3'))
-    await settle(page, 350)
-  }
+  const ratioSelectCount = await ratioSelect.count()
+  check(
+    'Settings exposes aspect_ratio selector with 4:3 option',
+    ratioSelectCount > 0,
+    `count=${ratioSelectCount}`,
+  )
+  await ratioSelect.selectOption(JSON.stringify('4:3'))
+  await settle(page, 350)
+  const selectedRatio = await ratioSelect.inputValue()
+  check(
+    'aspect_ratio is set to 4:3 before Combined run',
+    selectedRatio === JSON.stringify('4:3'),
+    `selected=${selectedRatio}`,
+  )
   if (await settingsBtn.isVisible()) {
     await settingsBtn.click()
     await settle(page, 300)
@@ -663,16 +662,19 @@ try {
 
   const combinedReq = provider.capturedRequests[beforeCombinedCount]
   const combinedTags = identifyRequestImages(combinedReq)
+  const combinedAspectRatio =
+    combinedReq?.imageConfig?.aspect_ratio ?? combinedReq?.body?.aspect_ratio
   check(
-    'Combined run sends 1 provider request with Gemini 2.5 Flash Image, Continue, and [photoC, ...refs] order',
+    'Combined run sends 1 provider request with Gemini 2.5 Flash Image, Continue, 4:3, and [photoC, ...refs] order',
     provider.capturedRequests.length === beforeCombinedCount + 1 &&
       combinedReq?.model === 'google/gemini-2.5-flash-image' &&
       combinedReq?.promptText?.includes('Continue') &&
+      combinedAspectRatio === '4:3' &&
       combinedTags.length === 3 &&
       combinedTags[0] === 'photoC' &&
       combinedTags.includes('photoA') &&
       combinedTags.includes('photoB'),
-    `model=${combinedReq?.model} tags=${JSON.stringify(combinedTags)} ratio=${JSON.stringify(combinedReq?.imageConfig)}`,
+    `model=${combinedReq?.model} ratio=${JSON.stringify(combinedAspectRatio)} tags=${JSON.stringify(combinedTags)}`,
   )
 
   // Capture the real saved combined program node_id/run_id from sessionStorage or patch status if needed,
@@ -697,14 +699,6 @@ try {
     /Approve and run/i.test(batchQuoteText) && batchEffectRows >= 1,
     batchQuoteText.replace(/\s+/g, ' ').slice(0, 220),
   )
-
-  // Record the pending batch program details before approving so we can test Open on canvas later!
-  const batchPendingMeta = await page.evaluate((pId) => {
-    const raw = window.sessionStorage.getItem(
-      `theorem:patch:pending-programs:${pId}`,
-    )
-    return raw ? JSON.parse(raw) : null
-  }, patchId)
 
   await approval.getByRole('button', { name: /Approve and run/i }).click()
   await page.waitForFunction(
@@ -976,6 +970,44 @@ try {
     tiltedPaletteOpen,
   )
 
+  // Tilted 3D whole-block wire drop: wire editBlock output onto compareBlock while [data-world="tilted"] is active.
+  const before3dPatch = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const compareWiresBefore3d = (before3dPatch?.view?.patch?.wires ?? []).filter(
+    (w) => w.to?.node === compareNodeId,
+  ).length
+  await page.getByRole('button', { name: 'Fit View' }).first().click()
+  await settle(page, 450)
+  const flowEdit3d = page.locator(`.react-flow__node[data-id="${editNodeId}"]`)
+  await flowEdit3d.hover()
+  const editSourceHandle3d = flowEdit3d
+    .locator('.react-flow__handle.source')
+    .first()
+  await dragWire(
+    page,
+    await centerOf(editSourceHandle3d),
+    await centerOf(compareBlock),
+  )
+  await settle(page, 700)
+  const after3dPatch = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const compareWiresAfter3d = (after3dPatch?.view?.patch?.wires ?? []).filter(
+    (w) => w.to?.node === compareNodeId,
+  )
+  const tiltedStillActive =
+    (await page.locator('.patch-network [data-world="tilted"]').count()) > 0
+  check(
+    'tilted 3D whole-block wire drop connects editBlock onto Compare cleanly',
+    tiltedStillActive &&
+      compareWiresAfter3d.length === compareWiresBefore3d + 1 &&
+      compareWiresAfter3d.some((w) => w.from?.node === editNodeId),
+    `before=${compareWiresBefore3d} after=${compareWiresAfter3d.length} tilted=${tiltedStillActive}`,
+  )
+
   const readMatrix = () =>
     page.evaluate(() => {
       const tilted = document.querySelector('.patch-network [data-world="tilted"]')
@@ -1068,10 +1100,9 @@ try {
     `roles=${reloadedRoleItems} source=${JSON.stringify(reloadedSource.trim())} model=${JSON.stringify(reloadedModelTrigger.trim())} compare=${reloadedCompare} imgs=${reloadedImages} reqDelta=${provider.capturedRequests.length - countBeforeReload}`,
   )
 
-  // 13. Chat -> "Open on canvas" against real engine-saved single (1+2) and batch (3) programs.
-  //     Read the 3 uploaded asset URIs from the current patch, invoke native `image_edit` to save
-  //     a real combined 1+2 program, approve & run it, then materialize both single and batch onto
-  //     real Spaces canvases and verify them in the browser!
+  // 13. Chat -> "Open on canvas" through REAL <ProgramRunCard> UI clicks for both
+  //     single 1+2 (`chat_program`) and batch 3 (`batch_edit_program`), asserting exact
+  //     engine-saved program topology, reconstructed input URIs, and adopted output URIs.
   const reloadedPatch = await readTool(page, 'patch', {
     action: 'get',
     patch_id: patchId,
@@ -1083,144 +1114,204 @@ try {
     ?.body?.uri
   const uriC = uploadedNodes.find((n) => n.id === inputIds[1])?.params?.items?.[1]
     ?.body?.uri
+  check(
+    '3 distinct uploaded asset URIs resolved from canvas for Chat -> Open on canvas checks',
+    Boolean(uriA && uriB && uriC && new Set([uriA, uriB, uriC]).size === 3),
+    JSON.stringify([uriA, uriB, uriC]),
+  )
 
-  if (uriA && uriB && uriC) {
-    const chatEditPart = await readTool(page, 'image_edit', {
-      sourceAssetId: uriA,
-      referenceAssetIds: [uriB, uriC],
-      prompt: 'Continue from chat',
-      modelId: 'google/gemini-2.5-flash-image',
-      aspectRatio: '4:3',
-    })
-    if (chatEditPart?.nodeId && chatEditPart?.proposalId) {
-      const { loaded: singleLoaded, runResult: singleRunResult } =
-        await approveAndRunSavedProgram(
-          page,
-          chatEditPart.nodeId,
-          chatEditPart.proposalId,
-        )
-      const singlePatchId = await page.evaluate(
-        async ({ part, program, runResult }) => {
-          const mod = await import('/src/lib/patch/from-program-run.ts')
-          return mod.materializeProgramRunOnCanvas({
-            part,
-            program,
-            runResult,
-          })
-        },
-        {
-          part: chatEditPart,
-          program: singleLoaded.program,
-          runResult: singleRunResult,
-        },
-      )
-      await page.goto(`${ORIGIN}/spaces?patch=${singlePatchId}`, {
-        waitUntil: 'domcontentloaded',
-      })
-      await page
-        .locator('[data-slot="image-role-editor"]')
-        .first()
-        .waitFor({ timeout: 30_000 })
-      await settle(page, 1200)
-      const singleInputCount = await inputs().count()
-      const singleRoleCount = await page
-        .locator('[data-slot="image-role-item"]')
-        .count()
-      const singleCombinedChecked = await page
-        .locator('[data-slot="image-role-editor"]')
-        .getByRole('radio', { name: /Combine together/i })
-        .getAttribute('aria-checked')
-      const singleImgLoaded = await page
-        .locator('[data-slot="result-node"] img')
-        .evaluateAll((imgs) =>
-          imgs.filter((img) => img.complete && img.naturalWidth > 0).length,
-        )
-      check(
-        'Chat Open on canvas (single 1+2) opens 3 input blocks, Combine together, and adopted result image',
-        singleInputCount === 3 &&
-          singleRoleCount === 3 &&
-          singleCombinedChecked === 'true' &&
-          singleImgLoaded >= 1,
-        `inputs=${singleInputCount} roles=${singleRoleCount} combined=${singleCombinedChecked} imgs=${singleImgLoaded}`,
-      )
-    }
+  // 13a. Single 1+2 (`chat_program`) via real Chat UI + actual `<ProgramRunCard>` "Open on canvas" button.
+  await page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' })
+  const singleChatPrompt = `Edit chat 1plus2: source=${uriA} refs=${uriB},${uriC} prompt="Continue from chat" ratio="4:3"`
+  const { card: singleCard, approve: singleApprove } = await askInChat(
+    page,
+    singleChatPrompt,
+  )
+  await singleApprove.click()
+  await singleCard
+    .getByText('finished', { exact: true })
+    .waitFor({ timeout: 120_000 })
+  await singleCard.locator('img').first().waitFor({ timeout: 120_000 })
+  await settle(page, 800)
 
-    // Batch Open on canvas using the real engine-saved batch program from step 8.
-    const savedBatchEntry = batchPendingMeta?.entries?.[editNodeId]
-    if (savedBatchEntry?.nodeId) {
-      const batchPatchId = await page.evaluate(async (pendingEntry) => {
-        const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
-        const callTool = async (tool, body) => {
-          const res = await fetch(`/api/environment/v1/tools/${tool}/call`, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-csrf-token': boot.csrfToken,
-              'idempotency-key': crypto.randomUUID(),
-            },
-            body: JSON.stringify(body),
-          })
-          const json = await res.json()
-          return json?.result?.result ?? json?.result ?? json
-        }
-        const loaded = await callTool('programmable_graph', {
-          action: 'load',
-          node_id: pendingEntry.nodeId,
-        })
-        const latestRunId =
-          loaded?.latest_run?.run_id ?? pendingEntry.runId
-        const runResult = latestRunId
-          ? await callTool('programmable_graph', {
-              action: 'run_result',
-              run_id: latestRunId,
-            })
-          : undefined
-        const mod = await import('/src/lib/patch/from-program-run.ts')
-        return mod.materializeProgramRunOnCanvas({
-          part: {
-            partId: pendingEntry.partId ?? 'batch-open',
-            nodeId: pendingEntry.nodeId,
-            programId: pendingEntry.programId,
-            name: pendingEntry.name,
-            state: 'started',
-            proposalId: null,
-            runId: latestRunId ?? null,
-            outputs: [],
-            effects: pendingEntry.effects,
-          },
-          program: loaded.program,
-          runResult,
-        })
-      }, savedBatchEntry)
+  const singlePart = await readLatestProgramRunPart(page)
+  const singleRunId = await singleCard.getAttribute('data-run')
+  const singleLoaded = await readTool(page, 'programmable_graph', {
+    action: 'load',
+    node_id: singlePart?.nodeId,
+  })
+  const singleRunResult = await readTool(page, 'programmable_graph', {
+    action: 'run_result',
+    run_id: singleRunId,
+  })
+  const singleProgramNodes = singleLoaded?.program?.nodes ?? []
+  const singleProgramEdges = singleLoaded?.program?.edges ?? []
+  const singleSrcNode = singleProgramNodes.find((n) => n.id === 'source-image')
+  const hasSourceToEditEdge = singleProgramEdges.some(
+    (e) =>
+      e.from_node === 'source-image' &&
+      e.from_port === 'asset' &&
+      e.to_node === 'edit' &&
+      e.to_port === 'asset',
+  )
+  const expectedSingleOutUri =
+    singleRunResult?.outputs?.[0]?.value?.assetId ?? null
+  check(
+    'real engine chat_program saves source-image.parameters.assetId + ProgramEdge(source-image -> edit)',
+    singleSrcNode?.parameters?.assetId === uriA &&
+      hasSourceToEditEdge &&
+      Boolean(expectedSingleOutUri),
+    `srcAsset=${singleSrcNode?.parameters?.assetId} edge=${hasSourceToEditEdge} out=${expectedSingleOutUri}`,
+  )
 
-      await page.goto(`${ORIGIN}/spaces?patch=${batchPatchId}`, {
-        waitUntil: 'domcontentloaded',
-      })
-      await page
-        .locator('[data-slot="image-role-editor"]')
-        .first()
-        .waitFor({ timeout: 30_000 })
-      await settle(page, 1200)
-      const batchInputCount = await inputs().count()
-      const batchChecked = await page
-        .locator('[data-slot="image-role-editor"]')
-        .getByRole('radio', { name: /Edit independently/i })
-        .getAttribute('aria-checked')
-      const batchView = await readTool(page, 'patch', {
-        action: 'get',
-        patch_id: batchPatchId,
-      })
-      const batchOutputsAdopted =
-        batchView?.view?.status?.gen?.outputs?.out?.length ?? 0
-      check(
-        'Chat Open on canvas (batch 3) opens 3 source inputs, Edit independently active, and adopted batch outputs',
-        batchInputCount === 3 &&
-          batchChecked === 'true' &&
-          batchOutputsAdopted === 3,
-        `inputs=${batchInputCount} batch=${batchChecked} adopted=${batchOutputsAdopted}`,
-      )
-    }
-  }
+  await singleCard.getByRole('button', { name: 'Open on canvas' }).click()
+  await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
+  const singlePatchId = new URL(page.url()).searchParams.get('patch')
+  await page
+    .locator('[data-slot="image-role-editor"]')
+    .first()
+    .waitFor({ timeout: 30_000 })
+  await settle(page, 1000)
+
+  const singlePatchView = (
+    await readTool(page, 'patch', { action: 'get', patch_id: singlePatchId })
+  )?.view
+  const singleGenNode = singlePatchView?.patch?.nodes?.find(
+    (n) => n.id === 'gen',
+  )
+  const singleWiresToGen = (singlePatchView?.patch?.wires ?? [])
+    .filter((w) => w.to?.node === 'gen')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  const singleInputUris = singleWiresToGen.map(
+    (w) =>
+      singlePatchView?.patch?.nodes?.find((n) => n.id === w.from?.node)?.params
+        ?.items?.[0]?.body?.uri,
+  )
+  const singleAdoptedUri =
+    singlePatchView?.status?.gen?.outputs?.out?.[0]?.body?.uri
+  const singleCombinedChecked = await page
+    .locator('[data-slot="image-role-editor"]')
+    .getByRole('radio', { name: /Combine together/i })
+    .getAttribute('aria-checked')
+  const singleImgLoaded = await page
+    .locator('[data-slot="result-node"] img')
+    .evaluateAll((imgs) =>
+      imgs.filter((img) => img.complete && img.naturalWidth > 0).length,
+    )
+  check(
+    'Chat Open on canvas (single 1+2 UI click) preserves exact [uriA, uriB, uriC], combined params, and adopted output URI',
+    singleGenNode?.op === 'edit.image' &&
+      singleGenNode?.params?.mode === 'combined' &&
+      singleGenNode?.params?.prompt === 'Continue from chat' &&
+      singleGenNode?.params?.model === 'google/gemini-2.5-flash-image' &&
+      singleGenNode?.params?.aspect_ratio === '4:3' &&
+      singleWiresToGen[0]?.role === 'source' &&
+      JSON.stringify(singleInputUris) === JSON.stringify([uriA, uriB, uriC]) &&
+      singleAdoptedUri === expectedSingleOutUri &&
+      singleCombinedChecked === 'true' &&
+      singleImgLoaded >= 1,
+    `inputs=${JSON.stringify(singleInputUris)} adopted=${singleAdoptedUri} expected=${expectedSingleOutUri} combined=${singleCombinedChecked} imgs=${singleImgLoaded}`,
+  )
+
+  // 13b. Batch 3 (`batch_edit_program`) via real Chat UI + actual `<ProgramRunCard>` "Open on canvas" button.
+  await page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' })
+  const newThreadBtn = page.getByRole('button', { name: 'New thread' }).first()
+  await newThreadBtn.waitFor({ timeout: 30_000 })
+  await newThreadBtn.click()
+  await page
+    .locator('[data-slot="program-run"]')
+    .first()
+    .waitFor({ state: 'detached', timeout: 30_000 })
+    .catch(() => {})
+  const batchChatPrompt = `Edit chat batch3: source=${uriC} refs=${uriA},${uriB} prompt="Continue batch" ratio="4:3"`
+  const { card: batchCard, approve: batchApprove } = await askInChat(
+    page,
+    batchChatPrompt,
+  )
+  await batchApprove.click()
+  await batchCard
+    .getByText('finished', { exact: true })
+    .waitFor({ timeout: 120_000 })
+  await batchCard.locator('img').first().waitFor({ timeout: 120_000 })
+  await settle(page, 800)
+
+  const batchPart = await readLatestProgramRunPart(page)
+  const batchRunId = await batchCard.getAttribute('data-run')
+  const batchLoaded = await readTool(page, 'programmable_graph', {
+    action: 'load',
+    node_id: batchPart?.nodeId,
+  })
+  const batchRunResult = await readTool(page, 'programmable_graph', {
+    action: 'run_result',
+    run_id: batchRunId,
+  })
+  const batchProgramNodes = batchLoaded?.program?.nodes ?? []
+  const batchProgramEdges = batchLoaded?.program?.edges ?? []
+  const expectedBatchNodeIds = [
+    'source-image-0',
+    'edit-0',
+    'source-image-1',
+    'edit-1',
+    'source-image-2',
+    'edit-2',
+  ]
+  const expectedBatchOutUris = (batchRunResult?.outputs ?? [])
+    .map((o) => o?.value?.assetId)
+    .filter(Boolean)
+  check(
+    'real engine batch_edit_program saves 6 nodes (source-image-0..2, edit-0..2), 3 edges, and 3 distinct outputs',
+    batchProgramNodes.length === 6 &&
+      batchProgramEdges.length === 3 &&
+      expectedBatchNodeIds.every((id) =>
+        batchProgramNodes.some((n) => n.id === id),
+      ) &&
+      expectedBatchOutUris.length === 3 &&
+      new Set(expectedBatchOutUris).size === 3,
+    `nodes=${batchProgramNodes.map((n) => n.id).join(',')} edges=${batchProgramEdges.length} outs=${expectedBatchOutUris.length}`,
+  )
+
+  await batchCard.getByRole('button', { name: 'Open on canvas' }).click()
+  await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
+  const batchPatchId = new URL(page.url()).searchParams.get('patch')
+  await page
+    .locator('[data-slot="image-role-editor"]')
+    .first()
+    .waitFor({ timeout: 30_000 })
+  await settle(page, 1000)
+
+  const batchPatchView = (
+    await readTool(page, 'patch', { action: 'get', patch_id: batchPatchId })
+  )?.view
+  const batchGenNode = batchPatchView?.patch?.nodes?.find((n) => n.id === 'gen')
+  const batchWiresToGen = (batchPatchView?.patch?.wires ?? [])
+    .filter((w) => w.to?.node === 'gen')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  const batchInputUris = batchWiresToGen.map(
+    (w) =>
+      batchPatchView?.patch?.nodes?.find((n) => n.id === w.from?.node)?.params
+        ?.items?.[0]?.body?.uri,
+  )
+  const batchAdoptedUris = (
+    batchPatchView?.status?.gen?.outputs?.out ?? []
+  ).map((item) => item?.body?.uri)
+  const batchChecked = await page
+    .locator('[data-slot="image-role-editor"]')
+    .getByRole('radio', { name: /Edit independently/i })
+    .getAttribute('aria-checked')
+  check(
+    'Chat Open on canvas (batch 3 UI click) preserves exact [uriC, uriA, uriB], image_order, mode=batch, and all 3 adopted output URIs',
+    batchGenNode?.op === 'edit.image' &&
+      batchGenNode?.params?.mode === 'batch' &&
+      batchGenNode?.params?.prompt === 'Continue batch' &&
+      batchGenNode?.params?.aspect_ratio === '4:3' &&
+      JSON.stringify(batchGenNode?.params?.image_order) ===
+        JSON.stringify([uriC, uriA, uriB]) &&
+      JSON.stringify(batchInputUris) === JSON.stringify([uriC, uriA, uriB]) &&
+      JSON.stringify(batchAdoptedUris) ===
+        JSON.stringify(expectedBatchOutUris) &&
+      batchChecked === 'true',
+    `inputs=${JSON.stringify(batchInputUris)} order=${JSON.stringify(batchGenNode?.params?.image_order)} adopted=${JSON.stringify(batchAdoptedUris)} expected=${JSON.stringify(expectedBatchOutUris)} batch=${batchChecked}`,
+  )
 
   const providerOutbound = [...turnedAway].filter(
     (host) => !/^(releases\.astral\.sh|github\.com)(:\d+)?$/i.test(host),
