@@ -884,8 +884,7 @@ function StepFace({
       )}
 
       {(zoomTier === 'working' || zoomTier === 'focused') &&
-        pendingProgram &&
-        status?.freshness !== 'current' && (
+        pendingProgram && (
           <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
         )}
 

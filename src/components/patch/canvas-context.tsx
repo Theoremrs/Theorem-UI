@@ -162,21 +162,22 @@ export function CanvasContextHeader({
   }
 
   const workingMarks = patch.nodes
-    .filter((node) => !node.disabled && doesWork(specFor(node.op), patch, node.id))
+    .filter(
+      (node) => !node.disabled && doesWork(specFor(node.op), patch, node.id),
+    )
     .map((node) => markOfNode(node.id))
   const overallMark = canvasMark(workingMarks)
 
   // Selected nodes currently present on this canvas.
   const selectedNodes = patch.nodes.filter((n) => selectedIds.includes(n.id))
-  const singleSelected = selectedNodes.length === 1 ? selectedNodes[0] : undefined
+  const singleSelected =
+    selectedNodes.length === 1 ? selectedNodes[0] : undefined
 
   // Active running or pending-approval block when nothing is selected.
   const activeRunNodeId =
     visibleRunningIds[0] ??
-    Object.keys(pendingPrograms).find(
-      (id) =>
-        statusMap?.[id]?.freshness !== 'current' &&
-        patch.nodes.some((n) => n.id === id),
+    Object.keys(pendingPrograms).find((id) =>
+      patch.nodes.some((n) => n.id === id),
     )
 
   const runAll = async () => {

@@ -783,4 +783,60 @@ describe('patch canvas', () => {
       expect(tile.querySelector('[role="alert"]')?.textContent).toContain(TOO_MANY)
     })
   })
+
+  describe('R1: Rerun on a current block', () => {
+    const awaiting = {
+      kind: 'program_run' as const,
+      partId: null,
+      nodeId: 'saved-1',
+      programId: 'content-1',
+      name: 'Generate',
+      state: 'awaiting_approval' as const,
+      proposalId: 'prop-1',
+      runId: null,
+      outputs: [],
+      effects: [],
+    }
+    const currentBlock = async (zoom?: number) => {
+      if (zoom)
+        savePersistedViewport(
+          useScopedCanvasViews.getState().owner,
+          'patch:c1',
+          'patch-view:c1',
+          { x: 0, y: 0, zoom },
+        )
+      const made = await mount()
+      const run = await made.store.getState().run('g')
+      await made.store.getState().runDone(run!)
+      await waitFor(
+        () => made.store.getState().view?.status.g?.freshness === 'current',
+      )
+      await act(async () =>
+        made.store.getState().setPendingProgram('g', awaiting),
+      )
+      return made
+    }
+
+    test('the approval card shows, with Approve and run, while the old picture stays', async () => {
+      const { nodeEl, store } = await currentBlock()
+      expect(store.getState().view?.status.g?.freshness).toBe('current')
+      const tile = nodeEl('g')!
+      const card = await waitFor(() =>
+        tile.querySelector('[data-slot="node-program-approval"]'),
+      )
+      expect(buttonsIn(card)).toContain('Approve and run')
+      expect(tile.querySelector('[data-mark="awaiting_approval"]')).not.toBeNull()
+      expect(
+        Object.values(store.getState().view?.status.g?.outputs ?? {}).flat(),
+      ).not.toHaveLength(0)
+    })
+
+    test('zoomed far out it still says Awaiting approval in words', async () => {
+      const { nodeEl } = await currentBlock(0.3)
+      const label = await waitFor(() =>
+        nodeEl('g')?.querySelector('[data-slot="attention-label"]'),
+      )
+      expect(label.textContent).toBe('Awaiting approval')
+    })
+  })
 })

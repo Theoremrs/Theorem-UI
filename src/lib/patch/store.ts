@@ -330,6 +330,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   let memoryOwner: RunMemoryOwner | undefined
   let remembering = false
   const adoptions = new Map<string, Promise<PatchView | undefined>>()
+  // Blocks whose forced run failed while their picture was current: the failure is kept
+  // for as long as the block stays as it was (its status key), then goes with the edit.
+  const failedOnCurrent = new Map<string, string | undefined>()
   const runInputs = new Map<string, { view: PatchView; order: number }>()
   const latestSettlement = new Map<string, number>()
   const streamed = new Map<
@@ -373,7 +376,14 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           (status.freshness !== 'current' || !matchesOutput(status, run))
         )
           delete lastRun[nodeId]
-        else if (!produced(run.state) && status.freshness === 'current')
+        else if (
+          !produced(run.state) &&
+          status.freshness === 'current' &&
+          !(
+            failedOnCurrent.has(nodeId) &&
+            failedOnCurrent.get(nodeId) === status.key
+          )
+        )
           delete lastRun[nodeId]
       }
       for (const nodeId of Object.keys(pendingPrograms)) {
@@ -601,6 +611,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           continue
         latestSettlement.set(settled.node_id, input.order)
         lastRun[settled.node_id] = settled
+        const held = confirmed?.status[settled.node_id]
+        if (!produced(settled.state) && held?.freshness === 'current')
+          failedOnCurrent.set(settled.node_id, held.key)
         const pendingProgram = readPendingProgramRun(settled.detail)
         if (pendingProgram) {
           // A started run is not replaced by a new request: it is still paid for.
@@ -1158,7 +1171,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           if (!current(opened)) return undefined
           // A run the host refuses (too many pictures for the model, say) says why on
           // the block it was asked for, not only in the notice at the foot of the canvas.
-          if (error instanceof PatchRefused)
+          if (error instanceof PatchRefused) {
+            const held = get().confirmed?.status[nodeId]
+            if (held?.freshness === 'current')
+              failedOnCurrent.set(nodeId, held.key)
             set((state) => ({
               lastRun: {
                 ...state.lastRun,
@@ -1170,6 +1186,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
                 },
               },
             }))
+          }
           set({ error: describe(error) })
           return undefined
         }
@@ -1342,6 +1359,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         for (const runId of runWaiters.keys()) settleRun(runId)
         runInputs.clear()
         latestSettlement.clear()
+        failedOnCurrent.clear()
         streamed.clear()
         set({ runs: {}, running: {} })
       },

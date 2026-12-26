@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, click, render } from '../../../test/blocks/render'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
@@ -11,6 +13,9 @@ const stores: Array<PatchStore> = []
 afterEach(async () => {
   await cleanup()
   for (const store of stores.splice(0)) store.getState().dispose()
+  // Run memory is kept per owner and canvas: nothing may carry over between tests.
+  window.localStorage.clear()
+  useScopedCanvasViews.setState({ owner: null })
 })
 
 const PATCH: Patch = {
@@ -133,6 +138,38 @@ describe('MG-P2-01: screen-space SelectionToolbar & BlockInspector', () => {
     expect(large!.getAttribute('src')).toContain('run-old')
     expect(JSON.stringify(shown())).toBe(before)
     expect(shown()!.freshness).toBe('current')
+  })
+
+  test('the inspector shows the approval card for a Rerun request on a current block', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-sel')
+    await store.getState().adoptProgramRun('gen', 'run-old')
+    expect(store.getState().view!.status.gen!.freshness).toBe('current')
+    store.getState().setPendingProgram('gen', {
+      kind: 'program_run',
+      partId: null,
+      nodeId: 'saved',
+      programId: 'content',
+      name: 'Cabin art',
+      state: 'awaiting_approval',
+      proposalId: 'prop-1',
+      runId: null,
+      outputs: [],
+      effects: [],
+    })
+    const { container } = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PatchStoreContext.Provider value={store}>
+          <BlockInspector nodeId="gen" onClose={() => {}} />
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+    const card = container.querySelector('[data-slot="node-program-approval"]')
+    expect(card).not.toBeNull()
+    expect(card!.textContent).toContain('Approve and run')
   })
 
   test.each(['started', 'running', 'parked'] as const)(

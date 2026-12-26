@@ -271,3 +271,34 @@ describe('U4: run, rerun, retry', () => {
     expect(store.getState().lastRun.edit).toBeUndefined()
   })
 })
+
+describe('R1: a forced run that fails on a current block is not forgotten', () => {
+  test('the failure stays through a readback while the block is current', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    let refuse = false
+    const send = async (request: PatchRequest): Promise<PatchResponse> =>
+      refuse && request.action === 'run'
+        ? { result: 'refused', code: 'invalid_input', message: 'Too many pictures.' }
+        : host.send(request)
+    const store = createPatchStore({ send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-pending')
+    const first = await store.getState().run('edit')
+    await store.getState().runDone(first!)
+    expect(store.getState().view?.status.edit?.freshness).toBe('current')
+    refuse = true
+    await store.getState().run('edit', 'target')
+    expect(store.getState().lastRun.edit?.message).toBe('Too many pictures.')
+    // Any later readback (an edit elsewhere, a refresh) keeps it, since the block is still current.
+    await store.getState().adoptRemote()
+    store.getState().edit([{ edit: 'set_title', title: 'Renamed' }])
+    await store.getState().settled()
+    expect(store.getState().lastRun.edit?.message).toBe('Too many pictures.')
+    // Changing the block clears it.
+    refuse = false
+    setPrompt(store, 'a blue sunset')
+    await store.getState().settled()
+    expect(store.getState().lastRun.edit).toBeUndefined()
+  })
+})

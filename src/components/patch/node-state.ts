@@ -75,10 +75,11 @@ export function nodeLook(args: {
       ? status.outputs
       : undefined
   if (running) return { mark: 'running', outputs }
-  if (pendingProgram && status?.freshness !== 'current') {
-    return pendingProgramLook(pendingProgram, outputs)
-  }
-  if (lastRun && status?.freshness !== 'current') {
+  // A request still pending always wins: after Rerun the block is current (its old picture
+  // matches) while a new request waits, and that is what the person must see.
+  if (pendingProgram) return pendingProgramLook(pendingProgram, outputs)
+  // A failure of a forced run on a current block is shown too; other runs end as Done.
+  if (lastRun && (status?.freshness !== 'current' || lastRun.state === 'failed')) {
     const detailPending = readPendingProgramRun(lastRun.detail)
     if (detailPending) return pendingProgramLook(detailPending, outputs)
     if (lastRun.state === 'failed')

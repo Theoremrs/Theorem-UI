@@ -363,13 +363,12 @@ export function BlockInspector({
 
         <ScrollArea className="min-h-0 flex-1">
           <TabsPanel value="parameters" className="flex flex-col gap-3 p-3">
-            {pendingProgram &&
-              statusMap?.[node.id]?.freshness !== 'current' && (
-                <NodeProgramApproval
-                  patchNodeId={node.id}
-                  pending={pendingProgram}
-                />
-              )}
+            {pendingProgram && (
+              <NodeProgramApproval
+                patchNodeId={node.id}
+                pending={pendingProgram}
+              />
+            )}
 
             {spec && totalConnectedWithExcluded > 0 && (
               <ImageRoleEditor node={node} spec={spec} />

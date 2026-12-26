@@ -176,3 +176,71 @@ describe('nodeLook program_run states', () => {
     ).toBe('parked')
   })
 })
+
+describe('R1: a pending request wins over a current picture', () => {
+  const basePatch = patch({ nodes: [{ id: 'edit', op: 'edit.image' }] })
+  const outputs = {
+    out: [{ kind: 'image/png', body: { at: 'ref' as const, uri: 'asset:sha256:old' } }],
+  }
+  const current = { freshness: 'current' as const, outputs }
+  const pending = (state: 'awaiting_approval' | 'running' | 'parked') => ({
+    kind: 'program_run' as const,
+    partId: null,
+    nodeId: 'graph-1',
+    programId: 'prog-1',
+    name: 'Edit image',
+    state,
+    proposalId: null,
+    runId: state === 'awaiting_approval' ? null : 'run-1',
+    outputs: [],
+    effects: [],
+  })
+  const look = (state: Parameters<typeof pending>[0]) =>
+    nodeLook({
+      nodeId: 'edit',
+      patch: basePatch,
+      status: current,
+      lastRun: undefined,
+      pendingProgram: pending(state),
+      running: false,
+      titleOf: (id) => id,
+    })
+
+  test.each([
+    ['awaiting_approval', 'awaiting_approval'],
+    ['running', 'running'],
+    ['parked', 'parked'],
+  ] as const)('a %s request on a current block marks it %s and keeps the old picture', (state, mark) => {
+    const result = look(state)
+    expect(result.mark).toBe(mark)
+    expect(result.outputs).toEqual(outputs)
+  })
+
+  test('a failed forced run on a current block is shown as failed with its picture kept', () => {
+    const result = nodeLook({
+      nodeId: 'edit',
+      patch: basePatch,
+      status: current,
+      lastRun: { node_id: 'edit', state: 'failed', message: 'The provider refused.', elapsed_ms: 3 },
+      running: false,
+      titleOf: (id) => id,
+    })
+    expect(result.mark).toBe('failed')
+    expect(result.message).toBe('The provider refused.')
+    expect(result.outputs).toEqual(outputs)
+  })
+
+  test('a stopped or finished run on a current block still reads Done', () => {
+    for (const state of ['cancelled', 'done'] as const)
+      expect(
+        nodeLook({
+          nodeId: 'edit',
+          patch: basePatch,
+          status: current,
+          lastRun: { node_id: 'edit', state, elapsed_ms: 3 },
+          running: false,
+          titleOf: (id) => id,
+        }).mark,
+      ).toBe('done')
+  })
+})
