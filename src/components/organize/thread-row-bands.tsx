@@ -1,8 +1,8 @@
-// SOURCING: Adapted from pingdotgg/t3code@3a40544ee3050019bbe0fb4b2be0c5e6321580fd (MIT License,
+// SOURCING: the composable lanes are adapted from pingdotgg/t3code@3a40544ee3050019bbe0fb4b2be0c5e6321580fd (MIT License,
 // apps/web/src/components/sidebar/SidebarThreadRow.tsx) for SPEC-THEOREM-UI-SEMANTIC-DESIGN-1.1 §7.2–7.3
-// (N-03, N-06). Renders the composable 3-band card layout (Top: faded smaller metadata; Middle: bolder
-// primary identity; Bottom: icons, model mark, notifications, and live status/time) and the deduplicated
-// folder sub-row layout, shared between live sidebar rows and the "Sidebar thread rows" Settings preview.
+// (N-03, N-06); the row's anatomy (the marks beside a title over one line of facts, its sizes, the status
+// ring and dot, the context tones) is Over9k Sidebar's agent row (over9k-sidebar@617c8cb, MIT). One content
+// for every thread row: the live sidebar's, the agent sidebar's, and the "Sidebar thread rows" preview.
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -15,19 +15,37 @@ import {
   HelpCircle,
   Laptop,
   Layers,
+  Monitor,
   Pin as PinIcon,
+  Server,
   ShieldAlert,
 } from 'lucide-react'
 import { OriginMark, originLabel } from '@/components/assistant-ui/elements/thread-list.aui'
 import { ModelMark } from '@/components/chat/model-mark'
 import {
+  DEFAULT_CONTEXT_THRESHOLDS,
+} from '@/lib/theorem/sidebar-prefs'
+import type {
+  ContextThresholds,
+  SidebarDensity,
+  SidebarLetterSpacing,
+  SidebarTitleWeight,
+} from '@/lib/theorem/sidebar-prefs'
+import {
+  formatContextTokens,
+  machineName,
+  vendorName,
+} from '@/lib/theorem/thread-agent'
+import type { MachineLabels, RunMachine } from '@/lib/theorem/thread-agent'
+import {
   resolveSidebarRowLines,
   sidebarRowItemFlexClassName,
+  sidebarRowShows,
 } from '@/lib/theorem/thread-row-layout'
 import type {
+  SidebarRowItemForm,
   SidebarRowLayout,
   SidebarRowToken,
-  SidebarVisibleRowLine,
 } from '@/lib/theorem/thread-row-layout'
 import { cn } from '@/lib/utils'
 import { ProjectMonogram } from './project-monogram'
@@ -55,6 +73,14 @@ export interface ThreadRowBandData {
   readonly outputsLabel?: string
   readonly subagentsLabel?: string
   readonly providerVendor?: string
+  readonly modelLabel?: string
+  readonly effortLabel?: string
+  readonly contextPercent?: number
+  readonly contextTokens?: number
+  readonly contextWindow?: number
+  readonly programLabel?: string
+  readonly machine?: RunMachine
+  readonly summary?: string
   readonly status?: ThreadRowStatusInfo | null
   readonly ageLabel?: string | null
   readonly pinned?: boolean
@@ -81,7 +107,7 @@ const STATUS_STYLE: Record<
     IconComponent: CheckCircle2,
   },
   input: {
-    className: 'text-indigo-600 dark:text-indigo-300',
+    className: 'text-ochre-ink',
     IconComponent: HelpCircle,
   },
   approval: {
@@ -130,96 +156,319 @@ export function ThreadRunStatusBadge({
   )
 }
 
+const STATUS_DOT: Partial<Record<ThreadRowStatusKind, string>> = {
+  input: 'bg-attention',
+  approval: 'bg-attention',
+  failed: 'bg-error-ink',
+  done: 'bg-teal',
+}
+
+/**
+ * A ring while it works, a dot when it wants a look, a clock while it waits
+ * for its time, and nothing at rest (collapsing cleanly so leading icons align).
+ */
+export function ThreadStatusMark({
+  status,
+}: {
+  readonly status?: ThreadRowStatusInfo | null
+}) {
+  if (!status) return null
+  const dot = STATUS_DOT[status.kind]
+  return (
+    <span
+      data-slot="thread-status"
+      data-status={status.kind}
+      title={status.label}
+      className="flex size-4 shrink-0 items-center justify-center"
+    >
+      {status.kind === 'working' && (
+        <span
+          aria-hidden="true"
+          className="size-3 animate-spin rounded-full border-[1.5px] border-link/25 border-t-link border-r-link motion-reduce:animate-none"
+        />
+      )}
+      {status.kind === 'scheduled' && (
+        <Clock aria-hidden="true" className="text-ink-faint size-3" />
+      )}
+      {dot && (
+        <span aria-hidden="true" className={cn('size-2 rounded-full', dot)} />
+      )}
+      <span className="sr-only">{status.label}</span>
+    </span>
+  )
+}
+
+/** How full the context is: calm below `warn`, warm from `warn`, hot from `critical`. */
+export function contextToneFor(
+  percent: number,
+  thresholds: ContextThresholds = DEFAULT_CONTEXT_THRESHOLDS,
+): string {
+  return percent >= thresholds.critical
+    ? 'text-error-ink'
+    : percent >= thresholds.warn
+      ? 'text-ochre-ink'
+      : 'text-teal-ink'
+}
+
+/** Single-argument default threshold tone safe to pass directly to `Array.prototype.map`. */
+export const contextTone = (percent: number): string =>
+  contextToneFor(percent, DEFAULT_CONTEXT_THRESHOLDS)
+
+function ContextUsed({
+  percent,
+  tokens,
+  window,
+  form,
+  beside,
+  thresholds,
+}: {
+  readonly percent?: number
+  readonly tokens?: number
+  readonly window?: number
+  readonly form: SidebarRowItemForm | null
+  readonly beside: boolean
+  readonly thresholds: ContextThresholds
+}) {
+  const tokenText =
+    tokens !== undefined
+      ? formatContextTokens({ tokens, window })
+      : undefined
+  const tone =
+    percent !== undefined
+      ? contextToneFor(percent, thresholds)
+      : 'text-ink-muted'
+
+  // Explicit `tokens` form (or fallback when `window` is unknown so no percent exists).
+  if ((form === 'tokens' || percent === undefined) && tokenText) {
+    return (
+      <span
+        title={
+          percent !== undefined
+            ? `${percent}% of context used (${tokenText})`
+            : `${tokenText} context used`
+        }
+        className={cn('shrink-0 tabular-nums', tone)}
+      >
+        {tokenText}
+        <span className="sr-only"> context used</span>
+      </span>
+    )
+  }
+
+  if (percent === undefined) return null
+
+  const ring = beside || form === 'compact'
+  if (!ring)
+    return (
+      <span
+        title={
+          tokenText
+            ? `${percent}% of context used (${tokenText})`
+            : 'Context used'
+        }
+        className={cn('shrink-0 tabular-nums', tone)}
+      >
+        {percent}%<span className="sr-only"> of context used</span>
+      </span>
+    )
+  return (
+    <span
+      title={
+        tokenText
+          ? `${percent}% of context used (${tokenText})`
+          : `${percent}% of context used`
+      }
+      className={cn('inline-flex shrink-0', tone)}
+    >
+      <svg aria-hidden="true" viewBox="0 0 12 12" className="size-3 -rotate-90">
+        <circle
+          cx="6"
+          cy="6"
+          r="4.75"
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.28"
+          strokeWidth="2"
+        />
+        <circle
+          cx="6"
+          cy="6"
+          r="4.75"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          pathLength="100"
+          strokeDasharray={`${percent} 100`}
+        />
+      </svg>
+      <span className="sr-only">{percent}% of context used</span>
+    </span>
+  )
+}
+
+/** A small mark with its name, or the mark alone with its name in a tooltip. */
+function Named({
+  Mark,
+  name,
+  alone,
+  className,
+}: {
+  readonly Mark: typeof Laptop
+  readonly name: string
+  readonly alone: boolean
+  readonly className: string
+}) {
+  return (
+    <span
+      title={alone ? name : undefined}
+      className={cn('inline-flex min-w-0 items-center gap-1', className)}
+    >
+      <Mark
+        aria-hidden="true"
+        className="size-3 shrink-0 opacity-80"
+        strokeWidth={1.85}
+      />
+      <span className={alone ? 'sr-only' : 'min-w-0 truncate'}>{name}</span>
+    </span>
+  )
+}
+
+/** States that want words, since a dot's colour alone does not say which. */
+const SPOKEN: ReadonlySet<ThreadRowStatusKind> = new Set([
+  'input',
+  'approval',
+  'failed',
+  'scheduled',
+])
+
+const TITLE_WEIGHT_CLASS: Record<SidebarTitleWeight, string> = {
+  semibold: 'font-semibold',
+  medium: 'font-medium',
+  normal: 'font-normal',
+}
+
+/**
+ * A thread row's content, as the layout arranges it. `folder` is a row listed
+ * directly beneath its own project heading, which deduplicates `projectName`
+ * unless the user set `projectName` to `Always` (`wide`). `Workspace`
+ * (`environment`) is never suppressed in folder rows.
+ */
 export function ComposableThreadRowContent({
   variant,
   layout,
   data,
+  titleWeight = 'semibold',
+  density,
+  letterSpacing,
+  contextThresholds = DEFAULT_CONTEXT_THRESHOLDS,
+  machineLabels,
 }: {
   readonly variant: 'card' | 'folder'
   readonly layout: SidebarRowLayout
   readonly data: ThreadRowBandData
+  readonly titleWeight?: SidebarTitleWeight
+  readonly density?: SidebarDensity
+  readonly letterSpacing?: SidebarLetterSpacing
+  readonly contextThresholds?: ContextThresholds
+  readonly machineLabels?: MachineLabels
 }) {
   const inFolder = variant === 'folder'
+  const { status } = data
   const prominent = Boolean(
-    data.isActive ||
-      data.unread ||
-      data.status?.kind === 'input' ||
-      data.status?.kind === 'approval' ||
-      data.status?.kind === 'done' ||
-      data.status?.kind === 'failed',
+    data.isActive || data.unread || (status && status.kind !== 'scheduled'),
   )
   const receded = Boolean(data.isReceded && !prominent)
 
-  const titleLine: SidebarVisibleRowLine =
+  const titleLine =
     (['top', 'middle', 'bottom'] as const).find((line) =>
-      layout[line].some((t) => t.id === 'title'),
+      layout[line].some((token) => token.id === 'title'),
     ) ?? 'middle'
-
-  const titleStretches =
-    variant !== 'card' ||
-    !layout[titleLine].some((token) => token.id === 'spacer')
-
-  const titleWraps =
-    variant === 'card' &&
-    layout[titleLine].some(
-      (token) => token.id === 'title' && token.form === 'wrap',
-    )
-
-  const statusNode = data.status ? (
-    <ThreadRunStatusBadge status={data.status} />
-  ) : null
-
-  const ageNode = data.ageLabel ? (
-    <span
-      data-slot="thread-status-hint"
-      className="text-ink-muted shrink-0 text-xs leading-4 tabular-nums"
-    >
-      {data.ageLabel}
-    </span>
-  ) : null
-
-  const renderTitle = () => (
-    <span
-      data-slot="thread-row-title"
-      className={cn(
-        // Keep the absolute screen-reader labels inside the truncated title.
-        'relative min-w-0 text-start text-[0.875rem] leading-5',
-        sidebarRowItemFlexClassName(
-          { id: 'title', form: titleWraps ? 'wrap' : 'truncate' },
-          titleStretches,
-        ),
-        titleWraps
-          ? 'line-clamp-2 break-words whitespace-normal'
-          : 'truncate',
-        prominent
-          ? 'font-semibold text-ink'
-          : receded
-            ? 'font-normal text-ink-muted'
-            : 'font-medium text-ink/90',
-        data.status?.kind === 'working' &&
-          !data.isActive &&
-          'text-ink/80',
-      )}
-    >
-      {data.originKind && data.showOriginMark ? (
-        <OriginMark kind={data.originKind} />
-      ) : null}
-      {data.title}
-      {data.originKind ? (
-        <span className="sr-only">, {originLabel[data.originKind]}</span>
-      ) : null}
-      {data.unread ? <span className="sr-only">, unread reply</span> : null}
-    </span>
+  const titleStretches = !layout[titleLine].some(
+    (token) => token.id === 'spacer',
+  )
+  const titleWraps = layout[titleLine].some(
+    (token) => token.id === 'title' && token.form === 'wrap',
   )
 
-  const renderToken = (token: SidebarRowToken): ReactNode => {
+  // The status is said in words once: by its own item when that has them, else
+  // in the time's place when it wants them or its mark is hidden.
+  const statusToken = [
+    ...layout.top,
+    ...layout.middle,
+    ...layout.bottom,
+    ...layout.end,
+  ].find((token) => token.id === 'status')
+  const statusSpeaks = statusToken?.form === 'wide'
+  const inTimesPlace =
+    status &&
+    !statusSpeaks &&
+    (SPOKEN.has(status.kind) || !sidebarRowShows(layout, 'status'))
+  const projectNameToken = [
+    ...layout.start,
+    ...layout.top,
+    ...layout.middle,
+    ...layout.bottom,
+    ...layout.end,
+  ].find((token) => token.id === 'projectName')
+  const alwaysShowProject = projectNameToken?.form === 'wide'
+
+  const renderToken = (
+    token: SidebarRowToken,
+    side?: 'start' | 'end',
+  ): ReactNode => {
+    const beside = side === 'start'
+    const compact = beside || token.form === 'compact'
+    const flex = side ? 'shrink-0' : sidebarRowItemFlexClassName(token)
     switch (token.id) {
       case 'spacer':
         return null
       case 'title':
-        return renderTitle()
+        return (
+          <span
+            data-slot="thread-row-title"
+            title={data.title}
+            className={cn(
+              // Keep the absolute screen-reader labels inside the truncated title.
+              'relative min-w-0 text-start',
+              sidebarRowItemFlexClassName(token, titleStretches),
+              titleWraps
+                ? 'line-clamp-2 break-words whitespace-normal'
+                : 'truncate',
+              receded
+                ? 'font-medium text-ink-muted'
+                : cn(TITLE_WEIGHT_CLASS[titleWeight], 'text-ink'),
+            )}
+          >
+            {data.originKind && data.showOriginMark ? (
+              <OriginMark kind={data.originKind} />
+            ) : null}
+            {data.title}
+            {data.originKind ? (
+              <span className="sr-only">, {originLabel[data.originKind]}</span>
+            ) : null}
+            {data.unread ? <span className="sr-only">, unread reply</span> : null}
+          </span>
+        )
+      case 'status':
+        if (!status) return null
+        if (compact) return <ThreadStatusMark status={status} />
+        return <ThreadRunStatusBadge status={status} />
+      case 'provider': {
+        const { providerVendor: vendor } = data
+        if (!vendor) return null
+        const name = vendorName(vendor)
+        return (
+          <span
+            title={compact ? name : undefined}
+            className={cn('inline-flex min-w-0 items-center gap-1', flex)}
+          >
+            <ModelMark vendor={vendor} className="size-3.5" />
+            <span className={compact ? 'sr-only' : 'truncate'}>{name}</span>
+          </span>
+        )
+      }
       case 'projectIcon':
-        if (inFolder || !data.projectName) return null
+        if ((inFolder && !alwaysShowProject) || !data.projectName) return null
         return (
           <ProjectMonogram
             name={data.projectName}
@@ -227,70 +476,69 @@ export function ComposableThreadRowContent({
           />
         )
       case 'projectName':
-        if (inFolder || !data.projectName) return null
+        if (!data.projectName) return null
+        if (inFolder && token.form !== 'wide') return null
+        return <span className={cn('truncate', flex)}>{data.projectName}</span>
+      case 'model':
+        if (!data.modelLabel) return null
+        return <span className={cn('truncate', flex)}>{data.modelLabel}</span>
+      case 'effort':
+        if (!data.effortLabel) return null
         return (
-          <span
-            className={cn(
-              'inline-flex min-w-0 items-center gap-1 truncate',
-              sidebarRowItemFlexClassName(token),
-            )}
-          >
-            {data.pinned &&
-            !layout.top.some((t) => t.id === 'projectIcon') ? (
-              <PinIcon
-                aria-hidden="true"
-                className="size-3 shrink-0 rotate-12 opacity-80"
-                strokeWidth={1.9}
-              />
-            ) : null}
-            <span className="min-w-0 truncate">{data.projectName}</span>
+          <span title="Reasoning effort" className={flex}>
+            {data.effortLabel}
           </span>
         )
-      case 'environment': {
+      case 'context':
+        if (
+          data.contextPercent === undefined &&
+          data.contextTokens === undefined
+        )
+          return null
+        return (
+          <ContextUsed
+            percent={data.contextPercent}
+            tokens={data.contextTokens}
+            window={data.contextWindow}
+            form={token.form}
+            beside={beside}
+            thresholds={contextThresholds}
+          />
+        )
+      case 'program':
+        if (!data.programLabel) return null
+        return <span className={cn('truncate', flex)}>{data.programLabel}</span>
+      case 'machine':
+        if (!data.machine) return null
+        return (
+          <Named
+            Mark={data.machine.kind === 'local' ? Monitor : Server}
+            name={machineName(data.machine, machineLabels)}
+            alone={compact}
+            className={flex}
+          />
+        )
+      case 'environment':
         if (!data.environmentLabel) return null
-        const compact = token.form === 'compact'
         return (
-          <span
-            title={compact ? data.environmentLabel : undefined}
-            className={cn(
-              'inline-flex min-w-0 items-center gap-1',
-              sidebarRowItemFlexClassName(token),
-            )}
-          >
-            <Laptop
-              aria-hidden="true"
-              className="size-3 shrink-0 opacity-80"
-              strokeWidth={1.85}
-            />
-            {!compact ? (
-              <span className="min-w-0 truncate">{data.environmentLabel}</span>
-            ) : null}
-          </span>
+          <Named
+            Mark={Laptop}
+            name={data.environmentLabel}
+            alone={compact}
+            className={flex}
+          />
         )
-      }
-      case 'branch': {
+      case 'branch':
         if (!data.branchLabel) return null
-        const compact = token.form === 'compact'
         return (
-          <span
-            title={compact ? data.branchLabel : undefined}
-            className={cn(
-              'inline-flex min-w-0 items-center gap-1',
-              sidebarRowItemFlexClassName(token),
-            )}
-          >
-            <GitBranch
-              aria-hidden="true"
-              className="size-3 shrink-0 opacity-80"
-              strokeWidth={1.85}
-            />
-            {!compact ? (
-              <span className="min-w-0 truncate">{data.branchLabel}</span>
-            ) : null}
-          </span>
+          <Named
+            Mark={GitBranch}
+            name={data.branchLabel}
+            alone={compact}
+            className={flex}
+          />
         )
-      }
-      case 'outputs': {
+      case 'outputs':
         if (!data.outputsLabel) return null
         return (
           <span className="text-teal-ink inline-flex shrink-0 items-center gap-1 font-medium tabular-nums">
@@ -298,139 +546,129 @@ export function ComposableThreadRowContent({
             <span className="truncate">{data.outputsLabel}</span>
           </span>
         )
-      }
-      case 'subagents': {
+      case 'subagents':
         if (!data.subagentsLabel) return null
         return (
-          <span className="inline-flex min-w-0 shrink items-center gap-1 truncate">
-            <Bot aria-hidden="true" className="size-3 shrink-0 opacity-80" />
-            <span className="min-w-0 truncate">{data.subagentsLabel}</span>
-          </span>
+          <Named
+            Mark={Bot}
+            name={data.subagentsLabel}
+            alone={false}
+            className={flex}
+          />
         )
-      }
-      case 'provider': {
-        if (!data.providerVendor) return null
+      case 'summary':
+        if (!data.summary) return null
         return (
-          <span className="inline-flex shrink-0 items-center opacity-80">
-            <ModelMark vendor={data.providerVendor} className="size-3.5" />
+          <span title={data.summary} className={cn('truncate', flex)}>
+            {data.summary}
           </span>
         )
-      }
       case 'time':
-        return statusNode ?? ageNode
-    }
-  }
-
-  // Folder sub-row variant: Line 1 shows Title + right-aligned Status/Age; Line 2 shows
-  // any non-project, non-title, non-time traits in the user's configured order, folding when empty.
-  if (inFolder) {
-    const timeHidden = layout.hidden.some((t) => t.id === 'time')
-    const trailingTimeOrStatus = timeHidden ? statusNode : (statusNode ?? ageNode)
-
-    const secondaryNodes: Array<{ key: string; node: ReactNode }> = []
-    for (const line of ['top', 'middle', 'bottom'] as const) {
-      for (const token of layout[line]) {
-        if (
-          token.id === 'spacer' ||
-          token.id === 'title' ||
-          token.id === 'projectIcon' ||
-          token.id === 'projectName' ||
-          token.id === 'time'
-        ) {
-          continue
-        }
-        const rendered = renderToken(token)
-        if (rendered !== null && rendered !== undefined) {
-          secondaryNodes.push({ key: token.key, node: rendered })
-        }
-      }
-    }
-
-    const showSecondaryLine =
-      secondaryNodes.length > 0 || layout.keepLines.length > 0
-
-    return (
-      <span
-        data-slot="thread-row-bands"
-        data-row-variant="folder"
-        className="flex min-w-0 flex-1 flex-col justify-center gap-0.5"
-      >
-        <span
-          data-row-band="middle"
-          className="flex min-h-5 min-w-0 items-center gap-2"
-        >
-          {renderTitle()}
-          {trailingTimeOrStatus ? (
-            <span
-              data-slot="thread-trailing-slot"
-              className="ml-auto flex shrink-0 items-center transition-opacity group-hover/thread:opacity-0 group-has-[[data-slot=thread-row-actions]:focus-visible]/thread:opacity-0 group-data-[actions-open]/thread:opacity-0"
-            >
-              {trailingTimeOrStatus}
-            </span>
-          ) : null}
-        </span>
-        {showSecondaryLine ? (
+        if (inTimesPlace) return <ThreadRunStatusBadge status={status} />
+        return data.ageLabel ? (
           <span
-            data-row-band="bottom"
-            className="text-ink-muted flex min-h-4 min-w-0 items-center gap-2 overflow-x-clip text-xs leading-4"
+            data-slot="thread-status-hint"
+            className="shrink-0 tabular-nums"
           >
-            {secondaryNodes.map((item) => (
-              <Fragment key={item.key}>{item.node}</Fragment>
-            ))}
+            {data.ageLabel}
           </span>
-        ) : null}
-      </span>
-    )
+        ) : null
+    }
   }
 
-  // Full 3-band composable card variant:
-  // - Top: smaller, faded, low-chroma metadata
-  // - Middle: bolder, higher-contrast primary identity
-  // - Bottom: icons, notifications, provider mark, and status/time
-  const lines = resolveSidebarRowLines<ReactNode>(layout, {
-    render: renderToken,
-    createSpacer: (key) => (
-      <span key={key} aria-hidden="true" className="min-w-1 flex-1" />
-    ),
-    topStatus: statusNode,
+  const besideStart = layout.start.flatMap((token) => {
+    const node = renderToken(token, 'start')
+    return node ? [<Fragment key={token.key}>{node}</Fragment>] : []
   })
-
-  // If pinned and projectName wasn't rendered on the top band, ensure the pin mark still shows cleanly.
-  const hasTopProject =
-    Boolean(data.projectName) &&
-    layout.top.some((t) => t.id === 'projectName')
+  const besideEnd = layout.end.flatMap((token) => {
+    const node = renderToken(token, 'end')
+    return node ? [<Fragment key={token.key}>{node}</Fragment>] : []
+  })
+  const lines = resolveSidebarRowLines<ReactNode>(layout, {
+    render: (token) => renderToken(token),
+    createSpacer: () => (
+      <span aria-hidden="true" className="min-w-1 flex-1" data-row-spacer="" />
+    ),
+    topStatus: status ? <ThreadRunStatusBadge status={status} /> : null,
+  })
 
   return (
     <span
       data-slot="thread-row-bands"
-      data-row-variant="card"
-      className="flex min-w-0 flex-1 flex-col justify-center gap-1"
+      data-row-variant={variant}
+      data-sidebar-density={density}
+      data-sidebar-tracking={letterSpacing}
+      className="flex min-w-0 flex-1 items-center gap-1.5"
     >
-      {lines.map(({ line, items }) => (
+      {besideStart.length > 0 && (
         <span
-          key={line}
-          data-row-band={line}
+          data-row-band="start"
+          className="flex shrink-0 items-center gap-1.5"
+        >
+          {besideStart}
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col justify-center">
+        {lines.map(({ line, items }) => {
+          const named = line === titleLine
+          return (
+            <span
+              key={line}
+              data-row-band={line}
+              className={cn(
+                'flex min-w-0 items-center overflow-x-clip',
+                // The faint ink falls short of 4.5:1 on a selected row's fill.
+                data.isActive ? 'text-ink-muted' : 'text-ink-faint',
+                named
+                  ? 'min-h-(--sidebar-row-title-h,17px) gap-1.5 text-sm leading-(--sidebar-row-title-h,17px) [&>:not([data-slot=thread-row-title])]:text-xs'
+                  : 'min-h-(--sidebar-row-meta-h,15px) text-xs leading-(--sidebar-row-meta-h,15px)',
+              )}
+            >
+              {items.map((item, index) => (
+                <Fragment key={item.key}>
+                  {!named && index > 0 && (
+                    <Between
+                      apart={
+                        item.key.startsWith('spacer') ||
+                        items[index - 1]!.key.startsWith('spacer')
+                      }
+                    />
+                  )}
+                  {item.node}
+                </Fragment>
+              ))}
+              {named && data.pinned && (
+                <PinIcon
+                  aria-hidden="true"
+                  className="text-ink-faint size-3 shrink-0 rotate-12"
+                  strokeWidth={1.9}
+                />
+              )}
+            </span>
+          )
+        })}
+      </span>
+      {besideEnd.length > 0 && (
+        <span
+          data-row-band="end"
           className={cn(
-            'flex min-w-0 items-center gap-1.5 overflow-x-clip',
-            line === 'top' &&
-              'text-ink-muted/80 min-h-4 text-xs leading-4',
-            line === 'middle' && 'text-ink min-h-5 text-[0.875rem] leading-5',
-            line === 'bottom' &&
-              'text-ink-muted min-h-4 gap-2 text-xs leading-4',
+            'flex shrink-0 items-center gap-1.5 text-xs',
+            data.isActive ? 'text-ink-muted' : 'text-ink-faint',
           )}
         >
-          {line === 'top' && data.pinned && !hasTopProject ? (
-            <PinIcon
-              aria-hidden="true"
-              className="size-3 shrink-0 rotate-12 opacity-80"
-              strokeWidth={1.9}
-            />
-          ) : null}
-          {items.map((item) => (
-            <Fragment key={item.key}>{item.node}</Fragment>
-          ))}
+          {besideEnd}
         </span>
-      ))}
+      )}
+    </span>
+  )
+}
+
+/** The dot between two facts; two that a gap holds apart need none. */
+function Between({ apart }: { readonly apart: boolean }) {
+  if (apart) return null
+  return (
+    <span aria-hidden="true" className="shrink-0 px-1">
+      ·
     </span>
   )
 }

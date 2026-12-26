@@ -6,6 +6,37 @@ import type {
   ProjectEntry,
   ThreadEntry,
 } from '@/lib/theorem/organization'
+import type { ThreadAgent } from '@/lib/theorem/thread-agent'
+
+/** Two computers and a deployment, and the models that worked on each. */
+const AGENTS: readonly ThreadAgent[] = [
+  {
+    provider: 'google',
+    model: 'gemini-2.5-pro',
+    context: { tokens: 380_000, window: 1_000_000 },
+    machine: { kind: 'local', name: 'Laptop' },
+  },
+  {
+    runtime: 'claude',
+    model: 'claude-opus-5-6',
+    effort: 'max',
+    context: { tokens: 112_000, window: 200_000 },
+    machine: { kind: 'local', name: 'Laptop' },
+  },
+  {
+    provider: 'openai',
+    model: 'gpt-5',
+    effort: 'high',
+    context: { tokens: 344_000, window: 400_000 },
+    machine: { kind: 'local', name: 'Studio Mac' },
+  },
+  {
+    provider: 'openrouter',
+    model: 'deepseek/deepseek-v4',
+    context: { tokens: 9_000, window: 128_000 },
+    machine: { kind: 'hosted' },
+  },
+]
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -35,6 +66,7 @@ const joined = (projectId: string, at: number, why: string): Membership => ({
 })
 
 export function organizationFixture(now: number): Organization {
+  let made = 0
   const thread = (
     threadId: string,
     title: string,
@@ -49,6 +81,7 @@ export function organizationFixture(now: number): Organization {
     lastMessageAtMs: now - HOUR,
     memberships: [joined(home, now - 2 * HOUR, `Its work is about ${title}.`)],
     attention: { reasons: [], running: false },
+    agent: AGENTS[made++ % AGENTS.length],
     ...extra,
   })
   const filed: OrganizeEvent = {
@@ -188,7 +221,12 @@ export function organizationFixture(now: number): Organization {
     thread('thread-unsorted-1', 'Quick question about tokens', 'project-inbox', {
       memberships: [],
     }),
-    thread('thread-unsorted-2', 'Scratch', 'project-inbox', { memberships: [] }),
+    // Nothing has run in it yet.
+    thread('thread-unsorted-2', 'Scratch', 'project-inbox', {
+      memberships: [],
+      agent: undefined,
+      lastMessageAtMs: undefined,
+    }),
   ]
   return {
     schema: 'theorem-organization/1',

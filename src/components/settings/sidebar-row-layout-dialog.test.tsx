@@ -50,9 +50,9 @@ describe('SidebarRowLayoutDialog ("Sidebar thread rows" customizer)', () => {
         .length,
     ).toBe(initialSpacers + 1)
 
-    // Keyboard ArrowUp on "Model" (provider, starts in Bottom) moves it into Middle lane
+    // Keyboard ArrowUp on "Model" (starts in Bottom) moves it into Middle lane
     const providerChip = container.querySelector<HTMLButtonElement>(
-      '[data-layout-key="provider"] button[data-slot="chip-handle"]',
+      '[data-layout-key="model"] button[data-slot="chip-handle"]',
     )!
     await act(async () => {
       providerChip.dispatchEvent(
@@ -62,7 +62,7 @@ describe('SidebarRowLayoutDialog ("Sidebar thread rows" customizer)', () => {
     expect(
       useSidebarPrefs
         .getState()
-        .rowLayout.middle.some((t) => t.id === 'provider'),
+        .rowLayout.middle.some((t) => t.id === 'model'),
     ).toBe(true)
 
     // Toggle Thread title form from One line (truncate) to Wrap to two lines (wrap)
