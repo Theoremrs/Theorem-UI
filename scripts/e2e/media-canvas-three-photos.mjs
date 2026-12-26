@@ -1449,8 +1449,17 @@ try {
   //     Needs the engine that files a NEW request for a rerun or a retry.
   const context = page.context()
   const wireLog = []
-  const watchPatchCalls = (watched) =>
-    watched.on('request', (request) => {
+  const watchPatchCalls = (watched) => {
+    // What the engine says of a request it files: whether a grant already covers it.
+    watched.on('response', async (response) => {
+      const request = response.request()
+      if (request.method() !== 'POST' || !request.url().includes('/tools/patch/call')) return
+      if (!request.postData()?.includes('"action":"run"')) return
+      const text = await response.text().catch(() => '')
+      const found = [...text.matchAll(/"granted":\s*(true|false)/g)].map((m) => m[1])
+      if (found.length) wireLog.push({ type: 'granted', value: found })
+    })
+    return watched.on('request', (request) => {
       if (request.method() !== 'POST') return
       if (!request.url().includes('/tools/patch/call')) return
       try {
@@ -1463,6 +1472,7 @@ try {
         // Not a patch call we can read: nothing to log.
       }
     })
+  }
   watchPatchCalls(page)
   const resultSrcOf = (on) =>
     on.locator('[data-slot="result-node"] img').first().getAttribute('src')
@@ -1843,7 +1853,7 @@ try {
   check(
     'after Auto-approve a Rerun makes its picture with no approval press',
     !askedForApproval && provider.capturedRequests.length === callsAfterGrant + 1,
-    `askedForApproval=${askedForApproval} calls=${callsAfterGrant}->${provider.capturedRequests.length}`,
+    `askedForApproval=${askedForApproval} calls=${callsAfterGrant}->${provider.capturedRequests.length} granted=${JSON.stringify(wireLog.filter((e) => e.type === 'granted'))}`,
   )
 
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
