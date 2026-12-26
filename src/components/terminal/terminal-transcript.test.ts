@@ -326,3 +326,34 @@ test('a tool that names a file opens it, and the next turn shows what it carries
   })
   expect(drawn.references).toEqual(['src/parser.rs:2-4'])
 })
+
+test('a waiting approval carries the arguments the drawer shows in its card', () => {
+  const argsText = JSON.stringify({ code: 'a()\nb()' })
+  const drawn = draw([
+    {
+      ...message('assistant', [
+        {
+          ...tool,
+          toolName: 'python.run',
+          args: JSON.parse(argsText),
+          argsText,
+          artifact: {
+            theoremApproval: {
+              approvalId: 'ap-1',
+              toolCallId: 'call-1',
+              toolName: 'python.run',
+              summary: 'Run a program',
+              status: 'pending',
+            },
+          },
+        },
+      ]),
+      metadata: { custom: { theoremRunId: 'run-1' } },
+    } as unknown as ThreadMessage,
+  ]) as Drawn & { approval: Part }
+  expect(drawn.approval).toEqual({
+    tool: 'python.run',
+    summary: 'Run a program',
+    args: argsText,
+  })
+})
