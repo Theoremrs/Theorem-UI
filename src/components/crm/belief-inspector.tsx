@@ -17,7 +17,11 @@ import { Input } from '@/components/coss/input'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
-import { getBeliefHistory, queryBeliefs } from '@/lib/theorem/memory'
+import {
+  explainTarget,
+  getBeliefHistory,
+  queryBeliefs,
+} from '@/lib/theorem/memory'
 import type {
   BeliefActivityEntry,
   BeliefAssessmentView,
@@ -589,5 +593,32 @@ export function BeliefInspector({
         activeThreadKey={activeThreadKey}
       />
     </section>
+  )
+}
+
+/** The inspector for one belief named by its issue, as an activity entry names it. */
+export function IssueBeliefInspector({ issueKey }: { issueKey: string }) {
+  const explained = useQuery({
+    queryKey: ['theorem', 'memory', 'explain', issueKey],
+    queryFn: () => explainTarget(issueKey),
+    retry: false,
+  })
+  if (explained.error) {
+    return (
+      <p role="alert" className="text-xs text-error-ink">
+        Could not load this belief: {describeError(explained.error)}
+      </p>
+    )
+  }
+  if (!explained.data) {
+    return <p className="text-xs text-ink-muted">Loading belief provenance…</p>
+  }
+  const ref = explained.data.crmFieldRef
+  return (
+    <BeliefInspector
+      recordId={ref?.recordId}
+      field={ref?.field}
+      initialAssessment={explained.data}
+    />
   )
 }

@@ -340,6 +340,24 @@ export function describeDecisionError(error: unknown): string {
   return describeError(error)
 }
 
+/** Why a draft could not be marked as sent, in words a person would use. */
+export function describeDispatchError(error: unknown): string {
+  if (error instanceof TheoremError) {
+    const code =
+      error.body && typeof error.body === 'object'
+        ? (error.body as { code?: unknown }).code
+        : undefined
+    if (code === 'draft_basis_stale') {
+      return 'This draft used an older value, so it was not marked as sent. Update the draft first.'
+    }
+    if (code === 'draft_grant_revoked') {
+      return 'Access this draft relied on was withdrawn, so it was not marked as sent.'
+    }
+    if (code === 'draft_not_found') return 'This draft no longer exists.'
+  }
+  return describeError(error)
+}
+
 /** What a draft count means after a decision. */
 export function describeDraftsAffected(draftCount: number): string {
   if (draftCount === 0) return 'Saved.'

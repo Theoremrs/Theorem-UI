@@ -1,15 +1,15 @@
 // SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2, §6.1)
 import type { DataMessagePartComponent } from '@assistant-ui/react'
-import { AlertTriangle, History } from 'lucide-react'
+import { History } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/ui/button'
 import {
   ACTIVITY_CATEGORY_LABELS,
   decodeBeliefChangePart,
-  formatStaleDraftAlert,
 } from './belief-model'
-import { BeliefInspector } from './belief-inspector'
+import { IssueBeliefInspector } from './belief-inspector'
+import { StaleDrafts } from './stale-drafts'
 import { RecordLink } from './context-manifest-part'
 import { parseEvidence } from './proposal'
 import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
@@ -54,10 +54,7 @@ function BeliefChangeActions({
       </div>
       {inspecting && (
         <div className="pt-1">
-          <BeliefInspector
-            recordId={parsedRef?.recordId ?? (entry.subjectId || undefined)}
-            field={entry.predicate || undefined}
-          />
+          <IssueBeliefInspector issueKey={entry.issueKey} />
         </div>
       )}
     </>
@@ -66,8 +63,6 @@ function BeliefChangeActions({
 
 export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
   const [inspecting, setInspecting] = useState(false)
-  const staleAlert = formatStaleDraftAlert(entry.staleDraftIds)
-
   return (
     <section
       aria-label={`Belief change: ${ACTIVITY_CATEGORY_LABELS[entry.category]}`}
@@ -92,15 +87,7 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
           <span>{entry.affectedCount} affected</span>
         )}
       </div>
-      {staleAlert && (
-        <p
-          role="alert"
-          className="flex items-center gap-1.5 font-medium text-ochre-ink"
-        >
-          <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
-          {staleAlert} ({entry.staleDraftIds.join(', ')})
-        </p>
-      )}
+      <StaleDrafts draftIds={entry.staleDraftIds} />
       <BeliefChangeActions
         entry={entry}
         inspecting={inspecting}
