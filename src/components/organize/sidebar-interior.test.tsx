@@ -441,7 +441,7 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
     )
     expect(activeThreadLink).not.toBeNull()
     expect(activeThreadLink!.className).toContain('w-full')
-    expect(activeThreadLink!.className).toContain('ps-1')
+    expect(activeThreadLink!.className).toContain('ps-2')
     const actionsSlot = activeThreadLink!.parentElement?.querySelector(
       '[data-slot="thread-row-actions"]',
     )
@@ -592,4 +592,128 @@ describe('Sidebar interior search & lifecycle (N-02, N-03, AC-15, AC-16)', () =>
         ?.getAttribute('data-sidebar-tracking'),
     ).toBe('normal')
   })
+
+  test('idle thread rows collapse empty status and provider placeholders so leading icons left-align cleanly', async () => {
+    const { DEFAULT_SIDEBAR_ROW_LAYOUT } = await import(
+      '@/lib/theorem/thread-row-layout'
+    )
+    const { ComposableThreadRowContent } = await import('./thread-row-bands')
+
+    // Idle thread with provider: no empty [data-slot="thread-status"] spacer before <ModelMark>.
+    const idleWithVendor = await render(
+      <ComposableThreadRowContent
+        variant="folder"
+        layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+        data={{
+          title: 'Idle chat with provider',
+          providerVendor: 'deepseek',
+          modelLabel: 'DeepSeek V4',
+          status: null,
+        }}
+      />,
+    )
+    expect(
+      idleWithVendor.container.querySelector('[data-slot="thread-status"]'),
+    ).toBeNull()
+    expect(
+      idleWithVendor.container.querySelector('[data-model-mark="deepseek"]'),
+    ).not.toBeNull()
+    expect(
+      idleWithVendor.container.querySelector('[data-row-band="start"]')
+        ?.childElementCount,
+    ).toBe(1)
+    await cleanup()
+
+    // Idle thread without provider: entire start lane omits so no phantom gap precedes title.
+    const idleBare = await render(
+      <ComposableThreadRowContent
+        variant="folder"
+        layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+        data={{
+          title: 'Brand new thread',
+          status: null,
+        }}
+      />,
+    )
+    expect(
+      idleBare.container.querySelector('[data-row-band="start"]'),
+    ).toBeNull()
+    await cleanup()
+
+    // Active thread statuses still render [data-slot="thread-status"].
+    for (const status of [
+      { kind: 'working' as const, label: 'Working' },
+      { kind: 'input' as const, label: 'Input' },
+      { kind: 'done' as const, label: 'Done' },
+      { kind: 'failed' as const, label: 'Failed' },
+      { kind: 'scheduled' as const, label: 'Tomorrow' },
+    ]) {
+      const active = await render(
+        <ComposableThreadRowContent
+          variant="folder"
+          layout={DEFAULT_SIDEBAR_ROW_LAYOUT}
+          data={{
+            title: `Thread ${status.kind}`,
+            providerVendor: 'openai',
+            status,
+          }}
+        />,
+      )
+      const mark = active.container.querySelector('[data-slot="thread-status"]')
+      expect(mark).not.toBeNull()
+      expect(mark!.getAttribute('data-status')).toBe(status.kind)
+      await cleanup()
+    }
+  })
+
+  test('OrganizedPanel left-aligns thread rows with project/unfiled headers and omits stat counts and New thread button from ChatContextHeader', async () => {
+    const { container, router } = await renderPanel()
+
+    // 1. Thread rows align with ProjectNode (px-2) and No project (px-2), while nested forks keep ps-6.
+    const projectLink = container.querySelector<HTMLElement>(
+      'a[href="/projects/project-theorem"]',
+    )!
+    expect(projectLink.className).toContain('px-2')
+    const noProjectTrigger = container.querySelector<HTMLElement>(
+      'button[aria-label*="unfiled sessions"]',
+    )!
+    expect(noProjectTrigger.className).toContain('px-2')
+    const topThreadLink = container.querySelector<HTMLElement>(
+      '#project-tree-project-theorem a[href="/c/thread-app-gallery"]',
+    )!
+    expect(topThreadLink.className).toContain('ps-2')
+
+    // 2. Open-thread ChatContextHeader has no <dl> stat box and no New thread button (keeping Pin & Search's New thread icon).
+    const header = container.querySelector<HTMLElement>(
+      '[data-slot="context-header"]',
+    )!
+    expect(header).not.toBeNull()
+    expect(header.className).toContain('px-3.5')
+    expect(header.querySelector('dl')).toBeNull()
+    expect(
+      [...header.querySelectorAll('button')].some(
+        (b) => b.textContent.trim() === 'New thread',
+      ),
+    ).toBe(false)
+    expect(
+      container.querySelector('[data-slot="sidebar-new-thread"]'),
+    ).not.toBeNull()
+
+    // 3. Project/Chats ChatContextHeader on `/` also renders without <dl> Threads/Outputs box or red New thread button.
+    await act(async () => {
+      await router.navigate({ to: '/' })
+    })
+    const projectHeader = container.querySelector<HTMLElement>(
+      '[data-slot="context-header"]',
+    )!
+    expect(projectHeader).not.toBeNull()
+    expect(projectHeader.className).toContain('px-3.5')
+    expect(projectHeader.querySelector('dl')).toBeNull()
+    expect(projectHeader.textContent).not.toContain('Outputs')
+    expect(
+      [...projectHeader.querySelectorAll('button')].some(
+        (b) => b.textContent.trim() === 'New thread',
+      ),
+    ).toBe(false)
+  }, 20_000)
 })
