@@ -20,6 +20,11 @@ export class NativeToolError extends Error {
   }
 }
 
+/** The server has no tool by this name, so no retry or new input will help. */
+export const isMissingTool = (error: unknown): boolean =>
+  error instanceof NativeToolError &&
+  error.message === `MCP method ${error.tool} is not supported`
+
 type Envelope = {
   ok?: boolean
   isError?: boolean
