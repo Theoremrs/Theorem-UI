@@ -63,7 +63,7 @@ import { CompareFace } from './compare-node'
 import {
   ImageRoleEditor,
   IncomingRoleSummary,
-  resolveConnectedImageWires,
+  resolveConnectedImages,
 } from './image-role-editor'
 import { InputSurface } from './input-surface'
 import { ModelStand } from './model-stand'
@@ -563,32 +563,47 @@ function StepFace({
       if (wire.to.node === nodeId) handles.add(targetHandleOf(wire, spec))
     return handles
   }, [patch?.wires, nodeId, spec])
-  const connectedImages = useMemo(() => {
-    if (!patch || !spec) return []
+  const resolvedImages = useMemo(() => {
+    if (!patch || !spec) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
     const showEditor =
       hasImageRolePorts(spec) ||
       spec.id === 'generate.image' ||
       spec.hints?.model_capability === 'image_generate'
-    if (!showEditor) return []
-    return resolveConnectedImageWires({
+    if (!showEditor) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
+    return resolveConnectedImages({
       patch,
       status: allStatus,
-      nodeId,
+      node,
       spec,
       specFor: (op) => store.getState().specFor(op),
     })
-  }, [patch, allStatus, nodeId, spec, store])
-  const connectedImageWireIds = useMemo(
-    () => new Set(connectedImages.map((entry) => entry.wire.id)),
-    [connectedImages],
-  )
-  const totalConnectedImages = connectedImages.reduce(
-    (sum, entry) => sum + entry.imageCount,
-    0,
-  )
+  }, [patch, allStatus, node, spec, store])
+  const connectedImageWireIds = resolvedImages.wireIds
+  const totalConnectedImages = resolvedImages.active.length
+  const totalConnectedWithExcluded =
+    resolvedImages.active.length + resolvedImages.excluded.length
+  const modelImageCount =
+    node.params?.mode === 'batch'
+      ? Math.min(1, resolvedImages.distinctActiveAssetCount)
+      : resolvedImages.distinctActiveAssetCount
   // Hide raw `mode` select when ImageRoleEditor renders the rich SegmentedControl.
   const hideModeWidget =
-    hasImageRolePorts(spec) && totalConnectedImages >= 2
+    hasImageRolePorts(spec) &&
+    (totalConnectedImages >= 2 || totalConnectedWithExcluded >= 2)
   // Closed, a block shows what it needs to be used; a setting driven by a wire stays
   // in view so the wire has somewhere to land.
   const shown = (
@@ -661,7 +676,7 @@ function StepFace({
       if (firstImg.body.at === 'ref')
         return assetUrl(firstImg.body.uri, { preview: 256 })
     }
-    return connectedImages[0]?.thumbnailUrl
+    return resolvedImages.active[0]?.thumbnailUrl
   })()
   const activeModelName =
     typeof node.params?.model === 'string' && node.params.model
@@ -879,7 +894,7 @@ function StepFace({
                     bare={!open}
                     spec={spec}
                     params={node.params}
-                    connectedImageCount={totalConnectedImages}
+                    connectedImageCount={modelImageCount}
                     onChange={(value) => setParam(field.name, value)}
                     onSetParam={setParam}
                   />
@@ -893,7 +908,7 @@ function StepFace({
       {(zoomTier === 'working' || zoomTier === 'focused') &&
         spec &&
         !isCompare &&
-        connectedImages.length > 0 && (
+        totalConnectedWithExcluded > 0 && (
           <ImageRoleEditor node={node} spec={spec} />
         )}
 

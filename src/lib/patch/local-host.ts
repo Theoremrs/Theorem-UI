@@ -574,6 +574,16 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
       )
     }
 
+    const sourcePort = nodeSpec.inputs.find(
+      (candidate) => !candidate.many && candidate.role === 'source',
+    )
+    const refPort = nodeSpec.inputs.find(
+      (candidate) =>
+        candidate.many &&
+        (candidate.role === 'reference' || candidate.name === 'references'),
+    )
+    let sourceAutoPlaced = false
+
     for (const wire of wires) {
       const sourceNode = patch.nodes.find(
         (candidate) => candidate.id === wire.from.node,
@@ -601,9 +611,53 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
             items[0].body.at === 'ref' ? items[0].body.uri : items[0].body.value
         continue
       }
+      const isExplicitSource = Boolean(
+        sourcePort &&
+          (toPort === sourcePort.name || wire.role === 'source'),
+      )
+      const isAuto = !toPort && !wire.role
       for (const item of items) {
-        const chosen = explicit ?? choosePort(item, wire.role)
-        const landed = chosen ? land(chosen, item) : false
+        let landed = false
+        if (
+          sourcePort &&
+          refPort &&
+          isExplicitSource &&
+          (accepts(sourcePort.kinds, item.kind) || canConvert(sourcePort, item))
+        ) {
+          const heldSource = inputs[sourcePort.name]
+          if (!heldSource || heldSource.length === 0) {
+            landed = land(sourcePort, item)
+            if (landed) sourceAutoPlaced = false
+          } else if (sourceAutoPlaced) {
+            const displaced = heldSource.splice(0, heldSource.length)
+            for (const prior of displaced) {
+              if (!land(refPort, prior)) {
+                unused.push({
+                  wire_id: wire.id,
+                  kind: prior.kind,
+                  count: 1,
+                  reason: 'only the first one is used',
+                })
+              }
+            }
+            landed = land(sourcePort, item)
+            if (landed) sourceAutoPlaced = false
+          } else {
+            landed = land(refPort, item)
+          }
+        } else if (isAuto) {
+          const chosen = choosePort(item, undefined)
+          const placingIntoEmptySource = Boolean(
+            sourcePort &&
+              chosen?.name === sourcePort.name &&
+              (inputs[sourcePort.name]?.length ?? 0) === 0,
+          )
+          landed = chosen ? land(chosen, item) : false
+          if (landed && placingIntoEmptySource) sourceAutoPlaced = true
+        } else {
+          const chosen = explicit ?? choosePort(item, wire.role)
+          landed = chosen ? land(chosen, item) : false
+        }
         if (!landed)
           unused.push({
             wire_id: wire.id,
@@ -616,19 +670,11 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
           })
       }
     }
-    const refPort = nodeSpec.inputs.find(
-      (candidate) =>
-        candidate.many &&
-        (candidate.role === 'reference' || candidate.name === 'references'),
-    )
     for (const input of nodeSpec.inputs) {
       const held = inputs[input.name]
       if (!input.many && held && held.length > 1) {
         const extra = held.slice(1)
         inputs[input.name] = held.slice(0, 1)
-        // Mirror patch_host/models.rs `change_image`: overflow additional images
-        // wired into a single-item `source` port into the `reference` port instead
-        // of silently dropping them.
         if (
           input.role === 'source' &&
           refPort &&
@@ -1193,20 +1239,27 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
           current.get(src),
         )
         const portName = op.spec.outputs[0]?.name ?? 'out'
+        const assetSuffix = request.program_node_id
+          ? `${request.program_run_id}:${request.program_node_id}`
+          : request.program_run_id
+        const adoptedUri = `asset:sha256:${assetSuffix}`
         const adopted: Item = {
           kind: 'image/png',
           body: {
             at: 'ref',
-            uri: `asset:sha256:${request.program_run_id}`,
-            digest: `sha256:${request.program_run_id}`,
+            uri: adoptedUri,
+            digest: `sha256:${assetSuffix}`,
             bytes: 1024,
           },
           meta: {
-            contentUrl: `/api/media/v1/assets/${encodeURIComponent(`asset:sha256:${request.program_run_id}`)}`,
+            contentUrl: `/api/media/v1/assets/${encodeURIComponent(adoptedUri)}`,
             mediaType: 'image/png',
             width: 512,
             height: 512,
             programRunId: request.program_run_id,
+            ...(request.program_node_id
+              ? { programNodeId: request.program_node_id }
+              : {}),
           },
         }
         const outputs: Outputs = { [portName]: [adopted] }

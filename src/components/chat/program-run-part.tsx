@@ -152,12 +152,18 @@ export function ProgramRunCard({
       client.invalidateQueries({ queryKey: programKeys.result(id) }),
   })
   const openOnCanvas = useMutation({
-    mutationFn: () =>
-      materializeProgramRunOnCanvas({
+    mutationFn: async () => {
+      const program =
+        saved.data?.program ??
+        (await loadProgram(part.nodeId)
+          .then((loaded) => loaded.program)
+          .catch(() => undefined))
+      return materializeProgramRunOnCanvas({
         part,
-        program: saved.data?.program,
+        program,
         runResult: result.data,
-      }),
+      })
+    },
     onSuccess: (patchId) => {
       void navigate({ to: '/spaces', search: { patch: patchId } })
     },

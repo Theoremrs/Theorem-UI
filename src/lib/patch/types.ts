@@ -258,6 +258,7 @@ export type PatchRequest =
       patch_id: string
       node_id: string
       program_run_id: string
+      program_node_id?: string
     }
   | { action: 'publish'; patch_id: string }
   | { action: 'unpublish'; patch_id: string }

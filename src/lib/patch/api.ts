@@ -377,10 +377,11 @@ export async function adoptProgramRun(
   nodeId: string,
   programRunId: string,
   send?: PatchTransport,
+  programNodeId?: string,
 ): Promise<PatchView> {
   if (!send)
     return runPatchWrite((bound) =>
-      adoptProgramRun(patchId, nodeId, programRunId, bound),
+      adoptProgramRun(patchId, nodeId, programRunId, bound, programNodeId),
     )
   return answerOf(
     await send({
@@ -388,6 +389,7 @@ export async function adoptProgramRun(
       patch_id: patchId,
       node_id: nodeId,
       program_run_id: programRunId,
+      ...(programNodeId ? { program_node_id: programNodeId } : {}),
     }),
     'patch',
   ).view

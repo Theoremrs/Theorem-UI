@@ -9,7 +9,7 @@
 //
 //   THEOREM_SERVER=<binary>   defaults to ../demo/rustyred-thg-server-8fd304e0
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   mkdirSync,
   mkdtempSync,
@@ -22,16 +22,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 
-/** An image of this script's own: a yellow disc on a green ground. */
-function picture(width, height) {
+/** An image of this script's own: a yellow disc on a green ground, varied slightly per call. */
+function picture(width, height, variant = 0) {
   const rows = Buffer.alloc((width * 3 + 1) * height)
+  const shift = (variant * 29) % 120
+  const disc = [240 - (shift % 60), 200 - (shift % 40), 40 + shift]
+  const ground = [40 + (shift % 50), 120, 90 + (shift % 45)]
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const inside = (x - width / 3) ** 2 + (y - height / 3) ** 2 < 900
-      rows.set(
-        inside ? [240, 200, 40] : [40, 120, 90],
-        y * (width * 3 + 1) + 1 + x * 3,
-      )
+      rows.set(inside ? disc : ground, y * (width * 3 + 1) + 1 + x * 3)
     }
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data])
@@ -53,10 +53,71 @@ function picture(width, height) {
   ])
 }
 
+/** Extract ordered image signatures (dimensions + sha256) and prompt text from an OpenRouter-shaped request body. */
+function inspectProviderRequest(parsed) {
+  const imageDataUrls = []
+  const promptParts = []
+  const collectContent = (content) => {
+    if (typeof content === 'string') {
+      promptParts.push(content)
+      return
+    }
+    if (!Array.isArray(content)) return
+    for (const part of content) {
+      if (!part || typeof part !== 'object') continue
+      if (typeof part.text === 'string') promptParts.push(part.text)
+      const url =
+        typeof part.image_url === 'string'
+          ? part.image_url
+          : typeof part.image_url?.url === 'string'
+            ? part.image_url.url
+            : typeof part.url === 'string'
+              ? part.url
+              : undefined
+      if (url) imageDataUrls.push(url)
+    }
+  }
+  for (const msg of parsed?.messages ?? []) {
+    collectContent(msg?.content)
+  }
+  const imageSignatures = imageDataUrls.map((url) => {
+    const match = /^data:([^;,]+);base64,(.+)$/i.exec(url)
+    if (!match) return { url: url.slice(0, 80) }
+    const buf = Buffer.from(match[2], 'base64')
+    const sha256 = createHash('sha256').update(buf).digest('hex')
+    const isPng =
+      buf.length >= 24 &&
+      buf.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    return {
+      mime: match[1],
+      bytes: buf.length,
+      sha256,
+      ...(isPng
+        ? {
+            width: buf.readUInt32BE(16),
+            height: buf.readUInt32BE(20),
+          }
+        : {}),
+    }
+  })
+  return {
+    model: parsed?.model,
+    imageConfig: parsed?.image_config ?? null,
+    promptText: promptParts.join('\n').trim(),
+    imageDataUrls,
+    imageSignatures,
+  }
+}
+
 /** The stand-in provider. `mode` is how it answers the next request. */
-export const provider = { mode: 'image', requests: 0, held: [] }
-const png = picture(384, 256).toString('base64')
+export const provider = {
+  mode: 'image',
+  requests: 0,
+  held: [],
+  capturedRequests: [],
+}
 export const answerImage = (response, cost) => {
+  const png = picture(384, 256, provider.requests).toString('base64')
   response.writeHead(200, { 'content-type': 'application/json' })
   response.end(
     JSON.stringify({
@@ -74,11 +135,25 @@ export const answerImage = (response, cost) => {
   )
 }
 const listener = createServer((request, response) => {
-  request.resume()
+  const chunks = []
+  request.on('data', (chunk) => chunks.push(chunk))
   request.on('end', () => {
     // An invoice it never has: a cost the answer omits stays unstated.
     if (request.method !== 'POST') return response.writeHead(404).end()
     provider.requests += 1
+    const raw = Buffer.concat(chunks).toString('utf8')
+    let parsed = null
+    try {
+      parsed = raw ? JSON.parse(raw) : null
+    } catch {
+      parsed = null
+    }
+    provider.capturedRequests.push({
+      index: provider.requests,
+      url: request.url,
+      ...inspectProviderRequest(parsed),
+      body: parsed,
+    })
     if (provider.mode === 'hold') return provider.held.push(response)
     if (provider.mode === 'drop') return response.socket.destroy()
     if (provider.mode === 'refuse') {

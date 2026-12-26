@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { cleanup, click, render } from '../../../test/blocks/render'
 import { createLocalHost } from '@/lib/patch/local-host'
-import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
+import { createPatchStore, PatchStoreContext, usePatch } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Item, OperatorSpec, Patch } from '@/lib/patch/types'
 import {
   ImageRoleEditor,
   IncomingRoleSummary,
+  resolveConnectedImages,
 } from './image-role-editor'
+import { BlockInspector } from './block-inspector'
 
 const stores: Array<PatchStore> = []
 
@@ -91,6 +93,19 @@ const THREE_PHOTO_PATCH: Patch = {
   ],
 }
 
+function LiveImageRoleEditor({
+  nodeId,
+  spec,
+}: {
+  nodeId: string
+  spec: OperatorSpec
+}) {
+  const node = usePatch((state) =>
+    state.view?.patch.nodes.find((candidate) => candidate.id === nodeId),
+  )
+  return node ? <ImageRoleEditor node={node} spec={spec} /> : null
+}
+
 async function mountEditor(patch: Patch = THREE_PHOTO_PATCH) {
   const host = createLocalHost({
     delayMs: 0,
@@ -102,17 +117,16 @@ async function mountEditor(patch: Patch = THREE_PHOTO_PATCH) {
   const store = createPatchStore({ send: host.send, pollMs: 0 })
   stores.push(store)
   await store.getState().load(patch.id)
-  const node = store.getState().view!.patch.nodes.find((n) => n.id === 'ed')!
   const view = await render(
     <PatchStoreContext.Provider value={store}>
-      <ImageRoleEditor node={node} spec={EDIT_IMAGE_SPEC} />
+      <LiveImageRoleEditor nodeId="ed" spec={EDIT_IMAGE_SPEC} />
     </PatchStoreContext.Provider>,
   )
   return { host, store, ...view }
 }
 
 describe('MG-P1-02: ImageRoleEditor', () => {
-  test('renders Original and References thumbnails, promotes via set_wire without disconnecting, removes wires, and toggles combined vs batch mode', async () => {
+  test('renders Original and References thumbnails, promotes via image_order without disconnecting, excludes & restores per asset, and toggles combined vs batch mode', async () => {
     const { container, store } = await mountEditor()
 
     // Shows real image thumbnails for all 3 connected inputs
@@ -125,7 +139,7 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     expect(container.textContent).toContain('Original')
     expect(container.textContent).toContain('References')
 
-    // Promote 2nd image (Fabric, w2) to Original via 1-click Make original button
+    // Promote 2nd image (Fabric) to Original via 1-click Make original button
     const promoteFabric = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Make Fabric the original"]',
     )
@@ -133,15 +147,16 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     await click(promoteFabric!)
     await store.getState().settled()
 
-    const wiresAfterPromote = store.getState().view!.patch.wires
-    expect(wiresAfterPromote).toHaveLength(3)
-    const w2 = wiresAfterPromote.find((w) => w.id === 'w2')
-    const w1 = wiresAfterPromote.find((w) => w.id === 'w1')
-    expect(w2?.role).toBe('source')
-    expect(w2?.to.port).toBe('image')
-    expect(w2?.order).toBe(0)
-    expect(w1?.role).toBe('reference')
-    expect(w1?.to.port).toBe('references')
+    // Wires remain untouched; image_order records per-asset order with Fabric first
+    expect(store.getState().view!.patch.wires).toHaveLength(3)
+    expect(
+      store.getState().view!.patch.nodes.find((n) => n.id === 'ed')?.params
+        ?.image_order,
+    ).toEqual([
+      'asset:sha256:fabric',
+      'asset:sha256:chair',
+      'asset:sha256:room',
+    ])
 
     // Mode segmented control appears when 2+ images are connected
     expect(container.textContent).toContain('Combine together')
@@ -157,18 +172,182 @@ describe('MG-P1-02: ImageRoleEditor', () => {
         ?.mode,
     ).toBe('batch')
 
-    // Remove 3rd image disconnects only w3
+    // Remove 3rd image excludes only Room without disconnecting w3, and offers Restore
     const removeRoom = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Disconnect Room"]',
+      'button[aria-label="Remove Room"]',
     )
     expect(removeRoom).not.toBeNull()
     await click(removeRoom!)
-    await waitFor(
-      () => store.getState().view!.patch.wires.length === 2,
-    )
+    await store.getState().settled()
+    expect(store.getState().view!.patch.wires).toHaveLength(3)
     expect(
-      store.getState().view!.patch.wires.some((w) => w.id === 'w3'),
-    ).toBe(false)
+      store.getState().view!.patch.nodes.find((n) => n.id === 'ed')?.params
+        ?.excluded_images,
+    ).toEqual(['asset:sha256:room'])
+    expect(container.textContent).toContain('Excluded (1)')
+
+    const restoreRoom = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restore Room"]',
+    )
+    expect(restoreRoom).not.toBeNull()
+    await click(restoreRoom!)
+    await store.getState().settled()
+    expect(
+      store.getState().view!.patch.nodes.find((n) => n.id === 'ed')?.params
+        ?.excluded_images,
+    ).toEqual([])
+    expect(container.querySelectorAll('[data-slot="image-role-item"]')).toHaveLength(3)
+  })
+
+  test('stacked inputs [A] + [B, C] (2 wires, 3 images): exposes all 3 assets, promotes 2nd stacked photo C, excludes/restores without touching wires or sibling items', async () => {
+    const stackedPatch: Patch = {
+      id: 'p-stacked',
+      title: 'Stacked 1 + 2',
+      nodes: [
+        {
+          id: 'in1',
+          op: 'input',
+          label: 'Main outdoor photo',
+          params: { items: [photo('photoA')] },
+        },
+        {
+          id: 'in2',
+          op: 'input',
+          label: 'Monochrome guides',
+          params: { items: [photo('guide1'), photo('guide2')] },
+        },
+        {
+          id: 'ed',
+          op: 'edit.image',
+          params: { prompt: 'Continue', mode: 'combined' },
+        },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'in2' }, to: { node: 'ed' }, order: 1 },
+      ],
+    }
+
+    const { container, store } = await mountEditor(stackedPatch)
+
+    // All 3 images are visible despite only 2 wires
+    const cards = [...container.querySelectorAll('[data-slot="image-role-item"]')]
+    expect(cards).toHaveLength(3)
+    expect(container.textContent).toContain('3 images')
+    expect(container.textContent).toContain('Main outdoor photo')
+    expect(container.textContent).toContain('guide1.png')
+    expect(container.textContent).toContain('guide2.png')
+    expect(container.textContent).toContain('Monochrome guides (1/2)')
+    expect(container.textContent).toContain('Monochrome guides (2/2)')
+
+    // Promote the 2nd photo inside [B, C] (guide2.png) to Original
+    const promoteGuide2 = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Make guide2.png the original"]',
+    )
+    expect(promoteGuide2).not.toBeNull()
+    await click(promoteGuide2!)
+    await store.getState().settled()
+
+    const patchAfterPromote = store.getState().view!.patch
+    // Both wires & upstream stacked items remain 100% intact
+    expect(patchAfterPromote.wires).toHaveLength(2)
+    expect(
+      (patchAfterPromote.nodes.find((n) => n.id === 'in2')?.params?.items as Array<Item>),
+    ).toHaveLength(2)
+    expect(
+      patchAfterPromote.nodes.find((n) => n.id === 'ed')?.params?.image_order,
+    ).toEqual([
+      'asset:sha256:guide2',
+      'asset:sha256:photoA',
+      'asset:sha256:guide1',
+    ])
+    const originalCard = container.querySelector(
+      '[data-slot="image-role-item"][data-role="source"]',
+    )
+    expect(originalCard?.textContent).toContain('guide2.png')
+
+    // Exclude guide1.png without disconnecting w2 or dropping guide2.png
+    const removeGuide1 = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove guide1.png"]',
+    )
+    expect(removeGuide1).not.toBeNull()
+    await click(removeGuide1!)
+    await store.getState().settled()
+
+    expect(store.getState().view!.patch.wires).toHaveLength(2)
+    expect(container.querySelectorAll('[data-slot="image-role-item"]')).toHaveLength(2)
+    expect(container.textContent).toContain('2 images')
+    expect(container.textContent).toContain('Excluded (1)')
+
+    // Also exclude Main outdoor photo to verify Restore all
+    const removeA = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove Main outdoor photo"]',
+    )
+    await click(removeA!)
+    await store.getState().settled()
+    expect(container.textContent).toContain('Excluded (2)')
+    const restoreAll = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('Restore all'),
+    )
+    expect(restoreAll).toBeDefined()
+    await click(restoreAll!)
+    await store.getState().settled()
+    expect(container.querySelectorAll('[data-slot="image-role-item"]')).toHaveLength(3)
+    expect(container.textContent).toContain('3 images')
+  })
+
+  test('resolveConnectedImages matches explicit-source displacement and preserves pending upstream generators', () => {
+    const genSpec: OperatorSpec = {
+      id: 'generate.image',
+      title: 'Make an image',
+      version: '1',
+      effect: 'generates',
+      inputs: [],
+      outputs: [{ name: 'out', kinds: ['image/*'], required: false, many: true }],
+      params: { type: 'object', properties: {} },
+    }
+    const patch: Patch = {
+      id: 'p-disp',
+      nodes: [
+        { id: 'a', op: 'input', label: 'A', params: { items: [photo('A')] } },
+        {
+          id: 'bc',
+          op: 'input',
+          label: 'BC',
+          params: { items: [photo('B'), photo('C')] },
+        },
+        { id: 'gen', op: 'generate.image', label: 'Upstream Gen' },
+        { id: 'ed', op: 'edit.image', params: {} },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'a' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'bc' },
+          to: { node: 'ed' },
+          role: 'source',
+          order: 1,
+        },
+        { id: 'w3', from: { node: 'gen' }, to: { node: 'ed' }, order: 2 },
+      ],
+    }
+    const resolved = resolveConnectedImages({
+      patch,
+      status: undefined,
+      node: patch.nodes.find((n) => n.id === 'ed')!,
+      spec: EDIT_IMAGE_SPEC,
+      specFor: (op) => (op === 'generate.image' ? genSpec : EDIT_IMAGE_SPEC),
+    })
+    // B displaces auto-placed A, C spills to references, pending gen follows
+    expect(resolved.active.map((e) => e.key)).toEqual([
+      'asset:sha256:B',
+      'asset:sha256:A',
+      'asset:sha256:C',
+      'pending:w3',
+    ])
+    expect(resolved.active[0]?.isOriginal).toBe(true)
+    expect(resolved.active[3]?.isPending).toBe(true)
+    expect(resolved.distinctActiveAssetCount).toBe(4)
   })
 
   test('IncomingRoleSummary displays inferred creative roles for non-image wires', async () => {
@@ -203,5 +382,55 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     )
     expect(container.textContent).toContain('Brief')
     expect(container.textContent).toContain('Instruction')
+  })
+
+  test('BlockInspector hides internal image_order / excluded_images and raw mode select when ImageRoleEditor is shown', async () => {
+    const specWithInternal: OperatorSpec = {
+      ...EDIT_IMAGE_SPEC,
+      params: {
+        type: 'object',
+        properties: {
+          ...EDIT_IMAGE_SPEC.params.properties,
+          image_order: { type: 'array', items: { type: 'string' } },
+          excluded_images: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    }
+    const patchWithParams: Patch = {
+      ...THREE_PHOTO_PATCH,
+      nodes: THREE_PHOTO_PATCH.nodes.map((n) =>
+        n.id === 'ed'
+          ? {
+              ...n,
+              params: {
+                ...n.params,
+                image_order: ['asset:sha256:fabric', 'asset:sha256:chair'],
+                excluded_images: ['asset:sha256:room'],
+              },
+            }
+          : n,
+      ),
+    }
+    const host = createLocalHost({
+      delayMs: 0,
+      operators: [
+        { spec: specWithInternal, run: () => ({ out: [photo('out')] }) },
+      ],
+    })
+    host.seed(patchWithParams)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load(patchWithParams.id)
+
+    const { container } = await render(
+      <PatchStoreContext.Provider value={store}>
+        <BlockInspector nodeId="ed" onClose={() => {}} />
+      </PatchStoreContext.Provider>,
+    )
+
+    expect(container.querySelector('[data-slot="image-role-editor"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Image order')
+    expect(container.textContent).not.toContain('Excluded images')
+    expect(container.querySelectorAll('select')).toHaveLength(0)
   })
 })

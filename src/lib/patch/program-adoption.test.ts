@@ -52,6 +52,22 @@ describe('MG-P0-03: patch program_run pending state, adoption, recovery & pollin
       node_id: 'edit',
       program_run_id: 'prog-run-1',
     })
+
+    const scoped = await adoptProgramRun(
+      'p-media',
+      'edit',
+      'prog-run-2',
+      host.send,
+      'edit-0',
+    )
+    expect(scoped.status.edit?.freshness).toBe('current')
+    expect(host.requests.at(-1)).toEqual({
+      action: 'adopt_program_run',
+      patch_id: 'p-media',
+      node_id: 'edit',
+      program_run_id: 'prog-run-2',
+      program_node_id: 'edit-0',
+    })
   })
 
   test('captures pending program_run from NodeRun.detail, persists across reload, and continues downstream after adoption', async () => {

@@ -86,6 +86,7 @@ export type PatchState = {
   adoptProgramRun: (
     nodeId: string,
     programRunId: string,
+    programNodeId?: string,
   ) => Promise<PatchView | undefined>
   /** Preview a recorded output snapshot on a block without losing current history. */
   previewHistoryEntry: (nodeId: string, entryId: string) => void
@@ -1126,7 +1127,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         set({ pendingPrograms: next })
       },
 
-      async adoptProgramRun(nodeId, programRunId) {
+      async adoptProgramRun(nodeId, programRunId, programNodeId) {
         const opened = generation
         const { patchId } = get()
         if (!patchId || disposed || get().loading) return undefined
@@ -1141,6 +1142,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               patch_id: patchId,
               node_id: nodeId,
               program_run_id: programRunId,
+              ...(programNodeId ? { program_node_id: programNodeId } : {}),
             }),
             'patch',
           ).view

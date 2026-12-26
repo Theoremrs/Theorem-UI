@@ -245,4 +245,138 @@ describe('MG-P1-02: local-host routing parity & compare built-in', () => {
     ])
     expect(statusB.run.report?.nodes.ed?.unused ?? []).toEqual([])
   })
+
+  test('stacked inputs [A] + [B, C], grouped-first [B, C] + [A], and explicit source displacing auto-placed source', async () => {
+    let seenInputs: Record<string, Array<Item>> = {}
+    const host = createLocalHost({
+      delayMs: 0,
+      operators: [
+        {
+          spec: EDIT_IMAGE_SPEC,
+          run: ({ inputs }) => {
+            seenInputs = inputs
+            return { out: [img('result')] }
+          },
+        },
+      ],
+    })
+
+    const runEdit = async (patch: Patch) => {
+      seenInputs = {}
+      host.seed(patch)
+      const runAns = await host.send({
+        action: 'run',
+        patch_id: patch.id,
+        target: { target: 'node', node_id: 'ed' },
+        force: 'all',
+      })
+      if (runAns.result !== 'run') throw new Error('expected run')
+      await new Promise((r) => setTimeout(r, 10))
+      const status = await host.send({
+        action: 'run_status',
+        run_id: runAns.run.run_id,
+      })
+      if (status.result !== 'run') throw new Error('expected run_status')
+      return status.run.report?.nodes.ed
+    }
+
+    // 1) [A] (auto) + [B, C] (auto)
+    const r1 = await runEdit({
+      id: 'p-stack-1',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('A')] } },
+        { id: 'in2', op: 'input', params: { items: [img('B'), img('C')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'in2' }, to: { node: 'ed' }, order: 1 },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:A' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+      { at: 'ref', uri: 'asset:sha256:C' },
+    ])
+    expect(r1?.unused ?? []).toEqual([])
+
+    // 2) Grouped-first [B, C] (auto) + [A] (auto)
+    const r2 = await runEdit({
+      id: 'p-stack-2',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('B'), img('C')] } },
+        { id: 'in2', op: 'input', params: { items: [img('A')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'in2' }, to: { node: 'ed' }, order: 1 },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:C' },
+      { at: 'ref', uri: 'asset:sha256:A' },
+    ])
+    expect(r2?.unused ?? []).toEqual([])
+
+    // 3) [A] (auto) + [B, C] (explicit source via role) -> B displaces A into references, C spills to references
+    const r3 = await runEdit({
+      id: 'p-stack-3',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('A')] } },
+        { id: 'in2', op: 'input', params: { items: [img('B'), img('C')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'in2' },
+          to: { node: 'ed' },
+          role: 'source',
+          order: 1,
+        },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:A' },
+      { at: 'ref', uri: 'asset:sha256:C' },
+    ])
+    expect(r3?.unused ?? []).toEqual([])
+
+    // 4) [A] (auto) + [B, C] (explicit to.port = 'image') -> B displaces A, C spills
+    const r4 = await runEdit({
+      id: 'p-stack-4',
+      nodes: [
+        { id: 'in1', op: 'input', params: { items: [img('A')] } },
+        { id: 'in2', op: 'input', params: { items: [img('B'), img('C')] } },
+        { id: 'ed', op: 'edit.image', params: { prompt: 'Continue' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        {
+          id: 'w2',
+          from: { node: 'in2' },
+          to: { node: 'ed', port: 'image' },
+          order: 1,
+        },
+      ],
+    })
+    expect(seenInputs.image?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:B' },
+    ])
+    expect(seenInputs.references?.map((i) => i.body)).toEqual([
+      { at: 'ref', uri: 'asset:sha256:A' },
+      { at: 'ref', uri: 'asset:sha256:C' },
+    ])
+    expect(r4?.unused ?? []).toEqual([])
+  })
 })

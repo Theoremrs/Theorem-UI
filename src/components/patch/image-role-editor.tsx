@@ -1,7 +1,10 @@
 // SOURCING: @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, coss SegmentedControl /
-// Badge / Menu, ui Button, lib/patch/assets (thumbnail URLs), and lib/patch/role
-// (inferred creative roles). Lets users see, drag-reorder, promote to Original, remove,
-// and switch Combine together vs Edit independently without disconnecting wires.
+// Badge / Menu, ui Button, lib/patch/assets (thumbnail URLs), lib/patch/kinds (itemName),
+// and lib/patch/role (inferred creative roles). Lets users inspect every connected image
+// per-asset (including multiple images stacked in one input block), drag-reorder, promote
+// any image to Original via `image_order`, exclude/restore individual images via
+// `excluded_images` without disconnecting wires, and switch Combine together vs Edit
+// independently.
 import {
   DndContext,
   KeyboardSensor,
@@ -19,7 +22,13 @@ import {
   useSortable,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowUpLeft, GripVertical, Image as ImageIcon, X } from 'lucide-react'
+import {
+  ArrowUpLeft,
+  GripVertical,
+  Image as ImageIcon,
+  RotateCcw,
+  X,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import {
@@ -35,24 +44,47 @@ import {
 import { Button } from '@/components/ui/button'
 import { assetUrl } from '@/lib/patch/assets'
 import { outputKinds } from '@/lib/patch/connect'
-import { itemsOf } from '@/lib/patch/kinds'
+import { itemName, itemsOf } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
-import {
-  hasImageRolePorts,
-  inferConnectionRole,
-} from '@/lib/patch/role'
+import { hasImageRolePorts, inferConnectionRole } from '@/lib/patch/role'
 import type { ConnectionRoleChoice } from '@/lib/patch/role'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
   Item,
+  JsonValue,
   Node,
   NodeStatus,
   OperatorSpec,
   Patch,
-  PatchEdit,
   Wire,
 } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
+
+export type ConnectedImageAsset = {
+  /** Deterministic occurrence key matching `patch_host/models.rs` (`uri` or `${uri}#${count}` or `pending:${wire.id}`). */
+  key: string
+  /** Base ref URI when item is a stored ref. */
+  uri?: string
+  wire: Wire
+  sourceNodeId: string
+  blockName: string
+  /** Primary human-readable label for this specific image. */
+  displayName: string
+  /** Stack caption such as `Monochrome guides (2/2)` when a wire holds multiple images. */
+  sourceCaption?: string
+  indexInWire: number
+  itemsInWire: number
+  thumbnailUrl?: string
+  isOriginal: boolean
+  isPending: boolean
+}
+
+export type ResolvedConnectedImages = {
+  active: Array<ConnectedImageAsset>
+  excluded: Array<ConnectedImageAsset>
+  wireIds: Set<string>
+  distinctActiveAssetCount: number
+}
 
 export type ConnectedImageWire = {
   wire: Wire
@@ -87,26 +119,66 @@ function itemsFromUpstream(
   return itemsOf(fromNode.params?.items)
 }
 
-/** Resolve all image-carrying wires feeding `nodeId`, ordered with Original first, then References. */
-export function resolveConnectedImageWires(args: {
+function stringListParam(value: JsonValue | undefined): Array<string> {
+  if (!Array.isArray(value)) return []
+  return value.filter((entry): entry is string => typeof entry === 'string')
+}
+
+function cleanItemLabel(item: Item): string | undefined {
+  const metaName = item.meta?.name
+  if (typeof metaName === 'string' && metaName.trim()) return metaName.trim()
+  const raw = itemName(item).trim()
+  if (
+    !raw ||
+    raw === 'image' ||
+    raw.startsWith('asset:sha256:') ||
+    raw.startsWith('data:')
+  ) {
+    return undefined
+  }
+  return raw
+}
+
+type RawImageCandidate = {
+  wire: Wire
+  sourceNodeId: string
+  blockName: string
+  displayName: string
+  sourceCaption?: string
+  indexInWire: number
+  itemsInWire: number
+  thumbnailUrl?: string
+  item?: Item
+  isPending: boolean
+}
+
+/**
+ * Resolve every connected image per-asset for `node`, mirroring `route.rs` explicit-source
+ * displacement and overflow plus `patch_host/models.rs` `excluded_images` and `image_order`.
+ */
+export function resolveConnectedImages(args: {
   patch: Patch
   status: Record<string, NodeStatus> | undefined
-  nodeId: string
+  node: Node
   spec: OperatorSpec | undefined
   specFor: (op: string) => OperatorSpec | undefined
-}): Array<ConnectedImageWire> {
-  const { patch, status, nodeId, spec, specFor } = args
-  const sourcePort =
-    spec?.inputs.find((p) => p.role === 'source')?.name ?? 'image'
-  const refPort =
-    spec?.inputs.find((p) => p.role === 'reference')?.name ?? 'references'
+}): ResolvedConnectedImages {
+  const { patch, status, node, spec, specFor } = args
+  const sourcePort = spec?.inputs.find((p) => !p.many && p.role === 'source')
+  const refPort = spec?.inputs.find(
+    (p) => p.many && (p.role === 'reference' || p.name === 'references'),
+  )
   const supportsSource = hasImageRolePorts(spec)
 
   const wires = patch.wires
-    .filter((wire) => wire.to.node === nodeId)
+    .filter((wire) => wire.to.node === node.id)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
 
-  const entries: Array<ConnectedImageWire> = []
+  const wireIds = new Set<string>()
+  const sourceBucket: Array<RawImageCandidate> = []
+  const refBucket: Array<RawImageCandidate> = []
+  let sourceAutoPlaced = false
+
   for (const wire of wires) {
     const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
     if (!fromNode) continue
@@ -124,54 +196,206 @@ export function resolveConnectedImageWires(args: {
       kinds.some((k) => k.toLowerCase().startsWith('image/')) ||
       wire.role === 'source' ||
       wire.role === 'reference' ||
-      wire.to.port === sourcePort ||
-      wire.to.port === refPort
+      (sourcePort !== undefined && wire.to.port === sourcePort.name) ||
+      (refPort !== undefined && wire.to.port === refPort.name)
     if (!isImageWire) continue
 
-    const thumb = imageItems.map(thumbnailForItem).find(Boolean)
-    const label = nodeName(patch, fromNode, fromSpec?.title ?? fromNode.op)
-    const explicitSource =
-      supportsSource &&
-      (wire.role === 'source' || (!wire.role && wire.to.port === sourcePort))
-    entries.push({
-      wire,
-      sourceNodeId: fromNode.id,
-      sourceName: label,
-      thumbnailUrl: thumb,
-      imageCount: Math.max(1, imageItems.length),
-      isOriginal: explicitSource,
-    })
+    wireIds.add(wire.id)
+    const blockName = nodeName(patch, fromNode, fromSpec?.title ?? fromNode.op)
+    const hasExplicitBlockLabel = Boolean(fromNode.label?.trim())
+
+    const candidates: Array<RawImageCandidate> = []
+    if (imageItems.length > 0) {
+      const itemsInWire = imageItems.length
+      const rawLabels = imageItems.map(cleanItemLabel)
+      const labelCounts = new Map<string, number>()
+      for (const lbl of rawLabels) {
+        if (lbl) labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1)
+      }
+      for (let indexInWire = 0; indexInWire < itemsInWire; indexInWire++) {
+        const item = imageItems[indexInWire]!
+        const itemLbl = rawLabels[indexInWire]
+        let displayName: string
+        if (itemsInWire === 1) {
+          displayName = hasExplicitBlockLabel
+            ? blockName
+            : (itemLbl ?? blockName)
+        } else if (itemLbl) {
+          displayName =
+            (labelCounts.get(itemLbl) ?? 0) > 1
+              ? `${itemLbl} #${indexInWire + 1}`
+              : itemLbl
+        } else {
+          displayName = `${blockName} #${indexInWire + 1}`
+        }
+        const sourceCaption =
+          itemsInWire > 1 && displayName !== blockName
+            ? `${blockName} (${indexInWire + 1}/${itemsInWire})`
+            : undefined
+        candidates.push({
+          wire,
+          sourceNodeId: fromNode.id,
+          blockName,
+          displayName,
+          sourceCaption,
+          indexInWire,
+          itemsInWire,
+          thumbnailUrl: thumbnailForItem(item),
+          item,
+          isPending: false,
+        })
+      }
+    } else {
+      // Upstream generator (or explicit missing source input) hasn't produced items yet.
+      candidates.push({
+        wire,
+        sourceNodeId: fromNode.id,
+        blockName,
+        displayName: blockName,
+        indexInWire: 0,
+        itemsInWire: 1,
+        isPending: true,
+      })
+    }
+
+    if (!supportsSource) {
+      refBucket.push(...candidates)
+      continue
+    }
+
+    const toPort = wire.to.port ?? ''
+    const isExplicitSource = Boolean(
+      (sourcePort && toPort === sourcePort.name) || wire.role === 'source',
+    )
+    const isExplicitRef = Boolean(
+      (refPort && toPort === refPort.name) || wire.role === 'reference',
+    )
+
+    for (const candidate of candidates) {
+      if (isExplicitSource) {
+        if (sourceBucket.length === 0) {
+          sourceBucket.push(candidate)
+          sourceAutoPlaced = false
+        } else if (sourceAutoPlaced) {
+          refBucket.push(sourceBucket.pop()!)
+          sourceBucket.push(candidate)
+          sourceAutoPlaced = false
+        } else {
+          refBucket.push(candidate)
+        }
+      } else if (isExplicitRef) {
+        refBucket.push(candidate)
+      } else {
+        if (sourceBucket.length === 0) {
+          sourceBucket.push(candidate)
+          sourceAutoPlaced = true
+        } else {
+          refBucket.push(candidate)
+        }
+      }
+    }
   }
 
-  if (supportsSource && entries.length > 0) {
-    const originalIndex = entries.findIndex((entry) => entry.isOriginal)
-    if (originalIndex > 0) {
-      const [promoted] = entries.splice(originalIndex, 1)
-      entries.unshift(promoted!)
-    } else if (originalIndex === -1) {
-      entries[0] = { ...entries[0]!, isOriginal: true }
+  const baseline = [...sourceBucket, ...refBucket]
+  const seenCounts = new Map<string, number>()
+  const keyed: Array<ConnectedImageAsset> = baseline.map((candidate) => {
+    let key: string
+    let uri: string | undefined
+    if (candidate.isPending || !candidate.item) {
+      key = `pending:${candidate.wire.id}`
+    } else {
+      const base =
+        candidate.item.body.at === 'ref'
+          ? candidate.item.body.uri
+          : `inline:${JSON.stringify(candidate.item.body.value)}`
+      uri = candidate.item.body.at === 'ref' ? candidate.item.body.uri : undefined
+      const count = (seenCounts.get(base) ?? 0) + 1
+      seenCounts.set(base, count)
+      key = count === 1 ? base : `${base}#${count}`
     }
-    return entries.map((entry, idx) => ({ ...entry, isOriginal: idx === 0 }))
+    return {
+      key,
+      uri,
+      wire: candidate.wire,
+      sourceNodeId: candidate.sourceNodeId,
+      blockName: candidate.blockName,
+      displayName: candidate.displayName,
+      sourceCaption: candidate.sourceCaption,
+      indexInWire: candidate.indexInWire,
+      itemsInWire: candidate.itemsInWire,
+      thumbnailUrl: candidate.thumbnailUrl,
+      isOriginal: false,
+      isPending: candidate.isPending,
+    }
+  })
+
+  const excludedSet = new Set(stringListParam(node.params?.excluded_images))
+  const activeUnsorted: Array<ConnectedImageAsset> = []
+  const excluded: Array<ConnectedImageAsset> = []
+  for (const entry of keyed) {
+    if (excludedSet.has(entry.key)) excluded.push(entry)
+    else activeUnsorted.push(entry)
   }
-  return entries.map((entry) => ({ ...entry, isOriginal: false }))
+
+  const orderIndex = new Map<string, number>()
+  for (const key of stringListParam(node.params?.image_order)) {
+    if (!orderIndex.has(key)) orderIndex.set(key, orderIndex.size)
+  }
+  const ordered = activeUnsorted
+    .filter((entry) => orderIndex.has(entry.key))
+    .sort((a, b) => orderIndex.get(a.key)! - orderIndex.get(b.key)!)
+  const rest = activeUnsorted.filter((entry) => !orderIndex.has(entry.key))
+  const active = [...ordered, ...rest].map((entry, idx) => ({
+    ...entry,
+    isOriginal: supportsSource && idx === 0,
+  }))
+
+  const distinctActiveAssetCount = new Set(
+    active.map((entry) => entry.uri ?? entry.key),
+  ).size
+
+  return {
+    active,
+    excluded,
+    wireIds,
+    distinctActiveAssetCount,
+  }
 }
 
-function reorderImageWireEdits(
-  ordered: ReadonlyArray<ConnectedImageWire>,
-  spec: OperatorSpec,
-): Array<PatchEdit> {
-  const supportsSource = hasImageRolePorts(spec)
-  const sourcePort =
-    spec.inputs.find((p) => p.role === 'source')?.name ?? 'image'
-  const refPort =
-    spec.inputs.find((p) => p.role === 'reference')?.name ?? 'references'
-  return ordered.map((entry, index): PatchEdit => ({
-    edit: 'set_wire',
-    wire_id: entry.wire.id,
-    to_port: supportsSource && index === 0 ? sourcePort : refPort,
-    role: supportsSource && index === 0 ? 'source' : 'reference',
-    order: index,
-  }))
+/** Compatibility helper returning one entry per connected image wire in resolved order. */
+export function resolveConnectedImageWires(args: {
+  patch: Patch
+  status: Record<string, NodeStatus> | undefined
+  nodeId: string
+  spec: OperatorSpec | undefined
+  specFor: (op: string) => OperatorSpec | undefined
+}): Array<ConnectedImageWire> {
+  const node = args.patch.nodes.find((n) => n.id === args.nodeId)
+  if (!node) return []
+  const resolved = resolveConnectedImages({
+    patch: args.patch,
+    status: args.status,
+    node,
+    spec: args.spec,
+    specFor: args.specFor,
+  })
+  const byWire = new Map<string, ConnectedImageWire>()
+  for (const entry of resolved.active) {
+    const existing = byWire.get(entry.wire.id)
+    if (existing) {
+      existing.imageCount += 1
+    } else {
+      byWire.set(entry.wire.id, {
+        wire: entry.wire,
+        sourceNodeId: entry.sourceNodeId,
+        sourceName: entry.blockName,
+        thumbnailUrl: entry.thumbnailUrl,
+        imageCount: 1,
+        isOriginal: entry.isOriginal,
+      })
+    }
+  }
+  return [...byWire.values()]
 }
 
 function SortableThumbCard({
@@ -181,7 +405,7 @@ function SortableThumbCard({
   onPromote,
   onRemove,
 }: {
-  entry: ConnectedImageWire
+  entry: ConnectedImageAsset
   index: number
   canPromote: boolean
   onPromote: () => void
@@ -194,7 +418,7 @@ function SortableThumbCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: entry.wire.id })
+  } = useSortable({ id: entry.key })
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -208,6 +432,7 @@ function SortableThumbCard({
       data-slot="image-role-item"
       data-role={entry.isOriginal ? 'source' : 'reference'}
       data-wire-id={entry.wire.id}
+      data-asset-key={entry.key}
       className={cn(
         'group/thumb relative flex w-28 shrink-0 flex-col gap-1 rounded-md border border-separator bg-sheet p-1',
         entry.isOriginal && 'border-focus/80',
@@ -218,7 +443,7 @@ function SortableThumbCard({
         {entry.thumbnailUrl ? (
           <img
             src={entry.thumbnailUrl}
-            alt={entry.sourceName}
+            alt={entry.displayName}
             loading="lazy"
             className="h-full w-full object-cover"
           />
@@ -229,8 +454,9 @@ function SortableThumbCard({
         )}
         <button
           type="button"
-          aria-label={`Reorder ${entry.sourceName} (position ${index + 1})`}
+          aria-label={`Reorder ${entry.displayName} (position ${index + 1})`}
           title="Drag or press Space and arrows to reorder"
+          style={{ WebkitUserSelect: 'none' }}
           className="nodrag absolute top-0.5 left-0.5 inline-flex size-8 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
           {...attributes}
           {...listeners}
@@ -239,8 +465,8 @@ function SortableThumbCard({
         </button>
         <button
           type="button"
-          aria-label={`Disconnect ${entry.sourceName}`}
-          title={`Remove ${entry.sourceName}`}
+          aria-label={`Remove ${entry.displayName}`}
+          title={`Remove ${entry.displayName} from this block`}
           onClick={onRemove}
           className="nodrag absolute top-0.5 right-0.5 inline-flex size-8 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
         >
@@ -250,10 +476,18 @@ function SortableThumbCard({
       <div className="flex min-w-0 flex-col gap-0.5">
         <span
           className="truncate text-[10.5px] font-medium text-ink"
-          title={entry.sourceName}
+          title={entry.displayName}
         >
-          {entry.sourceName}
+          {entry.displayName}
         </span>
+        {entry.sourceCaption && (
+          <span
+            className="truncate text-[9.5px] text-ink-faint"
+            title={entry.sourceCaption}
+          >
+            {entry.sourceCaption}
+          </span>
+        )}
         {entry.isOriginal ? (
           <Badge size="sm" variant="info" className="w-fit text-[9.5px]">
             Original
@@ -263,12 +497,12 @@ function SortableThumbCard({
             type="button"
             size="xs"
             variant="ghost"
-            aria-label={`Make ${entry.sourceName} the original`}
+            aria-label={`Make ${entry.displayName} the original`}
             title="Make original"
             onClick={onPromote}
-            className="min-h-8 w-full justify-start gap-1 px-3 text-[10.5px] text-ink-muted hover:text-ink"
+            className="min-h-8 w-full justify-start gap-1 px-2 text-[10.5px] text-ink-muted hover:text-ink"
           >
-            <ArrowUpLeft aria-hidden="true" className="size-3" />
+            <ArrowUpLeft aria-hidden="true" className="size-3 shrink-0" />
             Make original
           </Button>
         ) : (
@@ -282,8 +516,8 @@ function SortableThumbCard({
 }
 
 /**
- * Interactive image-role thumbnail editor for `edit.image` (Original + References + Combine/Batch)
- * and `generate.image` (connected Reference images).
+ * Interactive per-asset image-role thumbnail editor for `edit.image` (Original + References
+ * + Exclude/Restore + Combine/Batch) and `generate.image` (connected Reference images).
  */
 export function ImageRoleEditor({
   node,
@@ -304,55 +538,112 @@ export function ImageRoleEditor({
     }),
   )
 
-  const connected = useMemo(() => {
-    if (!patch) return []
-    return resolveConnectedImageWires({
+  const resolved = useMemo<ResolvedConnectedImages>(() => {
+    if (!patch) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set(),
+        distinctActiveAssetCount: 0,
+      }
+    }
+    return resolveConnectedImages({
       patch,
       status,
-      nodeId: node.id,
+      node,
       spec,
       specFor: (op) => store.getState().specFor(op),
     })
-  }, [patch, status, node.id, spec, store])
+  }, [patch, status, node, spec, store])
 
+  const { active, excluded } = resolved
   const supportsSource = hasImageRolePorts(spec)
   const supportsMode = Boolean(spec.params.properties?.mode)
-  const totalImages = connected.reduce((sum, entry) => sum + entry.imageCount, 0)
+  const activeCount = active.length
+  const totalConnected = activeCount + excluded.length
   const mode = node.params?.mode === 'batch' ? 'batch' : 'combined'
 
-  if (connected.length === 0) return null
+  if (totalConnected === 0) return null
 
-  const original = supportsSource ? connected[0] : undefined
-  const references = supportsSource ? connected.slice(1) : connected
+  const original = supportsSource ? active[0] : undefined
+  const references = supportsSource ? active.slice(1) : active
 
-  const commitOrder = (next: Array<ConnectedImageWire>, summary: string) => {
-    store.getState().edit(reorderImageWireEdits(next, spec))
+  const commitOrder = (
+    nextActive: ReadonlyArray<ConnectedImageAsset>,
+    summary: string,
+  ) => {
+    store.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: node.id,
+        name: 'image_order',
+        value: nextActive.map((entry) => entry.key),
+      },
+    ])
     setAnnouncement(summary)
   }
 
   const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event
-    if (!over || active.id === over.id) return
-    const oldIndex = connected.findIndex((c) => c.wire.id === active.id)
-    const newIndex = connected.findIndex((c) => c.wire.id === over.id)
+    const { active: dragged, over } = event
+    if (!over || dragged.id === over.id) return
+    const oldIndex = active.findIndex((c) => c.key === dragged.id)
+    const newIndex = active.findIndex((c) => c.key === over.id)
     if (oldIndex < 0 || newIndex < 0) return
-    const next = arrayMove(connected, oldIndex, newIndex)
-    const moved = connected[oldIndex]!
+    const next = arrayMove(active, oldIndex, newIndex)
+    const moved = active[oldIndex]!
     commitOrder(
       next,
-      `Moved ${moved.sourceName} to position ${newIndex + 1}${supportsSource && newIndex === 0 ? ' as Original' : ''}.`,
+      `Moved ${moved.displayName} to position ${newIndex + 1}${supportsSource && newIndex === 0 ? ' as Original' : ''}.`,
     )
   }
 
   const promoteToOriginal = (index: number) => {
-    if (index <= 0 || index >= connected.length) return
-    const next = arrayMove(connected, index, 0)
-    commitOrder(next, `${connected[index]!.sourceName} is now Original.`)
+    if (index <= 0 || index >= active.length) return
+    const next = arrayMove(active, index, 0)
+    commitOrder(next, `${active[index]!.displayName} is now Original.`)
   }
 
-  const removeWire = (wireId: string, name: string) => {
-    store.getState().edit([{ edit: 'disconnect', wire_id: wireId }])
-    setAnnouncement(`Disconnected ${name}.`)
+  const excludeImage = (entry: ConnectedImageAsset) => {
+    const currentExcluded = stringListParam(node.params?.excluded_images)
+    const nextExcluded = currentExcluded.includes(entry.key)
+      ? currentExcluded
+      : [...currentExcluded, entry.key]
+    store.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: node.id,
+        name: 'excluded_images',
+        value: nextExcluded,
+      },
+    ])
+    setAnnouncement(`Removed ${entry.displayName} from this block.`)
+  }
+
+  const restoreImage = (entry: ConnectedImageAsset) => {
+    const nextExcluded = stringListParam(node.params?.excluded_images).filter(
+      (key) => key !== entry.key,
+    )
+    store.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: node.id,
+        name: 'excluded_images',
+        value: nextExcluded,
+      },
+    ])
+    setAnnouncement(`Restored ${entry.displayName}.`)
+  }
+
+  const restoreAll = () => {
+    store.getState().edit([
+      {
+        edit: 'set_param',
+        node_id: node.id,
+        name: 'excluded_images',
+        value: [],
+      },
+    ])
+    setAnnouncement(`Restored all ${excluded.length} excluded images.`)
   }
 
   const setMode = (nextMode: 'combined' | 'batch') => {
@@ -372,74 +663,141 @@ export function ImageRoleEditor({
           {supportsSource ? 'Original & References' : 'References'}
         </span>
         <span className="tabular-nums">
-          {totalImages} {totalImages === 1 ? 'image' : 'images'}
+          {activeCount} {activeCount === 1 ? 'image' : 'images'}
         </span>
       </div>
 
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={handleDragEnd}
-      >
-        <SortableContext
-          items={connected.map((entry) => entry.wire.id)}
-          strategy={horizontalListSortingStrategy}
+      {activeCount > 0 && (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
         >
-          <div className="flex flex-col gap-1.5">
-            {original && (
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-medium tracking-wide text-ink-faint uppercase">
-                  Original
-                </span>
-                <ul
-                  aria-label="Original image"
-                  className="flex flex-wrap gap-1.5"
-                >
-                  <SortableThumbCard
-                    entry={original}
-                    index={0}
-                    canPromote={false}
-                    onPromote={() => {}}
-                    onRemove={() =>
-                      removeWire(original.wire.id, original.sourceName)
-                    }
-                  />
-                </ul>
-              </div>
-            )}
+          <SortableContext
+            items={active.map((entry) => entry.key)}
+            strategy={horizontalListSortingStrategy}
+          >
+            <div className="flex flex-col gap-1.5">
+              {original && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium tracking-wide text-ink-faint uppercase">
+                    Original
+                  </span>
+                  <ul
+                    aria-label="Original image"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    <SortableThumbCard
+                      entry={original}
+                      index={0}
+                      canPromote={false}
+                      onPromote={() => {}}
+                      onRemove={() => excludeImage(original)}
+                    />
+                  </ul>
+                </div>
+              )}
 
-            {references.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-medium tracking-wide text-ink-faint uppercase">
-                  References ({references.length})
-                </span>
-                <ul
-                  aria-label="Reference images"
-                  className="flex flex-wrap gap-1.5"
-                >
-                  {references.map((entry, idx) => {
-                    const globalIdx = supportsSource ? idx + 1 : idx
-                    return (
-                      <SortableThumbCard
-                        key={entry.wire.id}
-                        entry={entry}
-                        index={globalIdx}
-                        canPromote={supportsSource}
-                        onPromote={() => promoteToOriginal(globalIdx)}
-                        onRemove={() =>
-                          removeWire(entry.wire.id, entry.sourceName)
-                        }
-                      />
-                    )
-                  })}
-                </ul>
-              </div>
+              {references.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] font-medium tracking-wide text-ink-faint uppercase">
+                    References ({references.length})
+                  </span>
+                  <ul
+                    aria-label="Reference images"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {references.map((entry, idx) => {
+                      const globalIdx = supportsSource ? idx + 1 : idx
+                      return (
+                        <SortableThumbCard
+                          key={entry.key}
+                          entry={entry}
+                          index={globalIdx}
+                          canPromote={supportsSource}
+                          onPromote={() => promoteToOriginal(globalIdx)}
+                          onRemove={() => excludeImage(entry)}
+                        />
+                      )
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </SortableContext>
+        </DndContext>
+      )}
+
+      {excluded.length > 0 && (
+        <div
+          data-slot="excluded-images"
+          className="flex flex-col gap-1 border-t border-separator/70 pt-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-medium tracking-wide text-ink-faint uppercase">
+              Excluded ({excluded.length})
+            </span>
+            {excluded.length > 1 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="min-h-6 px-2 text-[10.5px] text-ink-muted hover:text-ink"
+                onClick={restoreAll}
+              >
+                Restore all
+              </Button>
             )}
           </div>
-        </SortableContext>
-      </DndContext>
+          <ul
+            aria-label="Excluded images"
+            className="flex flex-col gap-1"
+          >
+            {excluded.map((entry) => (
+              <li
+                key={entry.key}
+                data-slot="excluded-image-item"
+                data-asset-key={entry.key}
+                className="flex items-center justify-between gap-2 rounded-sm border border-separator/70 bg-sheet/60 px-2 py-1 text-[10.5px]"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {entry.thumbnailUrl ? (
+                    <img
+                      src={entry.thumbnailUrl}
+                      alt={entry.displayName}
+                      className="size-5 shrink-0 rounded-xs object-cover opacity-70"
+                    />
+                  ) : (
+                    <ImageIcon
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-ink-faint"
+                    />
+                  )}
+                  <span
+                    className="truncate text-ink-muted"
+                    title={entry.sourceCaption ?? entry.displayName}
+                  >
+                    {entry.displayName}
+                  </span>
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`Restore ${entry.displayName}`}
+                  className="min-h-7 shrink-0 gap-1 px-2 text-[10.5px]"
+                  onClick={() => restoreImage(entry)}
+                >
+                  <RotateCcw aria-hidden="true" className="size-3" />
+                  Restore
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
-      {supportsMode && totalImages >= 2 && (
+      {supportsMode && (activeCount >= 2 || totalConnected >= 2) && (
         <div
           data-slot="edit-mode-control"
           className="flex flex-col gap-1 border-t border-separator/70 pt-2"
@@ -474,8 +832,10 @@ export function ImageRoleEditor({
           </SegmentedControl>
           <p className="text-[10.5px] text-ink-faint">
             {mode === 'combined'
-              ? `1 output · Original + ${Math.max(1, totalImages - 1)} ${totalImages - 1 === 1 ? 'ref' : 'refs'}`
-              : `${totalImages} outputs · 1 per image`}
+              ? activeCount <= 1
+                ? '1 output · Original only'
+                : `1 output · Original + ${activeCount - 1} ${activeCount - 1 === 1 ? 'ref' : 'refs'}`
+              : `${activeCount} ${activeCount === 1 ? 'output' : 'outputs'} · 1 per image`}
           </p>
         </div>
       )}

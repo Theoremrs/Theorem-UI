@@ -30,6 +30,7 @@ import { itemsOf } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { PendingProgramRun } from '@/lib/patch/types'
+import { resolveConnectedImages } from './image-role-editor'
 import {
   cancelRun,
   issueGrant,
@@ -260,8 +261,32 @@ export function NodeProgramApproval({
 
   const humanizedEffects = useMemo(() => {
     const uriToLabel = new Map<string, string>()
-    let sourceLabel: string | undefined
+    const activeLabels: Array<string> = []
     if (patch) {
+      const targetNode = patch.nodes.find((n) => n.id === patchNodeId)
+      const targetSpec = targetNode
+        ? store.getState().specFor(targetNode.op)
+        : undefined
+      if (targetNode) {
+        const resolved = resolveConnectedImages({
+          patch,
+          status: statusMap,
+          node: targetNode,
+          spec: targetSpec,
+          specFor: (op) => store.getState().specFor(op),
+        })
+        for (const entry of resolved.active) {
+          activeLabels.push(entry.displayName)
+          if (entry.uri && !uriToLabel.has(entry.uri)) {
+            uriToLabel.set(entry.uri, entry.displayName)
+          }
+        }
+        for (const entry of resolved.excluded) {
+          if (entry.uri && !uriToLabel.has(entry.uri)) {
+            uriToLabel.set(entry.uri, entry.displayName)
+          }
+        }
+      }
       const incoming = patch.wires
         .filter((w) => w.to.node === patchNodeId)
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
@@ -270,34 +295,37 @@ export function NodeProgramApproval({
         if (!fromNode) continue
         const spec = store.getState().specFor(fromNode.op)
         const label = nodeName(patch, fromNode, spec?.title ?? fromNode.op)
-        if (
-          !sourceLabel &&
-          (wire.role === 'source' || wire.to.port === 'image')
-        ) {
-          sourceLabel = label
-        }
         const outItems = Object.values(
           statusMap?.[fromNode.id]?.outputs ?? {},
         ).flat()
         const allItems = [...outItems, ...itemsOf(fromNode.params?.items)]
         for (const item of allItems) {
-          if (item.body.at === 'ref' && item.body.uri) {
+          if (
+            item.body.at === 'ref' &&
+            item.body.uri &&
+            !uriToLabel.has(item.body.uri)
+          ) {
             uriToLabel.set(item.body.uri, label)
           }
-        }
-      }
-      if (!sourceLabel && incoming.length > 0) {
-        const firstFrom = patch.nodes.find(
-          (n) => n.id === incoming[0]!.from.node,
-        )
-        if (firstFrom) {
-          const spec = store.getState().specFor(firstFrom.op)
-          sourceLabel = nodeName(patch, firstFrom, spec?.title ?? firstFrom.op)
         }
       }
     }
     const shortAsset = (id: string) =>
       id.startsWith('asset:sha256:') ? `image …${id.slice(-6)}` : id
+
+    const programNodeLabel = new Map<string, string>()
+    for (const pNode of saved.data?.program.nodes ?? []) {
+      const params = pNode.parameters as Record<string, unknown> | undefined
+      const aid =
+        (typeof params?.assetId === 'string' && params.assetId) ||
+        (typeof params?.asset_id === 'string' && params.asset_id) ||
+        (typeof params?.sourceAssetId === 'string' && params.sourceAssetId) ||
+        (typeof params?.source_asset_id === 'string' && params.source_asset_id) ||
+        undefined
+      if (aid) {
+        programNodeLabel.set(pNode.id, uriToLabel.get(aid) ?? shortAsset(aid))
+      }
+    }
 
     return pending.effects.map((quote) => ({
       ...quote,
@@ -309,19 +337,27 @@ export function NodeProgramApproval({
             assetId: named ?? shortAsset(input.assetId),
           }
         }
-        if (
-          (input.fromNode === 'source-image' || input.role === 'source') &&
-          sourceLabel
-        ) {
-          return {
-            ...input,
-            fromNode: sourceLabel,
+        if (input.fromNode) {
+          const fromProgram = programNodeLabel.get(input.fromNode)
+          if (fromProgram) return { ...input, fromNode: fromProgram }
+          if (input.fromNode === 'source-image' && activeLabels[0]) {
+            return { ...input, fromNode: activeLabels[0] }
+          }
+          const batchMatch = /^source-image-(\d+)$/.exec(input.fromNode)
+          if (batchMatch) {
+            const idx = Number(batchMatch[1])
+            if (activeLabels[idx]) {
+              return { ...input, fromNode: activeLabels[idx] }
+            }
+          }
+          if (input.role === 'source' && activeLabels[0]) {
+            return { ...input, fromNode: activeLabels[0] }
           }
         }
         return input
       }),
     }))
-  }, [patch, patchNodeId, pending.effects, statusMap, store])
+  }, [patch, patchNodeId, pending.effects, saved.data?.program, statusMap, store])
 
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)

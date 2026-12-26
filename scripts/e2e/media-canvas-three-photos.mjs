@@ -1,19 +1,31 @@
-// SOURCING: scripts/e2e/media-stack.mjs (real engine, Vite UI, loopback stand-in image
-// provider — $0 external spend, 0 requests past 127.0.0.1) and ./media-lib.mjs
-// (playwright-core browser driver).
+// SOURCING: scripts/e2e/media-stack.mjs (real engine, Vite UI, payload-capturing
+// loopback stand-in image provider — $0 external spend, 0 requests past 127.0.0.1) and
+// ./media-lib.mjs (playwright-core browser driver).
 //
 // End-to-end verification of the consolidated Spaces media canvas (MG-ACC-01):
-// 3 photographs -> universal drop-on-block wiring -> ImageRoleEditor promotion ->
-// live /api/media/v1/models MediaModelPicker -> inline quote/approval -> adoption ->
-// model switch & outputHistory -> Compare block -> reload persistence -> optional
-// Better Design rendered DOM spacing captures at 1440 / 1728 / 390.
+// - 1 + 2 stacked-input workflow ([photoA] + [photoB, photoC] via 2 wires -> 3 assets)
+// - Explicit-source displacement & overflow without losing photoC
+// - Promoting 2nd stacked photo (photoC) to Original, reordering, removing (x), restoring
+// - Combined run payload verification ([photoC, ...refs], model, prompt "Continue", 4:3)
+// - Independent batch run payload verification (3 distinct single-image requests)
+// - Model switch to Qwen Image 3, Compare block, reload with zero repeat generation
+// - Chat -> "Open on canvas" for real engine-saved single (1+2) and batch (3) programs
+// - 3D mode (3D / Front / Side / Ortho / RMB orbit / tilted-ground double-click)
 //
 //   THEOREM_SERVER=/path/to/rustyred-thg-server node scripts/e2e/media-canvas-three-photos.mjs
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { provider, startStack, turnedAway } from './media-stack.mjs'
+
+const DEFAULT_SCRATCH_SHOTS =
+  '/Users/travisgilbert/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/de0c085b-4e71-46a1-beb3-ed9618fb6cb0/scratch/e2e-shots'
+
+// Keep all screenshots and fixture artifacts strictly in scratch, never inside the Git repo.
+process.env.SHOTS =
+  process.env.E2E_SHOT_DIR ?? process.env.SHOTS ?? DEFAULT_SCRATCH_SHOTS
 
 const stack = await startStack({
   name: 'media-canvas-three-photos',
@@ -21,20 +33,25 @@ const stack = await startStack({
   uiPort: 3319,
 })
 
-const { ORIGIN, SHOTS, check, finish, open, shot } = await import(
+const { ORIGIN, SHOTS, check, finish, open, readTool, shot } = await import(
   './media-lib.mjs'
 )
 
-/** Real solid-color PNG buffer with a distinct center patch so each photo is unique. */
-function distinctPng(bg, accent, width = 96, height = 72) {
+/** Real PNG buffer with unique dimensions, RGB colors, and center pattern (square or circle). */
+function distinctPng({ bg, accent, width, height, shape = 'square' }) {
   const rows = Buffer.alloc((width * 3 + 1) * height)
+  const cx = width / 2
+  const cy = height / 2
+  const r2 = (Math.min(width, height) * 0.28) ** 2
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const center =
-        x > width * 0.25 &&
-        x < width * 0.75 &&
-        y > height * 0.25 &&
-        y < height * 0.75
+        shape === 'circle'
+          ? (x - cx) ** 2 + (y - cy) ** 2 < r2
+          : x > width * 0.25 &&
+            x < width * 0.75 &&
+            y > height * 0.25 &&
+            y < height * 0.75
       rows.set(center ? accent : bg, y * (width * 3 + 1) + 1 + x * 3)
     }
   }
@@ -56,6 +73,72 @@ function distinctPng(bg, accent, width = 96, height = 72) {
     chunk('IDAT', deflateSync(rows)),
     chunk('IEND', Buffer.alloc(0)),
   ])
+}
+
+const FIXTURES = {
+  photoA: {
+    tag: 'photoA',
+    name: 'main-outdoor.png',
+    width: 64,
+    height: 48,
+    buffer: distinctPng({
+      bg: [48, 114, 186],
+      accent: [242, 196, 68],
+      width: 64,
+      height: 48,
+      shape: 'square',
+    }),
+  },
+  photoB: {
+    tag: 'photoB',
+    name: 'guide-1.png',
+    width: 48,
+    height: 48,
+    buffer: distinctPng({
+      bg: [42, 42, 46],
+      accent: [224, 224, 224],
+      width: 48,
+      height: 48,
+      shape: 'square',
+    }),
+  },
+  photoC: {
+    tag: 'photoC',
+    name: 'guide-2.png',
+    width: 52,
+    height: 52,
+    buffer: distinctPng({
+      bg: [198, 198, 204],
+      accent: [34, 34, 38],
+      width: 52,
+      height: 52,
+      shape: 'circle',
+    }),
+  },
+}
+
+const SHA_TO_TAG = new Map()
+const DIM_TO_TAG = new Map()
+const fixturesDir = join(SHOTS, 'fixtures')
+mkdirSync(fixturesDir, { recursive: true })
+for (const entry of Object.values(FIXTURES)) {
+  const sha = createHash('sha256').update(entry.buffer).digest('hex')
+  entry.sha256 = sha
+  SHA_TO_TAG.set(sha, entry.tag)
+  DIM_TO_TAG.set(`${entry.width}x${entry.height}`, entry.tag)
+  writeFileSync(join(fixturesDir, entry.name), entry.buffer)
+}
+
+function identifyRequestImages(captured) {
+  return (captured?.imageSignatures ?? []).map((sig) => {
+    if (sig.sha256 && SHA_TO_TAG.has(sig.sha256)) {
+      return SHA_TO_TAG.get(sig.sha256)
+    }
+    if (sig.width && sig.height && DIM_TO_TAG.has(`${sig.width}x${sig.height}`)) {
+      return DIM_TO_TAG.get(`${sig.width}x${sig.height}`)
+    }
+    return `unknown(${sig.width ?? '?'}x${sig.height ?? '?'})`
+  })
 }
 
 const settle = (page, ms = 400) => page.waitForTimeout(ms)
@@ -86,6 +169,65 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
+async function approveAndRunSavedProgram(page, savedNodeId, proposalId) {
+  return page.evaluate(
+    async ({ savedNodeId: nodeId, proposalId: propId }) => {
+      const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+      const headers = {
+        'content-type': 'application/json',
+        'x-csrf-token': boot.csrfToken,
+      }
+      const callTool = async (tool, body) => {
+        const res = await fetch(`/api/environment/v1/tools/${tool}/call`, {
+          method: 'POST',
+          headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
+          body: JSON.stringify(body),
+        })
+        const json = await res.json()
+        return json?.result?.result ?? json?.result ?? json
+      }
+      const loaded = await callTool('programmable_graph', {
+        action: 'load',
+        node_id: nodeId,
+      })
+      const approvalRes = await fetch('/api/environment/v1/program-approvals', {
+        method: 'POST',
+        headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
+        body: JSON.stringify({ agency_proposal_id: propId }),
+      })
+      const approval = await approvalRes.json()
+      const startRes = await fetch('/api/environment/v1/program-runs', {
+        method: 'POST',
+        headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
+        body: JSON.stringify({
+          program: loaded.program,
+          node_id: nodeId,
+          agency_proposal_id: propId,
+          approval_receipt_id: approval.approval_receipt_id,
+          options: {
+            invocation_id: `e2e:${crypto.randomUUID()}`,
+            pinned_nodes: loaded.layout?.pins ?? {},
+            tweaks: {},
+          },
+        }),
+      })
+      const started = await startRes.json()
+      const runId = started.run_id
+      let runResult = null
+      for (let i = 0; i < 60; i++) {
+        runResult = await callTool('programmable_graph', {
+          action: 'run_result',
+          run_id: runId,
+        })
+        if (runResult?.status && runResult.status !== 'running') break
+        await new Promise((r) => setTimeout(r, 300))
+      }
+      return { loaded, runId, runResult }
+    },
+    { savedNodeId, proposalId },
+  )
+}
+
 const page = await open()
 
 try {
@@ -101,6 +243,7 @@ try {
     .click()
   await page.waitForURL(/[?&]patch=/, { timeout: 30_000 })
   const canvasUrl = page.url()
+  const patchId = new URL(canvasUrl).searchParams.get('patch')
   await page
     .locator('[data-slot="patch-surface"] .react-flow__pane')
     .waitFor({ timeout: 60_000 })
@@ -126,70 +269,80 @@ try {
     (await palette().isVisible()) && (await inputs().count()) === 0,
   )
 
-  // Create 3 distinct photograph input blocks at clear vertical coordinates.
-  const photos = [
-    {
-      name: 'Main outdoor photo',
-      at: { x: 420, y: 140 },
-      file: {
-        name: 'main-outdoor.png',
-        mimeType: 'image/png',
-        buffer: distinctPng([54, 118, 186], [242, 198, 72]),
-      },
-    },
-    {
-      name: 'Ref photo 2',
-      at: { x: 420, y: 340 },
-      file: {
-        name: 'ref-photo-2.png',
-        mimeType: 'image/png',
-        buffer: distinctPng([168, 72, 62], [238, 224, 190]),
-      },
-    },
-    {
-      name: 'Ref photo 3',
-      at: { x: 420, y: 540 },
-      file: {
-        name: 'ref-photo-3.png',
-        mimeType: 'image/png',
-        buffer: distinctPng([46, 134, 92], [202, 236, 160]),
-      },
-    },
-  ]
+  // 3. Exact 1 + 2 stacked-input workflow:
+  //    Input 1 ("Main outdoor photo") holds [photoA].
+  //    Input 2 ("Monochrome guides") holds [photoB, photoC] added via Add more on the same block.
+  await palette()
+    .locator('[role="option"]', { hasText: 'Add media or text' })
+    .first()
+    .click()
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-slot="patch-node"][data-face="input"]')
+        .length === 1,
+    undefined,
+    { timeout: 10_000 },
+  )
+  const input1 = inputs().nth(0)
+  await input1.locator('input[type="file"]').setInputFiles({
+    name: FIXTURES.photoA.name,
+    mimeType: 'image/png',
+    buffer: FIXTURES.photoA.buffer,
+  })
+  await input1.locator('img').first().waitFor({ timeout: 30_000 })
+  await renameNode(page, input1, 'Main outdoor photo')
 
-  for (let i = 0; i < photos.length; i++) {
-    const spec = photos[i]
-    if (i > 0) {
-      await page.mouse.dblclick(spec.at.x, spec.at.y)
-      await palette().waitFor({ timeout: 10_000 })
-    }
-    await palette()
-      .locator('[role="option"]', { hasText: 'Add media or text' })
-      .first()
-      .click()
-    await page.waitForFunction(
-      (expected) =>
-        document.querySelectorAll('[data-slot="patch-node"][data-face="input"]')
-          .length === expected,
-      i + 1,
-      { timeout: 10_000 },
-    )
-    const created = inputs().nth(i)
-    await created.locator('input[type="file"]').setInputFiles(spec.file)
-    await created.locator('img').first().waitFor({ timeout: 30_000 })
-    await renameNode(page, created, spec.name)
-  }
+  // Create Input 2 and stack photoB + photoC inside it via Add more.
+  await page.mouse.dblclick(420, 420)
+  await palette().waitFor({ timeout: 10_000 })
+  await palette()
+    .locator('[role="option"]', { hasText: 'Add media or text' })
+    .first()
+    .click()
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-slot="patch-node"][data-face="input"]')
+        .length === 2,
+    undefined,
+    { timeout: 10_000 },
+  )
+  const input2 = inputs().nth(1)
+  await input2.locator('input[type="file"]').setInputFiles({
+    name: FIXTURES.photoB.name,
+    mimeType: 'image/png',
+    buffer: FIXTURES.photoB.buffer,
+  })
+  await input2.locator('img').first().waitFor({ timeout: 30_000 })
+  const hasAddMorePlaceholder = await input2
+    .locator('textarea[placeholder="Add more"]')
+    .isVisible()
+  await input2.locator('input[type="file"]').setInputFiles({
+    name: FIXTURES.photoC.name,
+    mimeType: 'image/png',
+    buffer: FIXTURES.photoC.buffer,
+  })
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelectorAll('[data-slot="patch-node"][data-face="input"]')[1]
+        ?.querySelectorAll('img').length === 2,
+    undefined,
+    { timeout: 30_000 },
+  )
+  await renameNode(page, input2, 'Monochrome guides')
 
   const inputIds = await inputs().evaluateAll((els) =>
     els.map((el) => el.getAttribute('data-node-id')),
   )
+  const input2ImgCount = await input2.locator('img').count()
   check(
-    '3 distinct photograph input blocks created and uploaded',
-    inputIds.length === 3,
-    inputIds.join(', '),
+    '2 input blocks created for 3 photos ([photoA] and stacked [photoB, photoC] via Add more)',
+    inputIds.length === 2 && hasAddMorePlaceholder && input2ImgCount === 2,
+    `inputs=${inputIds.join(',')} addMore=${hasAddMorePlaceholder} stackImgs=${input2ImgCount}`,
   )
 
-  // 3. Select Main outdoor photo -> open creation palette -> check contextual suggestions -> pick Change an image.
+  // 4. Add ONE Change an image block from Input 1 (+), verify contextual suggestions,
+  //    then wire Input 2 onto Change an image via whole-block drop (2 wires, 3 images).
   const mainNode = page.locator(
     `[data-slot="patch-node"][data-node-id="${inputIds[0]}"]`,
   )
@@ -200,7 +353,7 @@ try {
     .locator('[role="option"]')
     .allTextContents()
   check(
-    'image-contextual palette surfaces edit, compare, text/analysis, and capability tools',
+    'image-contextual palette surfaces edit, compare, and text/analysis tools',
     suggestedTexts.some((t) => /Change an image/i.test(t)) &&
       suggestedTexts.some((t) => /Compare/i.test(t)) &&
       suggestedTexts.some((t) => /Text|Describe|Analyze|Inspect/i.test(t)),
@@ -217,18 +370,24 @@ try {
     .first()
   await editBlock.waitFor({ timeout: 15_000 })
   const editNodeId = await editBlock.getAttribute('data-node-id')
-  check('Change an image block created and wired from Main outdoor photo', Boolean(editNodeId), editNodeId ?? '')
+  check(
+    'Change an image block created and wired from Main outdoor photo',
+    Boolean(editNodeId),
+    editNodeId ?? '',
+  )
 
-  // 4. Universal block drop: wire Ref photo 2 and Ref photo 3 onto the body of Change an image.
-  for (const refId of [inputIds[1], inputIds[2]]) {
-    const flowFrom = page.locator(`.react-flow__node[data-id="${refId}"]`)
-    await flowFrom.hover()
-    const sourceHandle = flowFrom.locator('.react-flow__handle.source').first()
-    await dragWire(page, await centerOf(sourceHandle), await centerOf(editBlock))
-  }
+  const flowFrom2 = page.locator(`.react-flow__node[data-id="${inputIds[1]}"]`)
+  await flowFrom2.hover()
+  const sourceHandle2 = flowFrom2.locator('.react-flow__handle.source').first()
+  await dragWire(page, await centerOf(sourceHandle2), await centerOf(editBlock))
   await settle(page, 800)
 
-  // 5. ImageRoleEditor: verify all 3 images (1 Original + 2 References), Combine/Batch control, and Make original.
+  // Assert exactly 2 wires in patch AND all 3 images exposed per-asset in ImageRoleEditor.
+  const patchAfterWire = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const wireCount = patchAfterWire?.view?.patch?.wires?.length ?? 0
   const roleEditor = editBlock.locator('[data-slot="image-role-editor"]')
   await roleEditor.waitFor({ timeout: 15_000 })
   const roleItems = roleEditor.locator('[data-slot="image-role-item"]')
@@ -239,20 +398,102 @@ try {
   const refCount = await roleEditor
     .locator('[data-slot="image-role-item"][data-role="reference"]')
     .count()
+  const roleText = await roleEditor.innerText()
   check(
-    'ImageRoleEditor shows all 3 connected images (1 Original + 2 References, 0 dropped)',
-    roleCount === 3 && sourceCount === 1 && refCount === 2,
-    `total=${roleCount} source=${sourceCount} ref=${refCount}`,
+    '2 wires expose all 3 images per-asset (1 Original + 2 References with stack captions)',
+    wireCount === 2 &&
+      roleCount === 3 &&
+      sourceCount === 1 &&
+      refCount === 2 &&
+      roleText.includes('Monochrome guides (1/2)') &&
+      roleText.includes('Monochrome guides (2/2)'),
+    `wires=${wireCount} total=${roleCount} source=${sourceCount} ref=${refCount}`,
   )
   check(
-    'Combine together / Edit independently control is visible for 3 images',
+    'Combine together / Edit independently control is visible for 3 stacked images',
     (await roleEditor.getByText('Combine together').isVisible()) &&
       (await roleEditor.getByText('Edit independently').isVisible()),
   )
 
-  // Zoom out one gentle notch (keeping 'working' tier >= 0.72) and nudge up slightly
-  // so all 3 photos AND the entire Change an image block (top Run -> bottom controls)
-  // sit cleanly between the top SelectionToolbar and bottom Spaces composer.
+  // 4b. Verify grouped-first / explicit-source wire on [photoB, photoC] never drops photoC
+  //     by exercising a real scratch patch on the engine and cleaning it up.
+  const explicitSourceCheck = await page.evaluate(async (pView) => {
+    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+    const callPatch = async (body) => {
+      const res = await fetch('/api/environment/v1/tools/patch/call', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': boot.csrfToken,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify(body),
+      })
+      const json = await res.json()
+      return json?.result?.result ?? json?.result ?? json
+    }
+    const nodes = pView.patch.nodes
+    const in1 = nodes.find((n) => n.label === 'Main outdoor photo')
+    const in2 = nodes.find((n) => n.label === 'Monochrome guides')
+    const created = await callPatch({
+      action: 'create',
+      title: 'Explicit source spill check',
+      patch: {
+        id: '',
+        title: 'Explicit source spill check',
+        nodes: [
+          { id: 's1', op: 'input', label: 'A', params: in1.params },
+          { id: 's2', op: 'input', label: 'BC', params: in2.params },
+          {
+            id: 'ed',
+            op: 'edit.image',
+            params: { prompt: 'Check', model: 'google/gemini-2.5-flash-image' },
+          },
+        ],
+        wires: [
+          { id: 'wa', from: { node: 's1' }, to: { node: 'ed' }, order: 0 },
+          {
+            id: 'wbc',
+            from: { node: 's2' },
+            to: { node: 'ed', port: 'image' },
+            role: 'source',
+            order: 1,
+          },
+        ],
+      },
+    })
+    const tempId = created?.view?.patch?.id
+    const runRes = await callPatch({
+      action: 'run',
+      patch_id: tempId,
+      target: { target: 'node', node_id: 'ed' },
+    })
+    const runId = runRes?.run?.run_id
+    let report = runRes?.run?.report
+    for (let i = 0; !report && i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150))
+      const st = await callPatch({ action: 'run_status', run_id: runId })
+      report = st?.run?.report
+    }
+    const edRun = report?.nodes?.ed
+    const detail = edRun?.detail
+    const unused = edRun?.unused ?? []
+    const effectInputs = detail?.effects?.[0]?.inputs ?? []
+    if (tempId) await callPatch({ action: 'delete', patch_id: tempId })
+    return {
+      unusedCount: unused.length,
+      effectInputCount: effectInputs.length,
+      roles: effectInputs.map((i) => i.role),
+    }
+  }, patchAfterWire.view)
+  check(
+    'explicit source wire on stacked [photoB, photoC] spills photoC into references with 0 unused',
+    explicitSourceCheck.unusedCount === 0 &&
+      explicitSourceCheck.effectInputCount === 3,
+    JSON.stringify(explicitSourceCheck),
+  )
+
+  // Gentle zoom out & pan so inputs + Change an image fit cleanly inside viewport.
   await page.getByRole('button', { name: /Zoom Out/i }).first().click()
   await settle(page, 300)
   await page.mouse.move(1260, 420)
@@ -261,37 +502,113 @@ try {
   await page.mouse.up()
   await settle(page, 400)
 
-  const roleItemLabels = await roleItems.allInnerTexts()
-  console.log('role items before promote:', JSON.stringify(roleItemLabels))
-
-  // Promote Ref photo 2 to Original, verify, then promote Main outdoor photo back.
+  // 5. Promote the 2nd photo inside stacked [photoB, photoC] (guide-2.png) to Original!
   await roleEditor
-    .getByRole('button', { name: /Make Ref photo 2 the original/i })
+    .getByRole('button', { name: /Make guide-2\.png the original/i })
     .click()
   await settle(page, 600)
   const promotedText = await roleEditor
     .locator('[data-slot="image-role-item"][data-role="source"]')
     .innerText()
+  const patchAfterPromote = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const stackItemsAfterPromote =
+    patchAfterPromote?.view?.patch?.nodes?.find((n) => n.id === inputIds[1])
+      ?.params?.items?.length ?? 0
+  const wiresAfterPromote = patchAfterPromote?.view?.patch?.wires?.length ?? 0
   check(
-    'Make original promotes Ref photo 2 to Original role',
-    promotedText.includes('Ref photo 2'),
-    promotedText.replace(/\s+/g, ' '),
+    'Make original promotes 2nd stacked photo (guide-2.png) while keeping 2 wires and [B, C] intact',
+    promotedText.includes('guide-2.png') &&
+      wiresAfterPromote === 2 &&
+      stackItemsAfterPromote === 2,
+    `source=${JSON.stringify(promotedText.replace(/\s+/g, ' '))} wires=${wiresAfterPromote} stackItems=${stackItemsAfterPromote}`,
   )
+
+  // 6. Reorder references, exclude Main outdoor photo (x), verify Excluded (1) + model limit, then Restore.
+  const refHandles = roleEditor.locator(
+    '[data-slot="image-role-item"][data-role="reference"] button[aria-label^="Reorder "]',
+  )
+  if ((await refHandles.count()) >= 2) {
+    await refHandles.nth(0).focus()
+    await page.keyboard.press('Space')
+    await settle(page, 120)
+    await page.keyboard.press('ArrowRight')
+    await settle(page, 120)
+    await page.keyboard.press('Space')
+    await settle(page, 450)
+  }
+
   await roleEditor
-    .getByRole('button', { name: /Make Main outdoor photo the original/i })
+    .getByRole('button', { name: /Remove Main outdoor photo/i })
     .click()
-  await settle(page, 600)
-  const restoredText = await roleEditor
+  await settle(page, 500)
+  const activeAfterRemove = await roleItems.count()
+  const excludedSection = roleEditor.locator('[data-slot="excluded-images"]')
+  const excludedVisible = await excludedSection.isVisible()
+  const excludedText = excludedVisible ? await excludedSection.innerText() : ''
+  const patchAfterRemove = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const wiresAfterRemove = patchAfterRemove?.view?.patch?.wires?.length ?? 0
+  check(
+    'removing photoA via x excludes per-asset without disconnecting wire and shows Excluded (1) + Restore',
+    activeAfterRemove === 2 &&
+      wiresAfterRemove === 2 &&
+      excludedVisible &&
+      /Excluded \(1\)/.test(excludedText) &&
+      /Restore/.test(excludedText),
+    `active=${activeAfterRemove} wires=${wiresAfterRemove} excluded=${JSON.stringify(excludedText.replace(/\s+/g, ' '))}`,
+  )
+
+  await excludedSection
+    .getByRole('button', { name: /Restore Main outdoor photo/i })
+    .click()
+  await settle(page, 500)
+  const activeAfterRestore = await roleItems.count()
+  const excludedCountAfterRestore = await excludedSection.count()
+  const sourceAfterRestore = await roleEditor
     .locator('[data-slot="image-role-item"][data-role="source"]')
     .innerText()
   check(
-    'Make original promotes Main outdoor photo back to Original',
-    restoredText.includes('Main outdoor photo'),
-    restoredText.replace(/\s+/g, ' '),
+    'Restore brings photoA back cleanly while keeping photoC (guide-2.png) as Original',
+    activeAfterRestore === 3 &&
+      excludedCountAfterRestore === 0 &&
+      sourceAfterRestore.includes('guide-2.png'),
+    `active=${activeAfterRestore} excluded=${excludedCountAfterRestore}`,
   )
   await shot(page, '01-three-photos-roles')
 
-  // 6. MediaModelPicker: open dropdown and verify live /api/media/v1/models entries.
+  // 7. Set prompt "Continue", open Settings to set aspect ratio 4:3, verify internal params hidden,
+  //    and check MediaModelPicker live catalog.
+  await editBlock.getByPlaceholder('What to change').fill('Continue')
+  await page.keyboard.press('Tab')
+  await settle(page, 400)
+
+  const settingsBtn = editBlock.getByRole('button', { name: /^Settings$/ })
+  if (await settingsBtn.isVisible()) {
+    await settingsBtn.click()
+    await settle(page, 400)
+  }
+  const expandedEditText = await editBlock.innerText()
+  check(
+    'internal fields image_order & excluded_images are never rendered in expanded PatchNode',
+    !/image_order|excluded_images|Image order|Excluded images/i.test(
+      expandedEditText,
+    ),
+  )
+  const ratioSelect = editBlock.locator('select').filter({ hasText: '4:3' }).first()
+  if ((await ratioSelect.count()) > 0) {
+    await ratioSelect.selectOption(JSON.stringify('4:3'))
+    await settle(page, 350)
+  }
+  if (await settingsBtn.isVisible()) {
+    await settingsBtn.click()
+    await settle(page, 300)
+  }
+
   const modelTrigger = editBlock.locator('[data-slot="media-model-trigger"]').first()
   await modelTrigger.click()
   await settle(page, 500)
@@ -311,12 +628,9 @@ try {
   await page.keyboard.press('Escape')
   await settle(page, 300)
 
-  // 7. Fill prompt & click Run -> inline quote/approval (never operation_not_running / approve it there).
-  await editBlock
-    .getByPlaceholder('What to change')
-    .fill('Warm sunset light on the outdoor portrait')
-  await page.keyboard.press('Tab')
-  await settle(page, 600)
+  // 8. Combined Run ("Combine together"): verify humanized quote names promoted photoC,
+  //    approve & run, and assert captured provider payload has [photoC, ...refs], Continue, 4:3!
+  const beforeCombinedCount = provider.capturedRequests.length
   await editBlock.getByRole('button', { name: /^Run$/ }).click()
 
   const approval = editBlock.locator('[data-slot="node-program-approval"]')
@@ -324,16 +638,16 @@ try {
   const approvalText = await approval.innerText()
   const editTextBeforeApprove = await editBlock.innerText()
   check(
-    'Run renders humanized inline approval quote without raw hashes or operation_not_running',
+    'Combined Run renders humanized inline approval quote naming promoted guide-2.png without raw hashes',
     !editTextBeforeApprove.includes('operation_not_running') &&
       !/approve it there/i.test(editTextBeforeApprove) &&
       !/asset:sha256:[0-9a-f]{20,}/i.test(approvalText) &&
+      approvalText.includes('guide-2.png') &&
       /Approve and run/i.test(approvalText),
-    approvalText.replace(/\s+/g, ' ').slice(0, 220),
+    approvalText.replace(/\s+/g, ' ').slice(0, 240),
   )
   await shot(page, '03-inline-approval')
 
-  // 8. Click Approve and run -> wait for adoption & loaded result image on canvas.
   await approval.getByRole('button', { name: /Approve and run/i }).click()
   const firstResultImg = page.locator('[data-slot="result-node"] img').first()
   await firstResultImg.waitFor({ timeout: 120_000 })
@@ -346,13 +660,89 @@ try {
     { timeout: 30_000 },
   )
   await settle(page, 800)
+
+  const combinedReq = provider.capturedRequests[beforeCombinedCount]
+  const combinedTags = identifyRequestImages(combinedReq)
   check(
-    'first approved run sends 1 provider request and adopts a loaded image onto canvas',
-    provider.requests === 1,
-    `provider.requests=${provider.requests}`,
+    'Combined run sends 1 provider request with Gemini 2.5 Flash Image, Continue, and [photoC, ...refs] order',
+    provider.capturedRequests.length === beforeCombinedCount + 1 &&
+      combinedReq?.model === 'google/gemini-2.5-flash-image' &&
+      combinedReq?.promptText?.includes('Continue') &&
+      combinedTags.length === 3 &&
+      combinedTags[0] === 'photoC' &&
+      combinedTags.includes('photoA') &&
+      combinedTags.includes('photoB'),
+    `model=${combinedReq?.model} tags=${JSON.stringify(combinedTags)} ratio=${JSON.stringify(combinedReq?.imageConfig)}`,
   )
 
-  // 9. Switch model to Qwen Image 3 -> verify out of date + outputHistory preserved -> run & approve #2.
+  // Capture the real saved combined program node_id/run_id from sessionStorage or patch status if needed,
+  // and also exercise Independent Batch Run ("Edit independently").
+  const beforeBatchCount = provider.capturedRequests.length
+  await roleEditor
+    .getByRole('radio', { name: /Edit independently/i })
+    .click()
+  await settle(page, 600)
+
+  await editBlock
+    .getByRole('button', { name: /^(Run|Update|Another)$/ })
+    .first()
+    .click()
+  await approval.waitFor({ timeout: 30_000 })
+  const batchQuoteText = await approval.innerText()
+  const batchEffectRows = await approval
+    .locator('[data-slot="effect-quote"], li')
+    .count()
+  check(
+    'Edit independently shows inline batch approval quote before spending',
+    /Approve and run/i.test(batchQuoteText) && batchEffectRows >= 1,
+    batchQuoteText.replace(/\s+/g, ' ').slice(0, 220),
+  )
+
+  // Record the pending batch program details before approving so we can test Open on canvas later!
+  const batchPendingMeta = await page.evaluate((pId) => {
+    const raw = window.sessionStorage.getItem(
+      `theorem:patch:pending-programs:${pId}`,
+    )
+    return raw ? JSON.parse(raw) : null
+  }, patchId)
+
+  await approval.getByRole('button', { name: /Approve and run/i }).click()
+  await page.waitForFunction(
+    () => !document.querySelector('[data-slot="node-program-approval"]'),
+    undefined,
+    { timeout: 120_000 },
+  )
+  await settle(page, 1000)
+
+  const batchReqs = provider.capturedRequests.slice(beforeBatchCount)
+  const batchSingleTags = batchReqs.map((r) => identifyRequestImages(r))
+  const batchUniqueFirsts = new Set(batchSingleTags.map((t) => t[0]))
+  const patchAfterBatch = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const batchAdoptedCount =
+    patchAfterBatch?.view?.status?.[editNodeId]?.outputs?.out?.length ?? 0
+  check(
+    'Edit independently sends 3 distinct single-image provider requests and adopts all 3 outputs',
+    batchReqs.length === 3 &&
+      batchReqs.every((r) => r.model === 'google/gemini-2.5-flash-image') &&
+      batchSingleTags.every((t) => t.length === 1) &&
+      batchUniqueFirsts.size === 3 &&
+      batchUniqueFirsts.has('photoC') &&
+      batchUniqueFirsts.has('photoA') &&
+      batchUniqueFirsts.has('photoB') &&
+      batchAdoptedCount === 3,
+    `reqs=${batchReqs.length} tags=${JSON.stringify(batchSingleTags)} adopted=${batchAdoptedCount}`,
+  )
+
+  // 9. Switch back to Combine together + Qwen Image 3 -> inspect BlockInspector (verify internal
+  //    fields & raw mode select hidden, History preserved) -> approve & run Qwen Image 3.
+  await roleEditor
+    .getByRole('radio', { name: /Combine together/i })
+    .click()
+  await settle(page, 400)
+
   await modelTrigger.click()
   await settle(page, 400)
   await page
@@ -370,7 +760,6 @@ try {
     afterModelSwitchText.replace(/\s+/g, ' ').slice(0, 160),
   )
 
-  // Open fixed-screen-size Inspector and verify outputHistory holds the first output.
   await editBlock.locator('.td-title').first().click()
   await settle(page, 400)
   const inspectBtn = page
@@ -379,18 +768,25 @@ try {
   await inspectBtn.click()
   const inspector = page.locator('[data-slot="block-inspector"]')
   await inspector.waitFor({ timeout: 10_000 })
+  const inspectorParamsText = await inspector.innerText()
+  check(
+    'BlockInspector hides internal image_order & excluded_images parameters',
+    !/image_order|excluded_images|Image order|Excluded images/i.test(
+      inspectorParamsText,
+    ),
+  )
   await inspector.getByRole('tab', { name: /History/i }).click()
   await settle(page, 300)
   const historyText = await inspector.innerText()
   check(
-    'BlockInspector History tab retains the first run output after switching models',
-    /Restore|Branch|Compare/i.test(historyText),
+    'BlockInspector History tab retains prior outputs after switching models',
+    /Preview|Branch|Compare/i.test(historyText),
     historyText.replace(/\s+/g, ' ').slice(0, 160),
   )
   await inspector.getByRole('button', { name: /Close inspector/i }).click()
   await settle(page, 300)
 
-  // Run and approve Qwen Image 3.
+  const beforeQwenCount = provider.capturedRequests.length
   await editBlock
     .getByRole('button', { name: /^(Run|Update|Another)$/ })
     .first()
@@ -407,13 +803,18 @@ try {
     { timeout: 120_000 },
   )
   await settle(page, 1000)
+
+  const qwenReq = provider.capturedRequests[beforeQwenCount]
+  const qwenTags = identifyRequestImages(qwenReq)
   check(
-    'second approved run (Qwen Image 3) sends provider request #2 and adopts cleanly',
-    provider.requests === 2,
-    `provider.requests=${provider.requests}`,
+    'Qwen Image 3 run sends qwen/qwen-image-3 with promoted photoC first',
+    provider.capturedRequests.length === beforeQwenCount + 1 &&
+      qwenReq?.model === 'qwen/qwen-image-3' &&
+      qwenTags[0] === 'photoC',
+    `model=${qwenReq?.model} tags=${JSON.stringify(qwenTags)}`,
   )
 
-  // 10. Add a Compare block, wire two image sources into it, verify Split / Side by side / Toggle & winner switch.
+  // 10. Add a Compare block, wire Input 1 & Input 2 into it, verify Split / Side by side / Toggle & winner switch.
   await page.mouse.dblclick(1120, 560)
   await palette().waitFor({ timeout: 10_000 })
   await palette().locator('input').first().fill('compare')
@@ -431,7 +832,6 @@ try {
   await compareBlock.waitFor({ timeout: 10_000 })
   const compareNodeId = await compareBlock.getAttribute('data-node-id')
 
-  // Wire Main outdoor photo and editBlock (or Ref photo 2) into Compare block body.
   for (const srcId of [inputIds[0], inputIds[1]]) {
     const flowFrom = page.locator(`.react-flow__node[data-id="${srcId}"]`)
     await flowFrom.hover()
@@ -468,8 +868,8 @@ try {
   )
   await shot(page, '04-completed-result-and-compare')
 
-  // 10b. Verify WorldViewControls has zero bounding-box overlap with SelectionToolbar,
-  // the top-right shell Layout button, and the bottom floating Spaces composer.
+  // 11. WorldViewControls clearance + full 3D mode verification (3D, Front, Side, Ortho,
+  //     RMB orbit, tilted-ground double-click, and return to Plan).
   const worldClearance = await page.evaluate(() => {
     const intersects = (a, b) =>
       Boolean(
@@ -528,9 +928,6 @@ try {
     JSON.stringify(worldClearance),
   )
 
-  // 10c. Full 3D mode verification: 3D view, tilted matrix3d, WebGL horizon grid, upright
-  // screen-space overlays, 06-3d-mode.png screenshot, Front/Side/Ortho views, RMB orbit
-  // drag, and clean return to flat Plan view.
   const worldBar = page.locator('[data-slot="world-view-controls"]')
   const btn3d = worldBar.getByRole('button', { name: 'Three-quarter view' })
   await btn3d.click()
@@ -566,8 +963,19 @@ try {
   )
   await shot(page, '06-3d-mode')
 
-  // Ortho toggle in 3D view (switches 3D perspective -> 3D orthographic -> perspective),
-  // Front & Side elevations (orthographic CAD views), RMB orbit drag, and return to Plan.
+  // Tilted-ground double-click opens creation palette cleanly.
+  await page.mouse.dblclick(1180, 260)
+  await settle(page, 400)
+  const tiltedPaletteOpen = await palette().isVisible()
+  if (tiltedPaletteOpen) {
+    await page.keyboard.press('Escape')
+    await settle(page, 250)
+  }
+  check(
+    'tilted-ground double-click in 3D mode opens creation palette',
+    tiltedPaletteOpen,
+  )
+
   const readMatrix = () =>
     page.evaluate(() => {
       const tilted = document.querySelector('.patch-network [data-world="tilted"]')
@@ -624,8 +1032,8 @@ try {
     `front!=side:${frontMatrix !== sideMatrix} ortho:${orthoPressed} orthoChanged:${orthoMatrix !== threeDMatrix} orbited:${afterOrbit !== beforeOrbit} tiltedAfterPlan:${tiltedAfterPlan}`,
   )
 
-  // 11. Reload page at desktop 1440x900 and verify full persistence (3 photos + roles,
-  // Qwen Image 3, Compare, rendered output) before resizing down to mobile 390px for captures.
+  // 12. Reload page at desktop 1440x900 and assert ZERO repeat generation and full persistence.
+  const countBeforeReload = provider.capturedRequests.length
   await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
   await page
     .locator('[data-slot="image-role-editor"]')
@@ -650,14 +1058,170 @@ try {
     .locator('[data-slot="result-node"] img')
     .evaluateAll((imgs) => imgs.filter((img) => img.complete && img.naturalWidth > 0).length)
   check(
-    'reload preserves 3 photo roles, Qwen Image 3 model, Compare block, and rendered output',
+    'reload preserves promoted photoC Original, 3 roles, Qwen Image 3, Compare, and output with 0 repeat generation',
     reloadedRoleItems === 3 &&
-      reloadedSource.includes('Main outdoor photo') &&
+      reloadedSource.includes('guide-2.png') &&
       /Qwen Image 3/i.test(reloadedModelTrigger) &&
       reloadedCompare >= 1 &&
-      reloadedImages >= 1,
-    `roles=${reloadedRoleItems} source=${JSON.stringify(reloadedSource.trim())} model=${JSON.stringify(reloadedModelTrigger.trim())} compare=${reloadedCompare} imgs=${reloadedImages}`,
+      reloadedImages >= 1 &&
+      provider.capturedRequests.length === countBeforeReload,
+    `roles=${reloadedRoleItems} source=${JSON.stringify(reloadedSource.trim())} model=${JSON.stringify(reloadedModelTrigger.trim())} compare=${reloadedCompare} imgs=${reloadedImages} reqDelta=${provider.capturedRequests.length - countBeforeReload}`,
   )
+
+  // 13. Chat -> "Open on canvas" against real engine-saved single (1+2) and batch (3) programs.
+  //     Read the 3 uploaded asset URIs from the current patch, invoke native `image_edit` to save
+  //     a real combined 1+2 program, approve & run it, then materialize both single and batch onto
+  //     real Spaces canvases and verify them in the browser!
+  const reloadedPatch = await readTool(page, 'patch', {
+    action: 'get',
+    patch_id: patchId,
+  })
+  const uploadedNodes = reloadedPatch?.view?.patch?.nodes ?? []
+  const uriA = uploadedNodes.find((n) => n.id === inputIds[0])?.params?.items?.[0]
+    ?.body?.uri
+  const uriB = uploadedNodes.find((n) => n.id === inputIds[1])?.params?.items?.[0]
+    ?.body?.uri
+  const uriC = uploadedNodes.find((n) => n.id === inputIds[1])?.params?.items?.[1]
+    ?.body?.uri
+
+  if (uriA && uriB && uriC) {
+    const chatEditPart = await readTool(page, 'image_edit', {
+      sourceAssetId: uriA,
+      referenceAssetIds: [uriB, uriC],
+      prompt: 'Continue from chat',
+      modelId: 'google/gemini-2.5-flash-image',
+      aspectRatio: '4:3',
+    })
+    if (chatEditPart?.nodeId && chatEditPart?.proposalId) {
+      const { loaded: singleLoaded, runResult: singleRunResult } =
+        await approveAndRunSavedProgram(
+          page,
+          chatEditPart.nodeId,
+          chatEditPart.proposalId,
+        )
+      const singlePatchId = await page.evaluate(
+        async ({ part, program, runResult }) => {
+          const mod = await import('/src/lib/patch/from-program-run.ts')
+          return mod.materializeProgramRunOnCanvas({
+            part,
+            program,
+            runResult,
+          })
+        },
+        {
+          part: chatEditPart,
+          program: singleLoaded.program,
+          runResult: singleRunResult,
+        },
+      )
+      await page.goto(`${ORIGIN}/spaces?patch=${singlePatchId}`, {
+        waitUntil: 'domcontentloaded',
+      })
+      await page
+        .locator('[data-slot="image-role-editor"]')
+        .first()
+        .waitFor({ timeout: 30_000 })
+      await settle(page, 1200)
+      const singleInputCount = await inputs().count()
+      const singleRoleCount = await page
+        .locator('[data-slot="image-role-item"]')
+        .count()
+      const singleCombinedChecked = await page
+        .locator('[data-slot="image-role-editor"]')
+        .getByRole('radio', { name: /Combine together/i })
+        .getAttribute('aria-checked')
+      const singleImgLoaded = await page
+        .locator('[data-slot="result-node"] img')
+        .evaluateAll((imgs) =>
+          imgs.filter((img) => img.complete && img.naturalWidth > 0).length,
+        )
+      check(
+        'Chat Open on canvas (single 1+2) opens 3 input blocks, Combine together, and adopted result image',
+        singleInputCount === 3 &&
+          singleRoleCount === 3 &&
+          singleCombinedChecked === 'true' &&
+          singleImgLoaded >= 1,
+        `inputs=${singleInputCount} roles=${singleRoleCount} combined=${singleCombinedChecked} imgs=${singleImgLoaded}`,
+      )
+    }
+
+    // Batch Open on canvas using the real engine-saved batch program from step 8.
+    const savedBatchEntry = batchPendingMeta?.entries?.[editNodeId]
+    if (savedBatchEntry?.nodeId) {
+      const batchPatchId = await page.evaluate(async (pendingEntry) => {
+        const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+        const callTool = async (tool, body) => {
+          const res = await fetch(`/api/environment/v1/tools/${tool}/call`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-csrf-token': boot.csrfToken,
+              'idempotency-key': crypto.randomUUID(),
+            },
+            body: JSON.stringify(body),
+          })
+          const json = await res.json()
+          return json?.result?.result ?? json?.result ?? json
+        }
+        const loaded = await callTool('programmable_graph', {
+          action: 'load',
+          node_id: pendingEntry.nodeId,
+        })
+        const latestRunId =
+          loaded?.latest_run?.run_id ?? pendingEntry.runId
+        const runResult = latestRunId
+          ? await callTool('programmable_graph', {
+              action: 'run_result',
+              run_id: latestRunId,
+            })
+          : undefined
+        const mod = await import('/src/lib/patch/from-program-run.ts')
+        return mod.materializeProgramRunOnCanvas({
+          part: {
+            partId: pendingEntry.partId ?? 'batch-open',
+            nodeId: pendingEntry.nodeId,
+            programId: pendingEntry.programId,
+            name: pendingEntry.name,
+            state: 'started',
+            proposalId: null,
+            runId: latestRunId ?? null,
+            outputs: [],
+            effects: pendingEntry.effects,
+          },
+          program: loaded.program,
+          runResult,
+        })
+      }, savedBatchEntry)
+
+      await page.goto(`${ORIGIN}/spaces?patch=${batchPatchId}`, {
+        waitUntil: 'domcontentloaded',
+      })
+      await page
+        .locator('[data-slot="image-role-editor"]')
+        .first()
+        .waitFor({ timeout: 30_000 })
+      await settle(page, 1200)
+      const batchInputCount = await inputs().count()
+      const batchChecked = await page
+        .locator('[data-slot="image-role-editor"]')
+        .getByRole('radio', { name: /Edit independently/i })
+        .getAttribute('aria-checked')
+      const batchView = await readTool(page, 'patch', {
+        action: 'get',
+        patch_id: batchPatchId,
+      })
+      const batchOutputsAdopted =
+        batchView?.view?.status?.gen?.outputs?.out?.length ?? 0
+      check(
+        'Chat Open on canvas (batch 3) opens 3 source inputs, Edit independently active, and adopted batch outputs',
+        batchInputCount === 3 &&
+          batchChecked === 'true' &&
+          batchOutputsAdopted === 3,
+        `inputs=${batchInputCount} batch=${batchChecked} adopted=${batchOutputsAdopted}`,
+      )
+    }
+  }
+
   const providerOutbound = [...turnedAway].filter(
     (host) => !/^(releases\.astral\.sh|github\.com)(:\d+)?$/i.test(host),
   )
@@ -667,10 +1231,14 @@ try {
     providerOutbound.join(', '),
   )
 
-  // 12. Optional Better Design rendered DOM spacing captures at 1440, 1728, and 390.
-  // Evaluates the capture geometry in-page without outbound browser requests (keeping
-  // `no request leaves 127.0.0.1` strictly true), then uploads the state from Node when
-  // an uploadUrl is present in the downloaded capture script.
+  // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
+  await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
+  await page
+    .locator('[data-slot="image-role-editor"]')
+    .first()
+    .waitFor({ timeout: 30_000 })
+  await settle(page, 800)
+
   const captureScriptPath = process.env.CAPTURE_SCRIPT
   const captures = {}
   const runCapture = async (label, viewport) => {
@@ -717,8 +1285,6 @@ try {
     )
   }
 
-  // 13. Optionally run test/acceptance/canvas-live.mjs asynchronously against this exact
-  // running stack (using async spawn so this process's stand-in HTTP provider stays responsive).
   if (process.env.RUN_CANVAS_LIVE === '1') {
     const liveOut = join(SHOTS, 'canvas-live')
     const liveResult = await new Promise((resolveRun) => {

@@ -17,7 +17,7 @@ import { paramFields, shownValue } from '@/lib/patch/schema'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { OutputHistoryEntry } from '@/lib/patch/store'
 import type { Item, JsonValue, Node, OperatorSpec } from '@/lib/patch/types'
-import { ImageRoleEditor, resolveConnectedImageWires } from './image-role-editor'
+import { ImageRoleEditor, resolveConnectedImages } from './image-role-editor'
 import { NodeProgramApproval } from './node-program-approval'
 import { ParamControl } from './param-widgets'
 
@@ -244,17 +244,31 @@ export function BlockInspector({
     : undefined
 
   const fields = useMemo(() => paramFields(spec), [spec])
-  const connectedImages = useMemo(() => {
-    if (!patch || !spec || !node) return []
+  const resolvedImages = useMemo(() => {
+    if (!patch || !spec || !node) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
     const show =
       hasImageRolePorts(spec) ||
       spec.id === 'generate.image' ||
       spec.hints?.model_capability === 'image_generate'
-    if (!show) return []
-    return resolveConnectedImageWires({
+    if (!show) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
+    return resolveConnectedImages({
       patch,
       status: statusMap,
-      nodeId: node.id,
+      node,
       spec,
       specFor: (op) => store.getState().specFor(op),
     })
@@ -263,10 +277,18 @@ export function BlockInspector({
   if (!patch || !node) return null
 
   const title = nodeName(patch, node, spec?.title ?? node.op)
-  const totalConnectedImages = connectedImages.reduce(
-    (sum, item) => sum + item.imageCount,
-    0,
+  const totalConnectedWithExcluded =
+    resolvedImages.active.length + resolvedImages.excluded.length
+  const hideModeWidget =
+    hasImageRolePorts(spec) &&
+    (resolvedImages.active.length >= 2 || totalConnectedWithExcluded >= 2)
+  const visibleFields = fields.filter(
+    (field) => !(hideModeWidget && field.name === 'mode'),
   )
+  const modelImageCount =
+    node.params?.mode === 'batch'
+      ? Math.min(1, resolvedImages.distinctActiveAssetCount)
+      : resolvedImages.distinctActiveAssetCount
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: node.id, name, value }])
 
@@ -316,20 +338,20 @@ export function BlockInspector({
               />
             )}
 
-            {spec && connectedImages.length > 0 && (
+            {spec && totalConnectedWithExcluded > 0 && (
               <ImageRoleEditor node={node} spec={spec} />
             )}
 
-            {fields.length > 0 ? (
+            {visibleFields.length > 0 ? (
               <div className="flex flex-col gap-2.5">
-                {fields.map((field) => (
+                {visibleFields.map((field) => (
                   <ParamControl
                     key={field.name}
                     field={field}
                     value={shownValue(field, node.params)}
                     spec={spec}
                     params={node.params}
-                    connectedImageCount={totalConnectedImages}
+                    connectedImageCount={modelImageCount}
                     onChange={(value) => setParam(field.name, value)}
                     onSetParam={setParam}
                   />
