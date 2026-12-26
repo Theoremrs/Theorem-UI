@@ -197,9 +197,10 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
     duplicate: 1,
     excluded: 1,
     quarantined: 1,
+    held: 0,
     failed: 0,
   })
-  expect(stages).toHaveLength(9)
+  expect(stages).toHaveLength(10)
   expect(stages.find((s) => s.key === 'hypothesesPending')?.value).toBe(3)
   expect(stages.find((s) => s.key === 'quarantined')?.value).toBe(1)
 
@@ -224,6 +225,7 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
       duplicate: 0,
       excluded: 0,
       quarantined: 0,
+      held: 0,
       failed: 0,
     },
     actionableErrors: [],
@@ -360,6 +362,7 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
               duplicate: 1,
               excluded: 1,
               quarantined: 1,
+              held: 0,
               failed: 0,
             },
             actionableErrors: [
@@ -437,6 +440,7 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
             duplicate: 1,
             excluded: 1,
             quarantined: 0,
+            held: 0,
             failed: 0,
           },
           actionableErrors: [],
@@ -561,6 +565,7 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
               duplicate: 0,
               excluded: 0,
               quarantined: 0,
+              held: 0,
               failed: 0,
             },
             actionableErrors: [],

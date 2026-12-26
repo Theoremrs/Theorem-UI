@@ -57,6 +57,7 @@ const sampleAssessment = (
   over: Partial<BeliefAssessmentView> = {},
 ): BeliefAssessmentView => ({
   issueKey: 'issue:commitment:materials:due',
+  revision: 7,
   assessmentId: 'assess:2',
   claimId: 'claim:friday',
   holder: 'theorem',

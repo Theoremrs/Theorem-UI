@@ -14,10 +14,14 @@ import {
   createMemoryFork,
   decideBelief,
   discardMemoryFork,
+  closeIncognitoSession,
   explainTarget,
   exportMemoryArchive,
   getBeliefHistory,
   listReviews,
+  listSourceAdapters,
+  markDraftSent,
+  previewMemoryFork,
   listSources,
   observeSourceRun,
   previewMemoryArchive,
@@ -443,4 +447,65 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
   normalStorage.setItem('k2', 'secret')
   expect(backingMap.has('k2')).toBe(false)
   expect(normalStorage.getItem('k2')).toBeNull()
+})
+
+test('a retried request keeps its operationId until it succeeds, then the next one gets a new id (E-14)', async () => {
+  const request = { expectedGrantRevision: 3 }
+  nextResponse = { status: 504, body: { title: 'timeout' } }
+  await syncSource('src:1', request).catch(() => undefined)
+  await syncSource('src:1', request).catch(() => undefined)
+  nextResponse = { status: 200, body: { runId: 'run:1' } }
+  await syncSource('src:1', request)
+  await syncSource('src:1', request)
+  const ids = calls
+    .filter((c) => c.url.pathname.endsWith('/sync'))
+    .map((c) => (c.body as { operationId: string }).operationId)
+  expect(ids).toHaveLength(4)
+  expect(ids[1]).toBe(ids[0])
+  expect(ids[2]).toBe(ids[0])
+  expect(ids[3]).not.toBe(ids[0])
+  // A different request never borrows the id of a failed one.
+  nextResponse = { status: 504, body: {} }
+  await syncSource('src:1', { expectedGrantRevision: 4 }).catch(() => undefined)
+  const failed = calls.at(-1)!.body as { operationId: string }
+  nextResponse = { status: 200, body: {} }
+  await syncSource('src:2', request)
+  expect((calls.at(-1)!.body as { operationId: string }).operationId).not.toBe(
+    failed.operationId,
+  )
+})
+
+test('section 6 routes: adapters, fork preview, history cutoff, revert, incognito delete and draft dispatch', async () => {
+  nextResponse = { status: 200, body: { localProcessorAvailable: false, adapters: [] } }
+  await listSourceAdapters()
+  expect(calls.at(-1)!.url.pathname).toBe('/api/memory/v1/sources/adapters')
+
+  nextResponse = { status: 200, body: { isolationMode: 'strict', untraceableReasons: [], scopePreview: {} } }
+  await previewMemoryFork({ mode: 'remove_mentions', strict: true, excludePersonIds: ['p1'] })
+  const fp = calls.at(-1)!
+  expect(fp.method).toBe('POST')
+  expect(fp.url.pathname).toBe('/api/memory/v1/forks/preview')
+  expect(fp.body).toEqual({ mode: 'remove_mentions', strict: true, excludePersonIds: ['p1'] })
+
+  nextResponse = { status: 200, body: { issueKey: 'i', episodes: [], receipts: [] } }
+  await getBeliefHistory('issue:1', { knownAt: '2026-11-26T00:00:00Z', validOn: '2026-11-24' })
+  const hq = calls.at(-1)!
+  expect(hq.url.searchParams.get('knownAt')).toBe('2026-11-26T00:00:00Z')
+  expect(hq.url.searchParams.get('validOn')).toBe('2026-11-24')
+
+  nextResponse = { status: 200, body: { receipt: {}, staleDraftIds: [] } }
+  await decideBelief('issue:1', { action: 'revert', revertsReceiptId: 'rcpt:1', expectedRevision: 4 })
+  expect(calls.at(-1)!.body).toMatchObject({ action: 'revert', revertsReceiptId: 'rcpt:1', expectedRevision: 4 })
+
+  nextResponse = { status: 200, body: { purged: true, postExitCatchupQueued: 0 } }
+  await closeIncognitoSession('thread:1')
+  const del = calls.at(-1)!
+  expect(del.method).toBe('DELETE')
+  expect(del.url.pathname).toBe('/api/memory/v1/incognito/thread%3A1')
+
+  nextResponse = { status: 200, body: { status: 'marked_sent' } }
+  await markDraftSent('draft:1')
+  const dd = calls.at(-1)!
+  expect(dd.url.pathname).toBe('/api/memory/v1/drafts/draft%3A1/dispatch')
+  expect(dd.method).toBe('POST')
 })

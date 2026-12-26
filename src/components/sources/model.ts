@@ -223,6 +223,7 @@ const STAGE_LABELS: ReadonlyArray<readonly [keyof SourceStageCounts, string]> = 
   ['searchable', 'Searchable'],
   ['hypothesesPending', 'Hypotheses pending'],
   ['applied', 'Applied'],
+  ['held', 'Held'],
   ['duplicate', 'Duplicate'],
   ['excluded', 'Excluded'],
   ['quarantined', 'Quarantined'],

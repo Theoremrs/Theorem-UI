@@ -21,22 +21,35 @@ function withQuery(
 }
 
 /**
+ * Operation ids of requests that have not succeeded yet, keyed by route and
+ * body. A person retrying the same request after a timeout sends the id the
+ * server may already have recorded, so it answers with the original receipt.
+ */
+const pendingOperations = new Map<string, string>()
+
+/**
  * Sends an owner-authenticated mutating request binding `operationId` in both
  * the JSON body and the `Idempotency-Key` header so retries remain idempotent.
  */
-function postIdempotent<TReq extends { operationId?: string }, TRes>(
+async function postIdempotent<TReq extends { operationId?: string }, TRes>(
   path: string,
   request: TReq,
 ): Promise<TRes> {
-  const operationId = request.operationId ?? crypto.randomUUID()
-  const body = { ...request, operationId }
-  return mutate((headers) =>
+  const digest = request.operationId ? undefined : `${path}\n${JSON.stringify(request)}`
+  const operationId =
+    request.operationId ??
+    pendingOperations.get(digest!) ??
+    crypto.randomUUID()
+  if (digest) pendingOperations.set(digest, operationId)
+  const response = await mutate((headers) =>
     theoremJson<TRes>(path, {
       method: 'POST',
       headers: { ...headers, 'Idempotency-Key': operationId },
-      body,
+      body: { ...request, operationId },
     }),
   )
+  if (digest) pendingOperations.delete(digest)
+  return response
 }
 
 function postJson<TReq, TRes>(path: string): (request: TReq) => Promise<TRes> {
@@ -100,6 +113,10 @@ export interface SourcePreviewRequest {
   until?: string
   processingMode: ProcessingMode
   allowRemoteModel?: boolean
+  /** Folders on the person's own machine; only a node running there reads them. */
+  roots?: string[]
+  /** Finished chat-export uploads; the processing mode must be hosted_opt_in. */
+  uploadIds?: string[]
 }
 
 export interface MixedContentWarning {
@@ -169,6 +186,7 @@ export interface SourceStageCounts {
   searchable: number
   hypothesesPending: number
   applied: number
+  held: number
   duplicate: number
   excluded: number
   quarantined: number
@@ -284,6 +302,23 @@ export interface SourceControlResponse {
   erasureScheduled?: boolean
   replicaStatus?: SourceReplicaStatus
 }
+
+export interface SourceAdapterView {
+  id: string
+  label: string
+  kind: 'coding' | 'general'
+  transport: 'live' | 'file_only'
+  available: boolean
+  unavailableReason?: string
+}
+
+export interface SourceAdaptersResponse {
+  localProcessorAvailable: boolean
+  adapters: SourceAdapterView[]
+}
+
+export const listSourceAdapters = () =>
+  theoremJson<SourceAdaptersResponse>(`${MEMORY_API}/sources/adapters`)
 
 export const previewSource = postJson<SourcePreviewRequest, SourcePreviewResponse>(
   `${MEMORY_API}/sources/preview`,
@@ -411,6 +446,8 @@ export interface BeliefUse {
 
 export interface BeliefAssessmentView {
   issueKey: string
+  /** The belief revision; `decide.expectedRevision` is compared with it. */
+  revision: number
   assessmentId: string
   claimId: string
   holder: string
@@ -496,6 +533,7 @@ export type BeliefDecisionAction =
   | 'only_here'
   | 'stop_using'
   | 'forget'
+  | 'revert'
 
 export interface BeliefDecideRequest {
   operationId?: string
@@ -507,6 +545,8 @@ export interface BeliefDecideRequest {
   scopeOverride?: string
   allowPersonalization?: boolean
   rationale?: string
+  /** The one earlier decision a `revert` withdraws. */
+  revertsReceiptId?: string
 }
 
 export interface BeliefDecideResponse {
@@ -577,10 +617,18 @@ export const queryBeliefs = getWithQueryRoute<
   BeliefQueryResponse
 >(`${MEMORY_API}/beliefs`)
 
-export const getBeliefHistory = getByIdRoute<BeliefHistoryResponse>(
-  'beliefs',
-  '/history',
-)
+export interface BeliefHistoryParams {
+  validOn?: string
+  knownAt?: string
+}
+
+export const getBeliefHistory = (issueKey: string, params?: BeliefHistoryParams) =>
+  theoremJson<BeliefHistoryResponse>(
+    withQuery(
+      `${MEMORY_API}/beliefs/${encodeURIComponent(issueKey)}/history`,
+      { ...params },
+    ),
+  )
 
 export const decideBelief = postByIdIdempotentRoute<
   BeliefDecideRequest,
@@ -664,6 +712,18 @@ export interface DiscardMemoryForkResponse {
   discarded: true
   forkId: string
 }
+
+export interface MemoryForkPreview {
+  isolationMode: ForkIsolationMode
+  untraceableReasons: string[]
+  scopePreview: MemoryForkScopePreview
+}
+
+/** What a fork would exclude, resolved without creating anything. */
+export const previewMemoryFork = postJson<
+  Omit<CreateMemoryForkRequest, 'operationId'>,
+  MemoryForkPreview
+>(`${MEMORY_API}/forks/preview`)
 
 export const createMemoryFork = postIdempotentRoute<
   CreateMemoryForkRequest,
@@ -761,3 +821,36 @@ export const restoreMemoryArchive = postIdempotentRoute<
   ArchiveRestoreRequest,
   ArchiveRestoreResponse
 >(`${MEMORY_API}/archive/restore`)
+
+/* --------------------------------------------------- incognito and drafts */
+
+/**
+ * Destroys the server's Incognito session for a thread. Repeating it is safe.
+ * `keepalive` lets the request leave with a page that is closing, which can
+ * only use the CSRF token already held.
+ */
+export function closeIncognitoSession(
+  threadId: string,
+  options: { keepalive?: boolean; csrfToken?: string } = {},
+): Promise<{ purged: boolean; postExitCatchupQueued: 0 }> {
+  const path = `${MEMORY_API}/incognito/${encodeURIComponent(threadId)}`
+  if (options.keepalive) {
+    return theoremJson(path, {
+      method: 'DELETE',
+      keepalive: true,
+      headers: options.csrfToken ? { 'X-CSRF-Token': options.csrfToken } : {},
+    })
+  }
+  return mutate((headers) => theoremJson(path, { method: 'DELETE', headers }))
+}
+
+export interface DraftDispatchResponse {
+  status: 'marked_sent'
+}
+
+/** Records that the person sent a draft; Theorem sends nothing itself. */
+export const markDraftSent = (draftId: string) =>
+  postIdempotent<{ operationId?: string }, DraftDispatchResponse>(
+    `${MEMORY_API}/drafts/${encodeURIComponent(draftId)}/dispatch`,
+    {},
+  )
