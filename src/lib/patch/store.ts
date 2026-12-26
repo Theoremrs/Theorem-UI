@@ -180,7 +180,6 @@ function readPersistedPendingPrograms(
     const hydrated: Record<string, PendingProgramRun> = {}
     for (const [nodeId, entry] of Object.entries(entries)) {
       if (!validNodes.has(nodeId)) continue
-      if (view.status[nodeId]?.freshness === 'current') continue
       const parsedEntry = readPendingProgramRun(entry)
       if (parsedEntry) hydrated[nodeId] = parsedEntry
     }
@@ -269,6 +268,14 @@ function affectedNodes(before: Patch, after: Patch): Set<string> {
   }
   return affected
 }
+
+/**
+ * An edit makes a pending request out of date only while nobody has approved it.
+ * Once a run started, it is paid for: its picture is collected whatever happened to
+ * the block since, and shown as out of date.
+ */
+const outOfDateRequest = (pending: PendingProgramRun) =>
+  pending.state === 'awaiting_approval' && !pending.runId
 
 function optimisticView(base: PatchView, patch: Patch): PatchView {
   const status = { ...base.status }
@@ -404,7 +411,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       }
       for (const nodeId of Object.keys(pendingPrograms)) {
         const status = view.status[nodeId]
-        if (!status || affected.has(nodeId) || status.freshness === 'current') {
+        if (
+          !status ||
+          (affected.has(nodeId) && outOfDateRequest(pendingPrograms[nodeId]!))
+        ) {
           delete pendingPrograms[nodeId]
           pendingChanged = true
         }
@@ -879,7 +889,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       const affected = affectedNodes(view.patch, next)
       const nextPendingPrograms = Object.fromEntries(
         Object.entries(get().pendingPrograms).filter(
-          ([id]) => !affected.has(id),
+          ([id, entry]) =>
+            !affected.has(id) ||
+            (!outOfDateRequest(entry) &&
+              next.nodes.some((node) => node.id === id)),
         ),
       )
       if (
@@ -1172,6 +1185,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           })
           adopt(view, 'write')
           if (
+            // Only a picture that matches the block as it is now moves the chain on.
+            view.status[nodeId]?.freshness === 'current' &&
             continuationTargetId &&
             continuationTargetId !== nodeId &&
             view.patch.nodes.some((candidate) => candidate.id === continuationTargetId)

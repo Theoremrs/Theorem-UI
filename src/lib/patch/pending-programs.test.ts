@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { createLocalHost } from './local-host'
+import { createPatchStore } from './store'
+import type { PatchStore } from './store'
+import type {
+  Patch,
+  PatchRequest,
+  PatchResponse,
+  PendingProgramRun,
+} from './types'
+
+const stores: Array<PatchStore> = []
+afterEach(() => {
+  for (const store of stores.splice(0)) store.getState().dispose()
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
+
+const PATCH: Patch = {
+  id: 'p-pending',
+  title: 'Pending runs',
+  nodes: [
+    { id: 'photo', op: 'input', params: { items: ['a red sunset'] } },
+    { id: 'edit', op: 'demo.generate', params: { style: 'warm' } },
+    { id: 'downstream', op: 'merge' },
+  ],
+  wires: [
+    {
+      id: 'w1',
+      from: { node: 'photo', port: 'out' },
+      to: { node: 'edit', port: 'prompt' },
+    },
+    {
+      id: 'w2',
+      from: { node: 'edit', port: 'out' },
+      to: { node: 'downstream', port: 'in' },
+    },
+  ],
+}
+
+const pendingRun = (
+  state: PendingProgramRun['state'],
+  runId: string | null,
+  extra: Partial<PendingProgramRun> = {},
+): PendingProgramRun => ({
+  kind: 'program_run',
+  partId: null,
+  nodeId: 'saved-1',
+  programId: 'content-1',
+  name: 'Edit image',
+  state,
+  proposalId: 'prop-1',
+  runId,
+  outputs: [],
+  effects: [],
+  ...extra,
+})
+
+async function open(send?: (request: PatchRequest) => Promise<PatchResponse>) {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(PATCH)
+  const store = createPatchStore({ send: send?.bind(null) ?? host.send, pollMs: 0 })
+  stores.push(store)
+  await store.getState().load('p-pending')
+  return { host, store }
+}
+
+const setPrompt = (store: PatchStore, value: string) => {
+  store.getState().edit([
+    { edit: 'set_param', node_id: 'photo', name: 'items', value: [value] },
+  ])
+}
+
+describe('U1: editing a block keeps a paid run', () => {
+  test('a request still awaiting approval is dropped when its prompt changes', async () => {
+    const { store } = await open()
+    store.getState().setPendingProgram('edit', pendingRun('awaiting_approval', null))
+    setPrompt(store, 'a blue sunset')
+    await store.getState().settled()
+    expect(store.getState().pendingPrograms.edit).toBeUndefined()
+  })
+
+  test.each(['started', 'running', 'parked'] as const)(
+    'a %s run survives a prompt edit',
+    async (state) => {
+      const { store } = await open()
+      store.getState().setPendingProgram('edit', pendingRun(state, 'run-9'))
+      setPrompt(store, 'a blue sunset')
+      expect(store.getState().pendingPrograms.edit?.runId).toBe('run-9')
+      await store.getState().settled()
+      expect(store.getState().pendingPrograms.edit?.runId).toBe('run-9')
+    },
+  )
+
+  test('a running run survives undo and redo of an edit', async () => {
+    const { store } = await open()
+    setPrompt(store, 'a blue sunset')
+    await store.getState().settled()
+    store.getState().setPendingProgram('edit', pendingRun('running', 'run-9'))
+    store.getState().undo()
+    await store.getState().settled()
+    expect(store.getState().pendingPrograms.edit?.runId).toBe('run-9')
+    store.getState().redo()
+    await store.getState().settled()
+    expect(store.getState().pendingPrograms.edit?.runId).toBe('run-9')
+  })
+
+  test('removing the block still drops its run', async () => {
+    const { store } = await open()
+    store.getState().setPendingProgram('edit', pendingRun('running', 'run-9'))
+    store.getState().edit([{ edit: 'remove_node', node_id: 'edit' }])
+    await store.getState().settled()
+    expect(store.getState().pendingPrograms.edit).toBeUndefined()
+  })
+
+  test('adopting a run on an edited block shows the picture as out of date and does not continue', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const send = async (request: PatchRequest): Promise<PatchResponse> => {
+      const answer = await host.send(request)
+      if (request.action === 'adopt_program_run' && answer.result === 'patch') {
+        const status = answer.view.status[request.node_id]!
+        answer.view.status[request.node_id] = { ...status, freshness: 'stale' }
+      }
+      return answer
+    }
+    const store = createPatchStore({ send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-pending')
+    store.getState().setPendingProgram(
+      'edit',
+      pendingRun('running', 'run-9', { continuationTargetId: 'downstream' }),
+    )
+    const view = await store.getState().adoptProgramRun('edit', 'run-9')
+    expect(view?.status.edit?.freshness).toBe('stale')
+    const state = store.getState()
+    expect(state.view?.status.edit?.outputs?.out?.[0]?.kind).toMatch(/^image\//)
+    expect(state.pendingPrograms.edit).toBeUndefined()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(host.requests.some((r) => r.action === 'run')).toBe(false)
+  })
+})
