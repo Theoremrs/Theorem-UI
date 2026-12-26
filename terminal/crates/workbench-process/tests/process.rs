@@ -5068,3 +5068,45 @@ fn starting_again_after_the_agents_start_found_no_shell_is_the_persons() {
     };
     assert_eq!(started(r.key(Key::Enter)).actor, Actor::Human);
 }
+
+#[test]
+fn a_waiting_start_is_dropped_once_the_pane_holds_another_terminal() {
+    // The first row is the listed session, the third a profile that can start.
+    for (keys, opens) in [
+        (vec![Key::Enter], false),
+        (vec![Key::Down, Key::Down, Key::Enter], true),
+    ] {
+        let mut r = rig();
+        let (outcome, _) = act(&mut r.m, "shell.new", None, None);
+        assert!(accepted(&outcome), "{outcome:?}");
+        let waiting =
+            r.m.panel_ids()
+                .filter(|(_, k)| k.as_str() == "shell")
+                .map(|(id, _)| id.clone())
+                .find(|id| *id != r.id)
+                .expect("a second shell pane");
+        r.send(Msg::Dock(DockMsg::FocusPanel(waiting)));
+        let mut by_hand = vec![];
+        for key in &keys {
+            by_hand.extend(r.key(*key));
+        }
+        assert_eq!(by_hand.len(), 1, "{keys:?}: {by_hand:?}");
+        assert_eq!(by_hand[0].actor, Actor::Human, "{keys:?}");
+        assert_eq!(
+            matches!(by_hand[0].body, EffectBody::TerminalOpen(_)),
+            opens,
+            "{keys:?}: {by_hand:?}"
+        );
+        // The pane leaves that terminal: nothing starts in the agent's name.
+        let mut later = r.tick();
+        later.extend(r.send(named("w2")));
+        later.extend(r.send(listing("w2", vec![])));
+        later.extend(r.tick());
+        assert!(
+            !later
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+            "{keys:?}: {later:?}"
+        );
+    }
+}

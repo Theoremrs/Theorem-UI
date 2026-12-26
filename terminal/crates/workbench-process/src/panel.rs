@@ -80,7 +80,7 @@ pub struct ProcessPanel {
     /// Start the configured default shell profile automatically as soon as the
     /// workspace identity and profile catalog are ready, skipping the chooser wall.
     /// Holds who asked for that start: it is sent as theirs, whichever message
-    /// it goes out on.
+    /// it goes out on. Cleared by whatever the pane opens or attaches to first.
     auto_start: Option<Actor>,
 }
 
@@ -153,7 +153,6 @@ impl ProcessPanel {
             .find(|p| is_shell(p) && p.available && p.backend == TerminalBackend::Herdr)
             .or_else(|| data.profiles.iter().find(|p| is_shell(p) && p.available));
         if let Some(p) = picked {
-            self.auto_start = None;
             self.open_as(
                 asked,
                 cx,
@@ -365,6 +364,7 @@ impl ProcessPanel {
         follows: Option<String>,
         grant: Option<String>,
     ) {
+        self.auto_start = None;
         let (cols, rows) = self.size();
         // Open and attach are one effect: the pane names its attachment now
         // and the answer carries it back.
@@ -419,6 +419,7 @@ impl ProcessPanel {
     }
 
     fn attach_to(&mut self, cx: &mut Ctx, session: String, backend: TerminalBackend) {
+        self.auto_start = None;
         self.binds += 1;
         let prefix = self.prefix(cx);
         let (cols, rows) = self.size();
