@@ -4,19 +4,11 @@ import {
   AtSign,
   Calendar,
   CircleDot,
-  ClipboardCheck,
   Cpu,
   Database,
-  Pause,
-  Play,
-  RefreshCw,
-  ShieldOff,
-  Trash2,
-  Unplug,
-  Upload,
 } from 'lucide-react'
 import { useState } from 'react'
-import type { ReactNode } from 'react'
+import { formatDay } from '@/components/crm/belief-model'
 import { useMemoryNavigate } from '@/components/crm/navigation'
 import { SidePanel } from '@/components/crm/side-panel'
 import { DetailsRow } from '@/components/crm/twenty/details-row'
@@ -25,11 +17,9 @@ import { describeError } from '@/lib/theorem/client'
 import type {
   SourceActionableError,
   SourceConnectionView,
-  SourceControlCommand,
   SourceRunEvent,
 } from '@/lib/theorem/memory'
 import {
-  describeControlOutcome,
   describeLocation,
   formatStageCounts,
 } from './model'
@@ -39,7 +29,8 @@ import {
   useSourceRun,
   useSources,
 } from './source-actions'
-import { CAN_SYNC, SourceStatusTag, useOnline } from './source-status'
+import { SourceMenu } from './source-menu'
+import { SourceStatusTag, useOnline } from './source-status'
 
 function SourceErrorList({
   errors,
@@ -79,41 +70,6 @@ const words = (code: string) => {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-/** The commands that take something away, each asked once more before it is sent. */
-const CONFIRMATIONS = {
-  stop_using: {
-    question: 'Stop using everything from this source, including what was derived from it?',
-    yes: 'Yes, stop using it',
-  },
-  remove_imported_data: {
-    question: 'Remove the imported data and schedule it for erasure?',
-    yes: 'Yes, remove it',
-  },
-} as const
-
-type Pending = keyof typeof CONFIRMATIONS | 'disconnect' | null
-
-function ConfirmRegion({
-  label,
-  question,
-  children,
-}: {
-  label: string
-  question: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      role="region"
-      aria-label={label}
-      className="flex flex-col gap-2 rounded-md border border-separator p-2.5"
-    >
-      <p className="font-medium text-ink">{question}</p>
-      <div className="flex flex-wrap gap-2">{children}</div>
-    </div>
-  )
-}
-
 /** Where each record of a run went, with the explanation behind any one of them. */
 function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
   const { openBelief } = useMemoryNavigate()
@@ -147,27 +103,19 @@ function SourceBody({
   source,
   label,
   fileOnly,
+  actions,
+  outcome,
 }: {
   source: SourceConnectionView
   label: string
   fileOnly: boolean
+  actions: ReturnType<typeof useSourceActions>
+  outcome: string | null
 }) {
   const offline = !useOnline()
-  const { sync, control } = useSourceActions()
+  const { sync, control } = actions
   const run = useSourceRun(source.id)
-  const { openReview, openSources } = useMemoryNavigate()
-  const [pending, setPending] = useState<Pending>(null)
-  const [outcome, setOutcome] = useState<string | null>(null)
   const busy = sync.isPending || control.isPending
-  const send = async (command: SourceControlCommand, retain?: boolean) => {
-    setPending(null)
-    // A refusal is shown by the mutation below.
-    const res = await control
-      .mutateAsync({ source, command, retainAllowedHistory: retain })
-      .catch(() => undefined)
-    if (res) setOutcome(describeControlOutcome(command, res))
-  }
-  const ask = (next: Pending) => setPending((now) => (now === next ? null : next))
   const latest = source.coveredIntervals.at(-1)
   const error = sync.error ?? control.error
 
@@ -186,18 +134,20 @@ function SourceBody({
         </DetailsRow>
         <DetailsRow label="Last check" startIcon={<Calendar />}>
           <span className="tabular-nums">
-            {source.lastSuccessAt ?? 'Not yet checked'}
+            {source.lastSuccessAt
+              ? formatDay(source.lastSuccessAt)
+              : 'Not yet checked'}
             {offline ? ' (offline — last known coverage)' : ''}
           </span>
         </DetailsRow>
         {latest && (
           <DetailsRow label="Covered" startIcon={<Calendar />}>
-            {latest.start} – {latest.end}
+            {formatDay(latest.start)} – {formatDay(latest.end)}
           </DetailsRow>
         )}
         {source.nextCheckAt && (
           <DetailsRow label="Next check" startIcon={<Calendar />}>
-            {source.nextCheckAt}
+            {formatDay(source.nextCheckAt)}
           </DetailsRow>
         )}
         {formatStageCounts(source.counts).map((stage) => (
@@ -210,7 +160,9 @@ function SourceBody({
       <SourceErrorList
         errors={source.actionableErrors}
         busy={busy}
-        onRetry={() => void send('retry')}
+        onRetry={() =>
+          control.mutate({ source, command: 'retry' })
+        }
       />
 
       {source.gaps.length > 0 && (
@@ -219,7 +171,7 @@ function SourceBody({
           <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
             {source.gaps.map((gap) => (
               <li key={`${gap.start}:${gap.end}`}>
-                {gap.start} to {gap.end} · {gap.reason}
+                {formatDay(gap.start)} to {formatDay(gap.end)} · {gap.reason}
               </li>
             ))}
           </ul>
@@ -235,84 +187,10 @@ function SourceBody({
         <RunEvents events={run.data.events} />
       )}
 
-      <div className="flex flex-wrap items-center gap-1.5 border-t border-separator pt-3">
-        <Button
-          size="xs"
-          disabled={busy || !CAN_SYNC.has(source.status)}
-          onClick={() => sync.mutate(source)}
-        >
-          <RefreshCw aria-hidden />
-          Sync
-        </Button>
-        {fileOnly && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => openSources(`newer:${source.id}`)}
-          >
-            <Upload aria-hidden />
-            Import a newer export
-          </Button>
-        )}
-        <Button size="xs" variant="ghost" onClick={openReview}>
-          <ClipboardCheck aria-hidden />
-          Review assumptions
-        </Button>
-        <span className="basis-full" />
-        {source.status === 'paused' ? (
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void send('resume')}>
-            <Play aria-hidden />
-            Resume
-          </Button>
-        ) : (
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void send('pause')}>
-            <Pause aria-hidden />
-            Pause
-          </Button>
-        )}
-        <Button size="xs" variant="outline" disabled={busy} onClick={() => ask('disconnect')}>
-          <Unplug aria-hidden />
-          Disconnect
-        </Button>
-        <Button size="xs" variant="outline" disabled={busy} onClick={() => ask('stop_using')}>
-          <ShieldOff aria-hidden />
-          Stop using
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          className="text-error-ink hover:text-error-ink"
-          disabled={busy}
-          onClick={() => ask('remove_imported_data')}
-        >
-          <Trash2 aria-hidden />
-          Remove imported data
-        </Button>
-      </div>
-
-      {pending === 'disconnect' && (
-        <ConfirmRegion
-          label="Disconnect options"
-          question={`Disconnect ${label}: what should happen to previously allowed history?`}
-        >
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void send('disconnect', true)}>
-            Retain allowed history
-          </Button>
-          <Button size="xs" variant="destructive" disabled={busy} onClick={() => void send('disconnect', false)}>
-            Remove its contributions
-          </Button>
-        </ConfirmRegion>
-      )}
-      {(pending === 'stop_using' || pending === 'remove_imported_data') && (
-        <ConfirmRegion label="Confirm" question={CONFIRMATIONS[pending].question}>
-          <Button size="xs" variant="destructive" disabled={busy} onClick={() => void send(pending)}>
-            {CONFIRMATIONS[pending].yes}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setPending(null)}>
-            Cancel
-          </Button>
-        </ConfirmRegion>
+      {fileOnly && (
+        <p className="text-ink-muted">
+          New material arrives only as another export.
+        </p>
       )}
       {outcome && (
         <p role="status" className="text-ink">
@@ -342,8 +220,22 @@ export function SourcePanel({
   const source = sources.data?.find((item) => item.id === connectionId)
   const adapter = adapters.data?.adapters.find((a) => a.id === source?.adapter)
   const label = adapter?.label ?? source?.adapter
+  const actions = useSourceActions()
+  const [outcome, setOutcome] = useState<string | null>(null)
+  const fileOnly = adapter?.transport === 'file_only'
   return (
     <SidePanel
+      actions={
+        source && label ? (
+          <SourceMenu
+            source={source}
+            label={label}
+            fileOnly={fileOnly}
+            actions={actions}
+            onOutcome={setOutcome}
+          />
+        ) : undefined
+      }
       kind="Source"
       label={label ? `Source: ${label}` : 'Source'}
       onClose={onClose}
@@ -353,7 +245,9 @@ export function SourcePanel({
         <SourceBody
           source={source}
           label={label}
-          fileOnly={adapter?.transport === 'file_only'}
+          fileOnly={fileOnly}
+          actions={actions}
+          outcome={outcome}
         />
       ) : sources.error ? (
         <p role="alert" className="px-4 py-4 text-[13px] text-error-ink">

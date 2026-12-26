@@ -1,0 +1,146 @@
+// SOURCING: the one menu of a source, in its row and in its side panel: coss Menu and the app's Dialog; everything that takes something away says what it will do and asks first
+import { MoreHorizontal } from 'lucide-react'
+import { useState } from 'react'
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '@/components/coss/menu'
+import { useMemoryNavigate } from '@/components/crm/navigation'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import type {
+  SourceConnectionView,
+  SourceControlCommand,
+} from '@/lib/theorem/memory'
+import { describeControlOutcome } from './model'
+import type { useSourceActions } from './source-actions'
+import { CAN_SYNC } from './source-status'
+
+type Asked = 'disconnect' | 'stop_using' | 'remove_imported_data'
+
+const QUESTIONS: Record<Asked, { title: string; says: string }> = {
+  disconnect: {
+    title: 'Disconnect',
+    says: 'Nothing more is read. What should happen to history already allowed?',
+  },
+  stop_using: {
+    title: 'Stop using',
+    says: 'Theorem stops using everything from this source, including what was derived from it.',
+  },
+  remove_imported_data: {
+    title: 'Remove imported data',
+    says: 'The imported data is removed and scheduled for erasure.',
+  },
+}
+
+export function SourceMenu({
+  source,
+  label,
+  fileOnly,
+  actions,
+  onOutcome,
+}: {
+  source: SourceConnectionView
+  /** The adapter's name as the server lists it. */
+  label: string
+  fileOnly: boolean
+  actions: ReturnType<typeof useSourceActions>
+  /** What a change to the source did, in words. */
+  onOutcome: (words: string) => void
+}) {
+  const { openSources, openReview } = useMemoryNavigate()
+  const [asked, setAsked] = useState<Asked>()
+  const busy = actions.sync.isPending || actions.control.isPending
+  const send = async (command: SourceControlCommand, retain?: boolean) => {
+    setAsked(undefined)
+    // A refusal is shown by the view that owns `actions`.
+    const res = await actions.control
+      .mutateAsync({ source, command, retainAllowedHistory: retain })
+      .catch(() => undefined)
+    if (res) onOutcome(describeControlOutcome(command, res))
+  }
+  return (
+    <>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Actions for ${label}, ${source.accountRef}`}
+            >
+              <MoreHorizontal aria-hidden />
+            </Button>
+          }
+        />
+        <MenuPopup align="end">
+          <MenuItem
+            disabled={busy || !CAN_SYNC.has(source.status)}
+            onClick={() => actions.sync.mutate(source)}
+          >
+            Sync now
+          </MenuItem>
+          {fileOnly && (
+            <MenuItem onClick={() => openSources(`newer:${source.id}`)}>
+              Import a newer export
+            </MenuItem>
+          )}
+          <MenuItem onClick={openReview}>Review assumptions</MenuItem>
+          <MenuSeparator />
+          {source.status === 'paused' ? (
+            <MenuItem disabled={busy} onClick={() => void send('resume')}>
+              Resume
+            </MenuItem>
+          ) : (
+            <MenuItem disabled={busy} onClick={() => void send('pause')}>
+              Pause
+            </MenuItem>
+          )}
+          {(Object.keys(QUESTIONS) as Asked[]).map((key) => (
+            <MenuItem key={key} disabled={busy} onClick={() => setAsked(key)}>
+              {QUESTIONS[key].title}…
+            </MenuItem>
+          ))}
+        </MenuPopup>
+      </Menu>
+      <Dialog
+        open={Boolean(asked)}
+        onOpenChange={(next) => !next && setAsked(undefined)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {asked && `${QUESTIONS[asked].title}: ${label}`}
+            </DialogTitle>
+            <DialogDescription>
+              {asked && QUESTIONS[asked].says}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setAsked(undefined)}>
+              Cancel
+            </Button>
+            {asked === 'disconnect' ? (
+              <>
+                <Button variant="outline" onClick={() => void send('disconnect', true)}>
+                  Retain allowed history
+                </Button>
+                <Button variant="destructive" onClick={() => void send('disconnect', false)}>
+                  Remove its contributions
+                </Button>
+              </>
+            ) : (
+              <Button variant="destructive" onClick={() => void send(asked!)}>
+                {asked === 'stop_using' ? 'Yes, stop using it' : 'Yes, remove it'}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

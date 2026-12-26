@@ -1,27 +1,31 @@
-// SOURCING: the CRM table frame (crm/table-frame) after Twenty's record table, one row per connected source, opening in the side panel (./source-panel); the stacked-card first run (./onboarding-card) around StartingChoices and SourceSetupFlow; the archive sections (./archive-panel) in the view's options menu, in the app's Dialog; coss Menu; @tanstack/react-query over lib/theorem/memory
-import { useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+// SOURCING: the CRM table frame (crm/table-frame, TanStack Table V9) after Twenty's record table, one row per connected source, opening in the side panel (./source-panel) and acted on by its menu (./source-menu); the stacked-card first run (./onboarding-card) around SourceSetupFlow; the archive sections (./archive-panel) in the view's options menu, in the app's Dialog; coss Menu; the ported Twenty InlineBanner and SkeletonLine; @tanstack/react-query over lib/theorem/memory
+import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import {
   AtSign,
   Calendar,
   CircleDot,
-  Cpu,
-  Database,
+  CloudOff,
   Download,
   Filter,
   FolderInput,
+  Inbox,
+  PauseCircle,
   Plug,
   Plus,
   RefreshCw,
   Upload,
   Zap,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { MenuCheckboxItem, MenuItem } from '@/components/coss/menu'
-import { useMemoryNavigate, useCrmPanelItem } from '@/components/crm/navigation'
+import { formatDay } from '@/components/crm/belief-model'
+import { useCrmPanelItem, useMemoryNavigate } from '@/components/crm/navigation'
 import { ListTable, PageHeader } from '@/components/crm/table-frame'
 import type { ListColumn } from '@/components/crm/table-frame'
+import { InlineBanner } from '@/components/crm/twenty/inline-banner'
+import { SkeletonLine } from '@/components/crm/twenty/skeleton-line'
 import { Tag } from '@/components/crm/twenty/tag'
+import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -29,7 +33,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { useActiveProject } from '@/components/shell/projects'
 import { describeError } from '@/lib/theorem/client'
 import type {
   SourceAdapterView,
@@ -40,17 +43,18 @@ import type {
 import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import { isNotServed } from '@/lib/theorem/passthrough'
 import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
-import { describeLocation, parsePreset } from './model'
+import { formatStageCounts, parsePreset } from './model'
 import { OnboardingCard, STEPS } from './onboarding-card'
 import {
   noteRun,
   useSourceActions,
   useSourceAdapters,
+  useSourceRun,
   useSources,
 } from './source-actions'
+import { SourceMenu } from './source-menu'
 import { SourceSetupFlow } from './source-setup'
-import { CAN_SYNC, SourceStatusTag, useOnline } from './source-status'
-import { StartingChoices } from './starting-choices'
+import { SourceStatusTag } from './source-status'
 
 /**
  * What the view's address asks for, after `default:sources`: a starting
@@ -70,14 +74,15 @@ export function readRequest(request: string) {
   }
 }
 
-const NEEDS_ATTENTION = (s: SourceConnectionView) =>
-  s.actionableErrors.length > 0 || s.status === 'error'
-
 const FILTERS = [
   { label: 'All sources', keeps: () => true },
   { label: 'Active', keeps: (s: SourceConnectionView) => s.status === 'active' },
   { label: 'Paused', keeps: (s: SourceConnectionView) => s.status === 'paused' },
-  { label: 'Needs attention', keeps: NEEDS_ATTENTION },
+  {
+    label: 'Needs attention',
+    keeps: (s: SourceConnectionView) =>
+      s.actionableErrors.length > 0 || s.status === 'error',
+  },
   {
     label: 'Disconnected or stopped',
     keeps: (s: SourceConnectionView) =>
@@ -85,95 +90,112 @@ const FILTERS = [
   },
 ]
 
-/** The cards from choosing how to start to connecting. */
+/** The last card: what the run has done with what it read. */
+function Arriving({
+  sourceId,
+  onDone,
+}: {
+  sourceId: string
+  onDone: () => void
+}) {
+  const run = useSourceRun(sourceId)
+  const source = useSources().data?.find((s) => s.id === sourceId)
+  return (
+    <OnboardingCard
+      {...STEPS.arrive}
+      help={
+        run.data?.completed
+          ? 'Everything read has been dealt with.'
+          : 'You can leave; this carries on without you.'
+      }
+    >
+      {run.error ? (
+        <p role="alert" className="text-xs text-error-ink">
+          Could not read what the run did: {describeError(run.error)}
+        </p>
+      ) : !source ? (
+        <SkeletonLine label="Waiting for the first records" />
+      ) : (
+        <dl
+          role="status"
+          className="grid grid-cols-3 gap-2 text-center text-xs text-ink-muted"
+        >
+          {formatStageCounts(source.counts)
+            .filter((stage) => stage.value > 0)
+            .map((stage) => (
+              <div key={stage.key} className="flex flex-col">
+                <dd className="text-base font-medium text-ink tabular-nums">
+                  {stage.value}
+                </dd>
+                <dt>{stage.label}</dt>
+              </div>
+            ))}
+        </dl>
+      )}
+      <Button size="sm" className="self-center" onClick={onDone}>
+        See your sources
+      </Button>
+    </OnboardingCard>
+  )
+}
+
+/** The cards from what to bring to watching it arrive. */
 function Onboarding({
   start,
   newer,
-  onConnected,
+  onArriving,
+  onDone,
 }: {
-  /** A choice already made opens at the second card. */
   start: StartingPreset | undefined
   newer: SourceConnectionView | undefined
-  onConnected: () => void
+  onArriving: (sourceId: string) => void
+  /** Skipped: back to the list. */
+  onDone: () => void
 }) {
   const adapters = useSourceAdapters()
   const { project } = useActiveProject()
+  const queryClient = useQueryClient()
   const [preset, setPreset] = useState<StartingPreset>(
     start ??
-      (newer
-        ? newer.preset === 'coding_history'
-          ? 'coding_history'
-          : 'full_history'
+      (newer && newer.preset !== 'coding_history'
+        ? 'full_history'
         : 'coding_history'),
   )
-  const [adding, setAdding] = useState(Boolean(start || newer))
-
-  if (!adding || preset === 'start_fresh')
+  if (!adapters.data)
     return (
       <OnboardingCard
-        {...STEPS.choose}
-        help="You decide what Theorem may read before anything is read."
-        later={[STEPS.add, STEPS.check]}
+        {...STEPS.bring}
+        help="Choose what Theorem may learn from."
+        onSkip={onDone}
       >
-        <StartingChoices selected={preset} onSelect={setPreset} />
-        {preset === 'start_fresh' ? (
-          <p role="status" className="text-xs text-ink-muted">
-            Nothing will be imported.{' '}
-            <Link to="/" className="font-medium text-ink underline underline-offset-2">
-              Start a conversation
-            </Link>
-          </p>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            className="self-center"
-            onClick={() => setAdding(true)}
-          >
-            Next
-          </Button>
-        )}
-      </OnboardingCard>
-    )
-  const back = (
-    <Button
-      size="xs"
-      variant="ghost"
-      className="mx-auto mb-6"
-      onClick={() => setAdding(false)}
-    >
-      Back to how to start
-    </Button>
-  )
-  if (adapters.error || !adapters.data)
-    return (
-      <OnboardingCard {...STEPS.add} help="Choose where it is read, and from what.">
         {adapters.error ? (
           <p role="alert" className="text-xs text-error-ink">
             Could not list the sources: {describeError(adapters.error)}
           </p>
         ) : (
-          <p className="text-xs text-ink-muted">Loading sources…</p>
+          <SkeletonLine label="Loading sources" />
         )}
       </OnboardingCard>
     )
   return (
-    <div className="flex flex-col">
-      <SourceSetupFlow
-        key={`${preset}:${newer?.id ?? 'new'}`}
-        preset={preset}
-        adapters={adapters.data.adapters}
-        localProcessorAvailable={adapters.data.localProcessorAvailable}
-        newerExport={newer}
-        uploadProjectId={project?.projectId}
-        onRecheck={() => void adapters.refetch()}
-        onConnected={({ connection, initialRunId }) => {
-          noteRun(connection.id, initialRunId)
-          onConnected()
-        }}
-      />
-      {back}
-    </div>
+    <SourceSetupFlow
+      key={newer?.id ?? 'new'}
+      preset={preset}
+      onPreset={setPreset}
+      adapters={adapters.data.adapters}
+      localProcessorAvailable={adapters.data.localProcessorAvailable}
+      newerExport={newer}
+      uploadProjectId={project?.projectId}
+      onRecheck={() => void adapters.refetch()}
+      onSkip={onDone}
+      onConnected={({ connection, initialRunId }) => {
+        noteRun(connection.id, initialRunId)
+        onArriving(connection.id)
+        void queryClient.invalidateQueries({
+          queryKey: ['theorem', 'memory', 'sources'],
+        })
+      }}
+    />
   )
 }
 
@@ -201,21 +223,31 @@ function ArchiveDialog({
   )
 }
 
+const covers = (source: SourceConnectionView) => {
+  const latest = source.coveredIntervals.at(-1)
+  return latest
+    ? `${formatDay(latest.start)} to ${formatDay(latest.end)}`
+    : 'Nothing yet'
+}
+
 function useColumns(
   adapters: readonly SourceAdapterView[],
   actions: ReturnType<typeof useSourceActions>,
+  onOutcome: (words: string) => void,
 ) {
-  const { openSource, openSources } = useMemoryNavigate()
-  const offline = !useOnline()
-  const nameOf = (s: SourceConnectionView) =>
-    adapters.find((a) => a.id === s.adapter)?.label ?? s.adapter
-  const busy = actions.sync.isPending || actions.control.isPending
+  const { openSource } = useMemoryNavigate()
+  const adapterOf = (s: SourceConnectionView) =>
+    adapters.find((a) => a.id === s.adapter)
+  const nameOf = (s: SourceConnectionView) => adapterOf(s)?.label ?? s.adapter
+  const number = (value: number) => (
+    <span className="tabular-nums">{value}</span>
+  )
   const columns: ListColumn<SourceConnectionView>[] = [
     {
       key: 'source',
       label: 'Source',
       icon: Plug,
-      width: 180,
+      width: 190,
       text: nameOf,
       sort: nameOf,
       cell: (source) => (
@@ -232,18 +264,18 @@ function useColumns(
       key: 'account',
       label: 'Account',
       icon: AtSign,
-      width: 150,
+      width: 160,
       sort: (s) => s.accountRef,
       cell: (s) => <Tag tone="neutral">{s.accountRef}</Tag>,
     },
     {
-      key: 'status',
-      label: 'Status',
+      key: 'state',
+      label: 'State',
       icon: CircleDot,
-      width: 140,
+      width: 200,
       sort: (s) => s.status,
       cell: (s) => (
-        <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1.5">
           <SourceStatusTag status={s.status} />
           {s.actionableErrors.length > 0 && (
             <span className="truncate text-xs text-error-ink">
@@ -254,98 +286,102 @@ function useColumns(
       ),
     },
     {
-      key: 'where',
-      label: 'Read on',
-      icon: Cpu,
-      width: 140,
-      sort: (s) => describeLocation(s.processingLocation),
-      cell: (s) => (
-        <span className="text-ink-muted">
-          {describeLocation(s.processingLocation)}
-        </span>
-      ),
-    },
-    {
       key: 'checked',
-      label: 'Last check',
+      label: 'Last checked',
       icon: Calendar,
       width: 130,
       sort: (s) => s.lastSuccessAt ?? '',
       cell: (s) => (
         <span className="text-ink-muted tabular-nums">
-          {s.lastSuccessAt
-            ? new Date(s.lastSuccessAt).toLocaleDateString()
-            : 'Not yet checked'}
-          {offline ? ' (offline)' : ''}
+          {s.lastSuccessAt ? formatDay(s.lastSuccessAt) : 'Not yet checked'}
         </span>
       ),
     },
     {
-      key: 'records',
-      label: 'Records',
-      icon: Database,
-      width: 90,
-      sort: (s) => s.counts.read,
-      cell: (s) => <span className="tabular-nums">{s.counts.read}</span>,
+      key: 'covers',
+      label: 'Covers',
+      icon: Calendar,
+      width: 210,
+      sort: (s) => s.coveredIntervals.at(-1)?.end ?? '',
+      cell: (s) => (
+        <span className="truncate text-ink-muted tabular-nums">
+          {covers(s)}
+        </span>
+      ),
+    },
+    {
+      key: 'new',
+      label: 'New',
+      icon: Inbox,
+      width: 80,
+      sort: (s) => s.counts.filed,
+      cell: (s) => number(s.counts.filed),
+    },
+    {
+      key: 'held',
+      label: 'Held',
+      icon: PauseCircle,
+      width: 80,
+      sort: (s) => s.counts.held,
+      cell: (s) => number(s.counts.held),
     },
     {
       key: 'actions',
       label: 'Actions',
       icon: Zap,
-      width: 250,
+      width: 48,
       quiet: true,
+      pinned: true,
       cell: (source) => (
-        <span className="flex items-center justify-end gap-1">
-          {adapters.find((a) => a.id === source.adapter)?.transport ===
-            'file_only' && (
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => openSources(`newer:${source.id}`)}
-            >
-              <Upload aria-hidden />
-              Import a newer export
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={busy || !CAN_SYNC.has(source.status)}
-            onClick={() => actions.sync.mutate(source)}
-          >
-            <RefreshCw aria-hidden />
-            Sync
-          </Button>
-        </span>
+        <SourceMenu
+          source={source}
+          label={nameOf(source)}
+          fileOnly={adapterOf(source)?.transport === 'file_only'}
+          actions={actions}
+          onOutcome={onOutcome}
+        />
       ),
     },
   ]
   return columns
 }
 
+const useOnline = () =>
+  useSyncExternalStore(
+    (changed) => onlineManager.subscribe(changed),
+    () => onlineManager.isOnline(),
+  )
+
 export function SourcesView({ request = '' }: { request?: string }) {
   const { preset, newerId, filter } = readRequest(request)
-  const queryClient = useQueryClient()
   const sources = useSources(filter)
   const adapters = useSourceAdapters()
   const actions = useSourceActions()
+  const online = useOnline()
   const openId = useCrmPanelItem('source:')
   const { openSource, openSources } = useMemoryNavigate()
   const [archive, setArchive] = useState<'export' | 'restore'>()
+  const [skipped, setSkipped] = useState(false)
+  // Held here: the first connection fills the list the cards stand in for.
+  const [arriving, setArriving] = useState<string>()
+  const [outcome, setOutcome] = useState<string>()
   const modelsOff = useGenerativeModelsMode((s) => s.disabled)
   const setModelsOff = useGenerativeModelsMode((s) => s.setDisabled)
   const pending = useGenerativeModelsMode((s) => s.pending)
-  const columns = useColumns(adapters.data?.adapters ?? [], actions)
+  const columns = useColumns(
+    adapters.data?.adapters ?? [],
+    actions,
+    setOutcome,
+  )
   const rows = sources.data ?? []
   const newer = rows.find((s) => s.id === newerId)
-  const adding = Boolean(preset || newer)
+  const firstRun = sources.data?.length === 0 && !skipped && !filter.personId
+  const adding = Boolean(preset || newer || arriving) || firstRun
   const error = actions.sync.error ?? actions.control.error
-  const connected = () => {
-    openSources()
-    void queryClient.invalidateQueries({
-      queryKey: ['theorem', 'memory', 'sources'],
-    })
+  const done = () => {
+    setSkipped(true)
+    setArriving(undefined)
+    if (request) openSources()
   }
   const options = (
     <>
@@ -377,60 +413,90 @@ export function SourcesView({ request = '' }: { request?: string }) {
       className="flex h-full min-w-0 flex-col bg-background"
     >
       <PageHeader icon={<FolderInput aria-hidden />} title="Sources">
-        <Button size="sm" onClick={() => openSources('coding_history')}>
-          <Plus aria-hidden />
-          Add source
-        </Button>
+        {!adding && (
+          <Button size="sm" onClick={() => openSources('coding_history')}>
+            <Plus aria-hidden />
+            Add source
+          </Button>
+        )}
       </PageHeader>
-      {(filter.personId || (modelsOff && pending.length > 0) || error) && (
-        <div className="flex shrink-0 flex-col gap-1 border-b border-separator px-3 py-1.5 text-xs">
-          {filter.personId && (
-            <span className="flex items-center gap-1.5 text-ink-muted">
-              <Filter aria-hidden className="size-3.5" />
-              Showing one person’s sources
-              <Button size="xs" variant="ghost" onClick={() => openSources()}>
+      <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
+        {!online && (
+          <InlineBanner icon={<CloudOff />} tone="attention">
+            You are offline. Showing what was read last.
+          </InlineBanner>
+        )}
+        {filter.personId && (
+          <InlineBanner
+            icon={<Filter />}
+            action={
+              <Button size="xs" variant="outline" onClick={() => openSources()}>
                 Show all
               </Button>
-            </span>
-          )}
-          {modelsOff && pending.length > 0 && (
-            <span className="text-ochre-ink">
-              Awaiting processor: {pending.join(' · ')}
-            </span>
-          )}
-          {error && (
-            <p role="alert" className="text-error-ink">
-              {describeError(error)}
-            </p>
-          )}
+            }
+          >
+            Showing one person’s sources
+          </InlineBanner>
+        )}
+        {modelsOff && pending.length > 0 && (
+          <InlineBanner tone="attention">
+            Awaiting processor: {pending.join(' · ')}
+          </InlineBanner>
+        )}
+        {outcome && <InlineBanner>{outcome}</InlineBanner>}
+        {error && (
+          <InlineBanner tone="error">{describeError(error)}</InlineBanner>
+        )}
+      </div>
+      {sources.isPending ? (
+        <div className="px-3 py-3">
+          <SkeletonLine label="Loading sources" />
         </div>
-      )}
-      {adding ? (
+      ) : sources.error ? (
+        <div className="px-3 py-3">
+          <InlineBanner
+            tone="error"
+            action={
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void sources.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {isNotServed(sources.error)
+              ? 'Native memory sources are not served by this Theorem build yet.'
+              : describeError(sources.error)}
+          </InlineBanner>
+        </div>
+      ) : adding ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {rows.length > 0 && (
-            <div className="flex justify-end px-3 pt-2">
-              <Button size="xs" variant="ghost" onClick={() => openSources()}>
-                Back to the list
+          {arriving ? (
+            <Arriving sourceId={arriving} onDone={done} />
+          ) : (
+            <Onboarding
+              key={request}
+              start={preset}
+              newer={newer}
+              onArriving={setArriving}
+              onDone={done}
+            />
+          )}
+          {/* Restoring into an empty memory is part of starting. */}
+          {firstRun && !arriving && (
+            <div className="flex justify-center pb-6">
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setArchive('restore')}
+              >
+                Restore from an archive instead
               </Button>
             </div>
           )}
-          <Onboarding
-            key={request}
-            start={preset}
-            newer={newer}
-            onConnected={connected}
-          />
         </div>
-      ) : sources.isPending ? (
-        <p role="status" className="px-3 py-3 text-[13px] text-ink-muted">
-          Loading sources…
-        </p>
-      ) : sources.error ? (
-        <p role="alert" className="px-3 py-3 text-[13px] text-error-ink">
-          {isNotServed(sources.error)
-            ? 'Native memory sources are not served by this Theorem build yet.'
-            : describeError(sources.error)}
-        </p>
       ) : (
         <ListTable
           label="sources"
@@ -443,9 +509,7 @@ export function SourcesView({ request = '' }: { request?: string }) {
           onOpen={(s) => openSource(s.id)}
           options={options}
           empty={
-            <div className="overflow-y-auto">
-              <Onboarding start={undefined} newer={undefined} onConnected={connected} />
-            </div>
+            <p className="px-3 py-3 text-ink-muted">No sources connected yet.</p>
           }
         />
       )}

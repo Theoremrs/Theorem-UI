@@ -264,6 +264,12 @@ const mountSources = (request = 'person:person:avery') =>
     <MemoryIndex view={`default:sources${request && `:${request}`}`} />
   ))
 
+/** Goes on to the next card. */
+const next = async (root: ParentNode) => {
+  await waitFor(() => buttonNamed(root, 'Next') && !buttonNamed(root, 'Next')!.disabled)
+  await click(buttonNamed(root, 'Next')!)
+}
+
 /** Opens an archive item of the view's options, and gives its dialog. */
 async function openArchive(root: ParentNode, item: string) {
   await click(await waitFor(() => buttonNamed(root, 'Options')))
@@ -438,18 +444,18 @@ test('the Sources view renders preview, keep-up-to-date off initially, active so
   await waitFor(() => container.textContent.includes('cursor-desktop'))
   expect(container.textContent).toContain('1 session row failed mapping')
   await click(buttonNamed(container, 'cursor-desktop')!)
-  await waitFor(() => buttonNamed(container, 'Review assumptions'))
-  expect(container.textContent).toContain('device_offline')
+  await waitFor(() => container.textContent.includes('device_offline'))
+  expect(
+    container.querySelectorAll('[aria-label^="Actions for cursor-desktop"]'),
+  ).toHaveLength(2)
 
-  // Adding starts at the second card; the choices are one step back.
+  // Adding is the same stack of cards as the first run.
   await click(buttonNamed(container, 'Add source')!)
-  await waitFor(() => buttonNamed(container, 'Back to how to start'))
-  await click(buttonNamed(container, 'Back to how to start')!)
-  expect(container.textContent).toContain('Bring my coding history')
+  await waitFor(() => container.textContent.includes('Bring my coding history'))
   expect(container.textContent).toContain('Bring my full history')
   expect(container.textContent).toContain('Start fresh')
-  await click(buttonNamed(container, 'Next')!)
-  await waitFor(() => buttonNamed(container, 'Preview source'))
+  await next(container)
+  await next(container)
 
   // Run preview and verify keep-up-to-date starts OFF and mixed-content exclusion is shown.
   const previewBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -491,16 +497,14 @@ test('the Sources view blocks local-only transfer when local processor is unavai
   }) as typeof fetch
 
   const { container } = await mountSources('coding_history')
+  await next(container)
   await waitFor(() =>
     container.textContent.includes('cannot read files on your computer'),
   )
   expect(container.textContent).toContain('Pair a local device')
   expect(container.textContent).toContain('Wait for local processor')
   expect(container.textContent).toContain('Switch to explicit hosted opt-in')
-  const previewBtn = [...container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('Preview source'),
-  )!
-  expect(previewBtn.disabled).toBe(true)
+  expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
 })
 
 test('the Sources view clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download', async () => {
@@ -604,9 +608,17 @@ test('the Sources view clears stale preview on mode change, renders Import a new
   }) as typeof fetch
 
   const { container } = await mountSources('')
-  await waitFor(() => container.textContent.includes('Import a newer export'))
+  await click(
+    await waitFor(() => container.querySelector('[aria-label^="Actions for chat-archive"]')),
+  )
+  await waitFor(() =>
+    [...document.querySelectorAll('[role="menuitem"]')].some(
+      (node) => node.textContent === 'Import a newer export',
+    ),
+  )
   await click(buttonNamed(container, 'Add source')!)
-  await waitFor(() => buttonNamed(container, 'Preview source'))
+  await next(container)
+  await next(container)
 
   // Preview source, then switch transport mode -> stale preview MUST clear.
   const previewBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -615,14 +627,17 @@ test('the Sources view clears stale preview on mode change, renders Import a new
   await click(previewBtn)
   await waitFor(() => container.textContent.includes('Preview: cursor-desktop'))
 
+  await click(buttonNamed(container, 'Back')!)
   const hostedBtn = [...container.querySelectorAll('button')].find((b) =>
     b.textContent?.includes('Opt-in hosted ingestion'),
   )!
   await click(hostedBtn)
-  await waitFor(() => !container.textContent.includes('Preview: cursor-desktop'))
+  await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await next(container)
+  expect(container.textContent).not.toContain('Preview: cursor-desktop')
 
   // Export lives in the view's options and offers the archive as a file.
-  await click(buttonNamed(container, 'Back to the list')!)
+  await click(buttonNamed(container, 'Skip for now')!)
   const dialog = await openArchive(container, 'Export an archive')
   await click(buttonNamed(dialog, 'Export memory')!)
   await waitFor(() => dialog.textContent.includes('Download archive'))

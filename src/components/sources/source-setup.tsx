@@ -1,5 +1,6 @@
 // SOURCING: SPEC §1 & §2 source setup over lib/theorem/memory (adapter list, preview, connect), lib/theorem/imports uploadFile (the existing chat upload client), coss Input and Checkbox
 import { useMutation } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Code2, MessagesSquare, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Input } from '@/components/coss/input'
@@ -29,6 +30,7 @@ import {
 } from './model'
 import { OnboardingCard, STEPS } from './onboarding-card'
 import { SourcePreviewPanel } from './source-preview-panel'
+import { StartingChoices } from './starting-choices'
 import { TransportDisclosure } from './transport-disclosure'
 
 /** What "Import a newer export" starts from: the source already connected. */
@@ -273,40 +275,6 @@ function buildPreviewRequest(args: {
     ...(roots.length ? { roots } : {}),
     ...(uploadId ? { uploadIds: [uploadId] } : {}),
   }
-}
-
-function PreviewAction({
-  waiting,
-  needsStorageGrant,
-  disabled,
-  previewing,
-  onPreview,
-}: {
-  waiting: boolean
-  needsStorageGrant: boolean
-  disabled: boolean
-  previewing: boolean
-  onPreview: () => void
-}) {
-  return (
-    <>
-      {waiting && (
-        <p role="status" className="text-xs text-ink-muted">
-          Waiting for a local processor. No data has been sent remotely.
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <Button size="sm" disabled={disabled} onClick={onPreview}>
-          {previewing ? 'Previewing…' : 'Preview source'}
-        </Button>
-        {needsStorageGrant && (
-          <span className="text-xs text-ink-muted">
-            Check “Allow server storage” above to opt into hosted ingestion.
-          </span>
-        )}
-      </div>
-    </>
-  )
 }
 
 /** Where the bytes go: the mode, the permissions and whether that boundary allows a read at all. */
@@ -583,16 +551,21 @@ function PreviewedSource({
   )
 }
 
+type Step = 'bring' | 'place' | 'read'
+
 export function SourceSetupFlow({
   preset,
+  onPreset,
   adapters,
   localProcessorAvailable,
   newerExport,
   uploadProjectId,
   onRecheck,
   onConnected,
+  onSkip,
 }: {
   preset: StartingPreset
+  onPreset: (preset: StartingPreset) => void
   adapters: readonly SourceAdapterView[]
   localProcessorAvailable: boolean
   newerExport?: NewerExport
@@ -600,6 +573,7 @@ export function SourceSetupFlow({
   uploadProjectId?: string
   onRecheck: () => void
   onConnected: (response: SourceConnectResponse) => void
+  onSkip: () => void
 }) {
   const offered = adaptersForPreset(preset, adapters)
   const transport = useTransport(newerExport, localProcessorAvailable)
@@ -613,55 +587,105 @@ export function SourceSetupFlow({
     uploadProjectId,
     onConnected,
   })
+  // A newer export is of a source already chosen.
+  const [step, setStep] = useState<Step>(newerExport ? 'place' : 'bring')
 
-  const later = [STEPS.check]
-  // What is stored and where it is read stays in view until the person connects.
-  const disclosure = (
-    <TransportDisclosure
-      mode={transport.mode}
-      onModeChange={transport.changeMode}
-      pairing={transport.pairing}
-      grants={transport.grants}
-      onGrantsChange={transport.setGrants}
-      guard={transport.guard}
-      onWaitForLocal={() => {
-        transport.wait()
-        onRecheck()
-      }}
-    />
-  )
-  if (requests.preview)
+  if (step === 'bring')
     return (
       <OnboardingCard
-        {...STEPS.check}
-        help="Nothing is stored until you connect."
+        {...STEPS.bring}
+        help="Choose what Theorem may learn from."
+        later={[STEPS.place, STEPS.read]}
+        onSkip={onSkip}
       >
-        {disclosure}
-        <PreviewedSource requests={requests} adapters={adapters} />
+        <StartingChoices selected={preset} onSelect={onPreset} />
+        {preset === 'start_fresh' ? (
+          <p role="status" className="text-xs text-ink-muted">
+            Nothing will be imported.{' '}
+            <Link to="/" className="font-medium text-ink underline underline-offset-2">
+              Start a conversation
+            </Link>
+          </p>
+        ) : (
+          <>
+            <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={choose} />
+            <Button size="sm" className="self-center" onClick={() => setStep('place')}>
+              Next
+            </Button>
+          </>
+        )}
+      </OnboardingCard>
+    )
+  if (step === 'place')
+    return (
+      <OnboardingCard
+        {...STEPS.place}
+        help="Nothing has been read or sent yet."
+        later={[STEPS.read]}
+        onSkip={onSkip}
+      >
+        <TransportDisclosure
+          mode={transport.mode}
+          onModeChange={transport.changeMode}
+          pairing={transport.pairing}
+          grants={transport.grants}
+          onGrantsChange={transport.setGrants}
+          guard={transport.guard}
+          onWaitForLocal={() => {
+            transport.wait()
+            onRecheck()
+          }}
+        />
+        {transport.waiting && (
+          <p role="status" className="text-xs text-ink-muted">
+            Waiting for a local processor. No data has been sent remotely.
+          </p>
+        )}
+        {transport.guard.reason === 'server_storage_permission_required' && (
+          <p className="text-xs text-ink-muted">
+            Check “Allow server storage” above to opt into hosted ingestion.
+          </p>
+        )}
+        <div className="flex justify-center gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setStep('bring')}>
+            Back
+          </Button>
+          <Button size="sm" disabled={transport.guard.blocked} onClick={() => setStep('read')}>
+            Next
+          </Button>
+        </div>
       </OnboardingCard>
     )
   return (
     <OnboardingCard
-      {...STEPS.add}
-      help="Choose where it is read, and from what."
-      later={later}
+      {...STEPS.read}
+      help="Preview it first, and leave out what should not be read."
+      onSkip={onSkip}
     >
-      {disclosure}
-      <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={choose} />
-      <SelectionFields
-        selection={selection}
-        onChange={change}
-        showFolders={!transport.hosted}
-        showFile={requests.showFile}
-      />
-      <PreviewAction
-        waiting={transport.waiting}
-        needsStorageGrant={transport.guard.reason === 'server_storage_permission_required'}
-        disabled={!requests.canPreview}
-        previewing={requests.previewMut.isPending}
-        onPreview={() => requests.previewMut.mutate()}
-      />
+      {!requests.preview && (
+        <SelectionFields
+          selection={selection}
+          onChange={change}
+          showFolders={!transport.hosted}
+          showFile={requests.showFile}
+        />
+      )}
       <PreviewedSource requests={requests} adapters={adapters} />
+      <div className="flex justify-center gap-2">
+        {/* Changing where it is read means previewing again. */}
+        <Button size="sm" variant="ghost" onClick={() => setStep('place')}>
+          Back
+        </Button>
+        {!requests.preview && (
+          <Button
+            size="sm"
+            disabled={!requests.canPreview}
+            onClick={() => requests.previewMut.mutate()}
+          >
+            {requests.previewMut.isPending ? 'Previewing…' : 'Preview source'}
+          </Button>
+        )}
+      </div>
     </OnboardingCard>
   )
 }

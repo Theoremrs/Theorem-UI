@@ -2,6 +2,7 @@
 import { AlertTriangle, Calendar, FileWarning, Layers } from 'lucide-react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Switch } from '@/components/coss/switch'
+import { formatDay } from '@/components/crm/belief-model'
 import { Tag } from '@/components/crm/twenty/tag'
 import { Button } from '@/components/ui/button'
 import type {
@@ -155,8 +156,13 @@ export function SourcePreviewPanel({
         {hasCoverage && (
           <span className="flex items-center gap-1">
             <Calendar aria-hidden className="size-3.5" />
-            {preview.dateCoverage.earliest ?? '?'} to{' '}
-            {preview.dateCoverage.latest ?? 'present'}
+            {preview.dateCoverage.earliest
+              ? formatDay(preview.dateCoverage.earliest)
+              : '?'}{' '}
+            to{' '}
+            {preview.dateCoverage.latest
+              ? formatDay(preview.dateCoverage.latest)
+              : 'present'}
           </span>
         )}
       </div>

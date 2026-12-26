@@ -107,6 +107,41 @@ const mount = (request = '') =>
 /** Adding, with the choice the first card starts on already made. */
 const mountAdding = () => mount('coding_history')
 
+/** Goes on to the next card. */
+const next = async (root: ParentNode) => {
+  await waitFor(() => buttonNamed(root, 'Next') && !buttonNamed(root, 'Next')!.disabled)
+  await click(buttonNamed(root, 'Next')!)
+}
+/** From the first card to the one where the source is previewed. */
+const toRead = async (root: ParentNode) => {
+  await next(root)
+  await next(root)
+}
+
+/** Picks an item of a menu already open, or of the dialog it opened. */
+const menuItem = async (name: string) =>
+  click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role^="menuitem"]')].find(
+        (node) => node.textContent === name,
+      ),
+    ),
+  )
+/** Opens the menu of the listed source and picks from it. */
+async function fromMenu(root: ParentNode, name: string) {
+  await click(
+    await waitFor(() => root.querySelector('[aria-label^="Actions for ChatGPT export"]')),
+  )
+  await menuItem(name)
+}
+const dialogButton = async (name: string) =>
+  click(
+    await waitFor(() => {
+      const dialog = document.querySelector('[role="dialog"]')
+      return dialog && buttonNamed(dialog, name)
+    }),
+  )
+
 /** Turns the generative models switch in the view's options. */
 async function toggleModels(root: ParentNode) {
   await click(await waitFor(() => buttonNamed(root, 'Options')))
@@ -140,8 +175,9 @@ test('E-10: the choices are the adapters the server lists, and an unavailable on
   expect(container.textContent).toContain('Not reachable from a hosted server')
   expect(container.textContent).not.toContain('cursor-desktop')
   // A hosted server says so plainly, offers the ways on and sends nothing.
-  expect(container.textContent).toContain(HOSTED)
-  expect(buttonNamed(container, 'Preview source')!.disabled).toBe(true)
+  await next(container)
+  await waitFor(() => container.textContent.includes(HOSTED))
+  expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
   expect(container.textContent).toContain('Pair a local device')
   const before = pathIs(seen, '/sources/adapters').length
   await click(buttonNamed(container, 'Wait for local processor')!)
@@ -165,15 +201,17 @@ test('E-10: a chat export is uploaded only after the storage permission, then pr
       n.textContent.includes('Bring my full history'),
     )!,
   )
-  await click(buttonNamed(container, 'Next')!)
-  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
-  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
   await waitFor(() => radio(container, 'ChatGPT export'))
   await click(radio(container, 'ChatGPT export')!)
+  await next(container)
+  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
+  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
   // No file can be picked before server storage is allowed.
   expect(byLabel(container, 'Chat export file')).toBeNull()
+  expect(buttonNamed(container, 'Next')!.disabled).toBe(true)
   expect(container.textContent).toContain('Where bytes live')
   await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await next(container)
   await waitFor(() => byLabel(container, 'Chat export file'))
   expect(buttonNamed(container, 'Preview source')!.disabled).toBe(true)
   await choose(container, 'Chat export file', new File(['{}'], 'conversations.json'))
@@ -200,6 +238,7 @@ test('E-10: on the person\'s own machine the folders, account and time window go
   )
   const { container } = await mountAdding()
   await waitFor(() => radio(container, 'Claude Code sessions'))
+  await toRead(container)
   await enter(byLabel(container, 'Folders to read')!, '/work/a, /work/b')
   await enter(byLabel(container, 'Account')!, 'avery@example.test')
   await enter(byLabel(container, 'From date')!, '2026-01-01')
@@ -244,13 +283,13 @@ test('E-15: stopping use and removing data ask first, and stopped sources cannot
   await waitFor(() => buttonNamed(container, /ChatGPT export/))
   await click(buttonNamed(container, /ChatGPT export/)!)
   for (const [open, confirm, command] of [
-    ['Stop using', 'Yes, stop using it', 'stop_using'],
-    ['Remove imported data', 'Yes, remove it', 'remove_imported_data'],
+    ['Stop using…', 'Yes, stop using it', 'stop_using'],
+    ['Remove imported data…', 'Yes, remove it', 'remove_imported_data'],
   ] as const) {
     const before = pathIs(seen, '/control').length
-    await click(buttonNamed(container, open)!)
+    await fromMenu(container, open)
     expect(pathIs(seen, '/control')).toHaveLength(before)
-    await click(buttonNamed(container, confirm)!)
+    await dialogButton(confirm)
     await waitFor(() => pathIs(seen, '/control').length === before + 1)
     expect(pathIs(seen, '/control').at(-1)!.body!.command).toBe(command)
   }
@@ -261,17 +300,23 @@ test.each(['disconnected', 'stopped', 'erasing', 'paused'] as const)(
   async (status) => {
     connected([source({ status })])
     const { container } = await mount()
-    await waitFor(() => buttonNamed(container, 'Sync'))
-    expect(buttonNamed(container, 'Sync')!.disabled).toBe(true)
+    await click(
+      await waitFor(() => container.querySelector('[aria-label^="Actions for"]')),
+    )
+    const sync = await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (node) => node.textContent === 'Sync now',
+      ),
+    )
+    expect(sync.getAttribute('aria-disabled')).toBe('true')
   },
 )
 
 test('E-05: a sync whose run log cannot be read says so', async () => {
   connected([source()])
   const { container } = await mount()
-  await waitFor(() => buttonNamed(container, 'Sync'))
-  await click(buttonNamed(container, 'Sync')!)
-  await click(buttonNamed(container, /ChatGPT export/)!)
+  await fromMenu(container, 'Sync now')
+  await click(buttonNamed(container, 'ChatGPT export')!)
   await waitFor(() => container.textContent.includes('Run log unavailable'))
 })
 
@@ -285,10 +330,10 @@ test('E-10: "Import a newer export" asks for a file and previews that source aga
     return undefined
   })
   const { container } = await mount()
-  await waitFor(() => buttonNamed(container, 'Import a newer export'))
-  await click(buttonNamed(container, 'Import a newer export')!)
+  await fromMenu(container, 'Import a newer export')
   await waitFor(() => container.querySelector('[aria-label="Allow server storage"]'))
   await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await next(container)
   await waitFor(() => byLabel(container, 'Chat export file'))
   await choose(container, 'Chat export file', new File(['{}'], 'newer.json'))
   await click(buttonNamed(container, 'Preview source')!)
@@ -322,6 +367,7 @@ test('E-13: the models-off flag survives, belongs to an account, and the waiting
       : stubbed(input, init)) as typeof fetch
   await bootstrap(true)
   const { container } = await mount()
+  await click(await waitFor(() => buttonNamed(container, 'Skip for now')))
   await toggleModels(container)
   expect(window.localStorage.getItem('theorem.generative-models')).toContain('t1:p1')
   // Nothing is listed until the server says what waits.
@@ -356,9 +402,8 @@ test('E-10: a run shows where each record went and explains one on request', asy
     return undefined
   })
   const { container } = await mount()
-  await waitFor(() => buttonNamed(container, 'Sync'))
-  await click(buttonNamed(container, 'Sync')!)
-  await click(buttonNamed(container, /ChatGPT export/)!)
+  await fromMenu(container, 'Sync now')
+  await click(buttonNamed(container, 'ChatGPT export')!)
   await waitFor(() => container.textContent.includes('Held for review'))
   expect(container.textContent).toContain('Looks personal')
   expect(container.textContent).not.toContain('item:7')
@@ -375,11 +420,9 @@ test.each([
 ])('Disconnect with "%s" says so to the server', async (choice, retain) => {
   const seen = connected([source()])
   const { container } = await mount()
-  await waitFor(() => buttonNamed(container, /ChatGPT export/))
-  await click(buttonNamed(container, /ChatGPT export/)!)
-  await click(buttonNamed(container, 'Disconnect')!)
+  await fromMenu(container, 'Disconnect…')
   expect(pathIs(seen, '/control')).toHaveLength(0)
-  await click(buttonNamed(container, choice)!)
+  await dialogButton(choice)
   await waitFor(() => pathIs(seen, '/control').length === 1)
   expect(pathIs(seen, '/control')[0]!.body).toMatchObject({
     command: 'disconnect',
@@ -387,15 +430,15 @@ test.each([
   })
 })
 
-test('the first run is one card at a time: choose, then add, and Start fresh reads nothing', async () => {
+test('the first run is one card at a time: Start fresh reads nothing, and every card can be skipped', async () => {
   const seen = stubTheorem(({ url }) =>
     url.pathname.endsWith('/sources/adapters') ? adapters(true)
     : url.pathname.endsWith('/sources') ? { sources: [] } : undefined,
   )
   const { container } = await mount()
   await waitFor(() => buttonNamed(container, 'Next'))
-  expect(container.querySelector('[aria-label="Choose how to start"]')).not.toBeNull()
-  expect(radio(container, 'Claude Code sessions')).toBeNull()
+  expect(container.querySelector('[aria-label="What to bring"]')).not.toBeNull()
+  expect(byLabel(container, 'Folders to read')).toBeNull()
   await click(
     [...container.querySelectorAll('[role="radio"]')].find((n) =>
       n.textContent.includes('Start fresh'),
@@ -403,7 +446,39 @@ test('the first run is one card at a time: choose, then add, and Start fresh rea
   )
   expect(container.textContent).toContain('Nothing will be imported.')
   expect(buttonNamed(container, 'Next')).toBeUndefined()
+  await click(buttonNamed(container, 'Skip for now')!)
+  await waitFor(() => container.textContent.includes('No sources connected yet.'))
+  expect(buttonNamed(container, /Add source/)).toBeDefined()
   expect(pathIs(seen, '/preview')).toHaveLength(0)
+})
+
+test('after connecting, the last card shows what has arrived', async () => {
+  let connected = false
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(true)
+    if (url.pathname.endsWith('/connect')) {
+      connected = true
+      return { connection: source({ adapter: 'claude-code' }), initialRunId: 'run:1' }
+    }
+    if (url.pathname.endsWith('/preview'))
+      return { ...previewReply, adapter: 'claude-code', processingLocation: 'local' }
+    if (url.pathname.includes('/runs/'))
+      return { runId: 'run:1', nextCursor: 1, completed: true, events: [] }
+    if (url.pathname.endsWith('/sources'))
+      return { sources: connected ? [source({ adapter: 'claude-code' })] : [] }
+    return undefined
+  })
+  const { container } = await mount()
+  await toRead(container)
+  await click(buttonNamed(container, 'Preview source')!)
+  await click(await waitFor(() => buttonNamed(container, 'Connect source')))
+  await waitFor(() => container.querySelector('[aria-label="Watch it arrive"]'))
+  await waitFor(() =>
+    container.textContent.includes('Everything read has been dealt with.'),
+  )
+  await waitFor(() => container.textContent.includes('Searchable'))
+  await click(buttonNamed(container, 'See your sources')!)
+  await waitFor(() => container.querySelector('table'))
 })
 
 test('a file dropped on the drop area is the one previewed', async () => {
@@ -416,9 +491,11 @@ test('a file dropped on the drop area is the one previewed', async () => {
     return undefined
   })
   const { container } = await mount('full_history')
-  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
-  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
+  await waitFor(() => radio(container, 'ChatGPT export'))
+  await next(container)
+  await click(await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in')))
   await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await next(container)
   await waitFor(() => byLabel(container, 'Chat export file'))
   const area = byLabel(container, 'Chat export file')!.closest('label')!
   const drop = new Event('drop', { bubbles: true, cancelable: true })
