@@ -70,8 +70,7 @@ const RICH_CATALOG: Array<OperatorSpec> = [
     family: 'media',
     effect: 'pure',
     inputs: [
-      { name: 'a', kinds: ['*/*'], required: false, many: false, role: 'first' },
-      { name: 'b', kinds: ['*/*'], required: false, many: true, role: 'second' },
+      { name: 'items', title: 'Results', kinds: ['*/*'], required: false, many: true },
     ],
   }),
   spec('tool:inspect_media_asset', {

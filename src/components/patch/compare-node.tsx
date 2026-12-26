@@ -3,7 +3,13 @@
 // supports Split curtain wipe (Shadcn Slider), Side by side, and A/B Toggle views, lets
 // the user pick the winning output (`params.selected`), and offers 1-click "Continue from
 // selected" to branch downstream.
-import { ArrowRight, Check, Columns2, Layers, SplitSquareHorizontal } from 'lucide-react'
+import {
+  ArrowRight,
+  Check,
+  Columns2,
+  Layers,
+  SplitSquareHorizontal,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import {
@@ -16,7 +22,13 @@ import { assetUrl } from '@/lib/patch/assets'
 import { itemsOf } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
-import type { Item, Node, NodeStatus, OperatorSpec, Patch } from '@/lib/patch/types'
+import type {
+  Item,
+  Node,
+  NodeStatus,
+  OperatorSpec,
+  Patch,
+} from '@/lib/patch/types'
 import type { ZoomTier } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
@@ -58,24 +70,13 @@ function resolveCompareCandidates(
     .filter((wire) => wire.to.node === nodeId)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
 
-  // Group port `a` / role `first` ahead of `b` / `second` to match engine `compare` order.
-  const firstWires = wires.filter(
-    (w) => w.to.port === 'a' || w.role === 'first',
-  )
-  const restWires = wires.filter((w) => !firstWires.includes(w))
-  const ordered =
-    firstWires.length > 0 ? [...firstWires, ...restWires] : wires
-
+  // The engine's one `items` port: every item in wire order, then item order.
   const candidates: Array<Candidate> = []
-  for (const wire of ordered) {
+  for (const wire of wires) {
     const source = patch.nodes.find((n) => n.id === wire.from.node)
     if (!source) continue
     const sourceSpec = specFor(source.op)
-    const sourceLabel = nodeName(
-      patch,
-      source,
-      sourceSpec?.title ?? source.op,
-    )
+    const sourceLabel = nodeName(patch, source, sourceSpec?.title ?? source.op)
     const outputs = status?.[source.id]?.outputs
     let items: Array<Item> = []
     if (outputs) {
@@ -134,20 +135,22 @@ export function CompareFace({
       ? Math.max(0, Math.floor(node.params.selected))
       : 0
   const selectedIndex =
-    candidates.length > 0
-      ? Math.min(rawSelected, candidates.length - 1)
-      : 0
+    candidates.length > 0 ? Math.min(rawSelected, candidates.length - 1) : 0
 
   const setView = (next: CompareViewMode) => {
-    store.getState().edit([
-      { edit: 'set_param', node_id: node.id, name: 'view', value: next },
-    ])
+    store
+      .getState()
+      .edit([
+        { edit: 'set_param', node_id: node.id, name: 'view', value: next },
+      ])
   }
 
   const selectWinner = (index: number) => {
-    store.getState().edit([
-      { edit: 'set_param', node_id: node.id, name: 'selected', value: index },
-    ])
+    store
+      .getState()
+      .edit([
+        { edit: 'set_param', node_id: node.id, name: 'selected', value: index },
+      ])
   }
 
   if (candidates.length === 0) {
@@ -161,8 +164,15 @@ export function CompareFace({
     )
   }
 
-  const first = candidates[0]!
-  const second = candidates[1] ?? first
+  // Split sets the selected picture against another one: the first of the others, or the
+  // one the Compare with control has moved on to, with the earlier picture on the left.
+  const others = candidates.filter((c) => c.index !== selectedIndex)
+  const against =
+    others[toggleIndex % Math.max(1, others.length)] ??
+    candidates[selectedIndex]!
+  const selected = candidates[selectedIndex]!
+  const [first, second] =
+    against.index < selected.index ? [against, selected] : [selected, against]
   const shownToggle = candidates[toggleIndex % candidates.length]!
 
   if (zoomTier === 'distant') {
@@ -281,6 +291,18 @@ export function CompareFace({
               className="[&_[data-slot=slider-thumb]]:size-9 [&_[data-slot=slider-thumb]]:min-h-9 [&_[data-slot=slider-thumb]]:min-w-9"
             />
           </div>
+          {others.length > 1 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="min-h-9 w-full text-xs"
+              onClick={() => setToggleIndex((idx) => (idx + 1) % others.length)}
+            >
+              Compare with {against.label} ({(toggleIndex % others.length) + 1}{' '}
+              / {others.length})
+            </Button>
+          )}
         </div>
       ) : viewMode === 'toggle' ? (
         <div className="flex flex-col gap-1.5">

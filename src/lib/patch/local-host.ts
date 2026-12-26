@@ -308,16 +308,10 @@ export function referenceOperators(delayMs: number): Array<Operator> {
         family: 'media',
         effect: 'pure',
         inputs: [
-          port('a', {
-            kinds: ['*/*'],
-            role: 'first',
-            title: 'First',
-          }),
-          port('b', {
+          port('items', {
             kinds: ['*/*'],
             many: true,
-            role: 'second',
-            title: 'Second',
+            title: 'Results',
           }),
         ],
         outputs: [port('out', { title: 'Selected' })],
@@ -337,7 +331,7 @@ export function referenceOperators(delayMs: number): Array<Operator> {
         },
       }),
       run: ({ inputs, params }) => {
-        const all = [...(inputs.a ?? []), ...(inputs.b ?? [])]
+        const all = inputs.items ?? []
         if (all.length === 0) return { out: [] }
         const raw =
           typeof params.selected === 'number' && Number.isFinite(params.selected)

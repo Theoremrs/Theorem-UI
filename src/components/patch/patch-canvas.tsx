@@ -1412,11 +1412,7 @@ function Canvas({
                                 wire: {
                                   id: wId,
                                   from: { node: n.id },
-                                  to: {
-                                    node: cmpId,
-                                    port: idx === 0 ? 'a' : 'b',
-                                  },
-                                  role: idx === 0 ? 'first' : 'second',
+                                  to: { node: cmpId, port: 'items' },
                                   order: idx,
                                 },
                               }

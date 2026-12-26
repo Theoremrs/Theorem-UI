@@ -57,7 +57,7 @@ const EDIT_IMAGE_SPEC: OperatorSpec = {
 }
 
 describe('MG-P1-02: local-host routing parity & compare built-in', () => {
-  test('exposes built-in compare operator and selects the chosen output from a + b', async () => {
+  test('exposes built-in compare operator and selects the chosen result from the one `items` port', async () => {
     const host = createLocalHost({ delayMs: 0 })
     const desc = await host.send({ action: 'describe', op: 'compare' })
     expect(desc.result).toBe('operator')
@@ -66,10 +66,9 @@ describe('MG-P1-02: local-host routing parity & compare built-in', () => {
     expect(desc.spec.title).toBe('Compare')
     expect(desc.spec.family).toBe('media')
     expect(desc.spec.effect).toBe('pure')
-    expect(desc.spec.inputs.map((i) => [i.name, i.role, i.many])).toEqual([
-      ['a', 'first', false],
-      ['b', 'second', true],
-    ])
+    expect(
+      desc.spec.inputs.map((i) => [i.name, i.title, i.kinds, i.many, i.role]),
+    ).toEqual([['items', 'Results', ['*/*'], true, undefined]])
     expect(desc.spec.outputs[0]?.title).toBe('Selected')
 
     const patch: Patch = {
@@ -104,6 +103,42 @@ describe('MG-P1-02: local-host routing parity & compare built-in', () => {
     const out = status.run.report?.nodes.cmp?.outputs?.out
     expect(out).toHaveLength(1)
     expect(out?.[0]?.body).toEqual({ at: 'ref', uri: 'asset:sha256:three' })
+  })
+
+  test('compare picks the 3rd picture of a batch block when a snapshot follows it, and the snapshot after that', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const patch = (selected: number): Patch => ({
+      id: `p-batch-${selected}`,
+      nodes: [
+        {
+          id: 'batch',
+          op: 'input',
+          params: { items: [img('one'), img('two'), img('three')] },
+        },
+        { id: 'snap', op: 'input', params: { items: [img('snap')] } },
+        { id: 'cmp', op: 'compare', params: { selected, view: 'slider' } },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'batch' }, to: { node: 'cmp', port: 'items' }, order: 0 },
+        { id: 'w2', from: { node: 'snap' }, to: { node: 'cmp', port: 'items' }, order: 1 },
+      ],
+    })
+    const picked = async (selected: number) => {
+      host.seed(patch(selected))
+      const ans = await host.send({
+        action: 'run',
+        patch_id: `p-batch-${selected}`,
+        target: { target: 'node', node_id: 'cmp' },
+      })
+      if (ans.result !== 'run') throw new Error('expected run')
+      await new Promise((r) => setTimeout(r, 10))
+      const status = await host.send({ action: 'run_status', run_id: ans.run.run_id })
+      if (status.result !== 'run') throw new Error('expected run_status')
+      const body = status.run.report?.nodes.cmp?.outputs?.out?.[0]?.body
+      return body && body.at === 'ref' ? body.uri : undefined
+    }
+    expect(await picked(2)).toBe('asset:sha256:three')
+    expect(await picked(3)).toBe('asset:sha256:snap')
   })
 
   test('universal drops route 1st image to source and overflow 2nd & 3rd to references without unused items', async () => {

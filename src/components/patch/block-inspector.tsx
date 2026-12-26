@@ -122,8 +122,7 @@ export function OutputHistoryStrip({
         wire: {
           id: nextWireId(),
           from: { node: nodeId },
-          to: { node: cmpId, port: 'a' },
-          role: 'first',
+          to: { node: cmpId, port: 'items' },
           order: 0,
         },
       },
@@ -132,8 +131,7 @@ export function OutputHistoryStrip({
         wire: {
           id: nextWireId(),
           from: { node: snapId },
-          to: { node: cmpId, port: 'b' },
-          role: 'second',
+          to: { node: cmpId, port: 'items' },
           order: 1,
         },
       },
