@@ -159,10 +159,10 @@ async function zoomToWorking(on, block) {
     const box = await block.boundingBox()
     if (!box) break
     await on.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await on.keyboard.down('Control')
-    await on.mouse.wheel(0, -20)
-    await on.keyboard.up('Control')
+    await on.mouse.wheel(0, -240)
     await settle(on, 200)
+    // A flat canvas may take the wheel as a pan: the button zooms for certain.
+    if (i >= 2) await on.getByRole('button', { name: /Zoom In/i }).first().click()
   }
   return block.getAttribute('data-zoom-tier')
 }
@@ -1537,26 +1537,29 @@ try {
 
   // 14d. Zoomed far out the block still says it waits (in words), and a run that finishes while
   //      nobody is looking at the card still brings its picture in.
-  // Ctrl + wheel is the pinch: it zooms about the pointer by 2^(-deltaY * 0.02). The same steps
-  // out and back return the view exactly (nothing is clamped), so what follows finds the
-  // blocks where it left them.
-  const wheelBy = async (deltaY, times) => {
-    await page.mouse.move(720, 450)
-    await page.keyboard.down('Control')
-    for (let i = 0; i < times; i++) {
-      await page.mouse.wheel(0, deltaY)
-      await settle(page, 150)
-    }
-    await page.keyboard.up('Control')
-    await settle(page, 400)
-  }
-  // A block holding the cursor (a prompt just typed) stays at the working tier, by design:
-  // let go of it first, as a person clicking away would.
+  // The zoom buttons step by a fixed factor: as many Zoom Out clicks as it takes to reach the
+  // distant tier, and as many Zoom In clicks to return, bring the view back exactly (nothing is
+  // clamped on the way). A block holding the cursor (a prompt just typed) stays at the working
+  // tier by design, so let go of it first, as a person clicking away would.
+  let zoomClicks = 0
   const zoomOutFar = async () => {
     await page.evaluate(() => document.activeElement?.blur?.())
-    await wheelBy(30, 3)
+    zoomClicks = 0
+    const probe = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
+    while (zoomClicks < 14 && (await probe.getAttribute('data-zoom-tier')) !== 'distant') {
+      await page.getByRole('button', { name: /Zoom Out/i }).first().click()
+      zoomClicks += 1
+      await settle(page, 150)
+    }
+    await settle(page, 400)
   }
-  const zoomBack = () => wheelBy(-30, 3)
+  const zoomBack = async () => {
+    for (let i = 0; i < zoomClicks; i++) {
+      await page.getByRole('button', { name: /Zoom In/i }).first().click()
+      await settle(page, 150)
+    }
+    await settle(page, 400)
+  }
   await smallEdit.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
   await smallApproval.waitFor({ timeout: 30_000 })
   await zoomOutFar()
