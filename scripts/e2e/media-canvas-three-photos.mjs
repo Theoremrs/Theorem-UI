@@ -167,6 +167,39 @@ async function zoomToWorking(on, block) {
   return block.getAttribute('data-zoom-tier')
 }
 
+/** A point of bare canvas with room for a block (about 360 x 200) to its right and below. */
+async function emptySpot(on) {
+  const spot = await on.evaluate(() => {
+    const bare = (x, y) => {
+      const top = document.elementFromPoint(x, y)
+      return Boolean(top?.classList.contains('react-flow__pane'))
+    }
+    for (let y = 100; y < 560; y += 40)
+      for (let x = 330; x < 1000; x += 40)
+        if ([[0, 0], [360, 0], [0, 200], [360, 200], [180, 100]].every(([dx, dy]) => bare(x + dx, y + dy)))
+          return { x, y }
+    return null
+  })
+  if (!spot) throw new Error('no bare canvas for a new block in this view')
+  return spot
+}
+
+/** Pan so the block is in the middle of the visible canvas (drag from bare canvas). */
+async function centerOn(on, block) {
+  const box = await block.boundingBox()
+  if (!box) throw new Error('block has no box')
+  const dx = 840 - (box.x + box.width / 2)
+  const dy = 400 - (box.y + box.height / 2)
+  if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return
+  const from = await emptySpot(on)
+  await on.mouse.move(from.x, from.y)
+  await on.mouse.down()
+  await on.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 6 })
+  await on.mouse.move(from.x + dx, from.y + dy, { steps: 6 })
+  await on.mouse.up()
+  await settle(on, 400)
+}
+
 async function centerOf(locator) {
   const box = await locator.boundingBox()
   if (!box) throw new Error('element has no bounding box')
@@ -1584,9 +1617,13 @@ try {
     `tier=${farTier} words=${JSON.stringify(awaitingWords)} adopts=${adoptsBeforeFar}->${wireLog.filter((e) => e.type === 'adopt').length}`,
   )
 
+  const editFlowBlock14 = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   // 14e. Inspector open during a run: one adoption, and the block downstream runs once.
-  // Empty canvas to the right of the result card (the block itself fills the middle).
-  await page.mouse.dblclick(1150, 620)
+  // Bare canvas, found in whatever view the zoom steps left.
+  await zoomToWorking(page, editFlowBlock14)
+  await centerOn(page, editFlowBlock14)
+  const compareSpot = await emptySpot(page)
+  await page.mouse.dblclick(compareSpot.x, compareSpot.y)
   await palette().waitFor({ timeout: 10_000 })
   await palette().locator('input').first().fill('compare')
   await settle(page, 300)
@@ -1675,7 +1712,9 @@ try {
   await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
   await zoomToWorking(page, page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`))
   await settle(page, 1000)
-  await page.mouse.dblclick(300, 600)
+  await centerOn(page, page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`))
+  const makerSpot = await emptySpot(page)
+  await page.mouse.dblclick(makerSpot.x, makerSpot.y)
   await palette().waitFor({ timeout: 10_000 })
   await palette().locator('input').first().fill('Make an image')
   await settle(page, 300)
