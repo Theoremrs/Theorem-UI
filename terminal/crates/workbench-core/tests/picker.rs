@@ -190,11 +190,11 @@ fn the_main_page_renders_at_three_widths() {
         lines(&[
             "Tools",
             ">",
-            " \u{b1} Changes                          Ctrl+Alt+G    \u{203a} Shell  starts a process          Ctrl+Alt+S",
+            " \u{203a} New terminal  starts a process                 \u{25a1} IDE",
             "",
-            " \u{25a1} Files                            Ctrl+Alt+E    \u{2295} Side chat                        Ctrl+Alt+L",
+            " \u{25a6} Gallery                                        \u{b1} Changes                          Ctrl+Alt+G",
             "",
-            " \u{2261} New page  creates a document     Ctrl+Alt+N    \u{25a6} More tools",
+            " \u{2295} Side chat                        Ctrl+Alt+L    \u{25a6} More tools",
             "",
             "",
             "",
@@ -209,15 +209,15 @@ fn the_main_page_renders_at_three_widths() {
         lines(&[
             "Tools",
             ">",
+            " \u{203a} New terminal  starts a process",
+            "",
+            " \u{25a1} IDE",
+            "",
+            " \u{25a6} Gallery",
+            "",
             " \u{b1} Changes                                       Ctrl+Alt+G",
             "",
-            " \u{203a} Shell  starts a process                       Ctrl+Alt+S",
-            "",
-            " \u{25a1} Files                                         Ctrl+Alt+E",
-            "",
             " \u{2295} Side chat                                     Ctrl+Alt+L",
-            "",
-            " \u{2261} New page  creates a document                  Ctrl+Alt+N",
             "",
             " \u{25a6} More tools",
             "",
@@ -228,15 +228,15 @@ fn the_main_page_renders_at_three_widths() {
         lines(&[
             "Tools",
             ">",
+            " \u{203a} New terminal",
+            "",
+            " \u{25a1} IDE",
+            "",
+            " \u{25a6} Gallery",
+            "",
             " \u{b1} Changes       Ctrl+Alt+G",
             "",
-            " \u{203a} Shell         Ctrl+Alt+S",
-            "",
-            " \u{25a1} Files         Ctrl+Alt+E",
-            "",
             " \u{2295} Side chat     Ctrl+Alt+L",
-            "",
-            " \u{2261} New page      Ctrl+Alt+N",
             "",
             " \u{25a6} More tools",
             "",
@@ -248,11 +248,11 @@ fn the_main_page_renders_at_three_widths() {
         lines(&[
             "Tools",
             ">",
+            " \u{203a} New terminal",
+            " \u{25a1} IDE",
+            " \u{25a6} Gallery",
             " \u{b1} Changes       Ctrl+Alt+G",
-            " \u{203a} Shell         Ctrl+Alt+S",
-            " \u{25a1} Files         Ctrl+Alt+E",
             " \u{2295} Side chat     Ctrl+Alt+L",
-            " \u{2261} New page      Ctrl+Alt+N",
             " \u{25a6} More tools",
         ])
     );
@@ -267,15 +267,15 @@ fn the_more_tools_page_renders_at_three_widths() {
             "More tools",
             " \u{2039} Back",
             ">",
-            " Artifacts                                    \u{25cb}   Diagnostics                                  \u{25cb}",
-            "",
-            " Run output                                   \u{25cb}   Search                                       \u{25cb}",
-            "",
-            " History                                      \u{25cb}   Threads                          Ctrl+Alt+H  \u{25cb}",
-            "",
-            " Layouts                          Ctrl+Alt+W  \u{25cb}",
-            "",
-            "",
+            " Files                                                                             Ctrl+Alt+E  \u{25cb}",
+            " Change profile / Attach session  starts a process                                             \u{25cb}",
+            " New page  creates a document                                                      Ctrl+Alt+N  \u{25cb}",
+            " Diagnostics                                                                                   \u{25cb}",
+            " Run output                                                                                    \u{25cb}",
+            " Search                                                                                        \u{25cb}",
+            " History                                                                                       \u{25cb}",
+            " Threads                                                                           Ctrl+Alt+H  \u{25cb}",
+            " Layouts                                                                           Ctrl+Alt+W  \u{25cb}",
             "",
             "",
         ])
@@ -286,15 +286,15 @@ fn the_more_tools_page_renders_at_three_widths() {
             "More tools",
             " \u{2039} Back",
             ">",
-            " Artifacts                  \u{25cb}   Diagnostics                \u{25cb}",
-            "",
-            " Run output                 \u{25cb}   Search                     \u{25cb}",
-            "",
-            " History                    \u{25cb}   Threads        Ctrl+Alt+H  \u{25cb}",
-            "",
-            " Layouts        Ctrl+Alt+W  \u{25cb}",
-            "",
-            "",
+            " Files                                         Ctrl+Alt+E  \u{25cb}",
+            " Change profile / Attach session  starts a process         \u{25cb}",
+            " New page  creates a document                  Ctrl+Alt+N  \u{25cb}",
+            " Diagnostics                                               \u{25cb}",
+            " Run output                                                \u{25cb}",
+            " Search                                                    \u{25cb}",
+            " History                                                   \u{25cb}",
+            " Threads                                       Ctrl+Alt+H  \u{25cb}",
+            " Layouts                                       Ctrl+Alt+W  \u{25cb}",
             "",
             "",
         ])
@@ -305,7 +305,9 @@ fn the_more_tools_page_renders_at_three_widths() {
             "More tools",
             " \u{2039} Back",
             ">",
-            " Artifacts                 \u{25cb}",
+            " Files         Ctrl+Alt+E  \u{25cb}",
+            " Change profile / Attach\u{2026}  \u{25cb}",
+            " New page      Ctrl+Alt+N  \u{25cb}",
             " Diagnostics               \u{25cb}",
             " Run output                \u{25cb}",
             " Search                    \u{25cb}",
@@ -314,6 +316,24 @@ fn the_more_tools_page_renders_at_three_widths() {
             " Layouts       Ctrl+Alt+W  \u{25cb}",
             "",
             "",
+        ])
+    );
+    // Wide enough for two columns of the longest row.
+    assert_eq!(
+        render(&view, 112, 14),
+        lines(&[
+            "More tools",
+            " \u{2039} Back",
+            ">",
+            " Files                                    Ctrl+Alt+E  \u{25cb}   Change profile / Attach session  starts a process    \u{25cb}",
+            "",
+            " New page  creates a document             Ctrl+Alt+N  \u{25cb}   Diagnostics                                          \u{25cb}",
+            "",
+            " Run output                                           \u{25cb}   Search                                               \u{25cb}",
+            "",
+            " History                                              \u{25cb}   Threads                                  Ctrl+Alt+H  \u{25cb}",
+            "",
+            " Layouts                                  Ctrl+Alt+W  \u{25cb}",
             "",
             "",
         ])
@@ -325,7 +345,7 @@ fn the_more_tools_page_renders_at_three_widths() {
 #[test]
 fn semantic_rects_are_the_drawn_rects_at_every_width() {
     for more in [false, true] {
-        for width in [96, 86, 85, 60, 28, 12, 5] {
+        for width in [96, 70, 69, 60, 28, 12, 5] {
             let view = standalone(more, "");
             let area = Rect::new(3, 2, width, 14);
             let layout = Layout::compute(&view, area);
@@ -345,9 +365,10 @@ fn semantic_rects_are_the_drawn_rects_at_every_width() {
                 assert_eq!(rect("back"), back);
             }
             // The glyph column is part of what a row needs, so two columns
-            // take 92 cells on the main page.
+            // take 70 cells on the main page: "New terminal  starts a
+            // process" is its widest row.
             if !more {
-                assert_eq!(layout.columns, if width >= 92 { 2 } else { 1 }, "{width}");
+                assert_eq!(layout.columns, if width >= 70 { 2 } else { 1 }, "{width}");
             }
             for cell in &layout.cells {
                 assert_eq!(rect(&format!("row-{}", cell.index)), cell.rect, "{width}");
@@ -378,17 +399,26 @@ fn rows_carry_position_selection_shortcut_qualifier_and_actions() {
         assert_eq!(row.state.selected, i == 0);
         assert_eq!(row.actions.len(), 1);
     }
-    assert_eq!(rows[1].name, "Shell");
-    assert_eq!(rows[1].shortcut.as_deref(), Some("Ctrl+Alt+S"));
+    assert_eq!(rows[0].name, "New terminal");
+    assert_eq!(rows[0].shortcut, None, "no binding, no hint");
     assert_eq!(
-        rows[1].state.description.as_deref(),
+        rows[0].state.description.as_deref(),
         Some("starts a process")
     );
-    assert_eq!(rows[3].shortcut.as_deref(), Some("Ctrl+Alt+L"));
-    assert_eq!(rows[3].state.description, None);
+    assert_eq!(rows[3].name, "Changes");
+    assert_eq!(rows[3].shortcut.as_deref(), Some("Ctrl+Alt+G"));
+    assert_eq!(rows[4].shortcut.as_deref(), Some("Ctrl+Alt+L"));
+    assert_eq!(rows[4].state.description, None);
     assert_eq!(rows[5].shortcut, None, "no binding, no hint");
+    // New page is under More tools, and says what it creates there.
+    let view = standalone(true, "");
+    let mut cx = ViewCtx::new(&theme, &workspace);
+    cx.picker = Some(&view);
+    let nodes = PickerPanel.semantics(area, &cx);
+    let page = nodes.iter().find(|n| n.name == "New page").unwrap();
+    assert_eq!(page.shortcut.as_deref(), Some("Ctrl+Alt+N"));
     assert_eq!(
-        rows[4].state.description.as_deref(),
+        page.state.description.as_deref(),
         Some("creates a document")
     );
 }
@@ -406,18 +436,18 @@ fn the_semantic_order_is_the_reading_order_and_each_row_sits_where_it_reads() {
     assert_eq!(
         rows.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
         [
+            "New terminal",
+            "IDE",
+            "Gallery",
             "Changes",
-            "Shell",
-            "Files",
             "Side chat",
-            "New page",
             "More tools"
         ]
     );
     assert_eq!(
         rows[0].rect.unwrap().y,
         rows[1].rect.unwrap().y,
-        "Changes and Shell share a line"
+        "New terminal and IDE share a line"
     );
     assert!(rows[1].rect.unwrap().x > rows[0].rect.unwrap().x);
     assert!(rows[2].rect.unwrap().y > rows[0].rect.unwrap().y);
@@ -432,7 +462,7 @@ fn the_semantic_order_is_the_reading_order_and_each_row_sits_where_it_reads() {
 fn a_click_on_the_right_column_chooses_the_row_that_reads_there() {
     let view = standalone(false, "");
     let layout = Layout::compute(&view, Rect::new(0, 0, 96, 14));
-    for (index, title) in [(1, "Shell"), (3, "Side chat"), (5, "More tools")] {
+    for (index, title) in [(1, "IDE"), (3, "Changes"), (5, "More tools")] {
         let cell = layout.cell(index).unwrap();
         assert_eq!(view.rows[index].title, title);
         assert_eq!(
@@ -460,7 +490,7 @@ fn step(p: &mut Picker, r: &Registry, c: &Capabilities, msg: PickerMsg) -> Picke
 #[test]
 fn left_and_right_cross_the_columns_only_when_two_are_drawn() {
     let (mut p, r, c) = standalone_picker(96);
-    // Rows read across: Changes Shell / Files Side chat / New page More tools.
+    // Rows read across: New terminal IDE / Gallery Changes / Side chat More tools.
     step(&mut p, &r, &c, PickerMsg::Right);
     assert_eq!(p.selected(), 1);
     step(&mut p, &r, &c, PickerMsg::Right);
@@ -521,13 +551,15 @@ fn an_odd_last_line_has_no_right_neighbour_and_down_skips_the_missing_cell() {
     let registry = builtin::registry();
     let caps = caps(&[]);
     let pins: std::collections::BTreeSet<PanelKind> =
-        [PanelKind::new("cabinet"), PanelKind::new("diagnostics")].into();
+        ["diagnostics", "run-output", "search", "history"]
+            .map(PanelKind::new)
+            .into();
     let mut p = Picker::default();
     p.set_area(Rect::new(0, 0, 200, 20));
     p.update(PickerMsg::Open, &registry, &caps, &pins);
-    p.update(PickerMsg::Select(7), &registry, &caps, &pins);
+    p.update(PickerMsg::Select(9), &registry, &caps, &pins);
     p.update(PickerMsg::Choose, &registry, &caps, &pins);
-    // With Artifacts and Diagnostics pinned, More tools lists five rows in two columns: the last line has one cell.
+    // With four tools pinned, More tools lists five rows in two columns: the last line has one cell.
     let n = p.rows(&registry, &caps, &pins).len();
     assert_eq!(n, 5);
     p.update(PickerMsg::Select(4), &registry, &caps, &pins);
@@ -567,7 +599,11 @@ fn open_more(m: &mut Model) {
     picker(m, PickerMsg::Open);
     picker(m, PickerMsg::Select(5));
     picker(m, PickerMsg::Choose);
-    assert!(titles(m).contains(&"Artifacts".to_owned()));
+    assert_eq!(
+        m.picker().page(),
+        theorem_workbench_core::picker::Page::More
+    );
+    assert!(titles(m).contains(&"Diagnostics".to_owned()));
 }
 
 #[test]
@@ -577,7 +613,9 @@ fn pinning_moves_a_tool_after_the_initial_rows_and_before_more_tools() {
     assert_eq!(
         titles(&m),
         [
-            "Artifacts",
+            "Files",
+            "Change profile / Attach session",
+            "New page",
             "Diagnostics",
             "Run output",
             "Search",
@@ -588,34 +626,32 @@ fn pinning_moves_a_tool_after_the_initial_rows_and_before_more_tools() {
         ]
     );
     // By key.
-    picker(&mut m, PickerMsg::Select(1));
+    picker(&mut m, PickerMsg::Select(3));
     assert!(key(&mut m, Key::Char('p'), Mods::CTRL | Mods::ALT).is_empty());
     assert!(m.pinned().contains(&PanelKind::new("diagnostics")));
     assert!(!titles(&m).contains(&"Diagnostics".to_owned()));
     // By pointer on the pin control of the first row.
     picker(&mut m, PickerMsg::TogglePinAt(0));
-    assert!(m.pinned().contains(&PanelKind::new("cabinet")));
+    assert!(m.pinned().contains(&PanelKind::new("files")));
     // Back on the main page: initial rows, then the pins, then More tools.
     key(&mut m, Key::Esc, Mods::NONE);
     assert_eq!(
         titles(&m),
         [
+            "New terminal",
+            "IDE",
+            "Gallery",
             "Changes",
-            "Shell",
-            "Files",
             "Side chat",
-            "New page",
-            "Artifacts",
+            "Files",
             "Diagnostics",
             "More tools"
         ]
     );
     // A pinned main row can be unpinned where it is.
-    for _ in 0..5 {
-        picker(&mut m, PickerMsg::Next);
-    }
+    picker(&mut m, PickerMsg::Select(5));
     picker(&mut m, PickerMsg::TogglePin);
-    assert!(!m.pinned().contains(&PanelKind::new("cabinet")));
+    assert!(!m.pinned().contains(&PanelKind::new("files")));
     // A row that is not a More tools entry has no pin.
     picker(&mut m, PickerMsg::Select(0));
     picker(&mut m, PickerMsg::TogglePin);
@@ -629,22 +665,23 @@ fn pins_are_part_of_the_saved_workbench_state() {
     picker(&mut a, PickerMsg::TogglePin);
     picker(&mut a, PickerMsg::Close);
     let saved = serde_json::to_string(&a.document()).unwrap();
-    assert!(a.pinned().contains(&PanelKind::new("cabinet")));
+    assert!(a.pinned().contains(&PanelKind::new("files")));
 
     let mut b = model(caps(&[]));
     assert!(b.pinned().is_empty());
     b.restore(serde_json::from_str(&saved).unwrap()).unwrap();
     assert_eq!(b.pinned(), a.pinned());
     picker(&mut b, PickerMsg::Open);
-    assert!(titles(&b).contains(&"Artifacts".to_owned()));
+    assert!(titles(&b).contains(&"Files".to_owned()));
     assert_eq!(titles(&b).last().map(String::as_str), Some("More tools"));
 
     // A document with pins for a tool nobody serves keeps the others.
     let mut doc = a.document();
-    doc["pinned"] = serde_json::json!(["cabinet", "nonesuch", "files"]);
+    doc["pinned"] = serde_json::json!(["diagnostics", "nonesuch", "cabinet"]);
     let mut c = model(caps(&[]));
     c.restore(doc).unwrap();
     assert_eq!(c.pinned().len(), 1, "only a More tools entry can be pinned");
+    assert!(c.pinned().contains(&PanelKind::new("diagnostics")));
 
     // One saved before pins existed leaves the pins as they are.
     let mut old = a.document();
@@ -708,7 +745,7 @@ fn choosing_an_unavailable_row_keeps_the_picker_open_and_shows_why_until_selecti
         ALL.iter().copied().filter(|c| !c.starts_with("run")),
     ));
     open_more(&mut m);
-    picker(&mut m, PickerMsg::Select(2));
+    picker(&mut m, PickerMsg::Select(4));
     let fx = picker(&mut m, PickerMsg::Choose);
     assert!(fx.is_empty());
     assert!(m.picker().is_open(), "stays open");
@@ -748,14 +785,15 @@ fn choosing_an_unavailable_row_keeps_the_picker_open_and_shows_why_until_selecti
     assert_eq!(m.picker().reason(), None);
     assert!(reason_node(&semantics(&m)).is_none());
     // Choosing it again by pointer shows it again; hovering the same row keeps it.
-    picker(&mut m, PickerMsg::ChooseAt(2));
+    picker(&mut m, PickerMsg::ChooseAt(4));
     assert_eq!(m.picker().reason(), Some(why));
-    picker(&mut m, PickerMsg::Select(2));
+    picker(&mut m, PickerMsg::Select(4));
     assert_eq!(m.picker().reason(), Some(why));
     picker(&mut m, PickerMsg::Select(0));
     assert_eq!(m.picker().reason(), None);
     // And the filter and the page clear it too.
-    picker(&mut m, PickerMsg::ChooseAt(2));
+    picker(&mut m, PickerMsg::ChooseAt(4));
+    assert_eq!(m.picker().reason(), Some(why));
     picker(&mut m, PickerMsg::Filter("run".into()));
     assert_eq!(m.picker().reason(), None);
 }
@@ -805,7 +843,7 @@ fn the_pointer_hits_what_the_tree_says_is_drawn() {
         first.rect.unwrap().y,
     );
     assert!(pointer(&mut m, PointerKind::Down(Button::Left), pin).is_empty());
-    assert!(m.pinned().contains(&PanelKind::new("cabinet")));
+    assert!(m.pinned().contains(&PanelKind::new("files")));
     // The back row is on the tree and a click on it goes back.
     let tree = semantics(&m);
     let back = tree
@@ -819,7 +857,7 @@ fn the_pointer_hits_what_the_tree_says_is_drawn() {
     let tree = semantics(&m);
     let shell = picker_nodes(&tree)
         .into_iter()
-        .find(|n| n.name == "Shell")
+        .find(|n| n.name == "New terminal")
         .unwrap()
         .clone();
     let fx = pointer(&mut m, PointerKind::Down(Button::Left), center(&shell));
@@ -842,33 +880,34 @@ fn hints_follow_the_active_bindings_and_a_row_with_none_shows_none() {
             .shortcut
             .clone()
     };
-    assert_eq!(hint(&m, "Shell").as_deref(), Some("Ctrl+Alt+S"));
+    assert_eq!(hint(&m, "Changes").as_deref(), Some("Ctrl+Alt+G"));
     assert_eq!(hint(&m, "Side chat").as_deref(), Some("Ctrl+Alt+L"));
     assert_eq!(hint(&m, "More tools"), None, "no binding, no hint");
 
-    // The person rebinds Shell and unbinds Files; the host hands in the table.
+    // The person rebinds Changes and unbinds Side chat; the host hands in the
+    // table.
     let registry = registry();
     let overrides = Overrides {
         bind: vec![Shortcut {
             chord: "Mod+Alt+Q".into(),
             context: KeyContext::Global,
-            action: ActionId::new("shell.choose"),
+            action: ActionId::new("changes.open"),
         }],
         unbind: vec![
             Unbind {
-                chord: "Mod+Alt+S".into(),
+                chord: "Mod+Alt+G".into(),
                 context: KeyContext::Global,
             },
             Unbind {
-                chord: "Mod+Alt+E".into(),
+                chord: "Mod+Alt+L".into(),
                 context: KeyContext::Global,
             },
         ],
         ..Overrides::default()
     };
     m.set_keys(build_keys(&registry, &overrides));
-    assert_eq!(hint(&m, "Shell").as_deref(), Some("Ctrl+Alt+Q"));
-    assert_eq!(hint(&m, "Files"), None);
+    assert_eq!(hint(&m, "Changes").as_deref(), Some("Ctrl+Alt+Q"));
+    assert_eq!(hint(&m, "Side chat"), None);
 }
 
 // ---- AC-06, AC-07 ---------------------------------------------------------
@@ -909,11 +948,10 @@ fn browsing_the_picker_has_no_effects_and_only_an_available_choice_chooses() {
             PickerMsg::Open,
             PickerMsg::Prev,
             PickerMsg::Choose,
-            PickerMsg::Next,
-            PickerMsg::Next,
+            PickerMsg::Select(4),
             PickerMsg::Choose,
             PickerMsg::Select(0),
-            PickerMsg::ChooseAt(2),
+            PickerMsg::ChooseAt(4),
             PickerMsg::Back,
         ],
         vec![
@@ -947,7 +985,7 @@ fn browsing_the_picker_has_no_effects_and_only_an_available_choice_chooses() {
         PickerMsg::Left,
         PickerMsg::Select(5),
         PickerMsg::Choose,
-        PickerMsg::Select(2),
+        PickerMsg::Select(4),
         PickerMsg::Choose,
         PickerMsg::TogglePin,
         PickerMsg::Select(1),
@@ -1051,9 +1089,28 @@ fn one_registration_is_what_the_picker_catalog_and_semantics_all_report() {
 
     // Choosing it explains rather than acts, and nothing but the registry's
     // refusal is on screen.
-    let fx = picker(&mut m, PickerMsg::ChooseAt(7));
+    let fx = picker(&mut m, PickerMsg::ChooseAt(9));
     assert!(fx.is_empty());
     assert_eq!(m.picker().reason(), Some(reason.as_str()));
+}
+
+/// The view state of every open tab of `kind`, as the workbench saves it.
+fn tabs_of(m: &Model, kind: &str) -> Vec<serde_json::Value> {
+    fn walk(v: &serde_json::Value, kind: &str, found: &mut Vec<serde_json::Value>) {
+        match v {
+            serde_json::Value::Object(map) => {
+                if v["kind"]["name"] == kind {
+                    found.push(v["view_state"].clone());
+                }
+                map.values().for_each(|v| walk(v, kind, found));
+            }
+            serde_json::Value::Array(all) => all.iter().for_each(|v| walk(v, kind, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(&m.document(), kind, &mut found);
+    found
 }
 
 #[test]
@@ -1063,20 +1120,41 @@ fn the_initial_rows_are_the_six_in_order() {
     assert_eq!(
         titles(&m),
         [
+            "New terminal",
+            "IDE",
+            "Gallery",
             "Changes",
-            "Shell",
-            "Files",
             "Side chat",
-            "New page",
             "More tools"
         ]
     );
     let tree = semantics(&m);
     let menu = tree.nodes.iter().find(|n| n.role == Role::Menu).unwrap();
     assert_eq!(menu.name, "Tools");
-    // Choosing Shell opens a chooser: nothing starts.
-    picker(&mut m, PickerMsg::Next);
+    let starting = |m: &Model| {
+        tabs_of(m, "shell")
+            .iter()
+            .filter(|state| state["autoStart"] == true)
+            .count()
+    };
+    let before = (tabs_of(&m, "shell").len(), starting(&m));
+    // Choosing New terminal opens a terminal set to start at once.
     assert!(picker(&mut m, PickerMsg::Choose).is_empty());
+    assert!(!m.picker().is_open());
+    assert_eq!(
+        (tabs_of(&m, "shell").len(), starting(&m)),
+        (before.0 + 1, before.1 + 1)
+    );
+    // Choosing a profile or a session is the deliberate chooser under More
+    // tools: nothing starts.
+    action(&mut m, "picker.open");
+    open_more(&mut m);
+    let at = titles(&m)
+        .iter()
+        .position(|t| t == "Change profile / Attach session")
+        .unwrap();
+    assert!(picker(&mut m, PickerMsg::ChooseAt(at)).is_empty());
+    assert_eq!(starting(&m), before.1 + 1);
 }
 
 // ---- the reason wraps -------------------------------------------------------
@@ -1084,7 +1162,7 @@ fn the_initial_rows_are_the_six_in_order() {
 const LONG: &str =
     "This host does not report the \"environment\" capability, so this tool cannot start here.";
 
-/// A picker whose Shell row was chosen and refused with a long reason.
+/// A picker whose second row was chosen and refused with a long reason.
 fn refused(_width: u16) -> PickerView {
     let mut view = standalone(false, "");
     view.selected = 1;
@@ -1181,7 +1259,7 @@ fn the_real_refusal_wraps_in_a_narrow_picker() {
     let why = view
         .reason
         .clone()
-        .expect("Shell is unavailable without capabilities");
+        .expect("IDE is unavailable without capabilities");
     let (drawn, _) = reason_text(&view, 28, 14);
     assert_eq!(drawn, why);
 }
@@ -1198,7 +1276,7 @@ fn pin_and_back_are_registered_and_a_remap_moves_the_key_and_the_hint() {
     assert_eq!(m.keys().label(&pin).as_deref(), Some("Ctrl+Alt+P"));
     open_more(&mut m);
     assert!(key(&mut m, Key::Char('p'), Mods::CTRL | Mods::ALT).is_empty());
-    assert!(m.pinned().contains(&PanelKind::new("cabinet")));
+    assert!(m.pinned().contains(&PanelKind::new("files")));
     // A plain Ctrl+P is not bound any more.
     key(&mut m, Key::Char('p'), Mods::CTRL);
     assert_eq!(m.pinned().len(), 1);
@@ -1236,23 +1314,25 @@ fn pin_and_back_are_registered_and_a_remap_moves_the_key_and_the_hint() {
 fn the_pin_chord_shows_beside_the_pin_mark_of_the_selected_row_only_if_it_fits() {
     let mut view = standalone(true, "");
     view.pin_shortcut = Some("Ctrl+Alt+P".into());
+    // Diagnostics, the fourth row, has no chord of its own.
+    view.selected = 3;
     let text = render(&view, 60, 14);
-    let rows: Vec<&str> = text.lines().skip(3).take(3).collect();
+    let rows: Vec<&str> = text.lines().skip(6).take(3).collect();
     assert!(rows[0].contains("Ctrl+Alt+P  \u{25cb}"), "{}", rows[0]);
     assert!(!rows[1].contains("Ctrl"), "only the selected row");
     // Too narrow: the label wins, the chord is dropped.
     let text = render(&view, 20, 14);
-    let first = text.lines().nth(3).unwrap();
+    let first = text.lines().nth(6).unwrap();
     assert!(
-        first.contains("Artifacts") && !first.contains("Ctrl"),
+        first.contains("Diagnostics") && !first.contains("Ctrl"),
         "{first}"
     );
     // Never at the label's cost, at any width.
     for width in 0..40 {
         let text = render(&view, width, 14);
-        let first = text.lines().nth(3).unwrap_or("");
+        let first = text.lines().nth(6).unwrap_or("");
         if first.contains("Ctrl+Alt+P") {
-            assert!(first.contains("Artifacts"), "{width}: {first}");
+            assert!(first.contains("Diagnostics"), "{width}: {first}");
         }
     }
 }
@@ -1264,11 +1344,11 @@ fn the_long_reason_at_28_columns() {
         lines(&[
             "Tools",
             ">",
+            " \u{203a} New terminal",
+            " \u{25a1} IDE",
+            " \u{25a6} Gallery",
             " \u{b1} Changes       Ctrl+Alt+G",
-            " \u{203a} Shell         Ctrl+Alt+S",
-            " \u{25a1} Files         Ctrl+Alt+E",
             " \u{2295} Side chat     Ctrl+Alt+L",
-            " \u{2261} New page      Ctrl+Alt+N",
             " \u{25a6} More tools",
             " This host does not report",
             " the \"environment\"",
