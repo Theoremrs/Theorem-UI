@@ -1341,7 +1341,7 @@ test('another account for an inbox has its own list', async () => {
   label = 'two@example.com'
   await reopen()
   await says(container, 'two@example.com')
-  expect(unsavedNotice(container)).toBeUndefined()
+  expect(unsavedNotice(container)?.textContent).toBeUndefined()
   label = 'one@example.com'
   await reopen()
   await says(container, 'From the first account')
@@ -1379,10 +1379,10 @@ test('each mail account and each inbox has its own list', async () => {
     await waitFor(() => buttonNamed(row(container, 'a') ?? container, 'Sync')),
   )
   await says(container, 'Only in a')
-  expect(unsavedNotice(row(container, 'b')!)).toBeUndefined()
+  expect(unsavedNotice(row(container, 'b')!)?.textContent).toBeUndefined()
   await click(await waitFor(() => buttonNamed(inboxRow('gmail'), 'Sync')))
   await says(container, 'Only in gmail')
-  expect(unsavedNotice(inboxRow('calendar'))).toBeUndefined()
+  expect(unsavedNotice(inboxRow('calendar'))?.textContent).toBeUndefined()
 })
 
 test("one account's refused Sync and Not synced outlast the other's actions", async () => {
@@ -1572,7 +1572,7 @@ test.each([
   })
   await click(await waitFor(() => buttonNamed(container, 'Sync')))
   await says(container, '1 event was cancelled.')
-  expect(unsavedNotice(container)).toBeUndefined()
+  expect(unsavedNotice(container)?.textContent).toBeUndefined()
 })
 
 test('the unsaved notice outlasts another inbox and a closed tab', async () => {
