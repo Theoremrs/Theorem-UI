@@ -163,6 +163,27 @@ describe('U3: the store remembers across a closed tab', () => {
     expect(other.getState().outputHistory).toEqual({})
   })
 
+  test('an owner that is only known after the canvas opened still gets its memory back, and nothing is lost meanwhile', async () => {
+    const first = await open(ALICE)
+    first.getState().setPendingProgram('edit', running)
+    await first.getState().adoptProgramRun('edit', 'run-1')
+    first.getState().setPendingProgram('edit', { ...running, runId: 'run-2' })
+    first.getState().dispose()
+
+    // The page is opened again: the canvas loads before the session says who is signed in.
+    const second = await open(null)
+    expect(second.getState().pendingPrograms).toEqual({})
+    second.getState().setPendingProgram('edit', { ...running, runId: 'run-3' })
+    useScopedCanvasViews.setState({ owner: ALICE })
+    expect(second.getState().pendingPrograms.edit?.runId).toBe('run-3')
+    expect(second.getState().outputHistory.edit).toHaveLength(1)
+    // And from then on it is written for that owner.
+    second.getState().setPendingProgram('edit', { ...running, runId: 'run-4' })
+    second.getState().dispose()
+    const third = await open(ALICE)
+    expect(third.getState().pendingPrograms.edit?.runId).toBe('run-4')
+  })
+
   test('with no signed-in owner nothing is written', async () => {
     const first = await open(null)
     first.getState().setPendingProgram('edit', running)

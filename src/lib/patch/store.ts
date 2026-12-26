@@ -333,6 +333,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   // Whose pending runs and pictures are written to local storage, once read back.
   let memoryOwner: RunMemoryOwner | undefined
   let remembering = false
+  let stopWatchingOwner: (() => void) | undefined
   const adoptions = new Map<string, Promise<PatchView | undefined>>()
   // Blocks whose forced run failed while their picture was current: the failure is kept
   // for as long as the block stays as it was (its status key), then goes with the edit.
@@ -889,6 +890,53 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       void pump()
     }
 
+    /**
+     * Read back what this owner's canvas remembers (pending runs, picture history) and start
+     * writing it. The owner may only be known after the canvas opened, so wait for it; what
+     * this session already holds wins over what was remembered.
+     */
+    function hydrateRunMemory(opened: number, patchId: string): boolean {
+      const owner = useScopedCanvasViews.getState().owner ?? undefined
+      const view = get().view
+      if (!owner || !view || !current(opened) || get().patchId !== patchId)
+        return false
+      memoryOwner = owner
+      const remembered = readRunMemory(
+        owner,
+        patchId,
+        new Set(view.patch.nodes.map((node) => node.id)),
+      )
+      const held = get()
+      const history = { ...remembered.history }
+      for (const [nodeId, entries] of Object.entries(held.outputHistory)) {
+        const known = new Set(entries.map((entry) => entry.id))
+        history[nodeId] = [
+          ...entries,
+          ...(history[nodeId] ?? []).filter((entry) => !known.has(entry.id)),
+        ].slice(0, MAX_HISTORY_PER_NODE)
+      }
+      remembering = true
+      set({
+        pendingPrograms: { ...remembered.pending, ...held.pendingPrograms },
+        outputHistory: history,
+      })
+      return true
+    }
+
+    function watchOwnerForMemory(opened: number, patchId: string) {
+      stopWatchingOwner?.()
+      stopWatchingOwner = undefined
+      if (hydrateRunMemory(opened, patchId)) return
+      const stop = useScopedCanvasViews.subscribe((state) => {
+        if (!state.owner) return
+        if (hydrateRunMemory(opened, patchId)) {
+          stop()
+          stopWatchingOwner = undefined
+        }
+      })
+      stopWatchingOwner = stop
+    }
+
     async function adoptRun(
       nodeId: string,
       programRunId: string,
@@ -988,6 +1036,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               throw new Error('The canvas opening was replaced.')
             authority = undefined
             remembering = false
+            stopWatchingOwner?.()
+            stopWatchingOwner = undefined
             canvasTransport = (request) => send(request)
             set({
               patchId,
@@ -1026,23 +1076,15 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           authority = connection.authority
           saveError = undefined
           adopt(view, 'readback')
-          memoryOwner = useScopedCanvasViews.getState().owner ?? undefined
-          const remembered = readRunMemory(
-            memoryOwner,
-            patchId,
-            new Set(view.patch.nodes.map((node) => node.id)),
-          )
+          watchOwnerForMemory(opened, patchId)
           const notice = closeNotices.findIndex(
             (item) =>
               item.authority === connection.authority &&
               item.patchId === patchId,
           )
           if (notice >= 0) closeNotices.splice(notice, 1)
-          remembering = true
           set({
             loading: false,
-            pendingPrograms: remembered.pending,
-            outputHistory: remembered.history,
             error:
               failures.find((failure) => failure !== undefined) ??
               (notice >= 0 ? SAVE_NOTICE : undefined),
@@ -1367,6 +1409,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         }
         openingConnection = undefined
         remembering = false
+        stopWatchingOwner?.()
+        stopWatchingOwner = undefined
         disposed = true
         generation += 1
         for (const timer of timers) clearTimeout(timer)
