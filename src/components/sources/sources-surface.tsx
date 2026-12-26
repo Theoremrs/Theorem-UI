@@ -1,5 +1,6 @@
 // SOURCING: Unified Sources surface (SPEC §1, §2, §3.5, §10; M13, M14) composing StartingChoices, SourceSetupFlow, SourceConnectionRow and ArchivePanel over lib/theorem/memory
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Cpu, Filter, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
@@ -15,6 +16,8 @@ import {
 } from '@/lib/theorem/memory'
 import type {
   SourceAdapterView,
+  SourceAdaptersResponse,
+  SourceConnectResponse,
   SourceConnectionView,
   SourceControlCommand,
   SourceControlResponse,
@@ -234,6 +237,54 @@ function ConnectedSourcesList({
   )
 }
 
+/** The setup for the chosen start: what the server offers, or why it cannot be listed. */
+function SourceSetupSection({
+  preset,
+  newer,
+  uploadProjectId,
+  adapters,
+  onConnected,
+}: {
+  preset: StartingPreset
+  newer: SourceConnectionView | null
+  uploadProjectId?: string
+  adapters: UseQueryResult<SourceAdaptersResponse>
+  onConnected: (response: SourceConnectResponse) => void
+}) {
+  if (preset === 'start_fresh') {
+    return (
+      <p role="status" className="text-xs text-ink-muted">
+        Nothing will be imported.{' '}
+        <Link to="/" className="font-medium text-ink underline underline-offset-2">
+          Start a conversation
+        </Link>
+      </p>
+    )
+  }
+  if (adapters.error) {
+    return (
+      <p role="alert" className="text-xs text-error-ink">
+        Could not list the sources: {describeError(adapters.error)}
+      </p>
+    )
+  }
+  if (!adapters.data) {
+    return <p className="text-xs text-ink-muted">Loading sources…</p>
+  }
+  return (
+    <SourceSetupFlow
+      key={newer?.id ?? 'new'}
+      preset={preset}
+      adapters={adapters.data.adapters}
+      localProcessorAvailable={adapters.data.localProcessorAvailable}
+      newerExport={newer ?? undefined}
+      uploadProjectId={uploadProjectId}
+      onRecheck={() => void adapters.refetch()}
+      onConnected={onConnected}
+    />
+  )
+}
+
 export function SourcesSurface({
   filter = {},
   initialPreset = 'coding_history',
@@ -253,7 +304,6 @@ export function SourcesSurface({
     queryFn: listSourceAdapters,
     retry: false,
   })
-  const adapters = adaptersQuery.data?.adapters ?? []
   const onRun = (sourceId: string, runId: string) =>
     setRuns((prev) => ({ ...prev, [sourceId]: runId }))
 
@@ -268,40 +318,22 @@ export function SourcesSurface({
           setPreset(next)
         }}
       />
-      {preset === 'start_fresh' ? (
-        <p role="status" className="text-xs text-ink-muted">
-          Nothing will be imported.{' '}
-          <Link to="/" className="font-medium text-ink underline underline-offset-2">
-            Start a conversation
-          </Link>
-        </p>
-      ) : adaptersQuery.error ? (
-        <p role="alert" className="text-xs text-error-ink">
-          Could not list the sources: {describeError(adaptersQuery.error)}
-        </p>
-      ) : adaptersQuery.data ? (
-        <SourceSetupFlow
-          key={newer?.id ?? 'new'}
-          preset={preset}
-          adapters={adapters}
-          localProcessorAvailable={adaptersQuery.data.localProcessorAvailable}
-          newerExport={newer ?? undefined}
-          uploadProjectId={uploadProjectId}
-          onRecheck={() => void adaptersQuery.refetch()}
-          onConnected={({ connection, initialRunId }) => {
-            setNewer(null)
-            onRun(connection.id, initialRunId)
-            void queryClient.invalidateQueries({
-              queryKey: ['theorem', 'memory', 'sources'],
-            })
-          }}
-        />
-      ) : (
-        <p className="text-xs text-ink-muted">Loading sources…</p>
-      )}
+      <SourceSetupSection
+        preset={preset}
+        newer={newer}
+        uploadProjectId={uploadProjectId}
+        adapters={adaptersQuery}
+        onConnected={({ connection, initialRunId }) => {
+          setNewer(null)
+          onRun(connection.id, initialRunId)
+          void queryClient.invalidateQueries({
+            queryKey: ['theorem', 'memory', 'sources'],
+          })
+        }}
+      />
       <ConnectedSourcesList
         filter={filter}
-        adapters={adapters}
+        adapters={adaptersQuery.data?.adapters ?? []}
         runs={runs}
         onRun={onRun}
         onImportNewerExport={(source) => {

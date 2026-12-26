@@ -125,14 +125,102 @@ function ExportArchiveSection() {
   )
 }
 
-function RestoreArchiveSection() {
+/** The chosen archive file, read as the base64 the restore routes take. */
+function useArchiveFile(onChange: () => void) {
   const [archiveBase64, setArchiveBase64] = useState('')
   const [fileName, setFileName] = useState('')
   const [readError, setReadError] = useState<unknown>(null)
+
+  const chooseFile = async (file: File | undefined) => {
+    setReadError(null)
+    onChange()
+    if (!file) {
+      setArchiveBase64('')
+      setFileName('')
+      return
+    }
+    try {
+      setArchiveBase64(toBase64(new Uint8Array(await file.arrayBuffer())))
+      setFileName(file.name)
+    } catch (err) {
+      setArchiveBase64('')
+      setFileName('')
+      setReadError(err)
+    }
+  }
+
+  return { archiveBase64, fileName, readError, chooseFile }
+}
+
+function RestoredSummary({ restored }: { restored: ArchiveRestoreResponse | null }) {
+  if (!restored) return null
+  return (
+    <p
+      role="status"
+      className="rounded-md border border-separator bg-background p-2.5 text-ink"
+    >
+      Restored {restored.restoredRevisions} revisions · skipped{' '}
+      {restored.skippedNewerLocal} newer local edits · kept{' '}
+      {restored.preservedDeletions} deletions. No sharing permissions were
+      restored.
+    </p>
+  )
+}
+
+function RestoreInputs({
+  fileName,
+  passphrase,
+  canPreview,
+  checking,
+  onFile,
+  onPassphraseChange,
+  onPreview,
+}: {
+  fileName: string
+  passphrase: string
+  canPreview: boolean
+  checking: boolean
+  onFile: (file: File | undefined) => void
+  onPassphraseChange: (next: string) => void
+  onPreview: () => void
+}) {
+  return (
+    <>
+      {fileName && <p className="text-ink-muted">{fileName}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="file"
+          size="sm"
+          aria-label="Archive file"
+          className="min-w-52 flex-1"
+          onChange={(e) => onFile(e.target.files?.[0])}
+        />
+        <Input
+          type="password"
+          size="sm"
+          placeholder="Passphrase (if encrypted)"
+          aria-label="Restore passphrase"
+          className="w-44"
+          value={passphrase}
+          onChange={(e) => onPassphraseChange(e.target.value)}
+        />
+        <Button size="sm" variant="outline" disabled={!canPreview} onClick={onPreview}>
+          {checking ? 'Checking…' : 'Preview restore'}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function RestoreArchiveSection() {
   const [passphrase, setPassphrase] = useState('')
   const [preview, setPreview] = useState<ArchivePreviewResponse | null>(null)
   const [confirmRemap, setConfirmRemap] = useState(false)
   const [restored, setRestored] = useState<ArchiveRestoreResponse | null>(null)
+  const { archiveBase64, fileName, readError, chooseFile } = useArchiveFile(() => {
+    setPreview(null)
+    setRestored(null)
+  })
 
   const previewMut = useMutation({
     mutationFn: () =>
@@ -158,58 +246,21 @@ function RestoreArchiveSection() {
 
   const error = readError ?? previewMut.error ?? restoreMut.error
 
-  const chooseFile = async (file: File | undefined) => {
-    setReadError(null)
-    setPreview(null)
-    setRestored(null)
-    if (!file) {
-      setArchiveBase64('')
-      setFileName('')
-      return
-    }
-    try {
-      setArchiveBase64(toBase64(new Uint8Array(await file.arrayBuffer())))
-      setFileName(file.name)
-    } catch (err) {
-      setArchiveBase64('')
-      setFileName('')
-      setReadError(err)
-    }
-  }
-
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-3">
       <h3 className="flex items-center gap-1.5 text-sm font-medium text-ink">
         <Upload aria-hidden className="size-4 text-ink-muted" />
         Restore memory archive
       </h3>
-      {fileName && <p className="text-ink-muted">{fileName}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          type="file"
-          size="sm"
-          aria-label="Archive file"
-          className="min-w-52 flex-1"
-          onChange={(e) => void chooseFile(e.target.files?.[0])}
-        />
-        <Input
-          type="password"
-          size="sm"
-          placeholder="Passphrase (if encrypted)"
-          aria-label="Restore passphrase"
-          className="w-44"
-          value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!archiveBase64 || previewMut.isPending}
-          onClick={() => previewMut.mutate()}
-        >
-          {previewMut.isPending ? 'Checking…' : 'Preview restore'}
-        </Button>
-      </div>
+      <RestoreInputs
+        fileName={fileName}
+        passphrase={passphrase}
+        canPreview={archiveBase64 !== '' && !previewMut.isPending}
+        checking={previewMut.isPending}
+        onFile={(file) => void chooseFile(file)}
+        onPassphraseChange={setPassphrase}
+        onPreview={() => previewMut.mutate()}
+      />
 
       {preview && (
         <ArchivePreviewSummary
@@ -221,17 +272,7 @@ function RestoreArchiveSection() {
         />
       )}
 
-      {restored && (
-        <p
-          role="status"
-          className="rounded-md border border-separator bg-background p-2.5 text-ink"
-        >
-          Restored {restored.restoredRevisions} revisions · skipped{' '}
-          {restored.skippedNewerLocal} newer local edits · kept{' '}
-          {restored.preservedDeletions} deletions. No sharing permissions were
-          restored.
-        </p>
-      )}
+      <RestoredSummary restored={restored} />
       {error && (
         <p role="alert" className="text-error-ink">
           {describeError(error)}

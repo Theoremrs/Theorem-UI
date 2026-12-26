@@ -155,6 +155,379 @@ const optional = <TKey extends keyof SourcePreviewRequest>(
   value: SourcePreviewRequest[TKey] | '',
 ) => (value ? { [key]: value } : {})
 
+const adapterLabel = (adapters: readonly SourceAdapterView[], id: string) =>
+  adapters.find((item) => item.id === id)?.label ?? id
+
+/** The adapter chosen if it can be used, else the first that can. */
+function usableAdapter(offered: readonly SourceAdapterView[], chosenId: string | undefined) {
+  return (
+    offered.find((item) => item.id === chosenId && item.available) ??
+    offered.find((item) => item.available)
+  )
+}
+
+/** A file is uploaded once, however many times it is previewed. */
+function useUploadIds(uploadProjectId: string | undefined) {
+  const uploads = useRef(new WeakMap<File, string>())
+  return async (file: File) => {
+    const held = uploads.current.get(file)
+    if (held) return held
+    if (!uploadProjectId) {
+      throw new Error('Create a project first; an uploaded file belongs to one.')
+    }
+    const { uploadId } = await uploadFile(uploadProjectId, file)
+    uploads.current.set(file, uploadId)
+    return uploadId
+  }
+}
+
+/** A preview held only while what it described is unchanged. */
+function useScopedPreview(described: readonly unknown[]) {
+  const scope = JSON.stringify(described)
+  const [held, setHeld] = useState<{
+    scope: string
+    preview: SourcePreviewResponse
+  } | null>(null)
+  const preview = held?.scope === scope ? held.preview : null
+  const setPreview = (next: SourcePreviewResponse | null) =>
+    setHeld(next && { scope, preview: next })
+  return [preview, setPreview] as const
+}
+
+function buildPreviewRequest(args: {
+  adapter: string
+  preset: StartingPreset
+  mode: ProcessingMode
+  allowRemoteModel: boolean
+  deviceRef: string | undefined
+  selection: Selection
+  uploadId: string | undefined
+}): SourcePreviewRequest {
+  const { selection, uploadId } = args
+  // A hosted server cannot read folders, so none are named to it.
+  const roots = args.mode === 'hosted_opt_in' ? [] : parseRoots(selection.folders)
+  return {
+    adapter: args.adapter,
+    preset: args.preset,
+    processingMode: args.mode,
+    allowRemoteModel: args.allowRemoteModel,
+    ...optional('deviceRef', args.deviceRef ?? ''),
+    ...optional('accountRef', selection.account.trim()),
+    ...optional('since', selection.since),
+    ...optional('until', selection.until),
+    ...(roots.length ? { roots } : {}),
+    ...(uploadId ? { uploadIds: [uploadId] } : {}),
+  }
+}
+
+function PreviewAction({
+  waiting,
+  needsStorageGrant,
+  disabled,
+  previewing,
+  onPreview,
+}: {
+  waiting: boolean
+  needsStorageGrant: boolean
+  disabled: boolean
+  previewing: boolean
+  onPreview: () => void
+}) {
+  return (
+    <>
+      {waiting && (
+        <p role="status" className="text-xs text-ink-muted">
+          Waiting for a local processor. No data has been sent remotely.
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={disabled} onClick={onPreview}>
+          {previewing ? 'Previewing…' : 'Preview source'}
+        </Button>
+        {needsStorageGrant && (
+          <span className="text-xs text-ink-muted">
+            Check “Allow server storage” above to opt into hosted ingestion.
+          </span>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Where the bytes go: the mode, the permissions and whether that boundary allows a read at all. */
+function useTransport(
+  newerExport: NewerExport | undefined,
+  localProcessorAvailable: boolean,
+) {
+  const pairing = useMachinePairing()
+  const [mode, setMode] = useState<ProcessingMode>(
+    initialMode(newerExport, Boolean(pairing)),
+  )
+  const [grants, setGrants] = useState<SourceGrants>(DEFAULT_GRANTS)
+  const [waiting, setWaiting] = useState(false)
+  const guard = resolveTransportGuard({
+    mode,
+    hasPairedDevice: Boolean(pairing),
+    localProcessorAvailable,
+    grants,
+  })
+  return {
+    pairing,
+    mode,
+    changeMode: (next: ProcessingMode) => {
+      setWaiting(false)
+      setMode(next)
+    },
+    grants,
+    setGrants,
+    waiting: waiting && guard.blocked,
+    wait: () => setWaiting(true),
+    guard,
+    allowRemoteModel: effectiveAllowRemoteModel(mode, grants),
+    hosted: mode === 'hosted_opt_in',
+  }
+}
+
+type Transport = ReturnType<typeof useTransport>
+
+function initialMode(newerExport: NewerExport | undefined, paired: boolean): ProcessingMode {
+  if (newerExport) return 'hosted_opt_in'
+  return paired ? 'paired_device' : 'local_only'
+}
+
+/** What is to be read: the adapter and the account, folders, dates or file. */
+function useSelection(
+  newerExport: NewerExport | undefined,
+  offered: readonly SourceAdapterView[],
+) {
+  const [chosenId, setChosenId] = useState(newerExport?.adapter)
+  const [selection, setSelection] = useState<Selection>({
+    account: newerExport?.accountRef ?? '',
+    folders: '',
+    since: '',
+    until: '',
+    file: undefined,
+  })
+  return {
+    selection,
+    change: (next: Partial<Selection>) =>
+      setSelection((prev) => ({ ...prev, ...next })),
+    adapter: usableAdapter(offered, chosenId),
+    choose: setChosenId,
+  }
+}
+
+/** Connects what was previewed, under the permissions and exclusions chosen. */
+function useConnect({
+  preset,
+  preview,
+  grants,
+  keepUpToDate,
+  excluded,
+  onConnected,
+}: {
+  preset: StartingPreset
+  /** Null when there is nothing the boundary lets through. */
+  preview: SourcePreviewResponse | null
+  grants: SourceGrants
+  keepUpToDate: boolean
+  excluded: ReadonlySet<string>
+  onConnected: (response: SourceConnectResponse) => void
+}) {
+  return useMutation({
+    mutationFn: async () => {
+      if (!preview) {
+        throw new Error('Preview first, within the boundary chosen above.')
+      }
+      const choice =
+        STARTING_CHOICES.find((item) => item.preset === preset) ??
+        STARTING_CHOICES[0]!
+      return connectSource({
+        previewId: preview.previewId,
+        grants: { ...grants, purposes: [...choice.defaultPurposes] },
+        keepUpToDate,
+        excludedItems: [...excluded],
+        retention: 'standard',
+      })
+    },
+    onSuccess: onConnected,
+  })
+}
+
+/** A hosted server reads an export-only source from a file the person uploads. */
+const readsFile = (transport: Transport, adapter: SourceAdapterView | undefined) =>
+  transport.hosted && adapter?.transport === 'file_only'
+
+const isFileReady = (needsFile: boolean, selection: Selection, grants: SourceGrants) =>
+  !needsFile || (selection.file !== undefined && grants.allowServerStorage)
+
+const connectGuardFor = (
+  { mode, guard }: Transport,
+  preview: SourcePreviewResponse | null,
+) =>
+  preview
+    ? validateConnectGuard({ mode, guard, preview })
+    : { blocked: guard.blocked, message: undefined }
+
+function usePreview({
+  preset,
+  transport,
+  selection,
+  adapter,
+  uploadIdFor,
+  onPreviewed,
+}: {
+  preset: StartingPreset
+  transport: Transport
+  selection: Selection
+  adapter: SourceAdapterView | undefined
+  uploadIdFor: (file: File) => Promise<string>
+  onPreviewed: (preview: SourcePreviewResponse) => void
+}) {
+  return useMutation({
+    mutationFn: async () => {
+      if (transport.guard.blocked || !adapter) {
+        throw new Error('Nothing can be previewed with these choices.')
+      }
+      return previewSource(
+        buildPreviewRequest({
+          adapter: adapter.id,
+          preset,
+          mode: transport.mode,
+          allowRemoteModel: transport.allowRemoteModel,
+          deviceRef: transport.pairing?.url,
+          selection,
+          uploadId: readsFile(transport, adapter)
+            ? await uploadIdFor(selection.file!)
+            : undefined,
+        }),
+      )
+    },
+    onSuccess: onPreviewed,
+  })
+}
+
+/** A preview of the selection, what to leave out of it, and the connection made from it. */
+function useSetupRequests({
+  preset,
+  transport,
+  selection,
+  adapter,
+  localProcessorAvailable,
+  uploadProjectId,
+  onConnected,
+}: {
+  preset: StartingPreset
+  transport: Transport
+  selection: Selection
+  adapter: SourceAdapterView | undefined
+  localProcessorAvailable: boolean
+  uploadProjectId: string | undefined
+  onConnected: (response: SourceConnectResponse) => void
+}) {
+  const { pairing, mode, grants, guard, allowRemoteModel } = transport
+  const [excluded, setExcluded] = useState<Set<string>>(new Set())
+  const [keepUpToDate, setKeepUpToDate] = useState(false)
+  const uploadIdFor = useUploadIds(uploadProjectId)
+  const needsFile = readsFile(transport, adapter)
+  // Everything a preview describes. Change any of it and the preview no longer
+  // says what would be read, so it is not shown or connected.
+  const [preview, setPreview] = useScopedPreview([
+    preset,
+    mode,
+    adapter?.id,
+    selection.account,
+    selection.folders,
+    selection.since,
+    selection.until,
+    selection.file && [selection.file.name, selection.file.size, selection.file.lastModified],
+    pairing?.url,
+    localProcessorAvailable,
+    grants.allowServerStorage,
+    grants.allowRemoteModel,
+  ])
+  const connectGuard = connectGuardFor(transport, preview)
+
+  const previewMut = usePreview({
+    preset,
+    transport,
+    selection,
+    adapter,
+    uploadIdFor,
+    onPreviewed: (res) => {
+      setPreview(res)
+      setKeepUpToDate(false)
+      setExcluded(suggestedExclusions(res))
+    },
+  })
+
+  const connectMut = useConnect({
+    preset,
+    preview: connectGuard.blocked ? null : preview,
+    grants: { ...grants, allowRemoteModel },
+    keepUpToDate,
+    excluded,
+    onConnected: (res) => {
+      setPreview(null)
+      onConnected(res)
+    },
+  })
+
+  return {
+    showFile: needsFile && grants.allowServerStorage,
+    canPreview:
+      !guard.blocked &&
+      adapter !== undefined &&
+      isFileReady(needsFile, selection, grants) &&
+      !previewMut.isPending,
+    previewMut,
+    connectMut,
+    preview,
+    setPreview,
+    connectGuard,
+    excluded,
+    toggleExcluded: (itemRef: string) =>
+      setExcluded((prev) => toggleItem(prev, itemRef)),
+    keepUpToDate,
+    setKeepUpToDate,
+  }
+}
+
+function PreviewedSource({
+  requests,
+  adapters,
+}: {
+  requests: ReturnType<typeof useSetupRequests>
+  adapters: readonly SourceAdapterView[]
+}) {
+  const { preview, connectMut, connectGuard, previewMut } = requests
+  const error = previewMut.error ?? connectMut.error
+  return (
+    <>
+      {preview && (
+        <SourcePreviewPanel
+          preview={preview}
+          label={adapterLabel(adapters, preview.adapter)}
+          excludedItems={requests.excluded}
+          onToggleExclude={requests.toggleExcluded}
+          keepUpToDate={requests.keepUpToDate}
+          onKeepUpToDateChange={requests.setKeepUpToDate}
+          onConnect={() => connectMut.mutate()}
+          connecting={connectMut.isPending}
+          connectDisabled={connectGuard.blocked}
+          connectBlockedReason={connectGuard.message}
+          onCancel={() => requests.setPreview(null)}
+        />
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-error-ink">
+          {describeError(error)}
+        </p>
+      )}
+    </>
+  )
+}
+
 export function SourceSetupFlow({
   preset,
   adapters,
@@ -173,200 +546,48 @@ export function SourceSetupFlow({
   onRecheck: () => void
   onConnected: (response: SourceConnectResponse) => void
 }) {
-  const pairing = useMachinePairing()
-  const [mode, setMode] = useState<ProcessingMode>(
-    newerExport ? 'hosted_opt_in' : pairing ? 'paired_device' : 'local_only',
-  )
-  const [grants, setGrants] = useState<SourceGrants>(DEFAULT_GRANTS)
-  const [waitingLocal, setWaitingLocal] = useState(false)
-  const [chosenId, setChosenId] = useState(newerExport?.adapter)
-  const [selection, setSelection] = useState<Selection>({
-    account: newerExport?.accountRef ?? '',
-    folders: '',
-    since: '',
-    until: '',
-    file: undefined,
-  })
-  const [previewed, setPreviewed] = useState<{
-    scope: string
-    preview: SourcePreviewResponse
-  } | null>(null)
-  const [excludedItems, setExcludedItems] = useState<Set<string>>(new Set())
-  const [keepUpToDate, setKeepUpToDate] = useState(false)
-  // A file is uploaded once, however many times it is previewed.
-  const uploads = useRef(new WeakMap<File, string>())
-
   const offered = adaptersForPreset(preset, adapters)
-  const adapter =
-    offered.find((item) => item.id === chosenId && item.available) ??
-    offered.find((item) => item.available)
-  const choice =
-    STARTING_CHOICES.find((item) => item.preset === preset) ??
-    STARTING_CHOICES[0]!
-  const hosted = mode === 'hosted_opt_in'
-  const needsFile = hosted && adapter?.transport === 'file_only'
-  const guard = resolveTransportGuard({
-    mode,
-    hasPairedDevice: Boolean(pairing),
-    localProcessorAvailable,
-    grants,
-  })
-  const allowRemoteModel = effectiveAllowRemoteModel(mode, grants)
-  // Everything a preview describes. Change any of it and the preview no longer
-  // says what would be read, so it is not shown or connected.
-  const scope = JSON.stringify([
+  const transport = useTransport(newerExport, localProcessorAvailable)
+  const { selection, change, adapter, choose } = useSelection(newerExport, offered)
+  const requests = useSetupRequests({
     preset,
-    mode,
-    adapter?.id,
-    selection.account,
-    selection.folders,
-    selection.since,
-    selection.until,
-    selection.file && [selection.file.name, selection.file.size, selection.file.lastModified],
-    pairing?.url,
+    transport,
+    selection,
+    adapter,
     localProcessorAvailable,
-    grants.allowServerStorage,
-    grants.allowRemoteModel,
-  ])
-  const preview = previewed?.scope === scope ? previewed.preview : null
-  const setPreview = (next: SourcePreviewResponse | null) =>
-    setPreviewed(next && { scope, preview: next })
-  const connectGuard = preview
-    ? validateConnectGuard({ mode, guard, preview })
-    : { blocked: guard.blocked }
-
-  const uploadIdFor = async (file: File) => {
-    const held = uploads.current.get(file)
-    if (held) return held
-    if (!uploadProjectId) {
-      throw new Error('Create a project first; an uploaded file belongs to one.')
-    }
-    const { uploadId } = await uploadFile(uploadProjectId, file)
-    uploads.current.set(file, uploadId)
-    return uploadId
-  }
-
-  const previewMut = useMutation({
-    mutationFn: async () => {
-      if (guard.blocked || !adapter) {
-        throw new Error('Nothing can be previewed with these choices.')
-      }
-      const roots = hosted ? [] : parseRoots(selection.folders)
-      return previewSource({
-        adapter: adapter.id,
-        preset,
-        processingMode: mode,
-        allowRemoteModel,
-        ...optional('deviceRef', pairing?.url ?? ''),
-        ...optional('accountRef', selection.account.trim()),
-        ...optional('since', selection.since),
-        ...optional('until', selection.until),
-        ...(roots.length ? { roots } : {}),
-        ...(needsFile ? { uploadIds: [await uploadIdFor(selection.file!)] } : {}),
-      })
-    },
-    onSuccess: (res) => {
-      setPreview(res)
-      setKeepUpToDate(false)
-      setExcludedItems(suggestedExclusions(res))
-    },
+    uploadProjectId,
+    onConnected,
   })
-
-  const connectMut = useMutation({
-    mutationFn: async () => {
-      if (!preview || connectGuard.blocked) {
-        throw new Error('Preview first, within the boundary chosen above.')
-      }
-      return connectSource({
-        previewId: preview.previewId,
-        grants: {
-          ...grants,
-          allowRemoteModel,
-          purposes: [...choice.defaultPurposes],
-        },
-        keepUpToDate,
-        excludedItems: [...excludedItems],
-        retention: 'standard',
-      })
-    },
-    onSuccess: (res) => {
-      setPreview(null)
-      onConnected(res)
-    },
-  })
-
-  const error = previewMut.error ?? connectMut.error
-  const fileReady =
-    !needsFile || (selection.file !== undefined && grants.allowServerStorage)
 
   return (
     <>
       <TransportDisclosure
-        mode={mode}
-        onModeChange={(next) => {
-          setWaitingLocal(false)
-          setMode(next)
-        }}
-        pairing={pairing}
-        grants={grants}
-        onGrantsChange={setGrants}
-        guard={guard}
+        mode={transport.mode}
+        onModeChange={transport.changeMode}
+        pairing={transport.pairing}
+        grants={transport.grants}
+        onGrantsChange={transport.setGrants}
+        guard={transport.guard}
         onWaitForLocal={() => {
-          setWaitingLocal(true)
+          transport.wait()
           onRecheck()
         }}
       />
-      <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={setChosenId} />
+      <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={choose} />
       <SelectionFields
         selection={selection}
-        onChange={(next) => setSelection((prev) => ({ ...prev, ...next }))}
-        showFolders={!hosted}
-        showFile={needsFile && grants.allowServerStorage}
+        onChange={change}
+        showFolders={!transport.hosted}
+        showFile={requests.showFile}
       />
-      {waitingLocal && guard.blocked && (
-        <p role="status" className="text-xs text-ink-muted">
-          Waiting for a local processor. No data has been sent remotely.
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          disabled={guard.blocked || !adapter || !fileReady || previewMut.isPending}
-          onClick={() => previewMut.mutate()}
-        >
-          {previewMut.isPending ? 'Previewing…' : 'Preview source'}
-        </Button>
-        {guard.reason === 'server_storage_permission_required' && (
-          <span className="text-xs text-ink-muted">
-            Check “Allow server storage” above to opt into hosted ingestion.
-          </span>
-        )}
-      </div>
-      {preview && (
-        <SourcePreviewPanel
-          preview={preview}
-          label={
-            adapters.find((item) => item.id === preview.adapter)?.label ??
-            preview.adapter
-          }
-          excludedItems={excludedItems}
-          onToggleExclude={(itemRef) =>
-            setExcludedItems((prev) => toggleItem(prev, itemRef))
-          }
-          keepUpToDate={keepUpToDate}
-          onKeepUpToDateChange={setKeepUpToDate}
-          onConnect={() => connectMut.mutate()}
-          connecting={connectMut.isPending}
-          connectDisabled={connectGuard.blocked}
-          connectBlockedReason={connectGuard.message}
-          onCancel={() => setPreview(null)}
-        />
-      )}
-      {error && (
-        <p role="alert" className="text-xs text-error-ink">
-          {describeError(error)}
-        </p>
-      )}
+      <PreviewAction
+        waiting={transport.waiting}
+        needsStorageGrant={transport.guard.reason === 'server_storage_permission_required'}
+        disabled={!requests.canPreview}
+        previewing={requests.previewMut.isPending}
+        onPreview={() => requests.previewMut.mutate()}
+      />
+      <PreviewedSource requests={requests} adapters={adapters} />
     </>
   )
 }

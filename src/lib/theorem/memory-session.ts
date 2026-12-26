@@ -318,6 +318,24 @@ export function createIncognitoAwareStorage(
   }
 }
 
+/** A new conversation now has its server id: what was chosen for it moves there. */
+function adoptLocalThread(localId: string, remoteId: string): void {
+  useIncognitoMode.getState().adopt(localId, remoteId)
+  const forks = useActiveMemoryFork.getState()
+  forks.adopt(localId, remoteId)
+  // The fork waiting for the next new conversation goes to this one, and only this one.
+  const waiting = forks.nextNewThreadFork
+  if (!waiting) return
+  forks.setNextNewThreadFork(null)
+  if (!isExpired(waiting)) forks.set(remoteId, waiting)
+}
+
+function dropExpiredFork(threadKey: string): void {
+  const forks = useActiveMemoryFork.getState()
+  const held = forks.byThread[threadKey]
+  if (held && isExpired(held)) forks.forget(held.forkId)
+}
+
 /**
  * Turn options contributed by Incognito, active MemoryFork, and
  * generativeModelsDisabled for `theoremTurnOptions` in `runtime.tsx`.
@@ -330,20 +348,9 @@ export function memoryTurnOptions(
   memoryForkId?: string
   generativeModelsDisabled?: true
 } {
-  const forks = useActiveMemoryFork.getState()
-  if (remoteId && remoteId !== localId) {
-    useIncognitoMode.getState().adopt(localId, remoteId)
-    forks.adopt(localId, remoteId)
-    // The fork waiting for the next new conversation goes to this one, and only this one.
-    const waiting = forks.nextNewThreadFork
-    if (waiting) {
-      forks.setNextNewThreadFork(null)
-      if (!isExpired(waiting)) forks.set(remoteId, waiting)
-    }
-  }
+  if (remoteId && remoteId !== localId) adoptLocalThread(localId, remoteId)
   const key = remoteId ?? localId
-  const held = useActiveMemoryFork.getState().byThread[key]
-  if (held && isExpired(held)) forks.forget(held.forkId)
+  dropExpiredFork(key)
   const incognito = useIncognitoMode.getState().byThread[key] === true
   if (incognito) markIncognitoSessionLive(key)
   const fork = activeForkFor(useActiveMemoryFork.getState(), key)

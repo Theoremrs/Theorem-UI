@@ -544,6 +544,17 @@ function InspectorBody({
   }
 }
 
+function AwaitingProcessor() {
+  const disabled = useGenerativeModelsMode((s) => s.disabled)
+  const pending = useGenerativeModelsMode((s) => s.pending)
+  if (!disabled || !pending.length) return null
+  return (
+    <p className="text-xs text-ochre-ink">
+      Awaiting processor (models disabled): {pending.join(' · ')}
+    </p>
+  )
+}
+
 export function BeliefInspector({
   recordId,
   field,
@@ -561,8 +572,6 @@ export function BeliefInspector({
 }) {
   const [validOn, setValidOn] = useState(defaultValidOn)
   const [knownAt, setKnownAt] = useState(defaultKnownAt)
-  const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
-  const pendingAnalyses = useGenerativeModelsMode((s) => s.pending)
   const cutoffActive = Boolean(validOn || knownAt)
 
   const beliefQuery = useQuery({
@@ -608,11 +617,7 @@ export function BeliefInspector({
           {describeCutoff(validOn, knownAt)}
         </p>
       )}
-      {modelsDisabled && pendingAnalyses.length > 0 && (
-        <p className="text-xs text-ochre-ink">
-          Awaiting processor (models disabled): {pendingAnalyses.join(' · ')}
-        </p>
-      )}
+      <AwaitingProcessor />
       <InspectorBody
         view={view}
         cutoff={cutoff}

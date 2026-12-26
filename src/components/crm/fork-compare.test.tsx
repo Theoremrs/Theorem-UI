@@ -246,3 +246,26 @@ test('E-07: a source to leave out is chosen from the connected ones, by name', a
     label: 'Without ChatGPT export · avery@example.test',
   })
 })
+
+test('E-08: a fork the server says has expired is forgotten in every chat', async () => {
+  useActiveMemoryFork.getState().set('thread-9', {
+    forkId: 'fork:noor',
+    label: 'Without Noor',
+    isolationMode: 'strict',
+    excludedSummary: 'Noor',
+    expiresAt: '2999-01-01T00:00:00Z',
+  })
+  stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/forks/preview') return preview()
+    if (url.pathname === '/api/memory/v1/forks') return created
+    if (url.pathname.endsWith('/compare')) return problem(410, 'This fork has expired')
+    return undefined
+  })
+  const { container } = await mount()
+  await pickPerson(container, 'Noor')
+  await click(buttonNamed(container, 'Preview')!)
+  await waitFor(() => buttonNamed(container, 'Create isolated fork'))
+  await click(buttonNamed(container, 'Create isolated fork')!)
+  await waitFor(() => container.textContent.includes('This fork has expired'))
+  expect(useActiveMemoryFork.getState().byThread['thread-9']).toBeUndefined()
+})

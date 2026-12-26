@@ -533,23 +533,10 @@ function UndoReceiptsBar({
   )
 }
 
-export function ReviewQueue({
-  projectId,
-  contextTask,
-}: {
-  projectId?: string
-  contextTask?: string
-}) {
+/** Deciding on review items and withdrawing those decisions, with the receipts that make that possible. */
+function useReviewDecisions() {
   const queryClient = useQueryClient()
-  const [selected, setSelected] = useState<Set<string>>(new Set())
   const [receipts, setReceipts] = useState<ReviewReceiptRecord[]>([])
-
-  const reviewsQuery = useQuery({
-    queryKey: ['theorem', 'memory', 'reviews', projectId, contextTask],
-    queryFn: () => listReviews({ projectId, contextTask, limit: 10 }),
-    retry: false,
-  })
-  const items = reviewsQuery.data?.items ?? []
 
   const refreshReviews = () =>
     queryClient.invalidateQueries({ queryKey: ['theorem', 'memory', 'reviews'] })
@@ -600,6 +587,26 @@ export function ReviewQueue({
     },
     onSettled: () => void refreshReviews(),
   })
+
+  return { receipts, setReceipts, decideMut, undoMut }
+}
+
+export function ReviewQueue({
+  projectId,
+  contextTask,
+}: {
+  projectId?: string
+  contextTask?: string
+}) {
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const { receipts, setReceipts, decideMut, undoMut } = useReviewDecisions()
+
+  const reviewsQuery = useQuery({
+    queryKey: ['theorem', 'memory', 'reviews', projectId, contextTask],
+    queryFn: () => listReviews({ projectId, contextTask, limit: 10 }),
+    retry: false,
+  })
+  const items = reviewsQuery.data?.items ?? []
 
   const batchDecide = async (action: 'confirm' | 'skip') => {
     setReceipts([])

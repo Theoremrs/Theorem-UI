@@ -1,5 +1,6 @@
 // SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification, comparison buckets, and keep/discard/apply workflow
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Check, GitBranch, ShieldCheck, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -489,6 +490,71 @@ function describeApplied(
   return `${applied} ${conflicts.length} could not be applied because ${names.join(', ')} changed since the fork was made.`
 }
 
+function useForkCompare(fork: MemoryForkView) {
+  return useQuery({
+    queryKey: ['theorem', 'memory', 'fork-compare', fork.forkId],
+    queryFn: () =>
+      compareMemoryFork(fork.forkId).catch((error: unknown) => {
+        forgetIfGone(fork.forkId, error)
+        throw error
+      }),
+    enabled: fork.isolationMode !== 'declined',
+    retry: false,
+  })
+}
+
+/** An expired or unknown fork is gone for good, here and in every chat. */
+function forgetIfGone(forkId: string, error: unknown) {
+  if (error instanceof TheoremError && [404, 410].includes(error.statusCode ?? 0)) {
+    useActiveMemoryFork.getState().forget(forkId)
+  }
+}
+
+/** Every selected row carries a value that is not the one it already has. */
+function canApplyEdits(rows: readonly BeliefAssessmentView[], edits: RowEdits) {
+  const selected = rows.filter((row) => row.issueKey in edits)
+  return (
+    selected.length > 0 &&
+    selected.every((row) => {
+      const text = edits[row.issueKey]!.trim()
+      return text !== '' && text !== row.displayValue
+    })
+  )
+}
+
+function useApplyEdits(
+  fork: MemoryForkView,
+  rows: readonly BeliefAssessmentView[],
+  edits: RowEdits,
+  onApplied: (message: string) => void,
+  compare: MemoryForkCompareResponse | undefined,
+) {
+  const queryClient = useQueryClient()
+  const selected = rows.filter((row) => row.issueKey in edits)
+  return useMutation({
+    mutationFn: () =>
+      applyMemoryFork(fork.forkId, {
+        expectedParentVersion: fork.baseGraphVersion,
+        reviewedEdits: selected.map((row) => ({
+          issueKey: row.issueKey,
+          value: edits[row.issueKey]!.trim(),
+          rationale: 'Reviewed after trying without',
+        })),
+      }),
+    onSuccess: (res) => {
+      onApplied(describeApplied(res.appliedCount, res.conflicts, compare))
+      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+      for (const row of selected) refreshRecord(queryClient, row.crmFieldRef?.recordId)
+    },
+  })
+}
+
+function refreshRecord(queryClient: QueryClient, recordId: string | undefined) {
+  if (!recordId) return
+  void queryClient.invalidateQueries({ queryKey: crmKeys.record(recordId) })
+  void queryClient.invalidateQueries({ queryKey: crmKeys.changes(recordId) })
+}
+
 function ForkOutcomeView({
   fork,
   label,
@@ -502,54 +568,16 @@ function ForkOutcomeView({
   activeThreadKey?: string
   onDiscarded: (message: string) => void
 }) {
-  const queryClient = useQueryClient()
   const [edits, setEdits] = useState<RowEdits>({})
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
 
-  const compareQuery = useQuery({
-    queryKey: ['theorem', 'memory', 'fork-compare', fork.forkId],
-    queryFn: () =>
-      compareMemoryFork(fork.forkId).catch((error: unknown) => {
-        // An expired or unknown fork is gone for good, here and in every chat.
-        if (
-          error instanceof TheoremError &&
-          (error.statusCode === 410 || error.statusCode === 404)
-        ) {
-          useActiveMemoryFork.getState().forget(fork.forkId)
-        }
-        throw error
-      }),
-    enabled: fork.isolationMode !== 'declined',
-    retry: false,
-  })
+  const compareQuery = useForkCompare(fork)
   const compare = compareQuery.data
   const rows = allRows(compare)
-
-  const applyMut = useMutation({
-    mutationFn: () =>
-      applyMemoryFork(fork.forkId, {
-        expectedParentVersion: fork.baseGraphVersion,
-        reviewedEdits: rows
-          .filter((row) => row.issueKey in edits)
-          .map((row) => ({
-            issueKey: row.issueKey,
-            value: edits[row.issueKey]!.trim(),
-            rationale: 'Reviewed after trying without',
-          })),
-      }),
-    onSuccess: (res) => {
-      setStatusMessage(describeApplied(res.appliedCount, res.conflicts, compare))
-      setEdits({})
-      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
-      for (const row of rows) {
-        const recordId = row.crmFieldRef?.recordId
-        if (recordId && row.issueKey in edits) {
-          void queryClient.invalidateQueries({ queryKey: crmKeys.record(recordId) })
-          void queryClient.invalidateQueries({ queryKey: crmKeys.changes(recordId) })
-        }
-      }
-    },
-  })
+  const applyMut = useApplyEdits(fork, rows, edits, (message) => {
+    setStatusMessage(message)
+    setEdits({})
+  }, compare)
 
   const discardMut = useMutation({
     mutationFn: () => discardMemoryFork(fork.forkId),
@@ -580,14 +608,7 @@ function ForkOutcomeView({
       return { ...prev, [item.issueKey]: startingValue(compare!, item) }
     })
 
-  const canApply =
-    Object.keys(edits).length > 0 &&
-    rows
-      .filter((row) => row.issueKey in edits)
-      .every((row) => {
-        const text = edits[row.issueKey]!.trim()
-        return text !== '' && text !== row.displayValue
-      })
+  const canApply = canApplyEdits(rows, edits)
 
   const error = compareQuery.error ?? applyMut.error ?? discardMut.error
 
@@ -625,24 +646,19 @@ function ForkOutcomeView({
 const toggled = (list: readonly string[], id: string) =>
   list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 
-export function ForkCompare({
-  defaultExcludePersonId = '',
-  defaultExcludeSourceId = '',
-  defaultExcludeIssueKey = '',
-  activeThreadKey,
-}: {
-  defaultExcludePersonId?: string
-  defaultExcludeSourceId?: string
-  defaultExcludeIssueKey?: string
-  activeThreadKey?: string
+/** The scope being chosen, what was previewed of it and the fork made from that. */
+function useForkScope(initial: {
+  personId: string
+  sourceId: string
+  issueKey: string
 }) {
   const [scope, setScope] = useState<ForkScope>({
-    person: defaultExcludePersonId,
-    personName: defaultExcludePersonId && 'this person',
+    person: initial.personId,
+    personName: initial.personId && 'this person',
     typed: '',
-    source: defaultExcludeSourceId,
-    sourceName: defaultExcludeSourceId && 'this source',
-    issueKey: defaultExcludeIssueKey,
+    source: initial.sourceId,
+    sourceName: initial.sourceId && 'this source',
+    issueKey: initial.issueKey,
     eraStart: '',
     eraEnd: '',
     ambiguous: [],
@@ -689,6 +705,131 @@ export function ForkCompare({
 
   const request = previewed ? buildForkRequest(previewed.scope) : null
 
+  const discard = (message: string) => {
+    setFork(null)
+    setPreviewed(null)
+    setDiscardedNotice(message)
+  }
+  return {
+    scope,
+    previewed,
+    fork,
+    request,
+    discardedNotice,
+    previewMut,
+    createMut,
+    change,
+    toggleAmbiguous,
+    discard,
+  }
+}
+
+/** What the fork is called and what it leaves out, as the chat pill shows them. */
+function describeFork(
+  request: Omit<CreateMemoryForkRequest, 'operationId'>,
+  scope: ForkScope,
+) {
+  return {
+    label: request.label ?? 'Isolated fork',
+    summary: scope.personName || scope.sourceName || 'Custom exclusion',
+  }
+}
+
+function NoticeLine({ text }: { text: string | null }) {
+  if (!text) return null
+  return (
+    <p role="status" className="text-ink">
+      {text}
+    </p>
+  )
+}
+
+function FailureLine({ error }: { error: unknown }) {
+  if (!error) return null
+  return (
+    <p role="alert" className="text-error-ink">
+      {describeError(error)}
+    </p>
+  )
+}
+
+function PreviewedScope({
+  preview,
+  ambiguous,
+  creating,
+  busy,
+  onToggleAmbiguous,
+  onCreate,
+}: {
+  preview: MemoryForkPreview
+  ambiguous: readonly string[]
+  creating: boolean
+  busy: boolean
+  onToggleAmbiguous: (id: string) => void
+  onCreate: () => void
+}) {
+  return (
+    <>
+      <ScopePreviewBox
+        fork={preview}
+        ambiguousSelected={new Set(ambiguous)}
+        onToggleAmbiguous={onToggleAmbiguous}
+      />
+      {preview.isolationMode !== 'declined' && (
+        <Button size="sm" className="self-start" disabled={busy} onClick={onCreate}>
+          {creating ? 'Building clean view…' : 'Create isolated fork'}
+        </Button>
+      )}
+    </>
+  )
+}
+
+function CreatedFork({
+  ambiguous,
+  ...outcome
+}: {
+  ambiguous: readonly string[] | undefined
+} & Parameters<typeof ForkOutcomeView>[0]) {
+  return (
+    <>
+      <ScopePreviewBox
+        fork={outcome.fork}
+        ambiguousSelected={new Set(ambiguous)}
+        onToggleAmbiguous={() => undefined}
+      />
+      <ForkOutcomeView {...outcome} />
+    </>
+  )
+}
+
+export function ForkCompare({
+  defaultExcludePersonId = '',
+  defaultExcludeSourceId = '',
+  defaultExcludeIssueKey = '',
+  activeThreadKey,
+}: {
+  defaultExcludePersonId?: string
+  defaultExcludeSourceId?: string
+  defaultExcludeIssueKey?: string
+  activeThreadKey?: string
+}) {
+  const {
+    scope,
+    previewed,
+    fork,
+    request,
+    discardedNotice,
+    previewMut,
+    createMut,
+    change,
+    toggleAmbiguous,
+    discard,
+  } = useForkScope({
+    personId: defaultExcludePersonId,
+    sourceId: defaultExcludeSourceId,
+    issueKey: defaultExcludeIssueKey,
+  })
+
   return (
     <section
       aria-label="Try without fork comparison"
@@ -699,66 +840,39 @@ export function ForkCompare({
         Try without (isolated memory fork)
       </div>
 
-      {!fork && (
-        <ForkScopeForm
-          scope={scope}
-          busy={previewMut.isPending}
-          onChange={change}
-          onPreview={() => previewMut.mutate(scope)}
-        />
-      )}
-
-      {!fork && previewed && (
-        <>
-          <ScopePreviewBox
-            fork={previewed.preview}
-            ambiguousSelected={new Set(previewed.scope.ambiguous)}
-            onToggleAmbiguous={toggleAmbiguous}
+      {fork ? (
+        request && (
+          <CreatedFork
+            fork={fork}
+            ambiguous={previewed?.scope.ambiguous}
+            {...describeFork(request, scope)}
+            activeThreadKey={activeThreadKey}
+            onDiscarded={discard}
           />
-          {previewed.preview.isolationMode !== 'declined' && (
-            <Button
-              size="sm"
-              className="self-start"
-              disabled={createMut.isPending || previewMut.isPending}
-              onClick={() => createMut.mutate(previewed.scope)}
-            >
-              {createMut.isPending ? 'Building clean view…' : 'Create isolated fork'}
-            </Button>
+        )
+      ) : (
+        <>
+          <ForkScopeForm
+            scope={scope}
+            busy={previewMut.isPending}
+            onChange={change}
+            onPreview={() => previewMut.mutate(scope)}
+          />
+          {previewed && (
+            <PreviewedScope
+              preview={previewed.preview}
+              ambiguous={previewed.scope.ambiguous}
+              creating={createMut.isPending}
+              busy={createMut.isPending || previewMut.isPending}
+              onToggleAmbiguous={toggleAmbiguous}
+              onCreate={() => createMut.mutate(previewed.scope)}
+            />
           )}
         </>
       )}
 
-      {fork && request && (
-        <>
-          <ScopePreviewBox
-            fork={fork}
-            ambiguousSelected={new Set(previewed?.scope.ambiguous)}
-            onToggleAmbiguous={() => undefined}
-          />
-          <ForkOutcomeView
-            fork={fork}
-            label={request.label ?? 'Isolated fork'}
-            summary={scope.personName || scope.sourceName || 'Custom exclusion'}
-            activeThreadKey={activeThreadKey}
-            onDiscarded={(msg) => {
-              setFork(null)
-              setPreviewed(null)
-              setDiscardedNotice(msg)
-            }}
-          />
-        </>
-      )}
-
-      {discardedNotice && (
-        <p role="status" className="text-ink">
-          {discardedNotice}
-        </p>
-      )}
-      {(previewMut.error ?? createMut.error) && (
-        <p role="alert" className="text-error-ink">
-          {describeError(previewMut.error ?? createMut.error)}
-        </p>
-      )}
+      <NoticeLine text={discardedNotice} />
+      <FailureLine error={previewMut.error ?? createMut.error} />
     </section>
   )
 }
