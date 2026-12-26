@@ -222,6 +222,9 @@ test('ReviewCard surfaces uncommitted changes while collapsed and details saniti
   expect(sectionHeadings).toContain('Not committed')
 
   const expandedText = container.textContent
+  expect(expandedText.replace(/\s+/g, ' ')).toContain(
+    "These changes are still in this run's working copy on the server, but they are not in a commit. Commit them there, or ask whoever runs the server to.",
+  )
   expect(expandedText).toContain(
     'Code implementer: Pre-commit hook failed:\\u001B[31m lint error\\u001B[0m',
   )

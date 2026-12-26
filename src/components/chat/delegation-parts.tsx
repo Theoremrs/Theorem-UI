@@ -827,6 +827,11 @@ export const ReviewCard: DataMessagePartComponent = ({ data }) => {
                 )
               })}
             </ul>
+            <p className="text-sm">
+              These changes are still in this run's working copy on the server,
+              but they are not in a commit. Commit them there, or ask whoever
+              runs the server to.
+            </p>
           </Section>
         )}
         {troubledAdmissions.length > 0 && (
