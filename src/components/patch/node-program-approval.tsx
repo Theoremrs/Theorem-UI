@@ -299,7 +299,10 @@ export function NodeProgramApproval({
   // A run that did not finish is let go, then the block asks again.
   const tryAgain = () => {
     dismiss()
-    void store.getState().run(patchNodeId)
+    // A block whose old picture is still current would be answered from the cache: force it.
+    const current =
+      store.getState().view?.status[patchNodeId]?.freshness === 'current'
+    void store.getState().run(patchNodeId, current ? 'target' : 'none')
   }
 
   return (

@@ -258,8 +258,47 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       await click(retry)
       await waitFor(() => host.requests.some((r) => r.action === 'run'))
       expect(store.getState().pendingPrograms.gen?.runId).not.toBe('run-bad')
+      // The block was not current: a plain run is enough.
+      expect(host.requests.find((r) => r.action === 'run')).toMatchObject({ force: 'none' })
     },
   )
+
+  test('Try again on a block whose old picture is still current forces the run, or the engine answers from its cache', async () => {
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'failed' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => ({
+          run_id: 'run-bad',
+          program_id: 'prog-content-1',
+          status: 'failed',
+          outputs: [],
+          effects: [],
+        }),
+      },
+    })
+    const pending: PendingProgramRun = {
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-bad',
+    }
+    const { container, host, store } = await mountApproval(pending)
+    await store.getState().adoptProgramRun('gen', 'run-old')
+    expect(store.getState().view?.status.gen?.freshness).toBe('current')
+    store.getState().setPendingProgram('gen', pending)
+    await click(await waitFor(() => buttonNamed(container, 'Try again')))
+    await waitFor(() => host.requests.some((r) => r.action === 'run'))
+    expect(host.requests.find((r) => r.action === 'run')).toMatchObject({ force: 'target' })
+  })
 
   test('a refused batch that made some pictures says so and offers to keep them, beside Try again and Dismiss', async () => {
     const asset = (n: number) => `asset:sha256:${String(n).repeat(64)}`

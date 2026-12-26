@@ -146,6 +146,25 @@ function identifyRequestImages(captured) {
 
 const settle = (page, ms = 400) => page.waitForTimeout(ms)
 
+/**
+ * A reloaded canvas opens at the view the person left, often zoomed out: below 0.72 a block
+ * shows a summary instead of its editor and approval card. Zoom in about the block, as the
+ * wheel does, until it is at the working tier.
+ */
+async function zoomToWorking(on, block) {
+  await block.waitFor({ timeout: 60_000 })
+  for (let i = 0; i < 14; i++) {
+    const tier = await block.getAttribute('data-zoom-tier')
+    if (tier === 'working' || tier === 'focused') return tier
+    const box = await block.boundingBox()
+    if (!box) break
+    await on.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await on.mouse.wheel(0, -240)
+    await settle(on, 200)
+  }
+  return block.getAttribute('data-zoom-tier')
+}
+
 async function centerOf(locator) {
   const box = await locator.boundingBox()
   if (!box) throw new Error('element has no bounding box')
@@ -1127,6 +1146,10 @@ try {
   // 12. Reload page at desktop 1440x900 and assert ZERO repeat generation and full persistence.
   const countBeforeReload = provider.capturedRequests.length
   await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
+  await zoomToWorking(
+    page,
+    page.locator(`[data-slot="patch-node"][data-node-id="${editNodeId}"]`),
+  )
   await page
     .locator('[data-slot="image-role-editor"]')
     .first()
@@ -1613,6 +1636,7 @@ try {
   await reopened.goto(smallUrl, { waitUntil: 'domcontentloaded' })
   const reopenedEdit = reopened.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   await reopenedEdit.waitFor({ timeout: 60_000 })
+  await zoomToWorking(reopened, reopenedEdit)
   const stillRunning = await reopenedEdit
     .locator('[data-slot="node-program-approval"]')
     .getByText(/Running media block/i)
@@ -1637,6 +1661,7 @@ try {
   // 14g. A picture not made yet can be removed: the wire is disconnected, and it is never sent.
   await page.goto(smallUrl, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
+  await zoomToWorking(page, page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`))
   await settle(page, 1000)
   await page.mouse.dblclick(300, 600)
   await palette().waitFor({ timeout: 10_000 })
@@ -1752,6 +1777,7 @@ try {
 
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
   await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
+  await zoomToWorking(page, page.locator(`[data-slot="patch-node"][data-node-id="${editNodeId}"]`))
   await page
     .locator('[data-slot="image-role-editor"]')
     .first()
