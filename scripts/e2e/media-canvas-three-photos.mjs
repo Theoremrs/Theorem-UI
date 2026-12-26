@@ -168,18 +168,18 @@ async function zoomToWorking(on, block) {
 }
 
 /** A point of bare canvas with room for a block (about 360 x 200) to its right and below. */
-async function emptySpot(on) {
-  const spot = await on.evaluate(() => {
+async function emptySpot(on, room = true) {
+  const spot = await on.evaluate((withRoom) => {
     const bare = (x, y) => {
       const top = document.elementFromPoint(x, y)
       return Boolean(top?.classList.contains('react-flow__pane'))
     }
-    for (let y = 100; y < 560; y += 40)
-      for (let x = 330; x < 1000; x += 40)
-        if ([[0, 0], [360, 0], [0, 200], [360, 200], [180, 100]].every(([dx, dy]) => bare(x + dx, y + dy)))
-          return { x, y }
+    const probes = withRoom ? [[0, 0], [360, 0], [0, 200], [360, 200], [180, 100]] : [[0, 0]]
+    for (let y = 100; y < 700; y += 30)
+      for (let x = 310; x < 1400; x += 30)
+        if (probes.every(([dx, dy]) => bare(x + dx, y + dy))) return { x, y }
     return null
-  })
+  }, room)
   if (!spot) throw new Error('no bare canvas for a new block in this view')
   return spot
 }
@@ -191,7 +191,7 @@ async function centerOn(on, block) {
   const dx = 840 - (box.x + box.width / 2)
   const dy = 400 - (box.y + box.height / 2)
   if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return
-  const from = await emptySpot(on)
+  const from = await emptySpot(on, false)
   await on.mouse.move(from.x, from.y)
   await on.mouse.down()
   await on.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 6 })
