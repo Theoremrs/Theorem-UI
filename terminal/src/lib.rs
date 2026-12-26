@@ -50,6 +50,7 @@ use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
 mod activity;
+mod approval;
 mod bar;
 mod blocks;
 mod cabinet;
@@ -528,6 +529,10 @@ struct Sent {
 struct Approval {
     tool: String,
     summary: String,
+    /// The call's arguments as they came; the card reads them through `approval::asked`,
+    /// which spells out what a terminal would hide.
+    #[serde(default)]
+    args: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1211,6 +1216,12 @@ struct Session {
     /// Whether the panel draws the waiting approval in a region of its own, so the status
     /// row leaves it out.
     approval_elsewhere: bool,
+    /// Whether an approval waits that no card could show: then nothing allows it.
+    approval_unread: bool,
+    /// The first row on show in the drawer's approval card, how far it can go, and a page.
+    approval_scroll: usize,
+    approval_max: usize,
+    approval_page: usize,
     /// Transcript lines, rebuilt when the snapshot, the width or the palette changes.
     lines: Vec<Line<'static>>,
     /// Leading spans outside the wrapping width, by logical line.
@@ -1276,6 +1287,10 @@ impl Session {
             notice: None,
             hint_in_footer: false,
             approval_elsewhere: false,
+            approval_unread: false,
+            approval_scroll: 0,
+            approval_max: 0,
+            approval_page: 0,
             lines: Vec::new(),
             prefixes: BTreeMap::new(),
             rows: Vec::new(),
@@ -1309,6 +1324,14 @@ impl Session {
     /// Take a snapshot already read, as the workbench's conversation panel does.
     fn set_snapshot(&mut self, mut snapshot: Snapshot) {
         snapshot.spell_out();
+        let words = |s: &Snapshot| {
+            s.approval
+                .as_ref()
+                .map(|a| (a.tool.clone(), a.summary.clone(), a.args.clone()))
+        };
+        if words(&snapshot) != words(&self.snapshot) {
+            self.approval_scroll = 0;
+        }
         self.snapshot = snapshot;
         self.built_for = None;
     }
@@ -2109,6 +2132,35 @@ impl Session {
         }
     }
 
+    /// The waiting approval as the drawer's card, wrapped for a pane `width` wide.
+    fn approval_card(&self, width: u16) -> Option<approval::Card> {
+        let waiting = self.snapshot.approval.as_ref()?;
+        let asked = waiting.args.as_deref().and_then(approval::asked);
+        Some(approval::Card::new(
+            &waiting.tool,
+            "",
+            &approval::plain(&waiting.summary),
+            asked.as_deref(),
+            width,
+        ))
+    }
+
+    /// The card over the prompt, with the keys that answer it.
+    fn draw_approval(&mut self, buf: &mut Buffer, area: Rect, card: &approval::Card) {
+        let drawn = card.draw(buf, area, self.approval_scroll);
+        (self.approval_scroll, self.approval_max, self.approval_page) =
+            (drawn.scroll, drawn.max_scroll, drawn.page);
+        let keys = "y allow \u{b7} n deny";
+        buf.set_stringn(
+            drawn.answers.x,
+            drawn.answers.y,
+            keys,
+            usize::from(drawn.answers.width),
+            Style::new().fg(palette().approval),
+        );
+        drawn.more(buf, drawn.answers.x + keys.chars().count() as u16);
+    }
+
     fn draw_status(&mut self, buf: &mut Buffer, area: Rect) {
         if self
             .notice
@@ -2131,10 +2183,15 @@ impl Session {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("{} ", approval.tool),
+                    format!("{} needs approval ", approval.tool),
                     Style::new().fg(palette().bright),
                 ),
-                Span::styled(approval.summary.clone(), Style::new().fg(palette().muted)),
+                // This row would cut what is asked, so it names no way to allow it: the
+                // card does, in a pane large enough to hold one.
+                Span::styled(
+                    "\u{b7} enlarge to read it",
+                    Style::new().fg(palette().muted),
+                ),
             ])
         } else if self.snapshot.running {
             Line::from(vec![
@@ -2157,7 +2214,7 @@ impl Session {
         };
         left.render(area, buf);
         let right = if approval.is_some() {
-            "y allow · n deny ".to_owned()
+            "n deny ".to_owned()
         } else if self.scroll_back > 0 {
             format!("↓ {} more · pgdn ", self.scroll_back)
         } else if self.snapshot.running && !self.hint_in_footer {
@@ -2395,7 +2452,21 @@ impl Session {
             KeyCode::Char(c @ ('y' | 'n'))
                 if self.snapshot.approval.is_some() && self.input.value().is_empty() =>
             {
-                Some(Action::Approve(c == 'y'))
+                (c == 'n' || !self.approval_unread).then_some(Action::Approve(c == 'y'))
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                if event.alt && self.approval_max > 0 =>
+            {
+                let by = match code {
+                    KeyCode::Up | KeyCode::Down => 1,
+                    _ => self.approval_page.max(1),
+                };
+                self.approval_scroll = if matches!(code, KeyCode::Up | KeyCode::PageUp) {
+                    self.approval_scroll.saturating_sub(by)
+                } else {
+                    (self.approval_scroll + by).min(self.approval_max)
+                };
+                None
             }
             KeyCode::Char(_) => {
                 self.edit(&event);
@@ -2774,12 +2845,25 @@ impl App {
             .sessions
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
-        let [header, body, status, references, prompt] = Layout::vertical([
-            Constraint::Length(if self.bare { 0 } else { 2 }),
+        let header_rows = if self.bare { 0 } else { 2 };
+        let prompt_rows = if self.read_only { 0 } else { 3 };
+        let card = self
+            .sessions
+            .get(self.active)
+            .and_then(|session| session.approval_card(area.width));
+        let card_rows = card.as_ref().map_or(0, |card| {
+            let spare = area
+                .height
+                .saturating_sub(header_rows + 1 + u16::from(referenced) + prompt_rows);
+            approval::rows(card.height(), spare, area.height, area.width)
+        });
+        let [header, body, status, references, asking, prompt] = Layout::vertical([
+            Constraint::Length(header_rows),
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(u16::from(referenced)),
-            Constraint::Length(if self.read_only { 0 } else { 3 }),
+            Constraint::Length(card_rows),
+            Constraint::Length(prompt_rows),
         ])
         .areas(area);
 
@@ -2808,8 +2892,16 @@ impl App {
         let Some(session) = self.sessions.get_mut(self.active) else {
             return;
         };
+        session.approval_elsewhere = card_rows > 0;
+        session.approval_unread = card.is_some() && card_rows == 0;
+        if card_rows == 0 {
+            (session.approval_scroll, session.approval_max) = (0, 0);
+        }
         session.draw_body(frame.buffer_mut(), body);
         session.draw_status(frame.buffer_mut(), status);
+        if let Some(card) = card.as_ref().filter(|_| card_rows > 0) {
+            session.draw_approval(frame.buffer_mut(), asking, card);
+        }
         if referenced {
             session.draw_references(frame.buffer_mut(), references);
         }
@@ -4212,7 +4304,7 @@ mod tests {
         "                                                            |0:Reset/Reset/NONE";
     const GOLDEN_ACTIVITY: &str = " * reading src/panel.rs           enter sends · ctrl+c stop |0:Rgb(138, 168, 160)/Reset/NONE 3:Rgb(143, 152, 160)/Reset/NONE 23:Reset/Reset/NONE 34:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_WORKING: &str = " * working                        enter sends · ctrl+c stop |0:Rgb(138, 168, 160)/Reset/NONE 3:Rgb(143, 152, 160)/Reset/NONE 10:Reset/Reset/NONE 34:Rgb(143, 152, 160)/Reset/NONE";
-    const GOLDEN_APPROVAL: &str = " ? edit_file Write src/panel.rs            y allow · n deny |0:Rgb(214, 188, 138)/Reset/BOLD 3:Rgb(228, 234, 238)/Reset/NONE 13:Rgb(143, 152, 160)/Reset/NONE 31:Reset/Reset/NONE 43:Rgb(143, 152, 160)/Reset/NONE";
+    const GOLDEN_APPROVAL: &str = " ? edit_file needs approval · enlarge to read it     n deny |0:Rgb(214, 188, 138)/Reset/BOLD 3:Rgb(228, 234, 238)/Reset/NONE 28:Rgb(143, 152, 160)/Reset/NONE 48:Reset/Reset/NONE 53:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_BRANCH: &str = "                                    branch 2 of 3 · alt+[ ] |0:Reset/Reset/NONE 36:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_OUTPUT: &str = "                                         ctrl+o show output |0:Reset/Reset/NONE 41:Rgb(143, 152, 160)/Reset/NONE";
     const GOLDEN_SCROLLED: &str = "                                            ↓ 4 more · pgdn |0:Reset/Reset/NONE 44:Rgb(143, 152, 160)/Reset/NONE";
@@ -4246,6 +4338,80 @@ mod tests {
         let mut s = session("{}");
         s.notify("copied");
         assert_eq!(row(&mut s), GOLDEN_NOTICE);
+    }
+
+    #[test]
+    fn the_drawer_reads_a_program_in_its_card_and_the_status_row_offers_no_allow() {
+        let code = (1..=40)
+            .map(|n| format!("step_{n:02}()"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let state = serde_json::json!({
+            "approval": {"tool": "python.run", "summary": "Run a program",
+                         "args": serde_json::json!({ "code": code }).to_string()},
+        })
+        .to_string();
+        let mut app = App::new(false);
+        app.sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        app.sessions[0].set_state(&state).unwrap();
+        let shown = |app: &mut App, width, height| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let buf = terminal.backend().buffer().clone();
+            (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| buf[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let drawn = shown(&mut app, 70, 24);
+        for part in [
+            "python.run needs your approval",
+            "Run a program",
+            "step_01()",
+            "step_02()",
+        ] {
+            assert!(drawn.lines().any(|l| l.contains(part)), "{part}\n{drawn}");
+        }
+        assert!(drawn.contains("y allow \u{b7} n deny"), "{drawn}");
+        assert!(!drawn.contains("step_40()"), "{drawn}");
+        let alt = |app: &mut App, code| {
+            app.sessions[0].key(KeyEvent {
+                code,
+                ctrl: false,
+                alt: true,
+                shift: false,
+            })
+        };
+        for _ in 0..8 {
+            alt(&mut app, KeyCode::PageDown);
+        }
+        let end = shown(&mut app, 70, 24);
+        assert!(end.contains("step_40()"), "{end}");
+        assert!(end.contains("y allow \u{b7} n deny"), "{end}");
+        let plain = |app: &mut App, c| app.sessions[0].key(press_of(KeyCode::Char(c))).1;
+        assert!(matches!(plain(&mut app, 'y'), Some(Action::Approve(true))));
+
+        // Too short for a card: the status row says so, and only n answers.
+        let small = shown(&mut app, 70, 7);
+        assert!(small.contains("enlarge to read it"), "{small}");
+        assert!(!small.contains("allow"), "{small}");
+        assert!(plain(&mut app, 'y').is_none());
+        assert!(matches!(plain(&mut app, 'n'), Some(Action::Approve(false))));
+    }
+
+    fn press_of(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
     }
 
     #[test]
