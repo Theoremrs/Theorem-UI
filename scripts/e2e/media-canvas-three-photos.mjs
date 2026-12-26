@@ -1503,6 +1503,7 @@ try {
   await settle(page, 600)
   provider.delayMs = 0
   const editedText = await smallEdit.innerText()
+  await shot(page, '14c-stale-block-keeps-its-picture')
   check(
     'editing the prompt mid-run keeps the paid picture, shows Out of date, offers no Run while running',
     editedPicture !== thirdPicture && /Out of date/i.test(editedText) && runWhileRunning === 0,
@@ -1531,6 +1532,7 @@ try {
   const farBlock = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   const farTier = await farBlock.getAttribute('data-zoom-tier')
   const awaitingWords = await farBlock.locator('[data-slot="attention-label"]').innerText().catch(() => '')
+  await shot(page, '14d-far-zoom-awaiting-approval')
   await zoomBack()
   provider.delayMs = 5_000
   await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
@@ -1670,6 +1672,82 @@ try {
       !JSON.stringify(editParams).includes('pending:') &&
       provider.capturedRequests.length === callsBeforeRemove,
     `drag=${hasDrag} wires=${wiresBefore}->${afterRemove?.view?.patch?.wires?.length} params=${JSON.stringify(editParams).slice(0, 160)}`,
+  )
+
+  // 14h. A batch that partly works: 1 of 3 edits fails, the other two were made and paid for.
+  const smallRoleEditor = editFlow.locator('[data-slot="image-role-editor"]')
+  for (const fixture of [FIXTURES.photoB, FIXTURES.photoC]) {
+    await smallInput.locator('input[type="file"]').setInputFiles({
+      name: fixture.name,
+      mimeType: 'image/png',
+      buffer: fixture.buffer,
+    })
+    await settle(page, 600)
+  }
+  await page.waitForFunction(
+    () => document.querySelector('[data-slot="patch-node"][data-face="input"] ')?.querySelectorAll('img').length === 3,
+    undefined,
+    { timeout: 30_000 },
+  )
+  await smallRoleEditor.getByRole('radio', { name: /Edit independently/i }).click()
+  await settle(page, 500)
+  const callsBeforePartial = provider.capturedRequests.length
+  const inputsBeforeKeep = await inputs().count()
+  provider.failNext = 1
+  await runAndApprove(page, editFlow, editFlow.locator('[data-slot="node-program-approval"]'))
+  const partialCard = editFlow.locator('[data-slot="node-program-approval"]')
+  await partialCard.getByText(/2 of 3 pictures were made/).waitFor({ timeout: 120_000 })
+  const partialHasRetry = await partialCard.getByRole('button', { name: 'Try again' }).isVisible()
+  const partialHasDismiss = await partialCard.getByRole('button', { name: 'Dismiss' }).isVisible()
+  const partialMarkedDone = await editFlow.locator('.td-text [data-mark="done"]').count()
+  await shot(page, '14h-partial-batch-card')
+  await partialCard.getByRole('button', { name: 'Keep the 2 pictures' }).click()
+  await page.waitForFunction(
+    (before) => document.querySelectorAll('[data-slot="patch-node"][data-face="input"]').length === before + 1,
+    inputsBeforeKeep,
+    { timeout: 15_000 },
+  )
+  const keptImages = await page.evaluate(() => {
+    const all = [...document.querySelectorAll('[data-slot="patch-node"][data-face="input"]')]
+    return all.at(-1)?.querySelectorAll('img').length ?? 0
+  })
+  check(
+    'a batch that partly works says how many pictures were made, keeps them as one input, and is not marked done',
+    provider.capturedRequests.length === callsBeforePartial + 3 &&
+      partialHasRetry &&
+      partialHasDismiss &&
+      partialMarkedDone === 0 &&
+      keptImages >= 2,
+    `calls=${callsBeforePartial}->${provider.capturedRequests.length} retry=${partialHasRetry} dismiss=${partialHasDismiss} done=${partialMarkedDone} keptImgs=${keptImages}`,
+  )
+  await partialCard.getByRole('button', { name: 'Dismiss' }).click()
+  await smallRoleEditor.getByRole('radio', { name: /Combine together/i }).click()
+  await settle(page, 500)
+
+  // 14i. Auto-approve: grant from the popover, then Rerun: the second picture arrives with no press.
+  const grantBefore = await resultSrcOf(page)
+  await editFlow.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
+  const grantCard = editFlow.locator('[data-slot="node-program-approval"]')
+  await grantCard.waitFor({ timeout: 30_000 })
+  await grantCard.getByRole('button', { name: /Auto-approve/i }).click()
+  await page.getByRole('button', { name: /Grant \d+ runs & start/i }).click()
+  await waitForNewPicture(page, grantBefore)
+  const grantedPicture = await resultSrcOf(page)
+  const callsAfterGrant = provider.capturedRequests.length
+  await settle(page, 600)
+  await editFlow.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
+  // Nothing is pressed: if the card asks, that is the failure, and the run is then left waiting.
+  const askedForApproval = await grantCard
+    .getByRole('button', { name: /Approve and run/i })
+    .waitFor({ state: 'visible', timeout: 4_000 })
+    .then(() => true, () => false)
+  if (askedForApproval)
+    await grantCard.getByRole('button', { name: /Approve and run/i }).click()
+  await waitForNewPicture(page, grantedPicture)
+  check(
+    'after Auto-approve a Rerun makes its picture with no approval press',
+    !askedForApproval && provider.capturedRequests.length === callsAfterGrant + 1,
+    `askedForApproval=${askedForApproval} calls=${callsAfterGrant}->${provider.capturedRequests.length}`,
   )
 
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
