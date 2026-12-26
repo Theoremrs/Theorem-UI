@@ -100,6 +100,12 @@ export function useImports(projectId: string | undefined) {
   return useQuery({ ...importsQuery(projectId ?? ''), enabled: !!projectId })
 }
 
+/** The warning a project's page shows. A failed reload says nothing about search. */
+export function useSearchNotice(projectId: string | undefined) {
+  const { data, error } = useImports(projectId)
+  return error ? undefined : searchNotice(data)
+}
+
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), (b) =>
     b.toString(16).padStart(2, '0'),

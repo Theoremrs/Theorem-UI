@@ -62,10 +62,13 @@ const record = (status: ImportStatus) => ({
   updatedAtMs: 1,
 })
 
-async function open(body: {
-  items: { title: string }[]
-  recallUnavailable?: string
-}) {
+const RECALLS = 'your chats recall the parts that matter'
+
+async function open(
+  body: { items: { title: string }[]; recallUnavailable?: string },
+  // The page's own description mentions notes, so wait for a row's title.
+  shows = body.items[0]!.title,
+) {
   listed = body
   const client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
@@ -81,8 +84,7 @@ async function open(body: {
       <Component />
     </QueryClientProvider>,
   )
-  // The page's own description mentions notes, so wait for a row's title.
-  await waitFor(() => container.textContent.includes(body.items[0]!.title))
+  await waitFor(() => container.textContent.includes(shows))
   return { client, container }
 }
 
@@ -133,6 +135,49 @@ test('a reason this page does not know still shows the notice', async () => {
   expect(notice(container)?.textContent).toContain('search is unavailable')
   expect(notice(container)?.textContent).not.toContain('something_new')
   expect(notice(container)?.textContent).not.toContain('undefined')
+  const paragraphs = [...notice(container)!.querySelectorAll('p')]
+  // A count, not the elements: a failure must not print the whole page.
+  expect(paragraphs.filter((p) => !p.textContent).length).toBe(0)
+})
+
+test('the page header stops promising recall while the notice shows', async () => {
+  const { client, container } = await open({
+    items: [record('ready')],
+    recallUnavailable: 'starting',
+  })
+  expect(container.textContent).not.toContain(RECALLS)
+  expect(container.textContent).toContain(
+    'indexes them as your context, and your own statements',
+  )
+  listed = { items: [record('ready')] }
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => container.textContent.includes(RECALLS))
+})
+
+test('a failed reload keeps the loaded list and focus, with the error beside it', async () => {
+  const { client, container } = await open({ items: [record('ready')] })
+  const remove = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Remove A ready note"]',
+  )!
+  remove.focus()
+  refusing = true
+  await client.refetchQueries({ queryKey: importsQuery('proj_1').queryKey })
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+    'did not list the imports, so this list may be out of date',
+  )
+  expect(container.textContent).toContain('A ready note')
+  expect(document.activeElement).toBe(remove)
+})
+
+test('a list that never loaded shows the error in its place', async () => {
+  refusing = true
+  const { container } = await open(
+    { items: [] },
+    'Theorem did not list the imports',
+  )
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  expect(container.textContent).not.toContain('Nothing imported')
 })
 
 test('the notice leaves once the list stops reporting it', async () => {

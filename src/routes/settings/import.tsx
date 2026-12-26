@@ -20,9 +20,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import {
   isRunning,
-  searchNotice,
   useImportMutations,
   useImports,
+  useSearchNotice,
 } from '@/lib/theorem/imports'
 import type {
   ImportRecord,
@@ -40,12 +40,13 @@ const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
   const { project, isPending, error } = useActiveProject()
+  const unsearchable = useSearchNotice(project?.projectId)
   return (
     <SettingsPage
       title="Import context"
       description={
         project
-          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, your chats recall the parts that matter without you attaching anything, and your own statements in them can update your UserModel.`
+          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, ${unsearchable ? '' : 'your chats recall the parts that matter without you attaching anything, '}and your own statements in them can update your UserModel.`
           : 'Bring pages, files, notes and chat exports into a project, where your chats can recall them.'
       }
     >
@@ -232,8 +233,12 @@ function ImportList({ projectId }: { projectId: string }) {
   const { data, error, isPending } = useImports(projectId)
   const { remove } = useImportMutations(projectId)
   const imports = data?.items
-  // A list that failed to reload says nothing about search now.
-  const unsearchable = error ? undefined : searchNotice(data)
+  const unsearchable = useSearchNotice(projectId)
+  const failure =
+    error &&
+    (isNotServed(error)
+      ? 'This Theorem does not import yet'
+      : 'Theorem did not list the imports')
 
   return (
     <SettingsSection
@@ -250,7 +255,7 @@ function ImportList({ projectId }: { projectId: string }) {
             Your imports are saved, but search is unavailable
           </AlertTitle>
           <AlertDescription>
-            <p>{SEARCH_STATE[unsearchable]}</p>
+            {SEARCH_STATE[unsearchable] && <p>{SEARCH_STATE[unsearchable]}</p>}
             <p>
               Until it works, chats will not recall them, except through a
               primary agent whose knowledge is set to Lexical search.
@@ -258,11 +263,15 @@ function ImportList({ projectId }: { projectId: string }) {
           </AlertDescription>
         </Alert>
       )}
-      {error ? (
+      {/* A reload that failed leaves the list already on screen, and focus in it. */}
+      {error && data && (
+        <p role="alert" className="px-1 text-sm text-ink-muted">
+          {failure}, so this list may be out of date. {describeError(error)}
+        </p>
+      )}
+      {error && !data ? (
         <Empty className="rounded-lg border border-separator">
-          <EmptyTitle>
-            {isNotServed(error) ? 'This Theorem does not import yet' : 'Theorem did not list the imports'}
-          </EmptyTitle>
+          <EmptyTitle>{failure}</EmptyTitle>
           <EmptyDescription>
             {isNotServed(error)
               ? 'Until it does, attach a file to a message to put it in that turn.'
