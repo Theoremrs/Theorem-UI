@@ -1857,6 +1857,29 @@ try {
     `askedForApproval=${askedForApproval} calls=${callsAfterGrant}->${provider.capturedRequests.length} granted=${JSON.stringify(wireLog.filter((e) => e.type === 'granted'))}`,
   )
 
+  // The grant outlives this step (24 h, 5 runs) and would answer the requests of every script that
+  // runs after it on this stack: suspend what it left, as a person would in settings.
+  const suspended = await page.evaluate(async () => {
+    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+    const listed = await (await fetch('/api/environment/v1/program-grants')).json()
+    let count = 0
+    for (const grant of listed.grants ?? []) {
+      if (grant.suspended) continue
+      await fetch(`/api/environment/v1/program-grants/${encodeURIComponent(grant.id)}/suspend`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': boot.csrfToken,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({ suspended: true }),
+      })
+      count += 1
+    }
+    return count
+  })
+  console.log(`suspended ${suspended} grant(s) this script issued`)
+
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
   await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
   await zoomToWorking(page, page.locator(`[data-slot="patch-node"][data-node-id="${editNodeId}"]`))
