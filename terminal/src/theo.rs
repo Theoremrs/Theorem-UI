@@ -440,7 +440,8 @@ impl Owner {
     fn asked(&self, approval: &OwnerApproval) -> Option<String> {
         self.messages
             .iter()
-            .flat_map(|m| &m.parts)
+            .rev()
+            .flat_map(|m| m.parts.iter().rev())
             .find_map(|part| match part {
                 OwnerPart::Tool { id, args, .. } if *id == approval.tool_call_id => {
                     Some(args.as_str())
@@ -1031,8 +1032,8 @@ pub(crate) struct TheoPanel {
     approval_scroll: RefCell<(String, usize)>,
     /// How far the drawn card can scroll, and how many rows it shows at once.
     approval_reach: Cell<(usize, usize)>,
-    /// Whether an approval waits that no card could show: then nothing allows it.
-    approval_unread: Cell<bool>,
+    /// The card the last frame drew with its answers: only that approval can be allowed.
+    approval_shown: RefCell<approval::Shown>,
     /// Where each footer item was drawn.
     footer_cells: RefCell<Vec<(FooterItem, Rect)>>,
     repo: Repo,
@@ -1124,7 +1125,7 @@ impl TheoPanel {
             approval_cells: Cell::new(Default::default()),
             approval_scroll: RefCell::default(),
             approval_reach: Cell::default(),
-            approval_unread: Cell::default(),
+            approval_shown: RefCell::default(),
             footer_cells: RefCell::new(Vec::new()),
             repo: Repo::default(),
             models_asked: None,
@@ -2275,9 +2276,13 @@ impl TheoPanel {
 
     /// The waiting approval, pinned over the composer: an approval-coloured edge and
     /// heading on the conversation's own canvas, with no band behind it (owner, 2026-11-22).
-    fn draw_approval(&self, buf: &mut Buffer, area: Rect, card: Option<&approval::Card>) {
-        self.approval_cells.set(Default::default());
-        self.approval_reach.set((0, 0));
+    fn draw_approval(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        card: Option<&approval::Card>,
+        mut before: approval::Shown,
+    ) {
         let (Some(approval), Some(card)) = (&self.owner.approval, card) else {
             return;
         };
@@ -2323,6 +2328,8 @@ impl TheoPanel {
         );
         drawn.more(buf, deny_at.right());
         self.approval_cells.set((area, allow_at, deny_at));
+        before.draw(&approval.approval_id);
+        *self.approval_shown.borrow_mut() = before;
     }
 
     // ---- the footer ----
@@ -2604,8 +2611,8 @@ impl TheoPanel {
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
             return;
         }
-        if allow && self.approval_unread.get() {
-            // The status row says to make the pane larger; nothing is allowed unread.
+        if allow && !self.approval_shown.borrow().allows(&approval.approval_id) {
+            // Not drawn, or drawn only just now: nothing is allowed unread.
             return;
         }
         let body = EffectBody::ConversationApproval(ConversationApproval {
@@ -3753,6 +3760,11 @@ impl Panel for TheoPanel {
         let draw = || {
             self.area.set(area);
             self.focused.set(cx.focused);
+            // What the last frame drew of an approval is gone until this one draws it,
+            // whatever this frame returns early on.
+            let shown_before = self.approval_shown.take();
+            self.approval_cells.set(Default::default());
+            self.approval_reach.set((0, 0));
             let p = palette();
             // The conversation sits on the canvas, a step below the panels it stands between.
             Block::new()
@@ -3800,8 +3812,6 @@ impl Panel for TheoPanel {
                     .saturating_sub(1 + u16::from(referenced) + 4 + footer_rows);
                 approval::rows(card.height(), spare, area.height, area.width)
             });
-            self.approval_unread
-                .set(self.owner.approval.is_some() && approval_rows == 0);
             // The transcript's rows, fewer only when the card needed them.
             let transcript_rows = area
                 .height
@@ -3912,7 +3922,7 @@ impl Panel for TheoPanel {
             }
             drop(session);
             self.draw_queue(buf, queued, &queue, cx.focused);
-            self.draw_approval(buf, asking, card.as_ref());
+            self.draw_approval(buf, asking, card.as_ref(), shown_before);
             self.draw_footer_row(buf, footer);
             // The prompt is the composer's, in the drawer's rounded box. The
             // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
@@ -4461,7 +4471,7 @@ impl Panel for TheoPanel {
                 said.push(asked.to_owned());
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
-            let unread = self.approval_unread.get();
+            let unread = !self.approval_shown.borrow().is(&approval.approval_id);
             let mut allow = control(
                 "approval:allow",
                 "Allow",
@@ -5004,6 +5014,12 @@ mod tests {
             self.tree().nodes.into_iter().find(|n| n.name == name)
         }
 
+        /// The frame drawn, and its approval card left long enough to be allowed.
+        fn read_card(&mut self) {
+            let _ = self.drawn();
+            approval::wait(approval::SETTLE_MS);
+        }
+
         fn drawn(&self) -> String {
             let area = Rect::new(0, 0, 160, 50);
             let mut buf = Buffer::empty(area);
@@ -5069,8 +5085,14 @@ mod tests {
     #[test]
     fn the_face_reserves_the_first_cells_of_the_status_row_and_nothing_else_moves() {
         let mut r = rig();
-        // A waiting approval gives the status row its text, and no spinner
-        // that would turn between the two frames.
+        // The status row's spinner turns with the clock, so it is held still.
+        let still = |frame: String| -> String {
+            let turns = |c: char| crate::SPINNER.iter().any(|s| s.starts_with(c));
+            frame
+                .chars()
+                .map(|c| if turns(c) { '*' } else { c })
+                .collect()
+        };
         r.show(
             1,
             "t1",
@@ -5079,12 +5101,12 @@ mod tests {
                 "approval": {"runId": "run-1", "approvalId": "ap-1", "toolName": "shell", "summary": "list the build folder"}
             }),
         );
-        let before = frame(&r);
+        let before = still(frame(&r));
         // Without a face the page has nothing to place: no cells, no epoch.
         assert!(face_json(&r, 0).is_none());
 
         r.directory.face().set_wanted(true);
-        let with = frame(&r);
+        let with = still(frame(&r));
         let face = face_json(&r, 0).expect("the cells are published");
         let cells = &face["cells"];
         let body = main_body(&r);
@@ -5476,6 +5498,7 @@ mod tests {
             "approval": {"runId": "run-3", "approvalId": "ap-1", "toolCallId": "c1", "toolName": "shell", "summary": "delete the build folder", "risk": "high", "options": []},
         });
         r.show(1, "t1", body);
+        r.read_card();
         let allow = r.node("Allow").expect("an Allow control");
         assert!(allow.actions[0].enabled);
         assert_eq!(allow.actions[0].id.as_str(), "approval.allow");
@@ -7068,17 +7091,20 @@ mod tests {
         // Nothing typed: y answers, as a key and as text.
         let mut r = rig();
         r.show(1, "t1", approval.clone());
+        r.read_card();
         let fx = r.key(Key::Char('y'), Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
         assert_eq!(draft_json(&r)["text"], json!(""), "never taken as text");
         let mut r = rig();
         r.show(1, "t1", approval.clone());
+        r.read_card();
         let fx = r.typed_effects("n");
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
         assert_eq!(draft_json(&r)["text"], json!(""));
         // Typing: the same letters are text.
         let mut r = rig();
         r.show(1, "t1", approval.clone());
+        r.read_card();
         r.typed("ok");
         let fx = r.key(Key::Char('y'), Mods::NONE);
         assert!(fx.is_empty(), "{fx:?}");
@@ -8506,7 +8532,8 @@ mod tests {
         let wheeled = card_of(&r.drawn());
         assert!(!wheeled.contains("step_01()"), "{wheeled}");
         assert!(wheeled.contains("step_40()"), "{wheeled}");
-        // Allow answers once the card has been drawn.
+        // Allow answers once the card has been on screen.
+        r.read_card();
         let fx = click_on(&mut r, "[ Allow");
         assert_eq!(fx[0].kind(), EffectKind::ConversationApproval);
     }
@@ -8569,10 +8596,108 @@ mod tests {
         let _ = drawn_at(&mut r, 80, 7);
         let drawn = drawn_at(&mut r, 160, 50);
         assert!(drawn.contains("[ Allow  y ]"), "{drawn}");
+        approval::wait(approval::SETTLE_MS);
         assert_eq!(
             r.typed_effects("y")[0].kind(),
             EffectKind::ConversationApproval
         );
+    }
+
+    fn decided(effects: &[Effect]) -> Option<(String, ApprovalDecision)> {
+        effects.iter().find_map(|e| match &e.body {
+            EffectBody::ConversationApproval(a) => Some((a.approval_id.clone(), a.decision)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_pane_shrunk_under_its_card_allows_nothing() {
+        let mut r = rig();
+        r.show(1, "t1", program());
+        r.read_card();
+        // Under six rows the pane draws nothing of the approval.
+        let drawn = drawn_at(&mut r, 80, 5);
+        assert!(!drawn.contains("Allow"), "{drawn}");
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        // Back to full size, the card starts over.
+        let _ = drawn_at(&mut r, 160, 50);
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        approval::wait(approval::SETTLE_MS);
+        assert_eq!(
+            decided(&r.typed_effects("y")),
+            Some(("ap-1".into(), ApprovalDecision::Allow))
+        );
+    }
+
+    #[test]
+    fn an_approval_is_allowed_only_after_its_card_has_been_on_screen() {
+        let second = || {
+            let mut next = waiting();
+            next["approval"]["approvalId"] = json!("ap-2");
+            next
+        };
+        let mut r = rig();
+        r.show(1, "t1", waiting());
+        // Not drawn yet.
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        // Drawn just now, then not quite long enough.
+        let _ = r.drawn();
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        approval::wait(approval::SETTLE_MS - 1.0);
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        // Another approval replaces it between frames: a `y` meant for the
+        // first does not answer the second, before or just after it is drawn.
+        approval::wait(1.0);
+        r.show(2, "t1", second());
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        let _ = r.drawn();
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        // A frame drawn again does not start the wait over.
+        approval::wait(approval::SETTLE_MS / 2.0);
+        let _ = r.drawn();
+        approval::wait(approval::SETTLE_MS / 2.0);
+        assert_eq!(
+            decided(&r.typed_effects("y")),
+            Some(("ap-2".into(), ApprovalDecision::Allow))
+        );
+        // Deny waits for nothing.
+        let mut r = rig();
+        r.show(1, "t1", waiting());
+        assert_eq!(
+            decided(&r.typed_effects("n")),
+            Some(("ap-1".into(), ApprovalDecision::Deny))
+        );
+    }
+
+    #[test]
+    fn the_card_reads_the_newest_call_with_the_approvals_id() {
+        let call = |command: &str, status: &str| {
+            json!({"type": "tool", "id": "call-1", "name": "shell",
+                   "args": json!({ "command": command }).to_string(), "status": status})
+        };
+        let mut body = waiting();
+        body["messages"] = json!([
+            user("m1", "go"),
+            assistant(
+                "a1",
+                json!([call("echo earlier-message", "complete")]),
+                "complete"
+            ),
+            user("m2", "again"),
+            assistant(
+                "a2",
+                json!([
+                    call("echo earlier-part", "complete"),
+                    call("echo the-newest", "running")
+                ]),
+                "running"
+            ),
+        ]);
+        let mut r = rig();
+        r.show(1, "t1", body);
+        let card = card_of(&r.drawn());
+        assert!(card.contains("echo the-newest"), "{card}");
+        assert!(!card.contains("echo earlier"), "{card}");
     }
 
     #[test]
@@ -8600,7 +8725,9 @@ mod tests {
             .find(|n| local(n) == "approval")
             .unwrap();
         assert_eq!(alert.rect.map(|c| c.y), Some(top as u16 - 4));
-        // A click on Allow answers it.
+        // A click on Allow answers it, once the card has been on screen.
+        assert!(click_on(&mut r, "[ Allow").is_empty());
+        r.read_card();
         let fx = click_on(&mut r, "[ Allow");
         let EffectBody::ConversationApproval(a) = &fx[0].body else {
             panic!("{fx:?}")

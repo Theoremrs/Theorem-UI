@@ -525,6 +525,9 @@ struct Sent {
     reason: Option<String>,
 }
 
+/// The drawer's snapshot names no approval: a change of what one asks starts its card over.
+const DRAWER_CARD: &str = "";
+
 #[derive(Deserialize)]
 struct Approval {
     tool: String,
@@ -1216,8 +1219,8 @@ struct Session {
     /// Whether the panel draws the waiting approval in a region of its own, so the status
     /// row leaves it out.
     approval_elsewhere: bool,
-    /// Whether an approval waits that no card could show: then nothing allows it.
-    approval_unread: bool,
+    /// The card the last frame drew with its answers: only then can it be allowed.
+    approval_shown: approval::Shown,
     /// The first row on show in the drawer's approval card, how far it can go, and a page.
     approval_scroll: usize,
     approval_max: usize,
@@ -1287,7 +1290,7 @@ impl Session {
             notice: None,
             hint_in_footer: false,
             approval_elsewhere: false,
-            approval_unread: false,
+            approval_shown: approval::Shown::default(),
             approval_scroll: 0,
             approval_max: 0,
             approval_page: 0,
@@ -1331,6 +1334,7 @@ impl Session {
         };
         if words(&snapshot) != words(&self.snapshot) {
             self.approval_scroll = 0;
+            self.approval_shown = approval::Shown::default();
         }
         self.snapshot = snapshot;
         self.built_for = None;
@@ -2452,7 +2456,8 @@ impl Session {
             KeyCode::Char(c @ ('y' | 'n'))
                 if self.snapshot.approval.is_some() && self.input.value().is_empty() =>
             {
-                (c == 'n' || !self.approval_unread).then_some(Action::Approve(c == 'y'))
+                (c == 'n' || self.approval_shown.allows(DRAWER_CARD))
+                    .then_some(Action::Approve(c == 'y'))
             }
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
                 if event.alt && self.approval_max > 0 =>
@@ -2889,11 +2894,21 @@ impl App {
 
         self.cursor = None;
         self.prompt = prompt;
+        // A tab that is not on screen has no card to allow from.
+        for (at, session) in self.sessions.iter_mut().enumerate() {
+            if at != self.active {
+                session.approval_shown = approval::Shown::default();
+            }
+        }
         let Some(session) = self.sessions.get_mut(self.active) else {
             return;
         };
         session.approval_elsewhere = card_rows > 0;
-        session.approval_unread = card.is_some() && card_rows == 0;
+        if card_rows == 0 {
+            session.approval_shown = approval::Shown::default();
+        } else {
+            session.approval_shown.draw(DRAWER_CARD);
+        }
         if card_rows == 0 {
             (session.approval_scroll, session.approval_max) = (0, 0);
         }
@@ -4395,6 +4410,42 @@ mod tests {
         assert!(end.contains("step_40()"), "{end}");
         assert!(end.contains("y allow \u{b7} n deny"), "{end}");
         let plain = |app: &mut App, c| app.sessions[0].key(press_of(KeyCode::Char(c))).1;
+        // A card only just drawn takes no `y`.
+        let mut fresh = App::new(false);
+        fresh
+            .sessions
+            .push(Session::new("t".into(), "T".into(), false));
+        fresh.sessions[0].set_state(&state).unwrap();
+        assert!(plain(&mut fresh, 'y').is_none(), "not drawn");
+        let _ = shown(&mut fresh, 70, 24);
+        assert!(plain(&mut fresh, 'y').is_none(), "only just drawn");
+        approval::wait(approval::SETTLE_MS);
+        assert!(matches!(
+            plain(&mut fresh, 'y'),
+            Some(Action::Approve(true))
+        ));
+        // What is asked changes between frames: the new card starts over.
+        fresh.sessions[0]
+            .set_state(&state.replace("Run a program", "Run another program"))
+            .unwrap();
+        assert!(plain(&mut fresh, 'y').is_none(), "replaced");
+        let _ = shown(&mut fresh, 70, 24);
+        assert!(plain(&mut fresh, 'y').is_none(), "replaced, just drawn");
+        approval::wait(approval::SETTLE_MS);
+        assert!(matches!(
+            plain(&mut fresh, 'y'),
+            Some(Action::Approve(true))
+        ));
+        // A tab that went off screen has no card until it is drawn again.
+        fresh
+            .sessions
+            .push(Session::new("u".into(), "U".into(), false));
+        fresh.active = 1;
+        let _ = shown(&mut fresh, 70, 24);
+        fresh.active = 0;
+        assert!(plain(&mut fresh, 'y').is_none(), "back before a frame");
+
+        approval::wait(approval::SETTLE_MS);
         assert!(matches!(plain(&mut app, 'y'), Some(Action::Approve(true))));
 
         // Too short for a card: the status row says so, and only n answers.

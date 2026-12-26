@@ -25,6 +25,61 @@ const MIN_ROWS: u16 = 3;
 const TRANSCRIPT_ROWS: u16 = 3;
 /// Before a row that goes on from the one above, so it is not read as a line of its own.
 const CONTINUED: &str = "\u{21aa} ";
+/// How long a card has to have been on screen before it can be allowed, so a `y` meant for
+/// the card it replaced does not answer it. Deny does not wait.
+pub(crate) const SETTLE_MS: f64 = 500.0;
+
+/// The approval whose card was last drawn with its answers, and since when.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shown(Option<(String, f64)>);
+
+impl Shown {
+    /// The card for `key` has just been drawn. It keeps its time while the key stays.
+    pub(crate) fn draw(&mut self, key: &str) {
+        let now = clock();
+        let kept = self
+            .0
+            .as_ref()
+            .is_some_and(|(k, since)| k == key && *since <= now);
+        if !kept {
+            self.0 = Some((key.to_owned(), now));
+        }
+    }
+
+    /// Whether the card for `key` is the one drawn.
+    pub(crate) fn is(&self, key: &str) -> bool {
+        self.0.as_ref().is_some_and(|(k, _)| k == key)
+    }
+
+    /// Whether it has been there long enough to be allowed.
+    pub(crate) fn allows(&self, key: &str) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|(k, since)| k == key && clock() - since >= SETTLE_MS)
+    }
+}
+
+#[cfg(not(test))]
+fn clock() -> f64 {
+    crate::now()
+}
+
+/// Tests keep their own time, so none of them waits or races the machine.
+#[cfg(test)]
+fn clock() -> f64 {
+    TEST_CLOCK.get()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CLOCK: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Move the test's time on by `ms`.
+#[cfg(test)]
+pub(crate) fn wait(ms: f64) {
+    TEST_CLOCK.set(TEST_CLOCK.get() + ms);
+}
 
 /// `text` as the card shows it: control and hidden characters spelled out, line breaks
 /// kept, tabs as spaces.
@@ -125,8 +180,9 @@ fn field(out: &mut Vec<String>, pad: &str, label: &str, value: &Value) {
 
 /// The columns a character takes, never fewer than it is drawn in.
 fn columns(c: char) -> usize {
-    // The emoji presentation selector widens the character before it.
-    if c == '\u{fe0f}' {
+    // A variation selector can widen the character before it: the emoji presentation one
+    // does, and so does the first one after a quotation mark.
+    if ('\u{fe00}'..='\u{fe0f}').contains(&c) {
         1
     } else {
         UnicodeWidthChar::width(c).unwrap_or(0)
@@ -392,6 +448,21 @@ mod tests {
             asked(&args).unwrap(),
             "$ rm \\u{202e}x\\u{1b}[2J\na\\u{a}b: 1"
         );
+    }
+
+    #[test]
+    fn a_variation_selector_takes_the_column_it_may_be_drawn_in() {
+        // Drawn two cells wide after a quotation mark, so it counts as two.
+        for selector in ['\u{fe00}', '\u{fe01}', '\u{fe0e}', '\u{fe0f}'] {
+            let text = format!("\u{2018}{selector}").repeat(12);
+            let rows = wrap(&text, 10);
+            for (row, continued) in &rows {
+                let pairs = row.chars().filter(|c| *c == '\u{2018}').count();
+                assert!(pairs * 2 + usize::from(*continued) * 2 <= 10, "{rows:?}");
+            }
+            let back: String = rows.iter().map(|(row, _)| row.as_str()).collect();
+            assert_eq!(back, text);
+        }
     }
 
     #[test]
