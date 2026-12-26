@@ -2,7 +2,12 @@
 // Input, Textarea, Group and Badge and ui Button. The panel is the life agent's standing
 // state: its addresses, what arrived and how the gate ranked it, what it sent, and which
 // inboxes it may read. The agent's reach itself runs as standing programs on the canvas.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState } from 'react'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
@@ -153,7 +158,8 @@ function Aliases({ userSlug }: { userSlug: string }) {
   )
   return (
     <Section title="Addresses">
-      <ToolError error={aliases.error ?? mint.error ?? revoke.error} />
+      <ToolError error={aliases.error ?? mint.error} />
+      <ToolError error={revoke.error} />
       <ul className="flex flex-col gap-1">
         {aliases.data?.aliases.map((alias) => (
           <li key={alias.alias} className="flex items-center gap-2">
@@ -446,6 +452,75 @@ type SyncAnswer = {
   auth_error?: string | null
   more?: boolean
   cancelled?: number
+  /** Items the sync could not save. An older server does not send this. */
+  item_errors?: unknown
+}
+
+/** The title of each item a sync could not save, or null where it has none. */
+function unsavedTitles(answer: SyncAnswer): Array<string | null> {
+  if (!Array.isArray(answer.item_errors)) return []
+  return answer.item_errors.map((item: unknown) => {
+    const title = (item as { title?: unknown } | null)?.title
+    return typeof title === 'string' && title.trim() ? title : null
+  })
+}
+
+// Kept in the client cache and not in a component: the notice has to outlast
+// the panel, which unmounts when another tab is opened.
+const unsavedKey = (sync: string) => ['life-unsaved', sync]
+
+/** Names what a sync could not save, until dismissed or that sync runs again. */
+function UnsavedNote({
+  sync,
+  noun,
+  app,
+}: {
+  sync: string
+  noun: 'message' | 'event'
+  app: string
+}) {
+  const client = useQueryClient()
+  const titles =
+    useQuery<Array<string | null>>({
+      queryKey: unsavedKey(sync),
+      queryFn: skipToken,
+      gcTime: Infinity,
+    }).data ?? []
+  if (titles.length === 0) return null
+  const one = titles.length === 1
+  return (
+    <Alert variant="warning" className="w-full px-2.5 py-2">
+      <AlertDescription className="min-w-0 gap-1.5 text-xs">
+        <p>
+          {one ? `1 ${noun} was` : `${titles.length} ${noun}s were`} too large
+          to save:
+        </p>
+        <ul className="list-disc pl-4 text-ink">
+          {titles.map((title, index) => (
+            <li key={index} className="break-words">
+              {title ?? `Untitled ${noun}`}
+            </li>
+          ))}
+        </ul>
+        <p>
+          Syncing again will not save {one ? 'it' : 'them'}. Open{' '}
+          {one ? 'it' : 'them'} in {app} to read {one ? 'it' : 'them'}.
+        </p>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="self-start"
+          onClick={(event) => {
+            // This button leaves with the notice, so focus goes to its row.
+            event.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus()
+            client.setQueryData(unsavedKey(sync), [])
+          }}
+        >
+          Dismiss
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
 }
 
 /** What a finished sync has to say besides a refusal. */
@@ -512,8 +587,14 @@ function Inboxes() {
     (source: string) => callTool('life_revoke_grant', { source }),
     [lifeKey('grants')],
   )
+  const client = useQueryClient()
   const sync = useLifeMutation(
-    (source: string) => callTool<SyncAnswer>('life_sync_inbox', { source }),
+    async (source: string) => {
+      client.setQueryData(unsavedKey(`inbox:${source}`), [])
+      const answer = await callTool<SyncAnswer>('life_sync_inbox', { source })
+      client.setQueryData(unsavedKey(`inbox:${source}`), unsavedTitles(answer))
+      return answer
+    },
     [lifeKey('gate'), lifeKey('grants')],
   )
   // Allow and Revoke change the same permission, so one runs at a time.
@@ -522,14 +603,9 @@ function Inboxes() {
     <Section title="Inboxes" Mark={Icon.Mail}>
       <ToolError error={grants.error} />
       <ToolError
-        error={
-          connectors.error ??
-          connect.error ??
-          allow.error ??
-          revoke.error ??
-          sync.error
-        }
+        error={connectors.error ?? connect.error ?? allow.error ?? sync.error}
       />
+      <ToolError error={revoke.error} />
       {INBOXES.map(({ source, provider }) => {
         const grant = grants.data?.grants.find((row) => row.source === source)
         const active = grant?.status === 'active'
@@ -579,7 +655,9 @@ function Inboxes() {
                 variant="outline"
                 disabled={sync.isPending}
                 onClick={() => {
-                  clear(connect, allow, revoke)
+                  clear(connect, allow)
+                  // Another inbox's refused Revoke is still true.
+                  if (revoke.variables === source) clear(revoke)
                   sync.mutate(source)
                 }}
               >
@@ -609,6 +687,11 @@ function Inboxes() {
             {sync.variables === source && (
               <SyncNotes answer={sync.data} canSync={syncs && connected} />
             )}
+            <UnsavedNote
+              sync={`inbox:${source}`}
+              noun={source === 'calendar' ? 'event' : 'message'}
+              app={source === 'calendar' ? 'your calendar app' : 'Gmail'}
+            />
             {syncs &&
               connected &&
               sync.variables === source &&
@@ -690,11 +773,16 @@ function JmapAccounts() {
     // Another window may have saved this host since the list was read.
     [lifeKey('jmap')],
   )
+  const client = useQueryClient()
   const sync = useLifeMutation(
-    (id: string) =>
-      callTool<SyncAnswer>('jmap_sync', {
+    async (id: string) => {
+      client.setQueryData(unsavedKey(`mail:${id}`), [])
+      const answer = await callTool<SyncAnswer>('jmap_sync', {
         connection_id: id,
-      }),
+      })
+      client.setQueryData(unsavedKey(`mail:${id}`), unsavedTitles(answer))
+      return answer
+    },
     [lifeKey('jmap'), lifeKey('gate')],
   )
   const connect = useLifeMutation(
@@ -708,8 +796,9 @@ function JmapAccounts() {
       }),
     [lifeKey('jmap')],
     () => {
-      // The old token's refusal says nothing about the new one.
-      if (sync.variables === name) clear(sync)
+      // The old token's answer says nothing about the new one, so it is
+      // dropped even when that Sync is still running.
+      if (sync.variables === name) sync.reset()
     },
   )
   const edit = (change: Partial<typeof draft>) => {
@@ -748,6 +837,7 @@ function JmapAccounts() {
           return (
             <li
               key={account.connection_id}
+              tabIndex={-1}
               className="flex flex-wrap items-center gap-1.5"
             >
               <span className="min-w-0 flex-1">
@@ -766,7 +856,10 @@ function JmapAccounts() {
                   disabled={sync.isPending}
                   onClick={() => {
                     clearForm()
-                    clear(disconnect)
+                    // Another account's refused Disconnect is still true.
+                    if (disconnect.variables === account.connection_id) {
+                      clear(disconnect)
+                    }
                     sync.mutate(account.connection_id)
                   }}
                 >
@@ -797,6 +890,11 @@ function JmapAccounts() {
               {sync.variables === account.connection_id && (
                 <SyncNotes answer={sync.data} canSync={!why} />
               )}
+              <UnsavedNote
+                sync={`mail:${account.connection_id}`}
+                noun="message"
+                app="your mail app"
+              />
               {!off &&
                 sync.variables === account.connection_id &&
                 sync.data?.auth_error && (

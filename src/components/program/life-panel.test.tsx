@@ -2,8 +2,9 @@
 // It shows what the panel says for the answers given here, not what Theorem produces.
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act } from 'react'
-import { installMediaFake } from '../../../test/media-theorem'
+import { act, Fragment, useState } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import { installMediaFake, problem } from '../../../test/media-theorem'
 import type { ToolHandlers } from '../../../test/media-theorem'
 import {
   buttonNamed,
@@ -12,6 +13,7 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import type { FakeRoutes } from '@/stories/fake-theorem'
 import { SidebarProvider } from '@/components/coss/sidebar'
 import { LifePanel } from './life-panel'
 
@@ -48,7 +50,20 @@ const present: ToolHandlers = {
   jmap_connections: () => ({ connections: [] }),
 }
 
-async function open(tools: ToolHandlers) {
+async function open(
+  tools: ToolHandlers,
+  {
+    Frame = Fragment,
+    calendar = 'not_connected',
+    routes,
+    gcTime,
+  }: {
+    Frame?: ComponentType<{ children: ReactNode }>
+    calendar?: string
+    routes?: FakeRoutes
+    gcTime?: number
+  } = {},
+) {
   fake = installMediaFake({
     tools: { ...present, ...tools },
     routes: {
@@ -57,22 +72,27 @@ async function open(tools: ToolHandlers) {
           { provider: 'gmail', status: 'connected', account: null },
           {
             provider: 'google_calendar',
-            status: 'not_connected',
+            status: calendar,
             account: null,
           },
         ],
       }),
+      ...routes,
     },
   })
   const { container } = await render(
     <QueryClientProvider
       client={
         // The app's retries, without the wait between them.
-        new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+        new QueryClient({
+          defaultOptions: { queries: { retryDelay: 0, gcTime } },
+        })
       }
     >
       <SidebarProvider>
-        <LifePanel />
+        <Frame>
+          <LifePanel />
+        </Frame>
       </SidebarProvider>
     </QueryClientProvider>,
   )
@@ -829,14 +849,15 @@ test('a Sync answering more after Disconnect does not ask to Sync again', async 
   const accountRow = await waitFor(() => row(container, 'a'))
   await click(buttonNamed(accountRow, 'Sync')!)
   await waitFor(() => sync.answers.length === 1)
+  await waitFor(() => buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
   await click(buttonNamed(row(container, 'a')!, 'Disconnect')!)
   await waitFor(() =>
     row(container, 'a')!.textContent.includes('Connect it again'),
   )
   await act(async () =>
-    sync.answers[0]!({ more: true, auth_error: 'stale refusal' }),
+    sync.answers[0]!({ more: true, cancelled: 1, auth_error: 'stale refusal' }),
   )
-  await waitFor(() => !row(container, 'a')!.textContent.includes('Sync again'))
+  await says(container, '1 event was cancelled.')
   expect(row(container, 'a')!.textContent).not.toContain(
     'There is more to fetch. Sync again.',
   )
@@ -866,10 +887,308 @@ test('a Sync answering more after Revoke does not ask to Sync again', async () =
   })
   await click(await waitFor(() => buttonNamed(container, 'Sync')))
   await waitFor(() => sync.answers.length === 1)
+  await waitFor(() => buttonNamed(container, 'Sync')!.disabled)
   await click(buttonNamed(container, 'Revoke')!)
   await waitFor(() => buttonNamed(container, 'Sync') === undefined)
-  await act(async () => sync.answers[0]!({ more: true }))
+  await act(async () =>
+    sync.answers[0]!({ more: true, cancelled: 1, auth_error: 'stale refusal' }),
+  )
+  await says(container, '1 event was cancelled.')
   expect(container.textContent).not.toContain(
     'There is more to fetch. Sync again.',
   )
+  expect(container.textContent).not.toContain('Not synced:')
+})
+
+test.each(['before', 'during'])(
+  'a Sync started %s Connect says nothing about the new token',
+  async (order) => {
+    const connect = held()
+    const sync = held()
+    let listed = 0
+    const container = await open({
+      jmap_connections: () => {
+        listed += 1
+        return { connections: [mailAccount('mail-example', 'healthy')] }
+      },
+      jmap_mailboxes_discover: inbox,
+      jmap_connect: connect.tool,
+      jmap_sync: sync.tool,
+    })
+    const press = async () => {
+      await click(await waitFor(() => buttonNamed(container, 'Sync')))
+      await waitFor(() => sync.answers.length === 1)
+      await waitFor(
+        () => buttonNamed(row(container, 'mail-example')!, 'Sync')!.disabled,
+      )
+    }
+    const token = () =>
+      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+    if (order === 'before') await press()
+    await reconnect(container)
+    await waitFor(() => connect.answers.length === 1 && token().disabled)
+    if (order === 'during') await press()
+    await act(async () => connect.answers[0]!({ connection: {} }))
+    await waitFor(() => token().value === '')
+    // The list is read again once the Sync has answered, which is how its
+    // arrival is known.
+    const before = listed
+    await act(async () =>
+      sync.answers[0]!({ auth_error: 'the old token was refused' }),
+    )
+    await waitFor(() => listed > before)
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(container.textContent).not.toContain('Not synced:')
+  },
+)
+
+test('a refused address Revoke and a refused Mint are both said', async () => {
+  const revoke = held()
+  const container = await open({
+    life_aliases: () => ({
+      domain: 'mail.example',
+      aliases: [{ alias: 'alpha', counterparty: 'Alpha', status: 'active' }],
+    }),
+    life_revoke_alias: revoke.tool,
+    life_mint_alias: refused(422, 'mint was refused'),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Revoke')))
+  await waitFor(() => buttonNamed(container, 'Revoke')!.disabled)
+  await type(container, 'Who this address is for', 'Beta')
+  await click(buttonNamed(container, 'Mint')!)
+  await says(container, 'mint was refused')
+  await act(async () =>
+    revoke.answers[0]!(refused(422, 'revoke was refused')()),
+  )
+  await says(container, 'revoke was refused')
+  expect(container.textContent).toContain('mint was refused')
+})
+
+test('a refused inbox Revoke and a refused Connect are both said', async () => {
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_revoke_grant: refused(422, 'revoke was refused'),
+    },
+    {
+      routes: {
+        'POST /api/chat/v1/connectors/google_calendar/connect': () =>
+          problem(422, 'refused', 'connect was refused'),
+      },
+    },
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Revoke')))
+  await says(container, 'revoke was refused')
+  await click(await waitFor(() => buttonNamed(container, 'Connect')))
+  await says(container, 'connect was refused')
+  expect(container.textContent).toContain('revoke was refused')
+})
+
+test("Sync on one account leaves another account's refused Disconnect", async () => {
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+    }),
+    jmap_disconnect: refused(422, 'disconnect a was refused'),
+    jmap_sync: () => ({ cancelled: 1 }),
+  })
+  await click(
+    buttonNamed(await waitFor(() => row(container, 'a')), 'Disconnect')!,
+  )
+  await says(container, 'disconnect a was refused')
+  await click(buttonNamed(row(container, 'b')!, 'Sync')!)
+  await says(container, '1 event was cancelled.')
+  expect(container.textContent).toContain('disconnect a was refused')
+})
+
+test("Sync on one inbox leaves the other inbox's refused Revoke", async () => {
+  const container = await open(
+    {
+      life_grants: () => ({
+        grants: [synced('gmail'), synced('calendar')],
+      }),
+      life_revoke_grant: refused(422, 'revoke was refused'),
+      life_sync_inbox: () => ({ cancelled: 1 }),
+    },
+    { calendar: 'connected' },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+  await click(await waitFor(() => buttonNamed(inboxRow('gmail'), 'Revoke')))
+  await says(container, 'revoke was refused')
+  await click(await waitFor(() => buttonNamed(inboxRow('calendar'), 'Sync')))
+  await says(container, '1 event was cancelled.')
+  expect(container.textContent).toContain('revoke was refused')
+})
+
+/** An item the server could not save, as it answers for one. */
+const tooLarge = (title?: string) => ({
+  item_id: 'item-77',
+  external_id: 'external-88',
+  title,
+  records: 300,
+  limit: 256,
+  error: 'raw server words',
+})
+
+const synced = (source: string) => ({
+  source,
+  status: 'active',
+  scopes: [],
+  stored_at: '1',
+  share_with_workspace: true,
+})
+
+const unsavedNotice = (root: ParentNode) =>
+  [...root.querySelectorAll('[role="alert"]')].find((alert) =>
+    alert.textContent.includes('too large to save'),
+  )
+
+/** The panel as a tab holds it: leaving the tab unmounts it. */
+function Tab({ children }: { children: ReactNode }) {
+  const [shown, setShown] = useState(true)
+  return (
+    <>
+      <button type="button" onClick={() => setShown((was) => !was)}>
+        Other tab
+      </button>
+      {shown && children}
+    </>
+  )
+}
+
+test('an item too large to save is named until it is dismissed', async () => {
+  const container = await open({
+    life_grants: () => ({ grants: [synced('gmail')] }),
+    life_sync_inbox: () => ({
+      skipped: 1,
+      item_errors: [tooLarge('Quarterly report')],
+    }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  const notice = await waitFor(() => unsavedNotice(container))
+  expect(notice.textContent).toContain('1 message was too large to save:')
+  expect(notice.textContent).toContain('Quarterly report')
+  expect(notice.textContent).toContain('Syncing again will not save it.')
+  expect(notice.textContent).toContain('Open it in Gmail to read it.')
+  for (const internal of ['item-77', 'external-88', '256', '300', 'raw server'])
+    expect(container.textContent).not.toContain(internal)
+  await click(buttonNamed(notice, 'Dismiss')!)
+  await waitFor(() => !unsavedNotice(container))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('gmail')
+})
+
+test('each unsaved event is listed, with words for one without a title', async () => {
+  const sync = held()
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [synced('calendar')] }),
+      life_sync_inbox: sync.tool,
+    },
+    { calendar: 'connected' },
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await waitFor(() => sync.answers.length === 1)
+  await act(async () =>
+    sync.answers[0]!({
+      item_errors: [tooLarge('All hands'), tooLarge('  '), tooLarge()],
+    }),
+  )
+  const notice = await waitFor(() => unsavedNotice(container))
+  expect(notice.textContent).toContain('3 events were too large to save:')
+  expect(
+    [...notice.querySelectorAll('li')].map((item) => item.textContent),
+  ).toEqual(['All hands', 'Untitled event', 'Untitled event'])
+  expect(notice.textContent).toContain('Open them in your calendar app')
+  // Pressing Sync again takes it down before that Sync has answered.
+  await waitFor(() => !buttonNamed(container, 'Sync')!.disabled)
+  await click(buttonNamed(container, 'Sync')!)
+  await waitFor(() => !unsavedNotice(container))
+})
+
+test('unsaved mail is said beside more to fetch, until the next sync', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+    jmap_sync: sync.tool,
+  })
+  const accountRow = await waitFor(() => row(container, 'a'))
+  await click(buttonNamed(accountRow, 'Sync')!)
+  await waitFor(() => sync.answers.length === 1)
+  await act(async () =>
+    sync.answers[0]!({ more: true, item_errors: [tooLarge('Big thread')] }),
+  )
+  const notice = await waitFor(() => unsavedNotice(container))
+  expect(notice.textContent).toContain('Big thread')
+  expect(notice.textContent).toContain('Open it in your mail app')
+  await says(container, 'There is more to fetch. Sync again.')
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+  await waitFor(() => !unsavedNotice(container))
+  await waitFor(() => sync.answers.length === 2)
+  await act(async () => sync.answers[1]!({ item_errors: [] }))
+  expect(container.textContent).not.toContain('Big thread')
+})
+
+test.each([
+  ['nothing was left out', { item_errors: [] }],
+  ['the server does not say', {}],
+])('no unsaved notice when %s', async (_, answer) => {
+  const container = await open({
+    life_grants: () => ({ grants: [synced('gmail')] }),
+    life_sync_inbox: () => ({ ...answer, cancelled: 1 }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await says(container, '1 event was cancelled.')
+  expect(unsavedNotice(container)).toBeUndefined()
+})
+
+test('the unsaved notice outlasts another sync, Revoke and a closed tab', async () => {
+  const gmail = held()
+  let grantStatus = 'active'
+  const container = await open(
+    {
+      life_grants: () => ({
+        grants: [
+          { ...synced('gmail'), status: grantStatus },
+          synced('calendar'),
+        ],
+      }),
+      life_sync_inbox: (input: unknown) =>
+        JSON.stringify(input).includes('gmail')
+          ? gmail.tool()
+          : { cancelled: 1 },
+      life_revoke_grant: () => {
+        grantStatus = 'revoked'
+        return { grant: { source: 'gmail', status: 'revoked' } }
+      },
+    },
+    { Frame: Tab, calendar: 'connected', gcTime: 0 },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+  await click(await waitFor(() => buttonNamed(inboxRow('gmail'), 'Sync')))
+  await waitFor(() => gmail.answers.length === 1)
+  // Answered while the tab is closed, with time for the client to drop what
+  // it would not keep.
+  const pause = () => act(() => new Promise((done) => setTimeout(done, 20)))
+  await click(buttonNamed(container, 'Other tab')!)
+  await pause()
+  await act(async () =>
+    gmail.answers[0]!({ item_errors: [tooLarge('Quarterly report')] }),
+  )
+  await pause()
+  await click(buttonNamed(container, 'Other tab')!)
+  await waitFor(() => unsavedNotice(container))
+  await click(await waitFor(() => buttonNamed(inboxRow('calendar'), 'Sync')))
+  await says(container, '1 event was cancelled.')
+  expect(unsavedNotice(inboxRow('gmail'))?.textContent).toContain(
+    'Quarterly report',
+  )
+  await click(buttonNamed(inboxRow('gmail'), 'Revoke')!)
+  await waitFor(() => !buttonNamed(inboxRow('gmail'), 'Sync'))
+  await click(buttonNamed(container, 'Other tab')!)
+  expect(container.textContent).not.toContain('Quarterly report')
+  await click(buttonNamed(container, 'Other tab')!)
+  await waitFor(() => unsavedNotice(container))
 })
