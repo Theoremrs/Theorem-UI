@@ -1535,20 +1535,18 @@ try {
 
   // 14d. Zoomed far out the block still says it waits (in words), and a run that finishes while
   //      nobody is looking at the card still brings its picture in.
-  const zoomOutFar = async () => {
-    for (let i = 0; i < 8; i++) {
-      await page.getByRole('button', { name: /Zoom Out/i }).first().click()
-      await settle(page, 120)
+  // The wheel zooms about the pointer, by exp(-deltaY * 0.002): the same steps out and back
+  // return the view exactly, so what follows finds the blocks where it left them.
+  const wheelBy = async (deltaY, times) => {
+    await page.mouse.move(720, 450)
+    for (let i = 0; i < times; i++) {
+      await page.mouse.wheel(0, deltaY)
+      await settle(page, 150)
     }
     await settle(page, 400)
   }
-  const zoomBack = async () => {
-    for (let i = 0; i < 8; i++) {
-      await page.getByRole('button', { name: /Zoom In/i }).first().click()
-      await settle(page, 120)
-    }
-    await settle(page, 400)
-  }
+  const zoomOutFar = () => wheelBy(240, 3)
+  const zoomBack = () => wheelBy(-240, 3)
   await smallEdit.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
   await smallApproval.waitFor({ timeout: 30_000 })
   await zoomOutFar()
