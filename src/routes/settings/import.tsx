@@ -18,7 +18,12 @@ import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
-import { isRunning, useImportMutations, useImports } from '@/lib/theorem/imports'
+import {
+  isRunning,
+  searchNotice,
+  useImportMutations,
+  useImports,
+} from '@/lib/theorem/imports'
 import type {
   ImportRecord,
   ImportStatus,
@@ -227,10 +232,8 @@ function ImportList({ projectId }: { projectId: string }) {
   const { data, error, isPending } = useImports(projectId)
   const { remove } = useImportMutations(projectId)
   const imports = data?.items
-  // Only once something is saved: before that there is nothing to miss. A list
-  // that failed to reload says nothing about search now.
-  const saved = imports?.some((record) => record.status === 'ready')
-  const unsearchable = saved && !error ? data?.recallUnavailable : undefined
+  // A list that failed to reload says nothing about search now.
+  const unsearchable = error ? undefined : searchNotice(data)
 
   return (
     <SettingsSection

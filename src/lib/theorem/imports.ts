@@ -67,6 +67,15 @@ export const isRunning = (record: ImportRecord) => RUNNING.has(record.status)
 /** Retrievable, but Theorem is still reading it for the UserModel. */
 export const isLearning = (record: ImportRecord) =>
   record.status === 'ready' && record.userModel?.state === 'pending'
+/**
+ * What the page warns about: search is down and something is saved for chats
+ * to miss. Before anything is Ready there is nothing to warn about.
+ */
+export const searchNotice = (list: ImportList | undefined) =>
+  list?.items.some((record) => record.status === 'ready')
+    ? list.recallUnavailable
+    : undefined
+
 const importsKey = (projectId: string) =>
   ['theorem', 'imports', projectId] as const
 const importsPath = (projectId: string) =>
@@ -78,11 +87,12 @@ export const importsQuery = (projectId: string) =>
     queryFn: () => theoremJson<ImportList>(importsPath(projectId)),
     retry: (count, error) => !isNotServed(error) && count < 2,
     // Poll while Theorem is still extracting, indexing or reading something,
-    // and more slowly while search is down so its return shows on this page.
+    // and more slowly while the search notice shows, so it can leave.
     refetchInterval: (query) => {
-      const data = query.state.data
+      const { data, error } = query.state
       if (data?.items.some((r) => isRunning(r) || isLearning(r))) return 2000
-      return data?.recallUnavailable ? 10_000 : false
+      // A failed reload hides the notice, so there is nothing to take down.
+      return !error && searchNotice(data) ? 10_000 : false
     },
   })
 

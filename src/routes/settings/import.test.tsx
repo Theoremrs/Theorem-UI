@@ -160,15 +160,25 @@ test('a list that failed to reload does not go on reporting search', async () =>
   expect(container.textContent).toContain('What your chats can draw on.')
 })
 
-test('the list is asked again while search is down, and left alone once it works', () => {
+test('the list is asked again only while the notice shows or work runs', () => {
   const interval = importsQuery('proj_1').refetchInterval as (query: {
-    state: { data?: ImportList }
+    state: { data?: ImportList; error: Error | null }
   }) => number | false
-  const after = (data?: ImportList) => interval({ state: { data } })
+  const after = (data?: ImportList, error: Error | null = null) =>
+    interval({ state: { data, error } })
   const ready = record('ready') as ImportList['items'][number]
+  const failed = record('failed') as ImportList['items'][number]
   const indexing = record('indexing') as ImportList['items'][number]
 
   expect(after({ items: [ready], recallUnavailable: 'failed' })).toBe(10_000)
+  // No notice shows for these, so nothing is asked again.
+  expect(after({ items: [], recallUnavailable: 'not_set_up' })).toBe(false)
+  expect(after({ items: [failed], recallUnavailable: 'not_set_up' })).toBe(
+    false,
+  )
+  expect(
+    after({ items: [ready], recallUnavailable: 'failed' }, new Error('down')),
+  ).toBe(false)
   expect(after({ items: [indexing], recallUnavailable: 'failed' })).toBe(2000)
   expect(after({ items: [indexing] })).toBe(2000)
   expect(after({ items: [ready] })).toBe(false)
