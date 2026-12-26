@@ -1,5 +1,5 @@
 // SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification, comparison buckets, and keep/discard/apply workflow
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Check, GitBranch, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -7,28 +7,33 @@ import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Switch } from '@/components/coss/switch'
 import { Button } from '@/components/ui/button'
+import { TheoremError } from '@theoremharness/sdk'
 import { describeError } from '@/lib/theorem/client'
 import {
   applyMemoryFork,
   compareMemoryFork,
   createMemoryFork,
   discardMemoryFork,
+  previewMemoryFork,
 } from '@/lib/theorem/memory'
 import type {
   BeliefAssessmentView,
+  CreateMemoryForkRequest,
   ForkMode,
   MemoryForkCompareResponse,
+  MemoryForkPreview,
   MemoryForkView,
 } from '@/lib/theorem/memory'
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
 import { describeIsolationMode } from './belief-model'
+import { crmKeys } from './queries'
 
 function ScopePreviewBox({
   fork,
   ambiguousSelected,
   onToggleAmbiguous,
 }: {
-  fork: MemoryForkView
+  fork: MemoryForkPreview
   ambiguousSelected: ReadonlySet<string>
   onToggleAmbiguous: (id: string) => void
 }) {
@@ -62,16 +67,17 @@ function ScopePreviewBox({
       {scopePreview.ambiguousMatches.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-separator pt-2">
           <span className="font-medium text-ink">
-            Refine ambiguous matches:
+            These could also be the person you mean:
           </span>
           {scopePreview.ambiguousMatches.map((match) => (
-            <label key={match.id} className="flex items-center gap-2 text-ink">
+            <div key={match.id} className="flex items-center gap-2 text-ink">
               <Checkbox
+                aria-label={`Also leave out ${match.label}`}
                 checked={ambiguousSelected.has(match.id)}
                 onCheckedChange={() => onToggleAmbiguous(match.id)}
               />
-              {match.label}
-            </label>
+              <span>{match.label}</span>
+            </div>
           ))}
         </div>
       )}
@@ -79,16 +85,24 @@ function ScopePreviewBox({
   )
 }
 
+/** What a person can do with a row of the comparison. */
+type RowEdits = Readonly<Record<string, string>>
+
 function ComparisonBucket({
   title,
   items,
-  selectedEdits,
+  editable,
+  edits,
   onToggleEdit,
+  onEditValue,
 }: {
   title: string
   items: readonly BeliefAssessmentView[]
-  selectedEdits: ReadonlySet<string>
-  onToggleEdit: (issueKey: string) => void
+  /** Only rows that carry a change worth applying can be selected. */
+  editable: boolean
+  edits: RowEdits
+  onToggleEdit: (item: BeliefAssessmentView) => void
+  onEditValue: (issueKey: string, value: string) => void
 }) {
   if (!items.length) return null
   return (
@@ -96,25 +110,39 @@ function ComparisonBucket({
       <h4 className="text-xs font-medium text-ink">
         {title} ({items.length})
       </h4>
-      <ul className="flex flex-col gap-1 text-xs">
-        {items.map((item) => (
-          <li
-            key={item.issueKey}
-            className="flex items-start justify-between gap-2"
-          >
-            <label className="flex items-start gap-2 text-ink">
-              <Checkbox
-                checked={selectedEdits.has(item.issueKey)}
-                onCheckedChange={() => onToggleEdit(item.issueKey)}
-              />
-              <span>
-                <span className="font-medium">{item.predicate}:</span>{' '}
-                {item.displayValue}
-              </span>
-            </label>
-            <span className="shrink-0 text-ink-muted">{item.scope}</span>
-          </li>
-        ))}
+      <ul className="flex flex-col gap-1.5 text-xs">
+        {items.map((item) => {
+          const selected = item.issueKey in edits
+          return (
+            <li key={item.issueKey} className="flex flex-col gap-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 text-ink">
+                  {editable && (
+                    <Checkbox
+                      checked={selected}
+                      aria-label={`Change ${item.predicate}`}
+                      onCheckedChange={() => onToggleEdit(item)}
+                    />
+                  )}
+                  <span>
+                    <span className="font-medium">{item.predicate}:</span>{' '}
+                    {item.displayValue}
+                  </span>
+                </div>
+                <span className="shrink-0 text-ink-muted">{item.scope}</span>
+              </div>
+              {selected && (
+                <Input
+                  size="sm"
+                  aria-label={`New value for ${item.predicate}`}
+                  placeholder="New value"
+                  value={edits[item.issueKey]}
+                  onChange={(e) => onEditValue(item.issueKey, e.target.value)}
+                />
+              )}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -122,74 +150,61 @@ function ComparisonBucket({
 
 function ComparisonResults({
   compare,
-  selectedEdits,
+  edits,
+  canApply,
   onToggleEdit,
+  onEditValue,
   onApply,
   onDiscard,
   onTryInChat,
   busy,
 }: {
   compare: MemoryForkCompareResponse
-  selectedEdits: ReadonlySet<string>
-  onToggleEdit: (issueKey: string) => void
+  edits: RowEdits
+  canApply: boolean
+  onToggleEdit: (item: BeliefAssessmentView) => void
+  onEditValue: (issueKey: string, value: string) => void
   onApply: () => void
   onDiscard: () => void
-  onTryInChat?: () => void
+  onTryInChat: () => void
   busy: boolean
 }) {
+  const bucket = (
+    title: string,
+    items: readonly BeliefAssessmentView[],
+    editable: boolean,
+  ) => (
+    <ComparisonBucket
+      title={title}
+      items={items}
+      editable={editable}
+      edits={edits}
+      onToggleEdit={onToggleEdit}
+      onEditValue={onEditValue}
+    />
+  )
   return (
     <div className="flex flex-col gap-2.5 text-xs">
       <p className="flex items-center gap-1.5 rounded-md border border-separator bg-background px-2.5 py-2 text-ink-muted">
         <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-ochre-ink" />
         {compare.disclaimer}
       </p>
-      <ComparisonBucket
-        title="Lost all support"
-        items={compare.lostAllSupport}
-        selectedEdits={selectedEdits}
-        onToggleEdit={onToggleEdit}
-      />
-      <ComparisonBucket
-        title="Retained independent support"
-        items={compare.retainedIndependentSupport}
-        selectedEdits={selectedEdits}
-        onToggleEdit={onToggleEdit}
-      />
-      <ComparisonBucket
-        title="Changed scope or strength"
-        items={compare.changedScopeOrStrength}
-        selectedEdits={selectedEdits}
-        onToggleEdit={onToggleEdit}
-      />
-      <ComparisonBucket
-        title="Newly appeared"
-        items={compare.newlyAppeared}
-        selectedEdits={selectedEdits}
-        onToggleEdit={onToggleEdit}
-      />
-      <ComparisonBucket
-        title="Unresolved"
-        items={compare.unresolved}
-        selectedEdits={selectedEdits}
-        onToggleEdit={onToggleEdit}
-      />
+      {bucket('Lost all support', compare.lostAllSupport, true)}
+      {bucket('Retained independent support', compare.retainedIndependentSupport, false)}
+      {bucket('Changed scope or strength', compare.changedScopeOrStrength, true)}
+      {bucket('Newly appeared', compare.newlyAppeared, false)}
+      {bucket('Unresolved', compare.unresolved, true)}
       <p className="text-ink-muted tabular-nums">
         Stable conclusions: {compare.stableCount} unchanged.
       </p>
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {onTryInChat && (
-          <Button size="xs" variant="outline" onClick={onTryInChat}>
-            <ShieldCheck aria-hidden className="size-3" />
-            Use this fork in chat
-          </Button>
-        )}
-        <Button
-          size="xs"
-          disabled={selectedEdits.size === 0 || busy}
-          onClick={onApply}
-        >
+        <Button size="xs" variant="outline" onClick={onTryInChat}>
+          <ShieldCheck aria-hidden className="size-3" />
+          Use this fork in chat
+        </Button>
+        <Button size="xs" disabled={!canApply || busy} onClick={onApply}>
           <Check aria-hidden className="size-3" />
-          Apply selected edits ({selectedEdits.size})
+          Apply selected edits ({Object.keys(edits).length})
         </Button>
         <Button
           size="xs"
@@ -206,18 +221,21 @@ function ComparisonResults({
   )
 }
 
-function buildForkRequest(params: {
-  personId: string
-  sourceId: string
+interface ForkScope {
+  person: string
+  source: string
   issueKey: string
   eraStart: string
   eraEnd: string
-  ambiguousSelected: ReadonlySet<string>
+  ambiguous: readonly string[]
   mode: ForkMode
   strict: boolean
-}) {
-  const person = params.personId.trim()
-  const source = params.sourceId.trim()
+}
+
+/** The request a preview describes and a creation then sends, exactly. */
+function buildForkRequest(scope: ForkScope): Omit<CreateMemoryForkRequest, 'operationId'> {
+  const person = scope.person.trim()
+  const source = scope.source.trim()
   const label = person
     ? `Without ${person}`
     : source
@@ -225,103 +243,73 @@ function buildForkRequest(params: {
       : 'Memory fork'
   return {
     label,
-    ...(person
-      ? { excludePersonIds: [person, ...params.ambiguousSelected] }
-      : {}),
+    ...(person ? { excludePersonIds: [person, ...scope.ambiguous] } : {}),
     ...(source ? { excludeSourceIds: [source] } : {}),
-    ...(params.issueKey ? { excludeIssueKeys: [params.issueKey] } : {}),
-    ...(params.eraStart && params.eraEnd
-      ? { excludeEra: { start: params.eraStart, end: params.eraEnd } }
+    ...(scope.issueKey ? { excludeIssueKeys: [scope.issueKey] } : {}),
+    ...(scope.eraStart && scope.eraEnd
+      ? { excludeEra: { start: scope.eraStart, end: scope.eraEnd } }
       : {}),
-    mode: params.mode,
-    strict: params.strict,
+    mode: scope.mode,
+    strict: scope.strict,
   }
 }
 
-function collectSelectedEdits(
-  compare: MemoryForkCompareResponse | undefined,
-  forkId: string,
-  selectedEdits: ReadonlySet<string>,
-) {
-  const all = compare
+function allRows(compare: MemoryForkCompareResponse | undefined) {
+  return compare
     ? [
         ...compare.lostAllSupport,
-        ...compare.retainedIndependentSupport,
         ...compare.changedScopeOrStrength,
-        ...compare.newlyAppeared,
         ...compare.unresolved,
       ]
     : []
-  return all
-    .filter((item) => selectedEdits.has(item.issueKey))
-    .map((item) => ({
-      issueKey: item.issueKey,
-      value: item.value,
-      rationale: `Applied reviewed edit from fork ${forkId}`,
-    }))
+}
+
+/** The row's value a person starts from: a belief with no support left starts empty. */
+function startingValue(compare: MemoryForkCompareResponse, item: BeliefAssessmentView) {
+  return compare.lostAllSupport.includes(item) ? '' : item.displayValue
 }
 
 function ForkScopeForm({
-  personId,
-  sourceId,
-  eraStart,
-  eraEnd,
-  mode,
-  strict,
-  creating,
-  onPersonChange,
-  onSourceChange,
-  onEraStartChange,
-  onEraEndChange,
-  onModeChange,
-  onStrictChange,
-  onCreate,
+  scope,
+  busy,
+  onChange,
+  onPreview,
 }: {
-  personId: string
-  sourceId: string
-  eraStart: string
-  eraEnd: string
-  mode: ForkMode
-  strict: boolean
-  creating: boolean
-  onPersonChange: (v: string) => void
-  onSourceChange: (v: string) => void
-  onEraStartChange: (v: string) => void
-  onEraEndChange: (v: string) => void
-  onModeChange: (v: ForkMode) => void
-  onStrictChange: (v: boolean) => void
-  onCreate: () => void
+  scope: ForkScope
+  busy: boolean
+  onChange: (next: Partial<ForkScope>) => void
+  onPreview: () => void
 }) {
   return (
     <>
       <div className="grid gap-2 sm:grid-cols-2">
         <Input
           size="sm"
-          placeholder="Exclude person ID (e.g. person:noor)"
-          aria-label="Exclude person ID"
-          value={personId}
-          onChange={(e) => onPersonChange(e.target.value)}
+          placeholder="Person to leave out"
+          aria-label="Person to leave out"
+          value={scope.person}
+          onChange={(e) => onChange({ person: e.target.value, ambiguous: [] })}
         />
         <Input
           size="sm"
-          placeholder="Exclude source ID"
-          aria-label="Exclude source ID"
-          value={sourceId}
-          onChange={(e) => onSourceChange(e.target.value)}
+          placeholder="Source to leave out"
+          aria-label="Source to leave out"
+          value={scope.source}
+          onChange={(e) => onChange({ source: e.target.value })}
         />
         <Input
           size="sm"
-          placeholder="Era start (YYYY-MM-DD)"
+          type="date"
           aria-label="Era start"
-          value={eraStart}
-          onChange={(e) => onEraStartChange(e.target.value)}
+          value={scope.eraStart}
+          onChange={(e) => onChange({ eraStart: e.target.value })}
         />
         <Input
           size="sm"
-          placeholder="Era end (YYYY-MM-DD)"
+          type="date"
           aria-label="Era end"
-          value={eraEnd}
-          onChange={(e) => onEraEndChange(e.target.value)}
+          value={scope.eraEnd}
+          onChange={(e) => onChange({ eraEnd: e.target.value })}
         />
       </div>
 
@@ -330,8 +318,8 @@ function ForkScopeForm({
           <input
             type="radio"
             name="fork-mode"
-            checked={mode === 'exclude_connected_evidence'}
-            onChange={() => onModeChange('exclude_connected_evidence')}
+            checked={scope.mode === 'exclude_connected_evidence'}
+            onChange={() => onChange({ mode: 'exclude_connected_evidence' })}
           />
           Exclude connected evidence
         </label>
@@ -339,136 +327,163 @@ function ForkScopeForm({
           <input
             type="radio"
             name="fork-mode"
-            checked={mode === 'remove_mentions'}
-            onChange={() => onModeChange('remove_mentions')}
+            checked={scope.mode === 'remove_mentions'}
+            onChange={() => onChange({ mode: 'remove_mentions' })}
           />
           Remove mentions only
         </label>
         <label className="flex items-center gap-1.5 text-ink">
-          <Switch checked={strict} onCheckedChange={onStrictChange} />
+          <Switch
+            checked={scope.strict}
+            onCheckedChange={(strict) => onChange({ strict })}
+          />
           Strict isolation
         </label>
       </div>
 
-      <Button
-        size="sm"
-        className="self-start"
-        disabled={creating}
-        onClick={onCreate}
-      >
-        {creating ? 'Building clean view…' : 'Create isolated fork'}
+      <Button size="sm" className="self-start" disabled={busy} onClick={onPreview}>
+        {busy ? 'Checking…' : 'Preview'}
       </Button>
     </>
   )
 }
 
-function toggleKeyInSet(
-  setter: React.Dispatch<React.SetStateAction<Set<string>>>,
-  id: string,
-) {
-  setter((prev) => {
-    const next = new Set(prev)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return next
-  })
-}
-
-function buildActiveFork(
-  fork: MemoryForkView,
-  personId: string,
-  sourceId: string,
-) {
+function buildActiveFork(fork: MemoryForkView, label: string, summary: string) {
   return {
     forkId: fork.forkId,
-    label: personId ? `Without ${personId}` : 'Isolated fork',
+    label,
     isolationMode: fork.isolationMode,
-    excludedSummary: personId || sourceId || 'Custom exclusion',
+    excludedSummary: summary,
+    expiresAt: fork.expiresAt,
   }
 }
 
-function clearForkActivation(
-  forkId: string,
-  activeThreadKey: string | undefined,
-) {
-  const store = useActiveMemoryFork.getState()
-  if (activeThreadKey) store.set(activeThreadKey, null)
-  if (store.defaultFork?.forkId === forkId) store.setDefaultFork(null)
+function describeApplied(
+  appliedCount: number,
+  conflicts: readonly string[],
+  compare: MemoryForkCompareResponse | undefined,
+): string {
+  const applied = `Applied ${appliedCount} reviewed ${appliedCount === 1 ? 'edit' : 'edits'}.`
+  if (!conflicts.length) return applied
+  const names = conflicts.map(
+    (key) => allRows(compare).find((row) => row.issueKey === key)?.predicate ?? 'another belief',
+  )
+  return `${applied} ${conflicts.length} could not be applied because ${names.join(', ')} changed since the fork was made.`
 }
 
 function ForkOutcomeView({
   fork,
-  personId,
-  sourceId,
+  label,
+  summary,
   activeThreadKey,
-  ambiguousSelected,
-  onToggleAmbiguous,
   onDiscarded,
 }: {
   fork: MemoryForkView
-  personId: string
-  sourceId: string
+  label: string
+  summary: string
   activeThreadKey?: string
-  ambiguousSelected: ReadonlySet<string>
-  onToggleAmbiguous: (id: string) => void
   onDiscarded: (message: string) => void
 }) {
-  const [selectedEdits, setSelectedEdits] = useState<Set<string>>(new Set())
+  const queryClient = useQueryClient()
+  const [edits, setEdits] = useState<RowEdits>({})
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
-  const setThreadFork = useActiveMemoryFork((s) => s.set)
-  const setDefaultFork = useActiveMemoryFork((s) => s.setDefaultFork)
 
   const compareQuery = useQuery({
     queryKey: ['theorem', 'memory', 'fork-compare', fork.forkId],
-    queryFn: () => compareMemoryFork(fork.forkId),
+    queryFn: () =>
+      compareMemoryFork(fork.forkId).catch((error: unknown) => {
+        // An expired or unknown fork is gone for good, here and in every chat.
+        if (
+          error instanceof TheoremError &&
+          (error.statusCode === 410 || error.statusCode === 404)
+        ) {
+          useActiveMemoryFork.getState().forget(fork.forkId)
+        }
+        throw error
+      }),
     enabled: fork.isolationMode !== 'declined',
+    retry: false,
   })
+  const compare = compareQuery.data
+  const rows = allRows(compare)
 
   const applyMut = useMutation({
     mutationFn: () =>
       applyMemoryFork(fork.forkId, {
         expectedParentVersion: fork.baseGraphVersion,
-        reviewedEdits: collectSelectedEdits(
-          compareQuery.data,
-          fork.forkId,
-          selectedEdits,
-        ),
+        reviewedEdits: rows
+          .filter((row) => row.issueKey in edits)
+          .map((row) => ({
+            issueKey: row.issueKey,
+            value: edits[row.issueKey]!.trim(),
+            rationale: 'Reviewed after trying without',
+          })),
       }),
-    onSuccess: (res) =>
-      setStatusMessage(
-        `Applied ${res.appliedCount} reviewed edits (graph v${res.newGraphVersion}).`,
-      ),
+    onSuccess: (res) => {
+      setStatusMessage(describeApplied(res.appliedCount, res.conflicts, compare))
+      setEdits({})
+      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+      for (const row of rows) {
+        const recordId = row.crmFieldRef?.recordId
+        if (recordId && row.issueKey in edits) {
+          void queryClient.invalidateQueries({ queryKey: crmKeys.record(recordId) })
+          void queryClient.invalidateQueries({ queryKey: crmKeys.changes(recordId) })
+        }
+      }
+    },
   })
 
   const discardMut = useMutation({
     mutationFn: () => discardMemoryFork(fork.forkId),
     onSuccess: () => {
-      clearForkActivation(fork.forkId, activeThreadKey)
+      useActiveMemoryFork.getState().forget(fork.forkId)
       onDiscarded('Fork discarded. Parent memory remains unchanged.')
     },
   })
 
   const activateFork = () => {
-    const active = buildActiveFork(fork, personId, sourceId)
-    if (activeThreadKey) setThreadFork(activeThreadKey, active)
-    else setDefaultFork(active)
-    setStatusMessage(`Fork "${active.label}" is now active for chat.`)
+    const active = buildActiveFork(fork, label, summary)
+    const store = useActiveMemoryFork.getState()
+    if (activeThreadKey) {
+      store.set(activeThreadKey, active)
+      setStatusMessage(`"${label}" is now active for this conversation.`)
+    } else {
+      store.setNextNewThreadFork(active)
+      setStatusMessage(`"${label}" will be used for your next new conversation.`)
+    }
   }
+
+  const toggleEdit = (item: BeliefAssessmentView) =>
+    setEdits((prev) => {
+      if (item.issueKey in prev) {
+        const { [item.issueKey]: _dropped, ...rest } = prev
+        return rest
+      }
+      return { ...prev, [item.issueKey]: startingValue(compare!, item) }
+    })
+
+  const canApply =
+    Object.keys(edits).length > 0 &&
+    rows
+      .filter((row) => row.issueKey in edits)
+      .every((row) => {
+        const text = edits[row.issueKey]!.trim()
+        return text !== '' && text !== row.displayValue
+      })
 
   const error = compareQuery.error ?? applyMut.error ?? discardMut.error
 
   return (
     <>
-      <ScopePreviewBox
-        fork={fork}
-        ambiguousSelected={ambiguousSelected}
-        onToggleAmbiguous={onToggleAmbiguous}
-      />
-      {compareQuery.data && (
+      {compare && (
         <ComparisonResults
-          compare={compareQuery.data}
-          selectedEdits={selectedEdits}
-          onToggleEdit={(id) => toggleKeyInSet(setSelectedEdits, id)}
+          compare={compare}
+          edits={edits}
+          canApply={canApply}
+          onToggleEdit={toggleEdit}
+          onEditValue={(issueKey, value) =>
+            setEdits((prev) => ({ ...prev, [issueKey]: value }))
+          }
           onApply={() => applyMut.mutate()}
           onDiscard={() => discardMut.mutate()}
           onTryInChat={activateFork}
@@ -489,6 +504,9 @@ function ForkOutcomeView({
   )
 }
 
+const toggled = (list: readonly string[], id: string) =>
+  list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+
 export function ForkCompare({
   defaultExcludePersonId = '',
   defaultExcludeSourceId = '',
@@ -500,37 +518,55 @@ export function ForkCompare({
   defaultExcludeIssueKey?: string
   activeThreadKey?: string
 }) {
-  const [personId, setPersonId] = useState(defaultExcludePersonId)
-  const [sourceId, setSourceId] = useState(defaultExcludeSourceId)
-  const [eraStart, setEraStart] = useState('')
-  const [eraEnd, setEraEnd] = useState('')
-  const [mode, setMode] = useState<ForkMode>('exclude_connected_evidence')
-  const [strict, setStrict] = useState(true)
+  const [scope, setScope] = useState<ForkScope>({
+    person: defaultExcludePersonId,
+    source: defaultExcludeSourceId,
+    issueKey: defaultExcludeIssueKey,
+    eraStart: '',
+    eraEnd: '',
+    ambiguous: [],
+    mode: 'exclude_connected_evidence',
+    strict: true,
+  })
+  // What was previewed is what is created; a changed scope has to be previewed again.
+  const [previewed, setPreviewed] = useState<{
+    scope: ForkScope
+    preview: MemoryForkPreview
+  } | null>(null)
   const [fork, setFork] = useState<MemoryForkView | null>(null)
-  const [ambiguousSelected, setAmbiguousSelected] = useState<Set<string>>(
-    new Set(),
-  )
   const [discardedNotice, setDiscardedNotice] = useState<string | null>(null)
 
+  const previewMut = useMutation({
+    mutationFn: (next: ForkScope) =>
+      previewMemoryFork(buildForkRequest(next)).then((preview) => ({
+        scope: next,
+        preview,
+      })),
+    onSuccess: setPreviewed,
+  })
+
   const createMut = useMutation({
-    mutationFn: () =>
-      createMemoryFork(
-        buildForkRequest({
-          personId,
-          sourceId,
-          issueKey: defaultExcludeIssueKey,
-          eraStart,
-          eraEnd,
-          ambiguousSelected,
-          mode,
-          strict,
-        }),
-      ),
+    mutationFn: (next: ForkScope) => createMemoryFork(buildForkRequest(next)),
     onSuccess: (created) => {
       setFork(created)
       setDiscardedNotice(null)
     },
   })
+
+  const change = (next: Partial<ForkScope>) => {
+    setScope((prev) => ({ ...prev, ...next }))
+    setPreviewed(null)
+  }
+
+  const toggleAmbiguous = (id: string) => {
+    if (!previewed) return
+    previewMut.mutate({
+      ...previewed.scope,
+      ambiguous: toggled(previewed.scope.ambiguous, id),
+    })
+  }
+
+  const request = previewed ? buildForkRequest(previewed.scope) : null
 
   return (
     <section
@@ -542,36 +578,54 @@ export function ForkCompare({
         Try without (isolated memory fork)
       </div>
 
-      <ForkScopeForm
-        personId={personId}
-        sourceId={sourceId}
-        eraStart={eraStart}
-        eraEnd={eraEnd}
-        mode={mode}
-        strict={strict}
-        creating={createMut.isPending}
-        onPersonChange={setPersonId}
-        onSourceChange={setSourceId}
-        onEraStartChange={setEraStart}
-        onEraEndChange={setEraEnd}
-        onModeChange={setMode}
-        onStrictChange={setStrict}
-        onCreate={() => createMut.mutate()}
-      />
-
-      {fork && (
-        <ForkOutcomeView
-          fork={fork}
-          personId={personId}
-          sourceId={sourceId}
-          activeThreadKey={activeThreadKey}
-          ambiguousSelected={ambiguousSelected}
-          onToggleAmbiguous={(id) => toggleKeyInSet(setAmbiguousSelected, id)}
-          onDiscarded={(msg) => {
-            setFork(null)
-            setDiscardedNotice(msg)
-          }}
+      {!fork && (
+        <ForkScopeForm
+          scope={scope}
+          busy={previewMut.isPending}
+          onChange={change}
+          onPreview={() => previewMut.mutate(scope)}
         />
+      )}
+
+      {!fork && previewed && (
+        <>
+          <ScopePreviewBox
+            fork={previewed.preview}
+            ambiguousSelected={new Set(previewed.scope.ambiguous)}
+            onToggleAmbiguous={toggleAmbiguous}
+          />
+          {previewed.preview.isolationMode !== 'declined' && (
+            <Button
+              size="sm"
+              className="self-start"
+              disabled={createMut.isPending || previewMut.isPending}
+              onClick={() => createMut.mutate(previewed.scope)}
+            >
+              {createMut.isPending ? 'Building clean view…' : 'Create isolated fork'}
+            </Button>
+          )}
+        </>
+      )}
+
+      {fork && request && (
+        <>
+          <ScopePreviewBox
+            fork={fork}
+            ambiguousSelected={new Set(previewed?.scope.ambiguous)}
+            onToggleAmbiguous={() => undefined}
+          />
+          <ForkOutcomeView
+            fork={fork}
+            label={request.label ?? 'Isolated fork'}
+            summary={scope.person || scope.source || 'Custom exclusion'}
+            activeThreadKey={activeThreadKey}
+            onDiscarded={(msg) => {
+              setFork(null)
+              setPreviewed(null)
+              setDiscardedNotice(msg)
+            }}
+          />
+        </>
       )}
 
       {discardedNotice && (
@@ -579,9 +633,9 @@ export function ForkCompare({
           {discardedNotice}
         </p>
       )}
-      {createMut.error && (
+      {(previewMut.error ?? createMut.error) && (
         <p role="alert" className="text-error-ink">
-          {describeError(createMut.error)}
+          {describeError(previewMut.error ?? createMut.error)}
         </p>
       )}
     </section>

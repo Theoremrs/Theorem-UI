@@ -125,12 +125,12 @@ export function IncognitoConflictNotice({ threadKey }: { threadKey: string }) {
 export function ActiveForkPill({ threadKey }: { threadKey: string }) {
   const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
   const setFork = useActiveMemoryFork((s) => s.set)
-  const setDefaultFork = useActiveMemoryFork((s) => s.setDefaultFork)
+  const setNextNewThreadFork = useActiveMemoryFork((s) => s.setNextNewThreadFork)
   if (!fork) return null
   const clearFork = () => {
     setFork(threadKey, null)
-    if (useActiveMemoryFork.getState().defaultFork?.forkId === fork.forkId) {
-      setDefaultFork(null)
+    if (useActiveMemoryFork.getState().nextNewThreadFork?.forkId === fork.forkId) {
+      setNextNewThreadFork(null)
     }
   }
   return (

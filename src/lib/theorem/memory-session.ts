@@ -10,6 +10,8 @@ export interface ActiveMemoryFork {
   readonly label: string
   readonly isolationMode: ForkIsolationMode
   readonly excludedSummary: string
+  /** When the server drops the fork; past it, a turn must not name it. */
+  readonly expiresAt: string
 }
 
 interface IncognitoState {
@@ -25,12 +27,17 @@ interface IncognitoState {
 
 interface ActiveForkState {
   byThread: Readonly<Record<string, ActiveMemoryFork>>
-  /** Fork activated from CRM (RecordPage / RecordPreview) for the current or next chat. */
-  defaultFork: ActiveMemoryFork | null
+  /** A fork chosen outside any conversation: the next new conversation takes it, once. */
+  nextNewThreadFork: ActiveMemoryFork | null
   set: (threadKey: string, fork: ActiveMemoryFork | null) => void
-  setDefaultFork: (fork: ActiveMemoryFork | null) => void
+  setNextNewThreadFork: (fork: ActiveMemoryFork | null) => void
+  /** Removes a fork wherever it is held: it was discarded or has expired. */
+  forget: (forkId: string) => void
   adopt: (from: string, to: string) => void
 }
+
+const isExpired = (fork: ActiveMemoryFork, now = Date.now()) =>
+  Date.parse(fork.expiresAt) <= now
 
 interface GenerativeModelsModeState {
   disabled: boolean
@@ -65,17 +72,25 @@ export const useIncognitoMode = create<IncognitoState>()((set) => ({
   clearAll: () => set({ byThread: {}, live: {}, conflicts: {} }),
 }))
 
-/** Per-thread and default active MemoryFork for "Try without" isolated conversations. */
+/** Per-thread active MemoryFork for "Try without" isolated conversations. */
 export const useActiveMemoryFork = create<ActiveForkState>()((set) => ({
   byThread: {},
-  defaultFork: null,
+  nextNewThreadFork: null,
   set: (threadKey, fork) =>
     set(({ byThread }) => ({
       byThread: fork
         ? { ...byThread, [threadKey]: fork }
         : omitKey(byThread, threadKey),
     })),
-  setDefaultFork: (fork) => set({ defaultFork: fork }),
+  setNextNewThreadFork: (fork) => set({ nextNewThreadFork: fork }),
+  forget: (forkId) =>
+    set(({ byThread, nextNewThreadFork }) => ({
+      byThread: Object.fromEntries(
+        Object.entries(byThread).filter(([, fork]) => fork.forkId !== forkId),
+      ),
+      nextNewThreadFork:
+        nextNewThreadFork?.forkId === forkId ? null : nextNewThreadFork,
+    })),
   adopt: (from, to) =>
     set(({ byThread }) => {
       const existing = byThread[from]
@@ -85,11 +100,17 @@ export const useActiveMemoryFork = create<ActiveForkState>()((set) => ({
     }),
 }))
 
+const isLocalThreadKey = (threadKey: string) => threadKey.startsWith('__LOCALID_')
+
+/** The fork a conversation runs under; a new conversation shows the one waiting for it. */
 export function activeForkFor(
-  state: Pick<ActiveForkState, 'byThread' | 'defaultFork'>,
+  state: Pick<ActiveForkState, 'byThread' | 'nextNewThreadFork'>,
   threadKey: string,
 ): ActiveMemoryFork | null {
-  return state.byThread[threadKey] ?? state.defaultFork
+  const fork =
+    state.byThread[threadKey] ??
+    (isLocalThreadKey(threadKey) ? state.nextNewThreadFork : null)
+  return fork && !isExpired(fork) ? fork : null
 }
 
 /** Deterministic mode: CRM tables, edits, archive, and provenance stay usable without generative models. */
@@ -282,11 +303,20 @@ export function memoryTurnOptions(
   memoryForkId?: string
   generativeModelsDisabled?: true
 } {
+  const forks = useActiveMemoryFork.getState()
   if (remoteId && remoteId !== localId) {
     useIncognitoMode.getState().adopt(localId, remoteId)
-    useActiveMemoryFork.getState().adopt(localId, remoteId)
+    forks.adopt(localId, remoteId)
+    // The fork waiting for the next new conversation goes to this one, and only this one.
+    const waiting = forks.nextNewThreadFork
+    if (waiting) {
+      forks.setNextNewThreadFork(null)
+      if (!isExpired(waiting)) forks.set(remoteId, waiting)
+    }
   }
   const key = remoteId ?? localId
+  const held = useActiveMemoryFork.getState().byThread[key]
+  if (held && isExpired(held)) forks.forget(held.forkId)
   const incognito = useIncognitoMode.getState().byThread[key] === true
   if (incognito) markIncognitoSessionLive(key)
   const fork = activeForkFor(useActiveMemoryFork.getState(), key)

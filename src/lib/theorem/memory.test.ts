@@ -383,6 +383,7 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
     label: 'Without Noor',
     isolationMode: 'strict',
     excludedSummary: '1 person excluded',
+    expiresAt: '2999-01-01T00:00:00Z',
   })
   useGenerativeModelsMode.getState().setDisabled(true)
   expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({

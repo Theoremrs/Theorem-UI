@@ -42,7 +42,7 @@ afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
   useGenerativeModelsMode.setState({ disabled: false })
-  useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
+  useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
 })
 
 test('belief-model enforces epistemic badges, calibration-only percentages, date separation, and activity grouping', () => {
@@ -430,6 +430,7 @@ test('ForkCompare previews scope, isolation badge, comparison groups, and non-li
         principalId: 'p1',
       })
     }
+    if (url.pathname === '/api/memory/v1/forks/preview') return Response.json(fork)
     if (url.pathname === '/api/memory/v1/forks') return Response.json(fork)
     if (url.pathname === '/api/memory/v1/forks/fork%3Awithout-noor/compare')
       return Response.json(comparison)
@@ -439,13 +440,19 @@ test('ForkCompare previews scope, isolation badge, comparison groups, and non-li
   const { container } = await mountWithRouter(() => (
     <ForkCompare defaultExcludePersonId="person:noor" />
   ))
-  const startBtn = [...container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('Create isolated fork'),
-  )!
-  await click(startBtn)
+  await click(
+    [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Preview',
+    )!,
+  )
   await waitFor(() => container.textContent.includes('Noor K.'))
+  await click(
+    [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Create isolated fork'),
+    )!,
+  )
+  await waitFor(() => container.textContent.includes('Lost all support'))
   expect(container.textContent).toContain('Strict isolation')
-  expect(container.textContent).toContain('Lost all support')
   expect(container.textContent).toContain('Retained independent support')
   expect(container.textContent).toContain('19 unchanged')
   expect(container.textContent).toContain(
@@ -561,7 +568,7 @@ test('M03: BeliefInspector shows Unknown on empty two-time cutoff, HistoryPanel 
   expect(partView.container.textContent).toContain('Open Commitment')
 })
 
-test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Discovery renders counterexamples/dependents, and Fork activates for chat + collects all 5 buckets', async () => {
+test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Discovery renders counterexamples/dependents', async () => {
   const decided: Array<{ path: string; body: unknown }> = []
   const items: ReviewQueueItem[] = [
     {
@@ -670,71 +677,4 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
     action: 'revert',
     revertsReceiptId: 'rcpt:edit-1',
   })
-
-  // ForkCompare opened without activeThreadKey still exposes "Use this fork in chat" and activates defaultFork!
-  await cleanup()
-  window.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(
-      input instanceof Request ? input.url : String(input),
-      'http://localhost:3000',
-    )
-    if (url.pathname === '/api/chat/v1/bootstrap') {
-      return Response.json({
-        schema: 'theorem.chat.bootstrap.v1',
-        csrfToken: 'csrf-1',
-        tenantId: 't1',
-        principalId: 'p1',
-      })
-    }
-    if (url.pathname === '/api/memory/v1/forks') {
-      return Response.json({
-        forkId: 'fork:crm-1',
-        baseGraphVersion: 4,
-        policyEpoch: 1,
-        strictIsolationVerified: true,
-        isolationMode: 'strict',
-        untraceableReasons: [],
-        scopePreview: {
-          resolvedAliases: [],
-          linkedAccounts: [],
-          coauthoredItems: 0,
-          indirectDependents: 0,
-          ambiguousMatches: [],
-        },
-        expiresAt: '2026-12-26T00:00:00Z',
-      })
-    }
-    if (url.pathname === '/api/memory/v1/forks/fork%3Acrm-1/compare') {
-      return Response.json({
-        forkId: 'fork:crm-1',
-        isolationMode: 'strict',
-        lostAllSupport: [],
-        retainedIndependentSupport: [
-          sampleAssessment({ issueKey: 'issue:retained', displayValue: 'Retained' }),
-        ],
-        changedScopeOrStrength: [],
-        newlyAppeared: [],
-        unresolved: [
-          sampleAssessment({ issueKey: 'issue:unresolved', displayValue: 'Unresolved' }),
-        ],
-        stableCount: 5,
-        disclaimer: 'Evidence comparison only.',
-      })
-    }
-    return Response.json({ appliedCount: 2, conflicts: [], newGraphVersion: 5 })
-  }) as typeof fetch
-
-  const forkView = await mountWithRouter(() => <ForkCompare />)
-  const createBtn = [...forkView.container.querySelectorAll('button')].find(
-    (b) => b.textContent?.includes('Create isolated fork'),
-  )!
-  await click(createBtn)
-  await waitFor(() =>
-    forkView.container.textContent.includes('Use this fork in chat'),
-  )
-  const useInChatBtn = [...forkView.container.querySelectorAll('button')].find(
-    (b) => b.textContent?.includes('Use this fork in chat'),
-  )!
-  await click(useInChatBtn)
-  expect(useActiveMemoryFork.getState().defaultFork?.forkId).toBe('fork:crm-1')
 })

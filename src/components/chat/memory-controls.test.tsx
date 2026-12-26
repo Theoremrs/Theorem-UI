@@ -42,7 +42,7 @@ afterEach(async () => {
   window.fetch = realFetch
   useIncognitoMode.setState({ byThread: {}, live: {}, conflicts: {} })
   useIncognitoMode.setState({ byThread: {} })
-  useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
+  useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
   useGenerativeModelsMode.setState({ disabled: false })
 })
 
@@ -75,6 +75,7 @@ test('ActiveForkPill displays active fork and clears on dismiss, and ModelsDisab
     label: 'Without Noor',
     isolationMode: 'strict',
     excludedSummary: '1 person excluded',
+    expiresAt: FUTURE,
   })
   useGenerativeModelsMode.getState().setDisabled(true)
 
@@ -127,7 +128,7 @@ test('createSendRecovery suppresses local sessionStorage persistence for Incogni
   expect(writes).toHaveLength(0)
 })
 
-test('M09: incognitoAwareStorage blocks run-input writes, clearIncognitoSession sweeps prefixed keys, and defaultFork activates turns', () => {
+test('M09: incognitoAwareStorage blocks run-input writes, and clearIncognitoSession sweeps prefixed keys', () => {
   const store = new Map<string, string>()
   const backing = {
     getItem: (k: string) => store.get(k) ?? null,
@@ -165,16 +166,10 @@ test('M09: incognitoAwareStorage blocks run-input writes, clearIncognitoSession 
   ).toBeNull()
   expect(window.sessionStorage.getItem('theorem.run-input.t-incog')).toBeNull()
   expect(window.sessionStorage.getItem('theorem.run-input.pending:')).toBeNull()
-
-  // Default fork activated from CRM applies to chat turn options.
-  useActiveMemoryFork.getState().setDefaultFork({
-    forkId: 'fork:crm',
-    label: 'Without Noor',
-    isolationMode: 'strict',
-    excludedSummary: 'person:noor',
-  })
-  expect(memoryTurnOptions('local-new', undefined).memoryForkId).toBe('fork:crm')
 })
+
+const FUTURE = '2999-01-01T00:00:00Z'
+const PAST = '2020-01-01T00:00:00Z'
 
 const closes = (seen: Array<{ method: string; url: URL }>) =>
   seen.filter((r) => r.method === 'DELETE' && r.url.pathname.includes('/incognito/'))
@@ -284,4 +279,41 @@ test('E-02: a refused turn on a thread that is still Incognito lets the person c
   expect(closes(seen)[0]!.url.pathname).toBe('/api/memory/v1/incognito/thread-4')
   expect(useIncognitoMode.getState().conflicts['thread-4']).toBeUndefined()
   expect(useIncognitoMode.getState().byThread['thread-4']).toBeUndefined()
+})
+
+const fork = (forkId: string, expiresAt = FUTURE) => ({
+  forkId,
+  label: 'Without Noor',
+  isolationMode: 'strict' as const,
+  excludedSummary: 'Noor',
+  expiresAt,
+})
+
+test('E-08: a fork opened from the CRM goes to the next new conversation only, not to every thread', () => {
+  useActiveMemoryFork.getState().setNextNewThreadFork(fork('fork:crm'))
+
+  // An existing conversation carries nothing.
+  expect(memoryTurnOptions('thread-old', 'thread-old').memoryForkId).toBeUndefined()
+  // The next new conversation takes it, and keeps it for its own turns.
+  expect(memoryTurnOptions('__LOCALID_a', 'thread-new').memoryForkId).toBe('fork:crm')
+  expect(memoryTurnOptions('thread-new', 'thread-new').memoryForkId).toBe('fork:crm')
+  // The one after that does not.
+  expect(memoryTurnOptions('__LOCALID_b', 'thread-newer').memoryForkId).toBeUndefined()
+  expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
+})
+
+test('E-08: a fork past its expiry is dropped and never sent', () => {
+  useActiveMemoryFork.getState().set('thread-x', fork('fork:old', PAST))
+  expect(memoryTurnOptions('thread-x', 'thread-x').memoryForkId).toBeUndefined()
+  expect(useActiveMemoryFork.getState().byThread['thread-x']).toBeUndefined()
+  useActiveMemoryFork.getState().setNextNewThreadFork(fork('fork:older', PAST))
+  expect(memoryTurnOptions('__LOCALID_c', 'thread-y').memoryForkId).toBeUndefined()
+})
+
+test('E-08: a fork discarded elsewhere leaves every thread that held it', () => {
+  useActiveMemoryFork.getState().set('thread-1', fork('fork:gone'))
+  useActiveMemoryFork.getState().setNextNewThreadFork(fork('fork:gone'))
+  useActiveMemoryFork.getState().forget('fork:gone')
+  expect(useActiveMemoryFork.getState().byThread['thread-1']).toBeUndefined()
+  expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
 })
