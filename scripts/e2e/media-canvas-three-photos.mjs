@@ -1717,6 +1717,8 @@ try {
 
   // 14g. A picture not made yet can be removed: the wire is disconnected, and it is never sent.
   //      The block that will make it is added through the patch tool; the removal is the UI.
+  // The page was left blank for the reopen step: open the canvas so the tool can be called.
+  await page.goto(smallUrl, { waitUntil: 'domcontentloaded' })
   const beforeMaker = (await callPatchTool(page, { action: 'get', patch_id: smallPatchId }))?.view
   const makerUi = beforeMaker?.patch?.nodes?.find((n) => n.id === smallEditId)?.ui ?? { x: 400, y: 0 }
   await callPatchTool(page, {
