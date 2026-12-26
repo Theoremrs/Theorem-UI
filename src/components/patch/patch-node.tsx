@@ -231,6 +231,7 @@ export function NameUnder({
   title,
   mark,
   inside = false,
+  interactive = true,
 }: {
   node: Node
   /** The kind's title, which the given name is made from. */
@@ -238,6 +239,8 @@ export function NameUnder({
   mark?: Mark
   /** Written in the node's own text, under its title, instead of under the tile. */
   inside?: boolean
+  /** Disable inline rename button when zoomed out to distant/overview tiers. */
+  interactive?: boolean
 }) {
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
@@ -285,11 +288,11 @@ export function NameUnder({
             }
           }}
         />
-      ) : (
+      ) : interactive ? (
         <button
           type="button"
           title="Double-click to rename"
-          className="td-name nodrag inline-flex min-h-8 items-center py-1"
+          className="td-name nodrag inline-flex min-h-9 items-center py-1"
           onDoubleClick={(event) => {
             event.stopPropagation()
             setRenaming(true)
@@ -303,6 +306,8 @@ export function NameUnder({
         >
           {name}
         </button>
+      ) : (
+        <span className="td-name">{name}</span>
       )}
       {saying && (
         <span
@@ -446,6 +451,7 @@ function InputFace({
         <InputSurface
           nodeId={node.id}
           items={items}
+          zoomTier={zoomTier}
           onChange={(next) => setParam(held, next)}
           onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
           onLeave={actions ? () => actions.select(node.id) : undefined}
@@ -483,7 +489,11 @@ function InputFace({
         named={false}
       />
       <AddAfter nodeId={node.id} />
-      <NameUnder node={node} title={spec.title} />
+      <NameUnder
+        node={node}
+        title={spec.title}
+        interactive={zoomTier === 'working' || zoomTier === 'focused'}
+      />
     </div>
   )
 }
@@ -749,6 +759,7 @@ function StepFace({
                 : look.mark
             }
             inside
+            interactive={zoomTier === 'working' || zoomTier === 'focused'}
           />
         </div>
         <div className="td-flags">
@@ -769,7 +780,8 @@ function StepFace({
             <SettingsMark node={node} open={open} className="td-quiet" />
           )}
         </div>
-        {works &&
+        {(zoomTier === 'working' || zoomTier === 'focused') &&
+          works &&
           !isCompare &&
           (running ? (
             <button

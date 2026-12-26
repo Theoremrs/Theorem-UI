@@ -159,7 +159,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           <button
             type="button"
             onClick={() => void store.getState().run(ownerId)}
-            className="nodrag inline-flex min-h-8 items-center rounded px-3.5 text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            className="nodrag inline-flex min-h-9 items-center rounded px-3.5 text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           >
             Update
           </button>

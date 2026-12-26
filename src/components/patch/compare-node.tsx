@@ -200,7 +200,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'slider'}
           data-checked={viewMode === 'slider' ? '' : undefined}
-          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('slider')}
         >
           <SplitSquareHorizontal aria-hidden="true" className="size-3" />
@@ -210,7 +210,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'side_by_side'}
           data-checked={viewMode === 'side_by_side' ? '' : undefined}
-          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('side_by_side')}
         >
           <Columns2 aria-hidden="true" className="size-3" />
@@ -220,7 +220,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'toggle'}
           data-checked={viewMode === 'toggle' ? '' : undefined}
-          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
+          className="min-h-9 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('toggle')}
         >
           <Layers aria-hidden="true" className="size-3" />
@@ -278,7 +278,7 @@ export function CompareFace({
               }}
               aria-label="Comparison split position"
               getAriaValueText={(val) => `${val}% ${first.label}`}
-              className="[&_[data-slot=slider-thumb]]:size-8"
+              className="[&_[data-slot=slider-thumb]]:size-9 [&_[data-slot=slider-thumb]]:min-h-9 [&_[data-slot=slider-thumb]]:min-w-9"
             />
           </div>
         </div>
@@ -306,7 +306,7 @@ export function CompareFace({
             type="button"
             size="xs"
             variant="outline"
-            className="min-h-7 w-full text-xs"
+            className="min-h-9 w-full text-xs"
             onClick={() =>
               setToggleIndex((idx) => (idx + 1) % candidates.length)
             }
@@ -357,7 +357,7 @@ export function CompareFace({
               variant={active ? 'default' : 'outline'}
               aria-label={`Select ${candidate.label}`}
               aria-pressed={active}
-              className="min-h-8 gap-1.5 px-3.5 text-xs"
+              className="min-h-9 gap-1.5 px-3.5 text-xs"
               onClick={() => selectWinner(candidate.index)}
             >
               {active && <Check aria-hidden="true" className="size-3" />}
@@ -372,7 +372,7 @@ export function CompareFace({
           type="button"
           size="xs"
           variant="outline"
-          className="min-h-8 w-full justify-center gap-1.5 px-3.5 text-xs"
+          className="min-h-9 w-full justify-center gap-1.5 px-3.5 text-xs"
           onClick={() => actions.addAfter(node.id)}
         >
           Continue from selected

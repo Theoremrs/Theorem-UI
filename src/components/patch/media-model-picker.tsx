@@ -263,7 +263,7 @@ function MediaModelPickerContent({
           data-slot="media-model-trigger"
           aria-label={`${label}: ${selected.name}`}
           className={cn(
-            'flex min-h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-separator bg-sheet px-3.5 py-1.5 text-left text-xs text-ink outline-none hover:bg-hover focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-focus',
+            'flex min-h-9 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-separator bg-sheet px-3.5 py-1.5 text-left text-xs text-ink outline-none hover:bg-hover focus-visible:border-focus focus-visible:outline-2 focus-visible:outline-focus',
             exceedsRefs && 'border-warning',
           )}
         >

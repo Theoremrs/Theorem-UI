@@ -457,7 +457,7 @@ function SortableThumbCard({
           aria-label={`Reorder ${entry.displayName} (position ${index + 1})`}
           title="Drag or press Space and arrows to reorder"
           style={{ WebkitUserSelect: 'none' }}
-          className="nodrag absolute top-0.5 left-0.5 inline-flex size-8 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
+          className="nodrag absolute top-0.5 left-0.5 inline-flex size-9 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
           {...attributes}
           {...listeners}
         >
@@ -468,7 +468,7 @@ function SortableThumbCard({
           aria-label={`Remove ${entry.displayName}`}
           title={`Remove ${entry.displayName} from this block`}
           onClick={onRemove}
-          className="nodrag absolute top-0.5 right-0.5 inline-flex size-8 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+          className="nodrag absolute top-0.5 right-0.5 inline-flex size-9 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
         >
           <X aria-hidden="true" className="size-3.5" />
         </button>
@@ -500,7 +500,7 @@ function SortableThumbCard({
             aria-label={`Make ${entry.displayName} the original`}
             title="Make original"
             onClick={onPromote}
-            className="min-h-8 w-full justify-start gap-1 px-2 text-[10.5px] text-ink-muted hover:text-ink"
+            className="min-h-9 w-full justify-start gap-1 px-2 text-[10.5px] text-ink-muted hover:text-ink"
           >
             <ArrowUpLeft aria-hidden="true" className="size-3 shrink-0" />
             Make original
@@ -656,7 +656,7 @@ export function ImageRoleEditor({
   return (
     <div
       data-slot="image-role-editor"
-      className="nodrag nowheel td-part flex flex-col gap-2 px-3 py-2.5"
+      className="nodrag nowheel td-part flex flex-col gap-2 px-4 py-2.5"
     >
       <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
         <span className="font-medium text-ink">
@@ -742,7 +742,7 @@ export function ImageRoleEditor({
                 type="button"
                 size="xs"
                 variant="ghost"
-                className="min-h-6 px-2 text-[10.5px] text-ink-muted hover:text-ink"
+                className="min-h-9 px-2 text-[10.5px] text-ink-muted hover:text-ink"
                 onClick={restoreAll}
               >
                 Restore all
@@ -785,7 +785,7 @@ export function ImageRoleEditor({
                   size="xs"
                   variant="ghost"
                   aria-label={`Restore ${entry.displayName}`}
-                  className="min-h-7 shrink-0 gap-1 px-2 text-[10.5px]"
+                  className="min-h-9 shrink-0 gap-1 px-2 text-[10.5px]"
                   onClick={() => restoreImage(entry)}
                 >
                   <RotateCcw aria-hidden="true" className="size-3" />
@@ -815,7 +815,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'combined'}
               data-checked={mode === 'combined' ? '' : undefined}
-              className="min-h-8 min-w-0 flex-1 truncate px-2 text-[11px]"
+              className="min-h-9 min-w-0 flex-1 truncate px-2 text-[11px]"
               onClick={() => setMode('combined')}
             >
               Combine together
@@ -824,7 +824,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'batch'}
               data-checked={mode === 'batch' ? '' : undefined}
-              className="min-h-8 min-w-0 flex-1 truncate px-2 text-[11px]"
+              className="min-h-9 min-w-0 flex-1 truncate px-2 text-[11px]"
               onClick={() => setMode('batch')}
             >
               Edit independently

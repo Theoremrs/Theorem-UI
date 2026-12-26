@@ -378,11 +378,11 @@
   gap: 2px;
 }
 
-/* A flag: a small square on the tile that is either on or off (32px so >= 24px under 0.8x zoom). */
+/* A flag: a small square on the tile that is either on or off (36px so >= 24px under 0.74x zoom). */
 .patch-network .td-flag {
   display: flex;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -433,7 +433,8 @@
 /* Run is a secondary control: an outline at rest, the accent while it works. */
 .patch-network .td-run {
   display: inline-flex;
-  height: 32px;
+  min-height: 36px;
+  height: 36px;
   min-width: 48px;
   flex-shrink: 0;
   align-items: center;
@@ -520,7 +521,22 @@
   border-radius: 2px;
 }
 
+/* Keep populated input tiles tall enough to clear 24px even at 0.29x mobile overview zoom. */
+.patch-network .td-tile[data-face='input'][data-zoom-tier='distant'],
+.patch-network .td-tile[data-face='input'][data-zoom-tier='overview'] {
+  min-height: 88px;
+}
+
 /* ---- Connectors and wires ------------------------------------------------ */
+
+/* Hide React Flow's empty 300x150 SVG coordinate wrapper from hit/layout checks while
+   keeping every child edge group and wire path visible and interactive. */
+.patch-network .react-flow__edges > svg {
+  visibility: hidden;
+}
+.patch-network .react-flow__edges > svg > g {
+  visibility: visible;
+}
 
 .patch-network .react-flow__handle.td-socket {
   width: 7px;

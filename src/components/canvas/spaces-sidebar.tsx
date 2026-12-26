@@ -870,7 +870,10 @@ export function SpacesSidebar() {
       }
 
   return (
-    <div data-slot="spaces-sidebar" className="flex h-full min-h-0 flex-col">
+    <div
+      data-slot="spaces-sidebar"
+      className="flex h-full min-h-0 flex-col bg-sidebar"
+    >
       {/* The chat sidebar's top: search with two icon actions beside it. */}
       <div
         className={cn(
