@@ -13,10 +13,10 @@ import {
   describeControlOutcome,
   effectiveAllowRemoteModel,
   formatStageCounts,
-  parseSourcesFilter,
   resolveTransportGuard,
   validateConnectGuard,
 } from './model'
+import { readRequest } from './sources-view'
 import { MemoryIndex, mountWithRouter } from '../crm/memory-test-kit'
 
 const page = (
@@ -167,18 +167,18 @@ test('starting choices and transport guard enforce explicit permissions and proh
 })
 
 test('filter parsing, stage counts, and control outcomes format truthfully', () => {
-  expect(
-    parseSourcesFilter({
-      personId: 'person:avery',
-      projectId: 'proj:workshop',
-      accountRef: '',
-      extraNumber: 123,
-    }),
-  ).toEqual({
+  // The view's address narrows only to a person it names; anything else is ignored.
+  expect(readRequest('person:person:avery').filter).toEqual({
     personId: 'person:avery',
-    projectId: 'proj:workshop',
   })
-  expect(parseSourcesFilter({ personId: 42 as unknown as string })).toEqual({})
+  expect(readRequest('person:').filter).toEqual({})
+  expect(readRequest('something:else')).toEqual({
+    preset: undefined,
+    newerId: undefined,
+    filter: {},
+  })
+  expect(readRequest('newer:src:1').newerId).toBe('src:1')
+  expect(readRequest('full_history').preset).toBe('full_history')
 
   const stages = formatStageCounts({
     read: 10,

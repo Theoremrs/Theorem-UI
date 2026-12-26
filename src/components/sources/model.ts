@@ -5,7 +5,6 @@ import type {
   SourceControlCommand,
   SourceControlResponse,
   SourceGrants,
-  SourceListFilter,
   SourceStageCounts,
   StartingPreset,
 } from '@/lib/theorem/memory'
@@ -221,23 +220,6 @@ export function validateConnectGuard(input: {
     }
   }
   return { blocked: false }
-}
-
-export function parseSourcesFilter(
-  search: Record<string, unknown>,
-): SourceListFilter {
-  const pick = (key: string) => {
-    const raw = search[key]
-    return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
-  }
-  const personId = pick('personId')
-  const projectId = pick('projectId')
-  const accountRef = pick('accountRef')
-  return {
-    ...(personId ? { personId } : {}),
-    ...(projectId ? { projectId } : {}),
-    ...(accountRef ? { accountRef } : {}),
-  }
 }
 
 export interface StageCountDisplay {

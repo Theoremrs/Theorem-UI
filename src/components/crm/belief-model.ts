@@ -363,20 +363,6 @@ export function describeDraftsAffected(draftCount: number): string {
     : `Saved. ${draftCount} unsent drafts used the old value.`
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
-
-/** An ISO timestamp as the value of a datetime-local input, in the person's time zone. */
-export function isoToLocalInput(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-/** The value of a datetime-local input as an ISO timestamp; empty when it is not a time. */
-export function localInputToIso(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
-}
 
 /** Names the time the inspector is showing, so a past answer is never mistaken for today's. */
 export function describeCutoff(validOn: string, knownAt: string): string {
