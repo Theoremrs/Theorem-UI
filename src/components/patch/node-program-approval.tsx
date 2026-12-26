@@ -99,7 +99,7 @@ export function NodeProgramApproval({
   const [startedRunId, setStartedRunId] = useState<string | undefined>()
   const [grantOpen, setGrantOpen] = useState(false)
   const adoptError = usePatch((state) => state.adoptErrors[patchNodeId])
-  const followed = useProgramRun(pending)
+  const followed = useProgramRun(pending, true)
   const { saved, result, status } = followed
   const runId = followed.runId ?? startedRunId
 
@@ -308,6 +308,11 @@ export function NodeProgramApproval({
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
   }
+  // A run that did not finish is let go, then the block asks again.
+  const tryAgain = () => {
+    dismiss()
+    void store.getState().run(patchNodeId)
+  }
 
   return (
     <div
@@ -511,15 +516,25 @@ export function NodeProgramApproval({
                   result.data?.settlement?.code ??
                   `The run ended ${status}.`}
               </p>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="min-h-7 self-start"
-                onClick={dismiss}
-              >
-                Dismiss
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  className="min-h-7"
+                  onClick={tryAgain}
+                >
+                  Try again
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="min-h-7"
+                  onClick={dismiss}
+                >
+                  Dismiss
+                </Button>
+              </div>
             </div>
           )}
 

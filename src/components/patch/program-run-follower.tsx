@@ -12,19 +12,21 @@ import {
   runPointer,
   runResult,
 } from '@/lib/program/api'
-import { isLiveRun } from '@/lib/program/media-contracts'
+import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
 
 const POLL_MS = 1200
 
 /**
  * The run a pending entry is about, and what the host says of it. A request not yet
  * approved has no run; anything past approval falls back to the program's last run.
+ * The program itself is read for the quote a card shows (`quote`), or to find that run.
  */
-export function useProgramRun(pending: PendingProgramRun) {
+export function useProgramRun(pending: PendingProgramRun, quote: boolean) {
   const asking = pending.state === 'awaiting_approval' && !pending.runId
   const saved = useQuery({
     queryKey: programKeys.load(pending.nodeId),
     queryFn: () => loadProgram(pending.nodeId),
+    enabled: quote || !asking,
     retry: false,
   })
   const runId = pending.runId ?? (asking ? undefined : runPointer(saved.data))
@@ -47,14 +49,20 @@ function ProgramRunFollower({
   pending: PendingProgramRun
 }) {
   const store = usePatchStore()
-  const { runId, result, status } = useProgramRun(pending)
+  const { runId, result, status } = useProgramRun(pending, false)
   const tried = useRef<string | undefined>(undefined)
 
   // Keep the stored entry in step with the run, so a reload picks it back up.
   useEffect(() => {
     if (!runId) return
     const next: PendingProgramRun['state'] | undefined =
-      status === 'parked' ? 'parked' : isLiveRun(status) ? 'running' : undefined
+      status === 'parked'
+        ? 'parked'
+        : isLiveRun(status)
+          ? 'running'
+          : isFailedRun(status)
+            ? 'failed'
+            : undefined
     if (next && (pending.state !== next || pending.runId !== runId))
       store.getState().setPendingProgram(nodeId, {
         ...pending,

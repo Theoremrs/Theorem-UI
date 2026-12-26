@@ -94,6 +94,7 @@ import { PatchEdge } from './patch-edge'
 import type { PatchFlowEdge } from './patch-edge'
 import { PatchNode } from './patch-node'
 import { ProgramRunFollowers } from './program-run-follower'
+import { hasRunGoing } from './run-control'
 import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
@@ -1026,7 +1027,8 @@ function Canvas({
             .filter((wire) => wire.from.node === nodeId)
             .map((wire) => wire.to.node),
         )
-        for (const next of fed) void state.run(next)
+        for (const next of fed)
+          if (!hasRunGoing(state, next)) void state.run(next)
       },
     }),
     [addHeld, edit, nodes, placeList, specFor, store, toFlow],
@@ -1106,7 +1108,7 @@ function Canvas({
             )
             // An input does nothing itself: send it on to what it feeds.
             if (node && heldOf(node)) actions.runAfter(nodeId)
-            else void state.run(nodeId)
+            else if (!hasRunGoing(state, nodeId)) void state.run(nodeId)
           }
           return
         }

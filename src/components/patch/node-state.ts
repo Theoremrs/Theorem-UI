@@ -39,6 +39,13 @@ function pendingProgramLook(
       outputs,
     }
   }
+  if (pending.state === 'failed') {
+    return {
+      mark: 'failed',
+      message: 'The image run did not finish.',
+      outputs,
+    }
+  }
   if (pending.state === 'parked') {
     return {
       mark: 'parked',

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { savePersistedViewport, useScopedCanvasViews } from '@/lib/canvas/scoped-views'
@@ -60,9 +61,11 @@ async function mount(before?: (store: PatchStore) => void) {
   await store.getState().loadCatalog()
   before?.(store)
   const view = await render(
-    <div style={{ width: 1200, height: 700 }}>
-      <PatchCanvas store={store} />
-    </div>,
+    <QueryClientProvider client={new QueryClient()}>
+      <div style={{ width: 1200, height: 700 }}>
+        <PatchCanvas store={store} />
+      </div>
+    </QueryClientProvider>,
   )
   const nodeEl = (id: string) =>
     view.container.querySelector(
@@ -627,4 +630,31 @@ describe('patch canvas', () => {
       expect(shown.length).toBeGreaterThan(0)
     },
   )
+
+  test('a block with a started media run says Cancel, not Run, and a failed one offers Run again', async () => {
+    const pending = {
+      kind: 'program_run' as const,
+      partId: null,
+      nodeId: 'saved-1',
+      programId: 'content-1',
+      name: 'Generate',
+      state: 'running' as const,
+      proposalId: null,
+      runId: 'run-1',
+      outputs: [],
+      effects: [],
+    }
+    const { nodeEl, store } = await mount((held) =>
+      held.getState().setPendingProgram('g', pending),
+    )
+    const tile = nodeEl('g')!
+    expect(buttonsIn(tile.querySelector('.td-body'))).toContain('Cancel')
+    expect(buttonsIn(tile.querySelector('.td-body'))).not.toContain('Run')
+    await act(async () =>
+      store.getState().setPendingProgram('g', { ...pending, state: 'failed' }),
+    )
+    expect(buttonsIn(nodeEl('g')!.querySelector('.td-body'))).not.toContain(
+      'Cancel',
+    )
+  })
 })

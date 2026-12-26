@@ -32,7 +32,12 @@ import type {
   PendingProgramRun,
   RunView,
 } from './types'
-import { produced, readPendingProgramRun, REFUSAL } from './types'
+import {
+  isLiveProgramRun,
+  produced,
+  readPendingProgramRun,
+  REFUSAL,
+} from './types'
 
 type Action = { forward: Array<PatchEdit>; backward: Array<PatchEdit> }
 
@@ -600,6 +605,12 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         lastRun[settled.node_id] = settled
         const pendingProgram = readPendingProgramRun(settled.detail)
         if (pendingProgram) {
+          // A started run is not replaced by a new request: it is still paid for.
+          if (
+            isLiveProgramRun(pendingPrograms[settled.node_id]) &&
+            pendingProgram.state === 'awaiting_approval'
+          )
+            continue
           pendingPrograms[settled.node_id] = {
             ...pendingProgram,
             ...(track.nodeId !== settled.node_id
@@ -1098,6 +1109,8 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const { patchId } = get()
         if (!patchId || disposed || get().loading || !get().confirmed)
           return undefined
+        // A block with a started run is waiting on it: running again would pay twice.
+        if (isLiveProgramRun(get().pendingPrograms[nodeId])) return undefined
         // A run computes what the host holds, so it waits for edits to land first.
         try {
           await get().waitForSave()
@@ -1153,11 +1166,18 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const next = { ...get().pendingPrograms }
         if (pending) next[nodeId] = pending
         else delete next[nodeId]
+        const stale = get().lastRun[nodeId]
         set({
           pendingPrograms: next,
           ...(pending
             ? {}
-            : { adoptErrors: without(get().adoptErrors, nodeId) }),
+            : {
+                adoptErrors: without(get().adoptErrors, nodeId),
+                // What it said ("Approve this image run") goes with the request.
+                ...(stale && readPendingProgramRun(stale.detail)
+                  ? { lastRun: without(get().lastRun, nodeId) }
+                  : {}),
+              }),
         })
       },
 

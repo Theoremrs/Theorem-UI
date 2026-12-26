@@ -17,7 +17,8 @@ import {
   SlidersHorizontal,
   Square,
 } from 'lucide-react'
-import { useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useContext, useState } from 'react'
 import { useStore } from 'zustand'
 import { Badge } from '@/components/coss/badge'
 import {
@@ -36,6 +37,7 @@ import { nodeName } from '@/lib/patch/look'
 import type { PatchStore } from '@/lib/patch/store'
 import { cn } from '@/lib/utils'
 import { canvasMark, doesWork, nodeLook, runTargets } from './node-state'
+import { cancelBlockRun, hasRunGoing } from './run-control'
 import type { Mark } from './node-state'
 
 type BadgeTone = 'secondary' | 'info' | 'success' | 'warning' | 'error'
@@ -112,6 +114,7 @@ export function CanvasContextHeader({
     state.store === store ? state.selected : [],
   )
 
+  const queryClient = useContext(QueryClientContext)
   const patchId = patch?.id
   const viewId = `patch-view:${patchId ?? ''}`
   const drawn = useScopedCanvasViews((views) => viewId in views.views)
@@ -281,18 +284,34 @@ export function CanvasContextHeader({
             </p>
           )}
           <div className="flex flex-wrap items-center gap-1.5">
-            {singleSelected && (
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
-                onClick={() => void store.getState().run(singleSelected.id)}
-              >
-                <Play aria-hidden="true" className="size-3" />
-                Run through block
-              </Button>
-            )}
+            {singleSelected &&
+              (hasRunGoing(
+                { running: runningMap, pendingPrograms },
+                singleSelected.id,
+              ) ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="destructive"
+                  className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+                  onClick={() =>
+                    void cancelBlockRun(store, singleSelected.id, queryClient)
+                  }
+                >
+                  Cancel run
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+                  onClick={() => void store.getState().run(singleSelected.id)}
+                >
+                  <Play aria-hidden="true" className="size-3" />
+                  Run through block
+                </Button>
+              ))}
             {singleSelected && tools?.openInspector && (
               <Button
                 type="button"

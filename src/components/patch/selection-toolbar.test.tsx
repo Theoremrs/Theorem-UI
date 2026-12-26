@@ -100,4 +100,57 @@ describe('MG-P2-01: screen-space SelectionToolbar & BlockInspector', () => {
       .view?.patch.nodes.find((n) => n.op === 'compare')
     expect(compareNode).toBeDefined()
   })
+
+  test.each(['started', 'running', 'parked'] as const)(
+    'a block with a %s media run offers Cancel and no Run or Rerun',
+    async (state) => {
+      const host = createLocalHost({ delayMs: 0 })
+      host.seed(PATCH)
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-sel')
+      const pending = {
+        kind: 'program_run' as const,
+        partId: null,
+        nodeId: 'saved',
+        programId: 'content',
+        name: 'Cabin art',
+        state,
+        proposalId: null,
+        runId: 'run-1',
+        outputs: [],
+        effects: [],
+      }
+      store.getState().setPendingProgram('gen', pending)
+      const { container } = await render(
+        <PatchStoreContext.Provider value={store}>
+          <SelectionToolbar
+            selectedIds={['gen']}
+            inspectorOpen={false}
+            onToggleInspector={() => {}}
+            onDuplicate={() => {}}
+            onBranchOutput={() => {}}
+            onCombineOrCompare={() => {}}
+          />
+        </PatchStoreContext.Provider>,
+      )
+      const names = [...container.querySelectorAll('button')].map(
+        (b) => b.getAttribute('aria-label') ?? b.textContent.trim(),
+      )
+      expect(names).toContain('Cancel run')
+      expect(names).not.toContain('Rerun')
+      expect(names.some((name) => name.startsWith('Run through'))).toBe(false)
+
+      // Waiting for approval is not a run: Run stays on offer.
+      store
+        .getState()
+        .setPendingProgram('gen', { ...pending, state: 'awaiting_approval', runId: null })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const after = [...container.querySelectorAll('button')].map(
+        (b) => b.getAttribute('aria-label') ?? b.textContent.trim(),
+      )
+      expect(after).toContain('Rerun')
+      expect(after).not.toContain('Cancel run')
+    },
+  )
 })

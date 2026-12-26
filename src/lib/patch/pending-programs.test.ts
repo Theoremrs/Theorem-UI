@@ -178,3 +178,96 @@ describe('U2: adopting the same run twice at once is one adoption', () => {
     ).toHaveLength(2)
   })
 })
+
+const AWAITING_DETAIL = {
+  kind: 'program_run',
+  type: 'program_run',
+  partId: null,
+  nodeId: 'saved-new',
+  programId: 'content-new',
+  name: 'Edit image',
+  state: 'awaiting_approval',
+  proposalId: 'prop-new',
+  runId: null,
+  outputs: [],
+  effects: [],
+}
+
+/** A host whose run of `node` files the request above, as the engine does. */
+function askingHost(node = 'edit') {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(PATCH)
+  const runs: Array<PatchRequest> = []
+  const send = async (request: PatchRequest): Promise<PatchResponse> => {
+    if (request.action === 'run') {
+      runs.push(request)
+      return {
+        result: 'run',
+        run: {
+          run_id: `patch-run-${runs.length}`,
+          patch_id: 'p-pending',
+          done: true,
+          last_seq: 1,
+          events: [
+            {
+              seq: 1,
+              node_id: node,
+              phase: 'failed',
+              settled: {
+                node_id: node,
+                state: 'failed',
+                message: 'Approve this image run to continue.',
+                elapsed_ms: 1,
+                detail: AWAITING_DETAIL,
+              },
+            },
+          ],
+        },
+      }
+    }
+    return host.send(request)
+  }
+  return { host, send, runs }
+}
+
+describe('U4: run, rerun, retry', () => {
+  test('a block with a started run is not run again; an unapproved request is', async () => {
+    const { runs, send } = askingHost()
+    const { store } = await open(send)
+    store.getState().setPendingProgram('edit', pendingRun('running', 'run-9'))
+    expect(await store.getState().run('edit', 'target')).toBeUndefined()
+    expect(runs).toHaveLength(0)
+
+    store.getState().setPendingProgram('edit', pendingRun('awaiting_approval', null))
+    expect(await store.getState().run('edit')).toBeDefined()
+    expect(runs).toHaveLength(1)
+  })
+
+  test('running a block downstream does not replace a started run with a new request', async () => {
+    const { send } = askingHost()
+    const { store } = await open(send)
+    store.getState().setPendingProgram('edit', pendingRun('running', 'run-9'))
+    await store.getState().run('downstream')
+    expect(store.getState().pendingPrograms.edit?.runId).toBe('run-9')
+  })
+
+  test('a failed run is replaced by the new request a retry files', async () => {
+    const { send } = askingHost()
+    const { store } = await open(send)
+    store.getState().setPendingProgram('edit', pendingRun('failed', 'run-9'))
+    await store.getState().run('edit')
+    expect(store.getState().pendingPrograms.edit?.state).toBe('awaiting_approval')
+    expect(store.getState().pendingPrograms.edit?.proposalId).toBe('prop-new')
+  })
+
+  test('after Dismiss the block no longer reads Awaiting approval', async () => {
+    const { send } = askingHost()
+    const { store } = await open(send)
+    await store.getState().run('edit')
+    expect(store.getState().pendingPrograms.edit?.state).toBe('awaiting_approval')
+    expect(store.getState().lastRun.edit).toBeDefined()
+    store.getState().setPendingProgram('edit', undefined)
+    expect(store.getState().pendingPrograms.edit).toBeUndefined()
+    expect(store.getState().lastRun.edit).toBeUndefined()
+  })
+})

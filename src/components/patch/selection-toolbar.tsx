@@ -21,7 +21,10 @@ import {
   TooltipTrigger,
 } from '@/components/coss/tooltip'
 import { Button } from '@/components/ui/button'
+import { QueryClientContext } from '@tanstack/react-query'
+import { useContext } from 'react'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
+import { cancelBlockRun, hasRunGoing } from './run-control'
 import { resultItems } from '@/lib/patch/result'
 
 export function SelectionToolbar({
@@ -41,6 +44,9 @@ export function SelectionToolbar({
 }) {
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
+  const running = usePatch((current) => current.running)
+  const pendingPrograms = usePatch((current) => current.pendingPrograms)
+  const queryClient = useContext(QueryClientContext)
   const statusMap = usePatch((state) => state.view?.status)
 
   if (!patch || selectedIds.length === 0) return null
@@ -55,10 +61,16 @@ export function SelectionToolbar({
   const bypassed = selectedNodes.every((node) => node.disabled === true)
   const hasOutput = single && Boolean(resultItems(statusMap?.[primary.id]))
 
+  const going = selectedNodes.filter((node) =>
+    hasRunGoing({ running, pendingPrograms }, node.id),
+  )
   const runSelected = (force: 'none' | 'target') => {
-    for (const node of selectedNodes) {
-      void store.getState().run(node.id, force)
-    }
+    for (const node of selectedNodes)
+      if (!hasRunGoing(store.getState(), node.id))
+        void store.getState().run(node.id, force)
+  }
+  const cancelSelected = () => {
+    for (const node of going) void cancelBlockRun(store, node.id, queryClient)
   }
 
   const toggleBypass = () => {
@@ -81,42 +93,61 @@ export function SelectionToolbar({
         className="items-center gap-1 rounded-lg border-separator bg-raised/95 px-1.5 py-1 shadow-lg backdrop-blur-xs"
       >
         <ToolbarGroup aria-label="Execution">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="default"
-                  className="min-h-8 gap-1.5 px-3.5 text-xs"
-                  onClick={() => runSelected('none')}
-                />
-              }
+          {going.length > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              className="min-h-8 gap-1.5 px-3.5 text-xs"
+              onClick={cancelSelected}
             >
-              <Play aria-hidden="true" className="size-3.5" />
-              Run through block
-            </TooltipTrigger>
-            <TooltipPopup>Run this block and stale inputs (⌘Enter)</TooltipPopup>
-          </Tooltip>
+              Cancel run
+            </Button>
+          )}
+          {going.length < selectedNodes.length && (
+            <>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="default"
+                      className="min-h-8 gap-1.5 px-3.5 text-xs"
+                      onClick={() => runSelected('none')}
+                    />
+                  }
+                >
+                  <Play aria-hidden="true" className="size-3.5" />
+                  Run through block
+                </TooltipTrigger>
+                <TooltipPopup>
+                  Run this block and stale inputs (⌘Enter)
+                </TooltipPopup>
+              </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  aria-label="Rerun"
-                  className="min-h-8 gap-1.5 px-3.5 text-xs"
-                  onClick={() => runSelected('target')}
-                />
-              }
-            >
-              <RotateCcw aria-hidden="true" className="size-3.5" />
-              Rerun
-            </TooltipTrigger>
-            <TooltipPopup>Generate a fresh output for this block</TooltipPopup>
-          </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      aria-label="Rerun"
+                      className="min-h-8 gap-1.5 px-3.5 text-xs"
+                      onClick={() => runSelected('target')}
+                    />
+                  }
+                >
+                  <RotateCcw aria-hidden="true" className="size-3.5" />
+                  Rerun
+                </TooltipTrigger>
+                <TooltipPopup>
+                  Generate a fresh output for this block
+                </TooltipPopup>
+              </Tooltip>
+            </>
+          )}
         </ToolbarGroup>
 
         <ToolbarSeparator orientation="vertical" />
@@ -177,7 +208,9 @@ export function SelectionToolbar({
                 <GitBranch aria-hidden="true" className="size-3.5" />
                 Branch
               </TooltipTrigger>
-              <TooltipPopup>Branch from output as a new input block</TooltipPopup>
+              <TooltipPopup>
+                Branch from output as a new input block
+              </TooltipPopup>
             </Tooltip>
           )}
 

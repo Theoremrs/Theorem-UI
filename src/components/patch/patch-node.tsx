@@ -17,7 +17,8 @@ import {
 } from '@xyflow/react'
 import type { NodeProps, Node as FlowNode } from '@xyflow/react'
 import { Eye, Plus, Power, SlidersHorizontal } from 'lucide-react'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
+import { memo, useContext, useEffect, useMemo, useState } from 'react'
 import { isEditableFocusTarget } from '@/components/canvas-host/shared-canvas-host'
 import { Badge } from '@/components/coss/badge'
 import { assetUrl } from '@/lib/patch/assets'
@@ -69,6 +70,7 @@ import { InputSurface } from './input-surface'
 import { ModelStand } from './model-stand'
 import { PartStand } from './part-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
+import { cancelBlockRun, useRunGoing } from './run-control'
 import type { Mark } from './node-state'
 import { NodeProgramApproval } from './node-program-approval'
 import { ParamControl } from './param-widgets'
@@ -551,6 +553,8 @@ function StepFace({
   const lastRun = usePatch((state) => state.lastRun[nodeId])
   const pendingProgram = usePatch((state) => state.pendingPrograms[nodeId])
   const running = usePatch((state) => nodeId in state.running)
+  const runGoing = useRunGoing(nodeId)
+  const queryClient = useContext(QueryClientContext)
   const diagnostics = usePatch((state) => state.view?.diagnostics)
   const wiring = useConnection((connection) => connection.inProgress)
   const wiringFromNode = useConnection((connection) => connection.fromNode?.id)
@@ -783,14 +787,16 @@ function StepFace({
         {(zoomTier === 'working' || zoomTier === 'focused') &&
           works &&
           !isCompare &&
-          (running ? (
+          (runGoing ? (
             <button
               type="button"
-              onClick={() => void store.getState().cancel(nodeId)}
+              onClick={() =>
+                void cancelBlockRun(store, nodeId, queryClient)
+              }
               data-running=""
               className="td-run nodrag"
             >
-              Stop
+              {running ? 'Stop' : 'Cancel'}
             </button>
           ) : (
             <button

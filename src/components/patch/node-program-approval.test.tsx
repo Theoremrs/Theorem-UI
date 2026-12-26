@@ -221,6 +221,45 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
     expect(fake.at('POST', '/api/environment/v1/program-runs')).toHaveLength(0)
   })
 
+  test.each(['failed', 'cancelled'])(
+    'a %s run offers Try again beside Dismiss, and Try again lets go of it and asks again',
+    async (status) => {
+      fake = installMediaFake({
+        routes: {
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          run_result: () => ({
+            run_id: 'run-bad',
+            program_id: 'prog-content-1',
+            status,
+            outputs: [],
+            effects: [],
+            settlement: { message: 'The provider refused.' },
+          }),
+        },
+      })
+      const { container, host, store } = await mountApproval({
+        ...AWAITING_PENDING,
+        state: 'started',
+        proposalId: null,
+        runId: 'run-bad',
+      })
+      const retry = await waitFor(() => buttonNamed(container, 'Try again'))
+      expect(buttonNamed(container, 'Dismiss')).toBeDefined()
+      await click(retry)
+      await waitFor(() => host.requests.some((r) => r.action === 'run'))
+      expect(store.getState().pendingPrograms.gen?.runId).not.toBe('run-bad')
+    },
+  )
+
   test('renders inline RunSettlement when a run parks in effect_unknown', async () => {
     fake = installMediaFake({
       routes: {

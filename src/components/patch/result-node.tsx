@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { useCanvasActions } from './canvas-actions'
 import { ItemPreview } from './item-preview'
 import { ModelStand } from './model-stand'
+import { useRunGoing } from './run-control'
 import { MadePart } from './part-stand'
 import { AddAfter, EdgeSockets, SOCKET } from './patch-node'
 import { SaveToLibrary } from './save-to-library'
@@ -68,6 +69,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
   )
   const status = usePatch((state) => state.view?.status[ownerId])
   const running = usePatch((state) => ownerId in state.running)
+  const runGoing = useRunGoing(ownerId)
   const outputs = resultItems(status)
   if (!outputs) return null
   const ports = Object.entries(outputs).filter(([, items]) => items.length > 0)
@@ -151,7 +153,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           ))}
         </div>
       )}
-      {old && !running && (
+      {old && !running && !runGoing && (
         <p className="flex items-center gap-1.5 pt-1.5 text-[11px] text-ink-faint">
           <span title="Something this was made from has changed since">
             Out of date

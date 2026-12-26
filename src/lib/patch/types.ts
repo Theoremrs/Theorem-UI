@@ -323,7 +323,8 @@ export type PendingProgramRun = {
   nodeId: string
   programId: string
   name: string
-  state: 'awaiting_approval' | 'started' | 'running' | 'parked'
+  /** `failed` is ours: the run is over without a picture; kept to say why and offer a retry. */
+  state: 'awaiting_approval' | 'started' | 'running' | 'parked' | 'failed'
   proposalId: string | null
   runId: string | null
   outputs: Array<ProgramOutput>
@@ -338,7 +339,14 @@ const PENDING_PROGRAM_STATES = new Set<PendingProgramRun['state']>([
   'started',
   'running',
   'parked',
+  'failed',
 ])
+
+/** A run exists and is not over: started, running or parked. */
+export const isLiveProgramRun = (pending: PendingProgramRun | undefined) =>
+  pending?.state === 'started' ||
+  pending?.state === 'running' ||
+  pending?.state === 'parked'
 
 /** Parse a `program_run` detail object from a `NodeRun.detail` payload, or return undefined. */
 export function readPendingProgramRun(
@@ -362,9 +370,13 @@ export function readPendingProgramRun(
     partId: typeof record.partId === 'string' ? record.partId : null,
     nodeId,
     programId,
-    name: typeof record.name === 'string' && record.name ? record.name : 'Media run',
+    name:
+      typeof record.name === 'string' && record.name
+        ? record.name
+        : 'Media run',
     state,
-    proposalId: typeof record.proposalId === 'string' ? record.proposalId : null,
+    proposalId:
+      typeof record.proposalId === 'string' ? record.proposalId : null,
     runId: typeof record.runId === 'string' ? record.runId : null,
     outputs: Array.isArray(record.outputs)
       ? (record.outputs as Array<ProgramOutput>)
