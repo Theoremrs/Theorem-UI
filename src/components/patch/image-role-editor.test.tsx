@@ -631,13 +631,111 @@ describe('MG-P1-02: ImageRoleEditor', () => {
       expect(undone.find((w) => w.id === 'w2')!.to.port).toBe('references')
     })
 
-    test('a picture from an input block is promoted by image_order alone', async () => {
-      const { container, store } = await mountEditor(PENDING_PATCH)
-      const room = container.querySelector('[data-asset-key="asset:sha256:room"]')!
-      await click(room.querySelector('button[title="Make original"]')!)
+    // R2: whichever way the first picture changes, its wire becomes the explicit source, so a
+    // picture that is remade later (new name) cannot take Original back.
+    const EDIT_RUN = (seen: { inputs: Record<string, Array<Item>> }) => ({
+      spec: EDIT_IMAGE_SPEC,
+      run: ({ inputs }: { inputs: Record<string, Array<Item>> }) => {
+        seen.inputs = inputs
+        return { out: [photo('out')] }
+      },
+    })
+    const resolveNow = (store: PatchStore) => {
+      const view = store.getState().view!
+      return resolveConnectedImages({
+        patch: view.patch,
+        status: view.status,
+        node: view.patch.nodes.find((n) => n.id === 'ed')!,
+        spec: EDIT_IMAGE_SPEC,
+        specFor: () => EDIT_IMAGE_SPEC,
+      }).active.map((entry) => entry.key.replace('asset:sha256:', ''))
+    }
+    const remake = async (store: PatchStore, node: string, name: string) => {
+      store
+        .getState()
+        .edit([
+          { edit: 'set_param', node_id: node, name: 'items', value: [photo(name)] as never },
+        ])
+      await store.getState().settled()
+    }
+    const bodyNames = (items: Array<Item> | undefined) =>
+      (items ?? []).map((item) =>
+        item.body.at === 'ref' ? item.body.uri.replace('asset:sha256:', '') : '',
+      )
+
+    test('promoting a photo from an input after a generated one was Original: a remade generated picture does not take Original back', async () => {
+      const patch: Patch = {
+        id: 'p-r2a',
+        nodes: [
+          { id: 'nA', op: 'input', label: 'Made', params: { items: [photo('A')] } },
+          { id: 'nB', op: 'input', label: 'Photo B', params: { items: [photo('B')] } },
+          { id: 'ed', op: 'edit.image', params: { image_order: ['asset:sha256:A'] } },
+        ],
+        wires: [
+          { id: 'wA', from: { node: 'nA' }, to: { node: 'ed', port: 'image' }, role: 'source', order: 0 },
+          { id: 'wB', from: { node: 'nB' }, to: { node: 'ed' }, order: 1 },
+        ],
+      }
+      const seen: { inputs: Record<string, Array<Item>> } = { inputs: {} }
+      const host = createLocalHost({ delayMs: 0, operators: [EDIT_RUN(seen)] })
+      host.seed(patch)
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-r2a')
+      const { container } = await render(
+        <PatchStoreContext.Provider value={store}>
+          <LiveImageRoleEditor nodeId="ed" spec={EDIT_IMAGE_SPEC} />
+        </PatchStoreContext.Provider>,
+      )
+      const b = container.querySelector('[data-asset-key="asset:sha256:B"]')!
+      await click(b.querySelector('button[title="Make original"]')!)
+      await store.getState().settled()
+      await remake(store, 'nA', 'A2')
+      expect(resolveNow(store)).toEqual(['B', 'A2'])
+      const ran = await store.getState().run('ed')
+      await store.getState().runDone(ran!)
+      expect(bodyNames(seen.inputs.image)).toEqual(['B'])
+      expect(bodyNames(seen.inputs.references)).toEqual(['A2'])
+    })
+
+    test('promoting C from the stack [B, C] next to a single A keeps a remade A in slot 2', async () => {
+      const patch: Patch = {
+        id: 'p-r2b',
+        nodes: [
+          { id: 'nA', op: 'input', label: 'Made', params: { items: [photo('A')] } },
+          { id: 'nBC', op: 'input', label: 'Stack', params: { items: [photo('B'), photo('C')] } },
+          { id: 'ed', op: 'edit.image', params: {} },
+        ],
+        wires: [
+          { id: 'wA', from: { node: 'nA' }, to: { node: 'ed' }, order: 0 },
+          { id: 'wBC', from: { node: 'nBC' }, to: { node: 'ed' }, order: 1 },
+        ],
+      }
+      const seen: { inputs: Record<string, Array<Item>> } = { inputs: {} }
+      const host = createLocalHost({ delayMs: 0, operators: [EDIT_RUN(seen)] })
+      host.seed(patch)
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-r2b')
+      const { container } = await render(
+        <PatchStoreContext.Provider value={store}>
+          <LiveImageRoleEditor nodeId="ed" spec={EDIT_IMAGE_SPEC} />
+        </PatchStoreContext.Provider>,
+      )
+      expect(resolveNow(store)).toEqual(['A', 'B', 'C'])
+      const c = container.querySelector('[data-asset-key="asset:sha256:C"]')!
+      await click(c.querySelector('button[title="Make original"]')!)
       await store.getState().settled()
       const wires = store.getState().view!.patch.wires
-      expect(wires.every((w) => w.role === undefined)).toBe(true)
+      expect(wires.find((w) => w.id === 'wBC')?.role).toBe('source')
+      expect(resolveNow(store)).toEqual(['C', 'A', 'B'])
+      await remake(store, 'nA', 'A2')
+      expect(resolveNow(store)).toEqual(['C', 'A2', 'B'])
+      const ran = await store.getState().run('ed')
+      await store.getState().runDone(ran!)
+      // The engine's order is not modelled here: the stack's wire is the one that is Original.
+      expect(bodyNames(seen.inputs.image)).toEqual(['B'])
+      expect(bodyNames(seen.inputs.references)).toContain('A2')
     })
   })
 })

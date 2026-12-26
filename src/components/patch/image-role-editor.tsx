@@ -55,7 +55,6 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
-import { doesWork } from './node-state'
 
 export type ConnectedImageAsset = {
   /** Deterministic occurrence key matching `patch_host/models.rs` (`uri` or `${uri}#${count}` or `pending:${wire.id}`). */
@@ -588,13 +587,55 @@ export function ImageRoleEditor({
   const original = supportsSource ? active[0] : undefined
   const references = supportsSource ? active.slice(1) : active
 
+  /**
+   * The one way the order changes, by drag or by Make original. A picture that is remade has a
+   * new name and drops out of `image_order`, so whoever is first must hold the first place
+   * by their wire: it becomes the explicit source, and any other explicit source is
+   * demoted to reference (an explicit port wins over a role, so both are set).
+   */
   const commitOrder = (
     nextActive: ReadonlyArray<ConnectedImageAsset>,
     summary: string,
-    alsoEdits: Array<PatchEdit> = [],
   ) => {
+    const edits: Array<PatchEdit> = []
+    const first = nextActive[0]
+    const sourcePort = spec.inputs.find((p) => !p.many && p.role === 'source')
+    const refPort = spec.inputs.find((p) => p.many && p.role === 'reference')
+    if (
+      patch &&
+      first &&
+      first.key !== active[0]?.key &&
+      supportsSource &&
+      sourcePort
+    ) {
+      const holdsSource = (wire: Wire) =>
+        wire.role === 'source' || wire.to.port === sourcePort.name
+      const firstWire = patch.wires.find((wire) => wire.id === first.wire.id)
+      if (
+        firstWire &&
+        (firstWire.role !== 'source' || firstWire.to.port !== sourcePort.name)
+      )
+        edits.push({
+          edit: 'set_wire',
+          wire_id: firstWire.id,
+          role: 'source',
+          to_port: sourcePort.name,
+        })
+      for (const wire of patch.wires)
+        if (
+          wire.to.node === node.id &&
+          wire.id !== first.wire.id &&
+          holdsSource(wire)
+        )
+          edits.push({
+            edit: 'set_wire',
+            wire_id: wire.id,
+            role: 'reference',
+            ...(refPort ? { to_port: refPort.name } : {}),
+          })
+    }
     store.getState().edit([
-      ...alsoEdits,
+      ...edits,
       {
         edit: 'set_param',
         node_id: node.id,
@@ -623,41 +664,11 @@ export function ImageRoleEditor({
   }
 
   const promoteToOriginal = (index: number) => {
-    if (index <= 0 || index >= active.length || !patch) return
-    const entry = active[index]!
-    const next = arrayMove(active, index, 0)
-    // A picture another block makes gets a new name each time it is remade, so a place in
-    // image_order alone would be lost: its wire becomes the explicit source too.
-    const source = patch.nodes.find((n) => n.id === entry.sourceNodeId)
-    const remade =
-      entry.itemsInWire === 1 &&
-      (entry.isPending ||
-        (source !== undefined &&
-          doesWork(store.getState().specFor(source.op), patch, source.id)))
-    const sourcePort = spec.inputs.find((p) => !p.many && p.role === 'source')
-    const refPort = spec.inputs.find((p) => p.many && p.role === 'reference')
-    const wireEdits: Array<PatchEdit> = []
-    if (remade && sourcePort) {
-      wireEdits.push({
-        edit: 'set_wire',
-        wire_id: entry.wire.id,
-        role: 'source',
-        to_port: sourcePort.name,
-      })
-      for (const wire of patch.wires)
-        if (
-          wire.to.node === node.id &&
-          wire.id !== entry.wire.id &&
-          (wire.role === 'source' || wire.to.port === sourcePort.name)
-        )
-          wireEdits.push({
-            edit: 'set_wire',
-            wire_id: wire.id,
-            role: 'reference',
-            ...(refPort ? { to_port: refPort.name } : {}),
-          })
-    }
-    commitOrder(next, `${entry.displayName} is now Original.`, wireEdits)
+    if (index <= 0 || index >= active.length) return
+    commitOrder(
+      arrayMove(active, index, 0),
+      `${active[index]!.displayName} is now Original.`,
+    )
   }
 
   const excludeImage = (entry: ConnectedImageAsset) => {
