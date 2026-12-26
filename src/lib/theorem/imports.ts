@@ -41,6 +41,16 @@ export type ImportRecord = {
   updatedAtMs: number
 }
 
+/**
+ * Why chats cannot search what was imported right now. The list leaves it out
+ * while they can, and so does a Theorem that does not report it.
+ */
+export type RecallUnavailable = 'not_set_up' | 'starting' | 'failed'
+export type ImportList = {
+  items: ImportRecord[]
+  recallUnavailable?: RecallUnavailable
+}
+
 export type ImportSource =
   | { kind: 'url'; url: string }
   | { kind: 'text'; title: string; text: string }
@@ -65,17 +75,15 @@ const importsPath = (projectId: string) =>
 export const importsQuery = (projectId: string) =>
   queryOptions({
     queryKey: importsKey(projectId),
-    queryFn: async () =>
-      (await theoremJson<{ items: ImportRecord[] }>(importsPath(projectId)))
-        .items,
+    queryFn: () => theoremJson<ImportList>(importsPath(projectId)),
     retry: (count, error) => !isNotServed(error) && count < 2,
-    // Poll while Theorem is still extracting, indexing or reading something.
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (record) => isRunning(record) || isLearning(record),
-      )
-        ? 2000
-        : false,
+    // Poll while Theorem is still extracting, indexing or reading something,
+    // and more slowly while search is down so its return shows on this page.
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (data?.items.some((r) => isRunning(r) || isLearning(r))) return 2000
+      return data?.recallUnavailable ? 10_000 : false
+    },
   })
 
 export function useImports(projectId: string | undefined) {

@@ -2,6 +2,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Alert, AlertDescription, AlertTitle } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Empty, EmptyDescription, EmptyTitle } from '@/components/coss/empty'
 import { Input } from '@/components/coss/input'
@@ -18,7 +19,11 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import { isRunning, useImportMutations, useImports } from '@/lib/theorem/imports'
-import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
+import type {
+  ImportRecord,
+  ImportStatus,
+  RecallUnavailable,
+} from '@/lib/theorem/imports'
 import { isNotServed } from '@/lib/theorem/passthrough'
 
 export const Route = createFileRoute('/settings/import')({
@@ -212,12 +217,44 @@ function describe(record: ImportRecord) {
   return parts.filter(Boolean).join(' · ')
 }
 
+const SEARCH_STATE: Record<RecallUnavailable, string> = {
+  not_set_up: 'Search for imports is not set up on this Theorem.',
+  starting: 'Search is still starting.',
+  failed: 'Search is not working at the moment.',
+}
+
 function ImportList({ projectId }: { projectId: string }) {
-  const { data: imports, error, isPending } = useImports(projectId)
+  const { data, error, isPending } = useImports(projectId)
   const { remove } = useImportMutations(projectId)
+  const imports = data?.items
+  // Only once something is saved: before that there is nothing to miss. A list
+  // that failed to reload says nothing about search now.
+  const saved = imports?.some((record) => record.status === 'ready')
+  const unsearchable = saved && !error ? data?.recallUnavailable : undefined
 
   return (
-    <SettingsSection title="Imported" description="What your chats can draw on.">
+    <SettingsSection
+      title="Imported"
+      description={
+        unsearchable
+          ? 'What you have brought into this project.'
+          : 'What your chats can draw on.'
+      }
+    >
+      {unsearchable && (
+        <Alert variant="warning" role="status">
+          <AlertTitle>
+            Your imports are saved, but search is unavailable
+          </AlertTitle>
+          <AlertDescription>
+            <p>{SEARCH_STATE[unsearchable]}</p>
+            <p>
+              Until it works, chats will not recall them, except through a
+              primary agent whose knowledge is set to Lexical search.
+            </p>
+          </AlertDescription>
+        </Alert>
+      )}
       {error ? (
         <Empty className="rounded-lg border border-separator">
           <EmptyTitle>
@@ -231,7 +268,7 @@ function ImportList({ projectId }: { projectId: string }) {
         </Empty>
       ) : isPending ? (
         <p className="px-1 text-sm text-ink-muted">Loading...</p>
-      ) : !imports.length ? (
+      ) : !imports?.length ? (
         <p className="px-1 text-sm text-ink-muted">Nothing imported into this project yet.</p>
       ) : (
         <SettingsBox>
