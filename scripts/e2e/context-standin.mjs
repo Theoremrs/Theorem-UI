@@ -235,7 +235,13 @@ createServer(async (req, res) => {
   }
   const content = call ? null : reply(body)
   const finish = call ? 'tool_calls' : 'stop'
-  const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
+  // About four characters to a token, so what fills a context reads as it would.
+  const asked = Math.ceil(JSON.stringify(body.messages ?? []).length / 4)
+  const usage = {
+    prompt_tokens: asked,
+    completion_tokens: 1,
+    total_tokens: asked + 1,
+  }
   if (!body.stream)
     return answer(res, 200, {
       choices: [
