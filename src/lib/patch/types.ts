@@ -332,6 +332,8 @@ export type PendingProgramRun = {
   granted?: boolean
   /** Downstream patch node originally targeted for execution, to continue after adoption. */
   continuationTargetId?: string
+  /** The step of a multi-step run whose picture belongs on this block. */
+  programNodeId?: string
 }
 
 const PENDING_PROGRAM_STATES = new Set<PendingProgramRun['state']>([
@@ -387,6 +389,9 @@ export function readPendingProgramRun(
     ...(typeof record.granted === 'boolean' ? { granted: record.granted } : {}),
     ...(typeof record.continuationTargetId === 'string'
       ? { continuationTargetId: record.continuationTargetId }
+      : {}),
+    ...(typeof record.programNodeId === 'string'
+      ? { programNodeId: record.programNodeId }
       : {}),
   }
 }

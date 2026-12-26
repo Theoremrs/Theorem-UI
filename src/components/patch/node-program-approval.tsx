@@ -581,7 +581,13 @@ export function NodeProgramApproval({
                   variant="outline"
                   className="min-h-7 self-start"
                   onClick={() =>
-                    void store.getState().adoptProgramRun(patchNodeId, runId)
+                    void store
+                      .getState()
+                      .adoptProgramRun(
+                        patchNodeId,
+                        runId,
+                        pending.programNodeId,
+                      )
                   }
                 >
                   Retry loading result

@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { readRunMemory } from './run-memory'
 import { createLocalHost } from './local-host'
 import {
   buildPatchFromProgramRun,
@@ -326,7 +328,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
       }
       return answer
     }
-    const patchId = await materializeProgramRunOnCanvas({
+    const { patchId } = await materializeProgramRunOnCanvas({
       part: chatPart,
       program: chatProgram,
       runResult,
@@ -487,7 +489,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
       return answer
     }
 
-    const patchId = await materializeProgramRunOnCanvas({
+    const { patchId } = await materializeProgramRunOnCanvas({
       part: batchPart,
       program: batchProgram,
       runResult: batchRunResult,
@@ -636,7 +638,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
     ])
 
     const host = createLocalHost({ delayMs: 0 })
-    const patchId = await materializeProgramRunOnCanvas({
+    const { patchId } = await materializeProgramRunOnCanvas({
       part: chainPart,
       program: chainProgram,
       runResult: { ...FINISHED_RUN, run_id: 'run-chain' },
@@ -678,7 +680,7 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
 
   test('materializeProgramRunOnCanvas creates the patch and adopts the finished program run output', async () => {
     const host = createLocalHost({ delayMs: 0 })
-    const patchId = await materializeProgramRunOnCanvas({
+    const { patchId } = await materializeProgramRunOnCanvas({
       part: EDIT_PART,
       program: EDIT_PROGRAM,
       runResult: FINISHED_RUN,
@@ -696,5 +698,109 @@ describe('MG-P3-01: progressive graph reveal from conversational ProgramRun', ()
           r.program_node_id === 'edit',
       ),
     ).toBe(true)
+  })
+})
+
+describe('U10: Open on canvas says what happened and keeps following the run', () => {
+  const owner = { tenantId: 't1', principalId: 'alice' }
+  beforeEach(() => useScopedCanvasViews.setState({ owner }))
+  afterEach(() => {
+    window.localStorage.clear()
+    useScopedCanvasViews.getState().reset()
+  })
+  const remembered = (patchId: string, nodes: Array<string>) =>
+    readRunMemory(owner, patchId, new Set(nodes)).pending
+
+  test('returns the build warnings, and a failed adoption by name, instead of dropping them', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const send = async (request: PatchRequest): Promise<PatchResponse> =>
+      request.action === 'adopt_program_run'
+        ? { result: 'refused', code: 'not_found', message: 'No such run.' }
+        : host.send(request)
+    const unresolved: ProgramRunPart = {
+      ...EDIT_PART,
+      effects: [
+        {
+          ...EDIT_PART.effects[0]!,
+          inputs: [{ role: 'source', fromNode: 'source-image' }],
+        },
+      ],
+    }
+    const made = await materializeProgramRunOnCanvas({
+      part: unresolved,
+      program: EDIT_PROGRAM,
+      runResult: FINISHED_RUN,
+      send,
+    })
+    expect(made.warnings.join(' ')).toContain('Could not resolve original image')
+    expect(made.failed).toEqual([
+      expect.stringContaining('No such run.'),
+    ])
+  })
+
+  test('a run still awaiting approval is registered on the new canvas, ready to approve there', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const made = await materializeProgramRunOnCanvas({
+      part: { ...EDIT_PART, state: 'awaiting_approval', runId: null, proposalId: 'prop-9' },
+      program: EDIT_PROGRAM,
+      send: host.send,
+    })
+    expect(remembered(made.patchId, ['gen'])).toEqual({
+      gen: expect.objectContaining({
+        state: 'awaiting_approval',
+        proposalId: 'prop-9',
+        nodeId: 'graph-1',
+        programId: 'content-1',
+        runId: null,
+      }),
+    })
+  })
+
+  test('a running run is registered on every block it will fill, with its program node', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const made = await materializeProgramRunOnCanvas({
+      part: EDIT_PART,
+      program: EDIT_PROGRAM,
+      runResult: { ...FINISHED_RUN, status: 'running', outputs: [] },
+      send: host.send,
+    })
+    expect(remembered(made.patchId, ['gen'])).toEqual({
+      gen: expect.objectContaining({
+        state: 'running',
+        runId: 'run-55',
+        programNodeId: 'edit',
+      }),
+    })
+    expect(host.requests.some((r) => r.action === 'adopt_program_run')).toBe(false)
+  })
+
+  test('a finished or failed run leaves nothing to follow', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    const done = await materializeProgramRunOnCanvas({
+      part: EDIT_PART,
+      program: EDIT_PROGRAM,
+      runResult: FINISHED_RUN,
+      send: host.send,
+    })
+    const failed = await materializeProgramRunOnCanvas({
+      part: EDIT_PART,
+      program: EDIT_PROGRAM,
+      runResult: { ...FINISHED_RUN, status: 'failed', outputs: [] },
+      send: host.send,
+    })
+    expect(remembered(done.patchId, ['gen'])).toEqual({})
+    expect(remembered(failed.patchId, ['gen'])).toEqual({})
+  })
+
+  test('with nobody signed in it cannot follow, and says so', async () => {
+    useScopedCanvasViews.setState({ owner: null })
+    const host = createLocalHost({ delayMs: 0 })
+    const made = await materializeProgramRunOnCanvas({
+      part: EDIT_PART,
+      program: EDIT_PROGRAM,
+      runResult: { ...FINISHED_RUN, status: 'running', outputs: [] },
+      send: host.send,
+    })
+    expect(made.warnings.join(' ')).toMatch(/will not follow|not be followed/i)
   })
 })

@@ -33,6 +33,7 @@ import {
   readMixedArtifact,
   threadArtifacts,
 } from '@/components/artifacts/artifact-model'
+import { toastManager } from '@/components/coss/toast'
 import { MediaImage } from '@/components/program/media-image'
 import { SlotRunCard } from '@/components/artifacts/slot-run-card'
 import { setPatchTransport } from '@/lib/patch/api'
@@ -776,6 +777,68 @@ test('Open on canvas resolves source-image node + references from saved program 
       expect(genNode?.params?.aspect_ratio).toBe('4:3')
     }
   } finally {
+    restorePatch()
+  }
+})
+
+test('U10: Open on canvas tells the person what could not be placed, and where a finished picture failed to arrive', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(async (request) =>
+    request.action === 'adopt_program_run'
+      ? { result: 'refused', code: 'not_found', message: 'No such run.' }
+      : localHost.send(request),
+  )
+  const added: Array<{ title?: unknown; description?: unknown }> = []
+  const realAdd = toastManager.add.bind(toastManager)
+  toastManager.add = ((options: { title?: unknown; description?: unknown }) => {
+    added.push(options)
+    return realAdd(options as never)
+  })
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => ({
+        ...finished,
+        run_id: 'run-1',
+        outputs: [{ ...finished.outputs[0], nodeId: 'edit' }],
+      }),
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{
+          ...part,
+          state: 'started',
+          runId: 'run-1',
+          effects: [
+            {
+              nodeId: 'generate',
+              operation: 'theorem.media.image_edit',
+              modelId: 'google/gemini-2.5-flash-image',
+              endpointHost: 'openrouter.ai',
+              outputCount: 1,
+              inputs: [{ role: 'source', fromNode: 'source-image' }],
+              maxCostMicroUsd: 40_000,
+              billable: true,
+            },
+          ],
+        }}
+      />,
+    )
+    // Open it once the card knows the run finished, as a person would.
+    await waitFor(() => container.querySelector('[data-slot="program-run"]')?.textContent.includes('finished'))
+    await click(await waitFor(() => buttonNamed(container, 'Open on canvas')))
+    await waitFor(() => added.length >= 2 || undefined)
+    const said = JSON.stringify(added)
+    expect(said).toContain('Could not resolve original image')
+    expect(said).toContain('No such run.')
+  } finally {
+    toastManager.add = realAdd
     restorePatch()
   }
 })

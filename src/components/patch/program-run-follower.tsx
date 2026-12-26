@@ -81,8 +81,10 @@ function ProgramRunFollower({
         .abandonProgramRun(nodeId, 'The run finished without a picture.')
       return
     }
-    void store.getState().adoptProgramRun(nodeId, runId)
-  }, [nodeId, result.data?.outputs.length, runId, status, store])
+    void store
+      .getState()
+      .adoptProgramRun(nodeId, runId, pending.programNodeId)
+  }, [nodeId, pending.programNodeId, result.data?.outputs.length, runId, status, store])
 
   return null
 }

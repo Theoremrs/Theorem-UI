@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { toastManager } from '@/components/coss/toast'
 import { EffectQuotes } from '@/components/program/effect-quotes'
 import { RunOutputs } from '@/components/program/run-outputs'
 import {
@@ -164,7 +165,20 @@ export function ProgramRunCard({
         runResult: result.data,
       })
     },
-    onSuccess: (patchId) => {
+    onSuccess: ({ patchId, warnings, failed }) => {
+      // The canvas opens either way; what could not be placed is said, not dropped.
+      if (warnings.length > 0)
+        toastManager.add({
+          type: 'warning',
+          title: 'The canvas is not exactly the chat run',
+          description: warnings.join(' '),
+        })
+      if (failed.length > 0)
+        toastManager.add({
+          type: 'error',
+          title: 'A finished picture did not reach the canvas',
+          description: failed.join(' '),
+        })
       void navigate({ to: '/spaces', search: { patch: patchId } })
     },
   })

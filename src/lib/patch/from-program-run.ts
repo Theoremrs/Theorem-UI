@@ -10,10 +10,19 @@ import type {
   ProgramRunPart,
   RunResult,
 } from '@/lib/program/media-contracts'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { adoptProgramRun, createPatch } from './api'
+import { rememberPendingRuns } from './run-memory'
 import type { PatchTransport } from './api'
 import { assetUrl } from './assets'
-import type { Item, JsonObject, Node, Patch, Wire } from './types'
+import type {
+  Item,
+  JsonObject,
+  Node,
+  Patch,
+  PendingProgramRun,
+  Wire,
+} from './types'
 
 export type ProgramRunAdoptionTarget = {
   patchNodeId: string
@@ -58,17 +67,14 @@ function readParamString(
 
 function resolveNodeAssetId(node: ProgramNode | undefined): string | undefined {
   if (!node) return undefined
-  const fromParams = readParamString(
-    node.parameters,
-    [
-      'assetId',
-      'asset_id',
-      'sourceAssetId',
-      'source_asset_id',
-      'image_asset_id',
-      'uri',
-    ],
-  )
+  const fromParams = readParamString(node.parameters, [
+    'assetId',
+    'asset_id',
+    'sourceAssetId',
+    'source_asset_id',
+    'image_asset_id',
+    'uri',
+  ])
   if (fromParams) return fromParams
   if (node.kind === 'source') {
     const selector = (
@@ -169,8 +175,7 @@ function resolveEffect(args: {
   const nodeById = new Map((program?.nodes ?? []).map((n) => [n.id, n]))
   const programNode = nodeById.get(effect.nodeId)
   const rawParams = programNode?.parameters as
-    | Record<string, unknown>
-    | undefined
+    Record<string, unknown> | undefined
 
   const resolveFromNode = (fromNode: string): ResolvedSlot => {
     if (mediaProducerIds.has(fromNode)) {
@@ -206,7 +211,12 @@ function resolveEffect(args: {
       if (port === 'references' || port === 'reference' || port === 'prompt') {
         continue
       }
-      if (port === 'asset' || port === 'source' || port === 'image' || port === '') {
+      if (
+        port === 'asset' ||
+        port === 'source' ||
+        port === 'image' ||
+        port === ''
+      ) {
         source = resolveFromNode(edge.from_node)
         break
       }
@@ -399,9 +409,7 @@ export function buildPatchFromProgramRun(args: {
           source?.kind === 'unresolved'
             ? source.fromNode
             : `source-image-${idx}`
-        warnings.push(
-          `Could not resolve source image from node "${fromNode}".`,
-        )
+        warnings.push(`Could not resolve source image from node "${fromNode}".`)
         nodes.push({
           id: inputId,
           op: 'input',
@@ -719,6 +727,66 @@ export function buildPatchFromProgramRun(args: {
   }
 }
 
+export type MaterializedProgramRun = {
+  patchId: string
+  /** What the builder could not place exactly, in words for the person. */
+  warnings: Array<string>
+  /** Adoptions that did not land, each with the reason. */
+  failed: Array<string>
+}
+
+/**
+ * A run still going has no picture to adopt yet: leave it on the new canvas as the block's
+ * pending run, so the canvas follows it and files the picture there when it ends. A run
+ * waiting for approval is registered on the block it will make, ready to approve there.
+ */
+function followOnCanvas(args: {
+  part: ProgramRunPart
+  patch: Patch
+  adoptions: Array<ProgramRunAdoptionTarget>
+  runId: string | undefined
+  status: string | undefined
+  patchId: string
+}): string | undefined {
+  const { part, patch, adoptions, runId, status, patchId } = args
+  const waiting = !runId && part.state === 'awaiting_approval'
+  const going =
+    Boolean(runId) &&
+    (status === undefined || status === 'running' || status === 'parked')
+  if (!waiting && !going) return undefined
+  const owner = useScopedCanvasViews.getState().owner
+  if (!owner)
+    return 'The canvas opened, but it will not follow this run: sign in again to have its picture arrive there.'
+  const entry = (target: ProgramRunAdoptionTarget): PendingProgramRun => ({
+    kind: 'program_run',
+    partId: part.partId,
+    nodeId: part.nodeId,
+    programId: part.programId,
+    name: part.name,
+    state: waiting
+      ? 'awaiting_approval'
+      : status === 'parked'
+        ? 'parked'
+        : 'running',
+    proposalId: part.proposalId,
+    runId: runId ?? null,
+    outputs: part.outputs,
+    effects: part.effects,
+    ...(target.programNodeId ? { programNodeId: target.programNodeId } : {}),
+  })
+  // One approval serves the whole run; a started run fills every block it has a step for.
+  const targets = waiting ? adoptions.slice(-1) : adoptions
+  rememberPendingRuns(
+    owner,
+    patchId,
+    Object.fromEntries(
+      targets.map((target) => [target.patchNodeId, entry(target)]),
+    ),
+    new Set(patch.nodes.map((node) => node.id)),
+  )
+  return undefined
+}
+
 /** Create an editable canvas from a conversational ProgramRun and adopt its finished outputs if available. */
 export async function materializeProgramRunOnCanvas(args: {
   part: ProgramRunPart
@@ -726,7 +794,7 @@ export async function materializeProgramRunOnCanvas(args: {
   runResult?: RunResult
   spaceId?: string
   send?: PatchTransport
-}): Promise<string> {
+}): Promise<MaterializedProgramRun> {
   let program = args.program
   if (!program && args.part.nodeId) {
     try {
@@ -736,7 +804,7 @@ export async function materializeProgramRunOnCanvas(args: {
       // Offline test hosts or unavailable program fetches still degrade cleanly with explicit warnings.
     }
   }
-  const { patch, adoptions } = buildPatchFromProgramRun({
+  const { patch, adoptions, warnings } = buildPatchFromProgramRun({
     part: args.part,
     program,
   })
@@ -748,20 +816,36 @@ export async function materializeProgramRunOnCanvas(args: {
     },
     args.send,
   )
+  const patchId = created.patch.id
+  const failed: Array<string> = []
+  const runId = args.runResult?.run_id ?? args.part.runId ?? undefined
   if (args.runResult?.status === 'finished' && args.runResult.run_id) {
     for (const target of adoptions) {
       try {
         await adoptProgramRun(
-          created.patch.id,
+          patchId,
           target.patchNodeId,
           args.runResult.run_id,
           args.send,
           target.programNodeId,
         )
-      } catch {
-        // Best-effort adoption: the editable canvas still opens cleanly.
+      } catch (error) {
+        // The editable canvas still opens cleanly; the person is told which picture is missing.
+        failed.push(
+          `${target.programNodeId ?? target.patchNodeId}: ${error instanceof Error ? error.message : String(error)}`,
+        )
       }
     }
+  } else {
+    const notice = followOnCanvas({
+      part: args.part,
+      patch,
+      adoptions,
+      runId,
+      status: args.runResult?.status,
+      patchId,
+    })
+    if (notice) warnings.push(notice)
   }
-  return created.patch.id
+  return { patchId, warnings, failed }
 }

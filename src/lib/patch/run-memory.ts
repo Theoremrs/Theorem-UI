@@ -76,6 +76,22 @@ export function readRunMemory(
   return memory
 }
 
+/** Add pending runs to what a canvas already remembers, before the canvas opens. */
+export function rememberPendingRuns(
+  owner: RunMemoryOwner,
+  patchId: string,
+  entries: Record<string, PendingProgramRun>,
+  nodeIds: ReadonlySet<string>,
+) {
+  const held = readRunMemory(owner, patchId, nodeIds)
+  writeRunMemory(
+    owner,
+    patchId,
+    { pending: { ...held.pending, ...entries }, history: held.history },
+    nodeIds,
+  )
+}
+
 export function writeRunMemory(
   owner: RunMemoryOwner | null | undefined,
   patchId: string,
