@@ -101,7 +101,7 @@ export interface ListGroup<T> {
 
 const CELL = 'h-9 border-s border-separator px-2 py-1 align-middle text-ink'
 const HEAD =
-  'h-8 border-s border-separator bg-raised px-2 text-start font-medium text-ink-muted'
+  'h-8 border-s border-separator bg-background px-2 text-start font-medium text-ink-muted'
 /** A click on something that does its own thing does not also open the row. */
 const OWN_CLICK =
   'button, a, input, label, select, textarea, [role="checkbox"], [role="menu"]'
@@ -401,7 +401,7 @@ export function ListTable<T>({
           <thead className="sticky top-0 z-10">
             <tr className="border-b border-separator">
               {checks && (
-                <th className="h-8 bg-raised text-center">
+                <th className="h-8 bg-background text-center">
                   <Checkbox
                     aria-label={`Select all ${label}`}
                     checked={drawn.length > 0 && marked.length === drawn.length}

@@ -138,12 +138,12 @@ export function CalculationRow({
       <div
         role="row"
         aria-label="Calculations"
-        className="flex border-t border-separator bg-raised"
+        className="flex border-t border-separator bg-background"
         style={{ height, width: `max(100%, ${totalWidth}px)` }}
       >
         <div
           role="gridcell"
-          className="sticky left-0 z-10 shrink-0 bg-raised"
+          className="sticky left-0 z-10 shrink-0 bg-background"
           style={{ width: checkWidth }}
         />
         {fields.map((field, col) => (
@@ -151,7 +151,7 @@ export function CalculationRow({
             key={field.key}
             role="gridcell"
             className={cn(
-              'shrink-0 border-s border-separator bg-raised',
+              'shrink-0 border-s border-separator bg-background',
               col === 0 && 'sticky z-10 border-s-0',
             )}
             style={{

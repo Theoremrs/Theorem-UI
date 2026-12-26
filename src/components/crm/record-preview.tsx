@@ -9,11 +9,10 @@ import { useFieldBeliefs } from './field-beliefs'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
 import { useCrmNavigate, useMemoryNavigate } from './navigation'
-import { PersonMenu } from './try-without'
+import { RecordMenu } from './record-menu'
 import type { CrmWrites } from './queries'
 import {
   AskTheoremButton,
-  DeleteControl,
   PrivateToggle,
   PropertyList,
   ReadOnlyNote,
@@ -91,6 +90,13 @@ export function RecordPreview({
           <ArrowUpRight aria-hidden />
           Open
         </Button>
+        <RecordMenu
+          type={type}
+          record={record}
+          writes={writes}
+          writable={writable}
+          onDeleted={onClose}
+        />
         <Button
           size="icon-xs"
           variant="ghost"
@@ -156,15 +162,6 @@ export function RecordPreview({
 
       <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-separator px-3">
         <AskTheoremButton type={type} record={record} />
-        <PersonMenu type={type} record={record} />
-        <span className="flex-1" />
-        <DeleteControl
-          type={type}
-          record={record}
-          writes={writes}
-          writable={writable}
-          onDeleted={onClose}
-        />
       </footer>
     </aside>
   )

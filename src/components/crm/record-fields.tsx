@@ -1,8 +1,7 @@
 // SOURCING: the pieces the record preview and the record page share — Twenty's record side panel for the anatomy (an editable title over label and value rows); the schema register's inline editors (components/records/fields); coss ui Switch; the app's Dialog and Button; the composer's reference store (components/chat/composer-references) and the shell's open conversation (components/shell/shell-state) for "Ask Theorem"; lucide-react marks
 import { useNavigate } from '@tanstack/react-router'
-import { Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { Pencil, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import {
   useComposerReferences,
   focusComposer,
@@ -686,22 +685,21 @@ export function AskTheoremButton({
 // Delete
 
 /** Delete, after a confirmation, at the revision the person was looking at. */
-export function DeleteControl({
+export function DeleteDialog({
   type,
   record,
   writes,
-  writable,
+  open,
+  onOpenChange: setOpen,
   onDeleted,
-  children,
 }: {
   type: ObjectType
   record: CrmRecord
   writes: CrmWrites
-  writable: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onDeleted: () => void
-  children?: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const title = recordTitle(type, record)
@@ -709,19 +707,6 @@ export function DeleteControl({
   const conflict = error instanceof RevisionConflictError
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!writable}
-        className="text-error-ink hover:text-error-ink"
-        onClick={() => {
-          setError(null)
-          setOpen(true)
-        }}
-      >
-        <Trash2 aria-hidden />
-        {children ?? 'Delete'}
-      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>

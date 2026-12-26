@@ -2,12 +2,10 @@
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   Download,
   Plus,
   RotateCcw,
   Search,
-  Settings2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -81,6 +79,7 @@ import {
   optionLabel,
 } from './cells'
 import { useCrmScope } from './context'
+import { PageHeader, ViewBar } from './table-frame'
 import { downloadCsv, recordsCsv } from './export-csv'
 import {
   CONTEXT_EXTENSION,
@@ -846,38 +845,23 @@ export function CrmTable({
         aria-label={plural}
         className="flex h-full min-w-0 flex-1 flex-col bg-background"
       >
-        {/* Page header: 44 px */}
-        <header
-          data-crm-region="page-header"
-          className="flex h-11 shrink-0 items-center gap-2 border-b border-separator px-3"
-        >
-          <TypeIcon type={type} className="text-ink-muted" />
-          <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-            {plural}
-          </h1>
+        <PageHeader icon={<TypeIcon type={type} />} title={plural}>
           {access.write && !denied && identifier && (
-            <Button size="sm" variant="outline" onClick={openDraft}>
+            <Button size="sm" onClick={openDraft}>
               <Plus aria-hidden />
               New record
             </Button>
           )}
-        </header>
+        </PageHeader>
 
         {denied ? (
           <Unavailable type={type} />
         ) : (
           <>
-            {/* View bar: 40 px */}
-            <div
-              data-crm-region="view-bar"
-              className="flex h-10 shrink-0 items-center gap-1 border-b border-separator px-3 text-[13px]"
+            <ViewBar
+              name={`All ${plural}`}
+              count={page.data ? NUMBER.format(total) : null}
             >
-              <span className="font-medium text-ink">All {plural}</span>
-              {page.data && (
-                <span className="text-ink-muted tabular-nums">
-                  · {NUMBER.format(total)}
-                </span>
-              )}
               {context.state !== 'available' && (
                 <span className="ms-2 truncate text-xs text-ink-muted">
                   {context.state === 'unreadable'
@@ -958,7 +942,6 @@ export function CrmTable({
                   variant="ghost"
                   onClick={() => setFiltering(true)}
                 >
-                  <Search aria-hidden />
                   Search
                 </Button>
               )}
@@ -966,7 +949,6 @@ export function CrmTable({
                 <PopoverTrigger
                   render={
                     <Button size="xs" variant="ghost">
-                      <ArrowUpDown aria-hidden />
                       {sorts.length
                         ? `Sort: ${labelOfKey(sorts[0]!.key)}${sorts.length > 1 ? ` +${sorts.length - 1}` : ''}`
                         : 'Sort'}
@@ -1080,7 +1062,6 @@ export function CrmTable({
                 <MenuTrigger
                   render={
                     <Button size="xs" variant="ghost">
-                      <Settings2 aria-hidden />
                       Options
                     </Button>
                   }
@@ -1155,7 +1136,7 @@ export function CrmTable({
                   )}
                 </MenuPopup>
               </Menu>
-            </div>
+            </ViewBar>
 
             {!access.write && (
               <div className="border-b border-separator px-3 py-1.5">
@@ -1196,7 +1177,7 @@ export function CrmTable({
                   <div
                     role="row"
                     aria-rowindex={1}
-                    className="flex border-b border-separator bg-raised"
+                    className="flex border-b border-separator bg-background"
                     style={{
                       height: HEADER,
                       width: `max(100%, ${gridWidth}px)`,
@@ -1204,7 +1185,7 @@ export function CrmTable({
                   >
                     <div
                       role="columnheader"
-                      className="sticky left-0 z-10 flex shrink-0 items-center justify-center bg-raised"
+                      className="sticky left-0 z-10 flex shrink-0 items-center justify-center bg-background"
                       style={{ width: CHECK }}
                     >
                       <Checkbox
@@ -1247,7 +1228,7 @@ export function CrmTable({
                                 : 'none'
                             }
                             className={cn(
-                              'group/header flex shrink-0 items-center border-s border-separator bg-raised data-dragging:shadow-md',
+                              'group/header flex shrink-0 items-center border-s border-separator bg-background text-ink-muted data-dragging:shadow-md',
                               col === 0 ? 'sticky z-10 border-s-0' : 'relative',
                             )}
                             style={{
@@ -1309,7 +1290,7 @@ export function CrmTable({
                     <div
                       role="columnheader"
                       aria-label="Fields"
-                      className="shrink-0 border-s border-separator bg-raised"
+                      className="shrink-0 border-s border-separator bg-background"
                       style={{ width: PLUS }}
                     >
                       <AddFieldMenu
@@ -1446,6 +1427,7 @@ export function CrmTable({
                                           : record
                                       }
                                       weight="medium"
+                                      variant="soft"
                                     />
                                   ) : (
                                     <CrmFieldValue

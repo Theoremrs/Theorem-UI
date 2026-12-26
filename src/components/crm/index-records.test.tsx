@@ -630,7 +630,9 @@ test('a row opens the preview: saved revision, private switch, and the ways on',
   ).toBe('Close preview')
   expect(preview.textContent).toContain('Private to me')
   expect(buttonNamed(preview, 'Ask Theorem')).toBeDefined()
-  expect(buttonNamed(preview, 'Delete')).toBeDefined()
+  // What is rare or destructive is in the record's menu.
+  expect(preview.querySelector('[aria-label^="More for"]')).not.toBeNull()
+  expect(buttonNamed(preview, 'Delete')).toBeUndefined()
   // "This is me" belongs to people only.
   expect(buttonNamed(preview, 'This is me')).toBeUndefined()
   await click(buttonNamed(preview, 'Open')!)
@@ -801,7 +803,14 @@ test('deleting asks first, and names the revision it deletes', async () => {
   const { container } = await commitments()
   await click(cell(container, 'Commitment'))
   const preview = await waitFor(() => container.querySelector('aside'))
-  await click(buttonNamed(preview, 'Delete')!)
+  await click(preview.querySelector('[aria-label^="More for"]')!)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Delete…',
+      ),
+    ),
+  )
   const confirm = await waitFor(() =>
     buttonNamed(document.body, 'Delete commitment'),
   )

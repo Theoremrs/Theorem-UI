@@ -19,10 +19,9 @@ import { useCrmNavigate, useMemoryNavigate } from './navigation'
 import { useCrmRecord, useCrmWrites } from './queries'
 import { useFieldBeliefs } from './field-beliefs'
 import { RecordTimeline } from './record-timeline'
-import { PersonMenu } from './try-without'
+import { RecordMenu } from './record-menu'
 import {
   AskTheoremButton,
-  DeleteControl,
   PrivateToggle,
   PropertyList,
   ReadOnlyNote,
@@ -151,8 +150,7 @@ function LoadedRecord({
           Sources
         </Button>
         <AskTheoremButton type={type} record={record} />
-        <PersonMenu type={type} record={record} />
-        <DeleteControl
+        <RecordMenu
           type={type}
           record={record}
           writes={writes}
