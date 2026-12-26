@@ -4996,3 +4996,75 @@ fn auto_start_falls_back_to_native_shell_or_shows_concise_error() {
         r2.screen()
     );
 }
+
+fn started(fx: Vec<Effect>) -> Effect {
+    fx.into_iter()
+        .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+        .expect("the shell starts")
+}
+
+fn accepted(outcome: &AgentOutcome) -> bool {
+    matches!(outcome, AgentOutcome::Accepted { .. })
+}
+
+#[test]
+fn a_shell_the_agent_opens_is_started_as_that_run_on_a_later_message() {
+    // No shell pane yet, so both actions open one and its profiles arrive after.
+    for action in ["shell.new", "shell.open"] {
+        let mut m = model("w");
+        let (outcome, fx) = act(&mut m, action, None, None);
+        assert!(accepted(&outcome), "{action}: {outcome:?}");
+        assert!(fx.is_empty(), "{action}: {fx:?}");
+        let open = started(update(&mut m, data()));
+        assert_eq!(open.actor, agent(), "{action}");
+    }
+    // Profiles already listed: the start goes out on the next tick.
+    let mut r = rig();
+    let (outcome, fx) = act(&mut r.m, "shell.new", None, None);
+    assert!(accepted(&outcome), "{outcome:?}");
+    assert!(fx.is_empty(), "{fx:?}");
+    assert_eq!(started(r.tick()).actor, agent());
+}
+
+#[test]
+fn a_shell_the_person_opens_is_started_as_the_person() {
+    for action in ["shell.new", "shell.open"] {
+        let mut m = model("w");
+        let fx = update(
+            &mut m,
+            Msg::Action {
+                id: ActionId::new(action),
+                actor: Actor::Human,
+            },
+        );
+        assert!(fx.is_empty(), "{action}: {fx:?}");
+        let open = started(update(&mut m, data()));
+        assert_eq!(open.actor, Actor::Human, "{action}");
+    }
+}
+
+#[test]
+fn starting_again_after_the_agents_start_found_no_shell_is_the_persons() {
+    let mut m = model("w");
+    let (outcome, _) = act(&mut m, "shell.new", None, None);
+    assert!(accepted(&outcome), "{outcome:?}");
+    let id = shell_id(&m);
+    let unavailable = Msg::Host(HostMessage::TerminalSessions {
+        workspace: "w".into(),
+        profiles: vec![profile("herdr-shell", TerminalBackend::Herdr, false)],
+        sessions: vec![],
+        adoption: None,
+    });
+    let fx = update(&mut m, unavailable);
+    assert!(
+        !fx.iter()
+            .any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+        "{fx:?}"
+    );
+    update(&mut m, Msg::Dock(DockMsg::FocusPanel(id)));
+    let mut r = Rig {
+        id: shell_id(&m),
+        m,
+    };
+    assert_eq!(started(r.key(Key::Enter)).actor, Actor::Human);
+}

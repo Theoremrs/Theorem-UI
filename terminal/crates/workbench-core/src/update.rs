@@ -1165,18 +1165,14 @@ impl Model {
                 let r = self.dock.focus_panel(&Self::dock_id(&panel_id));
                 self.dock_result(r);
                 self.note_acted(&panel_id);
-            } else if let Some(opened) =
-                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
-            {
+            } else if let Some(opened) = self.open_panel_with(&kind, &self.start_state(), None) {
                 self.rest_picker_for_focus(&opened);
                 self.note_acted(&opened);
             }
             return vec![];
         }
         if id.as_str() == "shell.new" {
-            if let Some(opened) =
-                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
-            {
+            if let Some(opened) = self.open_panel_with(&kind, &self.start_state(), None) {
                 self.rest_picker_for_focus(&opened);
                 self.note_acted(&opened);
             }
@@ -1359,6 +1355,13 @@ impl Model {
     /// could emit an effect.
     pub(crate) fn open_panel(&mut self, kind: &PanelKind) -> Option<PanelInstanceId> {
         self.open_panel_with(kind, &Value::Null, None)
+    }
+
+    /// What a pane opened to start at once is built from. It starts when the
+    /// host has listed its profiles, which can be on a later message than this
+    /// action's, so the pane is told who asked.
+    fn start_state(&self) -> Value {
+        serde_json::json!({ "autoStart": true, "askedBy": self.acting })
     }
 
     /// Reveal an existing terminal in this workspace from a host listing.

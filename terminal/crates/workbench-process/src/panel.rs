@@ -7,6 +7,7 @@ use std::rc::Rc;
 use keybinds::{Key, KeyInput, Mods};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use terminput::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
 use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome};
@@ -78,7 +79,9 @@ pub struct ProcessPanel {
     pending_focus: Option<bool>,
     /// Start the configured default shell profile automatically as soon as the
     /// workspace identity and profile catalog are ready, skipping the chooser wall.
-    auto_start: bool,
+    /// Holds who asked for that start: it is sent as theirs, whichever message
+    /// it goes out on.
+    auto_start: Option<Actor>,
 }
 
 fn plain_char(key: &KeyInput) -> Option<char> {
@@ -101,8 +104,10 @@ impl ProcessPanel {
             }),
             _ => Stage::Choosing,
         };
-        let auto_start = matches!(stage, Stage::Choosing)
-            && state["autoStart"].as_bool().unwrap_or(false);
+        // State that names no asker (a page's own layout) is the person's.
+        let auto_start = (matches!(stage, Stage::Choosing)
+            && state["autoStart"].as_bool().unwrap_or(false))
+        .then(|| Actor::deserialize(&state["askedBy"]).unwrap_or(Actor::Human));
         Self {
             seen: catalog.version(),
             catalog,
@@ -127,13 +132,12 @@ impl ProcessPanel {
     /// prefers an available Herdr shell profile, falling back to any available
     /// non-coding shell profile.
     fn try_auto_start(&mut self, cx: &mut Ctx) {
-        if cx.is_silent()
-            || !self.auto_start
-            || !matches!(self.stage, Stage::Choosing)
-            || !self.identity.is_set()
-        {
+        if cx.is_silent() || !matches!(self.stage, Stage::Choosing) || !self.identity.is_set() {
             return;
         }
+        let Some(asked) = self.auto_start.clone() else {
+            return;
+        };
         let data = self.catalog.snapshot(&self.identity.workspace);
         if data.profiles.is_empty() {
             return;
@@ -149,8 +153,9 @@ impl ProcessPanel {
             .find(|p| is_shell(p) && p.available && p.backend == TerminalBackend::Herdr)
             .or_else(|| data.profiles.iter().find(|p| is_shell(p) && p.available));
         if let Some(p) = picked {
-            self.auto_start = false;
-            self.open(
+            self.auto_start = None;
+            self.open_as(
+                asked,
                 cx,
                 Choice {
                     id: p.id.clone(),
@@ -163,7 +168,7 @@ impl ProcessPanel {
             );
             return;
         }
-        self.auto_start = false;
+        self.auto_start = None;
         let first = data
             .profiles
             .iter()
@@ -346,6 +351,20 @@ impl ProcessPanel {
         follows: Option<String>,
         grant: Option<String>,
     ) {
+        let actor = cx.actor().clone();
+        self.open_as(actor, cx, choice, follows, grant);
+    }
+
+    /// [`Self::open`] for `actor` rather than this call's: a start an earlier
+    /// action asked for is recorded as whoever asked for it.
+    fn open_as(
+        &mut self,
+        actor: Actor,
+        cx: &mut Ctx,
+        choice: Choice,
+        follows: Option<String>,
+        grant: Option<String>,
+    ) {
         let (cols, rows) = self.size();
         // Open and attach are one effect: the pane names its attachment now
         // and the answer carries it back.
@@ -377,7 +396,8 @@ impl ProcessPanel {
             workspace: self.identity.workspace.clone(),
         };
         let generation = self.identity.generation;
-        match cx.emit(|id| Effect::new(id, resource, body).with_generation(generation)) {
+        let effect = |id| Effect::new(id, resource, body).with_generation(generation);
+        match cx.emit_as(actor, effect) {
             Ok(effect) => {
                 self.note = None;
                 self.stage = Stage::Opening(Opening {
@@ -1061,7 +1081,7 @@ impl ProcessPanel {
             "shell.reconnect" if self.connection_lost() => self.attach_again(cx),
             "shell.attach" => self.choose_session(cx),
             "shell.profiles" => {
-                self.auto_start = false;
+                self.auto_start = None;
                 self.back_to_chooser(cx, None);
             }
             "shell.resend" => {
