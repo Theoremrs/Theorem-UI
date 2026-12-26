@@ -4496,7 +4496,7 @@ fn add_selection_within_the_limit_is_not_marked_cut() {
 }
 
 #[test]
-fn add_selection_is_disabled_with_its_reason_when_there_is_no_document_and_an_agent_may_use_it() {
+fn add_selection_is_disabled_with_its_reason_with_no_document_and_an_agent_may_not_use_it() {
     let refs = Refs::default();
     let mut rig = Rig::start_in(&CAPS, &Drafts::new(), Some(refs.clone()));
     let node = rig.node("state");
@@ -4524,7 +4524,11 @@ fn add_selection_is_disabled_with_its_reason_when_there_is_no_document_and_an_ag
         },
     });
     assert!(fx.is_empty());
-    assert_eq!(refs.borrow().len(), 1, "an agent's action refers too");
+    // The reference and the selected text go into the person's draft and leave
+    // with their next message, so only the person adds one.
+    assert!(refs.borrow().is_empty(), "an agent added to the draft");
+    alt_q(&mut rig);
+    assert_eq!(refs.borrow().len(), 1, "the person still can");
 }
 
 // ---- follow the agent -------------------------------------------------------

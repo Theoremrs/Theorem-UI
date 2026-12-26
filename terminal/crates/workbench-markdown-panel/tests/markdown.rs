@@ -3327,7 +3327,7 @@ fn a_hostile_block_is_drawn_in_visual_mode_without_raw_control_or_hidden_charact
 }
 
 #[test]
-fn add_selection_is_disabled_with_its_reason_with_no_document_and_an_agent_may_use_it() {
+fn add_selection_is_disabled_with_its_reason_with_no_document_and_an_agent_may_not_use_it() {
     let refs = Refs::default();
     let mut rig = Rig::start_with(PATH, &Drafts::new(), 500, Some(refs.clone()));
     let node = rig.node("state");
@@ -3348,7 +3348,11 @@ fn add_selection_is_disabled_with_its_reason_with_no_document_and_an_agent_may_u
         },
     });
     assert!(fx.is_empty());
-    assert_eq!(refs.borrow().len(), 1, "an agent's action refers too");
+    // The reference and the selected text go into the person's draft and leave
+    // with their next message, so only the person adds one.
+    assert!(refs.borrow().is_empty(), "an agent added to the draft");
+    rig.alt('q');
+    assert_eq!(refs.borrow().len(), 1, "the person still can");
 }
 
 // ---- follow the agent ---------------------------------------------------------

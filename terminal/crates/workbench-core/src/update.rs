@@ -1102,6 +1102,13 @@ impl Model {
         if let Some(effects) = self.tab_node_action(&id) {
             return effects;
         }
+        // The rows of the queued messages are made as they are shown, so the
+        // registry does not list them. Retrying one sends the person's words
+        // and removing one drops them.
+        if !actor.is_human() && id.as_str().starts_with(crate::builtin::ACTION_THEO_QUEUE) {
+            self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
+            return vec![];
+        }
         // A delegation row of the conversation: the panel that shows it opens
         // the changes panel, for a person's Enter and an agent's action alike.
         // So do the conversation view's own actions on its blocks and activity level.

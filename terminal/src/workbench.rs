@@ -4306,6 +4306,31 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_cannot_send_or_fill_the_persons_message() {
+        for action in [
+            "theo.send",
+            "theo.edit",
+            "theo.retry",
+            "theo.attach",
+            "document.addSelection",
+            "markdown.addSelection",
+            "theo.view.queue.retry.c1",
+            "theo.view.queue.remove.c1",
+        ] {
+            let mut c = ide_core();
+            let before = state(&c).0;
+            let (said, effects) = agent_json(&mut c, action, "run-3", None);
+            assert_eq!(said["code"], "human_only", "{action}: {said}");
+            assert!(effects.is_empty(), "{action}");
+            assert_eq!(state(&c).0, before, "{action}");
+            // The person is not refused it.
+            let (said, _) = ide_core().person_act(action, None);
+            let said = serde_json::to_value(&said).unwrap();
+            assert_ne!(said["code"], "human_only", "{action}: {said}");
+        }
+    }
+
+    #[test]
     fn the_catalog_lists_every_action_marks_the_human_only_ones_and_keeps_availability() {
         let core = core();
         let catalog: Vec<Value> = serde_json::from_str(&core.agent_catalog()).unwrap();
