@@ -967,7 +967,7 @@ test('a refused address Revoke and a refused Mint are both said', async () => {
 test('a refused inbox Revoke and a refused Connect are both said', async () => {
   const container = await open(
     {
-      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_grants: () => ({ grants: [synced('calendar')] }),
       life_revoke_grant: refused(422, 'revoke was refused'),
     },
     {
@@ -1022,8 +1022,9 @@ test("Sync on one inbox leaves the other inbox's refused Revoke", async () => {
 })
 
 /** An item the server could not save, as it answers for one. */
-const tooLarge = (title?: string) => ({
-  item_id: 'item-77',
+let items = 0
+const tooLarge = (title?: string, item_id = `item-${++items}`) => ({
+  item_id,
   external_id: 'external-88',
   title,
   records: 300,
@@ -1062,7 +1063,7 @@ test('an item too large to save is named until it is dismissed', async () => {
     life_grants: () => ({ grants: [synced('gmail')] }),
     life_sync_inbox: () => ({
       skipped: 1,
-      item_errors: [tooLarge('Quarterly report')],
+      item_errors: [tooLarge('Quarterly report', 'item-77')],
     }),
   })
   await click(await waitFor(() => buttonNamed(container, 'Sync')))
@@ -1100,38 +1101,469 @@ test('each unsaved event is listed, with words for one without a title', async (
     [...notice.querySelectorAll('li')].map((item) => item.textContent),
   ).toEqual(['All hands', 'Untitled event', 'Untitled event'])
   expect(notice.textContent).toContain('Open them in your calendar app')
-  // Pressing Sync again takes it down before that Sync has answered.
-  await waitFor(() => !buttonNamed(container, 'Sync')!.disabled)
-  await click(buttonNamed(container, 'Sync')!)
-  await waitFor(() => !unsavedNotice(container))
 })
 
-test('unsaved mail is said beside more to fetch, until the next sync', async () => {
+/** Presses Sync on a mail account and waits for the server to be asked. */
+async function syncAccount(
+  container: HTMLElement,
+  sync: ReturnType<typeof held>,
+  id = 'a',
+) {
+  const asked = sync.answers.length
+  await click(
+    await waitFor(() => {
+      const button = buttonNamed(row(container, id) ?? container, 'Sync')
+      return button && !button.disabled && button
+    }),
+  )
+  await waitFor(() => sync.answers.length > asked)
+}
+
+const answerLast = (sync: ReturnType<typeof held>, answer: unknown) =>
+  act(async () => sync.answers.at(-1)!(answer))
+
+const listed = (container: ParentNode) =>
+  [...(unsavedNotice(container)?.querySelectorAll('li') ?? [])].map(
+    (item) => item.textContent,
+  )
+
+const oneAccount = () => ({ connections: [mailAccount('a', 'healthy')] })
+
+test('later Syncs add to the list once each, and failed ones leave it', async () => {
   const sync = held()
   const container = await open({
-    jmap_connections: () => ({ connections: [mailAccount('a', 'healthy')] }),
+    jmap_connections: oneAccount,
     jmap_sync: sync.tool,
   })
-  const accountRow = await waitFor(() => row(container, 'a'))
-  await click(buttonNamed(accountRow, 'Sync')!)
-  await waitFor(() => sync.answers.length === 1)
-  await act(async () =>
-    sync.answers[0]!({ more: true, item_errors: [tooLarge('Big thread')] }),
-  )
-  const notice = await waitFor(() => unsavedNotice(container))
-  expect(notice.textContent).toContain('Big thread')
-  expect(notice.textContent).toContain('Open it in your mail app')
+  await syncAccount(container, sync)
+  await answerLast(sync, {
+    more: true,
+    skipped: 1,
+    item_errors: [tooLarge('Big thread', 'big')],
+  })
   await says(container, 'There is more to fetch. Sync again.')
-  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
-  await click(buttonNamed(row(container, 'a')!, 'Sync')!)
+  expect(unsavedNotice(container)!.textContent).toContain('your mail app')
+
+  // Following that prompt keeps what was said, while the Sync runs and after.
+  await syncAccount(container, sync)
+  expect(listed(container)).toEqual(['Big thread'])
+  await answerLast(sync, refused(422, 'sync was refused')())
+  await says(container, 'sync was refused')
+  expect(listed(container)).toEqual(['Big thread'])
+  await syncAccount(container, sync)
+  await answerLast(sync, { auth_error: 'the mail host refused the token' })
+  await says(container, 'Not synced:')
+  expect(listed(container)).toEqual(['Big thread'])
+
+  await syncAccount(container, sync)
+  await answerLast(sync, {
+    skipped: 2,
+    item_errors: [tooLarge('Big thread', 'big'), tooLarge('Bigger', 'bigger')],
+  })
+  await says(container, 'Bigger')
+  expect(listed(container)).toEqual(['Big thread', 'Bigger'])
+  expect(unsavedNotice(container)!.textContent).toContain('2 messages were')
+  expect(container.textContent).not.toContain('could not be read')
+})
+
+test('what could not be read is counted, and a re-read is not counted twice', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: sync.tool,
+  })
+  const answer = async (body: unknown, words: string) => {
+    await syncAccount(container, sync)
+    await answerLast(sync, body)
+    await says(container, words)
+    await waitFor(() => !buttonNamed(container, 'Sync')!.disabled)
+  }
+  await answer(
+    { skipped: 2, skipped_malformed: 1 },
+    '3 messages could not be read and were not saved. Some may have been deleted from your mail account in the meantime.',
+  )
+  await answer(
+    { skipped: 2, skipped_malformed: 1, resync_count: 1, cancelled: 1 },
+    '1 event was cancelled.',
+  )
+  expect(container.textContent).toContain('3 messages could not be read')
+  await answer(
+    { skipped: 2, item_errors: [tooLarge('Big thread')] },
+    '4 other messages could not be read',
+  )
+  expect(unsavedNotice(container)!.textContent).toContain(
+    'Check your mail app for anything you expected to find here.',
+  )
+})
+
+test('an unreadable event is said without names or a guess at why', async () => {
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [synced('calendar')] }),
+      life_sync_inbox: () => ({ skipped: 1, item_errors: [] }),
+    },
+    { calendar: 'connected' },
+  )
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await says(container, '1 event could not be read and was not saved.')
+  expect(listed(container)).toEqual([])
+  expect(container.textContent).not.toContain('deleted')
+})
+
+test('a long list shows the first five and the total until asked for all', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+  const container = await open({
+    life_grants: () => ({ grants: [synced('gmail')] }),
+    life_sync_inbox: () => ({
+      skipped: 7,
+      item_errors: names.map((name) => tooLarge(name)),
+    }),
+  })
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await says(container, '7 messages were too large to save:')
+  expect(listed(container)).toEqual(names.slice(0, 5))
+  const all = buttonNamed(container, 'Show all 7')!
+  expect(all.getAttribute('aria-expanded')).toBe('false')
+  await click(all)
+  await waitFor(() => listed(container).length === 7)
+  await click(buttonNamed(container, 'Show fewer')!)
+  await waitFor(() => listed(container).length === 5)
+})
+
+test('Dismiss leaves a running Sync to say what it could not save', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: sync.tool,
+  })
+  await syncAccount(container, sync)
+  await answerLast(sync, { skipped: 1, item_errors: [tooLarge('First')] })
+  await says(container, 'First')
+  await syncAccount(container, sync)
+  await click(buttonNamed(container, 'Dismiss')!)
   await waitFor(() => !unsavedNotice(container))
-  await waitFor(() => sync.answers.length === 2)
-  await act(async () => sync.answers[1]!({ item_errors: [] }))
-  expect(container.textContent).not.toContain('Big thread')
+  await answerLast(sync, { skipped: 1, item_errors: [tooLarge('Second')] })
+  await says(container, 'Second')
+  expect(listed(container)).toEqual(['Second'])
 })
 
 test.each([
-  ['nothing was left out', { item_errors: [] }],
+  ['done', () => ({}), []],
+  ['refused', refused(422, 'disconnect was refused'), ['Big thread']],
+])(
+  'a Disconnect that is %s leaves the notice as it should be',
+  async (_, disconnect, left) => {
+    const sync = held()
+    const container = await open({
+      jmap_connections: oneAccount,
+      jmap_sync: sync.tool,
+      jmap_disconnect: disconnect,
+    })
+    await syncAccount(container, sync)
+    await answerLast(sync, {
+      skipped: 1,
+      item_errors: [tooLarge('Big thread')],
+    })
+    await says(container, 'Big thread')
+    // A Sync still running when it is disconnected brings nothing back.
+    await syncAccount(container, sync)
+    await click(buttonNamed(container, 'Disconnect')!)
+    await waitFor(() => !buttonNamed(container, 'Disconnect')!.disabled)
+    await answerLast(sync, {
+      cancelled: 1,
+      skipped: left.length,
+      item_errors: left.map(() => tooLarge('Big thread', 'late')),
+    })
+    await waitFor(() => !buttonNamed(container, 'Sync')!.disabled)
+    expect(listed(container)).toEqual(
+      left.length ? ['Big thread', 'Big thread'] : [],
+    )
+  },
+)
+
+test.each([
+  ['done', () => ({ grant: { source: 'gmail', status: 'revoked' } }), false],
+  ['refused', refused(422, 'revoke was refused'), true],
+])(
+  'a Revoke that is %s leaves the notice as it should be',
+  async (_, revoke, kept) => {
+    const sync = held()
+    const container = await open({
+      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_sync_inbox: sync.tool,
+      life_revoke_grant: revoke,
+    })
+    await click(await waitFor(() => buttonNamed(container, 'Sync')))
+    await waitFor(() => sync.answers.length === 1)
+    await answerLast(sync, { skipped: 1, item_errors: [tooLarge('Before')] })
+    await says(container, 'Before')
+    await click(await waitFor(() => buttonNamed(container, 'Sync')))
+    await waitFor(() => sync.answers.length === 2)
+    await click(buttonNamed(container, 'Revoke')!)
+    await waitFor(() => !buttonNamed(container, 'Revoke')!.disabled)
+    await answerLast(sync, {
+      cancelled: 1,
+      skipped: 1,
+      item_errors: [tooLarge('After')],
+    })
+    await says(container, '1 event was cancelled.')
+    expect(listed(container)).toEqual(kept ? ['Before', 'After'] : [])
+  },
+)
+
+test('another account for an inbox has its own list', async () => {
+  let label = 'one@example.com'
+  const container = await open(
+    {
+      life_grants: () => ({ grants: [synced('gmail')] }),
+      life_sync_inbox: () => ({
+        skipped: 1,
+        item_errors: [tooLarge('From the first account')],
+      }),
+    },
+    {
+      Frame: Tab,
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: [
+            { provider: 'gmail', status: 'connected', account: { label } },
+          ],
+        }),
+      },
+    },
+  )
+  const reopen = async () => {
+    await click(buttonNamed(container, 'Other tab')!)
+    await click(buttonNamed(container, 'Other tab')!)
+  }
+  await click(await waitFor(() => buttonNamed(container, 'Sync')))
+  await says(container, 'From the first account')
+  label = 'two@example.com'
+  await reopen()
+  await says(container, 'two@example.com')
+  expect(unsavedNotice(container)).toBeUndefined()
+  label = 'one@example.com'
+  await reopen()
+  await says(container, 'From the first account')
+})
+
+test('each mail account and each inbox has its own list', async () => {
+  const container = await open(
+    {
+      jmap_connections: () => ({
+        connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+      }),
+      jmap_sync: () => ({ skipped: 1, item_errors: [tooLarge('Only in a')] }),
+      life_grants: () => ({ grants: [synced('gmail'), synced('calendar')] }),
+      life_sync_inbox: () => ({
+        skipped: 1,
+        item_errors: [tooLarge('Only in gmail')],
+      }),
+    },
+    {
+      // The same account name on both inboxes.
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: ['gmail', 'google_calendar'].map((provider) => ({
+            provider,
+            status: 'connected',
+            account: { label: 'me@example.com' },
+          })),
+        }),
+      },
+    },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+  await click(
+    await waitFor(() => buttonNamed(row(container, 'a') ?? container, 'Sync')),
+  )
+  await says(container, 'Only in a')
+  expect(unsavedNotice(row(container, 'b')!)).toBeUndefined()
+  await click(await waitFor(() => buttonNamed(inboxRow('gmail'), 'Sync')))
+  await says(container, 'Only in gmail')
+  expect(unsavedNotice(inboxRow('calendar'))).toBeUndefined()
+})
+
+test("one account's refused Sync and Not synced outlast the other's actions", async () => {
+  let asked = 0
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [
+        mailAccount('a', 'healthy'),
+        mailAccount('b', 'healthy'),
+        mailAccount('c', 'healthy'),
+      ],
+    }),
+    jmap_sync: () =>
+      [
+        refused(422, 'sync a was refused')(),
+        { auth_error: 'b token refused' },
+        { cancelled: 1 },
+      ][asked++],
+    jmap_disconnect: () => ({}),
+  })
+  const press = async (id: string, action: string) =>
+    click(
+      await waitFor(() => {
+        const button = buttonNamed(row(container, id) ?? container, action)
+        return button && !button.disabled && button
+      }),
+    )
+  await press('a', 'Sync')
+  await says(container, 'sync a was refused')
+  await press('b', 'Sync')
+  await says(container, 'b token refused')
+  await press('c', 'Sync')
+  await says(container, '1 event was cancelled.')
+  await press('c', 'Disconnect')
+  await waitFor(
+    () => !buttonNamed(row(container, 'c')!, 'Disconnect')!.disabled,
+  )
+  expect(row(container, 'a')!.textContent).toContain('sync a was refused')
+  expect(row(container, 'b')!.textContent).toContain('b token refused')
+})
+
+test('a second refused Disconnect or address Revoke keeps the first said', async () => {
+  const container = await open({
+    life_aliases: () => ({
+      domain: 'mail.example',
+      aliases: [
+        { alias: 'one', counterparty: 'One', status: 'active' },
+        { alias: 'two', counterparty: 'Two', status: 'active' },
+      ],
+    }),
+    life_revoke_alias: (input: unknown) =>
+      refused(
+        422,
+        `${JSON.stringify(input).includes('one') ? 'one' : 'two'} revoke refused`,
+      )(),
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+    }),
+    jmap_disconnect: (input: unknown) =>
+      refused(
+        422,
+        `${JSON.stringify(input).includes('"a"') ? 'a' : 'b'} disconnect refused`,
+      )(),
+  })
+  const press = async (id: string, action: string) =>
+    click(
+      await waitFor(() => {
+        const found = row(container, id)
+        const button = found && buttonNamed(found, action)
+        return button && !button.disabled && button
+      }),
+    )
+  await press('a', 'Disconnect')
+  await says(container, 'a disconnect refused')
+  await press('b', 'Disconnect')
+  await says(container, 'b disconnect refused')
+  expect(container.textContent).toContain('a disconnect refused')
+  await press('one@mail.example', 'Revoke')
+  await says(container, 'one revoke refused')
+  await press('two@mail.example', 'Revoke')
+  await says(container, 'two revoke refused')
+  expect(container.textContent).toContain('one revoke refused')
+})
+
+test("one inbox's Not synced and refused Sync outlast the other's Revoke", async () => {
+  const container = await open(
+    {
+      life_grants: () => ({
+        grants: [synced('gmail'), synced('calendar')],
+      }),
+      life_sync_inbox: (input: unknown) =>
+        JSON.stringify(input).includes('gmail')
+          ? { auth_error: 'gmail token refused' }
+          : refused(422, 'calendar sync refused')(),
+      life_revoke_grant: () => ({}),
+    },
+    { calendar: 'connected' },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+  const press = async (source: string, action: string) =>
+    click(
+      await waitFor(() => {
+        const button = buttonNamed(inboxRow(source), action)
+        return button && !button.disabled && button
+      }),
+    )
+  await press('gmail', 'Sync')
+  await says(container, 'gmail token refused')
+  await press('calendar', 'Sync')
+  await says(container, 'calendar sync refused')
+  expect(inboxRow('gmail').textContent).toContain('gmail token refused')
+  await press('calendar', 'Revoke')
+  await waitFor(() => !buttonNamed(inboxRow('calendar'), 'Revoke')!.disabled)
+  expect(inboxRow('gmail').textContent).toContain('gmail token refused')
+})
+
+test.each([
+  ['jmap_sync', 'Sync', 'Sync'],
+  ['jmap_disconnect', 'Disconnect', 'Disconnect'],
+])('%s on one account holds the same on the other', async (tool, action) => {
+  const call = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'healthy'), mailAccount('b', 'healthy')],
+    }),
+    [tool]: call.tool,
+  })
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), action)!)
+  await waitFor(() => buttonNamed(row(container, 'b')!, action)!.disabled)
+})
+
+test.each([
+  ['life_sync_inbox', 'Sync'],
+  ['life_revoke_grant', 'Revoke'],
+])('%s on one inbox holds the same on the other', async (tool, action) => {
+  const call = held()
+  const container = await open(
+    {
+      life_grants: () => ({
+        grants: [synced('gmail'), synced('calendar')],
+      }),
+      [tool]: call.tool,
+    },
+    { calendar: 'connected' },
+  )
+  const inboxRow = (source: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!
+  await click(await waitFor(() => buttonNamed(inboxRow('gmail'), action)))
+  await waitFor(() => buttonNamed(inboxRow('calendar'), action)!.disabled)
+})
+
+test('Connect for one inbox holds Connect for the other', async () => {
+  const container = await open(
+    {},
+    {
+      routes: {
+        'GET /api/chat/v1/connectors': () => ({
+          providers: ['gmail', 'google_calendar'].map((provider) => ({
+            provider,
+            status: 'not_connected',
+            account: null,
+          })),
+        }),
+        'POST /api/chat/v1/connectors/gmail/connect': () =>
+          new Promise<Response>(() => {}),
+      },
+    },
+  )
+  const connectButton = (source: string) =>
+    buttonNamed(
+      container.querySelector<HTMLElement>(`[aria-label="${source}"]`)!,
+      'Connect',
+    )
+  await click(await waitFor(() => connectButton('gmail')))
+  await waitFor(() => connectButton('calendar')!.disabled)
+})
+
+test.each([
+  ['nothing was left out', { item_errors: [], skipped: 0 }],
+  ['records were only unchanged or deleted', { unchanged: 3, deleted: 2 }],
   ['the server does not say', {}],
 ])('no unsaved notice when %s', async (_, answer) => {
   const container = await open({
@@ -1143,25 +1575,17 @@ test.each([
   expect(unsavedNotice(container)).toBeUndefined()
 })
 
-test('the unsaved notice outlasts another sync, Revoke and a closed tab', async () => {
+test('the unsaved notice outlasts another inbox and a closed tab', async () => {
   const gmail = held()
-  let grantStatus = 'active'
   const container = await open(
     {
       life_grants: () => ({
-        grants: [
-          { ...synced('gmail'), status: grantStatus },
-          synced('calendar'),
-        ],
+        grants: [synced('gmail'), synced('calendar')],
       }),
       life_sync_inbox: (input: unknown) =>
         JSON.stringify(input).includes('gmail')
           ? gmail.tool()
           : { cancelled: 1 },
-      life_revoke_grant: () => {
-        grantStatus = 'revoked'
-        return { grant: { source: 'gmail', status: 'revoked' } }
-      },
     },
     { Frame: Tab, calendar: 'connected', gcTime: 0 },
   )
@@ -1185,8 +1609,6 @@ test('the unsaved notice outlasts another sync, Revoke and a closed tab', async 
   expect(unsavedNotice(inboxRow('gmail'))?.textContent).toContain(
     'Quarterly report',
   )
-  await click(buttonNamed(inboxRow('gmail'), 'Revoke')!)
-  await waitFor(() => !buttonNamed(inboxRow('gmail'), 'Sync'))
   await click(buttonNamed(container, 'Other tab')!)
   expect(container.textContent).not.toContain('Quarterly report')
   await click(buttonNamed(container, 'Other tab')!)

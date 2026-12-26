@@ -4,6 +4,7 @@
 // inboxes it may read. The agent's reach itself runs as standing programs on the canvas.
 import {
   skipToken,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
@@ -121,9 +122,12 @@ function useLifeMutation<TArgs, TData = unknown>(
   keys: Array<ReadonlyArray<string>>,
   // Runs as of the latest render, where a mutate() callback keeps the one it saw.
   done?: () => void,
+  // Names the call for `useIsMutating`, where rows each hold their own.
+  mutationKey?: Array<string>,
 ) {
   const client = useQueryClient()
   return useMutation({
+    mutationKey,
     mutationFn: run,
     onSuccess: () => {
       for (const queryKey of keys) void client.invalidateQueries({ queryKey })
@@ -152,45 +156,22 @@ function Aliases({ userSlug }: { userSlug: string }) {
       }),
     [lifeKey('aliases')],
   )
-  const revoke = useLifeMutation(
-    (alias: string) => callTool('life_revoke_alias', { alias }),
-    [lifeKey('aliases')],
-  )
   return (
     <Section title="Addresses">
       <ToolError error={aliases.error ?? mint.error} />
-      <ToolError error={revoke.error} />
       <ul className="flex flex-col gap-1">
         {aliases.data?.aliases.map((alias) => (
-          <li key={alias.alias} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">
-                {alias.address ?? `${alias.alias}@${aliases.data.domain}`}
-              </span>
-              <span className="block truncate">
-                {alias.counterparty}, {alias.status}
-              </span>
-            </span>
-            {alias.status === 'active' && (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={revoke.isPending}
-                onClick={() => {
-                  clear(mint)
-                  revoke.mutate(alias.alias)
-                }}
-              >
-                Revoke
-              </Button>
-            )}
-          </li>
+          <AddressRow
+            key={alias.alias}
+            alias={alias}
+            domain={aliases.data.domain}
+            onRevoke={() => clear(mint)}
+          />
         ))}
       </ul>
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          clear(revoke)
           mint.mutate(counterparty.trim())
           setCounterparty('')
         }}
@@ -214,6 +195,51 @@ function Aliases({ userSlug }: { userSlug: string }) {
         </Group>
       </form>
     </Section>
+  )
+}
+
+function AddressRow({
+  alias,
+  domain,
+  onRevoke,
+}: {
+  alias: Alias
+  domain: string
+  onRevoke: () => void
+}) {
+  const revokeKey = lifeKey('revoke-alias')
+  const revoke = useLifeMutation(
+    (name: string) => callTool('life_revoke_alias', { alias: name }),
+    [lifeKey('aliases')],
+    undefined,
+    revokeKey,
+  )
+  const revoking = useIsMutating({ mutationKey: revokeKey }) > 0
+  return (
+    <li className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-ink">
+          {alias.address ?? `${alias.alias}@${domain}`}
+        </span>
+        <span className="block truncate">
+          {alias.counterparty}, {alias.status}
+        </span>
+      </span>
+      {alias.status === 'active' && (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={revoking}
+          onClick={() => {
+            onRevoke()
+            revoke.mutate(alias.alias)
+          }}
+        >
+          Revoke
+        </Button>
+      )}
+      <ToolError error={revoke.error} />
+    </li>
   )
 }
 
@@ -452,59 +478,168 @@ type SyncAnswer = {
   auth_error?: string | null
   more?: boolean
   cancelled?: number
-  /** Items the sync could not save. An older server does not send this. */
+  /** Records the sync left out, whatever the reason. */
+  skipped?: number
+  /** Mail the host listed that could not be read, or was gone by then. */
+  skipped_malformed?: number
+  /** Above zero, the source was read again from where it had been read. */
+  resync_count?: number
+  /** The too-large items among `skipped`. An older server does not send this. */
   item_errors?: unknown
 }
 
-/** The title of each item a sync could not save, or null where it has none. */
-function unsavedTitles(answer: SyncAnswer): Array<string | null> {
-  if (!Array.isArray(answer.item_errors)) return []
-  return answer.item_errors.map((item: unknown) => {
-    const title = (item as { title?: unknown } | null)?.title
-    return typeof title === 'string' && title.trim() ? title : null
-  })
+/** What syncs of one account could not save, kept until dismissed. */
+type Unsaved = {
+  /** Raised on disconnect, so a Sync started before it adds nothing. */
+  generation: number
+  /** Items too large to save. */
+  named: Array<{ id: string; title: string | null }>
+  /** Items that could not be read, which the server gives no names for. */
+  unread: number
+  /** Whether some of those may only have been deleted at the source. */
+  maybeDeleted: boolean
 }
+
+const NOTHING_UNSAVED: Unsaved = {
+  generation: 0,
+  named: [],
+  unread: 0,
+  maybeDeleted: false,
+}
+
+function withSkips(held: Unsaved, answer: SyncAnswer): Unsaved {
+  const tooLarge = Array.isArray(answer.item_errors) ? answer.item_errors : []
+  const malformed = answer.skipped_malformed ?? 0
+  const unread =
+    Math.max(0, (answer.skipped ?? 0) - tooLarge.length) + malformed
+  if (tooLarge.length === 0 && unread === 0) return held
+  const named = new Map(held.named.map((item) => [item.id, item.title]))
+  for (const item of tooLarge) {
+    const { item_id, title } = (item ?? {}) as {
+      item_id?: unknown
+      title?: unknown
+    }
+    named.set(
+      typeof item_id === 'string' ? item_id : crypto.randomUUID(),
+      typeof title === 'string' && title.trim() ? title : null,
+    )
+  }
+  return {
+    generation: held.generation,
+    named: [...named].map(([id, title]) => ({ id, title })),
+    // A re-read counts the same ones again, so it does not add to them.
+    unread:
+      (answer.resync_count ?? 0) > 0
+        ? Math.max(held.unread, unread)
+        : held.unread + unread,
+    maybeDeleted: held.maybeDeleted || malformed > 0,
+  }
+}
+
+const unsavedKey = (...account: Array<string>) => ['life-unsaved', ...account]
 
 // Kept in the client cache and not in a component: the notice has to outlast
 // the panel, which unmounts when another tab is opened.
-const unsavedKey = (sync: string) => ['life-unsaved', sync]
+function useUnsaved(key: Array<string>) {
+  const client = useQueryClient()
+  const held =
+    useQuery<Unsaved>({
+      queryKey: key,
+      queryFn: skipToken,
+      gcTime: Infinity,
+    }).data ?? NOTHING_UNSAVED
+  const change = (next: (current: Unsaved) => Unsaved) =>
+    client.setQueryData<Unsaved>(key, (current = NOTHING_UNSAVED) =>
+      next(current),
+    )
+  const generation = () => client.getQueryData<Unsaved>(key)?.generation ?? 0
+  return {
+    held,
+    /** Runs a sync and adds what it could not save. */
+    async during<TAnswer extends SyncAnswer>(run: () => Promise<TAnswer>) {
+      const started = generation()
+      const answer = await run()
+      change((current) =>
+        current.generation === started ? withSkips(current, answer) : current,
+      )
+      return answer
+    },
+    dismiss: () =>
+      change((current) => ({
+        ...NOTHING_UNSAVED,
+        generation: current.generation,
+      })),
+    /** For an account that is disconnected. */
+    forget: () =>
+      change((current) => ({
+        ...NOTHING_UNSAVED,
+        generation: current.generation + 1,
+      })),
+  }
+}
 
-/** Names what a sync could not save, until dismissed or that sync runs again. */
+/** How many too-large titles are listed before asking. */
+const LISTED = 5
+
+/** Says what syncs could not save, until it is dismissed. */
 function UnsavedNote({
-  sync,
+  unsaved,
   noun,
   app,
 }: {
-  sync: string
+  unsaved: ReturnType<typeof useUnsaved>
   noun: 'message' | 'event'
   app: string
 }) {
-  const client = useQueryClient()
-  const titles =
-    useQuery<Array<string | null>>({
-      queryKey: unsavedKey(sync),
-      queryFn: skipToken,
-      gcTime: Infinity,
-    }).data ?? []
-  if (titles.length === 0) return null
-  const one = titles.length === 1
+  const [all, setAll] = useState(false)
+  const { named, unread, maybeDeleted } = unsaved.held
+  const total = named.length + unread
+  if (total === 0) return null
+  const them = total === 1 ? 'it' : 'them'
+  const count = (many: number, other = '') =>
+    many === 1 ? `1 ${other}${noun}` : `${many} ${other}${noun}s`
   return (
     <Alert variant="warning" className="w-full px-2.5 py-2">
       <AlertDescription className="min-w-0 gap-1.5 text-xs">
+        {named.length > 0 && (
+          <>
+            <p>
+              {count(named.length)} {named.length === 1 ? 'was' : 'were'} too
+              large to save:
+            </p>
+            <ul className="list-disc pl-4 text-ink">
+              {(all ? named : named.slice(0, LISTED)).map(({ id, title }) => (
+                <li key={id} className="break-words">
+                  {title ?? `Untitled ${noun}`}
+                </li>
+              ))}
+            </ul>
+            {named.length > LISTED && (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                aria-expanded={all}
+                onClick={() => setAll(!all)}
+              >
+                {all ? 'Show fewer' : `Show all ${named.length}`}
+              </Button>
+            )}
+          </>
+        )}
+        {unread > 0 && (
+          <p>
+            {count(unread, named.length > 0 ? 'other ' : '')} could not be read
+            and {unread === 1 ? 'was' : 'were'} not saved.
+            {maybeDeleted &&
+              ` ${unread === 1 ? 'It may' : 'Some may'} have been deleted from your mail account in the meantime.`}
+          </p>
+        )}
         <p>
-          {one ? `1 ${noun} was` : `${titles.length} ${noun}s were`} too large
-          to save:
-        </p>
-        <ul className="list-disc pl-4 text-ink">
-          {titles.map((title, index) => (
-            <li key={index} className="break-words">
-              {title ?? `Untitled ${noun}`}
-            </li>
-          ))}
-        </ul>
-        <p>
-          Syncing again will not save {one ? 'it' : 'them'}. Open{' '}
-          {one ? 'it' : 'them'} in {app} to read {one ? 'it' : 'them'}.
+          Syncing again will not save {them}.{' '}
+          {unread === 0
+            ? `Open ${them} in ${app} to read ${them}.`
+            : `Check ${app} for anything you expected to find here.`}
         </p>
         <Button
           size="xs"
@@ -513,7 +648,8 @@ function UnsavedNote({
           onClick={(event) => {
             // This button leaves with the notice, so focus goes to its row.
             event.currentTarget.closest<HTMLElement>('[tabindex="-1"]')?.focus()
-            client.setQueryData(unsavedKey(sync), [])
+            setAll(false)
+            unsaved.dismiss()
           }}
         >
           Dismiss
@@ -559,9 +695,47 @@ function Inboxes() {
     queryFn: () =>
       theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
   })
+  return (
+    <Section title="Inboxes" Mark={Icon.Mail}>
+      <ToolError error={grants.error} />
+      <ToolError error={connectors.error} />
+      {INBOXES.map(({ source, provider }) => (
+        <InboxRow
+          key={source}
+          source={source}
+          provider={provider}
+          grant={grants.data?.grants.find((row) => row.source === source)}
+          granted={!!grants.data}
+          account={connectors.data?.providers.find(
+            (row) => row.provider === provider,
+          )}
+        />
+      ))}
+    </Section>
+  )
+}
+
+function InboxRow({
+  source,
+  provider,
+  grant,
+  granted,
+  account,
+}: {
+  source: (typeof INBOXES)[number]['source']
+  provider: (typeof INBOXES)[number]['provider']
+  grant: Grant | undefined
+  /** Whether the grants are known. */
+  granted: boolean
+  account: Connector | undefined
+}) {
+  const connectKey = lifeKey('inbox-connect')
+  const permissionKey = lifeKey('permission')
+  const syncKey = lifeKey('inbox-sync')
   // The account is granted at the provider, which sends the person back here.
   const connect = useMutation({
-    mutationFn: (provider: string) =>
+    mutationKey: connectKey,
+    mutationFn: () =>
       mutate((headers) =>
         theoremJson<{ authorizationUrl: string }>(
           `/api/chat/v1/connectors/${provider}/connect`,
@@ -574,174 +748,150 @@ function Inboxes() {
       ),
     onSuccess: ({ authorizationUrl }) => location.assign(authorizationUrl),
   })
-  const [shared, setShared] = useState<Record<string, boolean>>({})
+  const [shared, setShared] = useState(false)
   const allow = useLifeMutation(
-    (source: string) =>
-      callTool('life_store_grant', {
-        source,
-        share_with_workspace: shared[source] === true,
-      }),
+    () =>
+      callTool('life_store_grant', { source, share_with_workspace: shared }),
     [lifeKey('grants')],
+    undefined,
+    permissionKey,
+  )
+  // Another account connected for the same inbox has its own list.
+  const unsaved = useUnsaved(
+    unsavedKey('inbox', source, account?.account?.label ?? ''),
   )
   const revoke = useLifeMutation(
-    (source: string) => callTool('life_revoke_grant', { source }),
-    [lifeKey('grants')],
-  )
-  const client = useQueryClient()
-  const sync = useLifeMutation(
-    async (source: string) => {
-      client.setQueryData(unsavedKey(`inbox:${source}`), [])
-      const answer = await callTool<SyncAnswer>('life_sync_inbox', { source })
-      client.setQueryData(unsavedKey(`inbox:${source}`), unsavedTitles(answer))
+    async () => {
+      const answer = await callTool('life_revoke_grant', { source })
+      unsaved.forget()
       return answer
     },
-    [lifeKey('gate'), lifeKey('grants')],
+    [lifeKey('grants')],
+    undefined,
+    permissionKey,
   )
+  const sync = useLifeMutation(
+    () =>
+      unsaved.during(() => callTool<SyncAnswer>('life_sync_inbox', { source })),
+    [lifeKey('gate'), lifeKey('grants')],
+    undefined,
+    syncKey,
+  )
+  const connecting = useIsMutating({ mutationKey: connectKey }) > 0
   // Allow and Revoke change the same permission, so one runs at a time.
-  const changing = allow.isPending || revoke.isPending
+  const changing = useIsMutating({ mutationKey: permissionKey }) > 0
+  const syncing = useIsMutating({ mutationKey: syncKey }) > 0
+  const active = grant?.status === 'active'
+  // A grant given without the yes syncs nothing until it is given again.
+  const syncs = active && grant.share_with_workspace === true
+  const askAgain =
+    grant?.status === 'grant_again'
+      ? 'An earlier permission covered the whole workspace and no longer counts. Allow it again to sync.'
+      : active && !syncs
+        ? 'Allowed without sharing, so nothing is synced. Allow it again to sync.'
+        : null
+  const connected = account?.status === 'connected'
+  // Offered only once the grants are known.
+  const allowable = granted && connected && !syncs
   return (
-    <Section title="Inboxes" Mark={Icon.Mail}>
-      <ToolError error={grants.error} />
-      <ToolError
-        error={connectors.error ?? connect.error ?? allow.error ?? sync.error}
-      />
+    <div
+      role="group"
+      aria-label={source}
+      tabIndex={-1}
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      <span className="min-w-0 flex-1 truncate text-ink capitalize">
+        {source}
+        {connected && account.account?.label && (
+          <span className="ml-1.5 text-ink-muted normal-case">
+            {account.account.label}
+          </span>
+        )}
+      </span>
+      {account && !connected && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={connecting}
+          onClick={() => connect.mutate()}
+        >
+          Connect
+        </Button>
+      )}
+      {syncs && connected && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={syncing}
+          onClick={() => {
+            clear(connect, allow, revoke)
+            sync.mutate(undefined)
+          }}
+        >
+          Sync
+        </Button>
+      )}
+      {active && (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={changing}
+          onClick={() => {
+            clear(connect, allow, sync)
+            revoke.mutate(undefined)
+          }}
+        >
+          Revoke
+        </Button>
+      )}
+      {askAgain && <p className="w-full">{askAgain}</p>}
+      {active && (
+        <p className="w-full">
+          Revoke stops syncing. Items already synced stay readable in this
+          workspace.
+        </p>
+      )}
+      {/* Each apart: one refusal must not cover another. */}
+      <ToolError error={connect.error} />
+      <ToolError error={allow.error} />
       <ToolError error={revoke.error} />
-      {INBOXES.map(({ source, provider }) => {
-        const grant = grants.data?.grants.find((row) => row.source === source)
-        const active = grant?.status === 'active'
-        // A grant given without the yes syncs nothing until it is given again.
-        const syncs = active && grant.share_with_workspace === true
-        const askAgain =
-          grant?.status === 'grant_again'
-            ? 'An earlier permission covered the whole workspace and no longer counts. Allow it again to sync.'
-            : active && !syncs
-              ? 'Allowed without sharing, so nothing is synced. Allow it again to sync.'
-              : null
-        const account = connectors.data?.providers.find(
-          (row) => row.provider === provider,
-        )
-        const connected = account?.status === 'connected'
-        // Offered only once the grants are known.
-        const allowable = grants.data && connected && !syncs
-        return (
-          <div
-            key={source}
-            role="group"
-            aria-label={source}
-            tabIndex={-1}
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            <span className="min-w-0 flex-1 truncate text-ink capitalize">
-              {source}
-              {connected && account.account?.label && (
-                <span className="ml-1.5 text-ink-muted normal-case">
-                  {account.account.label}
-                </span>
-              )}
-            </span>
-            {account && !connected && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={connect.isPending}
-                onClick={() => connect.mutate(provider)}
-              >
-                Connect
-              </Button>
-            )}
-            {syncs && connected && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={sync.isPending}
-                onClick={() => {
-                  clear(connect, allow)
-                  // Another inbox's refused Revoke is still true.
-                  if (revoke.variables === source) clear(revoke)
-                  sync.mutate(source)
-                }}
-              >
-                Sync
-              </Button>
-            )}
-            {active && (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={changing}
-                onClick={() => {
-                  clear(connect, allow, sync)
-                  revoke.mutate(source)
-                }}
-              >
-                Revoke
-              </Button>
-            )}
-            {askAgain && <p className="w-full">{askAgain}</p>}
-            {active && (
-              <p className="w-full">
-                Revoke stops syncing. Items already synced stay readable in this
-                workspace.
-              </p>
-            )}
-            {sync.variables === source && (
-              <SyncNotes answer={sync.data} canSync={syncs && connected} />
-            )}
-            <UnsavedNote
-              sync={`inbox:${source}`}
-              noun={source === 'calendar' ? 'event' : 'message'}
-              app={source === 'calendar' ? 'your calendar app' : 'Gmail'}
-            />
-            {syncs &&
-              connected &&
-              sync.variables === source &&
-              sync.data?.auth_error && (
-                <Alert variant="warning" className="w-full px-2.5 py-2">
-                  <AlertDescription className="text-xs">
-                    Not synced: {sync.data.auth_error}.
-                  </AlertDescription>
-                </Alert>
-              )}
-            {allowable && (
-              <>
-                <div className="w-full">
-                  <ShareChoice
-                    checked={shared[source] === true}
-                    onChange={(checked) =>
-                      setShared((current) => ({
-                        ...current,
-                        [source]: checked,
-                      }))
-                    }
-                  />
-                </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={changing || !shared[source]}
-                  onClick={(event) => {
-                    // This button leaves once allowed, so focus goes to its row.
-                    event.currentTarget
-                      .closest<HTMLElement>('[role="group"]')
-                      ?.focus()
-                    clear(connect, revoke, sync)
-                    allow.mutate(source, {
-                      onSuccess: () =>
-                        setShared((current) => ({
-                          ...current,
-                          [source]: false,
-                        })),
-                    })
-                  }}
-                >
-                  Allow
-                </Button>
-              </>
-            )}
+      <ToolError error={sync.error} />
+      <SyncNotes answer={sync.data} canSync={syncs && connected} />
+      <UnsavedNote
+        unsaved={unsaved}
+        noun={source === 'calendar' ? 'event' : 'message'}
+        app={source === 'calendar' ? 'your calendar app' : 'Gmail'}
+      />
+      {syncs && connected && sync.data?.auth_error && (
+        <Alert variant="warning" className="w-full px-2.5 py-2">
+          <AlertDescription className="text-xs">
+            Not synced: {sync.data.auth_error}.
+          </AlertDescription>
+        </Alert>
+      )}
+      {allowable && (
+        <>
+          <div className="w-full">
+            <ShareChoice checked={shared} onChange={setShared} />
           </div>
-        )
-      })}
-    </Section>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={changing || !shared}
+            onClick={(event) => {
+              // This button leaves once allowed, so focus goes to its row.
+              event.currentTarget
+                .closest<HTMLElement>('[role="group"]')
+                ?.focus()
+              clear(connect, revoke, sync)
+              allow.mutate(undefined, { onSuccess: () => setShared(false) })
+            }}
+          >
+            Allow
+          </Button>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -773,18 +923,9 @@ function JmapAccounts() {
     // Another window may have saved this host since the list was read.
     [lifeKey('jmap')],
   )
-  const client = useQueryClient()
-  const sync = useLifeMutation(
-    async (id: string) => {
-      client.setQueryData(unsavedKey(`mail:${id}`), [])
-      const answer = await callTool<SyncAnswer>('jmap_sync', {
-        connection_id: id,
-      })
-      client.setQueryData(unsavedKey(`mail:${id}`), unsavedTitles(answer))
-      return answer
-    },
-    [lifeKey('jmap'), lifeKey('gate')],
-  )
+  // How often each account was saved here. A new token is a new row, so what
+  // the old one was answering is not said of it.
+  const [saved, setSaved] = useState<Record<string, number>>({})
   const connect = useLifeMutation(
     () =>
       callTool('jmap_connect', {
@@ -795,11 +936,8 @@ function JmapAccounts() {
         share_with_workspace: agreed,
       }),
     [lifeKey('jmap')],
-    () => {
-      // The old token's answer says nothing about the new one, so it is
-      // dropped even when that Sync is still running.
-      if (sync.variables === name) sync.reset()
-    },
+    () =>
+      setSaved((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 })),
   )
   const edit = (change: Partial<typeof draft>) => {
     setDraft((current) => ({ ...current, ...change }))
@@ -809,10 +947,6 @@ function JmapAccounts() {
     find.reset()
     clear(connect)
   }
-  const disconnect = useLifeMutation(
-    (id: string) => callTool('jmap_disconnect', { connection_id: id }),
-    [lifeKey('jmap')],
-  )
   // An earlier refusal left standing would be read as this action's answer.
   const clearForm = () => {
     clear(connect)
@@ -821,92 +955,14 @@ function JmapAccounts() {
   return (
     <Section title="Mail accounts">
       <ToolError error={accounts.error ?? find.error ?? connect.error} />
-      {/* Each apart: one that answers late must not cover a refused Disconnect. */}
-      <ToolError error={sync.error} />
-      <ToolError error={disconnect.error} />
       <ul className="flex flex-col gap-1.5">
-        {accounts.data?.connections.map((account) => {
-          const off = account.last_status === 'disconnected'
-          const why = off
-            ? 'Connect it again below to sync.'
-            : account.share_with_workspace !== true
-              ? 'Connected without sharing, so nothing is synced. Connect it again below to sync.'
-              : account.last_status === 'reconnect_required'
-                ? 'The saved token can no longer be opened. Connect it again below to sync.'
-                : null
-          return (
-            <li
-              key={account.connection_id}
-              tabIndex={-1}
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-ink">
-                  {account.connection_id}
-                </span>
-                <span className="block truncate">
-                  {MAIL_STATUS[account.last_status ?? ''] ??
-                    account.last_status}
-                </span>
-              </span>
-              {!why && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={sync.isPending}
-                  onClick={() => {
-                    clearForm()
-                    // Another account's refused Disconnect is still true.
-                    if (disconnect.variables === account.connection_id) {
-                      clear(disconnect)
-                    }
-                    sync.mutate(account.connection_id)
-                  }}
-                >
-                  Sync
-                </Button>
-              )}
-              {!off && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={disconnect.isPending}
-                  onClick={() => {
-                    clearForm()
-                    clear(sync)
-                    disconnect.mutate(account.connection_id)
-                  }}
-                >
-                  Disconnect
-                </Button>
-              )}
-              {why && <p className="w-full">{why}</p>}
-              {!off && (
-                <p className="w-full">
-                  Disconnect stops syncing. Mail already synced stays readable
-                  in this workspace.
-                </p>
-              )}
-              {sync.variables === account.connection_id && (
-                <SyncNotes answer={sync.data} canSync={!why} />
-              )}
-              <UnsavedNote
-                sync={`mail:${account.connection_id}`}
-                noun="message"
-                app="your mail app"
-              />
-              {!off &&
-                sync.variables === account.connection_id &&
-                sync.data?.auth_error && (
-                  <Alert variant="warning" className="w-full px-2.5 py-2">
-                    <AlertDescription className="text-xs">
-                      Not synced: {sync.data.auth_error}.
-                    </AlertDescription>
-                  </Alert>
-                )}
-            </li>
-          )
-        })}
+        {accounts.data?.connections.map((account) => (
+          <MailRow
+            key={`${account.connection_id}:${saved[account.connection_id] ?? 0}`}
+            account={account}
+            onAct={clearForm}
+          />
+        ))}
       </ul>
       {/* A token is asked for only once the server has listed connections. */}
       {accounts.data && (
@@ -1000,6 +1056,105 @@ function JmapAccounts() {
         </form>
       )}
     </Section>
+  )
+}
+
+function MailRow({
+  account,
+  onAct,
+}: {
+  account: JmapConnection
+  onAct: () => void
+}) {
+  const id = account.connection_id
+  const syncKey = lifeKey('mail-sync')
+  const disconnectKey = lifeKey('mail-disconnect')
+  const unsaved = useUnsaved(unsavedKey('mail', id))
+  const sync = useLifeMutation(
+    () =>
+      unsaved.during(() =>
+        callTool<SyncAnswer>('jmap_sync', { connection_id: id }),
+      ),
+    [lifeKey('jmap'), lifeKey('gate')],
+    undefined,
+    syncKey,
+  )
+  const disconnect = useLifeMutation(
+    async () => {
+      const answer = await callTool('jmap_disconnect', { connection_id: id })
+      unsaved.forget()
+      return answer
+    },
+    [lifeKey('jmap')],
+    undefined,
+    disconnectKey,
+  )
+  const syncing = useIsMutating({ mutationKey: syncKey }) > 0
+  const disconnecting = useIsMutating({ mutationKey: disconnectKey }) > 0
+  const off = account.last_status === 'disconnected'
+  const why = off
+    ? 'Connect it again below to sync.'
+    : account.share_with_workspace !== true
+      ? 'Connected without sharing, so nothing is synced. Connect it again below to sync.'
+      : account.last_status === 'reconnect_required'
+        ? 'The saved token can no longer be opened. Connect it again below to sync.'
+        : null
+  return (
+    <li tabIndex={-1} className="flex flex-wrap items-center gap-1.5">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-ink">{id}</span>
+        <span className="block truncate">
+          {MAIL_STATUS[account.last_status ?? ''] ?? account.last_status}
+        </span>
+      </span>
+      {!why && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={syncing}
+          onClick={() => {
+            onAct()
+            clear(disconnect)
+            sync.mutate(undefined)
+          }}
+        >
+          Sync
+        </Button>
+      )}
+      {!off && (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={disconnecting}
+          onClick={() => {
+            onAct()
+            clear(sync)
+            disconnect.mutate(undefined)
+          }}
+        >
+          Disconnect
+        </Button>
+      )}
+      {why && <p className="w-full">{why}</p>}
+      {!off && (
+        <p className="w-full">
+          Disconnect stops syncing. Mail already synced stays readable in this
+          workspace.
+        </p>
+      )}
+      {/* Each apart: one that answers late must not cover the other. */}
+      <ToolError error={sync.error} />
+      <ToolError error={disconnect.error} />
+      <SyncNotes answer={sync.data} canSync={!why} />
+      <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
+      {!off && sync.data?.auth_error && (
+        <Alert variant="warning" className="w-full px-2.5 py-2">
+          <AlertDescription className="text-xs">
+            Not synced: {sync.data.auth_error}.
+          </AlertDescription>
+        </Alert>
+      )}
+    </li>
   )
 }
 
