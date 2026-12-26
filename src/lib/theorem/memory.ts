@@ -777,7 +777,8 @@ export interface ArchiveExportResponse {
 
 export interface ArchivePreviewRequest {
   archiveBase64: string
-  targetOwnerId: string
+  /** Advisory only: the server derives the owner from the signed-in caller. */
+  targetOwnerId?: string
   passphrase?: string
 }
 

@@ -53,10 +53,10 @@ test('E-11: export hands the person a file made from the archive bytes', async (
   )
   const blobs: Blob[] = []
   const saved: Array<{ href: string; download: string }> = []
-  URL.createObjectURL = ((blob: Blob) => {
-    blobs.push(blob)
+  URL.createObjectURL = (blob) => {
+    blobs.push(blob as Blob)
     return 'blob:archive'
-  }) as typeof URL.createObjectURL
+  }
   URL.revokeObjectURL = () => undefined
   HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
     saved.push({ href: this.href, download: this.download })

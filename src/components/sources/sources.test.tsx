@@ -516,7 +516,7 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
   expect(previewBtn.disabled).toBe(true)
 })
 
-test('SourcesSurface clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download/copy', async () => {
+test('SourcesSurface clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download', async () => {
   const requests: Array<{ path: string; method: string; body?: unknown }> = []
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
@@ -633,11 +633,11 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
   await click(hostedBtn)
   await waitFor(() => !container.textContent.includes('Preview: cursor-desktop'))
 
-  // Export memory exposes Download archive & Copy base64 actions.
+  // Export memory offers the archive as a file to download.
   const exportBtn = [...container.querySelectorAll('button')].find((b) =>
     b.textContent?.includes('Export memory'),
   )!
   await click(exportBtn)
   await waitFor(() => container.textContent.includes('Download archive'))
-  expect(container.textContent).toContain('Copy base64')
+  expect(container.textContent).not.toContain('Copy base64')
 })

@@ -1,33 +1,40 @@
 // SOURCING: SPEC §3.5 & M13 one-file portable memory export and staged restore with explicit principal remapping & collision preview
 import { useMutation } from '@tanstack/react-query'
-import { Copy, Download, Lock, Upload } from 'lucide-react'
+import { Download, Lock, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
+import { fromBase64, toBase64 } from '@/lib/sync/base64'
 import {
   exportMemoryArchive,
   previewMemoryArchive,
   restoreMemoryArchive,
 } from '@/lib/theorem/memory'
 import type {
+  ArchiveCollision,
   ArchiveExportResponse,
   ArchivePreviewResponse,
   ArchiveRestoreResponse,
 } from '@/lib/theorem/memory'
 
+/** Hands the person the archive as a file; a large archive never travels in a link. */
+function saveArchive(exported: ArchiveExportResponse) {
+  const blob = new Blob([new Uint8Array(fromBase64(exported.archiveBase64))], {
+    type: 'application/octet-stream',
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `theorem-memory-${exported.manifest.formatVersion}.archive`
+  link.click()
+  // Revoked at once, some browsers cancel the download it has just started.
+  setTimeout(() => URL.revokeObjectURL(url), 1_000)
+}
+
 function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
-  const [copied, setCopied] = useState(false)
-  const downloadHref = `data:application/octet-stream;base64,${exported.archiveBase64}`
-  const filename = `theorem-memory-${exported.manifest.formatVersion}.archive`
-
-  const copyBase64 = async () => {
-    await navigator.clipboard?.writeText(exported.archiveBase64).catch(() => {})
-    setCopied(true)
-  }
-
   return (
     <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-2.5 text-ink-muted">
       <p className="font-medium text-ink">
@@ -36,20 +43,15 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
           {exported.manifest.sha256.slice(0, 16)}…
         </code>
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <a
-          href={downloadHref}
-          download={filename}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator px-2.5 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          <Download aria-hidden className="size-3" />
-          Download archive
-        </a>
-        <Button size="xs" variant="outline" onClick={() => void copyBase64()}>
-          <Copy aria-hidden className="size-3" />
-          {copied ? 'Copied base64' : 'Copy base64'}
-        </Button>
-      </div>
+      <Button
+        size="xs"
+        variant="outline"
+        className="self-start"
+        onClick={() => saveArchive(exported)}
+      >
+        <Download aria-hidden className="size-3" />
+        Download archive
+      </Button>
       {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
         <p className="text-ochre-ink">
           References-only export:{' '}
@@ -125,7 +127,8 @@ function ExportArchiveSection() {
 
 function RestoreArchiveSection() {
   const [archiveBase64, setArchiveBase64] = useState('')
-  const [targetOwnerId, setTargetOwnerId] = useState('')
+  const [fileName, setFileName] = useState('')
+  const [readError, setReadError] = useState<unknown>(null)
   const [passphrase, setPassphrase] = useState('')
   const [preview, setPreview] = useState<ArchivePreviewResponse | null>(null)
   const [confirmRemap, setConfirmRemap] = useState(false)
@@ -134,8 +137,7 @@ function RestoreArchiveSection() {
   const previewMut = useMutation({
     mutationFn: () =>
       previewMemoryArchive({
-        archiveBase64: archiveBase64.trim(),
-        targetOwnerId: targetOwnerId.trim() || 'self',
+        archiveBase64,
         ...(passphrase ? { passphrase } : {}),
       }),
     onSuccess: (res) => {
@@ -154,7 +156,26 @@ function RestoreArchiveSection() {
     onSuccess: setRestored,
   })
 
-  const error = previewMut.error ?? restoreMut.error
+  const error = readError ?? previewMut.error ?? restoreMut.error
+
+  const chooseFile = async (file: File | undefined) => {
+    setReadError(null)
+    setPreview(null)
+    setRestored(null)
+    if (!file) {
+      setArchiveBase64('')
+      setFileName('')
+      return
+    }
+    try {
+      setArchiveBase64(toBase64(new Uint8Array(await file.arrayBuffer())))
+      setFileName(file.name)
+    } catch (err) {
+      setArchiveBase64('')
+      setFileName('')
+      setReadError(err)
+    }
+  }
 
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-3">
@@ -162,27 +183,14 @@ function RestoreArchiveSection() {
         <Upload aria-hidden className="size-4 text-ink-muted" />
         Restore memory archive
       </h3>
-      <p className="text-ink-muted">
-        Stages the archive first to check integrity, preview principal remapping
-        and collisions, and replay without restoring active grants or rolling
-        back newer corrections.
-      </p>
+      {fileName && <p className="text-ink-muted">{fileName}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input
+          type="file"
           size="sm"
-          placeholder="Archive base64 payload"
-          aria-label="Archive base64 payload"
+          aria-label="Archive file"
           className="min-w-52 flex-1"
-          value={archiveBase64}
-          onChange={(e) => setArchiveBase64(e.target.value)}
-        />
-        <Input
-          size="sm"
-          placeholder="Target owner ID"
-          aria-label="Target owner ID"
-          className="w-40"
-          value={targetOwnerId}
-          onChange={(e) => setTargetOwnerId(e.target.value)}
+          onChange={(e) => void chooseFile(e.target.files?.[0])}
         />
         <Input
           type="password"
@@ -196,7 +204,7 @@ function RestoreArchiveSection() {
         <Button
           size="sm"
           variant="outline"
-          disabled={!archiveBase64.trim() || previewMut.isPending}
+          disabled={!archiveBase64 || previewMut.isPending}
           onClick={() => previewMut.mutate()}
         >
           {previewMut.isPending ? 'Checking…' : 'Preview restore'}
@@ -219,9 +227,9 @@ function RestoreArchiveSection() {
           className="rounded-md border border-separator bg-background p-2.5 text-ink"
         >
           Restored {restored.restoredRevisions} revisions · skipped{' '}
-          {restored.skippedNewerLocal} newer local edits · preserved{' '}
-          {restored.preservedDeletions} deletions · active grants restored:{' '}
-          {restored.grantsRestored}.
+          {restored.skippedNewerLocal} newer local edits · kept{' '}
+          {restored.preservedDeletions} deletions. No sharing permissions were
+          restored.
         </p>
       )}
       {error && (
@@ -230,6 +238,23 @@ function RestoreArchiveSection() {
         </p>
       )}
     </div>
+  )
+}
+
+const COLLISION_WORDS: Record<ArchiveCollision['resolution'], string> = {
+  keep_newer_local: 'stay as they are now, because yours is newer',
+  keep_deletion: 'stay deleted',
+  import_history_only: 'are added to history only',
+}
+
+function collisionLines(collisions: readonly ArchiveCollision[]): string[] {
+  const counts = new Map<ArchiveCollision['resolution'], number>()
+  for (const { resolution } of collisions) {
+    counts.set(resolution, (counts.get(resolution) ?? 0) + 1)
+  }
+  return [...counts].map(
+    ([resolution, n]) =>
+      `${n} ${n === 1 ? 'item' : 'items'} ${COLLISION_WORDS[resolution]}`,
   )
 }
 
@@ -246,46 +271,40 @@ function ArchivePreviewSummary({
   onRestore: () => void
   restoring: boolean
 }) {
-  const remaps = Object.entries(preview.principalRemap)
+  const accounts = Object.keys(preview.principalRemap).length
   return (
     <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-3">
-      <div className="flex items-center gap-2">
-        <Badge variant={preview.validIntegrity ? 'success' : 'error'} size="sm">
-          {preview.validIntegrity ? 'Integrity verified' : 'Integrity failed'}
-        </Badge>
-        <span className="text-ink-muted">Staging: {preview.stagingId}</span>
-      </div>
-      {remaps.length > 0 && (
-        <div>
-          <p className="font-medium text-ink">Principal remapping</p>
-          <ul className="mt-0.5 text-ink-muted">
-            {remaps.map(([from, to]) => (
-              <li key={from}>
-                {from} → {to}
-              </li>
-            ))}
-          </ul>
-        </div>
+      <Badge
+        variant={preview.validIntegrity ? 'success' : 'error'}
+        size="sm"
+        className="self-start"
+      >
+        {preview.validIntegrity ? 'Integrity verified' : 'Integrity failed'}
+      </Badge>
+      {accounts > 0 && (
+        <p className="text-ink-muted">
+          {accounts === 1
+            ? '1 account in the archive becomes yours.'
+            : `${accounts} accounts in the archive become yours.`}
+        </p>
       )}
       {preview.collisions.length > 0 && (
-        <div>
-          <p className="font-medium text-ink">Collision plan</p>
-          <ul className="mt-0.5 text-ink-muted">
-            {preview.collisions.map((c) => (
-              <li key={c.id}>
-                {c.id}: {c.resolution}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul className="text-ink-muted">
+          {collisionLines(preview.collisions).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       )}
-      <label className="flex items-center gap-2 text-ink">
+      <div className="flex items-center gap-2 text-ink">
         <Checkbox
+          aria-label="Confirm the account mapping and restore without sharing permissions"
           checked={confirmRemap}
           onCheckedChange={(v) => onConfirmRemapChange(v === true)}
         />
-        Confirm principal remapping and restore without conferring active grants
-      </label>
+        <span>
+          Confirm the account mapping and restore without sharing permissions
+        </span>
+      </div>
       <Button
         size="sm"
         className="self-start"
