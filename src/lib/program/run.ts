@@ -8,7 +8,7 @@ import { NativeToolError } from '@/lib/theorem/native'
 import { approveProposal, loadRunReceipt, resumeRun, runResult } from './api'
 import type { ProgramAuthorization } from './api'
 import type { ProgramDefinition } from './contracts'
-import { isFailedRun, isLiveRun } from './media-contracts'
+import { isFailedRun, isLiveRun, outcomeWords } from './media-contracts'
 import { sameDocument, useProgramDoc } from './store'
 import type { LiveRunEvent } from './store'
 
@@ -153,18 +153,6 @@ export async function startDetachedRun(
   )
   return started.run_id
 }
-
-/** What became of a provider request, in words (contracts.md C4). */
-const OUTCOME_WORDS: Record<string, string> = {
-  refused_by_policy:
-    'The provider would not make this under its content policy.',
-  invalid_result_charged:
-    'The provider answered without a usable image, and may have charged for it.',
-  outcome_unknown:
-    'No answer came back, so the request may or may not have been carried out.',
-}
-const outcomeWords = (code: string | null | undefined) =>
-  code ? OUTCOME_WORDS[code] : undefined
 
 /**
  * The node that stopped a run says why better than the run's summary of it can. Nodes

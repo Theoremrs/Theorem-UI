@@ -12,7 +12,11 @@ import {
   runPointer,
   runResult,
 } from '@/lib/program/api'
-import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
+import {
+  isFailedRun,
+  isInterruptedRun,
+  isLiveRun,
+} from '@/lib/program/media-contracts'
 import { describeError } from '@/lib/theorem/client'
 import { startApprovedRun } from './start-program-run'
 
@@ -45,7 +49,11 @@ export function useProgramRun(pending: PendingProgramRun, quote: boolean) {
         ? PROGRAM_POLL.unread
         : isLiveRun(query.state.data.status)
           ? PROGRAM_POLL.live
-          : false,
+          : // Interrupted is not the end: it can be resumed, here or by the engine, and the
+            // picture of a run that then finishes must still be collected.
+            isInterruptedRun(query.state.data.status)
+            ? PROGRAM_POLL.unread
+            : false,
   })
   return { saved, runId, result, status: result.data?.status }
 }
@@ -69,9 +77,11 @@ function ProgramRunFollower({
         ? 'parked'
         : isLiveRun(status)
           ? 'running'
-          : isFailedRun(status)
-            ? 'failed'
-            : undefined
+          : isInterruptedRun(status)
+            ? 'interrupted'
+            : isFailedRun(status)
+              ? 'failed'
+              : undefined
     if (next && (pending.state !== next || pending.runId !== runId))
       store.getState().setPendingProgram(nodeId, {
         ...pending,

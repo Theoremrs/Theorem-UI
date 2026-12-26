@@ -133,6 +133,42 @@ const FAILED_RUN: ReadonlySet<string> = new Set([
 
 export const isLiveRun = (status: string | undefined) => status === 'running'
 
+/**
+ * Stopped by something that can be started again: Theorem kept the first start, so the same
+ * run resumes. Not a final failure, and not something Run can redo (it hands the run back).
+ */
+export const isInterruptedRun = (status: string | undefined) =>
+  status === 'interrupted'
+
+/** What became of a provider request, in words (contracts.md C4). */
+const OUTCOME_WORDS: Record<string, string> = {
+  refused_by_policy:
+    'The provider would not make this under its content policy.',
+  invalid_result_charged:
+    'The provider answered without a usable image, and may have charged for it.',
+  outcome_unknown:
+    'No answer came back, so the request may or may not have been carried out.',
+}
+export const outcomeWords = (code: string | null | undefined) =>
+  code ? OUTCOME_WORDS[code] : undefined
+
+/**
+ * How a run that did not finish reads: the plain sentence when its code has wording (the
+ * settlement's own, else the one a message opens with, `code: what the provider said`), and
+ * the provider's text kept as `detail`. A code with no wording shows its message as it is.
+ */
+export function runFailureWords(
+  settlement:
+    | { code?: string | null; message?: string | null }
+    | null
+    | undefined,
+): { text: string | undefined; detail: string | undefined } {
+  const raw = settlement?.message ?? settlement?.code ?? undefined
+  const lead = /^([a-z][a-z0-9_]*):/.exec(settlement?.message ?? '')?.[1]
+  const plain = outcomeWords(settlement?.code) ?? outcomeWords(lead)
+  return plain ? { text: plain, detail: raw } : { text: raw, detail: undefined }
+}
+
 /** Over without success. `finished` and a parked question are neither. */
 export const isFailedRun = (status: string | undefined) =>
   status !== undefined && FAILED_RUN.has(status)

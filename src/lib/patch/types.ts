@@ -323,8 +323,17 @@ export type PendingProgramRun = {
   nodeId: string
   programId: string
   name: string
-  /** `failed` is ours: the run is over without a picture; kept to say why and offer a retry. */
-  state: 'awaiting_approval' | 'started' | 'running' | 'parked' | 'failed'
+  /**
+   * `failed` is ours: the run is over without a picture; kept to say why and offer a retry.
+   * `interrupted` is the host's: the run stopped but can be resumed, so it is kept under read.
+   */
+  state:
+    | 'awaiting_approval'
+    | 'started'
+    | 'running'
+    | 'parked'
+    | 'failed'
+    | 'interrupted'
   proposalId: string | null
   runId: string | null
   outputs: Array<ProgramOutput>
@@ -342,6 +351,7 @@ const PENDING_PROGRAM_STATES = new Set<PendingProgramRun['state']>([
   'running',
   'parked',
   'failed',
+  'interrupted',
 ])
 
 /** A run exists and is not over: started, running or parked. */

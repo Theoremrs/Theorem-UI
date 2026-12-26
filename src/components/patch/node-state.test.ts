@@ -271,3 +271,35 @@ describe('a granted request is starting, not waiting', () => {
     expect(look.mark).toBe('running')
   })
 })
+
+describe('an interrupted run needs attention, it has not failed', () => {
+  const pending = {
+    kind: 'program_run' as const,
+    partId: null,
+    nodeId: 'graph-1',
+    programId: 'prog-1',
+    name: 'Edit image',
+    state: 'interrupted' as const,
+    proposalId: null,
+    runId: 'run-1',
+    outputs: [],
+    effects: [],
+  }
+  test('reads as interrupted with the old picture kept, and ranks with the things to attend to', () => {
+    const look = nodeLook({
+      nodeId: 'edit',
+      patch: patch({ nodes: [{ id: 'edit', op: 'edit.image' }] }),
+      status: { freshness: 'current' },
+      lastRun: undefined,
+      pendingProgram: pending,
+      running: false,
+      titleOf: (id) => id,
+    })
+    expect(look.mark).toBe('interrupted')
+    expect(look.mark).not.toBe('failed')
+    expect(look.message).toMatch(/resume/i)
+    expect(MARK_LABEL.interrupted).toBe('Interrupted')
+    expect(canvasMark(['done', 'interrupted', 'stale'])).toBe('interrupted')
+    expect(canvasMark(['failed', 'interrupted'])).toBe('interrupted')
+  })
+})

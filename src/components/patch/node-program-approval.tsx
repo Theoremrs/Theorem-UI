@@ -39,9 +39,19 @@ import {
   programKeys,
   resumeRun,
 } from '@/lib/program/api'
-import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
+import {
+  isFailedRun,
+  isInterruptedRun,
+  isLiveRun,
+  runFailureWords,
+} from '@/lib/program/media-contracts'
 import { followRunEvents } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
+import {
+  Collapsible,
+  CollapsiblePanel,
+  CollapsibleTrigger,
+} from '@/components/coss/collapsible'
 import { useCanvasActions } from './canvas-actions'
 import { useProgramRun } from './program-run-follower'
 import { startApprovedRun } from './start-program-run'
@@ -167,11 +177,13 @@ export function NodeProgramApproval({
   const awaiting = !runId && pending.state === 'awaiting_approval'
   // A grant covers this request: it starts by itself (the follower), so it does not ask.
   const autoStarting = awaiting && pending.granted === true && !startError
-  const failed = isFailedRun(status)
+  // Interrupted is not a failure: the same run can be resumed, which RunSettlement offers.
+  const interrupted = isInterruptedRun(status) || pending.state === 'interrupted'
+  const failed = isFailedRun(status) && !interrupted
   const parked = status === 'parked' || pending.state === 'parked'
   const variant = failed
     ? 'error'
-    : parked
+    : parked || interrupted
       ? 'warning'
       : awaiting
         ? 'info'
@@ -294,6 +306,14 @@ export function NodeProgramApproval({
     [failed, result.data?.outputs],
   )
   const expected = Math.max(pending.effects.length, made.length)
+  const failure = runFailureWords(result.data?.settlement)
+  // Kept once, whichever card (block or inspector) the person presses it on.
+  const keptKey = `${patchNodeId}:${runId ?? ''}`
+  const kept = usePatch((state) => Boolean(state.keptRuns[keptKey]))
+  const keep = () => {
+    if (!runId || !store.getState().claimKept(patchNodeId, runId)) return
+    canvas?.keep(patchNodeId, made)
+  }
 
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
@@ -319,7 +339,7 @@ export function NodeProgramApproval({
       >
         {failed ? (
           <XCircle aria-hidden="true" className="size-3.5" />
-        ) : parked ? (
+        ) : parked || interrupted ? (
           <AlertTriangle aria-hidden="true" className="size-3.5" />
         ) : live ? (
           <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
@@ -337,18 +357,20 @@ export function NodeProgramApproval({
                 ? 'Running media block'
                 : parked
                   ? 'Confirmation needed'
-                  : failed
-                    ? 'Run did not finish'
-                    : status === 'finished'
-                      ? 'Saving result…'
-                      : pending.name}
+                  : interrupted
+                    ? 'Run was interrupted'
+                    : failed
+                      ? 'Run did not finish'
+                      : status === 'finished'
+                        ? 'Saving result…'
+                        : pending.name}
           </span>
           <Badge
             size="sm"
             variant={
               failed
                 ? 'error'
-                : parked
+                : parked || interrupted
                   ? 'warning'
                   : live
                     ? 'info'
@@ -506,13 +528,37 @@ export function NodeProgramApproval({
             />
           )}
 
+          {interrupted && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="min-h-7"
+                onClick={dismiss}
+              >
+                Dismiss
+              </Button>
+            </div>
+          )}
+
           {failed && result.data?.settlement?.code !== 'effect_resolved' && (
             <div className="flex flex-col gap-1.5">
               <p role="alert" className="break-words text-destructive">
-                {result.data?.settlement?.message ??
-                  result.data?.settlement?.code ??
-                  `The run ended ${status}.`}
+                {failure.text ?? `The run ended ${status}.`}
               </p>
+              {failure.detail && (
+                <Collapsible>
+                  <CollapsibleTrigger className="text-[11px] text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus">
+                    Provider detail
+                  </CollapsibleTrigger>
+                  <CollapsiblePanel>
+                    <p className="break-words pt-1 text-[11px] text-ink-muted">
+                      {failure.detail}
+                    </p>
+                  </CollapsiblePanel>
+                </Collapsible>
+              )}
               {made.length > 0 && (
                 <p role="status" className="text-ink">
                   {made.length} of {expected}{' '}
@@ -525,10 +571,14 @@ export function NodeProgramApproval({
                     type="button"
                     size="xs"
                     className="min-h-7"
-                    onClick={() => canvas.keep(patchNodeId, made)}
+                    disabled={kept}
+                    onClick={keep}
                   >
-                    Keep the {made.length}{' '}
-                    {made.length === 1 ? 'picture' : 'pictures'}
+                    {kept
+                      ? 'Kept on the canvas'
+                      : `Keep the ${made.length} ${
+                          made.length === 1 ? 'picture' : 'pictures'
+                        }`}
                   </Button>
                 )}
                 <Button

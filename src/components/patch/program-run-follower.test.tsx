@@ -6,7 +6,7 @@ import {
   problem,
   settledStream,
 } from '../../../test/media-theorem'
-import { buttonNamed, cleanup, render, waitFor } from '../../../test/blocks/render'
+import { buttonNamed, cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { writeRunMemory } from '@/lib/patch/run-memory'
 import { createLocalHost } from '@/lib/patch/local-host'
@@ -426,5 +426,107 @@ describe('U2: one follower per pending run, no card needed', () => {
       expect(store.getState().pendingPrograms.gen?.runId).toBeNull()
       expect(store.getState().pendingPrograms.gen?.granted).toBe(false)
     })
+  })
+})
+
+describe('W1: an interrupted run is not a final failure', () => {
+  const slow = { ...PROGRAM_POLL }
+  afterEach(() => {
+    Object.assign(PROGRAM_POLL, slow)
+  })
+  const INTERRUPTED = {
+    run_id: 'run-101',
+    program_id: 'prog-content-1',
+    status: 'interrupted',
+    outputs: [],
+    effects: [],
+    settlement: null,
+  }
+  const fakeRun = (phase: () => 'interrupted' | 'running' | 'finished', onResume?: () => void) => {
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'finished' }),
+        'POST /api/environment/v1/program-runs/:runId/resume': () => {
+          onResume?.()
+          return { run_id: 'run-101', started: true }
+        },
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => {
+          const now = phase()
+          return now === 'finished'
+            ? FINISHED
+            : { ...INTERRUPTED, status: now }
+        },
+      },
+    })
+  }
+
+  test('interrupted, then finished: it is marked as needing attention, kept under read, and adopted once', async () => {
+    PROGRAM_POLL.unread = 40
+    let phase: 'interrupted' | 'finished' = 'interrupted'
+    fakeRun(() => phase)
+    const { host, store } = await mount(() => <ProgramRunFollowers />)
+    await waitFor(
+      () => store.getState().pendingPrograms.gen?.state === 'interrupted',
+    )
+    // Still under read: nothing is adopted, nothing is let go.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(adoptions(host)).toHaveLength(0)
+    expect(store.getState().pendingPrograms.gen?.state).toBe('interrupted')
+    phase = 'finished'
+    await waitFor(
+      () => store.getState().view?.status.gen?.freshness === 'current',
+    )
+    expect(adoptions(host)).toHaveLength(1)
+    expect(store.getState().pendingPrograms.gen).toBeUndefined()
+  })
+
+  test('on the card an interrupted run offers Resume and Dismiss, never Try again; after Resume the block runs again and is collected', async () => {
+    PROGRAM_POLL.unread = 40
+    PROGRAM_POLL.live = 40
+    let phase: 'interrupted' | 'running' | 'finished' = 'interrupted'
+    fakeRun(
+      () => phase,
+      () => {
+        phase = 'running'
+      },
+    )
+    const { container, host, store } = await mount(() => (
+      <>
+        <ProgramRunFollowers />
+        <NodeProgramApproval patchNodeId="gen" pending={RUNNING} />
+      </>
+    ))
+    const resume = await waitFor(() => buttonNamed(container, 'Resume'))
+    expect(buttonNamed(container, 'Try again')).toBeUndefined()
+    expect(buttonNamed(container, 'Dismiss')).toBeDefined()
+    expect(container.textContent).not.toContain('Run did not finish')
+    // One Resume, not a second one beside it.
+    expect(
+      Array.from(container.querySelectorAll('button')).filter(
+        (button) => button.textContent.trim() === 'Resume',
+      ),
+    ).toHaveLength(1)
+    await click(resume)
+    await waitFor(
+      () => store.getState().pendingPrograms.gen?.state === 'running',
+    )
+    expect(
+      fake!.at('POST', '/api/environment/v1/program-runs/run-101/resume'),
+    ).toHaveLength(1)
+    expect(buttonNamed(container, 'Resume')).toBeUndefined()
+    phase = 'finished'
+    await waitFor(
+      () => store.getState().view?.status.gen?.freshness === 'current',
+    )
+    expect(adoptions(host)).toHaveLength(1)
   })
 })

@@ -76,6 +76,8 @@ export type PatchState = {
   adoptErrors: Record<string, string>
   /** Why a run a grant already covered could not be started, by node. */
   startErrors: Record<string, string>
+  /** The runs whose made pictures were kept on the canvas (`node:run`): kept once, not again. */
+  keptRuns: Record<string, true>
   /** Up to 8 recent output snapshots per node across runs/model switches. */
   outputHistory: Record<string, Array<OutputHistoryEntry>>
   undoStack: Array<Action>
@@ -99,6 +101,11 @@ export type PatchState = {
   ) => void
   /** Say why a granted request could not start by itself (or clear it). */
   setStartError: (nodeId: string, message: string | undefined) => void
+  /**
+   * Claim the pictures a run made, once. True the first time, false for any press after, from
+   * whichever card it comes: the caller adds them to the canvas only when it is true.
+   */
+  claimKept: (nodeId: string, runId: string) => boolean
   /**
    * Give up a pending run that finished without a picture: forget it and say so.
    * Nothing is left to collect.
@@ -1016,6 +1023,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       pendingPrograms: {},
       adoptErrors: {},
       startErrors: {},
+      keptRuns: {},
       outputHistory: {},
       undoStack: [],
       redoStack: [],
@@ -1049,6 +1057,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               pendingPrograms: {},
               adoptErrors: {},
               startErrors: {},
+              keptRuns: {},
               outputHistory: {},
             })
             return connect(opened)
@@ -1248,7 +1257,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         set({
           pendingPrograms: next,
           ...(pending
-            ? {}
+            ? // A start that worked is on the block: the reason an earlier one failed goes.
+              pending.runId
+              ? { startErrors: without(get().startErrors, nodeId) }
+              : {}
             : {
                 adoptErrors: without(get().adoptErrors, nodeId),
                 startErrors: without(get().startErrors, nodeId),
@@ -1266,6 +1278,13 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             ? { ...get().startErrors, [nodeId]: message }
             : without(get().startErrors, nodeId),
         })
+      },
+
+      claimKept(nodeId, runId) {
+        const key = `${nodeId}:${runId}`
+        if (get().keptRuns[key]) return false
+        set({ keptRuns: { ...get().keptRuns, [key]: true } })
+        return true
       },
 
       abandonProgramRun(nodeId, message) {

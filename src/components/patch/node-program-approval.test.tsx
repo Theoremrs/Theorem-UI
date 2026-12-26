@@ -379,6 +379,135 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
     expect(store.getState().view?.status.gen?.freshness).not.toBe('current')
   })
 
+  test('Keep the pictures adds them once: a second press does nothing', async () => {
+    const asset = (n: number) => `asset:sha256:${String(n).repeat(64)}`
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'refused' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => ({
+          run_id: 'run-partial',
+          program_id: 'prog-content-1',
+          status: 'refused',
+          outputs: [1, 2].map((n) => ({
+            name: `out-${n}`,
+            nodeId: `edit-${n}`,
+            port: 'image',
+            kind: 'media_asset',
+            value: { assetId: asset(n), mediaType: 'image/png', width: 64, height: 48 },
+          })),
+          effects: [],
+        }),
+      },
+    })
+    const kept: Array<ReadonlyArray<Item>> = []
+    const pending: PendingProgramRun = {
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-partial',
+    }
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-inline')
+    store.getState().setPendingProgram('gen', pending)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = await render(
+      <QueryClientProvider client={client}>
+        <PatchStoreContext.Provider value={store}>
+          <CanvasActionsContext.Provider
+            value={{
+              addAfter: () => {},
+              keep: (_node, items) => kept.push(items),
+              putResultAway: () => {},
+              showResult: () => {},
+              select: () => {},
+              runAfter: () => {},
+            }}
+          >
+            <NodeProgramApproval patchNodeId="gen" pending={pending} />
+          </CanvasActionsContext.Provider>
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+    const keep = await waitFor(() => buttonNamed(container, 'Keep the 2 pictures'))
+    await click(keep)
+    await click(keep)
+    await click(buttonNamed(container, 'Keep the 2 pictures') ?? keep)
+    expect(kept).toHaveLength(1)
+    // It says they are kept, rather than offering to keep them again.
+    expect(container.textContent).toContain('Kept on the canvas')
+    expect(buttonNamed(container, 'Keep the 2 pictures')?.disabled ?? true).toBe(true)
+  })
+
+  describe('W5: a refusal is said in words, the provider text stays one click away', () => {
+    const refused = (settlement: Record<string, string | null>) => {
+      fake = installMediaFake({
+        routes: {
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status: 'refused' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          run_result: () => ({
+            run_id: 'run-no',
+            program_id: 'prog-content-1',
+            status: 'refused',
+            outputs: [],
+            effects: [],
+            settlement,
+          }),
+        },
+      })
+      return mountApproval({
+        ...AWAITING_PENDING,
+        state: 'started',
+        proposalId: null,
+        runId: 'run-no',
+      })
+    }
+    const RAW =
+      'refused_by_policy: invalid provider image response: OpenRouter response contained no decodable image payload (finish_reason=content_filter)'
+
+    test('a code with wording shows the sentence first and the raw text only after opening the detail', async () => {
+      const { container } = await refused({ code: 'refused_by_policy', message: RAW })
+      await waitFor(() => container.textContent.includes('content policy'))
+      expect(container.textContent).toContain(
+        'The provider would not make this under its content policy.',
+      )
+      expect(container.textContent).not.toContain('finish_reason=content_filter')
+      await click(await waitFor(() => buttonNamed(container, 'Provider detail')))
+      await waitFor(() => container.textContent.includes('finish_reason=content_filter'))
+    })
+
+    test('the code at the head of the message is enough when the settlement names no code', async () => {
+      const { container } = await refused({ code: null, message: RAW })
+      await waitFor(() => container.textContent.includes('content policy'))
+      expect(container.textContent).not.toContain('finish_reason=content_filter')
+    })
+
+    test('a code with no wording keeps showing its message, with no detail to open', async () => {
+      const { container } = await refused({ code: 'provider_busy', message: 'The provider is busy.' })
+      await waitFor(() => container.textContent.includes('The provider is busy.'))
+      expect(buttonNamed(container, 'Provider detail')).toBeUndefined()
+    })
+  })
+
   test('renders inline RunSettlement when a run parks in effect_unknown', async () => {
     fake = installMediaFake({
       routes: {

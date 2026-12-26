@@ -164,3 +164,17 @@ describe('MG-P1-04: contextual CanvasContextHeader', () => {
     expect(events).toContain('focus:g')
   })
 })
+
+describe('W4: green means current', () => {
+  test('no mark other than done uses the success tone', async () => {
+    const { STATUS_BADGE } = await import('./canvas-context')
+    const green = Object.entries(STATUS_BADGE)
+      .filter(([, badge]) => badge.variant === 'success' || badge.variant === 'secondary')
+      .map(([mark]) => mark)
+    // `secondary` is the theme's teal: it reads as green, so only Current may use it.
+    expect(green).toEqual(['done'])
+    expect(STATUS_BADGE.done.variant).toBe('success')
+    expect(STATUS_BADGE.stale.variant).not.toBe('success')
+    expect(STATUS_BADGE.interrupted.variant).toBe('warning')
+  })
+})

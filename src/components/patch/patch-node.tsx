@@ -91,6 +91,7 @@ const MARK_DOT: Record<Mark, string> = {
   running: 'bg-primary animate-pulse',
   awaiting_approval: 'bg-sky-500/85',
   parked: 'bg-amber-500/85',
+  interrupted: 'bg-amber-500/85',
   done: 'bg-emerald-500/85',
   stale: 'border border-ink-faint bg-transparent',
   waiting: 'bg-amber-500/85',
@@ -830,6 +831,7 @@ function StepFace({
       {(zoomTier === 'distant' || zoomTier === 'overview') &&
         (look.mark === 'awaiting_approval' ||
           look.mark === 'parked' ||
+          look.mark === 'interrupted' ||
           look.mark === 'failed') && (
           // Far out a dot is not enough: say what this block is waiting for.
           <div className="td-part px-3 py-1.5">

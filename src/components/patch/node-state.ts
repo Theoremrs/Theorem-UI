@@ -14,6 +14,7 @@ export type Mark =
   | 'running'
   | 'awaiting_approval'
   | 'parked'
+  | 'interrupted'
   | 'done'
   | 'stale'
   | 'waiting'
@@ -47,6 +48,13 @@ function pendingProgramLook(
     return {
       mark: 'failed',
       message: 'The image run did not finish.',
+      outputs,
+    }
+  }
+  if (pending.state === 'interrupted') {
+    return {
+      mark: 'interrupted',
+      message: 'The run was interrupted. Resume it to carry on.',
       outputs,
     }
   }
@@ -125,6 +133,7 @@ export const MARK_LABEL: Record<Mark, string> = {
   running: 'Running',
   awaiting_approval: 'Awaiting approval',
   parked: 'Needs attention',
+  interrupted: 'Interrupted',
   done: 'Done',
   stale: 'Out of date',
   waiting: 'Waiting',
@@ -177,6 +186,7 @@ export function canvasMark(marks: ReadonlyArray<Mark>): Mark | undefined {
     'running',
     'awaiting_approval',
     'parked',
+    'interrupted',
     'failed',
     'waiting',
     'stale',

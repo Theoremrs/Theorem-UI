@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { createLocalHost } from './local-host'
 import { createPatchStore } from './store'
 import type { PatchStore } from './store'
+import { readPendingProgramRun } from './types'
 import type {
+  JsonValue,
   Patch,
   PatchRequest,
   PatchResponse,
@@ -300,5 +302,26 @@ describe('R1: a forced run that fails on a current block is not forgotten', () =
     setPrompt(store, 'a blue sunset')
     await store.getState().settled()
     expect(store.getState().lastRun.edit).toBeUndefined()
+  })
+})
+
+describe('W2: a start error goes when a start works', () => {
+  test('a run recorded on the block clears the reason the last start failed', async () => {
+    const { store } = await open()
+    store.getState().setPendingProgram('edit', pendingRun('awaiting_approval', null))
+    store.getState().setStartError('edit', 'The start failed.')
+    // Still asking: the reason stays beside the button.
+    store.getState().setPendingProgram('edit', pendingRun('awaiting_approval', null, { granted: false }))
+    expect(store.getState().startErrors.edit).toBe('The start failed.')
+    // Approve and run worked: the run is on the block, and the old reason is not.
+    store.getState().setPendingProgram('edit', pendingRun('started', 'run-1'))
+    expect(store.getState().startErrors.edit).toBeUndefined()
+  })
+})
+
+describe('W1: an interrupted run is a state a block can keep', () => {
+  test('is a pending state that is kept and read back', () => {
+    const detail = { ...pendingRun('interrupted', 'run-1') } as unknown as JsonValue
+    expect(readPendingProgramRun(detail)?.state).toBe('interrupted')
   })
 })

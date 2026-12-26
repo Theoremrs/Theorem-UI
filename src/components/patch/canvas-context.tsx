@@ -40,16 +40,24 @@ import { canvasMark, doesWork, nodeLook, runTargets } from './node-state'
 import { cancelBlockRun, hasRunGoing } from './run-control'
 import type { Mark } from './node-state'
 
-type BadgeTone = 'secondary' | 'info' | 'success' | 'warning' | 'error'
+type BadgeTone =
+  | 'secondary'
+  | 'outline'
+  | 'info'
+  | 'success'
+  | 'warning'
+  | 'error'
 
-const STATUS_BADGE: Record<Mark, { label: string; variant: BadgeTone }> = {
+/** Green is for Current alone: the theme's `secondary` is teal, so a neutral state uses `outline`. */
+export const STATUS_BADGE: Record<Mark, { label: string; variant: BadgeTone }> = {
   running: { label: 'Running', variant: 'info' },
   awaiting_approval: { label: 'Approval needed', variant: 'warning' },
   parked: { label: 'Needs attention', variant: 'warning' },
+  interrupted: { label: 'Interrupted', variant: 'warning' },
   failed: { label: 'Failed', variant: 'error' },
   waiting: { label: 'Waiting', variant: 'warning' },
-  stale: { label: 'Out of date', variant: 'secondary' },
-  empty: { label: 'Not run yet', variant: 'secondary' },
+  stale: { label: 'Out of date', variant: 'outline' },
+  empty: { label: 'Not run yet', variant: 'outline' },
   done: { label: 'Current', variant: 'success' },
 }
 
