@@ -1506,9 +1506,10 @@ try {
   await smallInput.getByRole('button', { name: 'Do something with this' }).click()
   await palette().waitFor({ timeout: 10_000 })
   await palette().locator('[role="option"]', { hasText: 'Change an image' }).first().click()
-  const smallEdit = page.locator('[data-slot="patch-node"][data-face="transformer"]').first()
-  await smallEdit.waitFor({ timeout: 15_000 })
-  const smallEditId = await smallEdit.getAttribute('data-node-id')
+  const smallEditFirst = page.locator('[data-slot="patch-node"][data-face="transformer"]').first()
+  await smallEditFirst.waitFor({ timeout: 15_000 })
+  const smallEditId = await smallEditFirst.getAttribute('data-node-id')
+  const smallEdit = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
   await smallEdit.getByPlaceholder('What to change').fill('Make it warmer')
   await page.keyboard.press('Tab')
   await settle(page, 500)
@@ -1618,57 +1619,63 @@ try {
   )
 
   const editFlowBlock14 = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
-  // 14e. Inspector open during a run: one adoption, and the block downstream runs once.
-  // Bare canvas, found in whatever view the zoom steps left.
-  await zoomToWorking(page, editFlowBlock14)
-  await centerOn(page, editFlowBlock14)
-  const compareSpot = await emptySpot(page)
-  await page.mouse.dblclick(compareSpot.x, compareSpot.y)
-  await palette().waitFor({ timeout: 10_000 })
-  await palette().locator('input').first().fill('compare')
-  await settle(page, 300)
-  await palette().locator('[role="option"]', { hasText: /^Compare/i }).first().click()
-  await settle(page, 800)
-  const smallCompare = page.locator('[data-slot="patch-node"]').filter({ hasText: 'Compare' }).last()
-  const smallCompareId = await smallCompare.getAttribute('data-node-id')
-  for (const sourceId of [smallEditId, await smallInput.getAttribute('data-node-id')]) {
-    const from = page.locator(`.react-flow__node[data-id="${sourceId}"]`)
-    await from.hover()
-    await dragWire(page, await centerOf(from.locator('.react-flow__handle.source').first()), await centerOf(smallCompare))
-  }
-  await smallEdit.getByPlaceholder('What to change').fill('Make it sepia')
-  await page.keyboard.press('Tab')
-  await settle(page, 500)
+  // 14e. Inspector open during a run: one adoption, and the block downstream runs once. The
+  //      chain is a second Change an image that has never run, feeding a Compare (the engine
+  //      only asks about a block downstream when what it needs has nothing to show yet).
+  //      Built through the patch tool, then looked at and driven in the real UI.
+  const smallInputId = await smallInput.getAttribute('data-node-id')
+  const beforeChain = (await callPatchTool(page, { action: 'get', patch_id: smallPatchId }))?.view
+  const baseUi = beforeChain?.patch?.nodes?.find((n) => n.id === smallEditId)?.ui ?? { x: 400, y: 0 }
+  await callPatchTool(page, {
+    action: 'edit',
+    patch_id: smallPatchId,
+    base_revision: beforeChain.revision,
+    edits: [
+      { edit: 'add_node', node: { id: 'e2e-edit2', op: 'edit.image', params: { prompt: 'Make it sepia' }, ui: { x: baseUi.x, y: baseUi.y + 700 } } },
+      { edit: 'add_node', node: { id: 'e2e-cmp2', op: 'compare', params: { selected: 0, view: 'slider' }, ui: { x: baseUi.x + 420, y: baseUi.y + 700 } } },
+      { edit: 'connect', wire: { id: 'e2e-w1', from: { node: smallInputId }, to: { node: 'e2e-edit2' }, order: 0 } },
+      { edit: 'connect', wire: { id: 'e2e-w2', from: { node: 'e2e-edit2' }, to: { node: 'e2e-cmp2', port: 'items' }, order: 0 } },
+      { edit: 'connect', wire: { id: 'e2e-w3', from: { node: smallInputId }, to: { node: 'e2e-cmp2', port: 'items' }, order: 1 } },
+    ],
+  })
+  await page.goto(smallUrl, { waitUntil: 'domcontentloaded' })
+  const edit2 = page.locator('[data-slot="patch-node"][data-node-id="e2e-edit2"]')
+  const compare2 = page.locator('[data-slot="patch-node"][data-node-id="e2e-cmp2"]')
+  await edit2.waitFor({ timeout: 60_000 })
+  await zoomToWorking(page, edit2)
+  await centerOn(page, edit2)
+  const approval2 = edit2.locator('[data-slot="node-program-approval"]')
   provider.delayMs = 5_000
   wireLog.length = 0
-  await smallCompare.locator('.td-title').first().click()
+  await compare2.locator('.td-title').first().click()
   await page.locator('[data-slot="selection-toolbar"]').getByRole('button', { name: /Run through block/i }).click()
-  await smallApproval.waitFor({ timeout: 30_000 })
-  await smallEdit.locator('.td-title').first().click()
+  await approval2.waitFor({ timeout: 30_000 })
+  await edit2.locator('.td-title').first().click()
   await page.locator('[data-slot="selection-toolbar"]').getByRole('button', { name: /Inspect/i }).click()
   const smallInspector = page.locator('[data-slot="block-inspector"]')
   await smallInspector.waitFor({ timeout: 10_000 })
   const cardsOpen = await page.locator('[data-slot="node-program-approval"]').count()
-  await smallApproval.getByRole('button', { name: /Approve and run/i }).click()
-  const pictureBeforeInspector = await resultSrcOf(page)
-  await waitForNewPicture(page, pictureBeforeInspector)
-  await settle(page, 1500)
+  await approval2.first().getByRole('button', { name: /Approve and run/i }).click()
+  await page.waitForFunction(() => !document.querySelector('[data-slot="node-program-approval"]'), undefined, { timeout: 120_000 })
+  await settle(page, 2500)
   provider.delayMs = 0
-  const adoptsSeen = wireLog.filter((e) => e.type === 'adopt' && e.node === smallEditId)
+  const adoptsSeen = wireLog.filter((e) => e.type === 'adopt' && e.node === 'e2e-edit2')
   const firstAdopt = wireLog.findIndex((e) => e.type === 'adopt')
   const runsAfterAdopt = wireLog
     .slice(firstAdopt + 1)
-    .filter((e) => e.type === 'run' && e.node === smallCompareId)
+    .filter((e) => e.type === 'run' && e.node === 'e2e-cmp2')
   check(
     'inspector open during a run: the run is adopted exactly once and the block downstream runs exactly once',
     cardsOpen >= 2 && adoptsSeen.length === 1 && runsAfterAdopt.length === 1,
     `cards=${cardsOpen} adopts=${adoptsSeen.length} downstreamRuns=${runsAfterAdopt.length} log=${JSON.stringify(wireLog)}`,
   )
+  await shot(page, '14e-inspector-open-during-run')
   await smallInspector.getByRole('button', { name: /Close inspector/i }).click()
   await settle(page, 300)
 
   // 14f. Close the page mid-run and open the canvas in a NEW page of the same browser context:
   //      the run is still followed, and the history strip still has the earlier pictures.
+  await centerOn(page, smallEdit)
   provider.delayMs = 6_000
   const callsBeforeReopen = provider.capturedRequests.length
   await smallEdit.getByPlaceholder('What to change').fill('Make it golden')
@@ -1751,6 +1758,7 @@ try {
   )
 
   // 14h. A batch that partly works: 1 of 3 edits fails, the other two were made and paid for.
+  await centerOn(page, editFlow)
   const smallRoleEditor = editFlow.locator('[data-slot="image-role-editor"]')
   for (const fixture of [FIXTURES.photoB, FIXTURES.photoC]) {
     await smallInput.locator('input[type="file"]').setInputFiles({
@@ -1801,6 +1809,7 @@ try {
   await settle(page, 500)
 
   // 14i. Auto-approve: grant from the popover, then Rerun: the second picture arrives with no press.
+  await centerOn(page, editFlow)
   const grantBefore = await resultSrcOf(page)
   await editFlow.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
   const grantCard = editFlow.locator('[data-slot="node-program-approval"]')
