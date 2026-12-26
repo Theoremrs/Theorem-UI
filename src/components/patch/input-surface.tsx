@@ -113,8 +113,16 @@ export function InputSurface({
   const picker = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState('')
   const [menu, setMenu] = useState(false)
-  const { addText, addFiles, replace, busy, problem, over, dropHandlers, onPaste } =
-    useItemIntake(items, onChange)
+  const {
+    addText,
+    addFiles,
+    replace,
+    busy,
+    problem,
+    over,
+    dropHandlers,
+    onPaste,
+  } = useItemIntake(items, onChange)
 
   useEffect(() => {
     if (!isAskedToFocus(nodeId)) return
@@ -165,7 +173,9 @@ export function InputSurface({
                 <TextBlock
                   onLeave={onLeave}
                   key={item.body.at === 'inline' ? String(item.body.value) : ''}
-                  value={item.body.at === 'inline' ? String(item.body.value) : ''}
+                  value={
+                    item.body.at === 'inline' ? String(item.body.value) : ''
+                  }
                   onCommit={(next) =>
                     replace(
                       index,
@@ -187,9 +197,9 @@ export function InputSurface({
         </ul>
       )}
 
-      {((zoomTier !== 'distant' && zoomTier !== 'overview') ||
-        items.length === 0 ||
-        draft !== '') && (
+      {/* A canvas opens fitted to the screen, often in the overview tier: the field must
+          be there then. Only the farthest view, where nothing is readable, leaves it out. */}
+      {(zoomTier !== 'distant' || items.length === 0 || draft !== '') && (
         <textarea
           ref={draftElement}
           rows={1}
