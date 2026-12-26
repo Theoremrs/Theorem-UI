@@ -59,11 +59,10 @@ describe('MG-P2-01: per-block output history & demand-driven pure evaluation', (
       expect.objectContaining({ uri: 'asset:sha256:prog-run-2' }),
     )
 
-    // Previewing the earlier snapshot restores its items into view.status.gen.outputs
-    const earlier = history[1]!
-    store.getState().previewHistoryEntry('gen', earlier.id)
+    // An old picture is only ever looked at in the history strip: the block keeps
+    // showing the picture it made last.
     expect(store.getState().view?.status.gen?.outputs?.out).toEqual(
-      earlier.items,
+      history[0]?.items,
     )
   })
 

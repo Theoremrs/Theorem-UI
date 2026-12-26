@@ -3,7 +3,7 @@
 // rendered outside React Flow's scaled viewport so controls stay readable at any zoom
 // level, plus a reusable OutputHistoryStrip for focused blocks and the inspector History tab.
 import { Columns2, Eye, GitBranch, Image as ImageIcon, X } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { ScrollArea } from '@/components/coss/scroll-area'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
@@ -23,12 +23,15 @@ import { ParamControl } from './param-widgets'
 
 const EMPTY_HISTORY: ReadonlyArray<OutputHistoryEntry> = []
 
-function previewThumb(items: ReadonlyArray<Item>): string | undefined {
+function previewThumb(
+  items: ReadonlyArray<Item>,
+  preview = 256,
+): string | undefined {
   for (const item of items) {
     if (!item.kind.toLowerCase().startsWith('image/')) continue
     const contentUrl = item.meta?.contentUrl
     if (typeof contentUrl === 'string' && contentUrl) return contentUrl
-    if (item.body.at === 'ref') return assetUrl(item.body.uri, { preview: 256 })
+    if (item.body.at === 'ref') return assetUrl(item.body.uri, { preview })
   }
   return undefined
 }
@@ -49,6 +52,8 @@ export function OutputHistoryStrip({
     (state) => state.outputHistory[nodeId] ?? EMPTY_HISTORY,
   )
   const patch = usePatch((state) => state.view?.patch)
+  // Preview only enlarges the old picture here; the block keeps showing what it made.
+  const [previewing, setPreviewing] = useState<string>()
 
   if (history.length === 0) {
     return compact ? null : (
@@ -61,7 +66,9 @@ export function OutputHistoryStrip({
   const branchSnapshot = (entry: OutputHistoryEntry) => {
     if (!patch) return
     const owner = patch.nodes.find((n) => n.id === nodeId)
-    const base = owner ? positionOf(owner, patch.nodes.indexOf(owner)) : { x: 0, y: 0 }
+    const base = owner
+      ? positionOf(owner, patch.nodes.indexOf(owner))
+      : { x: 0, y: 0 }
     const id = freshId('n', (candidate) =>
       patch.nodes.some((n) => n.id === candidate),
     )
@@ -72,7 +79,9 @@ export function OutputHistoryStrip({
           id,
           op: 'input',
           label: entry.modelId ? `Snapshot (${entry.modelId})` : 'Snapshot',
-          params: { items: structuredClone(entry.items) as unknown as JsonValue },
+          params: {
+            items: structuredClone(entry.items) as unknown as JsonValue,
+          },
           ui: { x: Math.round(base.x), y: Math.round(base.y + 180) },
         },
       },
@@ -82,7 +91,9 @@ export function OutputHistoryStrip({
   const compareWithCurrent = (entry: OutputHistoryEntry) => {
     if (!patch) return
     const owner = patch.nodes.find((n) => n.id === nodeId)
-    const base = owner ? positionOf(owner, patch.nodes.indexOf(owner)) : { x: 0, y: 0 }
+    const base = owner
+      ? positionOf(owner, patch.nodes.indexOf(owner))
+      : { x: 0, y: 0 }
     const takenNodes = new Set(patch.nodes.map((n) => n.id))
     const takenWires = new Set(patch.wires.map((w) => w.id))
     const nextNodeId = (prefix: string) => {
@@ -104,7 +115,9 @@ export function OutputHistoryStrip({
           id: snapId,
           op: 'input',
           label: entry.modelId ? `Prior (${entry.modelId})` : 'Prior output',
-          params: { items: structuredClone(entry.items) as unknown as JsonValue },
+          params: {
+            items: structuredClone(entry.items) as unknown as JsonValue,
+          },
           ui: { x: Math.round(base.x), y: Math.round(base.y + 190) },
         },
       },
@@ -146,6 +159,8 @@ export function OutputHistoryStrip({
     >
       {history.map((entry, index) => {
         const thumb = previewThumb(entry.items)
+        const large =
+          previewing === entry.id ? previewThumb(entry.items, 768) : undefined
         return (
           <li
             key={entry.id}
@@ -159,7 +174,10 @@ export function OutputHistoryStrip({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <ImageIcon aria-hidden="true" className="size-4 text-ink-faint" />
+                <ImageIcon
+                  aria-hidden="true"
+                  className="size-4 text-ink-faint"
+                />
               )}
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -168,7 +186,11 @@ export function OutputHistoryStrip({
                   {index === 0 ? 'Latest' : `Run #${history.length - index}`}
                 </span>
                 {entry.modelId && (
-                  <Badge size="sm" variant="secondary" className="truncate text-[10px]">
+                  <Badge
+                    size="sm"
+                    variant="secondary"
+                    className="truncate text-[10px]"
+                  >
                     {entry.modelId}
                   </Badge>
                 )}
@@ -179,12 +201,15 @@ export function OutputHistoryStrip({
                   size="xs"
                   variant="ghost"
                   className="min-h-6 gap-1 px-1.5 text-[11px]"
+                  aria-pressed={previewing === entry.id}
                   onClick={() =>
-                    store.getState().previewHistoryEntry(nodeId, entry.id)
+                    setPreviewing((held) =>
+                      held === entry.id ? undefined : entry.id,
+                    )
                   }
                 >
                   <Eye aria-hidden="true" className="size-3" />
-                  Preview
+                  {previewing === entry.id ? 'Hide preview' : 'Preview'}
                 </Button>
                 <Button
                   type="button"
@@ -209,6 +234,13 @@ export function OutputHistoryStrip({
                   </Button>
                 )}
               </div>
+              {previewing === entry.id && large && (
+                <img
+                  src={large}
+                  alt={`Preview of ${index === 0 ? 'latest output' : `run #${history.length - index}`}`}
+                  className="mt-1 w-full rounded-sm object-contain"
+                />
+              )}
             </div>
           </li>
         )
@@ -288,7 +320,9 @@ export function BlockInspector({
       ? Math.min(1, resolvedImages.distinctActiveAssetCount)
       : resolvedImages.distinctActiveAssetCount
   const setParam = (name: string, value: JsonValue) =>
-    store.getState().edit([{ edit: 'set_param', node_id: node.id, name, value }])
+    store
+      .getState()
+      .edit([{ edit: 'set_param', node_id: node.id, name, value }])
 
   return (
     <aside
@@ -329,12 +363,13 @@ export function BlockInspector({
 
         <ScrollArea className="min-h-0 flex-1">
           <TabsPanel value="parameters" className="flex flex-col gap-3 p-3">
-            {pendingProgram && statusMap?.[node.id]?.freshness !== 'current' && (
-              <NodeProgramApproval
-                patchNodeId={node.id}
-                pending={pendingProgram}
-              />
-            )}
+            {pendingProgram &&
+              statusMap?.[node.id]?.freshness !== 'current' && (
+                <NodeProgramApproval
+                  patchNodeId={node.id}
+                  pending={pendingProgram}
+                />
+              )}
 
             {spec && totalConnectedWithExcluded > 0 && (
               <ImageRoleEditor node={node} spec={spec} />

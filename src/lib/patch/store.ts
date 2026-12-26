@@ -109,8 +109,6 @@ export type PatchState = {
     programRunId: string,
     programNodeId?: string,
   ) => Promise<PatchView | undefined>
-  /** Preview a recorded output snapshot on a block without losing current history. */
-  previewHistoryEntry: (nodeId: string, entryId: string) => void
   /** Resolves when every edit has been answered. */
   settled: () => Promise<void>
   /** Wait for admitted edits and reject if any were refused. */
@@ -1195,32 +1193,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         )
         adoptions.set(key, adoption)
         return adoption
-      },
-
-      previewHistoryEntry(nodeId, entryId) {
-        const state = get()
-        const entry = state.outputHistory[nodeId]?.find(
-          (item) => item.id === entryId,
-        )
-        const view = state.view
-        if (!entry || !view) return
-        const spec = state.specFor(
-          view.patch.nodes.find((n) => n.id === nodeId)?.op ?? '',
-        )
-        const portName = spec?.outputs[0]?.name ?? 'out'
-        const currentStatus = view.status[nodeId] ?? { freshness: 'current' }
-        set({
-          view: {
-            ...view,
-            status: {
-              ...view.status,
-              [nodeId]: {
-                ...currentStatus,
-                outputs: { [portName]: structuredClone(entry.items) },
-              },
-            },
-          },
-        })
       },
 
       async cancel(nodeId) {

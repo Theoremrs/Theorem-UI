@@ -101,6 +101,40 @@ describe('MG-P2-01: screen-space SelectionToolbar & BlockInspector', () => {
     expect(compareNode).toBeDefined()
   })
 
+  test('History Preview shows the old picture larger in the strip and leaves the block and what it feeds alone', async () => {
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-sel')
+    await store.getState().adoptProgramRun('gen', 'run-old')
+    await store.getState().adoptProgramRun('gen', 'run-new')
+    const shown = () => store.getState().view!.status.gen
+    const before = JSON.stringify(shown())
+    expect('previewHistoryEntry' in store.getState()).toBe(false)
+
+    const { container } = await render(
+      <PatchStoreContext.Provider value={store}>
+        <BlockInspector nodeId="gen" onClose={() => {}} />
+      </PatchStoreContext.Provider>,
+    )
+    await click(
+      [...container.querySelectorAll('button')].find((b) =>
+        b.textContent.includes('History'),
+      )!,
+    )
+    const previews = [...container.querySelectorAll('button')].filter((b) =>
+      b.textContent.trim().startsWith('Preview'),
+    )
+    expect(previews).toHaveLength(2)
+    await click(previews[1]!)
+    const large = container.querySelector('img[alt^="Preview of"]')
+    expect(large).not.toBeNull()
+    expect(large!.getAttribute('src')).toContain('run-old')
+    expect(JSON.stringify(shown())).toBe(before)
+    expect(shown()!.freshness).toBe('current')
+  })
+
   test.each(['started', 'running', 'parked'] as const)(
     'a block with a %s media run offers Cancel and no Run or Rerun',
     async (state) => {
