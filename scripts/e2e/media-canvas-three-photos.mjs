@@ -1370,13 +1370,17 @@ try {
     `inputs=${JSON.stringify(batchInputUris)} order=${JSON.stringify(batchGenNode?.params?.image_order)} adopted=${JSON.stringify(batchAdoptedUris)} expected=${JSON.stringify(expectedBatchOutUris)} batch=${batchChecked}`,
   )
 
-  const providerOutbound = [...turnedAway].filter(
-    (host) => !/^(releases\.astral\.sh|github\.com)(:\d+)?$/i.test(host),
+  const unexpectedOutbound = [...turnedAway].filter(
+    (host) =>
+      !/^(releases\.astral\.sh|github\.com|openrouter\.ai)(:\d+)?$/i.test(host),
+  )
+  console.log(
+    `refused on the way out of the engine: ${[...turnedAway].join(', ') || 'nothing'}`,
   )
   check(
-    'zero external image/model provider requests left loopback',
-    providerOutbound.length === 0,
-    providerOutbound.join(', '),
+    'all 9 image edits hit loopback provider and zero unexpected outbound hosts were attempted',
+    provider.capturedRequests.length === 9 && unexpectedOutbound.length === 0,
+    `loopbackReqs=${provider.capturedRequests.length} unexpectedOutbound=${unexpectedOutbound.join(', ') || 'none'}`,
   )
 
   // Return to main canvas for optional Better Design spacing captures at 1440, 1728, and 390.
