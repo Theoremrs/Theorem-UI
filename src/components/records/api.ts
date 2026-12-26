@@ -43,7 +43,12 @@ const WITH_RETIRED = `query DataModelWithRetired {
   }
 }`
 
-export async function readDataModel(includeObserved = true) {
+/**
+ * The schema register's model. `includeObserved` makes Theorem scan the graph
+ * for shapes no class declares (`observedShapes`, and the relations among
+ * them); the declared classes and the divergences come either way.
+ */
+export async function readDataModel(includeObserved: boolean) {
   const data = await query<{ dataModel: DataModel }>(DATA_MODEL, {
     includeObserved,
   })

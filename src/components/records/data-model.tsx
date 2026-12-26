@@ -34,8 +34,8 @@ import { observeProperty, resolveObjectType, undeclaredKeys } from './model'
 import {
   activeObjectTypes,
   flattenRows,
-  useDataModel,
   useDeclareObjectType,
+  useObservedDataModel,
   usePinObserved,
   useRecords,
   useRetireObjectType,
@@ -950,7 +950,7 @@ export function DataModelView({
   onFocus: (nameSingular: string | undefined) => void
   onOpenRecords?: (nameSingular: string) => void
 }) {
-  const model = useDataModel()
+  const model = useObservedDataModel()
   if (model.isPending)
     return (
       <div className="flex flex-col gap-3">

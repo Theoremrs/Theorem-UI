@@ -1,4 +1,5 @@
 // SOURCING: lib/objects' one-hop graph read (useObjectEntry, useObjectGraph) with object-inspector's seeds and loaded page text, moved out of notes-explore so the lists beside it (./link-lists) read the same graph without importing the pane that shows them; notes-explore re-exports both.
+import { parseRecordItemId } from '@/components/records/model'
 import {
   useLoadedMarkdown,
   useLocalSeeds,
@@ -22,7 +23,10 @@ export function useLocalGraph(key: string) {
   const markdown = useLoadedMarkdown()
   const one = useObjectEntry(registry, key)
   const seeds = useLocalSeeds(one.entry, collections, registry)
-  const files = useNoteConnections(one.entry?.documentId)
+  // A note is its own document id, known now: its entry needs the class
+  // registry, which waits on the data model, and its links do not. A record's
+  // key is no document.
+  const files = useNoteConnections(parseRecordItemId(key) ? undefined : key)
   const graph = useObjectGraph({
     registry,
     seeds,

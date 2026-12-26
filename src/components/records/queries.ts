@@ -24,7 +24,14 @@ const RECORDS = ['theorem', 'records'] as const
 // (components/crm/queries); a write here makes its copies stale.
 const CRM = ['theorem', 'crm'] as const
 export const recordKeys = {
+  /** The model without what is only observed: what every surface but the Data Model page reads. */
   model: [...RECORDS, 'model'] as const,
+  /**
+   * The model with the shapes and relations the graph holds that no class
+   * declares. Nested under `model`, so invalidating `model` reaches both
+   * answers (and only an active one is read again).
+   */
+  observedModel: [...RECORDS, 'model', 'observed'] as const,
   rows: (nodeLabel: string) => [...RECORDS, 'rows', nodeLabel] as const,
   record: (id: string) => [...RECORDS, 'record', id] as const,
 }
@@ -41,9 +48,23 @@ export const useRecordWrites = () =>
     retry,
   }).data
 
+/**
+ * The declared classes, with their counts and how records drift from them.
+ * Theorem scans the graph for undeclared shapes only when asked, which takes
+ * seconds on a large vault, so nothing but the Data Model page asks.
+ */
 export const useDataModel = () =>
   useQuery({
     queryKey: recordKeys.model,
+    queryFn: () => api.readDataModel(false),
+    staleTime: 30_000,
+    retry,
+  })
+
+/** The Data Model page's read: the same model, with what is seen in the graph and not declared. */
+export const useObservedDataModel = () =>
+  useQuery({
+    queryKey: recordKeys.observedModel,
     queryFn: () => api.readDataModel(true),
     staleTime: 30_000,
     retry,

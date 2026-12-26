@@ -17,6 +17,7 @@ import { installFakeTheorem } from '@/stories/fake-theorem'
 import { ObjectInspector } from '@/components/objects/object-inspector'
 import { createBlockRefsStore, useBlockRefs } from './blocks/block-refs'
 import { theoremLinkApi } from './editor/link-api'
+import { useLocalGraph } from './explore/local-graph'
 import { PageMeta, PageRelated } from './page-context'
 
 const realFetch = window.fetch
@@ -51,6 +52,9 @@ const TITLES: Record<string, string> = {
 
 /** Every Files request, by route and query. */
 let asked: string[] = []
+/** The variables of every data model read, and the gate that holds each one open. */
+let modelReads: Array<Record<string, unknown>> = []
+let held: Promise<void> = Promise.resolve()
 const link = (over: Record<string, unknown>) => ({
   from: 'Notes/Plan.md',
   from_entry_id: 'doc:doc:1',
@@ -81,7 +85,21 @@ beforeEach(() => {
     node_label: 'Page',
     extensions: withNotesExtension(person, { native: 'page', standard: true }),
   })
-  window.fetch = fixtureFetch(register)
+  const served = fixtureFetch(register)
+  window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = String(
+      input instanceof Request
+        ? await input.clone().text()
+        : (init?.body ?? ''),
+    )
+    if (body.includes('query DataModel(')) {
+      modelReads.push(
+        (JSON.parse(body) as { variables: Record<string, unknown> }).variables,
+      )
+      await held
+    }
+    return served(input, init)
+  }) as typeof fetch
   restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'GET /api/documents/v2/documents': () => ({
@@ -118,6 +136,8 @@ beforeEach(() => {
     'GET /api/files/v1/entries': filesAnswer({ entries: [] }),
   })
   asked = []
+  modelReads = []
+  held = Promise.resolve()
 })
 afterEach(async () => {
   restore()
@@ -230,4 +250,56 @@ test("a note's block counts share its one backlinks read, and list no vault", as
   ])
   expect([...asked].sort()).toEqual(ONE_NOTE)
   expect(vault.treeReads()).toBe(0)
+})
+
+// Opening a note on a large vault: the data model read took 4 to 7 s, and the
+// note's links, asked only once the class registry built from it existed,
+// started after it. The note is its own document id; nothing in the request
+// needs the registry.
+test("a note's links and backlinks are asked for before the data model has answered, and the rows are the same once it has", async () => {
+  let release = () => {}
+  held = new Promise<void>((done) => {
+    release = done
+  })
+  const vault = largeVault()
+  await mountAt('/', () => (
+    <NotesVaultContext.Provider value={vault.client}>
+      <PageRelated documentId="doc:1" />
+    </NotesVaultContext.Provider>
+  ))
+  await waitFor(() => asked.length === 2 && modelReads.length > 0)
+  expect([...asked].sort()).toEqual(ONE_NOTE)
+  expect(document.querySelector('[aria-label="Related concepts"]')).toBeNull()
+
+  release()
+  const list = await waitFor(() => {
+    const section = document.querySelector('[aria-label="Related concepts"]')
+    return section?.querySelectorAll('li').length === 2 && section
+  })
+  expect(
+    [...list.querySelectorAll('button')].map((b) => b.textContent),
+  ).toEqual(['Engine', 'Ada'])
+  expect([...asked].sort()).toEqual(ONE_NOTE)
+  expect(vault.treeReads()).toBe(0)
+})
+
+test("a record's key asks for no Files links, though a note beside it does", async () => {
+  const vault = largeVault()
+  const Both = () => {
+    useLocalGraph('record:Person/p1')
+    return <PageRelated documentId="doc:1" />
+  }
+  await mountAt('/', () => (
+    <NotesVaultContext.Provider value={vault.client}>
+      <Both />
+    </NotesVaultContext.Provider>
+  ))
+  await waitFor(
+    () =>
+      document.querySelectorAll('[aria-label="Related concepts"] li').length ===
+      2,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  // The note's two reads are the whole of it: nothing was asked for the record.
+  expect([...asked].sort()).toEqual(ONE_NOTE)
 })

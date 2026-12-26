@@ -5,11 +5,20 @@
 // shows the move at once and loses it together if Theorem refuses it.
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import type { QueryClient } from '@tanstack/react-query'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import * as api from './api'
-import type { ObjectType, RecordRow } from './contract'
-import { recordKeys, useCreateRecord, useUpdateRecord } from './queries'
+import type { DataModel, ObjectType, RecordRow } from './contract'
+import { DataModelView } from './data-model'
+import { newObjectType } from './schema-edit'
+import {
+  recordKeys,
+  useCreateRecord,
+  useDataModel,
+  useDeclareObjectType,
+  useObservedDataModel,
+  useUpdateRecord,
+} from './queries'
 
 const restores: Array<() => void> = []
 afterEach(() => {
@@ -109,4 +118,115 @@ test('a record made in a board column marks the library and boards to read it, a
   expect(client.getQueryState(keys.register)?.isInvalidated).toBe(false)
   const register = client.getQueryData<Paged>(keys.register)
   expect(register?.pages[0]?.rows.map((r) => r.id)).toEqual(['r1', 'r2'])
+})
+
+const declared: ObjectType = {
+  ...newObjectType({ labelSingular: 'Benchmark', labelPlural: 'Benchmarks' }),
+  object_type_id: benchmark.object_type_id,
+  tenant_id: 't',
+  content_anchor: 'sha256:benchmark',
+  retired: false,
+  record_count: 0,
+}
+const light: DataModel = {
+  objectTypes: [declared],
+  observedShapes: [],
+  divergences: [],
+  relations: [],
+}
+const observed: DataModel = {
+  ...light,
+  observedShapes: [
+    {
+      node_label: 'Gadget',
+      node_count: 7,
+      properties: [],
+      outbound: [],
+      graph_version: 1,
+    },
+  ],
+  divergences: [
+    {
+      objectTypeId: benchmark.object_type_id,
+      nodeLabel: 'Benchmark',
+      field: 'status',
+      kind: 'unknown_key',
+      count: 3,
+    },
+  ],
+}
+/** The data model as Theorem answers it: observed shapes only when asked for. */
+const answerModel = () =>
+  spyOn(api, 'readDataModel').mockImplementation(async (includeObserved) =>
+    includeObserved ? observed : light,
+  )
+
+test('the ordinary surfaces read the data model without what is only observed', async () => {
+  const read = answerModel()
+  restores.push(() => read.mockRestore())
+  let seen: DataModel | undefined
+  function Surface() {
+    seen = useDataModel().data
+    return null
+  }
+  await render(<Surface />)
+  await waitFor(() => seen)
+  expect(read.mock.calls).toEqual([[false]])
+  expect(seen?.observedShapes).toEqual([])
+})
+
+test('the Data Model page reads what is observed and lists it, though the light answer is already cached', async () => {
+  const read = answerModel()
+  restores.push(() => read.mockRestore())
+  let openPage = () => {}
+  // A surface read the model first, as opening a note does; the page opens after.
+  function Shell() {
+    const [page, setPage] = useState(false)
+    openPage = () => setPage(true)
+    useDataModel()
+    return page ? <DataModelView onFocus={() => {}} /> : null
+  }
+  const view = await render(<Shell />)
+  await waitFor(() => view.queryClient.getQueryData(recordKeys.model))
+  expect(document.body.textContent).not.toContain('Gadget')
+
+  act(() => openPage())
+  await waitFor(() => document.body.textContent.includes('Gadget'))
+  expect(document.body.textContent).toContain(
+    '3 values drift from their declarations',
+  )
+  expect(read.mock.calls).toEqual([[false], [true]])
+  // The light answer stays what it was: no surface beside the page sees the observed one.
+  expect(view.queryClient.getQueryData<DataModel>(recordKeys.model)).toBe(light)
+})
+
+test('declaring a class refreshes the light answer and the observed one together', async () => {
+  const read = answerModel()
+  restores.push(() => read.mockRestore())
+  const write = spyOn(api, 'declareObjectType').mockResolvedValue({
+    status: 'declared',
+    idempotent_replay: false,
+    object_type: declared,
+    graph_version_after: 2,
+  })
+  restores.push(() => write.mockRestore())
+  let declare: ReturnType<typeof useDeclareObjectType>['mutate'] = () => {}
+  function Surfaces() {
+    useDataModel()
+    useObservedDataModel()
+    declare = useDeclareObjectType().mutate
+    return null
+  }
+  await render(<Surfaces />)
+  await waitFor(() => read.mock.calls.length === 2)
+  expect(read.mock.calls.map(([asked]) => asked).sort()).toEqual([false, true])
+
+  act(() => declare({ input: {} as never }))
+  await waitFor(() => read.mock.calls.length === 4)
+  expect(read.mock.calls.map(([asked]) => asked).sort()).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ])
 })

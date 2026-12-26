@@ -15,7 +15,7 @@ export const useMediaPageRequest = create<{
  * record of whichever media class holds it. Undefined when no object does.
  */
 export async function mediaObjectRef(path: string) {
-  const model = await readDataModel()
+  const model = await readDataModel(false)
   const types = model.objectTypes.filter((type) =>
     (MEDIA_CLASSES as readonly string[]).includes(type.label_singular),
   )
