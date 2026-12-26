@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { act } from 'react'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type { MemoryForkCompareResponse } from '@/lib/theorem/memory'
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
+import { createFixtureServer, fixtureFetch } from './fixture'
 import { ForkCompare } from './fork-compare'
 import {
   byLabel,
@@ -65,8 +67,23 @@ const compare = (over: Partial<MemoryForkCompareResponse> = {}): MemoryForkCompa
 const named = (seen: StubbedRequest[], path: string) =>
   seen.filter((r) => r.url.pathname === path)
 
-const mount = (activeThreadKey?: string) =>
-  mountWithRouter(() => <ForkCompare activeThreadKey={activeThreadKey} />)
+/** The person's records are read from the CRM fixture; the memory routes stay stubbed. */
+const mount = (activeThreadKey?: string) => {
+  const memory = window.fetch
+  const records = fixtureFetch(createFixtureServer())
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).includes('/graphql')
+      ? records(input, init)
+      : memory(input, init)) as typeof fetch
+  return mountWithRouter(() => <ForkCompare activeThreadKey={activeThreadKey} />)
+}
+
+/** A person types a name and picks the record it means. */
+async function pickPerson(container: ParentNode, name: string) {
+  await enter(byLabel(container, 'Person to leave out')!, name)
+  const match = await waitFor(() => buttonNamed(container, name))
+  await click(match)
+}
 
 test('E-07: the fork is previewed before it exists, and ticking a match changes the request that is created', async () => {
   const seen = stubTheorem(({ url }) => {
@@ -79,7 +96,11 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
   const { container } = await mount()
   expect(buttonNamed(container, 'Create isolated fork')).toBeUndefined()
 
-  await enter(byLabel(container, 'Person to leave out')!, 'person:noor')
+  await enter(byLabel(container, 'Person to leave out')!, 'Noor')
+  // A typed name that is nobody yet cannot be previewed.
+  expect(buttonNamed(container, 'Preview')!.disabled).toBe(true)
+  await pickPerson(container, 'Noor')
+  expect(container.textContent).not.toContain('person:noor')
   await click(buttonNamed(container, 'Preview')!)
   await waitFor(() => container.textContent.includes('Noor Rahman (Kiln Street)'))
   expect(named(seen, '/api/memory/v1/forks')).toHaveLength(0)
@@ -96,6 +117,7 @@ test('E-07: the fork is previewed before it exists, and ticking a match changes 
   await click(buttonNamed(container, 'Create isolated fork')!)
   await waitFor(() => named(seen, '/api/memory/v1/forks').length === 1)
   expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
+    label: 'Without Noor',
     excludePersonIds: ['person:noor', 'person:noor-2'],
   })
   // One fork, and no way to make a second without discarding the first.
@@ -109,7 +131,6 @@ test('E-07: a failed preview shows why', async () => {
     url.pathname === '/api/memory/v1/forks/preview' ? problem(422, 'Nothing to leave out') : undefined,
   )
   const { container } = await mount()
-  await enter(byLabel(container, 'Person to leave out')!, 'x')
   await click(buttonNamed(container, 'Preview')!)
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('Nothing to leave out')
@@ -124,7 +145,7 @@ const open = async (cmp: MemoryForkCompareResponse, applyReply?: object | Respon
     return undefined
   })
   const view = await mount()
-  await enter(byLabel(view.container, 'Person to leave out')!, 'person:noor')
+  await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
   await waitFor(() => buttonNamed(view.container, 'Create isolated fork'))
   await click(buttonNamed(view.container, 'Create isolated fork')!)
@@ -189,7 +210,7 @@ test('E-08: Use this fork in chat applies to that thread, or waits for the next 
     : url.pathname.endsWith('/compare') ? compare() : undefined,
   )
   const view = await mount('thread-7')
-  await enter(byLabel(view.container, 'Person to leave out')!, 'p')
+  await pickPerson(view.container, 'Noor')
   await click(buttonNamed(view.container, 'Preview')!)
   await waitFor(() => buttonNamed(view.container, 'Create isolated fork'))
   await click(buttonNamed(view.container, 'Create isolated fork')!)
@@ -197,4 +218,31 @@ test('E-08: Use this fork in chat applies to that thread, or waits for the next 
   await click(buttonNamed(view.container, 'Use this fork in chat')!)
   expect(useActiveMemoryFork.getState().byThread['thread-7']?.forkId).toBe('fork:noor')
   expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
+})
+
+test('E-07: a source to leave out is chosen from the connected ones, by name', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters'))
+      return { localProcessorAvailable: true, adapters: [{ id: 'chatgpt-export', label: 'ChatGPT export', kind: 'general', transport: 'file_only', available: true }] }
+    if (url.pathname.endsWith('/sources'))
+      return { sources: [{ id: 'src:9', adapter: 'chatgpt-export', accountRef: 'avery@example.test' }] }
+    if (url.pathname.endsWith('/forks/preview')) return preview()
+    return undefined
+  })
+  const { container } = await mount()
+  const option = await waitFor(() =>
+    container.querySelector<HTMLOptionElement>('option[value="src:9"]'),
+  )
+  expect(option.textContent).toBe('ChatGPT export · avery@example.test')
+  const select = byLabel(container, 'Source to leave out') as unknown as HTMLSelectElement
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'src:9')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await click(buttonNamed(container, 'Preview')!)
+  await waitFor(() => named(seen, '/api/memory/v1/forks/preview').length === 1)
+  expect(named(seen, '/api/memory/v1/forks/preview')[0]!.body).toMatchObject({
+    excludeSourceIds: ['src:9'],
+    label: 'Without ChatGPT export · avery@example.test',
+  })
 })

@@ -1,11 +1,13 @@
 // SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification, comparison buckets, and keep/discard/apply workflow
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Check, GitBranch, ShieldCheck, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Switch } from '@/components/coss/switch'
+import { useDataModel } from '@/components/records/queries'
+import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
 import { TheoremError } from '@theoremharness/sdk'
 import { describeError } from '@/lib/theorem/client'
@@ -14,6 +16,8 @@ import {
   compareMemoryFork,
   createMemoryFork,
   discardMemoryFork,
+  listSourceAdapters,
+  listSources,
   previewMemoryFork,
 } from '@/lib/theorem/memory'
 import type {
@@ -26,7 +30,9 @@ import type {
 } from '@/lib/theorem/memory'
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
 import { describeIsolationMode } from './belief-model'
+import { builtInName } from './model'
 import { crmKeys } from './queries'
+import { useCrmRecordSearch } from './record-search'
 
 function ScopePreviewBox({
   fork,
@@ -222,8 +228,12 @@ function ComparisonResults({
 }
 
 interface ForkScope {
+  /** The record chosen, and the name it is shown by; `typed` is a name not yet matched. */
   person: string
+  personName: string
+  typed: string
   source: string
+  sourceName: string
   issueKey: string
   eraStart: string
   eraEnd: string
@@ -236,11 +246,8 @@ interface ForkScope {
 function buildForkRequest(scope: ForkScope): Omit<CreateMemoryForkRequest, 'operationId'> {
   const person = scope.person.trim()
   const source = scope.source.trim()
-  const label = person
-    ? `Without ${person}`
-    : source
-      ? `Without ${source}`
-      : 'Memory fork'
+  const excluded = scope.personName || scope.sourceName
+  const label = excluded ? `Without ${excluded}` : 'Memory fork'
   return {
     label,
     ...(person ? { excludePersonIds: [person, ...scope.ambiguous] } : {}),
@@ -269,6 +276,124 @@ function startingValue(compare: MemoryForkCompareResponse, item: BeliefAssessmen
   return compare.lostAllSupport.includes(item) ? '' : item.displayValue
 }
 
+/** Finds the person by name, so nobody has to know a record's id. */
+function PersonPicker({
+  scope,
+  onChange,
+}: {
+  scope: ForkScope
+  onChange: (next: Partial<ForkScope>) => void
+}) {
+  const model = useDataModel().data
+  const types = useMemo(
+    () => model?.objectTypes.filter((type) => builtInName(type) === 'person') ?? [],
+    [model],
+  )
+  const typed = scope.typed.trim()
+  const found = useCrmRecordSearch(types, typed, typed !== '')
+  const matches = types.flatMap((type) =>
+    found.recordsOf(type).map((record) => ({
+      id: record.id,
+      name: recordTitle(type, record),
+    })),
+  )
+  const failed = types.some((type) => found.statusOf(type) === 'failed')
+  return (
+    <div className="flex flex-col gap-1">
+      <Input
+        size="sm"
+        placeholder="Person to leave out"
+        aria-label="Person to leave out"
+        value={scope.typed || scope.personName}
+        onChange={(e) =>
+          onChange({
+            typed: e.target.value,
+            person: '',
+            personName: '',
+            ambiguous: [],
+          })
+        }
+      />
+      {typed !== '' && matches.length > 0 && (
+        <ul className="flex flex-wrap gap-1">
+          {matches.map((match) => (
+            <li key={match.id}>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  onChange({ typed: '', person: match.id, personName: match.name })
+                }
+              >
+                {match.name}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed && (
+        <p role="alert" className="text-error-ink">
+          Could not search your people.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function SourcePicker({
+  scope,
+  onChange,
+}: {
+  scope: ForkScope
+  onChange: (next: Partial<ForkScope>) => void
+}) {
+  const sources = useQuery({
+    queryKey: ['theorem', 'memory', 'sources', {}],
+    queryFn: async () => (await listSources({})).sources,
+    retry: false,
+  })
+  const adapters = useQuery({
+    queryKey: ['theorem', 'memory', 'source-adapters'],
+    queryFn: listSourceAdapters,
+    retry: false,
+  })
+  const options = (sources.data ?? []).map((source) => ({
+    id: source.id,
+    name: `${
+      adapters.data?.adapters.find((item) => item.id === source.adapter)?.label ??
+      source.adapter
+    } · ${source.accountRef}`,
+  }))
+  return (
+    <div className="flex flex-col gap-1">
+      <select
+        aria-label="Source to leave out"
+        className="h-7.5 rounded-lg border border-input bg-background px-2 text-ink"
+        value={scope.source}
+        onChange={(e) =>
+          onChange({
+            source: e.target.value,
+            sourceName:
+              options.find((option) => option.id === e.target.value)?.name ?? '',
+          })
+        }
+      >
+        <option value="">No source left out</option>
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.name}
+          </option>
+        ))}
+      </select>
+      {sources.error && (
+        <p role="alert" className="text-error-ink">
+          Could not list your sources: {describeError(sources.error)}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function ForkScopeForm({
   scope,
   busy,
@@ -283,20 +408,8 @@ function ForkScopeForm({
   return (
     <>
       <div className="grid gap-2 sm:grid-cols-2">
-        <Input
-          size="sm"
-          placeholder="Person to leave out"
-          aria-label="Person to leave out"
-          value={scope.person}
-          onChange={(e) => onChange({ person: e.target.value, ambiguous: [] })}
-        />
-        <Input
-          size="sm"
-          placeholder="Source to leave out"
-          aria-label="Source to leave out"
-          value={scope.source}
-          onChange={(e) => onChange({ source: e.target.value })}
-        />
+        <PersonPicker scope={scope} onChange={onChange} />
+        <SourcePicker scope={scope} onChange={onChange} />
         <Input
           size="sm"
           type="date"
@@ -341,7 +454,12 @@ function ForkScopeForm({
         </label>
       </div>
 
-      <Button size="sm" className="self-start" disabled={busy} onClick={onPreview}>
+      <Button
+        size="sm"
+        className="self-start"
+        disabled={busy || scope.typed.trim() !== ''}
+        onClick={onPreview}
+      >
         {busy ? 'Checking…' : 'Preview'}
       </Button>
     </>
@@ -520,7 +638,10 @@ export function ForkCompare({
 }) {
   const [scope, setScope] = useState<ForkScope>({
     person: defaultExcludePersonId,
+    personName: defaultExcludePersonId && 'this person',
+    typed: '',
     source: defaultExcludeSourceId,
+    sourceName: defaultExcludeSourceId && 'this source',
     issueKey: defaultExcludeIssueKey,
     eraStart: '',
     eraEnd: '',
@@ -617,7 +738,7 @@ export function ForkCompare({
           <ForkOutcomeView
             fork={fork}
             label={request.label ?? 'Isolated fork'}
-            summary={scope.person || scope.source || 'Custom exclusion'}
+            summary={scope.personName || scope.sourceName || 'Custom exclusion'}
             activeThreadKey={activeThreadKey}
             onDiscarded={(msg) => {
               setFork(null)
