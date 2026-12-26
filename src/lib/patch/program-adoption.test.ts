@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { adoptProgramRun } from './api'
 import { createLocalHost } from './local-host'
 import { createPatchStore } from './store'
@@ -6,9 +7,16 @@ import type { PatchStore } from './store'
 import type { Patch, PatchRequest, PatchResponse } from './types'
 
 const stores: Array<PatchStore> = []
+beforeEach(() => {
+  useScopedCanvasViews.setState({
+    owner: { tenantId: 'fixture', principalId: 'alice' },
+  })
+})
 afterEach(() => {
   for (const store of stores.splice(0)) store.getState().dispose()
+  window.localStorage.clear()
   window.sessionStorage.clear()
+  useScopedCanvasViews.getState().reset()
 })
 
 const EDIT_PATCH: Patch = {

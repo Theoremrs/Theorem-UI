@@ -11,11 +11,17 @@ import { createStore } from 'zustand/vanilla'
 import type { StoreApi } from 'zustand/vanilla'
 import { answerOf, bindPatchTransport, PatchRefused, sendPatch } from './api'
 import type { OpenPatchTransport, PatchAuthority, PatchTransport } from './api'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 import { applyEdits, diffEdits, invertEdits } from './edit'
+import {
+  MAX_HISTORY_PER_NODE,
+  readRunMemory,
+  writeRunMemory,
+} from './run-memory'
+import type { RunMemoryOwner } from './run-memory'
 import type {
   Force,
   Item,
-  JsonValue,
   NodeRun,
   NodeStatus,
   OperatorSpec,
@@ -130,8 +136,6 @@ export type PatchStoreOptions = {
   autoEvalPure?: boolean
 }
 
-const MAX_HISTORY_PER_NODE = 8
-
 function outputItemsFrom(outputs: Outputs | undefined): Array<Item> {
   if (!outputs) return []
   const first = Object.values(outputs).find((bundle) => bundle.length > 0)
@@ -165,63 +169,6 @@ const without = <T>(record: Record<string, T>, key: string) =>
 
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
-
-const PENDING_STORAGE_PREFIX = 'theorem:patch:pending-programs:'
-
-function readPersistedPendingPrograms(
-  patchId: string,
-  view: PatchView,
-): Record<string, PendingProgramRun> {
-  if (typeof window === 'undefined') return {}
-  try {
-    const raw = window.sessionStorage.getItem(
-      `${PENDING_STORAGE_PREFIX}${patchId}`,
-    )
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as unknown
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !('entries' in parsed) ||
-      !parsed.entries ||
-      typeof parsed.entries !== 'object'
-    ) {
-      return {}
-    }
-    const entries = parsed.entries as Record<string, JsonValue>
-    const validNodes = new Set(view.patch.nodes.map((node) => node.id))
-    const hydrated: Record<string, PendingProgramRun> = {}
-    for (const [nodeId, entry] of Object.entries(entries)) {
-      if (!validNodes.has(nodeId)) continue
-      const parsedEntry = readPendingProgramRun(entry)
-      if (parsedEntry) hydrated[nodeId] = parsedEntry
-    }
-    return hydrated
-  } catch {
-    return {}
-  }
-}
-
-function writePersistedPendingPrograms(
-  patchId: string | undefined,
-  revision: number | undefined,
-  entries: Record<string, PendingProgramRun>,
-) {
-  if (typeof window === 'undefined' || !patchId) return
-  const key = `${PENDING_STORAGE_PREFIX}${patchId}`
-  try {
-    if (Object.keys(entries).length === 0) {
-      window.sessionStorage.removeItem(key)
-    } else {
-      window.sessionStorage.setItem(
-        key,
-        JSON.stringify({ revision: revision ?? 0, entries }),
-      )
-    }
-  } catch {
-    // Storage quota or restricted privacy mode: keep in-memory state only.
-  }
-}
 
 // A keyed surface can remount while its predecessor still owns admitted edits.
 const closingSaves = new Set<{
@@ -376,6 +323,9 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
   let runOrder = 0
+  // Whose pending runs and pictures are written to local storage, once read back.
+  let memoryOwner: RunMemoryOwner | undefined
+  let remembering = false
   const adoptions = new Map<string, Promise<PatchView | undefined>>()
   const runInputs = new Map<string, { view: PatchView; order: number }>()
   const latestSettlement = new Map<string, number>()
@@ -442,13 +392,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         )
           result.status = status
         else streamed.delete(nodeId)
-      }
-      if (pendingChanged) {
-        writePersistedPendingPrograms(
-          get().patchId,
-          view.revision,
-          pendingPrograms,
-        )
       }
       set({
         confirmed: view,
@@ -715,13 +658,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         for (const [nodeId, owner] of Object.entries(running))
           if (owner === run.run_id) delete running[nodeId]
       }
-      if (pendingChanged) {
-        writePersistedPendingPrograms(
-          state.patchId,
-          confirmed?.revision,
-          pendingPrograms,
-        )
-      }
       set({
         running,
         lastRun,
@@ -910,16 +846,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               next.nodes.some((node) => node.id === id)),
         ),
       )
-      if (
-        Object.keys(nextPendingPrograms).length !==
-        Object.keys(get().pendingPrograms).length
-      ) {
-        writePersistedPendingPrograms(
-          get().patchId,
-          get().confirmed?.revision,
-          nextPendingPrograms,
-        )
-      }
       set((state) => ({
         view: optimisticView(view, next),
         lastRun: Object.fromEntries(
@@ -963,7 +889,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         if (!current(opened)) return undefined
         const nextPending = { ...get().pendingPrograms }
         delete nextPending[nodeId]
-        writePersistedPendingPrograms(patchId, view.revision, nextPending)
         const nextLastRun = { ...get().lastRun }
         delete nextLastRun[nodeId]
         const adoptedItems = outputItemsFrom(view.status[nodeId]?.outputs)
@@ -1035,6 +960,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             if (!current(opened))
               throw new Error('The canvas opening was replaced.')
             authority = undefined
+            remembering = false
             canvasTransport = (request) => send(request)
             set({
               patchId,
@@ -1072,16 +998,23 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           authority = connection.authority
           saveError = undefined
           adopt(view, 'readback')
-          const hydratedPending = readPersistedPendingPrograms(patchId, view)
+          memoryOwner = useScopedCanvasViews.getState().owner ?? undefined
+          const remembered = readRunMemory(
+            memoryOwner,
+            patchId,
+            new Set(view.patch.nodes.map((node) => node.id)),
+          )
           const notice = closeNotices.findIndex(
             (item) =>
               item.authority === connection.authority &&
               item.patchId === patchId,
           )
           if (notice >= 0) closeNotices.splice(notice, 1)
+          remembering = true
           set({
             loading: false,
-            pendingPrograms: hydratedPending,
+            pendingPrograms: remembered.pending,
+            outputHistory: remembered.history,
             error:
               failures.find((failure) => failure !== undefined) ??
               (notice >= 0 ? SAVE_NOTICE : undefined),
@@ -1220,11 +1153,6 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         const next = { ...get().pendingPrograms }
         if (pending) next[nodeId] = pending
         else delete next[nodeId]
-        writePersistedPendingPrograms(
-          get().patchId,
-          get().confirmed?.revision,
-          next,
-        )
         set({
           pendingPrograms: next,
           ...(pending
@@ -1399,6 +1327,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           })
         }
         openingConnection = undefined
+        remembering = false
         disposed = true
         generation += 1
         for (const timer of timers) clearTimeout(timer)
@@ -1410,6 +1339,24 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
         set({ runs: {}, running: {} })
       },
     }
+  })
+  store.subscribe((state, before) => {
+    if (
+      !remembering ||
+      !memoryOwner ||
+      !state.patchId ||
+      !state.view ||
+      (state.pendingPrograms === before.pendingPrograms &&
+        state.outputHistory === before.outputHistory &&
+        state.view.patch.nodes === before.view?.patch.nodes)
+    )
+      return
+    writeRunMemory(
+      memoryOwner,
+      state.patchId,
+      { pending: state.pendingPrograms, history: state.outputHistory },
+      new Set(state.view.patch.nodes.map((node) => node.id)),
+    )
   })
   return store
 }
