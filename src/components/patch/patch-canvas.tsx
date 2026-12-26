@@ -73,6 +73,7 @@ import {
 import type { Box } from '@/lib/patch/result'
 import { heldField } from '@/lib/patch/role'
 import { PatchStoreContext, usePatch } from '@/lib/patch/store'
+import { anyBlockVisible } from '@/lib/patch/zoom'
 import type { PatchStore } from '@/lib/patch/store'
 import type {
   Item,
@@ -401,19 +402,23 @@ function Canvas({
     void flow.fitView(FIT)
   }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
 
-  // Refit the graph cleanly when the canvas pane resizes across breakpoints (e.g. 1440 -> 390)
-  // so nodes and wires stay inside the viewport rather than overflowing off-screen.
+  // A pane that resizes (a side panel opening, a breakpoint) keeps the person's zoom and
+  // position. Only when no block is in view any more is the whole graph brought back.
   useEffect(() => {
     const host = wrapper.current
     if (!host || typeof ResizeObserver === 'undefined') return
-    let lastWidth = host.clientWidth
-    const observer = new ResizeObserver((entries) => {
-      const nextWidth = entries[0]?.contentRect.width ?? host.clientWidth
-      if (!nextWidth || Math.abs(nextWidth - lastWidth) < 120) return
-      lastWidth = nextWidth
-      if (flow.getNodes().length > 0) {
+    const observer = new ResizeObserver(() => {
+      const drawn = flow.getNodes()
+      const pane = host.getBoundingClientRect()
+      if (drawn.length === 0 || !pane.width || !pane.height) return
+      const blocks = drawn.map((node) => ({
+        x: node.position.x,
+        y: node.position.y,
+        width: node.measured?.width ?? node.width ?? 0,
+        height: node.measured?.height ?? node.height ?? 0,
+      }))
+      if (!anyBlockVisible(blocks, flow.getViewport(), pane))
         void flow.fitView({ padding: 0.22, duration: 0 })
-      }
     })
     observer.observe(host)
     return () => observer.disconnect()

@@ -3,7 +3,7 @@ import { createLocalHost } from './local-host'
 import { createPatchStore } from './store'
 import type { PatchStore } from './store'
 import type { Patch } from './types'
-import { zoomTierFor } from './zoom'
+import { anyBlockVisible, zoomTierFor } from './zoom'
 
 const stores: Array<PatchStore> = []
 afterEach(() => {
@@ -108,5 +108,21 @@ describe('MG-P2-01: per-block output history & demand-driven pure evaluation', (
       value: 'Say world',
     })
     expect(store.getState().view?.status.gen?.freshness).toBe('stale')
+  })
+})
+
+describe('anyBlockVisible', () => {
+  const pane = { width: 800, height: 600 }
+  const block = { x: 100, y: 100, width: 200, height: 100 }
+  test('a block inside the pane is visible, with any pan or zoom that keeps it there', () => {
+    expect(anyBlockVisible([block], { x: 0, y: 0, zoom: 1 }, pane)).toBe(true)
+    expect(anyBlockVisible([block], { x: -250, y: 0, zoom: 1 }, pane)).toBe(true)
+    expect(anyBlockVisible([block], { x: 0, y: 0, zoom: 0.2 }, pane)).toBe(true)
+  })
+  test('a block only partly inside still counts; one wholly outside or none does not', () => {
+    expect(anyBlockVisible([block], { x: 650, y: 0, zoom: 1 }, pane)).toBe(true)
+    expect(anyBlockVisible([block], { x: 700, y: 0, zoom: 1 }, pane)).toBe(false)
+    expect(anyBlockVisible([block], { x: -400, y: 0, zoom: 1 }, pane)).toBe(false)
+    expect(anyBlockVisible([], { x: 0, y: 0, zoom: 1 }, pane)).toBe(false)
   })
 })

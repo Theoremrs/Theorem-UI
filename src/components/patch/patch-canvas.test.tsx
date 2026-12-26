@@ -657,4 +657,70 @@ describe('patch canvas', () => {
       'Cancel',
     )
   })
+
+  describe('U8: resizing the pane', () => {
+    const callbacks: Array<[ResizeObserverCallback, Array<Element>]> = []
+    const realObserver = globalThis.ResizeObserver
+    const realRect = Element.prototype.getBoundingClientRect
+    const sizes = ['offsetWidth', 'clientWidth', 'offsetHeight', 'clientHeight'] as const
+    beforeEach(() => {
+      // A pane with a size, so fitting the graph has somewhere to fit it.
+      for (const name of sizes)
+        Object.defineProperty(HTMLElement.prototype, name, {
+          configurable: true,
+          get: () => (name.endsWith('Width') ? 1200 : 700),
+        })
+      globalThis.ResizeObserver = class {
+        seen: Array<Element> = []
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push([callback, this.seen])
+        }
+        observe(target: Element) {
+          this.seen.push(target)
+        }
+        unobserve() {}
+        disconnect() {}
+      }
+      Element.prototype.getBoundingClientRect = () =>
+        ({ x: 0, y: 0, left: 0, top: 0, right: 1200, bottom: 700, width: 1200, height: 700, toJSON() {} })
+    })
+    afterEach(() => {
+      globalThis.ResizeObserver = realObserver
+      Element.prototype.getBoundingClientRect = realRect
+      for (const name of sizes) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]
+      callbacks.length = 0
+    })
+    const resize = async (width: number) =>
+      act(async () => {
+        for (const [callback, targets] of callbacks)
+          callback(
+            targets.map(
+              (target) => ({ target, contentRect: { width } }) as ResizeObserverEntry,
+            ),
+            {} as ResizeObserver,
+          )
+      })
+    const viewportOf = () =>
+      useScopedCanvasViews.getState().views['patch-view:c1']?.viewport
+
+    test('a side panel narrowing the pane keeps the person\'s zoom and position', async () => {
+      const viewport = { x: 43, y: -28, zoom: 0.6 }
+      savePersistedViewport(useScopedCanvasViews.getState().owner, 'patch:c1', 'patch-view:c1', viewport)
+      await mount()
+      await resize(600)
+      await resize(1200)
+      expect(viewportOf()).toEqual(viewport)
+    })
+
+    test('when the pane changes and no block is in view any more, the whole graph is brought back', async () => {
+      const lost = { x: 9000, y: 9000, zoom: 1 }
+      savePersistedViewport(useScopedCanvasViews.getState().owner, 'patch:c1', 'patch-view:c1', lost)
+      await mount()
+      await resize(600)
+      await waitFor(() => {
+        const now = viewportOf()
+        return now && (now.x !== lost.x || now.y !== lost.y)
+      })
+    })
+  })
 })
