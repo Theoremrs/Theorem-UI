@@ -258,9 +258,19 @@ export const ReplyText: FC<{
         )
         const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
         const isTraced = traces.length > 0
+        const isTraceActive =
+          isTraced && xanadu.activeTraceBlockId === block.blockId
         const isSelected = xanadu.selectedBlockIds.has(block.blockId)
         const isBeingDragged =
           xanadu.draggingBlock?.block.blockId === block.blockId
+        const blockClass = [
+          'group/block relative',
+          isTraced ? 'aui-response-block-trace' : '',
+          isSelected ? 'aui-response-block-selected' : '',
+          isBeingDragged ? 'opacity-45' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
         return (
           <div
             key={block.blockId}
@@ -275,7 +285,13 @@ export const ReplyText: FC<{
             onFocus={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
             }}
-            onBlur={() => {
+            onBlur={(event) => {
+              if (
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              ) {
+                return
+              }
               if (xanadu.activeTraceBlockId === block.blockId) {
                 xanadu.setActiveTraceBlockId(null)
               }
@@ -293,27 +309,20 @@ export const ReplyText: FC<{
             data-block-message={block.messageId}
             data-block-state="settled"
             data-block-trace={isTraced ? 'moved' : undefined}
+            data-trace-active={isTraceActive ? 'true' : undefined}
             data-block-selected={isSelected ? 'true' : undefined}
             data-block-dragging={isBeingDragged ? 'true' : undefined}
             tabIndex={isTraced ? 0 : undefined}
-            className={
-              isTraced
-                ? `group/block relative aui-response-block-trace${isBeingDragged ? ' opacity-45' : ''}`
-                : isSelected
-                  ? `group/block relative aui-response-block-selected${isBeingDragged ? ' opacity-45' : ''}`
-                  : `group/block relative${isBeingDragged ? ' opacity-45' : ''}`
-            }
+            className={blockClass}
           >
             {xanadu.enabled && (
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 draggable
                 data-drag-handle="response-block"
                 data-block-drag-handle={block.blockId}
                 aria-label="Drag block to side"
                 aria-pressed={isSelected || undefined}
-                title="Drag to the right to pull into a thread"
                 onClick={(event) => {
                   event.stopPropagation()
                   if (event.shiftKey) {
@@ -361,7 +370,7 @@ export const ReplyText: FC<{
                     }
                   }
                 }}
-                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing"
+                className="absolute -start-7 top-0.5 flex min-h-6 min-w-6 cursor-grab select-none touch-none items-center justify-center rounded border-0 bg-transparent p-0 text-ink-muted opacity-0 transition-opacity hover:bg-surface-hover hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus active:cursor-grabbing [@media(pointer:coarse)]:-start-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:opacity-70"
               >
                 <svg
                   width="10"
@@ -377,7 +386,7 @@ export const ReplyText: FC<{
                   <circle cx="2.5" cy="11.5" r="1.25" />
                   <circle cx="7.5" cy="11.5" r="1.25" />
                 </svg>
-              </div>
+              </button>
             )}
             {xanadu.enabled && xanadu.onPlaceInSpatial && (
               <button

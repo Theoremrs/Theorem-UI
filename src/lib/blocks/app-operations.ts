@@ -22,10 +22,13 @@ import {
   libraryDeclarations,
   theoremAppDeclarations,
 } from './check/theorem-app.generated'
+import { useReciprocalControl } from './reciprocal-control'
 import { runningApp, runningApps } from './running-apps'
 import { call } from './sandbox/protocol'
 import type {
   ControlState,
+  ExportedFrameState,
+  FrameHandoffSnapshot,
   LiveConstructionAction,
   LiveConstructionResult,
   Rpc,
@@ -421,6 +424,66 @@ const WORLD_ACTIONS = new Set<string>([
   'world.install_component',
 ])
 
+const MUTATING_WORLD_ACTIONS = new Set<LiveConstructionAction>([
+  'set_params',
+  'activate',
+])
+
+async function capturePriorSnapshot(
+  rpc: Rpc,
+): Promise<FrameHandoffSnapshot | null> {
+  try {
+    const raw = await new Promise<
+      ExportedFrameState | FrameHandoffSnapshot | null
+    >((resolve, reject) => {
+      const timer = setTimeout(() => resolve(null), 500)
+      call<SandboxMethods, 'frame.export_state'>(
+        rpc,
+        'frame.export_state',
+        {},
+      ).then(
+        (res) => {
+          clearTimeout(timer)
+          resolve(res)
+        },
+        (err: unknown) => {
+          clearTimeout(timer)
+          reject(err)
+        },
+      )
+    })
+    if (!raw) return null
+    if ('hasExporter' in raw) {
+      return raw.hasExporter ? (raw.state ?? null) : null
+    }
+    return raw
+  } catch {
+    return null
+  }
+}
+
+async function capturePriorControlValue(
+  rpc: Rpc,
+  controlName: string,
+): Promise<unknown> {
+  try {
+    const controls = await call<SandboxMethods, 'controls.list'>(
+      rpc,
+      'controls.list',
+      {},
+    )
+    return controls.find((entry) => entry.name === controlName)?.value
+  } catch {
+    return undefined
+  }
+}
+
+function makeReceiptId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `recip_${crypto.randomUUID()}`
+    : `recip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
 /** Lists, sets or presses a running App's named controls, or operates on its live procedural construction world. */
 async function controlApp(args: Record<string, unknown>, host: AppOperationHost): Promise<AppAnswer> {
   const { action, name, value } = args
@@ -446,6 +509,9 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
   try {
     if (typeof action === 'string' && WORLD_ACTIONS.has(action)) {
       const worldAction = action.slice('world.'.length) as LiveConstructionAction
+      const priorSnapshot = MUTATING_WORLD_ACTIONS.has(worldAction)
+        ? await capturePriorSnapshot(rpc)
+        : null
       const world = await call<SandboxMethods, 'world.operate'>(rpc, 'world.operate', {
         action: worldAction,
         ...(typeof args.nodeId === 'string' && { nodeId: args.nodeId }),
@@ -484,6 +550,27 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
           reason: world.reason ?? 'No live construction world is mounted in this App.',
         }
       }
+      if (world.ok && MUTATING_WORLD_ACTIONS.has(worldAction)) {
+        const paramState =
+          args.params && typeof args.params === 'object'
+            ? (args.params as Record<string, unknown>)
+            : undefined
+        const summary =
+          worldAction === 'set_params'
+            ? `Updated ${typeof args.nodeId === 'string' ? args.nodeId : 'model'} parameters`
+            : `Activated live update${typeof args.preparedId === 'string' ? ` (${args.preparedId})` : ''}`
+        useReciprocalControl.getState().recordReceipt({
+          id: makeReceiptId(),
+          documentId,
+          actorKind: 'agent',
+          actorLabel: 'Theo',
+          action,
+          summary,
+          ...(paramState ? { state: paramState } : {}),
+          priorSnapshot,
+          createdAtMs: Date.now(),
+        })
+      }
       return { outcome: 'applied', result: { documentId, world } }
     }
     if (action === 'list')
@@ -497,10 +584,32 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
         reason:
           "Pass action list, set/invoke with the control's name, or a world.* live construction action.",
       }
+    const [priorSnapshot, priorControlValue] = await Promise.all([
+      capturePriorSnapshot(rpc),
+      action === 'set' ? capturePriorControlValue(rpc, name) : Promise.resolve(undefined),
+    ])
     const control = await call<SandboxMethods, 'controls.act'>(rpc, 'controls.act', {
       name,
       action,
       ...(action === 'set' && { value }),
+    })
+    const summary =
+      action === 'set'
+        ? `Set ${control.label || name} to ${String(control.value ?? value)}`
+        : `Triggered ${control.label || name}`
+    useReciprocalControl.getState().recordReceipt({
+      id: makeReceiptId(),
+      documentId,
+      actorKind: 'agent',
+      actorLabel: 'Theo',
+      action: `controls.${action}`,
+      summary,
+      controlName: name,
+      ...(priorControlValue !== undefined ? { priorControlValue } : {}),
+      ...(control.value !== undefined ? { nextValue: control.value } : {}),
+      state: { [name]: control.value ?? value ?? true },
+      priorSnapshot,
+      createdAtMs: Date.now(),
     })
     return { outcome: 'applied', result: { documentId, control } }
   } catch (error) {

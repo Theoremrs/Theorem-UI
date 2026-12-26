@@ -2,6 +2,7 @@
 // group and panel moves, and always-rendered panels. The 35rem reading-space
 // policy is theorem-appearance-v1.
 import type { DockviewApi, DockviewGroupPanel, Position } from 'dockview-react'
+import type { WorkspaceAttentionMode } from '@/lib/theorem/xanadu-dock'
 import { THREAD } from './arrangements'
 
 type Layout = ReturnType<DockviewApi['toJSON']>
@@ -129,8 +130,14 @@ function preferredLayout(
   return { ...current, grid: { ...preferred.grid, root } }
 }
 
+export type AdaptDockOptions = {
+  /** Reads the active workspace attention mode; `instrument_led` relaxes THREAD min floor from 35rem to 20rem (Spec §3.3). */
+  getAttentionMode?: () => WorkspaceAttentionMode
+}
+
 /**
- * Keeps the conversation at least 35rem wide, and never covers it. While a
+ * Keeps the conversation at least 35rem wide (or 20rem when `instrument_led`
+ * gives primary stage focus to an instrument), and never covers it. While a
  * column stands beside the conversation, the conversation holds that width
  * as its minimum, so the column gives up width first, down to its own
  * minimum. A dock too narrow even for that moves the column's panels into
@@ -138,7 +145,11 @@ function preferredLayout(
  * the dock has room again. Panels move, never remount: they render always,
  * so their state and drafts come along.
  */
-export function adaptDock(api: DockviewApi, host: HTMLElement) {
+export function adaptDock(
+  api: DockviewApi,
+  host: HTMLElement,
+  options?: AdaptDockOptions,
+) {
   const stacked: Array<Stacked> = []
   /** Each column's width while the conversation had room to spare. */
   const widths = new WeakMap<DockviewGroupPanel, number>()
@@ -160,8 +171,10 @@ export function adaptDock(api: DockviewApi, host: HTMLElement) {
       return
     changing = true
     try {
+      const attentionMode = options?.getAttentionMode?.() ?? 'balanced'
+      const minRem = attentionMode === 'instrument_led' ? 20 : 35
       const minimum =
-        35 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        minRem * parseFloat(getComputedStyle(document.documentElement).fontSize)
       const docked = () =>
         api.groups.filter(
           (group) =>
@@ -287,6 +300,9 @@ export function adaptDock(api: DockviewApi, host: HTMLElement) {
   observer.observe(document.documentElement)
   schedule()
   return {
+    refresh: () => {
+      if (!changing) update()
+    },
     layoutForSave: () => {
       if (changing) return undefined
       const current = api.toJSON()

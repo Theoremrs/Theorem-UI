@@ -11,7 +11,10 @@ import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import {
+  conciseModelLabel,
+  curvilinearTracePath,
   ExpressiveTerminalCard,
+  humanizePrincipalLabel,
   XanaduMarginPanel,
   XanaduParticipantBar,
   XanaduSurfaceProvider,
@@ -248,6 +251,7 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
     '[data-drag-handle="response-block"]',
   )
   expect(dragHandles).toHaveLength(2)
+  expect(dragHandles[0]!.tagName).toBe('BUTTON')
   await act(async () => {
     dragHandles[0]!.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
@@ -270,18 +274,19 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
   expect(marginItem.dataset.blockId).toBe('chatblock_1')
   expect(marginItem.dataset.blockRevision).toBe('chatblockrev_1')
 
-  // Focus the grayscale origin trace -> reveals SVG leader connector to the mounted margin destination (X19).
+  // Focus the grayscale origin trace -> reveals curvilinear highlight connector to the mounted margin destination (X19).
   await act(async () => {
     traceEl.focus()
   })
   await waitFor(
     () => container.querySelector('[data-slot="xanadu-trace-leader"]') !== null,
   )
-  expect(
-    container
-      .querySelector('[data-slot="xanadu-trace-leader"] path')
-      ?.getAttribute('d'),
-  ).toContain('M')
+  expect(traceEl.dataset.traceActive).toBe('true')
+  const leaderD = container
+    .querySelector('[data-slot="xanadu-trace-leader"] path')
+    ?.getAttribute('d')
+  expect(leaderD).toContain('M')
+  expect(leaderD).toContain('C')
 
   // Placement-only undo removes the margin item and clears the trace without altering the transcript (X18).
   const undoBtn = container.querySelector<HTMLButtonElement>(
@@ -359,7 +364,7 @@ test('X19: focusing a trace whose destination is not mounted resolves a destinat
 })
 
 test('X23/X27: participant bar shows same-family counts, distinct identities, direct addressing and mute/leave', async () => {
-  let addressed: string | null = null
+  const toggled: string[] = []
   const participants: ActiveParticipant[] = [
     {
       membershipId: 'm1',
@@ -369,6 +374,7 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
       modelId: 'claude-sonnet',
       state: 'active',
       audience: 'margin_only',
+      placementId: 'pl_p',
     },
     {
       membershipId: 'm2',
@@ -392,10 +398,9 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
   const { container } = await render(
     <XanaduParticipantBar
       participants={participants}
-      addressedParticipantId={addressed}
-      onAddressParticipant={(id) => {
-        addressed = id
-      }}
+      selectedParticipantIds={['agent:q']}
+      scopePlacementId="pl_p"
+      onToggleParticipant={(id) => toggled.push(id)}
     />,
   )
   const claudeBadge = container.querySelector<HTMLElement>(
@@ -407,7 +412,82 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
     '[data-participant-id="agent:p"] button',
   )!
   await click(pBtn)
-  expect(String(addressed)).toBe('agent:p')
+  expect(toggled).toEqual(['agent:p'])
+  expect(pBtn.getAttribute('aria-pressed')).toBe('false')
+  const qBtn = container.querySelector<HTMLButtonElement>(
+    '[data-participant-id="agent:q"] button',
+  )!
+  expect(qBtn.getAttribute('aria-pressed')).toBe('true')
+  const wBtn = container.querySelector<HTMLButtonElement>(
+    '[data-participant-id="agent:w"] button',
+  )!
+  expect(wBtn.disabled).toBe(true)
+})
+
+test('a muted participant can be unmuted or removed from the bar; an active one offers mute', async () => {
+  const calls: string[] = []
+  const participants: ActiveParticipant[] = [
+    {
+      membershipId: 'm_active',
+      participantId: 'agent:a',
+      displayName: 'Peer A',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      state: 'active',
+      audience: 'whole_activity',
+    },
+    {
+      membershipId: 'm_muted',
+      participantId: 'agent:w',
+      displayName: 'Worker W',
+      modelFamily: 'GPT',
+      modelId: 'gpt-5',
+      state: 'muted',
+      audience: 'whole_activity',
+    },
+  ]
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={participants}
+      onMuteParticipant={(id) => calls.push(`mute:${id}`)}
+      onUnmuteParticipant={(id) => calls.push(`unmute:${id}`)}
+      onLeaveParticipant={(id) => calls.push(`leave:${id}`)}
+    />,
+  )
+  expect(container.querySelector('[aria-label="Unmute Peer A"]')).toBeNull()
+  expect(container.querySelector('[aria-label="Mute Worker W"]')).toBeNull()
+  await click(container.querySelector('[aria-label="Mute Peer A"]')!)
+  await click(container.querySelector('[aria-label="Unmute Worker W"]')!)
+  await click(container.querySelector('[aria-label="Remove Worker W"]')!)
+  expect(calls).toEqual(['mute:m_active', 'unmute:m_muted', 'leave:m_muted'])
+})
+
+test('participant bar disables unselected chips once the cap is reached and says why', async () => {
+  const people: ActiveParticipant[] = ['a', 'b', 'c'].map((id) => ({
+    membershipId: `m_${id}`,
+    participantId: id,
+    displayName: id.toUpperCase(),
+    modelFamily: 'Claude',
+    modelId: 'claude-sonnet',
+    state: 'active' as const,
+    audience: 'whole_activity' as const,
+  }))
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={people}
+      selectedParticipantIds={['a', 'b']}
+      maxSelected={2}
+      onToggleParticipant={() => {}}
+    />,
+  )
+  const chip = (id: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-participant-id="${id}"] button`,
+    )!
+  expect(chip('a').disabled).toBe(false)
+  expect(chip('b').disabled).toBe(false)
+  expect(chip('c').disabled).toBe(true)
+  expect(chip('c').getAttribute('title') ?? '').toMatch(/at most 2/i)
 })
 
 test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent signal, respects reduced motion and explicit handoff', async () => {
@@ -473,11 +553,282 @@ test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent s
   await click(resolveBtn)
   expect(resolvedSignal).toBe('sig-1')
 
-  // Leader path helper uses real annotate/paths geometry.
+  // Curvilinear connector stays curved (non-collinear control points) even when
+  // origin and destination sit at the same vertical level.
+  const levelPath = curvilinearTracePath([100, 200], [420, 200])
+  expect(levelPath).toMatch(/^M100,200C/)
+  expect(levelPath).not.toContain(',200 ')
+  const offsetPath = curvilinearTracePath([100, 120], [420, 320])
+  expect(offsetPath).toBe('M100,120C260,120 260,320 420,320')
   expect(
     traceConnectorSvgPath(
       { x: 0, y: 0, width: 100, height: 20 },
       { x: 200, y: 0, width: 100, height: 20 },
     ),
-  ).toMatch(/^M/)
+  ).toMatch(/^M.*C/)
+})
+
+test('X19/X25/X34: multi-destination previews omit nested rules, active lanes support targeted Stop, and terminals expose keyboard/click surface relocation', async () => {
+  let stoppedLane = ''
+  let relocatedTo = ''
+
+  const { container } = await render(
+    <div>
+      <XanaduMarginPanel
+        placements={[]}
+        focusedTracePreviews={[
+          {
+            placementId: 'p-1',
+            destinationThreadId: 'thread-alpha',
+            destinationTitle: 'Alpha Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Shade cools the eastern wall.',
+          },
+          {
+            placementId: 'p-2',
+            destinationThreadId: 'thread-beta',
+            destinationTitle: 'Beta Synthesis',
+            blockId: 'b-1',
+            revisionId: 'r-1',
+            mountedInMargin: false,
+            previewExcerpt: 'Night breeze carries heat away.',
+          },
+        ]}
+        onOpenAlongside={() => {}}
+        onPromoteSideThread={() => {}}
+      />
+      <XanaduParticipantBar
+        participants={[
+          {
+            membershipId: 'mem-a',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelFamily: 'Anthropic',
+            modelId: 'claude-sonnet',
+            state: 'active',
+            audience: 'whole_activity',
+          },
+        ]}
+        runningLanes={[
+          {
+            laneId: 'lane-alpha-1',
+            participantId: 'peer-alpha',
+            displayName: 'Alpha',
+            modelId: 'claude-sonnet',
+            state: 'running',
+          },
+        ]}
+        onCancelLane={(id) => {
+          stoppedLane = id
+        }}
+      />
+      <ExpressiveTerminalCard
+        terminal={{
+          presenceId: 'chatterm_2',
+          sessionId: 'sess-99',
+          ptyId: 'pty-99',
+          cwd: '/workspace',
+          surface: 'main_thread',
+          activeController: 'human:h',
+          currentPrincipal: 'human:h',
+          runtimeLabel: 'Running',
+          runtimeIcon: 'terminal',
+          tone: 'discovery',
+          persistentAttention: false,
+          shouldPulse: false,
+          accessibleLabel: 'Terminal (Running)',
+          outputTail: 'streaming...',
+        }}
+        canRelocateToDiscussion
+        onRelocateSurface={(_id, dest) => {
+          relocatedTo = dest
+        }}
+      />
+    </div>,
+  )
+
+  const previews = container.querySelectorAll(
+    '[data-slot="xanadu-destination-preview"]',
+  )
+  expect(previews).toHaveLength(2)
+  expect(previews[0]!.tagName).toBe('ARTICLE')
+  expect(
+    container.querySelector('[data-slot="expressive-terminal"]')?.tagName,
+  ).toBe('ARTICLE')
+  expect(container.querySelector('hr')).toBeNull()
+  expect(container.textContent).not.toContain('Derived conversation')
+
+  expect(humanizePrincipalLabel('agent:courtyard-peer')).toBe('courtyard-peer')
+  expect(humanizePrincipalLabel('CourtyardPeer')).toBe('CourtyardPeer')
+  expect(
+    conciseModelLabel('openrouter/deepseek/deepseek-v4-flash-0731'),
+  ).toBe('deepseek-v4-flash-0731')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="xanadu-cancel-lane"]',
+    )!,
+  )
+  expect(stoppedLane).toBe('lane-alpha-1')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="terminal-relocate-margin"]',
+    )!,
+  )
+  expect(relocatedTo).toBe('margin')
+})
+
+test('XanaduParticipantBar hides departed left and revoked historical records at rest', async () => {
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={[
+        {
+          membershipId: 'mem-revoked',
+          participantId: 'agent:peer',
+          displayName: 'Peer',
+          modelFamily: 'DeepSeek',
+          modelId: 'deepseek-v4',
+          state: 'revoked',
+          audience: 'margin_only',
+        },
+        {
+          membershipId: 'mem-left',
+          participantId: 'agent:gone',
+          displayName: 'Gone',
+          modelFamily: 'Claude',
+          modelId: 'claude-sonnet',
+          state: 'left',
+          audience: 'whole_activity',
+        },
+      ]}
+    />,
+  )
+  expect(container.querySelector('[data-slot="xanadu-participants"]')).toBeNull()
+})
+
+test('Xanadu 1.1: margin panel exposes Explore interactively, Open in split, Open instrument, and collapsible Findings & observations without left-hand side rails', async () => {
+  let exploredId = ''
+  let splitPlacementId = ''
+  let openedInstrumentId = ''
+  let citedObsId = ''
+
+  const { container } = await render(
+    <XanaduMarginPanel
+      placements={[
+        {
+          placementId: 'place_thermal',
+          blockId: 'blk_thermal',
+          revisionId: 'rev_thermal',
+          sourceThreadId: 'thread-a',
+          sourceMessageId: 'msg-1',
+          destinationThreadId: 'thread-a',
+          destinationTitle: 'Thermal inquiry',
+          markdown: 'Thermal mass delays the indoor temperature peak.',
+          kind: 'paragraph',
+          ordinal: 0,
+          revision: 1,
+          linkedInstrument: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          selectionSnapshot: {
+            title: 'Thermal model',
+            state: { wallThicknessMm: 240 },
+          },
+        },
+      ]}
+      observations={[
+        {
+          observationId: 'obs_param',
+          kind: 'parameter_change',
+          summary: 'Moved slider to 180 mm',
+          state: { wallThicknessMm: 180 },
+          instrumentObjectId: 'app_thermal_1',
+          source: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          createdAtMs: 200,
+        },
+        {
+          observationId: 'obs_finding',
+          kind: 'finding_preserved',
+          summary: '240 mm concrete delays peak by 4.8 h',
+          state: { wallThicknessMm: 240, peakDelayHours: 4.8 },
+          instrumentObjectId: 'app_thermal_1',
+          source: {
+            resource: {
+              kind: 'graph-object',
+              objectId: 'app_thermal_1',
+              objectType: 'theorem.app',
+            },
+            revision: '2',
+          },
+          createdAtMs: 100,
+        },
+      ]}
+      onExplorePlacement={(p) => {
+        exploredId = p.placementId
+      }}
+      onOpenPlacementInSplit={(p) => {
+        splitPlacementId = p.placementId
+      }}
+      onOpenLinkedInstrument={(objectId) => {
+        openedInstrumentId = objectId
+      }}
+      onCiteObservation={(obs) => {
+        citedObsId = obs.observationId
+      }}
+    />,
+  )
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="explore-interactively"]',
+    )!,
+  )
+  expect(exploredId).toBe('place_thermal')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="open-discussion-split"]',
+    )!,
+  )
+  expect(splitPlacementId).toBe('place_thermal')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-action="open-linked-instrument"]',
+    )!,
+  )
+  expect(openedInstrumentId).toBe('app_thermal_1')
+
+  // Findings & observations renders preserved findings first and supports Cite in reply.
+  const obsItems = container.querySelectorAll<HTMLElement>(
+    '[data-slot="xanadu-observation-item"]',
+  )
+  expect(obsItems).toHaveLength(2)
+  expect(obsItems[0]!.dataset.observationId).toBe('obs_finding')
+  expect(obsItems[0]!.textContent).toContain('240 mm concrete delays peak')
+
+  await click(
+    obsItems[0]!.querySelector<HTMLButtonElement>(
+      '[data-action="cite-observation"]',
+    )!,
+  )
+  expect(citedObsId).toBe('obs_finding')
+
+  // Guard against forbidden left-hand side rail classes (`border-l`).
+  expect(container.innerHTML).not.toContain('border-l')
 })

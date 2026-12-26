@@ -143,3 +143,38 @@ test('a notebook selection names the App revision and the cell, point or entity 
   expect(whole.label).toBe('GPU crossover')
   expect(whole.excerpt).toBeUndefined()
 })
+
+test('selection with ids or non-empty state is recognized as meaningful context', async () => {
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-document', store.api, store.change)
+  const snapshot = await app.load()
+
+  const idsSelection = { text: '', ids: ['wall-a', 'wall-b'] }
+  const idsRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: idsSelection,
+  })
+  expect(idsRef.label).toBe(`${snapshot.title}: 2 selected`)
+  expect(JSON.parse(idsRef.excerpt!).selection).toEqual(idsSelection)
+
+  const stateSelection = {
+    text: '',
+    entityLabel: 'Concrete 240mm',
+    state: { wallThicknessMm: 240, material: 'concrete' },
+  }
+  const stateRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: stateSelection,
+  })
+  expect(stateRef.label).toBe(`${snapshot.title}: Concrete 240mm`)
+  expect(JSON.parse(stateRef.excerpt!).selection).toEqual(stateSelection)
+
+  const emptyStateRef = appContextReference(snapshot, {
+    source: snapshot.html,
+    revision: snapshot.revision,
+    selection: { text: '', ids: [], state: {} },
+  })
+  expect(emptyStateRef.excerpt).toBeUndefined()
+})

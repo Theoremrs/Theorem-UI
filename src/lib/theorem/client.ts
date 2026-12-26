@@ -150,6 +150,14 @@ export function cachedCsrfToken(): string | undefined {
   return latestCsrfToken
 }
 
+/** Clears the cached session bootstrap and CSRF token (on page leave or fake-server swap). */
+export function resetSessionBootstrap(): void {
+  bootstrapGeneration++
+  authoritativeBootstrap = undefined
+  bootstrapPromise = undefined
+  latestCsrfToken = undefined
+}
+
 /**
  * A page the browser leaves keeps no session. One it restores from the
  * back/forward cache may be signed in as someone else by then, and a send made
@@ -159,12 +167,7 @@ export function cachedCsrfToken(): string | undefined {
 function forgetSessionOnLeave() {
   if (forgetsOnLeave || typeof window === 'undefined') return
   forgetsOnLeave = true
-  window.addEventListener('pagehide', () => {
-    bootstrapGeneration++
-    authoritativeBootstrap = undefined
-    bootstrapPromise = undefined
-    latestCsrfToken = undefined
-  })
+  window.addEventListener('pagehide', resetSessionBootstrap)
 }
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
@@ -205,13 +208,18 @@ export type MutationGuard = {
   isCurrent: () => boolean
 }
 
-/** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
+/**
+ * Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403.
+ * A caller that must make a repeat of the same submission idempotent (a dialog that can be
+ * submitted again after a failure) passes the key it keeps for that submission.
+ */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
   guard?: MutationGuard,
   verifiedSession?: Theorem.Bootstrap,
+  idempotencyKey?: string,
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key = idempotencyKey ?? crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
       throw new Error('The canvas request is no longer current.')

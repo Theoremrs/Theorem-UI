@@ -21,8 +21,9 @@
 // cells settle is kept by instance (view-instances.ts) for the receipt the
 // agent reads.
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react'
 import { NotebookFrame } from '@/components/artifacts/notebook-artifact'
 import { SaveAppAsPageDialog } from '@/components/artifacts/save-as-page'
 import {
@@ -32,7 +33,21 @@ import {
 import { toastManager } from '@/components/coss/toast'
 import { CellsTerminal } from '@/components/terminal/cells-terminal'
 import { Button } from '@/components/ui/button'
-import type { AppSelection, CellStatus, FrameError } from '@/lib/blocks/sandbox/protocol'
+import type {
+  AppSelection,
+  CellStatus,
+  FrameError,
+  SandboxExperimentInput,
+  SandboxExperimentRecord,
+  SandboxObservation,
+} from '@/lib/blocks/sandbox/protocol'
+import {
+  listThreadExperiments,
+  recordEnvironmentObservation,
+  recordThreadExperiments,
+  xanaduKeys,
+} from '@/lib/theorem/xanadu'
+import type { QuantitativeEvidenceEnvelope } from '@/lib/theorem/xanadu'
 import { resolvedTheme } from '@/lib/blocks/sandbox/theme'
 import type { ThemeState } from '@/lib/blocks/sandbox/theme'
 import {
@@ -122,8 +137,138 @@ export function InteractiveView(props: InteractiveViewProps) {
 
   const threadId = useAuiState((s) => s.threadListItem.remoteId)
   const messageId = useAuiState((s) => s.message.id)
+  const queryClient = useContext(QueryClientContext)
   const id = useId()
   const touch = useViewActions((s) => s.touch)
+
+  const onObservation = useCallback(
+    async (observation: SandboxObservation) => {
+      if (!threadId) return false
+      const source = {
+        resource: {
+          kind: 'message' as const,
+          threadId,
+          messageId,
+        },
+        revision,
+        ...(observation.anchorId
+          ? { anchor: { kind: 'parameter', id: observation.anchorId } }
+          : {}),
+      }
+      const evidence: QuantitativeEvidenceEnvelope | undefined =
+        observation.evidence
+          ? {
+              ...(observation.evidence.inputSnapshot !== undefined && {
+                inputSnapshot: observation.evidence.inputSnapshot,
+              }),
+              ...(observation.evidence.units !== undefined && {
+                units: observation.evidence.units,
+              }),
+              ...(observation.evidence.assumptions !== undefined && {
+                assumptions: observation.evidence.assumptions,
+              }),
+              ...(observation.evidence.result !== undefined && {
+                result: observation.evidence.result,
+              }),
+              ...(observation.evidence.runReference !== undefined && {
+                runReference: observation.evidence.runReference,
+              }),
+              ...(observation.evidence.hypothesisId &&
+              observation.evidence.stance
+                ? {
+                    hypothesisEvaluation: {
+                      hypothesisId: observation.evidence.hypothesisId,
+                      stance: observation.evidence.stance,
+                      ...(observation.evidence.note !== undefined && {
+                        note: observation.evidence.note,
+                      }),
+                    },
+                  }
+                : {}),
+            }
+          : undefined
+      const clampedDelivery =
+        observation.delivery === 'proactive_turn'
+          ? 'safe_checkpoint'
+          : (observation.delivery ?? 'safe_checkpoint')
+      await recordEnvironmentObservation(threadId, {
+        source,
+        kind: observation.kind,
+        summary: observation.summary,
+        ...(observation.state ? { state: observation.state } : {}),
+        ...(observation.coalescingKey
+          ? { coalescingKey: observation.coalescingKey }
+          : {}),
+        ...(observation.stratum ? { stratum: observation.stratum } : {}),
+        warrant: 'app_reported',
+        actorKind: 'sandbox_app',
+        untrustedSandboxOrigin: true,
+        ...(evidence ? { evidence } : {}),
+        delivery: clampedDelivery,
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.observations(threadId),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.hypotheses(threadId),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.events(threadId),
+      })
+      return true
+    },
+    [messageId, queryClient, revision, threadId],
+  )
+
+  const onRecordExperiments = useCallback(
+    async (entries: Array<SandboxExperimentInput>) => {
+      if (!threadId || entries.length === 0) return 0
+      const instrumentLocation = {
+        resource: {
+          kind: 'message' as const,
+          threadId,
+          messageId,
+        },
+        revision,
+      }
+      const res = await recordThreadExperiments(threadId, {
+        experiments: entries.map((entry) => ({
+          ...entry,
+          instrument: instrumentLocation,
+          warrant: 'app_reported',
+        })),
+      })
+      void queryClient?.invalidateQueries({
+        queryKey: xanaduKeys.experiments(threadId),
+      })
+      return res.records.length
+    },
+    [messageId, queryClient, revision, threadId],
+  )
+
+  const onListExperiments = useCallback(async (): Promise<
+    Array<SandboxExperimentRecord>
+  > => {
+    if (!threadId) return []
+    const records = await listThreadExperiments(threadId, instance)
+    return records.map((record) => ({
+      experimentId: record.experimentId,
+      threadId: record.threadId,
+      instrumentId: record.instrumentId,
+      label: record.label,
+      inputs: record.inputs,
+      outputs: record.outputs,
+      units: record.units,
+      assumptions: record.assumptions,
+      constraintViolated: record.constraintViolated,
+      hypothesisId: record.hypothesisId,
+      executorKind:
+        record.executorKind === 'solver'
+          ? 'deterministic_program'
+          : record.executorKind,
+      createdAtMs: record.createdAtMs,
+    }))
+  }, [instance, threadId])
 
   // The selection, held for this definition only, and put beside the
   // composer as context; clearing it in the view takes it away again.
@@ -242,6 +387,9 @@ export function InteractiveView(props: InteractiveViewProps) {
             title={title}
             loading="Starting the view…"
             onSelection={onSelection}
+            onObservation={onObservation}
+            onRecordExperiments={onRecordExperiments}
+            onListExperiments={onListExperiments}
             onError={onError}
             onStatus={onStatus}
             onBuildError={onBuildError}
