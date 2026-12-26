@@ -18,6 +18,7 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
+import { materializeProgramRunOnCanvas } from '@/lib/patch/from-program-run'
 import {
   cancelRun,
   loadProgram,
@@ -149,6 +150,23 @@ export function ProgramRunCard({
     mutationFn: cancelRun,
     onSettled: (_answer, _error, id) =>
       client.invalidateQueries({ queryKey: programKeys.result(id) }),
+  })
+  const openOnCanvas = useMutation({
+    mutationFn: async () => {
+      const program =
+        saved.data?.program ??
+        (await loadProgram(part.nodeId)
+          .then((loaded) => loaded.program)
+          .catch(() => undefined))
+      return materializeProgramRunOnCanvas({
+        part,
+        program,
+        runResult: result.data,
+      })
+    },
+    onSuccess: (patchId) => {
+      void navigate({ to: '/spaces', search: { patch: patchId } })
+    },
   })
   const origin = {
     runId,
@@ -314,17 +332,29 @@ export function ProgramRunCard({
       )}
       {approve.error && <Failure>{describeError(approve.error)}</Failure>}
       {cancel.error && <Failure>{describeError(cancel.error)}</Failure>}
+      {openOnCanvas.error && (
+        <Failure>{describeError(openOnCanvas.error)}</Failure>
+      )}
 
-      <Button
-        size="xs"
-        variant="ghost"
-        className="self-start"
-        onClick={() =>
-          void navigate({ to: '/spaces', search: { mediaGraph: part.nodeId } })
-        }
-      >
-        Open graph
-      </Button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={openOnCanvas.isPending}
+          onClick={() => openOnCanvas.mutate()}
+        >
+          {openOnCanvas.isPending ? 'Opening canvas…' : 'Open on canvas'}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() =>
+            void navigate({ to: '/spaces', search: { mediaGraph: part.nodeId } })
+          }
+        >
+          Open graph
+        </Button>
+      </div>
     </div>
   )
 }

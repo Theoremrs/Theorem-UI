@@ -1,0 +1,424 @@
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  ASSET,
+  installMediaFake,
+  settledStream,
+} from '../../../test/media-theorem'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../test/blocks/render'
+import { createLocalHost } from '@/lib/patch/local-host'
+import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
+import type { PatchStore } from '@/lib/patch/store'
+import type { Patch, PendingProgramRun } from '@/lib/patch/types'
+import { NodeProgramApproval } from './node-program-approval'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+
+let fake: ReturnType<typeof installMediaFake> | undefined
+const stores: Array<PatchStore> = []
+
+afterEach(async () => {
+  await cleanup()
+  fake?.restore()
+  fake = undefined
+  for (const store of stores.splice(0)) store.getState().dispose()
+  window.sessionStorage.clear()
+})
+
+const PATCH: Patch = {
+  id: 'p-inline',
+  title: 'Inline Media',
+  nodes: [
+    { id: 'src', op: 'input', params: { items: ['A sunset over hills'] } },
+    { id: 'gen', op: 'demo.generate' },
+  ],
+  wires: [
+    {
+      id: 'w1',
+      from: { node: 'src', port: 'out' },
+      to: { node: 'gen', port: 'prompt' },
+    },
+  ],
+}
+
+const PROGRAM = {
+  name: 'Generate image',
+  authority: 'authorization_commit',
+  nodes: [
+    {
+      id: 'generate',
+      block_id: 'theorem.media.image_generate',
+      contract: { capabilities: [] },
+      parameters: { prompt: 'A sunset over hills' },
+    },
+  ],
+  edges: [],
+}
+
+const AWAITING_PENDING: PendingProgramRun = {
+  kind: 'program_run',
+  partId: null,
+  nodeId: 'graph-node-1',
+  programId: 'prog-content-1',
+  name: 'Generate image',
+  state: 'awaiting_approval',
+  proposalId: 'prop-1',
+  runId: null,
+  outputs: [],
+  effects: [
+    {
+      nodeId: 'generate',
+      operation: 'theorem.media.image_generate',
+      modelId: 'google/gemini-2.5-flash-image',
+      endpointHost: 'openrouter.ai',
+      outputCount: 1,
+      inputs: [],
+      maxCostMicroUsd: 40_000,
+      billable: true,
+    },
+  ],
+}
+
+const FINISHED_RESULT = {
+  run_id: 'run-101',
+  program_id: 'prog-content-1',
+  status: 'finished',
+  outputs: [
+    {
+      name: 'out',
+      nodeId: 'generate',
+      port: 'image',
+      kind: 'media_asset',
+      value: { assetId: ASSET, mediaType: 'image/png', width: 512, height: 512 },
+    },
+  ],
+  effects: [],
+}
+
+async function mountApproval(pending: PendingProgramRun) {
+  const host = createLocalHost({ delayMs: 0 })
+  host.seed(PATCH)
+  const store = createPatchStore({ send: host.send, pollMs: 0 })
+  stores.push(store)
+  await store.getState().load('p-inline')
+  store.getState().setPendingProgram('gen', pending)
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = await render(
+    <QueryClientProvider client={client}>
+      <PatchStoreContext.Provider value={store}>
+        <NodeProgramApproval patchNodeId="gen" pending={pending} />
+      </PatchStoreContext.Provider>
+    </QueryClientProvider>,
+  )
+  return { host, store, ...view }
+}
+
+describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
+  test('shows EffectQuotes, approves inline, follows events, and adopts output onto patch node', async () => {
+    fake = installMediaFake({
+      routes: {
+        'POST /api/environment/v1/program-approvals': () => ({
+          approval_receipt_id: 'receipt-1',
+          proposal_id: 'prop-1',
+        }),
+        'POST /api/environment/v1/program-runs': () => ({
+          run_id: 'run-101',
+        }),
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'finished' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        authorization: () => ({ authorization: null }),
+        run_result: () => FINISHED_RESULT,
+      },
+    })
+
+    const { container, host, store } = await mountApproval(AWAITING_PENDING)
+
+    // EffectQuotes rendered inline with model, host, and cost
+    expect(container.textContent).toContain('google/gemini-2.5-flash-image')
+    expect(container.textContent).toContain('openrouter.ai')
+    expect(container.textContent).toContain('$0.04')
+
+    const approveBtn = await waitFor(() => {
+      const btn = buttonNamed(container, 'Approve and run')
+      return btn && !btn.disabled ? btn : undefined
+    })
+    await click(approveBtn)
+
+    await waitFor(
+      () => store.getState().view?.status.gen?.freshness === 'current',
+    )
+
+    expect(
+      fake.at('POST', '/api/environment/v1/program-approvals'),
+    ).toHaveLength(1)
+    expect(fake.at('POST', '/api/environment/v1/program-runs')).toHaveLength(1)
+    expect(
+      host.requests.some(
+        (req) =>
+          req.action === 'adopt_program_run' &&
+          req.node_id === 'gen' &&
+          req.program_run_id === 'run-101',
+      ),
+    ).toBe(true)
+    expect(store.getState().pendingPrograms.gen).toBeUndefined()
+  })
+
+  test('auto-follows started program_run with runId and adopts without asking for approval', async () => {
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'finished' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => FINISHED_RESULT,
+      },
+    })
+
+    const startedPending: PendingProgramRun = {
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-101',
+      granted: true,
+    }
+
+    const { store } = await mountApproval(startedPending)
+
+    await waitFor(
+      () => store.getState().view?.status.gen?.freshness === 'current',
+    )
+    expect(
+      fake.at('POST', '/api/environment/v1/program-approvals'),
+    ).toHaveLength(0)
+    expect(fake.at('POST', '/api/environment/v1/program-runs')).toHaveLength(0)
+  })
+
+  test('renders inline RunSettlement when a run parks in effect_unknown', async () => {
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'parked' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => ({
+          run_id: 'run-parked',
+          program_id: 'prog-content-1',
+          status: 'parked',
+          outputs: [],
+          effects: [
+            {
+              nodeId: 'generate',
+              effectId: 'eff-1',
+              state: 'effect_unknown',
+              outcome: null,
+              reservedMicroUsd: 40_000,
+              actualCostMicroUsd: null,
+              resolution: null,
+            },
+          ],
+        }),
+      },
+    })
+
+    const { container } = await mountApproval({
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-parked',
+    })
+
+    await waitFor(() => container.querySelector('[data-slot="run-settlement"]'))
+    expect(container.textContent).toContain('Check the invoice')
+    expect(container.textContent).toContain('It was not carried out')
+  })
+
+  test('humanizes per-asset labels from stacked [B, C] inputs after promoting C to Original', async () => {
+    const editSpec = {
+      id: 'edit.image',
+      title: 'Change an image',
+      version: '1',
+      effect: 'generates' as const,
+      inputs: [
+        {
+          name: 'image',
+          title: 'Original',
+          kinds: ['image/*'],
+          required: true,
+          many: false,
+          role: 'source',
+        },
+        {
+          name: 'references',
+          title: 'References',
+          kinds: ['image/*'],
+          required: false,
+          many: true,
+          role: 'reference',
+        },
+      ],
+      outputs: [{ name: 'out', kinds: ['image/*'], required: false, many: true }],
+      params: { type: 'object', properties: {} },
+    }
+    const stackedPatch: Patch = {
+      id: 'p-quote-stack',
+      title: 'Stacked Quote',
+      nodes: [
+        {
+          id: 'in1',
+          op: 'input',
+          label: 'Main outdoor photo',
+          params: {
+            items: [
+              {
+                kind: 'image/png',
+                body: { at: 'ref', uri: 'asset:sha256:aaaa11112222333344445555' },
+                meta: { name: 'main-outdoor.png' },
+              },
+            ],
+          },
+        },
+        {
+          id: 'in2',
+          op: 'input',
+          label: 'Monochrome guides',
+          params: {
+            items: [
+              {
+                kind: 'image/png',
+                body: { at: 'ref', uri: 'asset:sha256:bbbb11112222333344445555' },
+                meta: { name: 'guide-1.png' },
+              },
+              {
+                kind: 'image/png',
+                body: { at: 'ref', uri: 'asset:sha256:cccc11112222333344445555' },
+                meta: { name: 'guide-2.png' },
+              },
+            ],
+          },
+        },
+        {
+          id: 'ed',
+          op: 'edit.image',
+          params: {
+            image_order: [
+              'asset:sha256:cccc11112222333344445555',
+              'asset:sha256:aaaa11112222333344445555',
+              'asset:sha256:bbbb11112222333344445555',
+            ],
+          },
+        },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'in1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'in2' }, to: { node: 'ed' }, order: 1 },
+      ],
+    }
+
+    fake = installMediaFake({
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-stack',
+          program: {
+            ...PROGRAM,
+            nodes: [
+              {
+                id: 'source-image',
+                block_id: 'theorem.media.asset',
+                contract: { capabilities: [] },
+                parameters: {
+                  assetId: 'asset:sha256:cccc11112222333344445555',
+                },
+              },
+              {
+                id: 'edit',
+                block_id: 'theorem.media.image_edit',
+                contract: { capabilities: [] },
+                parameters: { prompt: 'Continue' },
+              },
+            ],
+          },
+          content_id: 'prog-content-stack',
+          layout: null,
+        }),
+      },
+    })
+
+    const host = createLocalHost({
+      delayMs: 0,
+      operators: [{ spec: editSpec, run: () => ({ out: [] }) }],
+    })
+    host.seed(stackedPatch)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load(stackedPatch.id)
+    const pending: PendingProgramRun = {
+      ...AWAITING_PENDING,
+      nodeId: 'graph-node-stack',
+      programId: 'prog-content-stack',
+      effects: [
+        {
+          nodeId: 'edit',
+          operation: 'theorem.media.image_edit',
+          modelId: 'google/gemini-2.5-flash-image',
+          endpointHost: 'openrouter.ai',
+          outputCount: 1,
+          inputs: [
+            { role: 'source', fromNode: 'source-image' },
+            { role: 'reference', assetId: 'asset:sha256:aaaa11112222333344445555' },
+            { role: 'reference', assetId: 'asset:sha256:bbbb11112222333344445555' },
+          ],
+          maxCostMicroUsd: 40_000,
+          billable: true,
+        },
+      ],
+    }
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { container } = await render(
+      <QueryClientProvider client={client}>
+        <PatchStoreContext.Provider value={store}>
+          <NodeProgramApproval patchNodeId="ed" pending={pending} />
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+
+    expect(container.textContent).toContain('guide-2.png')
+    expect(container.textContent).toContain('Main outdoor photo')
+    expect(container.textContent).toContain('guide-1.png')
+    expect(container.textContent).not.toContain('asset:sha256:')
+  })
+})

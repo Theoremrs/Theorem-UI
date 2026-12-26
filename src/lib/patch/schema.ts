@@ -65,6 +65,9 @@ export function humanize(name: string): string {
   return words ? words[0]!.toUpperCase() + words.slice(1).toLowerCase() : name
 }
 
+/** Internal state parameters managed by dedicated editors, never shown as raw controls. */
+const INTERNAL_PARAM_NAMES = new Set(['image_order', 'excluded_images'])
+
 /** Every parameter on an operator, in declared order, with its control. */
 export function paramFields(spec: OperatorSpec | undefined): Array<ParamField> {
   const properties = spec?.params.properties
@@ -72,18 +75,23 @@ export function paramFields(spec: OperatorSpec | undefined): Array<ParamField> {
   const required = new Set(
     Array.isArray(spec.params.required) ? spec.params.required : [],
   )
-  return Object.entries(properties).map(([name, schema]) => ({
-    name,
-    label:
-      typeof schema.title === 'string' && schema.title
-        ? schema.title
-        : humanize(name),
-    description:
-      typeof schema.description === 'string' ? schema.description : undefined,
-    schema,
-    widget: widgetFor(schema),
-    required: required.has(name),
-  }))
+  return Object.entries(properties)
+    .filter(
+      ([name, schema]) =>
+        !INTERNAL_PARAM_NAMES.has(name) && schema['x-internal'] !== true,
+    )
+    .map(([name, schema]) => ({
+      name,
+      label:
+        typeof schema.title === 'string' && schema.title
+          ? schema.title
+          : humanize(name),
+      description:
+        typeof schema.description === 'string' ? schema.description : undefined,
+      schema,
+      widget: widgetFor(schema),
+      required: required.has(name),
+    }))
 }
 
 /** The value a control shows: the node's own, else the schema's default. */

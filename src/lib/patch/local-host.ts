@@ -39,10 +39,11 @@ type Call = {
   params: JsonObject
   signal: { cancelled: boolean }
 }
-type Operator = {
+export type LocalOperator = {
   spec: OperatorSpec
   run: (call: Call) => Outputs | Promise<Outputs>
 }
+type Operator = LocalOperator
 
 class NeedsError extends Error {
   constructor(
@@ -300,6 +301,52 @@ export function referenceOperators(delayMs: number): Array<Operator> {
         return { out: [picture(prompt, style, size)] }
       },
     },
+    {
+      spec: spec('compare', 'Compare', {
+        summary:
+          'Compare two or more results and continue from the chosen one.',
+        family: 'media',
+        effect: 'pure',
+        inputs: [
+          port('a', {
+            kinds: ['*/*'],
+            role: 'first',
+            title: 'First',
+          }),
+          port('b', {
+            kinds: ['*/*'],
+            many: true,
+            role: 'second',
+            title: 'Second',
+          }),
+        ],
+        outputs: [port('out', { title: 'Selected' })],
+        properties: {
+          selected: {
+            type: 'integer',
+            title: 'Selected output',
+            default: 0,
+            minimum: 0,
+          },
+          view: {
+            type: 'string',
+            title: 'Comparison view',
+            enum: ['slider', 'side_by_side', 'toggle'],
+            default: 'slider',
+          },
+        },
+      }),
+      run: ({ inputs, params }) => {
+        const all = [...(inputs.a ?? []), ...(inputs.b ?? [])]
+        if (all.length === 0) return { out: [] }
+        const raw =
+          typeof params.selected === 'number' && Number.isFinite(params.selected)
+            ? Math.max(0, Math.floor(params.selected))
+            : 0
+        const index = Math.min(raw, all.length - 1)
+        return { out: [all[index]!] }
+      },
+    },
   ]
 }
 
@@ -346,6 +393,8 @@ const identity = (item: Item) =>
 export type LocalHostOptions = {
   /** How long the demo generator takes. Tests pass 0. */
   delayMs?: number
+  /** Extra operators registered alongside built-ins (for tests and stories). */
+  operators?: Array<LocalOperator>
 }
 
 export type LocalHost = {
@@ -360,7 +409,10 @@ export type LocalHost = {
 
 /** A reference host for tests and stories. See the note at the top of this file. */
 export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
-  const builtins = referenceOperators(options.delayMs ?? 1200)
+  const builtins = [
+    ...referenceOperators(options.delayMs ?? 1200),
+    ...(options.operators ?? []),
+  ]
   const patches = new Map<string, Stored>()
   const cache = new Map<string, Outputs>()
   const remembered = new Map<string, { key: string; outputs: Outputs }>()
@@ -476,15 +528,15 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
       .sort(
         (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id),
       )
-    const land = (target: PortSpec, item: Item, wireId: string) => {
+    const canConvert = (target: PortSpec, item: Item) =>
+      item.kind === 'application/json' && accepts(target.kinds, 'text/plain')
+
+    const land = (target: PortSpec, item: Item) => {
       if (accepts(target.kinds, item.kind)) {
         ;(inputs[target.name] ??= []).push(item)
         return true
       }
-      if (
-        item.kind === 'application/json' &&
-        accepts(target.kinds, 'text/plain')
-      ) {
+      if (canConvert(target, item)) {
         ;(inputs[target.name] ??= []).push(text(itemText(item)))
         conversions.push({
           port: target.name,
@@ -494,9 +546,45 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
         })
         return true
       }
-      void wireId
       return false
     }
+
+    const choosePort = (
+      item: Item,
+      role: string | undefined,
+    ): PortSpec | undefined => {
+      const views = nodeSpec.inputs.map((candidate) => ({
+        spec: candidate,
+        filled: inputs[candidate.name]?.length ?? 0,
+        native: accepts(candidate.kinds, item.kind),
+        convertible: canConvert(candidate, item),
+        hasRoom: candidate.many || (inputs[candidate.name]?.length ?? 0) === 0,
+      }))
+      if (role) {
+        const byRole = views.find(
+          (v) => v.spec.role === role && (v.native || v.convertible),
+        )
+        if (byRole) return byRole.spec
+      }
+      return (
+        views.find((v) => v.native && v.hasRoom)?.spec ??
+        views.find((v) => v.convertible && v.hasRoom)?.spec ??
+        views.find((v) => v.native)?.spec ??
+        views.find((v) => v.convertible)?.spec
+      )
+    }
+
+    const sourcePort = nodeSpec.inputs.find(
+      (candidate) => !candidate.many && candidate.role === 'source',
+    )
+    const refPort = nodeSpec.inputs.find(
+      (candidate) =>
+        candidate.many &&
+        (candidate.role === 'reference' || candidate.name === 'references'),
+    )
+    let sourceAutoPlaced = false
+    let sourceAutoRefPos = 0
+
     for (const wire of wires) {
       const sourceNode = patch.nodes.find(
         (candidate) => candidate.id === wire.from.node,
@@ -524,11 +612,70 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
             items[0].body.at === 'ref' ? items[0].body.uri : items[0].body.value
         continue
       }
+      const isExplicitSource = Boolean(
+        sourcePort &&
+          (toPort === sourcePort.name || (!toPort && wire.role === 'source')),
+      )
+      const isAuto = !toPort && !wire.role
       for (const item of items) {
-        const candidates = explicit ? [explicit] : nodeSpec.inputs
-        const landed = candidates.some((candidate) =>
-          land(candidate, item, wire.id),
-        )
+        let landed = false
+        if (
+          sourcePort &&
+          refPort &&
+          isExplicitSource &&
+          (accepts(sourcePort.kinds, item.kind) || canConvert(sourcePort, item))
+        ) {
+          const heldSource = inputs[sourcePort.name]
+          if (!heldSource || heldSource.length === 0) {
+            landed = land(sourcePort, item)
+            if (landed) sourceAutoPlaced = false
+          } else if (sourceAutoPlaced) {
+            const displaced = heldSource.splice(0, heldSource.length)
+            const refList = (inputs[refPort.name] ??= [])
+            let insertAt = Math.min(sourceAutoRefPos, refList.length)
+            for (const prior of displaced) {
+              if (accepts(refPort.kinds, prior.kind)) {
+                refList.splice(insertAt, 0, prior)
+                insertAt += 1
+              } else if (canConvert(refPort, prior)) {
+                refList.splice(insertAt, 0, text(itemText(prior)))
+                conversions.push({
+                  port: refPort.name,
+                  from: prior.kind,
+                  to: 'text/plain',
+                  via: 'json.to_text',
+                })
+                insertAt += 1
+              } else {
+                unused.push({
+                  wire_id: wire.id,
+                  kind: prior.kind,
+                  count: 1,
+                  reason: 'only the first one is used',
+                })
+              }
+            }
+            landed = land(sourcePort, item)
+            if (landed) sourceAutoPlaced = false
+          } else {
+            landed = land(refPort, item)
+          }
+        } else if (isAuto) {
+          const chosen = choosePort(item, undefined)
+          const placingIntoEmptySource = Boolean(
+            sourcePort &&
+              chosen?.name === sourcePort.name &&
+              (inputs[sourcePort.name]?.length ?? 0) === 0,
+          )
+          landed = chosen ? land(chosen, item) : false
+          if (landed && placingIntoEmptySource) {
+            sourceAutoPlaced = true
+            sourceAutoRefPos = refPort ? (inputs[refPort.name]?.length ?? 0) : 0
+          }
+        } else {
+          const chosen = explicit ?? choosePort(item, wire.role)
+          landed = chosen ? land(chosen, item) : false
+        }
         if (!landed)
           unused.push({
             wire_id: wire.id,
@@ -544,13 +691,23 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
     for (const input of nodeSpec.inputs) {
       const held = inputs[input.name]
       if (!input.many && held && held.length > 1) {
+        const extra = held.slice(1)
         inputs[input.name] = held.slice(0, 1)
-        unused.push({
-          wire_id: '',
-          kind: held[1]!.kind,
-          count: held.length - 1,
-          reason: 'only the first one is used',
-        })
+        if (
+          input.role === 'source' &&
+          refPort &&
+          refPort.name !== input.name &&
+          extra.every((item) => accepts(refPort.kinds, item.kind))
+        ) {
+          ;(inputs[refPort.name] ??= []).push(...extra)
+        } else {
+          unused.push({
+            wire_id: '',
+            kind: extra[0]!.kind,
+            count: extra.length,
+            reason: 'only the first one is used',
+          })
+        }
       }
     }
     const needs: Array<Need> = nodeSpec.inputs
@@ -1054,6 +1211,79 @@ export function createLocalHost(options: LocalHostOptions = {}): LocalHost {
           )
         job.cancel.cancelled = true
         return { result: 'run', run: runView(request.run_id, job, 0) }
+      }
+      case 'adopt_program_run': {
+        const stored = patches.get(request.patch_id)
+        if (!stored) return notFound(request.patch_id)
+        const node = stored.patch.nodes.find((n) => n.id === request.node_id)
+        if (!node)
+          return refused(
+            'not_found',
+            `No node \`${request.node_id}\` exists on canvas \`${request.patch_id}\``,
+          )
+        const ops = operators()
+        const op = ops.get(node.op)
+        if (!op)
+          return refused(
+            'unknown_operator',
+            `Nothing called \`${node.op}\` is available here`,
+          )
+        // Resolve upstream current outputs so the computed input key matches status().
+        const current = new Map<string, Outputs>()
+        for (const level of order(
+          stored.patch,
+          upstreamOf(stored.patch, node.id),
+        )) {
+          for (const id of level) {
+            if (id === node.id) continue
+            const candidate = stored.patch.nodes.find((n) => n.id === id)
+            const candidateOp = candidate ? ops.get(candidate.op) : undefined
+            if (!candidate || !candidateOp) continue
+            const g = gather(stored.patch, candidate, candidateOp.spec, (src) =>
+              current.get(src),
+            )
+            const cached = cache.get(g.key)
+            if (cached) {
+              current.set(id, cached)
+            } else if (candidate.op === 'input') {
+              const out = { out: itemsOf(candidate.params?.items) }
+              cache.set(g.key, out)
+              remembered.set(id, { key: g.key, outputs: out })
+              current.set(id, out)
+            }
+          }
+        }
+        const gathered = gather(stored.patch, node, op.spec, (src) =>
+          current.get(src),
+        )
+        const portName = op.spec.outputs[0]?.name ?? 'out'
+        const assetSuffix = request.program_node_id
+          ? `${request.program_run_id}:${request.program_node_id}`
+          : request.program_run_id
+        const adoptedUri = `asset:sha256:${assetSuffix}`
+        const adopted: Item = {
+          kind: 'image/png',
+          body: {
+            at: 'ref',
+            uri: adoptedUri,
+            digest: `sha256:${assetSuffix}`,
+            bytes: 1024,
+          },
+          meta: {
+            contentUrl: `/api/media/v1/assets/${encodeURIComponent(adoptedUri)}`,
+            mediaType: 'image/png',
+            width: 512,
+            height: 512,
+            programRunId: request.program_run_id,
+            ...(request.program_node_id
+              ? { programNodeId: request.program_node_id }
+              : {}),
+          },
+        }
+        const outputs: Outputs = { [portName]: [adopted] }
+        cache.set(gathered.key, outputs)
+        remembered.set(node.id, { key: gathered.key, outputs })
+        return { result: 'patch', view: view(stored) }
       }
     }
   }

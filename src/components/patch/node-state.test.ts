@@ -1,7 +1,7 @@
 // SOURCING: bun:test over what a canvas runs and how it reads as a whole.
 import { describe, expect, test } from 'bun:test'
-import type { OperatorSpec, Patch } from '@/lib/patch/types'
-import { canvasMark, runTargets } from './node-state'
+import type { NodeRun, OperatorSpec, Patch } from '@/lib/patch/types'
+import { canvasMark, MARK_LABEL, nodeLook, runTargets } from './node-state'
 
 const spec = (change: Partial<OperatorSpec>): OperatorSpec =>
   ({
@@ -87,6 +87,92 @@ describe('canvasMark', () => {
     expect(canvasMark(['empty', 'stale'])).toBe('stale')
     expect(canvasMark(['stale', 'waiting'])).toBe('waiting')
     expect(canvasMark(['waiting', 'failed', 'done'])).toBe('failed')
-    expect(canvasMark(['failed', 'running'])).toBe('running')
+    expect(canvasMark(['failed', 'parked'])).toBe('parked')
+    expect(canvasMark(['parked', 'awaiting_approval'])).toBe(
+      'awaiting_approval',
+    )
+    expect(canvasMark(['awaiting_approval', 'running'])).toBe('running')
+  })
+})
+
+describe('nodeLook program_run states', () => {
+  const basePatch = patch({
+    nodes: [{ id: 'edit', op: 'edit.image' }],
+  })
+  const detail = (state: 'awaiting_approval' | 'started') => ({
+    kind: 'program_run',
+    type: 'program_run',
+    partId: null,
+    nodeId: 'graph-1',
+    programId: 'prog-1',
+    name: 'Edit image',
+    state,
+    proposalId: state === 'awaiting_approval' ? 'prop-1' : null,
+    runId: state === 'started' ? 'run-1' : null,
+    outputs: [],
+    effects: [],
+  })
+
+  test('never marks awaiting_approval program_run detail as failed', () => {
+    const lastRun: NodeRun = {
+      node_id: 'edit',
+      state: 'failed',
+      message: 'Approve this image run to continue.',
+      detail: detail('awaiting_approval'),
+      elapsed_ms: 12,
+    }
+    const look = nodeLook({
+      nodeId: 'edit',
+      patch: basePatch,
+      status: { freshness: 'empty' },
+      lastRun,
+      running: false,
+      titleOf: (id) => id,
+    })
+    expect(look.mark).toBe('awaiting_approval')
+    expect(MARK_LABEL[look.mark]).toBe('Awaiting approval')
+  })
+
+  test('treats started program_run detail as running and parked as parked', () => {
+    const startedRun: NodeRun = {
+      node_id: 'edit',
+      state: 'failed',
+      message: 'Image run started.',
+      detail: detail('started'),
+      elapsed_ms: 8,
+    }
+    expect(
+      nodeLook({
+        nodeId: 'edit',
+        patch: basePatch,
+        status: { freshness: 'empty' },
+        lastRun: startedRun,
+        running: false,
+        titleOf: (id) => id,
+      }).mark,
+    ).toBe('running')
+
+    expect(
+      nodeLook({
+        nodeId: 'edit',
+        patch: basePatch,
+        status: { freshness: 'empty' },
+        lastRun: undefined,
+        pendingProgram: {
+          kind: 'program_run',
+          partId: null,
+          nodeId: 'graph-1',
+          programId: 'prog-1',
+          name: 'Edit image',
+          state: 'parked',
+          proposalId: null,
+          runId: 'run-1',
+          outputs: [],
+          effects: [],
+        },
+        running: false,
+        titleOf: (id) => id,
+      }).mark,
+    ).toBe('parked')
   })
 })

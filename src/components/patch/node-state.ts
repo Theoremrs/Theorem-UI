@@ -6,9 +6,19 @@ import type {
   OperatorSpec,
   Outputs,
   Patch,
+  PendingProgramRun,
 } from '@/lib/patch/types'
+import { readPendingProgramRun } from '@/lib/patch/types'
 
-export type Mark = 'running' | 'done' | 'stale' | 'waiting' | 'failed' | 'empty'
+export type Mark =
+  | 'running'
+  | 'awaiting_approval'
+  | 'parked'
+  | 'done'
+  | 'stale'
+  | 'waiting'
+  | 'failed'
+  | 'empty'
 
 export type NodeLook = {
   mark: Mark
@@ -18,21 +28,52 @@ export type NodeLook = {
   outputs?: Outputs
 }
 
+function pendingProgramLook(
+  pending: PendingProgramRun,
+  outputs: Outputs | undefined,
+): NodeLook {
+  if (pending.state === 'awaiting_approval') {
+    return {
+      mark: 'awaiting_approval',
+      message: 'Approve this image run to continue.',
+      outputs,
+    }
+  }
+  if (pending.state === 'parked') {
+    return {
+      mark: 'parked',
+      message: 'Waiting for your confirmation.',
+      outputs,
+    }
+  }
+  return {
+    mark: 'running',
+    message: 'Running in Theorem…',
+    outputs,
+  }
+}
+
 export function nodeLook(args: {
   nodeId: string
   patch: Patch
   status: NodeStatus | undefined
   lastRun: NodeRun | undefined
+  pendingProgram?: PendingProgramRun
   running: boolean
   titleOf: (nodeId: string) => string
 }): NodeLook {
-  const { status, lastRun, running } = args
+  const { status, lastRun, pendingProgram, running } = args
   const outputs =
     status?.outputs && Object.keys(status.outputs).length > 0
       ? status.outputs
       : undefined
   if (running) return { mark: 'running', outputs }
+  if (pendingProgram && status?.freshness !== 'current') {
+    return pendingProgramLook(pendingProgram, outputs)
+  }
   if (lastRun && status?.freshness !== 'current') {
+    const detailPending = readPendingProgramRun(lastRun.detail)
+    if (detailPending) return pendingProgramLook(detailPending, outputs)
     if (lastRun.state === 'failed')
       return {
         mark: 'failed',
@@ -67,6 +108,8 @@ export function nodeLook(args: {
 
 export const MARK_LABEL: Record<Mark, string> = {
   running: 'Running',
+  awaiting_approval: 'Awaiting approval',
+  parked: 'Needs attention',
   done: 'Done',
   stale: 'Out of date',
   waiting: 'Waiting',
@@ -117,6 +160,8 @@ export function runTargets(
 export function canvasMark(marks: ReadonlyArray<Mark>): Mark | undefined {
   const order: Array<Mark> = [
     'running',
+    'awaiting_approval',
+    'parked',
     'failed',
     'waiting',
     'stale',

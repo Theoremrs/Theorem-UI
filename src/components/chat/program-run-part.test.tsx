@@ -35,6 +35,8 @@ import {
 } from '@/components/artifacts/artifact-model'
 import { MediaImage } from '@/components/program/media-image'
 import { SlotRunCard } from '@/components/artifacts/slot-run-card'
+import { setPatchTransport } from '@/lib/patch/api'
+import { createLocalHost } from '@/lib/patch/local-host'
 import { ProgramRunPart } from './program-run-part'
 
 const page = (
@@ -627,4 +629,153 @@ test('a later saved graph run cannot replace the requested slot', async () => {
   await waitFor(() => container.textContent.includes('later version'))
   expect(buttonNamed(container, 'Use image in second')).toBeUndefined()
   expect(fake.at('POST', SLOT)).toEqual([])
+})
+
+test('MG-P3-01: Open on canvas materializes an editable patch canvas from ProgramRunCard', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(localHost.send)
+  fake = installMediaFake({
+    tools: {
+      load: load(),
+      run_result: () => finished,
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={{ ...part, state: 'started', runId: 'run-1' }}
+      />,
+    )
+    const openCanvasBtn = await waitFor(() =>
+      buttonNamed(container, 'Open on canvas'),
+    )
+    await click(openCanvasBtn)
+    await waitFor(() =>
+      localHost.requests.some((r) => r.action === 'create') ? true : undefined,
+    )
+    expect(localHost.requests.some((r) => r.action === 'create')).toBe(true)
+  } finally {
+    restorePatch()
+  }
+})
+
+test('Open on canvas resolves source-image node + references from saved program and adopts per program_node_id', async () => {
+  const localHost = createLocalHost({ delayMs: 0 })
+  const restorePatch = setPatchTransport(localHost.send)
+  const editProgram = {
+    name: 'Continue edit',
+    intent: 'Continue',
+    authority: 'authorization_commit',
+    nodes: [
+      {
+        id: 'source-image',
+        block_id: 'theorem.media.asset',
+        kind: 'source',
+        selector: { plane: 'tenant_graph', label: 'media', predicates: {} },
+        contract: { capabilities: [] },
+        parameters: { assetId: 'asset:sha256:outdoor' },
+      },
+      {
+        id: 'edit',
+        block_id: 'theorem.media.image_edit',
+        kind: 'stochastic',
+        affordance_id: 'theorem.media.image_edit',
+        contract: { capabilities: [] },
+        parameters: {
+          prompt: 'Continue',
+          model_id: 'google/gemini-2.5-flash-image',
+          aspect_ratio: '4:3',
+          referenceAssetIds: ['asset:sha256:guide1', 'asset:sha256:guide2'],
+        },
+      },
+    ],
+    edges: [
+      {
+        id: 'e-src-edit',
+        from_node: 'source-image',
+        from_port: 'asset',
+        to_node: 'edit',
+        to_port: 'asset',
+      },
+    ],
+  }
+  const editPart = {
+    ...part,
+    state: 'started',
+    runId: 'run-edit-1',
+    name: 'Continue edit',
+    effects: [
+      {
+        nodeId: 'edit',
+        operation: 'theorem.media.image_edit',
+        modelId: 'google/gemini-2.5-flash-image',
+        endpointHost: 'openrouter.ai',
+        outputCount: 1,
+        inputs: [
+          { role: 'source', fromNode: 'source-image' },
+          { role: 'reference', assetId: 'asset:sha256:guide1' },
+          { role: 'reference', assetId: 'asset:sha256:guide2' },
+        ],
+        maxCostMicroUsd: 40_000,
+        billable: true,
+      },
+    ],
+  }
+  fake = installMediaFake({
+    tools: {
+      load: () => ({
+        node_id: 'graph-1',
+        content_id: 'content-1',
+        program: editProgram,
+        layout: {},
+        latest_run: { run_id: 'run-edit-1', program_id: 'content-1', started_at_ms: 1 },
+      }),
+      run_result: () => ({
+        ...finished,
+        run_id: 'run-edit-1',
+        outputs: [
+          {
+            name: 'image',
+            nodeId: 'edit',
+            port: 'asset',
+            kind: 'media',
+            value: { assetId: ASSET, mediaType: 'image/png' },
+          },
+        ],
+      }),
+    },
+    routes: { [ASSET_ROUTE]: png },
+  })
+  try {
+    const { container } = await view(
+      <ProgramRunPart
+        type="data"
+        name="program_run"
+        status={{ type: 'complete' }}
+        data={editPart}
+      />,
+    )
+    const openCanvasBtn = await waitFor(() =>
+      buttonNamed(container, 'Open on canvas'),
+    )
+    await click(openCanvasBtn)
+    await waitFor(() =>
+      localHost.requests.some((r) => r.action === 'create') ? true : undefined,
+    )
+    const createReq = localHost.requests.find((r) => r.action === 'create')
+    expect(createReq?.action).toBe('create')
+    if (createReq?.action === 'create') {
+      const inputs = createReq.patch?.nodes.filter((n) => n.op === 'input') ?? []
+      expect(inputs).toHaveLength(3)
+      const genNode = createReq.patch?.nodes.find((n) => n.op === 'edit.image')
+      expect(genNode?.params?.mode).toBe('combined')
+      expect(genNode?.params?.aspect_ratio).toBe('4:3')
+    }
+  } finally {
+    restorePatch()
+  }
 })

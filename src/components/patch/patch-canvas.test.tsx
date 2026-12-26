@@ -160,7 +160,7 @@ describe('patch canvas', () => {
     expect(generate.textContent).not.toContain('Needs')
     // A node whose operator is not available still draws, and says so plainly.
     expect(nodeEl('u')!.textContent).toContain(
-      'This transformer is not available here',
+      'This block is not available here',
     )
   })
 
@@ -187,16 +187,23 @@ describe('patch canvas', () => {
       [...body.querySelectorAll('.td-flags button')].map((flag) =>
         flag.getAttribute('aria-label'),
       ),
-    ).toEqual(['Skip this transformer', 'Settings'])
-    // The body is at least two lines tall, and every socket is centred on it.
+    ).toEqual(['Skip this block', 'Settings'])
+    // The body is at least two lines tall; output sockets centre on the body while
+    // input sockets sit below the 16px universal BODY_HANDLE anchor (MG-P1-02) so two
+    // handles never collide vertically.
     const tall = Number.parseFloat(body.style.minHeight)
     expect(tall).toBeGreaterThanOrEqual(64)
     const anchors = [
       ...template.querySelectorAll<HTMLElement>(':scope > div[data-family]'),
     ]
     expect(anchors.length).toBeGreaterThan(0)
-    for (const anchor of anchors)
-      expect(anchor.style.top).toStartWith(`calc(${tall / 2}px + `)
+    for (const anchor of anchors) {
+      if (anchor.className.includes('start-0')) {
+        expect(Number.parseFloat(anchor.style.top)).toBeGreaterThanOrEqual(38)
+      } else {
+        expect(anchor.style.top).toStartWith(`calc(${tall / 2}px + `)
+      }
+    }
     // The node is as wide as its text needs, not a fixed width.
     expect(template.className).not.toContain('w-64')
     // What a person put on the canvas keeps its name under its tile.

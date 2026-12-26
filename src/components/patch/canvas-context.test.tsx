@@ -1,5 +1,4 @@
-// SOURCING: bun:test over the open canvas as the sidebar's header shows it, against the
-// in-memory canvas host.
+// SOURCING: bun:test over the selection- and run-aware contextual canvas header (MG-P1-04).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
@@ -21,15 +20,16 @@ afterEach(async () => {
   for (const store of stores.splice(0)) store.getState().dispose()
   useOpenCanvas.setState({ store: undefined, tools: undefined, selected: [] })
   useScopedCanvasViews.getState().reset()
+  window.sessionStorage.clear()
 })
 
 const SEED: Patch = {
   id: 'c1',
   title: 'Test canvas',
   nodes: [
-    { id: 'a', op: 'input', params: { items: ['a lighthouse'] } },
+    { id: 'a', op: 'input', label: 'Lighthouse', params: { items: ['a lighthouse'] } },
     { id: 't', op: 'text.template', params: { template: 'Paint {{in}}' } },
-    { id: 'g', op: 'demo.generate' },
+    { id: 'g', op: 'demo.generate', label: 'Hero render' },
   ],
   wires: [
     { id: 'w1', from: { node: 'a', port: 'out' }, to: { node: 't', port: 'in' } },
@@ -51,41 +51,36 @@ async function mount(seed: Patch = SEED) {
   stores.push(store)
   await store.getState().load(seed.id)
   await store.getState().loadCatalog()
-  const opened: Array<string> = []
-  const tools = { openNodeList: () => opened.push('list') }
+  const events: Array<string> = []
+  const tools = {
+    openNodeList: () => events.push('list'),
+    focusNode: (id: string) => events.push(`focus:${id}`),
+    openInspector: (id: string) => events.push(`inspect:${id}`),
+  }
   announceCanvas(store, tools)
   const view = await render(<CanvasContextHeader store={store} tools={tools} />)
   const card = () =>
-    view.container.querySelector('[data-slot="context-header"]')!
-  const facts = () =>
-    [...card().querySelectorAll('dl > div')].map(
-      (pair) =>
-        `${pair.querySelector('dt')!.textContent}=${pair.querySelector('dd')!.textContent}`,
+    view.container.querySelector('[data-slot="canvas-context-header"]')!
+  const buttonNamed = (label: string) =>
+    [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) =>
+        button.textContent.trim() === label ||
+        button.getAttribute('aria-label') === label,
     )
-  const action = (label: string) =>
-    [...card().querySelectorAll<HTMLButtonElement>('footer button')].find(
-      (button) => button.textContent === label,
-    )
-  const row = (label: string) =>
-    [...card().querySelectorAll<HTMLButtonElement>('ul button')].find(
-      (button) => button.textContent.startsWith(label),
-    ) as HTMLButtonElement
-  return { store, sent, opened, card, facts, action, row, ...view }
+  return { store, sent, events, card, buttonNamed, ...view }
 }
 
-describe('the open canvas in the context header', () => {
-  test('it shows the canvas: its name to change, where it stands, and what is on it', async () => {
-    const { card, facts, store, sent } = await mount()
-    expect(card().getAttribute('data-kind')).toBe('Canvas')
+describe('MG-P1-04: contextual CanvasContextHeader', () => {
+  test('idle header shows editable name, no static count clutter, + Add block, Run, and More canvas actions menu', async () => {
+    const { card, buttonNamed, events, sent, store, container } = await mount()
+    expect(container.textContent).not.toContain('Transformers')
+    expect(container.textContent).not.toContain('Wires')
     const name = card().querySelector<HTMLInputElement>(
       'input[aria-label="Canvas name"]',
     )!
     expect(name.value).toBe('Test canvas')
-    expect(facts()).toEqual(['Inputs=1', 'Transformers=2', 'Wires=2'])
-    expect(card().querySelector('[role="status"]')!.textContent).toBe(
-      'Not run yet',
-    )
-    // Renaming here is the canvas's own rename.
+
+    // Rename commits set_title
     await act(async () => {
       name.focus()
       Object.getOwnPropertyDescriptor(
@@ -97,88 +92,75 @@ describe('the open canvas in the context header', () => {
     await act(async () => name.blur())
     await act(() => store.getState().settled())
     expect(store.getState().view?.patch.title).toBe('Lighthouses')
-    expect(
-      sent.some(
-        (request) =>
-          request.action === 'edit' &&
-          JSON.stringify(request).includes('"set_title"'),
-      ),
-    ).toBe(true)
-  })
 
-  test('+ Node opens the canvas\'s node list, and Run runs the canvas from its end', async () => {
-    const { action, opened, sent, store, card } = await mount()
-    expect(
-      [...card().querySelectorAll('footer button')].map((b) => b.textContent),
-    ).toEqual(['+ Node', 'Run'])
-    await click(action('+ Node')!)
-    expect(opened).toEqual(['list'])
+    await click(buttonNamed('Add block')!)
+    expect(events).toEqual(['list'])
 
-    await click(action('Run')!)
+    await click(buttonNamed('Run')!)
     await waitFor(() =>
       sent.some((request) => request.action === 'run') ? true : undefined,
     )
-    // One run, of the node everything else feeds: it runs what it needs.
     const runs = sent.filter((request) => request.action === 'run')
-    expect(runs).toHaveLength(1)
     expect(runs[0]!.target).toEqual({ target: 'node', node_id: 'g' })
-    await waitFor(() =>
-      Object.keys(store.getState().running).length === 0 ? true : undefined,
-    )
-    await waitFor(() =>
-      card().querySelector('[role="status"]')?.textContent === 'Up to date'
-        ? true
-        : undefined,
-    )
-  })
 
-  test('Run is off while nothing on the canvas has work to do', async () => {
-    const { action } = await mount({
-      id: 'c2',
-      title: 'Only an input',
-      nodes: [{ id: 'a', op: 'input', params: { items: ['hello'] } }],
-      wires: [],
-    })
-    expect(action('Run')!.disabled).toBe(true)
-    expect(action('+ Node')!.disabled).toBe(false)
-  })
-
-  test('it does not change when nodes are selected', async () => {
-    const { card, store } = await mount()
-    const before = card().outerHTML
-    await act(async () => announceSelection(store, ['t']))
-    expect(useOpenCanvas.getState().selected).toEqual(['t'])
-    expect(card().outerHTML).toBe(before)
-    await act(async () => announceSelection(store, ['t', 'g']))
-    expect(card().outerHTML).toBe(before)
-    // The positive half: something about the canvas itself does change it.
-    await act(async () => {
-      store.getState().edit([{ edit: 'remove_node', node_id: 'g' }])
-    })
-    await waitFor(() => (card().outerHTML !== before ? true : undefined))
-  })
-
-  test('the rows are the canvas\'s own switches: use as a node, and show as a list', async () => {
-    const { row, store } = await mount()
-    // The list is the drawn canvas's own view: with no canvas drawn there is none to show.
-    expect(row('Show as a list')).toBeUndefined()
+    // Overflow menu exposes Package as reusable block and Show as outline
     await act(async () => {
       useScopedCanvasViews.getState().openView('patch-view:c1', 'patch:c1')
     })
-    const list = row('Show as a list')
-    expect(list.getAttribute('aria-pressed')).toBe('false')
-    await click(list)
-    expect(
-      useScopedCanvasViews.getState().views['patch-view:c1']?.outlineMode,
-    ).toBe(true)
-    expect(row('Show as a list').getAttribute('aria-pressed')).toBe('true')
-
-    const share = row('Use as a node')
-    expect(share.getAttribute('aria-pressed')).toBe('false')
-    await click(share)
+    const moreBtn = buttonNamed('More canvas actions')!
+    expect(moreBtn).toBeDefined()
+    await click(moreBtn)
     await waitFor(() =>
-      store.getState().view?.published === true ? true : undefined,
+      document.body.textContent.includes('Package as reusable block')
+        ? true
+        : undefined,
     )
-    expect(row('Use as a node').getAttribute('aria-pressed')).toBe('true')
+    expect(document.body.textContent).toContain('Show as outline')
+  })
+
+  test('selection state shows selected block summary, status badge, and quick actions (Run through block, Inspect, Bypass)', async () => {
+    const { container, buttonNamed, events, store } = await mount()
+    await act(async () => announceSelection(store, ['g']))
+
+    expect(container.textContent).toContain('Hero render')
+    expect(buttonNamed('Run through block')).toBeDefined()
+    expect(buttonNamed('Inspect')).toBeDefined()
+    expect(buttonNamed('Bypass')).toBeDefined()
+
+    await click(buttonNamed('Inspect')!)
+    expect(events).toContain('inspect:g')
+
+    await click(buttonNamed('Bypass')!)
+    await store.getState().settled()
+    expect(
+      store.getState().view?.patch.nodes.find((n) => n.id === 'g')?.disabled,
+    ).toBe(true)
+
+    // Multi-selection shows count
+    await act(async () => announceSelection(store, ['t', 'g']))
+    expect(container.textContent).toContain('2 blocks selected')
+  })
+
+  test('active pending approval without selection shows Approval needed and Focus block', async () => {
+    const { container, buttonNamed, events, store } = await mount()
+    await act(async () => {
+      store.getState().setPendingProgram('g', {
+        kind: 'program_run',
+        partId: null,
+        nodeId: 'prog-1',
+        programId: 'content-1',
+        name: 'Hero render',
+        state: 'awaiting_approval',
+        proposalId: 'prop-1',
+        runId: null,
+        outputs: [],
+        effects: [],
+      })
+    })
+    expect(container.textContent).toContain('Approval needed')
+    const focusBtn = buttonNamed('Focus block')!
+    expect(focusBtn).toBeDefined()
+    await click(focusBtn)
+    expect(events).toContain('focus:g')
   })
 })

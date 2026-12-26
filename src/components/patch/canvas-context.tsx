@@ -1,60 +1,92 @@
-// SOURCING: the shell's ContextHeader (the card), the patch store (the open canvas), the
-// scoped canvas views (whether the canvas is shown as a list). The open canvas as the
-// sidebar shows it: its name, where it stands, what is on it, and the things done to the
-// whole canvas. It reads the canvas only, never what is selected on it, so it stays as it
-// is while nodes are picked.
+// SOURCING: coss Badge / Menu, ui Button, the patch store, open-canvas selection state,
+// and scoped canvas views. Selection- and run-aware contextual sidebar header:
+// - Selection (1+ blocks): block title, operator/model summary, semantic status badge,
+//   and quick actions (Run through block, Inspect, Bypass).
+// - Active run or pending approval (no selection): live status + Focus block.
+// - Idle: compact editable canvas title + single-row action bar (+ Add block, Run,
+//   and overflow Menu for Package as reusable block & Show as outline).
 import { Link } from '@tanstack/react-router'
+import {
+  Crosshair,
+  ListTree,
+  MoreHorizontal,
+  Package,
+  Play,
+  Plus,
+  Power,
+  SlidersHorizontal,
+  Square,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
+import { Badge } from '@/components/coss/badge'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Icon } from '@/components/icons'
-import { ContextHeader } from '@/components/shell/context-header'
-import type {
-  ContextLink,
-  ContextModel,
-  ContextState,
-} from '@/components/shell/context-header'
+import { Button } from '@/components/ui/button'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { useOpenCanvas } from '@/lib/patch/open-canvas'
 import type { OpenCanvasTools } from '@/lib/patch/open-canvas'
-import { heldField } from '@/lib/patch/role'
+import { nodeName } from '@/lib/patch/look'
 import type { PatchStore } from '@/lib/patch/store'
+import { cn } from '@/lib/utils'
 import { canvasMark, doesWork, nodeLook, runTargets } from './node-state'
 import type { Mark } from './node-state'
 
-const STATE: Record<Mark, ContextState> = {
-  running: { label: 'Running', tone: 'live' },
-  failed: { label: 'Failed', tone: 'bad' },
-  waiting: { label: 'Waiting', tone: 'warn' },
-  stale: { label: 'Out of date', tone: 'quiet' },
-  empty: { label: 'Not run yet', tone: 'quiet' },
-  done: { label: 'Up to date', tone: 'good' },
+type BadgeTone = 'secondary' | 'info' | 'success' | 'warning' | 'error'
+
+const STATUS_BADGE: Record<Mark, { label: string; variant: BadgeTone }> = {
+  running: { label: 'Running', variant: 'info' },
+  awaiting_approval: { label: 'Approval needed', variant: 'warning' },
+  parked: { label: 'Needs attention', variant: 'warning' },
+  failed: { label: 'Failed', variant: 'error' },
+  waiting: { label: 'Waiting', variant: 'warning' },
+  stale: { label: 'Out of date', variant: 'secondary' },
+  empty: { label: 'Not run yet', variant: 'secondary' },
+  done: { label: 'Current', variant: 'success' },
 }
 
-/** Where the canvas stands, from where each of its working nodes stands. */
-function useCanvasState(store: PatchStore): ContextState | undefined {
-  // One word out of the store, so a node's own progress redraws the header only when
-  // the canvas as a whole reads differently.
-  const mark = useStore(store, (state) => {
-    const patch = state.view?.patch
-    if (!patch) return undefined
-    const marks = patch.nodes
-      .filter(
-        (node) =>
-          !node.disabled && doesWork(state.specFor(node.op), patch, node.id),
-      )
-      .map(
-        (node) =>
-          nodeLook({
-            nodeId: node.id,
-            patch,
-            status: state.view?.status[node.id],
-            lastRun: state.lastRun[node.id],
-            running: node.id in state.running,
-            titleOf: (id) => id,
-          }).mark,
-      )
-    return canvasMark(marks)
-  })
-  return mark ? STATE[mark] : undefined
+function TitleInput({
+  title,
+  onRename,
+}: {
+  title: string
+  onRename: (next: string) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  const commit = () => {
+    const typed = draft?.trim()
+    if (typed && typed !== title) onRename(typed)
+    setDraft(undefined)
+  }
+  return (
+    <input
+      aria-label="Canvas name"
+      value={draft ?? title}
+      placeholder="Untitled canvas"
+      onFocus={() => setDraft(title)}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          event.currentTarget.blur()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          setDraft(title)
+          const field = event.currentTarget
+          setTimeout(() => field.blur())
+        }
+      }}
+      className="-mx-1 block w-[calc(100%+0.5rem)] min-w-0 truncate rounded-sm bg-transparent px-1 text-sm leading-tight font-semibold text-ink outline-none placeholder:text-ink-faint hover:bg-hover/70 focus-visible:bg-sheet focus-visible:ring-1 focus-visible:ring-focus"
+    />
+  )
 }
 
 export function CanvasContextHeader({
@@ -69,127 +101,342 @@ export function CanvasContextHeader({
   space?: { projectId: string; title: string }
   className?: string
 }) {
-  const patchId = useStore(store, (state) => state.view?.patch.id)
-  const title = useStore(store, (state) => state.view?.patch.title ?? '')
+  const patch = useStore(store, (state) => state.view?.patch)
+  const statusMap = useStore(store, (state) => state.view?.status)
+  const lastRunMap = useStore(store, (state) => state.lastRun)
+  const pendingPrograms = useStore(store, (state) => state.pendingPrograms)
+  const runningMap = useStore(store, (state) => state.running)
   const shared = useStore(store, (state) => state.view?.published === true)
-  const busy = useStore(store, (state) => Object.keys(state.running).length > 0)
-  // Three numbers, joined so the selector hands back the same value until one changes.
-  const counts = useStore(store, (state) => {
-    const patch = state.view?.patch
-    if (!patch) return '0,0,0'
-    const inputs = patch.nodes.filter(
-      (node) => heldField(state.specFor(node.op)) !== undefined,
-    ).length
-    return `${inputs},${patch.nodes.length - inputs},${patch.wires.length}`
-  })
-  const runnable = useStore(store, (state) => {
-    const patch = state.view?.patch
-    return patch ? runTargets(patch, state.specFor).length > 0 : false
-  })
-  const state = useCanvasState(store)
+  const specFor = useStore(store, (state) => state.specFor)
+  const selectedIds = useOpenCanvas((state) =>
+    state.store === store ? state.selected : [],
+  )
+
+  const patchId = patch?.id
   const viewId = `patch-view:${patchId ?? ''}`
-  // The drawn canvas keeps its own view; until it is drawn there is no list to show.
   const drawn = useScopedCanvasViews((views) => viewId in views.views)
   const asList = useScopedCanvasViews(
     (views) => views.views[viewId]?.outlineMode === true,
   )
   const [sharing, setSharing] = useState(false)
 
-  if (!patchId) return null
-  const [inputs, transformers, wires] = counts.split(',')
+  if (!patch || !patchId) return null
+
+  const title = patch.title ?? ''
+  const isSilentPure = (id: string) =>
+    patch.nodes.find((n) => n.id === id)?.op === 'compare'
+  const visibleRunningIds = Object.keys(runningMap).filter(
+    (id) => !isSilentPure(id) && patch.nodes.some((n) => n.id === id),
+  )
+  const busy = visibleRunningIds.length > 0
+  const targets = runTargets(patch, specFor)
+  const runnable = targets.length > 0
+
+  const titleOf = (id: string) => {
+    const candidate = patch.nodes.find((n) => n.id === id)
+    if (!candidate) return id
+    return nodeName(
+      patch,
+      candidate,
+      specFor(candidate.op)?.title ?? candidate.op,
+    )
+  }
+
+  const markOfNode = (nodeId: string): Mark => {
+    const silent = isSilentPure(nodeId)
+    const mark = nodeLook({
+      nodeId,
+      patch,
+      status: statusMap?.[nodeId],
+      lastRun: lastRunMap[nodeId],
+      pendingProgram: pendingPrograms[nodeId],
+      running: !silent && nodeId in runningMap,
+      titleOf,
+    }).mark
+    if (silent && (mark === 'stale' || mark === 'empty' || mark === 'running'))
+      return 'done'
+    return mark
+  }
+
+  const workingMarks = patch.nodes
+    .filter((node) => !node.disabled && doesWork(specFor(node.op), patch, node.id))
+    .map((node) => markOfNode(node.id))
+  const overallMark = canvasMark(workingMarks)
+
+  // Selected nodes currently present on this canvas.
+  const selectedNodes = patch.nodes.filter((n) => selectedIds.includes(n.id))
+  const singleSelected = selectedNodes.length === 1 ? selectedNodes[0] : undefined
+
+  // Active running or pending-approval block when nothing is selected.
+  const activeRunNodeId =
+    visibleRunningIds[0] ??
+    Object.keys(pendingPrograms).find(
+      (id) =>
+        statusMap?.[id]?.freshness !== 'current' &&
+        patch.nodes.some((n) => n.id === id),
+    )
 
   const runAll = async () => {
-    const { view, specFor, run } = store.getState()
-    if (!view) return
-    // One after another: each starts once the last has been taken up.
-    for (const nodeId of runTargets(view.patch, specFor)) await run(nodeId)
+    for (const nodeId of runTargets(patch, specFor)) {
+      await store.getState().run(nodeId)
+    }
   }
   const stopAll = () => {
-    const { running, cancel } = store.getState()
-    for (const nodeId of Object.keys(running)) void cancel(nodeId)
+    for (const nodeId of Object.keys(runningMap)) {
+      void store.getState().cancel(nodeId)
+    }
+  }
+  const toggleShare = async () => {
+    if (sharing) return
+    setSharing(true)
+    try {
+      await store.getState().share(!shared)
+    } finally {
+      setSharing(false)
+    }
+  }
+  const toggleOutline = () => {
+    useScopedCanvasViews.getState().setOutlineMode(viewId, !asList)
   }
 
-  const links: Array<ContextLink> = [
-    ...(space
-      ? [
-          {
-            label: 'Space',
-            Mark: Icon.Canvas,
-            value: space.title,
-            title: `Open ${space.title}`,
-            render: <Link to="/spaces" search={{ space: space.projectId }} />,
-          } satisfies ContextLink,
-        ]
-      : []),
-    {
-      label: 'Use as a node',
-      Mark: Icon.Share,
-      value: sharing ? '…' : shared ? 'On' : 'Off',
-      pressed: shared,
-      title: shared
-        ? 'This canvas is in the node list. Click to take it out.'
-        : 'Add this canvas to the node list, so other canvases can use it as one node. Canvas input and Canvas output nodes choose what goes in and what comes out.',
-      onAct: () => {
-        if (sharing) return
-        setSharing(true)
-        void store
-          .getState()
-          .share(!shared)
-          .finally(() => setSharing(false))
-      },
-    },
-    ...(drawn
-      ? [
-          {
-            label: 'Show as a list',
-            Mark: Icon.Outline,
-            value: asList ? 'On' : 'Off',
-            pressed: asList,
-            title: 'Read the canvas as a plain list of its nodes.',
-            onAct: () =>
-              useScopedCanvasViews.getState().setOutlineMode(viewId, !asList),
-          } satisfies ContextLink,
-        ]
-      : []),
-  ]
+  return (
+    <article
+      data-slot="canvas-context-header"
+      aria-label={`Canvas: ${title || 'Untitled canvas'}`}
+      className={cn(
+        'mx-1.5 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
+        className,
+      )}
+    >
+      <header className="flex min-w-0 items-center gap-2">
+        <span
+          aria-hidden="true"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md border border-separator/80 bg-sheet/60"
+        >
+          <Icon.Canvas className="size-4 text-ink-muted" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <TitleInput
+            title={title}
+            onRename={(next) =>
+              store.getState().edit([{ edit: 'set_title', title: next }])
+            }
+          />
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-muted">
+            {space && (
+              <Link
+                to="/spaces"
+                search={{ space: space.projectId }}
+                className="truncate hover:text-ink"
+              >
+                {space.title}
+              </Link>
+            )}
+            {overallMark && (
+              <Badge
+                role="status"
+                size="sm"
+                variant={STATUS_BADGE[overallMark].variant}
+                className="text-[10px]"
+              >
+                {STATUS_BADGE[overallMark].label}
+              </Badge>
+            )}
+          </div>
+        </div>
+      </header>
 
-  const model: ContextModel = {
-    kind: 'Canvas',
-    title,
-    untitled: 'Untitled canvas',
-    mark: <Icon.Network className="size-[22px]" />,
-    rename: (next) => store.getState().edit([{ edit: 'set_title', title: next }]),
-    state,
-    facts: [
-      { label: 'Inputs', value: inputs ?? '0' },
-      { label: 'Transformers', value: transformers ?? '0' },
-      { label: 'Wires', value: wires ?? '0' },
-    ],
-    links,
-    actions: [
-      {
-        label: '+ Node',
-        title: 'Add a node. You can also press / on the canvas.',
-        disabled: !tools,
-        onAct: () => tools?.openNodeList(),
-      },
-      busy
-        ? {
-            label: 'Stop',
-            primary: true,
-            title: 'Stop what is running.',
-            onAct: stopAll,
-          }
-        : {
-            label: 'Run',
-            primary: true,
-            disabled: !runnable,
-            title: runnable
-              ? 'Run every transformer on this canvas that is out of date.'
-              : 'Nothing on this canvas has work to do yet.',
-            onAct: () => void runAll(),
-          },
-    ],
-  }
-  return <ContextHeader model={model} className={className} />
+      {selectedNodes.length > 0 ? (
+        <section
+          data-slot="canvas-context-selection"
+          aria-label="Selected block"
+          className="flex flex-col gap-1.5 rounded-md border border-separator/80 bg-sheet p-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-xs font-medium text-ink">
+              {singleSelected
+                ? titleOf(singleSelected.id)
+                : `${selectedNodes.length} blocks selected`}
+            </span>
+            {singleSelected && (
+              <Badge
+                size="sm"
+                variant={STATUS_BADGE[markOfNode(singleSelected.id)].variant}
+                className="shrink-0 text-[10px]"
+              >
+                {STATUS_BADGE[markOfNode(singleSelected.id)].label}
+              </Badge>
+            )}
+          </div>
+          {singleSelected && (
+            <p className="truncate text-[11px] text-ink-muted">
+              {[
+                specFor(singleSelected.op)?.title ?? singleSelected.op,
+                typeof singleSelected.params?.model === 'string'
+                  ? singleSelected.params.model
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {singleSelected && (
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+                onClick={() => void store.getState().run(singleSelected.id)}
+              >
+                <Play aria-hidden="true" className="size-3" />
+                Run through block
+              </Button>
+            )}
+            {singleSelected && tools?.openInspector && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+                onClick={() => tools.openInspector?.(singleSelected.id)}
+              >
+                <SlidersHorizontal aria-hidden="true" className="size-3" />
+                Inspect
+              </Button>
+            )}
+            {singleSelected && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                aria-pressed={singleSelected.disabled === true}
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+                onClick={() =>
+                  store.getState().edit([
+                    {
+                      edit: 'set_disabled',
+                      node_id: singleSelected.id,
+                      disabled: !singleSelected.disabled,
+                    },
+                  ])
+                }
+              >
+                <Power aria-hidden="true" className="size-3" />
+                Bypass
+              </Button>
+            )}
+          </div>
+        </section>
+      ) : activeRunNodeId ? (
+        <section
+          data-slot="canvas-context-active-run"
+          aria-label="Active block run"
+          className="flex items-center justify-between gap-2 rounded-md border border-separator/80 bg-sheet px-2.5 py-2"
+        >
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-xs font-medium text-ink">
+              {titleOf(activeRunNodeId)}
+            </span>
+            <Badge
+              size="sm"
+              variant={STATUS_BADGE[markOfNode(activeRunNodeId)].variant}
+              className="w-fit text-[10px]"
+            >
+              {STATUS_BADGE[markOfNode(activeRunNodeId)].label}
+            </Badge>
+          </div>
+          {tools?.focusNode && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="min-h-8 shrink-0 gap-1.5 px-3.5 text-[11px]"
+              onClick={() => tools.focusNode?.(activeRunNodeId)}
+            >
+              <Crosshair aria-hidden="true" className="size-3" />
+              Focus block
+            </Button>
+          )}
+        </section>
+      ) : null}
+
+      <footer className="flex min-w-0 items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={!tools}
+          className="min-h-8 gap-1 px-2.5 text-[11px]"
+          onClick={() => tools?.openNodeList()}
+        >
+          <Plus aria-hidden="true" className="size-3" />
+          Add block
+        </Button>
+        {busy ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            className="min-h-8 gap-1 px-2.5 text-[11px]"
+            onClick={stopAll}
+          >
+            <Square aria-hidden="true" className="size-3" />
+            Stop
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            disabled={!runnable}
+            title={
+              runnable
+                ? 'Run every block on this canvas that is out of date.'
+                : 'Add a block that does work before running.'
+            }
+            className="min-h-8 gap-1 px-2.5 text-[11px]"
+            onClick={() => void runAll()}
+          >
+            <Play aria-hidden="true" className="size-3" />
+            Run
+          </Button>
+        )}
+
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="More canvas actions"
+                title="More canvas actions"
+                className="ms-auto min-h-8 min-w-8"
+              />
+            }
+          >
+            <MoreHorizontal aria-hidden="true" className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end" className="min-w-48">
+            <MenuItem disabled={sharing} onClick={() => void toggleShare()}>
+              <Package aria-hidden="true" className="size-3.5" />
+              {shared
+                ? 'Unpublish reusable block'
+                : 'Package as reusable block'}
+            </MenuItem>
+            {drawn && (
+              <>
+                <MenuSeparator />
+                <MenuItem onClick={toggleOutline}>
+                  <ListTree aria-hidden="true" className="size-3.5" />
+                  {asList ? 'Show as canvas' : 'Show as outline'}
+                </MenuItem>
+              </>
+            )}
+          </MenuPopup>
+        </Menu>
+      </footer>
+    </article>
+  )
 }

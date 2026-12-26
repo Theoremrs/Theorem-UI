@@ -11,7 +11,9 @@ import {
 import { createLocalHost } from '@/lib/patch/local-host'
 import {
   announceCanvas,
+  announceProgramCanvas,
   announceSelection,
+  refreshOpenCanvas,
   useOpenCanvas,
 } from '@/lib/patch/open-canvas'
 import { createPatchStore } from '@/lib/patch/store'
@@ -57,7 +59,12 @@ describe('MM-06: Spaces assistant canvas target contract and cross-canvas attrib
     })
   })
   afterEach(() => {
-    useOpenCanvas.setState({ store: undefined, selected: [] })
+    useOpenCanvas.setState({
+      store: undefined,
+      tools: undefined,
+      selected: [],
+      program: undefined,
+    })
   })
 
   it('captures A and its selection before waiting, even after the user opens B', async () => {
@@ -113,7 +120,89 @@ describe('MM-06: Spaces assistant canvas target contract and cross-canvas attrib
     // No revision is pinned: Core reads the canvas itself when the turn starts.
     expect(sent.location.revision).toBeUndefined()
     expect(sent.label).toBe('Canvas: Canvas Alpha · Idea')
-    expect(JSON.parse(sent.excerpt)).toEqual({ selectedNodeIds: ['idea'] })
+    expect(JSON.parse(sent.excerpt)).toEqual({
+      selectedNodeIds: ['idea'],
+      selectedNodes: [{ nodeId: 'idea', label: 'Idea', op: 'input' }],
+    })
+  })
+
+  it('MG-P3-01: includes selected photograph media kinds, assetIds, and roles in composer contextReferences', async () => {
+    const id = `canvas-media-${++made}`
+    host.seed({
+      id,
+      title: 'Photo Studio',
+      nodes: [
+        {
+          id: 'chair',
+          op: 'input',
+          label: 'Chair photo',
+          params: {
+            items: [
+              {
+                kind: 'image/png',
+                body: { at: 'ref', uri: 'asset:sha256:chair1' },
+                meta: { name: 'chair.png' },
+              },
+            ],
+          },
+        },
+        { id: 'ed', op: 'edit.image', label: 'Studio edit' },
+      ],
+      wires: [
+        {
+          id: 'w1',
+          from: { node: 'chair' },
+          to: { node: 'ed', port: 'image' },
+          role: 'source',
+        },
+      ],
+    })
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    await store.getState().load(id)
+    announceCanvas(store)
+    announceSelection(store, ['chair'])
+
+    const { reference } = buildSpacesCanvasContextReference('canvas')
+    const parsed = JSON.parse((reference as unknown as SentReference).excerpt)
+    expect(parsed.selectedNodeIds).toEqual(['chair'])
+    expect(parsed.selectedNodes).toEqual([
+      {
+        nodeId: 'chair',
+        label: 'Chair photo',
+        op: 'input',
+        mediaKinds: ['image/png'],
+        assetIds: ['asset:sha256:chair1'],
+        role: 'source',
+      },
+    ])
+  })
+
+  it('MG-P3-01: ProgramSurface registers with open-canvas scope and refresh so Spaces chat never falls back to General chat', async () => {
+    let refreshed = 0
+    const release = announceProgramCanvas({
+      graphId: 'prog-graph-9',
+      title: 'Editorial pipeline',
+      selectedNodeIds: ['n-edit'],
+      selectedNodes: [
+        { nodeId: 'n-edit', label: 'Edit photo', op: 'theorem.media.image_edit' },
+      ],
+      onRefresh: () => {
+        refreshed += 1
+      },
+    })
+    try {
+      const { reference, target } = buildSpacesCanvasContextReference('canvas')
+      expect(target.mode).toBe('canvas')
+      expect(target.canvasId).toBe('prog-graph-9')
+      expect(target.canvasName).toBe('Editorial pipeline')
+      expect(target.selectedNodeIds).toEqual(['n-edit'])
+      expect(reference).toBeDefined()
+
+      await refreshOpenCanvas('prog-graph-9')
+      expect(refreshed).toBe(1)
+    } finally {
+      release()
+    }
   })
 
   it('names a step by its kind when it has no name, and counts several', async () => {

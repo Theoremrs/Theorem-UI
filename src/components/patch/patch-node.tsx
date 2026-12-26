@@ -10,12 +10,17 @@ import {
   Handle,
   NodeResizeControl,
   Position,
+  ResizeControlVariant,
   useConnection,
+  useStore as useFlowStore,
   useUpdateNodeInternals,
 } from '@xyflow/react'
 import type { NodeProps, Node as FlowNode } from '@xyflow/react'
 import { Eye, Plus, Power, SlidersHorizontal } from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
+import { isEditableFocusTarget } from '@/components/canvas-host/shared-canvas-host'
+import { Badge } from '@/components/coss/badge'
+import { assetUrl } from '@/lib/patch/assets'
 import {
   BODY_HANDLE,
   inHandle,
@@ -35,29 +40,43 @@ import {
 import type { Family } from '@/lib/patch/look'
 import { uiOf, uiWith } from '@/lib/patch/place'
 import { MADE_BELOW, resultItems, resultPutAway } from '@/lib/patch/result'
-import { essentialFields, heldField } from '@/lib/patch/role'
+import {
+  essentialFields,
+  hasImageRolePorts,
+  heldField,
+} from '@/lib/patch/role'
 import { humanize, paramFields, shownValue } from '@/lib/patch/schema'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type {
   Effect,
+  Item,
   JsonValue,
   Node,
   OperatorSpec,
   PortSpec,
 } from '@/lib/patch/types'
+import { zoomTierFor } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
+import { OutputHistoryStrip } from './block-inspector'
 import { useCanvasActions } from './canvas-actions'
+import { CompareFace } from './compare-node'
+import {
+  ImageRoleEditor,
+  IncomingRoleSummary,
+  resolveConnectedImages,
+} from './image-role-editor'
 import { InputSurface } from './input-surface'
 import { ModelStand } from './model-stand'
 import { PartStand } from './part-stand'
 import { MARK_LABEL, doesWork, nodeLook, runLabel } from './node-state'
 import type { Mark } from './node-state'
+import { NodeProgramApproval } from './node-program-approval'
 import { ParamControl } from './param-widgets'
 
 export type PatchFlowNode = FlowNode<{ nodeId: string; label: string }, 'patch'>
 
 /** A connector: a tab on the tile's edge, in the colour of what it takes or gives. */
-export const SOCKET = 'td-socket transition-opacity'
+export const SOCKET = 'td-socket !z-10 transition-opacity'
 
 const EFFECT_HINT: Record<Effect, string | undefined> = {
   pure: undefined,
@@ -68,6 +87,8 @@ const EFFECT_HINT: Record<Effect, string | undefined> = {
 
 const MARK_DOT: Record<Mark, string> = {
   running: 'bg-primary animate-pulse',
+  awaiting_approval: 'bg-sky-500/85',
+  parked: 'bg-amber-500/85',
   done: 'bg-emerald-500/85',
   stale: 'border border-ink-faint bg-transparent',
   waiting: 'bg-amber-500/85',
@@ -102,7 +123,7 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
       aria-label="Do something with this"
       title="Do something with this"
       onClick={() => actions.addAfter(nodeId)}
-      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-6 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
+      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-8 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
     >
       <Plus aria-hidden="true" className="size-3" />
     </button>
@@ -111,11 +132,21 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
 
 // Sockets stand centred on a node's edge, each a full pointer target from the next.
 const SOCKET_STEP = 24
-/** A transformer's body: two lines of text with room around them. */
+/** Universal input anchor on the top-left shoulder, kept clear of explicit port sockets. */
+export const UNIVERSAL_HANDLE_TOP = 16
+/** First explicit input port Y coordinate, well below UNIVERSAL_HANDLE_TOP so handles never overlap. */
+export const IN_SOCKET_START = 38
+export const inputSocketTop = (index: number) =>
+  IN_SOCKET_START + index * SOCKET_STEP
+/** A block's body: two lines of text with room around them. */
 const BODY_MIN = 64
-/** How tall a transformer's body is: taller when a side has more sockets than fit. */
+/** How tall a block's body is: taller when a side has more sockets than fit. */
 const bodyHeight = (ins: number, outs: number) =>
-  Math.max(BODY_MIN, Math.max(ins, outs) * SOCKET_STEP + 16)
+  Math.max(
+    BODY_MIN,
+    ins > 0 ? IN_SOCKET_START + (ins - 1) * SOCKET_STEP + 16 : BODY_MIN,
+    outs * SOCKET_STEP + 16,
+  )
 
 /**
  * A node's sockets along one edge. Their names stay out of the way: they show while a
@@ -128,6 +159,7 @@ export function EdgeSockets({
   named,
   quiet,
   band,
+  offsetForUniversal = false,
 }: {
   side: 'in' | 'out'
   ports: ReadonlyArray<PortSpec>
@@ -137,10 +169,12 @@ export function EdgeSockets({
   /** Hide a socket that has nothing to say until the pointer is over the node. */
   quiet?: (port: PortSpec) => boolean
   /**
-   * The height of the part of the edge the sockets centre on (a transformer's body).
+   * The height of the part of the edge the sockets centre on (a block's body).
    * Without it they centre on the whole edge.
    */
   band?: number
+  /** Space input sockets below the universal drop anchor so handles never collide vertically. */
+  offsetForUniversal?: boolean
 }) {
   return (
     <>
@@ -153,9 +187,12 @@ export function EdgeSockets({
             side === 'in' ? 'start-0' : 'end-0',
           )}
           style={{
-            top: `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
-              (index - (ports.length - 1) / 2) * SOCKET_STEP
-            }px)`,
+            top:
+              side === 'in' && offsetForUniversal
+                ? `${inputSocketTop(index)}px`
+                : `calc(${band === undefined ? '50%' : `${band / 2}px`} + ${
+                    (index - (ports.length - 1) / 2) * SOCKET_STEP
+                  }px)`,
           }}
         >
           <Handle
@@ -173,16 +210,10 @@ export function EdgeSockets({
             className={cn(
               'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 text-[10.5px] leading-4 tabular-nums whitespace-nowrap text-ink-muted transition-opacity',
               side === 'in' ? 'end-2.5' : 'start-2.5',
-              named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
+              named ? 'opacity-100' : 'opacity-0',
             )}
           >
             {port.title || humanize(port.name)}
-            {side === 'in' && port.kinds.length > 0 && (
-              <span className="text-ink-faint">
-                {' '}
-                {[...new Set(port.kinds.map(kindLabel))].join(', ')}
-              </span>
-            )}
           </span>
         </div>
       ))}
@@ -200,6 +231,7 @@ export function NameUnder({
   title,
   mark,
   inside = false,
+  interactive = true,
 }: {
   node: Node
   /** The kind's title, which the given name is made from. */
@@ -207,6 +239,8 @@ export function NameUnder({
   mark?: Mark
   /** Written in the node's own text, under its title, instead of under the tile. */
   inside?: boolean
+  /** Disable inline rename button when zoomed out to distant/overview tiers. */
+  interactive?: boolean
 }) {
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
@@ -254,11 +288,11 @@ export function NameUnder({
             }
           }}
         />
-      ) : (
+      ) : interactive ? (
         <button
           type="button"
           title="Double-click to rename"
-          className="td-name nodrag"
+          className="td-name nodrag inline-flex min-h-9 items-center py-1"
           onDoubleClick={(event) => {
             event.stopPropagation()
             setRenaming(true)
@@ -272,6 +306,8 @@ export function NameUnder({
         >
           {name}
         </button>
+      ) : (
+        <span className="td-name">{name}</span>
       )}
       {saying && (
         <span
@@ -286,19 +322,19 @@ export function NameUnder({
   )
 }
 
-/** The flag that skips a transformer: what reaches it goes straight on to what it feeds. */
+/** The flag that skips a block: what reaches it goes straight on to what it feeds. */
 function SkipFlag({ node }: { node: Node }) {
   const store = usePatchStore()
   const off = node.disabled === true
   return (
     <button
       type="button"
-      aria-label="Skip this transformer"
+      aria-label="Skip this block"
       aria-pressed={off}
       title={
         off
-          ? 'Skipped: what reaches this transformer goes straight on. Click to use it again.'
-          : 'Skip this transformer'
+          ? 'Skipped: what reaches this block goes straight on. Click to use it again.'
+          : 'Skip this block'
       }
       onClick={() =>
         store
@@ -334,6 +370,8 @@ function InputFace({
   const store = usePatchStore()
   const actions = useCanvasActions()
   const open = uiOf(node).open === true
+  const rawZoomTier = useFlowStore((state) => zoomTierFor(state.transform[2]))
+  const zoomTier = open ? 'focused' : rawZoomTier
   // An input is its content. Anything else it can be told is behind the settings mark.
   const others = useMemo(
     () => paramFields(spec).filter((field) => field.name !== held),
@@ -359,6 +397,7 @@ function InputFace({
       data-face="input"
       data-bare={bare ? '' : undefined}
       data-family={family}
+      data-zoom-tier={zoomTier}
       data-selected={selected || undefined}
       className={cn(
         bare ? 'td-bare' : 'td-tile',
@@ -376,10 +415,11 @@ function InputFace({
         className={cn(SOCKET, '!top-4 pointer-events-none opacity-0')}
       />
       <NodeResizeControl
+        variant={ResizeControlVariant.Line}
         position="right"
         minWidth={192}
         maxWidth={960}
-        className="!w-2 !border-0 !bg-transparent"
+        className="!z-[1] !w-2 !border-0 !bg-transparent"
         onResizeEnd={(_, size) =>
           store.getState().edit([
             {
@@ -411,6 +451,7 @@ function InputFace({
         <InputSurface
           nodeId={node.id}
           items={items}
+          zoomTier={zoomTier}
           onChange={(next) => setParam(held, next)}
           onAddAfter={actions ? () => actions.addAfter(node.id) : undefined}
           onLeave={actions ? () => actions.select(node.id) : undefined}
@@ -448,7 +489,11 @@ function InputFace({
         named={false}
       />
       <AddAfter nodeId={node.id} />
-      <NameUnder node={node} title={spec.title} />
+      <NameUnder
+        node={node}
+        title={spec.title}
+        interactive={zoomTier === 'working' || zoomTier === 'focused'}
+      />
     </div>
   )
 }
@@ -502,12 +547,23 @@ function StepFace({
   const store = usePatchStore()
   const patch = usePatch((state) => state.view?.patch)
   const status = usePatch((state) => state.view?.status[nodeId])
+  const allStatus = usePatch((state) => state.view?.status)
   const lastRun = usePatch((state) => state.lastRun[nodeId])
+  const pendingProgram = usePatch((state) => state.pendingPrograms[nodeId])
   const running = usePatch((state) => nodeId in state.running)
   const diagnostics = usePatch((state) => state.view?.diagnostics)
   const wiring = useConnection((connection) => connection.inProgress)
+  const wiringFromNode = useConnection((connection) => connection.fromNode?.id)
   const actions = useCanvasActions()
   const open = uiOf(node).open === true
+  const rawZoomTier = useFlowStore((state) => zoomTierFor(state.transform[2]))
+  const [focusLocked, setFocusLocked] = useState(false)
+  const zoomTier = open
+    ? 'focused'
+    : focusLocked && (rawZoomTier === 'distant' || rawZoomTier === 'overview')
+      ? 'working'
+      : rawZoomTier
+  const isCompare = spec?.id === 'compare'
 
   const fields = useMemo(() => paramFields(spec), [spec])
   const essential = useMemo(() => essentialFields(spec, fields), [spec, fields])
@@ -517,15 +573,65 @@ function StepFace({
       if (wire.to.node === nodeId) handles.add(targetHandleOf(wire, spec))
     return handles
   }, [patch?.wires, nodeId, spec])
-  // Closed, a transformer shows what it needs to be used; a setting driven by a wire stays
+  const resolvedImages = useMemo(() => {
+    if (!patch || !spec) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
+    const showEditor =
+      hasImageRolePorts(spec) ||
+      spec.id === 'generate.image' ||
+      spec.hints?.model_capability === 'image_generate'
+    if (!showEditor) {
+      return {
+        active: [],
+        excluded: [],
+        wireIds: new Set<string>(),
+        distinctActiveAssetCount: 0,
+      }
+    }
+    return resolveConnectedImages({
+      patch,
+      status: allStatus,
+      node,
+      spec,
+      specFor: (op) => store.getState().specFor(op),
+    })
+  }, [patch, allStatus, node, spec, store])
+  const connectedImageWireIds = resolvedImages.wireIds
+  const totalConnectedImages = resolvedImages.active.length
+  const totalConnectedWithExcluded =
+    resolvedImages.active.length + resolvedImages.excluded.length
+  const modelImageCount =
+    node.params?.mode === 'batch'
+      ? Math.min(1, resolvedImages.distinctActiveAssetCount)
+      : resolvedImages.distinctActiveAssetCount
+  // Hide raw `mode` select when ImageRoleEditor renders the rich SegmentedControl.
+  const hideModeWidget =
+    hasImageRolePorts(spec) &&
+    (totalConnectedImages >= 2 || totalConnectedWithExcluded >= 2)
+  // Closed, a block shows what it needs to be used; a setting driven by a wire stays
   // in view so the wire has somewhere to land.
-  const shown = open
-    ? fields
-    : fields.filter(
-        (field) =>
-          essential.includes(field) || wiredInto.has(paramHandle(field.name)),
-      )
-  useSocketsMoved(nodeId, `${open}:${shown.map((field) => field.name).join()}`)
+  const shown = (
+    open || zoomTier === 'focused'
+      ? fields
+      : fields.filter(
+          (field) =>
+            essential.includes(field) || wiredInto.has(paramHandle(field.name)),
+        )
+  ).filter(
+    (field) =>
+      !(hideModeWidget && field.name === 'mode') &&
+      !(isCompare && (field.name === 'selected' || field.name === 'view')),
+  )
+  useSocketsMoved(
+    nodeId,
+    `${open}:${zoomTier}:${shown.map((field) => field.name).join()}`,
+  )
 
   if (!patch) return null
   // The title says what kind of transformer this is; the name under it says which one.
@@ -536,10 +642,18 @@ function StepFace({
     return other.label || store.getState().specFor(other.op)?.title || other.op
   }
   const look = spec
-    ? nodeLook({ nodeId, patch, status, lastRun, running, titleOf })
+    ? nodeLook({
+        nodeId,
+        patch,
+        status,
+        lastRun,
+        pendingProgram,
+        running,
+        titleOf,
+      })
     : {
         mark: 'failed' as const,
-        message: 'This transformer is not available here',
+        message: 'This block is not available here',
         outputs: undefined,
       }
   const action = runLabel(spec, status)
@@ -559,6 +673,25 @@ function StepFace({
   const outputs = spec?.outputs ?? []
   const family = familyOfNode(spec, look.outputs)
   const body = bodyHeight(inputs.length, outputs.length)
+  const isDropTarget =
+    wiring && inputs.length > 0 && wiringFromNode !== nodeId
+  const previewThumbUrl = (() => {
+    const outItems: Array<Item> = Object.values(look.outputs ?? {}).flat()
+    const firstImg = outItems.find((item) =>
+      item.kind.toLowerCase().startsWith('image/'),
+    )
+    if (firstImg) {
+      const contentUrl = firstImg.meta?.contentUrl
+      if (typeof contentUrl === 'string' && contentUrl) return contentUrl
+      if (firstImg.body.at === 'ref')
+        return assetUrl(firstImg.body.uri, { preview: 256 })
+    }
+    return resolvedImages.active[0]?.thumbnailUrl
+  })()
+  const activeModelName =
+    typeof node.params?.model === 'string' && node.params.model
+      ? node.params.model.split('/').at(-1)
+      : undefined
 
   const setParam = (name: string, value: JsonValue) =>
     store.getState().edit([{ edit: 'set_param', node_id: nodeId, name, value }])
@@ -568,35 +701,69 @@ function StepFace({
       data-slot="patch-node"
       data-node-id={nodeId}
       data-face="transformer"
+      data-op={node.op}
       data-family={family}
+      data-zoom-tier={zoomTier}
       data-selected={selected || undefined}
+      data-drop-target={isDropTarget || undefined}
       data-off={node.disabled || undefined}
+      onFocusCapture={(event) => {
+        if (isEditableFocusTarget(event.target)) setFocusLocked(true)
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setFocusLocked(false)
+      }}
       className="td-tile group/node"
     >
-      {/* Anything dropped on the node as a whole lands here; the node sorts it out. */}
+      {/* Universal block connection anchor: dropping anywhere on the block lands here. */}
       <Handle
         type="target"
         id={BODY_HANDLE}
         position={Position.Left}
-        title="Drop anything on this transformer"
-        style={{ top: body / 2 }}
+        title="Connect input to this block"
+        style={{ top: UNIVERSAL_HANDLE_TOP }}
         className={cn(
           SOCKET,
-          !wiredInto.has(BODY_HANDLE) && 'pointer-events-none opacity-0',
+          inputs.length === 0 &&
+            !wiredInto.has(BODY_HANDLE) &&
+            'pointer-events-none opacity-0',
         )}
       />
       {/* The body: what this is and which one, then its flags, then Run, set in from
           the edge so it is not mistaken for the socket there. */}
       <div className="td-body" style={{ minHeight: body }}>
         <div className="td-text">
-          <StateMark mark={look.mark} />
+          <StateMark
+            mark={
+              isCompare &&
+              (look.mark === 'stale' ||
+                look.mark === 'empty' ||
+                look.mark === 'running')
+                ? 'done'
+                : look.mark
+            }
+          />
           <span className="td-title" title={about || undefined}>
             {title}
           </span>
-          <NameUnder node={node} title={title} mark={look.mark} inside />
+          <NameUnder
+            node={node}
+            title={title}
+            mark={
+              isCompare &&
+              (look.mark === 'stale' ||
+                look.mark === 'empty' ||
+                look.mark === 'running')
+                ? 'done'
+                : look.mark
+            }
+            inside
+            interactive={zoomTier === 'working' || zoomTier === 'focused'}
+          />
         </div>
         <div className="td-flags">
-          {actions && works && resultPutAway(node) && resultItems(status) && (
+          {actions && works && !isCompare && resultPutAway(node) && resultItems(status) && (
             // Only while the card is away: the way to get it back.
             <button
               type="button"
@@ -613,7 +780,9 @@ function StepFace({
             <SettingsMark node={node} open={open} className="td-quiet" />
           )}
         </div>
-        {works &&
+        {(zoomTier === 'working' || zoomTier === 'focused') &&
+          works &&
+          !isCompare &&
           (running ? (
             <button
               type="button"
@@ -652,13 +821,59 @@ function StepFace({
         />
       )}
 
-      {open && about && (
+      {zoomTier === 'distant' && previewThumbUrl && (
+        <div className="td-part p-1.5">
+          <img
+            src={previewThumbUrl}
+            alt={title}
+            className="h-16 w-full rounded-sm object-cover"
+          />
+        </div>
+      )}
+
+      {zoomTier === 'overview' && (
+        <div className="td-part flex flex-col gap-1.5 px-3 py-2 text-[11px] text-ink-muted">
+          {previewThumbUrl && (
+            <img
+              src={previewThumbUrl}
+              alt={title}
+              className="h-24 w-full rounded-sm object-cover"
+            />
+          )}
+          <div className="flex flex-wrap items-center gap-1">
+            {activeModelName && (
+              <Badge size="sm" variant="secondary" className="text-[10px]">
+                {activeModelName}
+              </Badge>
+            )}
+            {totalConnectedImages > 0 && (
+              <span className="tabular-nums">
+                {hasImageRolePorts(spec)
+                  ? `1 original · ${Math.max(0, totalConnectedImages - 1)} refs`
+                  : `${totalConnectedImages} ${totalConnectedImages === 1 ? 'image' : 'images'}`}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {spec && isCompare && (
+        <CompareFace node={node} spec={spec} zoomTier={zoomTier} />
+      )}
+
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        pendingProgram &&
+        status?.freshness !== 'current' && (
+          <NodeProgramApproval patchNodeId={nodeId} pending={pendingProgram} />
+        )}
+
+      {(zoomTier === 'working' || zoomTier === 'focused') && open && about && (
         <p className="td-part px-4 py-2 text-[11px] leading-snug text-ink-faint">
           {about}
         </p>
       )}
 
-      {shown.length > 0 && (
+      {(zoomTier === 'working' || zoomTier === 'focused') && shown.length > 0 && (
         <div className="td-part flex flex-col gap-2 py-2.5">
           {shown.map((field) => {
             const driven = wiredInto.has(paramHandle(field.name))
@@ -689,7 +904,11 @@ function StepFace({
                     field={field}
                     value={shownValue(field, node.params)}
                     bare={!open}
+                    spec={spec}
+                    params={node.params}
+                    connectedImageCount={modelImageCount}
                     onChange={(value) => setParam(field.name, value)}
+                    onSetParam={setParam}
                   />
                 )}
               </div>
@@ -698,9 +917,34 @@ function StepFace({
         </div>
       )}
 
-      {(look.message || notes.length > 0 || conversions.length > 0) && (
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        spec &&
+        !isCompare &&
+        totalConnectedWithExcluded > 0 && (
+          <ImageRoleEditor node={node} spec={spec} />
+        )}
+
+      {(zoomTier === 'working' || zoomTier === 'focused') &&
+        spec &&
+        !isCompare && (
+          <IncomingRoleSummary
+            node={node}
+            spec={spec}
+            excludeWireIds={connectedImageWireIds}
+          />
+        )}
+
+      {zoomTier === 'focused' && (
+        <div className="td-part px-3 py-2 empty:hidden">
+          <OutputHistoryStrip nodeId={nodeId} compact />
+        </div>
+      )}
+
+      {((!pendingProgram && look.message) ||
+        notes.length > 0 ||
+        conversions.length > 0) && (
         <div className="td-part flex flex-col gap-0.5 px-4 py-2 text-[11px] leading-snug">
-          {look.message && (
+          {!pendingProgram && look.message && (
             <p
               role={look.mark === 'failed' ? 'alert' : undefined}
               className={
@@ -728,9 +972,10 @@ function StepFace({
         side="in"
         ports={inputs}
         idFor={inHandle}
-        named={wiring || open}
+        named={wiring}
+        offsetForUniversal
         quiet={(port) =>
-          !wiring && !port.required && !wiredInto.has(inHandle(port.name))
+          !wiring && !open && !wiredInto.has(inHandle(port.name))
         }
         band={body}
       />
@@ -738,7 +983,7 @@ function StepFace({
         side="out"
         ports={outputs}
         idFor={outHandle}
-        named={open && outputs.length > 1}
+        named={wiring && outputs.length > 1}
         band={body}
       />
       {outputs.length > 0 && <AddAfter nodeId={nodeId} />}

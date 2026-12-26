@@ -2,6 +2,7 @@
 // must never create a PatchCanvas or start an editor's autosave or execution.
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { buttonVariants } from '@/components/ui/button'
 import { loadProgram, programKeys } from '@/lib/program/api'
 import { Json, ToolError } from './section'
 
@@ -31,10 +32,18 @@ export function SavedProgram({ nodeId }: { nodeId: string }) {
   return (
     <article className="h-full overflow-auto px-6 py-10 text-sm text-ink">
       <div className="mx-auto max-w-3xl space-y-5">
-        <header>
-          <p className="text-xs text-ink-muted">Saved graph · Read only</p>
-          <h1 className="text-xl font-medium">{program.name}</h1>
-          <p>{program.intent}</p>
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs text-ink-muted">Saved graph · Read only</p>
+            <h1 className="text-xl font-medium">{program.name}</h1>
+            <p>{program.intent}</p>
+          </div>
+          <a
+            href={`/spaces?mediaGraph=${encodeURIComponent(nodeId)}`}
+            className={buttonVariants({ size: 'sm', variant: 'outline' })}
+          >
+            Open in editor
+          </a>
         </header>
         <section>
           <h2 className="font-medium">Nodes ({program.nodes.length})</h2>

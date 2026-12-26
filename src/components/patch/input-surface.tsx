@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { assetUrl } from '@/lib/patch/assets'
 import { itemName, previewKind } from '@/lib/patch/kinds'
 import type { Item } from '@/lib/patch/types'
+import type { ZoomTier } from '@/lib/patch/zoom'
 import { cn } from '@/lib/utils'
 import { focusTaken, isAskedToFocus } from './canvas-actions'
 import { ItemPreview } from './item-preview'
@@ -90,6 +91,7 @@ function Remove({ onClick }: { onClick: () => void }) {
 export function InputSurface({
   nodeId,
   items,
+  zoomTier = 'working',
   onChange,
   onAddAfter,
   onLeave,
@@ -97,6 +99,7 @@ export function InputSurface({
 }: {
   nodeId: string
   items: Array<Item>
+  zoomTier?: ZoomTier
   onChange: (next: Array<Item>) => void
   /** Open the node list to do something with what is here. */
   onAddAfter?: () => void
@@ -184,37 +187,41 @@ export function InputSurface({
         </ul>
       )}
 
-      <textarea
-        ref={draftElement}
-        rows={1}
-        value={draft}
-        aria-label="Add to this input"
-        placeholder={
-          items.length ? 'Add more' : 'Type, paste or drop anything'
-        }
-        onChange={(event) => setDraft(event.target.value)}
-        onPaste={onPaste}
-        onBlur={commitDraft}
-        onKeyDown={(event) => {
-          if (event.key === '/' && draft === '') {
-            event.preventDefault()
-            setMenu(true)
-          } else if (event.key === 'Escape') {
-            stepOut(event.currentTarget)
-            onLeave?.()
-          } else if (
-            event.key === 'Backspace' &&
-            draft === '' &&
-            items.length === 0 &&
-            onDiscard
-          ) {
-            // As in any block editor: backspace in an empty block removes the block.
-            event.preventDefault()
-            onDiscard()
+      {((zoomTier !== 'distant' && zoomTier !== 'overview') ||
+        items.length === 0 ||
+        draft !== '') && (
+        <textarea
+          ref={draftElement}
+          rows={1}
+          value={draft}
+          aria-label="Add to this input"
+          placeholder={
+            items.length ? 'Add more' : 'Type, paste or drop anything'
           }
-        }}
-        className={cn(TEXT, items.length > 0 && 'text-ink-muted')}
-      />
+          onChange={(event) => setDraft(event.target.value)}
+          onPaste={onPaste}
+          onBlur={commitDraft}
+          onKeyDown={(event) => {
+            if (event.key === '/' && draft === '') {
+              event.preventDefault()
+              setMenu(true)
+            } else if (event.key === 'Escape') {
+              stepOut(event.currentTarget)
+              onLeave?.()
+            } else if (
+              event.key === 'Backspace' &&
+              draft === '' &&
+              items.length === 0 &&
+              onDiscard
+            ) {
+              // As in any block editor: backspace in an empty block removes the block.
+              event.preventDefault()
+              onDiscard()
+            }
+          }}
+          className={cn(TEXT, items.length > 0 && 'text-ink-muted')}
+        />
+      )}
 
       {menu && (
         <div

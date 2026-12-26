@@ -84,6 +84,7 @@ import type {
   Wire,
 } from '@/lib/patch/types'
 import { useStore } from 'zustand'
+import { BlockInspector } from './block-inspector'
 import { CanvasActionsContext, askFocus, askOpen } from './canvas-actions'
 import type { CanvasActions } from './canvas-actions'
 import { keyAction } from './keyboard'
@@ -95,6 +96,7 @@ import { PatchNode } from './patch-node'
 import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
+import { SelectionToolbar } from './selection-toolbar'
 import { itemForText } from './use-item-intake'
 import './network.css'
 import { CanvasGround, WorldViewContext } from './ground-grid'
@@ -194,10 +196,14 @@ type Overlay = {
 
 /** What a canvas can be asked to do from outside it. */
 export type PatchCanvasHandle = {
-  /** Open the node list in the middle of the canvas. */
+  /** Open the block creation palette in the middle of the canvas. */
   openNodeList: () => void
   /** Switch between the canvas and the same things as a plain list. */
   toggleOutline: () => void
+  /** Focus and select a specific block on the canvas. */
+  focusNode: (nodeId: string) => void
+  /** Open the fixed-screen-size inspector for a specific block. */
+  openInspector: (nodeId: string) => void
 }
 
 function Canvas({
@@ -253,6 +259,7 @@ function Canvas({
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set())
   const [palette, setPalette] = useState<PaletteState>()
   const [combineTarget, setCombineTarget] = useState<string>()
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const connected = useRef(false)
   const pointer = useRef<Point>({ x: 120, y: 120 })
 
@@ -309,6 +316,7 @@ function Canvas({
       if (
         patch &&
         !isInput &&
+        node.op !== 'compare' &&
         doesWork(spec, patch, node.id) &&
         resultItems(status?.[node.id]) &&
         !resultPutAway(node)
@@ -390,6 +398,24 @@ function Canvas({
     opening.current.pending = false
     void flow.fitView(FIT)
   }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
+
+  // Refit the graph cleanly when the canvas pane resizes across breakpoints (e.g. 1440 -> 390)
+  // so nodes and wires stay inside the viewport rather than overflowing off-screen.
+  useEffect(() => {
+    const host = wrapper.current
+    if (!host || typeof ResizeObserver === 'undefined') return
+    let lastWidth = host.clientWidth
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? host.clientWidth
+      if (!nextWidth || Math.abs(nextWidth - lastWidth) < 120) return
+      lastWidth = nextWidth
+      if (flow.getNodes().length > 0) {
+        void flow.fitView({ padding: 0.22, duration: 0 })
+      }
+    })
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [flow])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(
@@ -849,6 +875,33 @@ function Canvas({
         if (!viewId) return
         views.setOutlineMode(viewId, !views.views[viewId]?.outlineMode)
       },
+      focusNode: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+        const target = flow.getNode(nodeId)
+        if (target) {
+          void flow.setCenter(
+            target.position.x + (target.measured?.width ?? STEP_WIDTH) / 2,
+            target.position.y + (target.measured?.height ?? NODE_HEIGHT) / 2,
+            { zoom: Math.max(flow.getZoom(), 1), duration: 220 },
+          )
+        }
+      },
+      openInspector: (nodeId: string) => {
+        setOverlay((previous) => {
+          const next: Record<string, Overlay> = {}
+          for (const [id, known] of Object.entries(previous))
+            next[id] = known.selected ? { ...known, selected: false } : known
+          next[nodeId] = { ...next[nodeId], selected: true }
+          return next
+        })
+        setInspectorOpen(true)
+      },
     }),
     [flow, placeList, toFlow, viewId],
   )
@@ -1107,6 +1160,22 @@ function Canvas({
           event.preventDefault()
           openPaletteAt(pointer.current.x, pointer.current.y)
           return
+        case 'bypass': {
+          if (chosen.nodes.length === 0) return
+          event.preventDefault()
+          const picked = current.nodes.filter((node) =>
+            chosen.nodes.includes(node.id),
+          )
+          const allOff = picked.every((node) => node.disabled === true)
+          edit(
+            picked.map((node): PatchEdit => ({
+              edit: 'set_disabled',
+              node_id: node.id,
+              disabled: !allOff,
+            })),
+          )
+          return
+        }
       }
     },
     [
@@ -1223,20 +1292,14 @@ function Canvas({
           onBeforeDelete={async () => false}
           onSelectionChange={onSelectionChange}
           onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
-            // Double-click empty canvas and start typing: the person's action is the input.
+            // Double-click empty canvas (including tilted 3D ground past .react-flow__pane)
+            // opens the capability creation palette at that point.
+            const target = event.target as HTMLElement
             if (
-              (event.target as HTMLElement).classList.contains(
-                'react-flow__pane',
-              )
+              target.classList.contains('react-flow__pane') ||
+              target.classList.contains('react-flow')
             )
-              addHeld(
-                [],
-                toFlow({
-                  x: event.clientX,
-                  y: event.clientY,
-                }),
-                { focus: true },
-              )
+              openPaletteAt(event.clientX, event.clientY)
           }}
           onPaneClick={() => setPalette(undefined)}
           onDragOver={(event) => {
@@ -1268,22 +1331,121 @@ function Canvas({
                   onClose={() => setPalette(undefined)}
                 />
               )}
-              {combinable.length > 1 && (
-                <div className="absolute top-3 left-1/2 z-30 -translate-x-1/2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const current = store.getState().view?.patch
-                      const combined =
-                        current && combineInputs(current, combinable, heldOf)
-                      if (combined) edit(combined.edits)
-                    }}
-                    className="rounded-md border border-separator bg-raised/95 px-2.5 py-1 text-xs font-medium text-ink shadow-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    Combine into one
-                  </button>
-                </div>
-              )}
+              {(() => {
+                const chosen = selection()
+                const selectedNodeIds = [
+                  ...new Set([...chosen.nodes, ...chosen.results]),
+                ]
+                if (selectedNodeIds.length === 0) return null
+                const singleId =
+                  selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined
+                return (
+                  <>
+                    <SelectionToolbar
+                      selectedIds={selectedNodeIds}
+                      inspectorOpen={inspectorOpen && Boolean(singleId)}
+                      onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+                      onDuplicate={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        const picked = current.nodes.filter((node) =>
+                          selectedNodeIds.includes(node.id),
+                        )
+                        const inner = current.wires.filter(
+                          (wire) =>
+                            selectedNodeIds.includes(wire.from.node) &&
+                            selectedNodeIds.includes(wire.to.node),
+                        )
+                        edit(
+                          copyNodes(
+                            current,
+                            { nodes: picked, wires: inner },
+                            { x: 40, y: 40 },
+                          ),
+                        )
+                      }}
+                      onBranchOutput={() => {
+                        if (!singleId) return
+                        const out = resultItems(status?.[singleId])
+                        const items = out ? Object.values(out).flat() : []
+                        if (items.length > 0) actions.keep(singleId, items)
+                      }}
+                      onCombineOrCompare={() => {
+                        const current = store.getState().view?.patch
+                        if (!current) return
+                        if (combinable.length > 1) {
+                          const combined = combineInputs(
+                            current,
+                            combinable,
+                            heldOf,
+                          )
+                          if (combined) return edit(combined.edits)
+                        }
+                        if (selectedNodeIds.length >= 2) {
+                          const takenNodes = new Set(
+                            current.nodes.map((n) => n.id),
+                          )
+                          const takenWires = new Set(
+                            current.wires.map((w) => w.id),
+                          )
+                          const cmpId = freshId('n', (c) => takenNodes.has(c))
+                          const anchors = current.nodes.filter((n) =>
+                            selectedNodeIds.includes(n.id),
+                          )
+                          const maxX = Math.max(
+                            ...anchors.map((n, i) => positionOf(n, i).x),
+                          )
+                          const avgY =
+                            anchors.reduce(
+                              (sum, n, i) => sum + positionOf(n, i).y,
+                              0,
+                            ) / anchors.length
+                          const wireEdits: Array<PatchEdit> = anchors.map(
+                            (n, idx) => {
+                              const wId = freshId('w', (c) => takenWires.has(c))
+                              takenWires.add(wId)
+                              return {
+                                edit: 'connect',
+                                wire: {
+                                  id: wId,
+                                  from: { node: n.id },
+                                  to: {
+                                    node: cmpId,
+                                    port: idx === 0 ? 'a' : 'b',
+                                  },
+                                  role: idx === 0 ? 'first' : 'second',
+                                  order: idx,
+                                },
+                              }
+                            },
+                          )
+                          edit([
+                            {
+                              edit: 'add_node',
+                              node: {
+                                id: cmpId,
+                                op: 'compare',
+                                params: { selected: 0, view: 'slider' },
+                                ui: {
+                                  x: Math.round(maxX + 340),
+                                  y: Math.round(avgY),
+                                },
+                              },
+                            },
+                            ...wireEdits,
+                          ])
+                        }
+                      }}
+                    />
+                    {inspectorOpen && singleId && (
+                      <BlockInspector
+                        nodeId={singleId}
+                        onClose={() => setInspectorOpen(false)}
+                      />
+                    )}
+                  </>
+                )
+              })()}
               {error && (
                 <div
                   role="status"
@@ -1302,8 +1464,8 @@ function Canvas({
               {patch.nodes.length === 0 && !palette && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <p className="max-w-xs rounded-md bg-raised/80 px-3 py-2 text-center text-sm text-ink-muted">
-                    Double-click and start typing, or drop or paste anything.
-                    Then drag from it to do something with it.
+                    Double-click to add a block, or drop or paste media. Then
+                    drag a wire from any block to continue.
                   </p>
                 </div>
               )}

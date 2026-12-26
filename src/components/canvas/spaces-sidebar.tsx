@@ -474,34 +474,22 @@ function FreeCanvasesSection({
   )
 }
 
-/** Media graphs open in the editor (?mediaGraph=); a ?program= link still opens read-only. */
+/**
+ * Existing saved media graphs remain accessible and directly editable (?mediaGraph=).
+ * Graph creation is consolidated around the single primary "New canvas" flow.
+ */
 function SavedProgramsGroup() {
   const search = useSearch({ strict: false })
   const graphs = useQuery({
     queryKey: programKeys.list(),
     queryFn: listPrograms,
   })
+  if (!graphs.error && !graphs.data?.length) return null
   return (
     <SidebarGroup className="p-0 pt-2">
       <SidebarGroupLabel data-appearance-recipe="ui.section" className="px-2">
         Saved graphs
       </SidebarGroupLabel>
-      <SidebarGroupAction
-        aria-label="New media graph"
-        title="New media graph"
-        className="top-3 right-1"
-        render={
-          <Link
-            to="/spaces"
-            search={{
-              mediaGraph: 'new',
-              ...(search.space ? { space: search.space } : {}),
-            }}
-          />
-        }
-      >
-        <Icon.Add className="size-3.5" />
-      </SidebarGroupAction>
       <SidebarGroupContent>
         <ToolError error={graphs.error} />
         <SidebarMenu>
@@ -514,20 +502,17 @@ function SavedProgramsGroup() {
                   search.program === graph.node_id
                 }
                 render={
-                  <Link to="/spaces" search={{ program: graph.node_id }} />
+                  <Link
+                    to="/spaces"
+                    search={{
+                      mediaGraph: graph.node_id,
+                      ...(search.space ? { space: search.space } : {}),
+                    }}
+                  />
                 }
               >
                 <span className="truncate">{graph.name}</span>
               </SidebarMenuButton>
-              <SidebarMenuAction
-                aria-label={`Edit ${graph.name}`}
-                title="Edit graph"
-                render={
-                  <Link to="/spaces" search={{ mediaGraph: graph.node_id }} />
-                }
-              >
-                <Icon.Edit className="size-3.5" />
-              </SidebarMenuAction>
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
@@ -885,7 +870,10 @@ export function SpacesSidebar() {
       }
 
   return (
-    <div data-slot="spaces-sidebar" className="flex h-full min-h-0 flex-col">
+    <div
+      data-slot="spaces-sidebar"
+      className="flex h-full min-h-0 flex-col bg-sidebar"
+    >
       {/* The chat sidebar's top: search with two icon actions beside it. */}
       <div
         className={cn(
