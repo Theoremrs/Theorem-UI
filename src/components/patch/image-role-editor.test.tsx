@@ -106,11 +106,22 @@ function LiveImageRoleEditor({
   return node ? <ImageRoleEditor node={node} spec={spec} /> : null
 }
 
+const GENERATE_SPEC: OperatorSpec = {
+  id: 'generate.image',
+  title: 'Make an image',
+  version: '1',
+  effect: 'generates',
+  inputs: [],
+  outputs: [{ name: 'out', kinds: ['image/*'], required: false, many: true }],
+  params: { type: 'object', properties: {} },
+}
+
 async function mountEditor(patch: Patch = THREE_PHOTO_PATCH) {
   const host = createLocalHost({
     delayMs: 0,
     operators: [
       { spec: EDIT_IMAGE_SPEC, run: () => ({ out: [photo('out')] }) },
+      { spec: GENERATE_SPEC, run: () => ({ out: [photo('made')] }) },
     ],
   })
   host.seed(patch)
@@ -507,5 +518,126 @@ describe('MG-P1-02: ImageRoleEditor', () => {
     expect(container.textContent).not.toContain('Image order')
     expect(container.textContent).not.toContain('Excluded images')
     expect(container.querySelectorAll('select')).toHaveLength(0)
+  })
+
+  describe('U5: image roles', () => {
+    const keysFor = (names: Array<string>, order: Array<string>) => {
+      const patch: Patch = {
+        id: 'p-order',
+        nodes: [
+          ...names.map((name, i) => ({
+            id: `n${i}`,
+            op: 'input',
+            params: { items: [photo(name)] },
+          })),
+          {
+            id: 'ed',
+            op: 'edit.image',
+            params: { image_order: order.map((n) => `asset:sha256:${n}`) },
+          },
+        ],
+        wires: names.map((_, i) => ({
+          id: `w${i}`,
+          from: { node: `n${i}` },
+          to: { node: 'ed' },
+          order: i,
+        })),
+      }
+      return resolveConnectedImages({
+        patch,
+        status: undefined,
+        node: patch.nodes.at(-1)!,
+        spec: EDIT_IMAGE_SPEC,
+        specFor: () => EDIT_IMAGE_SPEC,
+      }).active.map((entry) => entry.key.replace('asset:sha256:', ''))
+    }
+
+    test('images not named in image_order keep their slot; named ones fill the rest in rank order', () => {
+      // A was remade as A2: its old name is in the order, the new picture is not.
+      expect(keysFor(['A2', 'B', 'C'], ['A', 'B', 'C'])).toEqual(['A2', 'B', 'C'])
+      expect(keysFor(['A2', 'B', 'C'], ['C', 'A', 'B'])).toEqual(['A2', 'C', 'B'])
+      expect(keysFor(['A', 'B', 'C'], ['C', 'A', 'B'])).toEqual(['C', 'A', 'B'])
+      expect(keysFor(['A', 'B', 'C'], [])).toEqual(['A', 'B', 'C'])
+    })
+
+    const PENDING_PATCH: Patch = {
+      id: 'p-pend',
+      nodes: [
+        { id: 'n1', op: 'input', label: 'Chair', params: { items: [photo('chair')] } },
+        { id: 'n2', op: 'input', label: 'Room', params: { items: [photo('room')] } },
+        { id: 'gen', op: 'generate.image', label: 'Fabric maker' },
+        { id: 'ed', op: 'edit.image', params: {} },
+      ],
+      wires: [
+        { id: 'w1', from: { node: 'n1' }, to: { node: 'ed' }, order: 0 },
+        { id: 'w2', from: { node: 'gen' }, to: { node: 'ed' }, order: 1 },
+        { id: 'w3', from: { node: 'n2' }, to: { node: 'ed' }, order: 2 },
+      ],
+    }
+
+    test('a picture not made yet is disconnected, not excluded; it cannot be dragged and never lands in image_order or excluded_images', async () => {
+      const { container, store } = await mountEditor(PENDING_PATCH)
+      const card = container.querySelector('[data-asset-key="pending:w2"]')!
+      expect(card).not.toBeNull()
+      expect(card.querySelector('[aria-label^="Reorder"]')).toBeNull()
+      expect(card.querySelector('[aria-label="Remove Fabric maker"]')).toBeNull()
+
+      // Reordering the real pictures leaves the unmade one out of the order.
+      const room = container.querySelector('[data-asset-key="asset:sha256:room"]')!
+      await click(room.querySelector('button[title="Make original"]')!)
+      await store.getState().settled()
+      const params = store.getState().view!.patch.nodes.find((n) => n.id === 'ed')!.params
+      expect(JSON.stringify(params)).not.toContain('pending:')
+
+      await click(
+        card.querySelector('[aria-label="Disconnect Fabric maker (not made yet)"]')!,
+      )
+      await store.getState().settled()
+      const after = store.getState().view!.patch
+      expect(after.wires.some((w) => w.id === 'w2')).toBe(false)
+      expect(JSON.stringify(after.nodes.find((n) => n.id === 'ed')!.params)).not.toContain(
+        'pending:',
+      )
+      store.getState().undo()
+      await store.getState().settled()
+      expect(store.getState().view!.patch.wires.some((w) => w.id === 'w2')).toBe(true)
+    })
+
+    test('Make original on a single picture from a block that works sets that wire to source and demotes the other explicit source, in one undo step', async () => {
+      const patch: Patch = {
+        ...PENDING_PATCH,
+        wires: [
+          { id: 'w1', from: { node: 'n1' }, to: { node: 'ed' }, role: 'source', order: 0 },
+          { id: 'w2', from: { node: 'gen' }, to: { node: 'ed', port: 'references' }, order: 1 },
+          { id: 'w3', from: { node: 'n2' }, to: { node: 'ed' }, order: 2 },
+        ],
+      }
+      const { container, store } = await mountEditor(patch)
+      const card = container.querySelector('[data-asset-key="pending:w2"]')!
+      await click(card.querySelector('button[title="Make original"]')!)
+      await store.getState().settled()
+      const wires = store.getState().view!.patch.wires
+      const w1 = wires.find((w) => w.id === 'w1')!
+      const w2 = wires.find((w) => w.id === 'w2')!
+      expect(w2.role).toBe('source')
+      expect(w2.to.port).toBe('image')
+      expect(w1.role).toBe('reference')
+      expect(w1.to.port === undefined || w1.to.port === 'references').toBe(true)
+      store.getState().undo()
+      await store.getState().settled()
+      const undone = store.getState().view!.patch.wires
+      expect(undone.find((w) => w.id === 'w1')!.role).toBe('source')
+      expect(undone.find((w) => w.id === 'w2')!.role).toBeUndefined()
+      expect(undone.find((w) => w.id === 'w2')!.to.port).toBe('references')
+    })
+
+    test('a picture from an input block is promoted by image_order alone', async () => {
+      const { container, store } = await mountEditor(PENDING_PATCH)
+      const room = container.querySelector('[data-asset-key="asset:sha256:room"]')!
+      await click(room.querySelector('button[title="Make original"]')!)
+      await store.getState().settled()
+      const wires = store.getState().view!.patch.wires
+      expect(wires.every((w) => w.role === undefined)).toBe(true)
+    })
   })
 })

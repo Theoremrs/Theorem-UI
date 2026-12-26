@@ -31,12 +31,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
-import {
-  Menu,
-  MenuItem,
-  MenuPopup,
-  MenuTrigger,
-} from '@/components/coss/menu'
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/coss/menu'
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -56,9 +51,11 @@ import type {
   NodeStatus,
   OperatorSpec,
   Patch,
+  PatchEdit,
   Wire,
 } from '@/lib/patch/types'
 import { cn } from '@/lib/utils'
+import { doesWork } from './node-state'
 
 export type ConnectedImageAsset = {
   /** Deterministic occurrence key matching `patch_host/models.rs` (`uri` or `${uri}#${count}` or `pending:${wire.id}`). */
@@ -267,11 +264,11 @@ export function resolveConnectedImages(args: {
     const toPort = wire.to.port ?? ''
     const isExplicitSource = Boolean(
       sourcePort &&
-        (toPort === sourcePort.name || (!toPort && wire.role === 'source')),
+      (toPort === sourcePort.name || (!toPort && wire.role === 'source')),
     )
     const isExplicitRef = Boolean(
       refPort &&
-        (toPort === refPort.name || (!toPort && wire.role === 'reference')),
+      (toPort === refPort.name || (!toPort && wire.role === 'reference')),
     )
 
     for (const candidate of candidates) {
@@ -317,7 +314,8 @@ export function resolveConnectedImages(args: {
         candidate.item.body.at === 'ref'
           ? candidate.item.body.uri
           : `inline:${JSON.stringify(candidate.item.body.value)}`
-      uri = candidate.item.body.at === 'ref' ? candidate.item.body.uri : undefined
+      uri =
+        candidate.item.body.at === 'ref' ? candidate.item.body.uri : undefined
       const count = (seenCounts.get(base) ?? 0) + 1
       seenCounts.set(base, count)
       key = count === 1 ? base : `${base}#${count}`
@@ -350,14 +348,17 @@ export function resolveConnectedImages(args: {
   for (const key of stringListParam(node.params?.image_order)) {
     if (!orderIndex.has(key)) orderIndex.set(key, orderIndex.size)
   }
-  const ordered = activeUnsorted
+  // Mirrors the engine: a picture the order does not name keeps the slot it has in the
+  // baseline (a remade picture has a new name); named ones fill the other slots by rank.
+  const named = activeUnsorted
     .filter((entry) => orderIndex.has(entry.key))
     .sort((a, b) => orderIndex.get(a.key)! - orderIndex.get(b.key)!)
-  const rest = activeUnsorted.filter((entry) => !orderIndex.has(entry.key))
-  const active = [...ordered, ...rest].map((entry, idx) => ({
-    ...entry,
-    isOriginal: supportsSource && idx === 0,
-  }))
+  const active = activeUnsorted
+    .map((entry) => (orderIndex.has(entry.key) ? named.shift()! : entry))
+    .map((entry, idx) => ({
+      ...entry,
+      isOriginal: supportsSource && idx === 0,
+    }))
 
   const distinctActiveAssetCount = new Set(
     active.map((entry) => entry.uri ?? entry.key),
@@ -427,7 +428,7 @@ function SortableThumbCard({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: entry.key })
+  } = useSortable({ id: entry.key, disabled: entry.isPending })
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -461,21 +462,31 @@ function SortableThumbCard({
             <ImageIcon aria-hidden="true" className="size-4" />
           </div>
         )}
+        {!entry.isPending && (
+          <button
+            type="button"
+            aria-label={`Reorder ${entry.displayName} (position ${index + 1})`}
+            title="Drag or press Space and arrows to reorder"
+            style={{ WebkitUserSelect: 'none' }}
+            className="nodrag absolute top-0.5 left-0.5 inline-flex size-9 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
         <button
           type="button"
-          aria-label={`Reorder ${entry.displayName} (position ${index + 1})`}
-          title="Drag or press Space and arrows to reorder"
-          style={{ WebkitUserSelect: 'none' }}
-          className="nodrag absolute top-0.5 left-0.5 inline-flex size-9 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical aria-hidden="true" className="size-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label={`Remove ${entry.displayName}`}
-          title={`Remove ${entry.displayName} from this block`}
+          aria-label={
+            entry.isPending
+              ? `Disconnect ${entry.displayName} (not made yet)`
+              : `Remove ${entry.displayName}`
+          }
+          title={
+            entry.isPending
+              ? `Disconnect ${entry.displayName}: it has no picture yet`
+              : `Remove ${entry.displayName} from this block`
+          }
           onClick={onRemove}
           className="nodrag absolute top-0.5 right-0.5 inline-flex size-9 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
         >
@@ -580,13 +591,18 @@ export function ImageRoleEditor({
   const commitOrder = (
     nextActive: ReadonlyArray<ConnectedImageAsset>,
     summary: string,
+    alsoEdits: Array<PatchEdit> = [],
   ) => {
     store.getState().edit([
+      ...alsoEdits,
       {
         edit: 'set_param',
         node_id: node.id,
         name: 'image_order',
-        value: nextActive.map((entry) => entry.key),
+        // A picture not made yet has no name the engine knows: it keeps its own slot.
+        value: nextActive
+          .filter((entry) => !entry.isPending)
+          .map((entry) => entry.key),
       },
     ])
     setAnnouncement(summary)
@@ -607,12 +623,50 @@ export function ImageRoleEditor({
   }
 
   const promoteToOriginal = (index: number) => {
-    if (index <= 0 || index >= active.length) return
+    if (index <= 0 || index >= active.length || !patch) return
+    const entry = active[index]!
     const next = arrayMove(active, index, 0)
-    commitOrder(next, `${active[index]!.displayName} is now Original.`)
+    // A picture another block makes gets a new name each time it is remade, so a place in
+    // image_order alone would be lost: its wire becomes the explicit source too.
+    const source = patch.nodes.find((n) => n.id === entry.sourceNodeId)
+    const remade =
+      entry.itemsInWire === 1 &&
+      (entry.isPending ||
+        (source !== undefined &&
+          doesWork(store.getState().specFor(source.op), patch, source.id)))
+    const sourcePort = spec.inputs.find((p) => !p.many && p.role === 'source')
+    const refPort = spec.inputs.find((p) => p.many && p.role === 'reference')
+    const wireEdits: Array<PatchEdit> = []
+    if (remade && sourcePort) {
+      wireEdits.push({
+        edit: 'set_wire',
+        wire_id: entry.wire.id,
+        role: 'source',
+        to_port: sourcePort.name,
+      })
+      for (const wire of patch.wires)
+        if (
+          wire.to.node === node.id &&
+          wire.id !== entry.wire.id &&
+          (wire.role === 'source' || wire.to.port === sourcePort.name)
+        )
+          wireEdits.push({
+            edit: 'set_wire',
+            wire_id: wire.id,
+            role: 'reference',
+            ...(refPort ? { to_port: refPort.name } : {}),
+          })
+    }
+    commitOrder(next, `${entry.displayName} is now Original.`, wireEdits)
   }
 
   const excludeImage = (entry: ConnectedImageAsset) => {
+    if (entry.isPending) {
+      // Nothing to name yet: the only way to leave it out is to disconnect it.
+      store.getState().edit([{ edit: 'disconnect', wire_id: entry.wire.id }])
+      setAnnouncement(`Disconnected ${entry.displayName}.`)
+      return
+    }
     const currentExcluded = stringListParam(node.params?.excluded_images)
     const nextExcluded = currentExcluded.includes(entry.key)
       ? currentExcluded
@@ -657,9 +711,11 @@ export function ImageRoleEditor({
 
   const setMode = (nextMode: 'combined' | 'batch') => {
     if (nextMode === mode) return
-    store.getState().edit([
-      { edit: 'set_param', node_id: node.id, name: 'mode', value: nextMode },
-    ])
+    store
+      .getState()
+      .edit([
+        { edit: 'set_param', node_id: node.id, name: 'mode', value: nextMode },
+      ])
   }
 
   return (
@@ -758,10 +814,7 @@ export function ImageRoleEditor({
               </Button>
             )}
           </div>
-          <ul
-            aria-label="Excluded images"
-            className="flex flex-col gap-1"
-          >
+          <ul aria-label="Excluded images" className="flex flex-col gap-1">
             {excluded.map((entry) => (
               <li
                 key={entry.key}
