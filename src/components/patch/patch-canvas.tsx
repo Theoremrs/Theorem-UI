@@ -316,6 +316,7 @@ function Canvas({
       if (
         patch &&
         !isInput &&
+        node.op !== 'compare' &&
         doesWork(spec, patch, node.id) &&
         resultItems(status?.[node.id]) &&
         !resultPutAway(node)
@@ -397,6 +398,24 @@ function Canvas({
     opening.current.pending = false
     void flow.fitView(FIT)
   }, [patchId, hasNodes, allMeasured, flow, viewportOwner])
+
+  // Refit the graph cleanly when the canvas pane resizes across breakpoints (e.g. 1440 -> 390)
+  // so nodes and wires stay inside the viewport rather than overflowing off-screen.
+  useEffect(() => {
+    const host = wrapper.current
+    if (!host || typeof ResizeObserver === 'undefined') return
+    let lastWidth = host.clientWidth
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? host.clientWidth
+      if (!nextWidth || Math.abs(nextWidth - lastWidth) < 120) return
+      lastWidth = nextWidth
+      if (flow.getNodes().length > 0) {
+        void flow.fitView({ padding: 0.22, duration: 0 })
+      }
+    })
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [flow])
 
   const edges = useMemo<Array<PatchFlowEdge>>(() => {
     const cards = new Set(

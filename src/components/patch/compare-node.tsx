@@ -188,7 +188,7 @@ export function CompareFace({
   return (
     <div
       data-slot="compare-face"
-      className="nodrag nowheel td-part flex flex-col gap-2.5 px-3 py-2.5"
+      className="nodrag nowheel td-part flex w-full min-w-72 flex-col gap-2.5 px-3 py-2.5"
     >
       <SegmentedControl
         size="sm"
@@ -200,7 +200,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'slider'}
           data-checked={viewMode === 'slider' ? '' : undefined}
-          className="flex-1 gap-1 text-[11px]"
+          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('slider')}
         >
           <SplitSquareHorizontal aria-hidden="true" className="size-3" />
@@ -210,7 +210,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'side_by_side'}
           data-checked={viewMode === 'side_by_side' ? '' : undefined}
-          className="flex-1 gap-1 text-[11px]"
+          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('side_by_side')}
         >
           <Columns2 aria-hidden="true" className="size-3" />
@@ -220,7 +220,7 @@ export function CompareFace({
           role="radio"
           aria-checked={viewMode === 'toggle'}
           data-checked={viewMode === 'toggle' ? '' : undefined}
-          className="flex-1 gap-1 text-[11px]"
+          className="min-h-8 flex-1 gap-1 px-3 text-[11px]"
           onClick={() => setView('toggle')}
         >
           <Layers aria-hidden="true" className="size-3" />
@@ -266,18 +266,21 @@ export function CompareFace({
               {second.label}
             </Badge>
           </div>
-          <Slider
-            min={0}
-            max={100}
-            step={1}
-            value={[splitPct]}
-            onValueChange={(next) => {
-              const value = Array.isArray(next) ? next[0] : next
-              if (typeof value === 'number') setSplitPct(value)
-            }}
-            aria-label="Comparison split position"
-            getAriaValueText={(val) => `${val}% ${first.label}`}
-          />
+          <div className="overflow-visible py-2">
+            <Slider
+              min={0}
+              max={100}
+              step={1}
+              value={[splitPct]}
+              onValueChange={(next) => {
+                const value = Array.isArray(next) ? next[0] : next
+                if (typeof value === 'number') setSplitPct(value)
+              }}
+              aria-label="Comparison split position"
+              getAriaValueText={(val) => `${val}% ${first.label}`}
+              className="[&_[data-slot=slider-thumb]]:size-8"
+            />
+          </div>
         </div>
       ) : viewMode === 'toggle' ? (
         <div className="flex flex-col gap-1.5">
@@ -343,7 +346,7 @@ export function CompareFace({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1.5">
         {candidates.map((candidate) => {
           const active = candidate.index === selectedIndex
           return (
@@ -354,7 +357,7 @@ export function CompareFace({
               variant={active ? 'default' : 'outline'}
               aria-label={`Select ${candidate.label}`}
               aria-pressed={active}
-              className="min-h-6 gap-1 text-[11px]"
+              className="min-h-8 gap-1.5 px-3.5 text-xs"
               onClick={() => selectWinner(candidate.index)}
             >
               {active && <Check aria-hidden="true" className="size-3" />}
@@ -369,7 +372,7 @@ export function CompareFace({
           type="button"
           size="xs"
           variant="outline"
-          className="min-h-7 w-full justify-center gap-1.5 text-xs"
+          className="min-h-8 w-full justify-center gap-1.5 px-3.5 text-xs"
           onClick={() => actions.addAfter(node.id)}
         >
           Continue from selected

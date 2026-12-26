@@ -196,7 +196,7 @@ export function CanvasContextHeader({
       data-slot="canvas-context-header"
       aria-label={`Canvas: ${title || 'Untitled canvas'}`}
       className={cn(
-        'flex shrink-0 flex-col gap-2 border-b border-separator/70 px-3 pt-1 pb-2.5',
+        'mx-1.5 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
         className,
       )}
     >
@@ -242,7 +242,7 @@ export function CanvasContextHeader({
         <section
           data-slot="canvas-context-selection"
           aria-label="Selected block"
-          className="flex flex-col gap-1.5 rounded-md border border-separator/80 bg-sheet/60 p-2"
+          className="flex flex-col gap-1.5 rounded-md border border-separator/80 bg-sheet p-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs font-medium text-ink">
@@ -272,13 +272,13 @@ export function CanvasContextHeader({
                 .join(' · ')}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {singleSelected && (
               <Button
                 type="button"
                 size="xs"
                 variant="default"
-                className="min-h-6 gap-1 text-[11px]"
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
                 onClick={() => void store.getState().run(singleSelected.id)}
               >
                 <Play aria-hidden="true" className="size-3" />
@@ -290,7 +290,7 @@ export function CanvasContextHeader({
                 type="button"
                 size="xs"
                 variant="outline"
-                className="min-h-6 gap-1 text-[11px]"
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
                 onClick={() => tools.openInspector?.(singleSelected.id)}
               >
                 <SlidersHorizontal aria-hidden="true" className="size-3" />
@@ -303,7 +303,7 @@ export function CanvasContextHeader({
                 size="xs"
                 variant="outline"
                 aria-pressed={singleSelected.disabled === true}
-                className="min-h-6 gap-1 text-[11px]"
+                className="min-h-8 gap-1.5 px-3.5 text-[11px]"
                 onClick={() =>
                   store.getState().edit([
                     {
@@ -324,7 +324,7 @@ export function CanvasContextHeader({
         <section
           data-slot="canvas-context-active-run"
           aria-label="Active block run"
-          className="flex items-center justify-between gap-2 rounded-md border border-separator/80 bg-sheet/60 px-2 py-1.5"
+          className="flex items-center justify-between gap-2 rounded-md border border-separator/80 bg-sheet px-2.5 py-2"
         >
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-xs font-medium text-ink">
@@ -343,7 +343,7 @@ export function CanvasContextHeader({
               type="button"
               size="xs"
               variant="outline"
-              className="min-h-6 shrink-0 gap-1 text-[11px]"
+              className="min-h-8 shrink-0 gap-1.5 px-3.5 text-[11px]"
               onClick={() => tools.focusNode?.(activeRunNodeId)}
             >
               <Crosshair aria-hidden="true" className="size-3" />
@@ -359,7 +359,7 @@ export function CanvasContextHeader({
           size="xs"
           variant="outline"
           disabled={!tools}
-          className="min-h-6 gap-1 text-[11px]"
+          className="min-h-8 gap-1.5 px-3.5 text-[11px]"
           onClick={() => tools?.openNodeList()}
         >
           <Plus aria-hidden="true" className="size-3" />
@@ -370,7 +370,7 @@ export function CanvasContextHeader({
             type="button"
             size="xs"
             variant="default"
-            className="min-h-6 gap-1 text-[11px]"
+            className="min-h-8 gap-1.5 px-3.5 text-[11px]"
             onClick={stopAll}
           >
             <Square aria-hidden="true" className="size-3" />
@@ -387,7 +387,7 @@ export function CanvasContextHeader({
                 ? 'Run every block on this canvas that is out of date.'
                 : 'Add a block that does work before running.'
             }
-            className="min-h-6 gap-1 text-[11px]"
+            className="min-h-8 gap-1.5 px-3.5 text-[11px]"
             onClick={() => void runAll()}
           >
             <Play aria-hidden="true" className="size-3" />
@@ -404,7 +404,7 @@ export function CanvasContextHeader({
                 variant="ghost"
                 aria-label="More canvas actions"
                 title="More canvas actions"
-                className="ms-auto min-h-6 min-w-6"
+                className="ms-auto min-h-8 min-w-8"
               />
             }
           >

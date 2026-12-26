@@ -60,7 +60,7 @@ export function PatchSurface({
   return (
     <div
       data-slot="patch-surface"
-      className="patch-network relative h-full w-full"
+      className="patch-network relative h-full w-full overflow-hidden"
     >
       {loaded ? (
         <PatchCanvas store={store} handle={canvas} />

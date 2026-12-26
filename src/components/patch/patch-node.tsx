@@ -123,7 +123,7 @@ export function AddAfter({ nodeId }: { nodeId: string }) {
       aria-label="Do something with this"
       title="Do something with this"
       onClick={() => actions.addAfter(nodeId)}
-      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-6 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
+      className="nodrag absolute -end-3 -bottom-3 z-10 hidden size-8 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted group-hover/node:flex hover:border-focus hover:text-ink focus-visible:flex"
     >
       <Plus aria-hidden="true" className="size-3" />
     </button>
@@ -210,7 +210,7 @@ export function EdgeSockets({
             className={cn(
               'pointer-events-none absolute top-0 -translate-y-1/2 rounded-sm bg-raised/95 px-1 text-[10.5px] leading-4 tabular-nums whitespace-nowrap text-ink-muted transition-opacity',
               side === 'in' ? 'end-2.5' : 'start-2.5',
-              named ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-100',
+              named ? 'opacity-100' : 'opacity-0',
             )}
           >
             {port.title || humanize(port.name)}
@@ -289,7 +289,7 @@ export function NameUnder({
         <button
           type="button"
           title="Double-click to rename"
-          className="td-name nodrag"
+          className="td-name nodrag inline-flex min-h-8 items-center py-1"
           onDoubleClick={(event) => {
             event.stopPropagation()
             setRenaming(true)
@@ -676,6 +676,7 @@ function StepFace({
       data-slot="patch-node"
       data-node-id={nodeId}
       data-face="transformer"
+      data-op={node.op}
       data-family={family}
       data-zoom-tier={zoomTier}
       data-selected={selected || undefined}
@@ -708,14 +709,29 @@ function StepFace({
           the edge so it is not mistaken for the socket there. */}
       <div className="td-body" style={{ minHeight: body }}>
         <div className="td-text">
-          <StateMark mark={look.mark} />
+          <StateMark
+            mark={
+              isCompare && (look.mark === 'stale' || look.mark === 'empty')
+                ? 'done'
+                : look.mark
+            }
+          />
           <span className="td-title" title={about || undefined}>
             {title}
           </span>
-          <NameUnder node={node} title={title} mark={look.mark} inside />
+          <NameUnder
+            node={node}
+            title={title}
+            mark={
+              isCompare && (look.mark === 'stale' || look.mark === 'empty')
+                ? 'done'
+                : look.mark
+            }
+            inside
+          />
         </div>
         <div className="td-flags">
-          {actions && works && resultPutAway(node) && resultItems(status) && (
+          {actions && works && !isCompare && resultPutAway(node) && resultItems(status) && (
             // Only while the card is away: the way to get it back.
             <button
               type="button"
@@ -733,6 +749,7 @@ function StepFace({
           )}
         </div>
         {works &&
+          !isCompare &&
           (running ? (
             <button
               type="button"
@@ -922,7 +939,7 @@ function StepFace({
         side="in"
         ports={inputs}
         idFor={inHandle}
-        named={wiring || open}
+        named={wiring}
         offsetForUniversal
         quiet={(port) =>
           !wiring && !open && !wiredInto.has(inHandle(port.name))
@@ -933,7 +950,7 @@ function StepFace({
         side="out"
         ports={outputs}
         idFor={outHandle}
-        named={open && outputs.length > 1}
+        named={wiring && outputs.length > 1}
         band={body}
       />
       {outputs.length > 0 && <AddAfter nodeId={nodeId} />}

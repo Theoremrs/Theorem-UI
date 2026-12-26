@@ -159,7 +159,7 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
           <button
             type="button"
             onClick={() => void store.getState().run(ownerId)}
-            className="nodrag rounded px-1 text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            className="nodrag inline-flex min-h-8 items-center rounded px-3.5 text-ink-muted underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           >
             Update
           </button>
@@ -172,18 +172,18 @@ function ResultNodeView({ data, selected }: NodeProps<ResultFlowNode>) {
             aria-label="Keep a copy"
             title="Keep a copy as an input"
             onClick={() => actions.keep(ownerId, everything)}
-            className="nodrag flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
+            className="nodrag flex size-7 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
           >
-            <Copy aria-hidden="true" className="size-3" />
+            <Copy aria-hidden="true" className="size-3.5" />
           </button>
           <button
             type="button"
             aria-label="Put away"
             title="Put this away. The block keeps it and can show it again."
             onClick={() => actions.putResultAway(ownerId)}
-            className="nodrag flex size-5 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
+            className="nodrag flex size-7 items-center justify-center rounded-md border border-separator bg-raised text-ink-muted hover:text-ink"
           >
-            <X aria-hidden="true" className="size-3" />
+            <X aria-hidden="true" className="size-3.5" />
           </button>
         </div>
       )}

@@ -324,11 +324,12 @@ try {
   const approvalText = await approval.innerText()
   const editTextBeforeApprove = await editBlock.innerText()
   check(
-    'Run renders inline approval quote without operation_not_running or external refusal',
+    'Run renders humanized inline approval quote without raw hashes or operation_not_running',
     !editTextBeforeApprove.includes('operation_not_running') &&
       !/approve it there/i.test(editTextBeforeApprove) &&
+      !/asset:sha256:[0-9a-f]{20,}/i.test(approvalText) &&
       /Approve and run/i.test(approvalText),
-    approvalText.replace(/\s+/g, ' ').slice(0, 200),
+    approvalText.replace(/\s+/g, ' ').slice(0, 220),
   )
   await shot(page, '03-inline-approval')
 
@@ -467,7 +468,50 @@ try {
   )
   await shot(page, '04-completed-result-and-compare')
 
-  // 11. Optional Better Design rendered DOM spacing captures at 1440, 1728, and 390.
+  // 11. Reload page at desktop 1440x900 and verify full persistence (3 photos + roles,
+  // Qwen Image 3, Compare, rendered output) before resizing down to mobile 390px for captures.
+  await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
+  await page
+    .locator('[data-slot="image-role-editor"]')
+    .first()
+    .waitFor({ timeout: 30_000 })
+  await settle(page, 1500)
+  const reloadedRoleItems = await page
+    .locator('[data-slot="image-role-item"]')
+    .count()
+  const reloadedSource = await page
+    .locator('[data-slot="image-role-item"][data-role="source"]')
+    .first()
+    .innerText()
+  const reloadedModelTrigger = await page
+    .locator('[data-slot="media-model-trigger"]')
+    .first()
+    .innerText()
+  const reloadedCompare = await page
+    .locator('[data-slot="compare-face"]')
+    .count()
+  const reloadedImages = await page
+    .locator('[data-slot="result-node"] img')
+    .evaluateAll((imgs) => imgs.filter((img) => img.complete && img.naturalWidth > 0).length)
+  check(
+    'reload preserves 3 photo roles, Qwen Image 3 model, Compare block, and rendered output',
+    reloadedRoleItems === 3 &&
+      reloadedSource.includes('Main outdoor photo') &&
+      /Qwen Image 3/i.test(reloadedModelTrigger) &&
+      reloadedCompare >= 1 &&
+      reloadedImages >= 1,
+    `roles=${reloadedRoleItems} source=${JSON.stringify(reloadedSource.trim())} model=${JSON.stringify(reloadedModelTrigger.trim())} compare=${reloadedCompare} imgs=${reloadedImages}`,
+  )
+  const providerOutbound = [...turnedAway].filter(
+    (host) => !/^(releases\.astral\.sh|github\.com)(:\d+)?$/i.test(host),
+  )
+  check(
+    'zero external image/model provider requests left loopback',
+    providerOutbound.length === 0,
+    providerOutbound.join(', '),
+  )
+
+  // 12. Optional Better Design rendered DOM spacing captures at 1440, 1728, and 390.
   // Evaluates the capture geometry in-page without outbound browser requests (keeping
   // `no request leaves 127.0.0.1` strictly true), then uploads the state from Node when
   // an uploadUrl is present in the downloaded capture script.
@@ -516,48 +560,6 @@ try {
       JSON.stringify(captures, null, 2),
     )
   }
-
-  // 12. Reload page and verify full persistence (3 photos + roles, Qwen Image 3, Compare, rendered output).
-  await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })
-  await page
-    .locator('[data-slot="image-role-editor"]')
-    .first()
-    .waitFor({ timeout: 30_000 })
-  await settle(page, 1500)
-  const reloadedRoleItems = await page
-    .locator('[data-slot="image-role-item"]')
-    .count()
-  const reloadedSource = await page
-    .locator('[data-slot="image-role-item"][data-role="source"]')
-    .first()
-    .innerText()
-  const reloadedModelTrigger = await page
-    .locator('[data-slot="media-model-trigger"]')
-    .first()
-    .innerText()
-  const reloadedCompare = await page
-    .locator('[data-slot="compare-face"]')
-    .count()
-  const reloadedImages = await page
-    .locator('[data-slot="result-node"] img')
-    .evaluateAll((imgs) => imgs.filter((img) => img.complete && img.naturalWidth > 0).length)
-  check(
-    'reload preserves 3 photo roles, Qwen Image 3 model, Compare block, and rendered output',
-    reloadedRoleItems === 3 &&
-      reloadedSource.includes('Main outdoor photo') &&
-      /Qwen Image 3/i.test(reloadedModelTrigger) &&
-      reloadedCompare >= 1 &&
-      reloadedImages >= 1,
-    `roles=${reloadedRoleItems} source=${JSON.stringify(reloadedSource.trim())} model=${JSON.stringify(reloadedModelTrigger.trim())} compare=${reloadedCompare} imgs=${reloadedImages}`,
-  )
-  const providerOutbound = [...turnedAway].filter(
-    (host) => !/^(releases\.astral\.sh|github\.com)(:\d+)?$/i.test(host),
-  )
-  check(
-    'zero external image/model provider requests left loopback',
-    providerOutbound.length === 0,
-    providerOutbound.join(', '),
-  )
 
   // 13. Optionally run test/acceptance/canvas-live.mjs asynchronously against this exact
   // running stack (using async spawn so this process's stand-in HTTP provider stays responsive).

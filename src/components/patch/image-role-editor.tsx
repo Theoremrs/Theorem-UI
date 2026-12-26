@@ -209,7 +209,7 @@ function SortableThumbCard({
       data-role={entry.isOriginal ? 'source' : 'reference'}
       data-wire-id={entry.wire.id}
       className={cn(
-        'group/thumb relative flex w-24 shrink-0 flex-col gap-1 rounded-md border border-separator bg-sheet p-1',
+        'group/thumb relative flex w-28 shrink-0 flex-col gap-1 rounded-md border border-separator bg-sheet p-1',
         entry.isOriginal && 'border-focus/80',
         isDragging && 'z-20 scale-[1.03] shadow-md',
       )}
@@ -231,20 +231,20 @@ function SortableThumbCard({
           type="button"
           aria-label={`Reorder ${entry.sourceName} (position ${index + 1})`}
           title="Drag or press Space and arrows to reorder"
-          className="nodrag absolute top-0.5 left-0.5 inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
+          className="nodrag absolute top-0.5 left-0.5 inline-flex size-8 cursor-grab touch-none items-center justify-center rounded-sm bg-raised/90 text-ink-muted select-none hover:text-ink focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing"
           {...attributes}
           {...listeners}
         >
-          <GripVertical aria-hidden="true" className="size-3" />
+          <GripVertical aria-hidden="true" className="size-3.5" />
         </button>
         <button
           type="button"
           aria-label={`Disconnect ${entry.sourceName}`}
           title={`Remove ${entry.sourceName}`}
           onClick={onRemove}
-          className="nodrag absolute top-0.5 right-0.5 inline-flex size-6 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
+          className="nodrag absolute top-0.5 right-0.5 inline-flex size-8 items-center justify-center rounded-sm bg-raised/90 text-ink-muted hover:bg-destructive hover:text-white focus-visible:outline-2 focus-visible:outline-focus"
         >
-          <X aria-hidden="true" className="size-3" />
+          <X aria-hidden="true" className="size-3.5" />
         </button>
       </div>
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -266,7 +266,7 @@ function SortableThumbCard({
             aria-label={`Make ${entry.sourceName} the original`}
             title="Make original"
             onClick={onPromote}
-            className="h-6 justify-start gap-1 px-1 text-[10px] text-ink-muted hover:text-ink"
+            className="min-h-8 w-full justify-start gap-1 px-3 text-[10.5px] text-ink-muted hover:text-ink"
           >
             <ArrowUpLeft aria-hidden="true" className="size-3" />
             Make original
@@ -457,7 +457,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'combined'}
               data-checked={mode === 'combined' ? '' : undefined}
-              className="flex-1 text-[11px]"
+              className="min-h-8 flex-1 px-3.5 text-[11px]"
               onClick={() => setMode('combined')}
             >
               Combine together
@@ -466,7 +466,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'batch'}
               data-checked={mode === 'batch' ? '' : undefined}
-              className="flex-1 text-[11px]"
+              className="min-h-8 flex-1 px-3.5 text-[11px]"
               onClick={() => setMode('batch')}
             >
               Edit independently

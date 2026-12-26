@@ -26,7 +26,9 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
-import { usePatchStore } from '@/lib/patch/store'
+import { itemsOf } from '@/lib/patch/kinds'
+import { nodeName } from '@/lib/patch/look'
+import { usePatch, usePatchStore } from '@/lib/patch/store'
 import type { PendingProgramRun } from '@/lib/patch/types'
 import {
   cancelRun,
@@ -91,6 +93,8 @@ export function NodeProgramApproval({
   pending: PendingProgramRun
 }) {
   const store = usePatchStore()
+  const patch = usePatch((state) => state.view?.patch)
+  const statusMap = usePatch((state) => state.view?.status)
   const client = useQueryClient()
   const [startedRunId, setStartedRunId] = useState<string | undefined>()
   const [grantOpen, setGrantOpen] = useState(false)
@@ -254,6 +258,71 @@ export function NodeProgramApproval({
         ? 'info'
         : 'default'
 
+  const humanizedEffects = useMemo(() => {
+    const uriToLabel = new Map<string, string>()
+    let sourceLabel: string | undefined
+    if (patch) {
+      const incoming = patch.wires
+        .filter((w) => w.to.node === patchNodeId)
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+      for (const wire of incoming) {
+        const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
+        if (!fromNode) continue
+        const spec = store.getState().specFor(fromNode.op)
+        const label = nodeName(patch, fromNode, spec?.title ?? fromNode.op)
+        if (
+          !sourceLabel &&
+          (wire.role === 'source' || wire.to.port === 'image')
+        ) {
+          sourceLabel = label
+        }
+        const outItems = Object.values(
+          statusMap?.[fromNode.id]?.outputs ?? {},
+        ).flat()
+        const allItems = [...outItems, ...itemsOf(fromNode.params?.items)]
+        for (const item of allItems) {
+          if (item.body.at === 'ref' && item.body.uri) {
+            uriToLabel.set(item.body.uri, label)
+          }
+        }
+      }
+      if (!sourceLabel && incoming.length > 0) {
+        const firstFrom = patch.nodes.find(
+          (n) => n.id === incoming[0]!.from.node,
+        )
+        if (firstFrom) {
+          const spec = store.getState().specFor(firstFrom.op)
+          sourceLabel = nodeName(patch, firstFrom, spec?.title ?? firstFrom.op)
+        }
+      }
+    }
+    const shortAsset = (id: string) =>
+      id.startsWith('asset:sha256:') ? `image …${id.slice(-6)}` : id
+
+    return pending.effects.map((quote) => ({
+      ...quote,
+      inputs: quote.inputs.map((input) => {
+        if (input.assetId) {
+          const named = uriToLabel.get(input.assetId)
+          return {
+            ...input,
+            assetId: named ?? shortAsset(input.assetId),
+          }
+        }
+        if (
+          (input.fromNode === 'source-image' || input.role === 'source') &&
+          sourceLabel
+        ) {
+          return {
+            ...input,
+            fromNode: sourceLabel,
+          }
+        }
+        return input
+      }),
+    }))
+  }, [patch, patchNodeId, pending.effects, statusMap, store])
+
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
   }
@@ -310,7 +379,7 @@ export function NodeProgramApproval({
         <AlertDescription className="gap-2 text-[11px] leading-snug text-ink-muted">
           {(awaiting || (live && !result.data?.outputs.length)) && (
             <EffectQuotes
-              quotes={pending.effects}
+              quotes={humanizedEffects}
               quoted={
                 saved.data && saved.data.content_id === pending.programId
                   ? { program: saved.data.program }
@@ -324,7 +393,7 @@ export function NodeProgramApproval({
               <Button
                 type="button"
                 size="xs"
-                className="min-h-7"
+                className="min-h-8 px-3.5"
                 disabled={
                   !pending.proposalId ||
                   approve.isPending ||
@@ -342,7 +411,7 @@ export function NodeProgramApproval({
                         type="button"
                         size="xs"
                         variant="outline"
-                        className="min-h-7 gap-1"
+                        className="min-h-8 gap-1 px-3.5"
                         disabled={approve.isPending || grantAndRun.isPending}
                       />
                     }

@@ -11,7 +11,7 @@ import type { WireDraft } from './world-gestures'
 type ViewName = 'plan' | 'home' | 'front' | 'side' | 'projection'
 
 const button =
-  'rounded px-1.5 py-0.5 text-[11px] leading-4 text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-selected aria-pressed:text-ink'
+  'inline-flex min-h-7 items-center justify-center rounded px-3.5 text-[11px] leading-4 text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-pressed:bg-selected aria-pressed:text-ink'
 
 export function WorldViewControls({
   camera,
@@ -30,14 +30,17 @@ export function WorldViewControls({
     ['side', 'Side', 'Side view', side],
   ]
   return (
-    // The sheet's Layout button stands in the canvas's top-right corner: the row keeps
-    // to its left on desktop and hides on narrow mobile widths so it never overlaps mobile nav icons.
-    <Panel position="top-right" style={{ marginRight: 56 }} className="hidden sm:block">
+    // Keep well clear of top-right shell icons at all desktop widths and hide on narrow mobile (< 640px).
+    <Panel
+      position="top-right"
+      style={{ marginRight: 72 }}
+      className="max-sm:!hidden"
+    >
       <div
         role="toolbar"
         aria-label="View"
         data-slot="world-view-controls"
-        className="td-chrome flex items-center gap-0.5 rounded-md border border-separator bg-raised/90 p-0.5 backdrop-blur-xs"
+        className="td-chrome flex items-center gap-1 rounded-md border border-separator bg-raised/95 p-1 backdrop-blur-xs"
       >
         {views.map(([name, label, full, pressed]) => (
           <button
@@ -52,7 +55,7 @@ export function WorldViewControls({
             {label}
           </button>
         ))}
-        <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-separator" />
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-separator" />
         <button
           type="button"
           data-cdf-role="primary-action"

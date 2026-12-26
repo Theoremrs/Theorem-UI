@@ -74,7 +74,7 @@ export function SelectionToolbar({
   return (
     <div
       data-slot="selection-toolbar"
-      className="td-chrome pointer-events-auto absolute top-14 left-1/2 z-30 max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto sm:top-3"
+      className="td-chrome pointer-events-auto absolute top-14 left-1/2 z-30 max-w-[calc(100%-1rem)] -translate-x-1/2 overflow-x-auto sm:top-3 sm:left-3 sm:translate-x-0"
     >
       <Toolbar
         aria-label="Selected block actions"
@@ -88,7 +88,7 @@ export function SelectionToolbar({
                   type="button"
                   size="xs"
                   variant="default"
-                  className="min-h-7 gap-1 text-xs"
+                  className="min-h-8 gap-1.5 px-3.5 text-xs"
                   onClick={() => runSelected('none')}
                 />
               }
@@ -107,7 +107,7 @@ export function SelectionToolbar({
                   size="xs"
                   variant="ghost"
                   aria-label="Rerun"
-                  className="min-h-7 gap-1 text-xs"
+                  className="min-h-8 gap-1.5 px-3.5 text-xs"
                   onClick={() => runSelected('target')}
                 />
               }
@@ -131,7 +131,7 @@ export function SelectionToolbar({
                   variant={bypassed ? 'secondary' : 'ghost'}
                   aria-pressed={bypassed}
                   aria-keyshortcuts="B"
-                  className="min-h-7 gap-1 text-xs"
+                  className="min-h-8 gap-1.5 px-3.5 text-xs"
                   onClick={toggleBypass}
                 />
               }
@@ -150,7 +150,7 @@ export function SelectionToolbar({
                   size="xs"
                   variant="ghost"
                   aria-keyshortcuts="Meta+D"
-                  className="min-h-7 gap-1 text-xs"
+                  className="min-h-8 gap-1.5 px-3.5 text-xs"
                   onClick={onDuplicate}
                 />
               }
@@ -169,7 +169,7 @@ export function SelectionToolbar({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    className="min-h-7 gap-1 text-xs"
+                    className="min-h-8 gap-1.5 px-3.5 text-xs"
                     onClick={onBranchOutput}
                   />
                 }
@@ -189,7 +189,7 @@ export function SelectionToolbar({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    className="min-h-7 gap-1 text-xs"
+                    className="min-h-8 gap-1.5 px-3.5 text-xs"
                     onClick={onCombineOrCompare}
                   />
                 }
@@ -213,7 +213,7 @@ export function SelectionToolbar({
                 size="xs"
                 variant={inspectorOpen ? 'secondary' : 'ghost'}
                 aria-pressed={inspectorOpen}
-                className="min-h-7 gap-1 text-xs"
+                className="min-h-8 gap-1.5 px-3.5 text-xs"
                 onClick={onToggleInspector}
               >
                 <SlidersHorizontal aria-hidden="true" className="size-3.5" />

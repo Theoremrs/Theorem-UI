@@ -259,6 +259,11 @@
   min-width: 256px;
   max-width: 352px;
 }
+.patch-network .td-tile[data-op='compare'] {
+  width: 328px;
+  min-width: 328px;
+  max-width: 360px;
+}
 .patch-network .td-tile[data-face='transformer'] > .td-part {
   contain: inline-size;
 }
@@ -373,11 +378,11 @@
   gap: 2px;
 }
 
-/* A flag: a small square on the tile that is either on or off. */
+/* A flag: a small square on the tile that is either on or off (32px so >= 24px under 0.8x zoom). */
 .patch-network .td-flag {
   display: flex;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
