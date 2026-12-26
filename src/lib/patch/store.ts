@@ -1155,7 +1155,22 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           }
           return run.run_id
         } catch (error) {
-          if (current(opened)) set({ error: describe(error) })
+          if (!current(opened)) return undefined
+          // A run the host refuses (too many pictures for the model, say) says why on
+          // the block it was asked for, not only in the notice at the foot of the canvas.
+          if (error instanceof PatchRefused)
+            set((state) => ({
+              lastRun: {
+                ...state.lastRun,
+                [nodeId]: {
+                  node_id: nodeId,
+                  state: 'failed',
+                  message: error.message,
+                  elapsed_ms: 0,
+                },
+              },
+            }))
+          set({ error: describe(error) })
           return undefined
         }
       },

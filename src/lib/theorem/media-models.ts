@@ -56,7 +56,8 @@ export const SHIPPED_MEDIA_MODELS: ReadonlyArray<MediaModelCatalogEntry> = [
     configured: true,
     supportsGeneration: true,
     supportsEditing: true,
-    maxReferences: 4,
+    // The engine's limit counts the original too (source + 2 more).
+    maxReferences: 3,
     supportedAspectRatios: ['1:1', '4:3', '3:4', '16:9', '9:16'],
     supportsMatchOriginal: true,
     supportedResolutions: ['1K'],

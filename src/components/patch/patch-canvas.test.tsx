@@ -52,10 +52,16 @@ const SEED: Patch = {
   ],
 }
 
-async function mount(before?: (store: PatchStore) => void) {
+async function mount(
+  before?: (store: PatchStore) => void,
+  wrap?: (send: ReturnType<typeof createLocalHost>['send']) => ReturnType<typeof createLocalHost>['send'],
+) {
   const host = createLocalHost({ delayMs: 0 })
   host.seed(SEED)
-  const store = createPatchStore({ send: host.send, pollMs: 0 })
+  const store = createPatchStore({
+    send: wrap ? wrap(host.send) : host.send,
+    pollMs: 0,
+  })
   stores.push(store)
   await store.getState().load('c1')
   await store.getState().loadCatalog()
@@ -721,6 +727,59 @@ describe('patch canvas', () => {
         const now = viewportOf()
         return now && (now.x !== lost.x || now.y !== lost.y)
       })
+    })
+  })
+
+  describe('U9: a refused combined edit', () => {
+    const TOO_MANY =
+      'This model takes at most 3 pictures including the original; 4 are connected.'
+    test('the refusal the host gives for a run is written on the block that was asked', async () => {
+      const { store, nodeEl } = await mount(undefined, (send) => async (request) =>
+        request.action === 'run'
+          ? { result: 'refused', code: 'invalid_input', message: TOO_MANY }
+          : send(request),
+      )
+      await act(async () => {
+        await store.getState().run('g')
+      })
+      const tile = await waitFor(() => nodeEl('g'))
+      await waitFor(() => tile.textContent.includes(TOO_MANY))
+      expect(tile.querySelector('[role="alert"]')?.textContent).toContain(TOO_MANY)
+    })
+
+    test('a run that settles failed with that message shows it on the block too', async () => {
+      const { store, nodeEl } = await mount(undefined, (send) => async (request) =>
+        request.action === 'run'
+          ? {
+              result: 'run',
+              run: {
+                run_id: 'r1',
+                patch_id: 'c1',
+                done: true,
+                last_seq: 1,
+                events: [
+                  {
+                    seq: 1,
+                    node_id: 'g',
+                    phase: 'failed',
+                    settled: {
+                      node_id: 'g',
+                      state: 'failed',
+                      message: TOO_MANY,
+                      elapsed_ms: 1,
+                    },
+                  },
+                ],
+              },
+            }
+          : send(request),
+      )
+      await act(async () => {
+        await store.getState().run('g')
+      })
+      const tile = await waitFor(() => nodeEl('g'))
+      await waitFor(() => tile.querySelector('[role="alert"]'))
+      expect(tile.querySelector('[role="alert"]')?.textContent).toContain(TOO_MANY)
     })
   })
 })
