@@ -1454,10 +1454,11 @@ try {
     watched.on('response', async (response) => {
       const request = response.request()
       if (request.method() !== 'POST' || !request.url().includes('/tools/patch/call')) return
-      if (!request.postData()?.includes('"action":"run"')) return
+      if (!/"action":"run(_status)?"/.test(request.postData() ?? '')) return
       const text = await response.text().catch(() => '')
-      const found = [...text.matchAll(/"granted":\s*(true|false)/g)].map((m) => m[1])
-      if (found.length) wireLog.push({ type: 'granted', value: found })
+      const found = [...text.matchAll(/"granted\\?":\s*(true|false)/g)].map((m) => m[1])
+      const asks = (text.match(/awaiting_approval/g) ?? []).length
+      if (found.length || asks) wireLog.push({ type: 'granted', value: found, awaiting: asks })
     })
     return watched.on('request', (request) => {
       if (request.method() !== 'POST') return
