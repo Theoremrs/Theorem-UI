@@ -61,6 +61,8 @@ export type PatchState = {
   lastRun: Record<string, NodeRun>
   /** Custody-governed media program runs pending approval, active, or parked per patch node. */
   pendingPrograms: Record<string, PendingProgramRun>
+  /** Why a finished run's picture could not be filed on its block, by node. */
+  adoptErrors: Record<string, string>
   /** Up to 8 recent output snapshots per node across runs/model switches. */
   outputHistory: Record<string, Array<OutputHistoryEntry>>
   undoStack: Array<Action>
@@ -82,7 +84,15 @@ export type PatchState = {
     nodeId: string,
     pending: PendingProgramRun | undefined,
   ) => void
-  /** Adopt a finished `program_run` back into the patch node's output cache and continue downstream. */
+  /**
+   * Give up a pending run that finished without a picture: forget it and say so.
+   * Nothing is left to collect.
+   */
+  abandonProgramRun: (nodeId: string, message: string) => void
+  /**
+   * Adopt a finished `program_run` back into the patch node's output cache and continue
+   * downstream. Asking again for a run already being adopted returns that same promise.
+   */
   adoptProgramRun: (
     nodeId: string,
     programRunId: string,
@@ -149,6 +159,9 @@ function appendHistory(
     [nodeId]: [entry, ...existing].slice(0, MAX_HISTORY_PER_NODE),
   }
 }
+
+const without = <T>(record: Record<string, T>, key: string) =>
+  Object.fromEntries(Object.entries(record).filter(([id]) => id !== key))
 
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
@@ -363,6 +376,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
   const current = (opened: number) => !disposed && opened === generation
   const idleWaiters: Array<() => void> = []
   let runOrder = 0
+  const adoptions = new Map<string, Promise<PatchView | undefined>>()
   const runInputs = new Map<string, { view: PatchView; order: number }>()
   const latestSettlement = new Map<string, number>()
   const streamed = new Map<
@@ -650,7 +664,10 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               : {}),
           }
           pendingChanged = true
-        } else if (produced(settled.state) && pendingPrograms[settled.node_id]) {
+        } else if (
+          produced(settled.state) &&
+          pendingPrograms[settled.node_id]
+        ) {
           delete pendingPrograms[settled.node_id]
           pendingChanged = true
         }
@@ -670,9 +687,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           })
           const items = outputItemsFrom(settled.outputs)
           if (items.length > 0 && settled.state === 'done') {
-            const node = view?.patch.nodes.find(
-              (n) => n.id === settled.node_id,
-            )
+            const node = view?.patch.nodes.find((n) => n.id === settled.node_id)
             const modelId =
               typeof node?.params?.model === 'string'
                 ? node.params.model
@@ -922,6 +937,77 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       void pump()
     }
 
+    async function adoptRun(
+      nodeId: string,
+      programRunId: string,
+      programNodeId: string | undefined,
+    ): Promise<PatchView | undefined> {
+      const opened = generation
+      const { patchId } = get()
+      if (!patchId || disposed || get().loading) return undefined
+      const continuationTargetId =
+        get().pendingPrograms[nodeId]?.continuationTargetId
+      try {
+        await get().waitForSave()
+        if (!current(opened)) return undefined
+        const view = answerOf(
+          await canvasTransport({
+            action: 'adopt_program_run',
+            patch_id: patchId,
+            node_id: nodeId,
+            program_run_id: programRunId,
+            ...(programNodeId ? { program_node_id: programNodeId } : {}),
+          }),
+          'patch',
+        ).view
+        if (!current(opened)) return undefined
+        const nextPending = { ...get().pendingPrograms }
+        delete nextPending[nodeId]
+        writePersistedPendingPrograms(patchId, view.revision, nextPending)
+        const nextLastRun = { ...get().lastRun }
+        delete nextLastRun[nodeId]
+        const adoptedItems = outputItemsFrom(view.status[nodeId]?.outputs)
+        const node = view.patch.nodes.find((n) => n.id === nodeId)
+        const modelId =
+          typeof node?.params?.model === 'string'
+            ? node.params.model
+            : undefined
+        const outputHistory = appendHistory(
+          get().outputHistory,
+          nodeId,
+          adoptedItems,
+          modelId,
+        )
+        set({
+          pendingPrograms: nextPending,
+          lastRun: nextLastRun,
+          outputHistory,
+          adoptErrors: without(get().adoptErrors, nodeId),
+          error: undefined,
+        })
+        adopt(view, 'write')
+        if (
+          // Only a picture that matches the block as it is now moves the chain on.
+          view.status[nodeId]?.freshness === 'current' &&
+          continuationTargetId &&
+          continuationTargetId !== nodeId &&
+          view.patch.nodes.some(
+            (candidate) => candidate.id === continuationTargetId,
+          )
+        ) {
+          void get().run(continuationTargetId, 'none')
+        }
+        return view
+      } catch (error) {
+        if (current(opened))
+          set({
+            error: describe(error),
+            adoptErrors: { ...get().adoptErrors, [nodeId]: describe(error) },
+          })
+        return undefined
+      }
+    }
+
     return {
       pending: [],
       catalog: [],
@@ -929,6 +1015,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       running: {},
       lastRun: {},
       pendingPrograms: {},
+      adoptErrors: {},
       outputHistory: {},
       undoStack: [],
       redoStack: [],
@@ -957,6 +1044,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               redoStack: [],
               lastRun: {},
               pendingPrograms: {},
+              adoptErrors: {},
               outputHistory: {},
             })
             return connect(opened)
@@ -1137,67 +1225,28 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
           get().confirmed?.revision,
           next,
         )
-        set({ pendingPrograms: next })
+        set({
+          pendingPrograms: next,
+          ...(pending
+            ? {}
+            : { adoptErrors: without(get().adoptErrors, nodeId) }),
+        })
       },
 
-      async adoptProgramRun(nodeId, programRunId, programNodeId) {
-        const opened = generation
-        const { patchId } = get()
-        if (!patchId || disposed || get().loading) return undefined
-        const continuationTargetId =
-          get().pendingPrograms[nodeId]?.continuationTargetId
-        try {
-          await get().waitForSave()
-          if (!current(opened)) return undefined
-          const view = answerOf(
-            await canvasTransport({
-              action: 'adopt_program_run',
-              patch_id: patchId,
-              node_id: nodeId,
-              program_run_id: programRunId,
-              ...(programNodeId ? { program_node_id: programNodeId } : {}),
-            }),
-            'patch',
-          ).view
-          if (!current(opened)) return undefined
-          const nextPending = { ...get().pendingPrograms }
-          delete nextPending[nodeId]
-          writePersistedPendingPrograms(patchId, view.revision, nextPending)
-          const nextLastRun = { ...get().lastRun }
-          delete nextLastRun[nodeId]
-          const adoptedItems = outputItemsFrom(view.status[nodeId]?.outputs)
-          const node = view.patch.nodes.find((n) => n.id === nodeId)
-          const modelId =
-            typeof node?.params?.model === 'string'
-              ? node.params.model
-              : undefined
-          const outputHistory = appendHistory(
-            get().outputHistory,
-            nodeId,
-            adoptedItems,
-            modelId,
-          )
-          set({
-            pendingPrograms: nextPending,
-            lastRun: nextLastRun,
-            outputHistory,
-            error: undefined,
-          })
-          adopt(view, 'write')
-          if (
-            // Only a picture that matches the block as it is now moves the chain on.
-            view.status[nodeId]?.freshness === 'current' &&
-            continuationTargetId &&
-            continuationTargetId !== nodeId &&
-            view.patch.nodes.some((candidate) => candidate.id === continuationTargetId)
-          ) {
-            void get().run(continuationTargetId, 'none')
-          }
-          return view
-        } catch (error) {
-          if (current(opened)) set({ error: describe(error) })
-          return undefined
-        }
+      abandonProgramRun(nodeId, message) {
+        get().setPendingProgram(nodeId, undefined)
+        set({ error: message })
+      },
+
+      adoptProgramRun(nodeId, programRunId, programNodeId) {
+        const key = JSON.stringify([nodeId, programRunId, programNodeId ?? ''])
+        const held = adoptions.get(key)
+        if (held) return held
+        const adoption = adoptRun(nodeId, programRunId, programNodeId).finally(
+          () => adoptions.delete(key),
+        )
+        adoptions.set(key, adoption)
+        return adoption
       },
 
       previewHistoryEntry(nodeId, entryId) {

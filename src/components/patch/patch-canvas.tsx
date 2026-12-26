@@ -93,6 +93,7 @@ import { Palette } from './palette'
 import { PatchEdge } from './patch-edge'
 import type { PatchFlowEdge } from './patch-edge'
 import { PatchNode } from './patch-node'
+import { ProgramRunFollowers } from './program-run-follower'
 import type { PatchFlowNode } from './patch-node'
 import { ResultNode } from './result-node'
 import type { ResultFlowNode } from './result-node'
@@ -1497,6 +1498,7 @@ export function PatchCanvas({
   )
   return (
     <PatchStoreContext.Provider value={store}>
+      <ProgramRunFollowers />
       <SharedCanvasProvider>
         <Canvas store={store} title={title ?? viewTitle} handle={handle} />
       </SharedCanvasProvider>

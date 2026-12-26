@@ -1,10 +1,11 @@
 // SOURCING: @tanstack/react-query, coss Alert / Badge / Popover, ui Button,
 // components/program EffectQuotes & RunSettlement, and lib/program/* (approveProposal,
 // issueGrant, startDetachedRun, followRunEvents, runResult, cancelRun, resumeRun).
-// Renders custody-governed media execution (quote, approval, grants, live SSE follow,
-// adoption into PatchStore, cancel, resume, and effect settlement) directly inside a
-// canvas block so users never leave the canvas to approve or recover a media run.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+// Renders custody-governed media execution (quote, approval, grants, live progress,
+// cancel, resume, and effect settlement) directly inside a canvas block so users never
+// leave the canvas to approve or recover a media run. It is a view: collecting the
+// result onto the block is the follower's job (program-run-follower.tsx).
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Clock,
@@ -12,7 +13,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import {
@@ -38,8 +39,6 @@ import {
   programAuthorization,
   programKeys,
   resumeRun,
-  runPointer,
-  runResult,
 } from '@/lib/program/api'
 import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
 import {
@@ -48,9 +47,9 @@ import {
   startDetachedRun,
 } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
+import { useProgramRun } from './program-run-follower'
 import { describeError } from '@/lib/theorem/client'
 
-const POLL_MS = 1200
 const EVENTS_SHOWN = 3
 const GRANT_HOURS = 24
 const GRANT_RUNS = 5
@@ -99,77 +98,14 @@ export function NodeProgramApproval({
   const client = useQueryClient()
   const [startedRunId, setStartedRunId] = useState<string | undefined>()
   const [grantOpen, setGrantOpen] = useState(false)
-  const [adoptError, setAdoptError] = useState<string | undefined>()
-  const adoptedRunRef = useRef<string | undefined>(undefined)
+  const adoptError = usePatch((state) => state.adoptErrors[patchNodeId])
+  const followed = useProgramRun(pending)
+  const { saved, result, status } = followed
+  const runId = followed.runId ?? startedRunId
 
-  const saved = useQuery({
-    queryKey: programKeys.load(pending.nodeId),
-    queryFn: () => loadProgram(pending.nodeId),
-    retry: false,
-  })
-
-  const runId = pending.runId ?? startedRunId ?? runPointer(saved.data)
-
-  const result = useQuery({
-    queryKey: programKeys.result(runId),
-    queryFn: () => runResult(runId!),
-    enabled: Boolean(runId),
-    retry: false,
-    refetchInterval: (query) =>
-      isLiveRun(query.state.data?.status) ? POLL_MS : false,
-  })
-
-  const status = result.data?.status
   const live =
     isLiveRun(status) || Boolean(runId && !result.data && !result.error)
   const events = useFollowProgramRun(runId, live)
-
-  // Keep store's pending state synchronized with live/parked transitions for reload recovery.
-  useEffect(() => {
-    if (!runId) return
-    const nextState: PendingProgramRun['state'] | undefined =
-      status === 'parked'
-        ? 'parked'
-        : isLiveRun(status)
-          ? 'running'
-          : undefined
-    if (
-      nextState &&
-      (pending.state !== nextState || pending.runId !== runId)
-    ) {
-      store.getState().setPendingProgram(patchNodeId, {
-        ...pending,
-        state: nextState,
-        runId,
-      })
-    }
-  }, [patchNodeId, pending, runId, status, store])
-
-  // Automatically adopt finished program runs back into the canvas block cache.
-  useEffect(() => {
-    if (
-      !runId ||
-      status !== 'finished' ||
-      adoptedRunRef.current === runId
-    ) {
-      return
-    }
-    adoptedRunRef.current = runId
-    void store
-      .getState()
-      .adoptProgramRun(patchNodeId, runId)
-      .then((view) => {
-        if (view) {
-          setAdoptError(undefined)
-        } else {
-          adoptedRunRef.current = undefined
-          setAdoptError(
-            store.getState().error ??
-              'Could not load the finished image onto this block.',
-          )
-        }
-      })
-  }, [patchNodeId, runId, status, store])
 
   const totalQuoteMicroUsd = useMemo(
     () =>
@@ -289,7 +225,9 @@ export function NodeProgramApproval({
       }
       const incoming = patch.wires
         .filter((w) => w.to.node === patchNodeId)
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+        .sort(
+          (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id),
+        )
       for (const wire of incoming) {
         const fromNode = patch.nodes.find((n) => n.id === wire.from.node)
         if (!fromNode) continue
@@ -320,7 +258,8 @@ export function NodeProgramApproval({
         (typeof params?.assetId === 'string' && params.assetId) ||
         (typeof params?.asset_id === 'string' && params.asset_id) ||
         (typeof params?.sourceAssetId === 'string' && params.sourceAssetId) ||
-        (typeof params?.source_asset_id === 'string' && params.source_asset_id) ||
+        (typeof params?.source_asset_id === 'string' &&
+          params.source_asset_id) ||
         undefined
       if (aid) {
         programNodeLabel.set(pNode.id, uriToLabel.get(aid) ?? shortAsset(aid))
@@ -357,7 +296,14 @@ export function NodeProgramApproval({
         return input
       }),
     }))
-  }, [patch, patchNodeId, pending.effects, saved.data?.program, statusMap, store])
+  }, [
+    patch,
+    patchNodeId,
+    pending.effects,
+    saved.data?.program,
+    statusMap,
+    store,
+  ])
 
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
@@ -369,7 +315,10 @@ export function NodeProgramApproval({
       data-state={status ?? pending.state}
       className="nodrag nowheel td-part px-3 py-2.5 text-xs"
     >
-      <Alert variant={variant} className="gap-y-2 rounded-md px-2.5 py-2 text-xs">
+      <Alert
+        variant={variant}
+        className="gap-y-2 rounded-md px-2.5 py-2 text-xs"
+      >
         {failed ? (
           <XCircle aria-hidden="true" className="size-3.5" />
         ) : parked ? (
@@ -616,11 +565,9 @@ export function NodeProgramApproval({
                   size="xs"
                   variant="outline"
                   className="min-h-7 self-start"
-                  onClick={() => {
-                    adoptedRunRef.current = undefined
-                    setAdoptError(undefined)
+                  onClick={() =>
                     void store.getState().adoptProgramRun(patchNodeId, runId)
-                  }}
+                  }
                 >
                   Retry loading result
                 </Button>

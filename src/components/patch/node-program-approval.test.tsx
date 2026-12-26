@@ -17,6 +17,7 @@ import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
 import type { Patch, PendingProgramRun } from '@/lib/patch/types'
 import { NodeProgramApproval } from './node-program-approval'
+import { ProgramRunFollowers } from './program-run-follower'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -118,6 +119,7 @@ async function mountApproval(pending: PendingProgramRun) {
   const view = await render(
     <QueryClientProvider client={client}>
       <PatchStoreContext.Provider value={store}>
+        <ProgramRunFollowers />
         <NodeProgramApproval patchNodeId="gen" pending={pending} />
       </PatchStoreContext.Provider>
     </QueryClientProvider>,

@@ -140,3 +140,41 @@ describe('U1: editing a block keeps a paid run', () => {
     expect(host.requests.some((r) => r.action === 'run')).toBe(false)
   })
 })
+
+describe('U2: adopting the same run twice at once is one adoption', () => {
+  test('concurrent adoptProgramRun for one node and run share one request and one downstream run', async () => {
+    const { host, store } = await open()
+    store.getState().setPendingProgram(
+      'edit',
+      pendingRun('running', 'run-9', { continuationTargetId: 'downstream' }),
+    )
+    const first = store.getState().adoptProgramRun('edit', 'run-9')
+    const second = store.getState().adoptProgramRun('edit', 'run-9')
+    expect(second).toBe(first)
+    const [a, b] = await Promise.all([first, second])
+    expect(a).toBe(b)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(
+      host.requests.filter((r) => r.action === 'adopt_program_run'),
+    ).toHaveLength(1)
+    expect(
+      host.requests.filter(
+        (r) =>
+          r.action === 'run' &&
+          r.target?.target === 'node' &&
+          r.target.node_id === 'downstream',
+      ),
+    ).toHaveLength(1)
+  })
+
+  test('a different run on the same node is a separate adoption', async () => {
+    const { host, store } = await open()
+    const first = store.getState().adoptProgramRun('edit', 'run-1')
+    const second = store.getState().adoptProgramRun('edit', 'run-2')
+    expect(second).not.toBe(first)
+    await Promise.all([first, second])
+    expect(
+      host.requests.filter((r) => r.action === 'adopt_program_run'),
+    ).toHaveLength(2)
+  })
+})

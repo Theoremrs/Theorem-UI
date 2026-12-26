@@ -821,6 +821,22 @@ function StepFace({
         />
       )}
 
+      {(zoomTier === 'distant' || zoomTier === 'overview') &&
+        (look.mark === 'awaiting_approval' ||
+          look.mark === 'parked' ||
+          look.mark === 'failed') && (
+          // Far out a dot is not enough: say what this block is waiting for.
+          <div className="td-part px-3 py-1.5">
+            <Badge
+              data-slot="attention-label"
+              variant={look.mark === 'failed' ? 'error' : 'warning'}
+              className={zoomTier === 'distant' ? 'text-base' : undefined}
+            >
+              {MARK_LABEL[look.mark]}
+            </Badge>
+          </div>
+        )}
+
       {zoomTier === 'distant' && previewThumbUrl && (
         <div className="td-part p-1.5">
           <img

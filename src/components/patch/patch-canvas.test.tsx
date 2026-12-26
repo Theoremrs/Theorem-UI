@@ -51,13 +51,14 @@ const SEED: Patch = {
   ],
 }
 
-async function mount() {
+async function mount(before?: (store: PatchStore) => void) {
   const host = createLocalHost({ delayMs: 0 })
   host.seed(SEED)
   const store = createPatchStore({ send: host.send, pollMs: 0 })
   stores.push(store)
   await store.getState().load('c1')
   await store.getState().loadCatalog()
+  before?.(store)
   const view = await render(
     <div style={{ width: 1200, height: 700 }}>
       <PatchCanvas store={store} />
@@ -588,4 +589,42 @@ describe('patch canvas', () => {
       store.getState().view!.patch.nodes.some((node) => node.id === 'e'),
     ).toBe(false)
   })
+
+  test.each([
+    ['distant', 0.3],
+    ['overview', 0.5],
+  ])(
+    'a block waiting for approval says so in words when zoomed out to %s',
+    async (tier, zoom) => {
+      savePersistedViewport(
+        useScopedCanvasViews.getState().owner,
+        'patch:c1',
+        'patch-view:c1',
+        { x: 0, y: 0, zoom },
+      )
+      const { nodeEl } = await mount((store) =>
+        store.getState().setPendingProgram('g', {
+          kind: 'program_run',
+          partId: null,
+          nodeId: 'saved-1',
+          programId: 'content-1',
+          name: 'Generate',
+          state: 'awaiting_approval',
+          proposalId: 'prop-1',
+          runId: null,
+          outputs: [],
+          effects: [],
+        }),
+      )
+      const block = nodeEl('g')!
+      expect(block.getAttribute('data-zoom-tier')).toBe(tier)
+      const shown = [...block.querySelectorAll('*')].filter(
+        (el) =>
+          el.children.length === 0 &&
+          el.textContent.trim() === 'Awaiting approval' &&
+          !el.closest('.sr-only'),
+      )
+      expect(shown.length).toBeGreaterThan(0)
+    },
+  )
 })
