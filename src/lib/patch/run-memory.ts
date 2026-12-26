@@ -60,7 +60,12 @@ export function readRunMemory(
       const read = nodeIds.has(nodeId)
         ? readPendingProgramRun(entry)
         : undefined
-      if (read) memory.pending[nodeId] = read
+      // A grant covered a request pressed in an earlier session: it never starts spending
+      // by itself on reopening. The card offers Approve and run instead.
+      if (read) {
+        delete read.granted
+        memory.pending[nodeId] = read
+      }
     }
     for (const [nodeId, entries] of Object.entries(parsed.history ?? {})) {
       if (!nodeIds.has(nodeId) || !Array.isArray(entries)) continue

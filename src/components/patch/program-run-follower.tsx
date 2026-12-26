@@ -13,6 +13,8 @@ import {
   runResult,
 } from '@/lib/program/api'
 import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
+import { describeError } from '@/lib/theorem/client'
+import { startApprovedRun } from './start-program-run'
 
 /** Milliseconds between reads: while the run is live, and while no read has ever worked. */
 export const PROGRAM_POLL = { live: 1200, unread: 5000 }
@@ -77,6 +79,32 @@ function ProgramRunFollower({
         runId,
       })
   }, [nodeId, pending, runId, status, store])
+
+  // A request an earlier grant covers (the engine says `granted`) starts by itself, once. Only
+  // a request filed in this session: run memory drops `granted` when it is read back.
+  const started = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (
+      pending.state !== 'awaiting_approval' ||
+      pending.runId ||
+      !pending.granted ||
+      !pending.proposalId
+    )
+      return
+    const key = `${pending.nodeId}:${pending.proposalId}`
+    if (started.current === key) return
+    started.current = key
+    store.getState().setStartError(nodeId, undefined)
+    void startApprovedRun({ store, nodeId, pending }).catch(
+      (error: unknown) => {
+        // Leave the button: the card now offers Approve and run, with the reason beside it.
+        store
+          .getState()
+          .setPendingProgram(nodeId, { ...pending, granted: false })
+        store.getState().setStartError(nodeId, describeError(error))
+      },
+    )
+  }, [nodeId, pending, store])
 
   // A finished run is filed on its block exactly once from here.
   useEffect(() => {

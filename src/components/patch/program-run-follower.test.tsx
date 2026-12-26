@@ -6,7 +6,9 @@ import {
   problem,
   settledStream,
 } from '../../../test/media-theorem'
-import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { buttonNamed, cleanup, render, waitFor } from '../../../test/blocks/render'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { writeRunMemory } from '@/lib/patch/run-memory'
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
@@ -238,5 +240,161 @@ describe('U2: one follower per pending run, no card needed', () => {
     } finally {
       PROGRAM_POLL.unread = slow
     }
+  })
+
+  describe('V1: a granted request starts by itself, once, from a run pressed in this session', () => {
+    const GRANTED: PendingProgramRun = {
+      ...RUNNING,
+      state: 'awaiting_approval',
+      runId: null,
+      proposalId: 'prop-9',
+      granted: true,
+      continuationTargetId: undefined,
+    }
+    const fakeStart = () => {
+      fake = installMediaFake({
+        routes: {
+          'POST /api/environment/v1/program-approvals': () => ({
+            approval_receipt_id: 'receipt-1',
+            proposal_id: 'prop-9',
+          }),
+          'POST /api/environment/v1/program-runs': () => ({ run_id: 'run-101' }),
+          'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+            settledStream([], { status: 'finished' }),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+          run_result: () => FINISHED,
+        },
+      })
+    }
+    const starts = () => fake!.at('POST', '/api/environment/v1/program-runs')
+
+    async function mountGranted(
+      pending: PendingProgramRun,
+      children: (store: PatchStore) => React.ReactNode,
+    ) {
+      const host = createLocalHost({ delayMs: 0 })
+      host.seed(PATCH)
+      const store = createPatchStore({ send: host.send, pollMs: 0 })
+      stores.push(store)
+      await store.getState().load('p-follow')
+      store.getState().setPendingProgram('gen', pending)
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      await render(
+        <QueryClientProvider client={client}>
+          <PatchStoreContext.Provider value={store}>
+            {children(store)}
+          </PatchStoreContext.Provider>
+        </QueryClientProvider>,
+      )
+      return { host, store }
+    }
+
+    test('with nothing but the follower (zoomed out) it starts the run once and the picture lands', async () => {
+      fakeStart()
+      const { store, host } = await mountGranted(GRANTED, () => <ProgramRunFollowers />)
+      await waitFor(() => store.getState().view?.status.gen?.freshness === 'current')
+      expect(starts()).toHaveLength(1)
+      expect(adoptions(host)).toHaveLength(1)
+    })
+
+    test('with the block card and the inspector card open it is still one start', async () => {
+      fakeStart()
+      const { store } = await mountGranted(GRANTED, () => (
+        <>
+          <ProgramRunFollowers />
+          <NodeProgramApproval patchNodeId="gen" pending={GRANTED} />
+          <NodeProgramApproval patchNodeId="gen" pending={GRANTED} />
+        </>
+      ))
+      await waitFor(() => store.getState().view?.status.gen?.freshness === 'current')
+      expect(starts()).toHaveLength(1)
+    })
+
+    test('a request that is not granted never starts', async () => {
+      fakeStart()
+      await mountGranted({ ...GRANTED, granted: false }, () => <ProgramRunFollowers />)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(starts()).toHaveLength(0)
+    })
+
+    test('a granted entry restored from run memory never starts by itself and offers Approve and run', async () => {
+      fakeStart()
+      useScopedCanvasViews.setState({ owner: { tenantId: 't', principalId: 'p' } })
+      try {
+        const first = await mountGranted(GRANTED, () => null)
+        // Written as a granted request, as a session would have left it.
+        writeRunMemory(
+          { tenantId: 't', principalId: 'p' },
+          'p-follow',
+          { pending: { gen: GRANTED }, history: {} },
+          new Set(['gen']),
+        )
+        first.store.getState().dispose()
+        await cleanup()
+        const host = createLocalHost({ delayMs: 0 })
+        host.seed(PATCH)
+        const store = createPatchStore({ send: host.send, pollMs: 0 })
+        stores.push(store)
+        await store.getState().load('p-follow')
+        expect(store.getState().pendingPrograms.gen?.state).toBe('awaiting_approval')
+        expect(store.getState().pendingPrograms.gen?.granted).toBeUndefined()
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        const { container } = await render(
+          <QueryClientProvider client={client}>
+            <PatchStoreContext.Provider value={store}>
+              <ProgramRunFollowers />
+              <NodeProgramApproval
+                patchNodeId="gen"
+                pending={store.getState().pendingPrograms.gen!}
+              />
+            </PatchStoreContext.Provider>
+          </QueryClientProvider>,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(starts()).toHaveLength(0)
+        expect(container.textContent).toContain('Approve and run')
+      } finally {
+        useScopedCanvasViews.getState().reset()
+        window.localStorage.clear()
+      }
+    })
+
+    test('when the start fails the card shows why and keeps Approve and run', async () => {
+      fake = installMediaFake({
+        routes: {
+          'POST /api/environment/v1/program-approvals': () => problem(500, 'boom', 'The start failed.'),
+        },
+        tools: {
+          load: () => ({
+            node_id: 'graph-node-1',
+            program: PROGRAM,
+            content_id: 'prog-content-1',
+            layout: null,
+          }),
+          authorization: () => ({ authorization: null }),
+        },
+      })
+      const { store } = await mountGranted(GRANTED, () => (
+        <>
+          <ProgramRunFollowers />
+          <NodeProgramApproval patchNodeId="gen" pending={GRANTED} />
+        </>
+      ))
+      const card = await waitFor(() =>
+        document.querySelector('[data-slot="node-program-approval"]'),
+      )
+      await waitFor(() => card.textContent.includes('The start failed.'))
+      expect(buttonNamed(card, 'Approve and run')).toBeDefined()
+      expect(store.getState().pendingPrograms.gen?.runId).toBeNull()
+      expect(store.getState().pendingPrograms.gen?.granted).toBe(false)
+    })
   })
 })

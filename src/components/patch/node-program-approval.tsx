@@ -35,19 +35,14 @@ import { resolveConnectedImages } from './image-role-editor'
 import {
   cancelRun,
   issueGrant,
-  loadProgram,
-  programAuthorization,
   programKeys,
   resumeRun,
 } from '@/lib/program/api'
 import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
-import {
-  authorizationFrom,
-  followRunEvents,
-  startDetachedRun,
-} from '@/lib/program/run'
+import { followRunEvents } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
 import { useProgramRun } from './program-run-follower'
+import { startApprovedRun } from './start-program-run'
 import { describeError } from '@/lib/theorem/client'
 
 const EVENTS_SHOWN = 3
@@ -99,6 +94,7 @@ export function NodeProgramApproval({
   const [startedRunId, setStartedRunId] = useState<string | undefined>()
   const [grantOpen, setGrantOpen] = useState(false)
   const adoptError = usePatch((state) => state.adoptErrors[patchNodeId])
+  const startError = usePatch((state) => state.startErrors[patchNodeId])
   const followed = useProgramRun(pending, true)
   const { saved, result, status } = followed
   const runId = followed.runId ?? startedRunId
@@ -121,31 +117,13 @@ export function NodeProgramApproval({
   )
 
   const launchApprovedRun = async () => {
-    const loaded = saved.data ?? (await loadProgram(pending.nodeId))
-    const program = loaded.program
-    const authorization =
-      (await programAuthorization(program)) ??
-      (await authorizationFrom(pending.proposalId!).catch(async (error) => {
-        const held = await programAuthorization(program)
-        if (!held) throw error
-        return held
-      }))
-    const id = await startDetachedRun(
-      program,
-      authorization,
-      {
-        invocation_id: `patch:${patchNodeId}:${pending.programId}`,
-        pinned_nodes: loaded.layout?.pins ?? {},
-        tweaks: {},
-      },
-      pending.nodeId,
-    )
-    setStartedRunId(id)
-    store.getState().setPendingProgram(patchNodeId, {
-      ...pending,
-      state: 'started',
-      runId: id,
+    const id = await startApprovedRun({
+      store,
+      nodeId: patchNodeId,
+      pending,
+      loaded: saved.data,
     })
+    setStartedRunId(id)
     return id
   }
 
@@ -538,6 +516,11 @@ export function NodeProgramApproval({
             </div>
           )}
 
+          {startError && (
+            <p role="alert" className="break-words text-destructive">
+              {startError}
+            </p>
+          )}
           {approve.error && (
             <p role="alert" className="break-words text-destructive">
               {describeError(approve.error)}

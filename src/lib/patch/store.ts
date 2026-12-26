@@ -74,6 +74,8 @@ export type PatchState = {
   pendingPrograms: Record<string, PendingProgramRun>
   /** Why a finished run's picture could not be filed on its block, by node. */
   adoptErrors: Record<string, string>
+  /** Why a run a grant already covered could not be started, by node. */
+  startErrors: Record<string, string>
   /** Up to 8 recent output snapshots per node across runs/model switches. */
   outputHistory: Record<string, Array<OutputHistoryEntry>>
   undoStack: Array<Action>
@@ -95,6 +97,8 @@ export type PatchState = {
     nodeId: string,
     pending: PendingProgramRun | undefined,
   ) => void
+  /** Say why a granted request could not start by itself (or clear it). */
+  setStartError: (nodeId: string, message: string | undefined) => void
   /**
    * Give up a pending run that finished without a picture: forget it and say so.
    * Nothing is left to collect.
@@ -963,6 +967,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
       lastRun: {},
       pendingPrograms: {},
       adoptErrors: {},
+      startErrors: {},
       outputHistory: {},
       undoStack: [],
       redoStack: [],
@@ -993,6 +998,7 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
               lastRun: {},
               pendingPrograms: {},
               adoptErrors: {},
+              startErrors: {},
               outputHistory: {},
             })
             return connect(opened)
@@ -1203,11 +1209,20 @@ export function createPatchStore(options: PatchStoreOptions = {}): PatchStore {
             ? {}
             : {
                 adoptErrors: without(get().adoptErrors, nodeId),
+                startErrors: without(get().startErrors, nodeId),
                 // What it said ("Approve this image run") goes with the request.
                 ...(stale && readPendingProgramRun(stale.detail)
                   ? { lastRun: without(get().lastRun, nodeId) }
                   : {}),
               }),
+        })
+      },
+
+      setStartError(nodeId, message) {
+        set({
+          startErrors: message
+            ? { ...get().startErrors, [nodeId]: message }
+            : without(get().startErrors, nodeId),
         })
       },
 
