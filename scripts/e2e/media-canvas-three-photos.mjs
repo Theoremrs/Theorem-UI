@@ -468,6 +468,162 @@ try {
   )
   await shot(page, '04-completed-result-and-compare')
 
+  // 10b. Verify WorldViewControls has zero bounding-box overlap with SelectionToolbar,
+  // the top-right shell Layout button, and the bottom floating Spaces composer.
+  const worldClearance = await page.evaluate(() => {
+    const intersects = (a, b) =>
+      Boolean(
+        a &&
+          b &&
+          a.width > 0 &&
+          a.height > 0 &&
+          b.width > 0 &&
+          b.height > 0 &&
+          a.left < b.right &&
+          a.right > b.left &&
+          a.top < b.bottom &&
+          a.bottom > b.top,
+      )
+    const rectOf = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return {
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        right: Math.round(r.right),
+        bottom: Math.round(r.bottom),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      }
+    }
+    const worldEl = document.querySelector('[data-slot="world-view-controls"]')
+    const toolbarEl = document.querySelector('[data-slot="selection-toolbar"]')
+    const layoutBtn = document.querySelector('button[aria-label="Layout"]')
+    const composerInput = document.querySelector(
+      'textarea[placeholder*="Write a message"], [contenteditable="true"][aria-label*="message" i], [data-placeholder*="Write a message"]',
+    )
+    const composerEl =
+      composerInput?.closest('form, [data-slot="composer"], .rounded-2xl, .rounded-3xl') ??
+      composerInput?.parentElement
+    const worldRect = rectOf(worldEl)
+    const toolbarRect = rectOf(toolbarEl)
+    const layoutRect = rectOf(layoutBtn)
+    const composerRect = rectOf(composerEl)
+    return {
+      worldRect,
+      toolbarRect,
+      layoutRect,
+      composerRect,
+      overlapsToolbar: intersects(worldRect, toolbarRect),
+      overlapsLayout: intersects(worldRect, layoutRect),
+      overlapsComposer: intersects(worldRect, composerRect),
+    }
+  })
+  check(
+    'WorldViewControls has zero overlap with SelectionToolbar, Layout button, and bottom composer',
+    Boolean(worldClearance.worldRect) &&
+      !worldClearance.overlapsToolbar &&
+      !worldClearance.overlapsLayout &&
+      !worldClearance.overlapsComposer,
+    JSON.stringify(worldClearance),
+  )
+
+  // 10c. Full 3D mode verification: 3D view, tilted matrix3d, WebGL horizon grid, upright
+  // screen-space overlays, 06-3d-mode.png screenshot, Front/Side/Ortho views, RMB orbit
+  // drag, and clean return to flat Plan view.
+  const worldBar = page.locator('[data-slot="world-view-controls"]')
+  const btn3d = worldBar.getByRole('button', { name: 'Three-quarter view' })
+  await btn3d.click()
+  await settle(page, 600)
+  const threeDState = await page.evaluate(() => {
+    const tilted = document.querySelector('.patch-network [data-world="tilted"]')
+    const matrix = tilted
+      ? getComputedStyle(tilted).getPropertyValue('--world-matrix').trim()
+      : ''
+    const worldGrid = document.querySelector('canvas[data-slot="ground-world-grid"]')
+    const toolbar = document.querySelector('[data-slot="selection-toolbar"]')
+    const controls = document.querySelector('[data-slot="world-view-controls"]')
+    const toolbarTransform = toolbar ? getComputedStyle(toolbar).transform : ''
+    const controlsTransform = controls ? getComputedStyle(controls).transform : ''
+    const upright = (t) => !t || t === 'none' || !t.startsWith('matrix3d(')
+    return {
+      hasTilted: Boolean(tilted),
+      matrix,
+      hasWorldGrid: Boolean(worldGrid),
+      toolbarUpright: upright(toolbarTransform),
+      controlsUpright: upright(controlsTransform),
+    }
+  })
+  check(
+    '3D mode activates tilted matrix3d, mounts WebGL WorldGrid, and keeps overlays upright',
+    (await btn3d.getAttribute('aria-pressed')) === 'true' &&
+      threeDState.hasTilted &&
+      threeDState.matrix.startsWith('matrix3d(') &&
+      threeDState.hasWorldGrid &&
+      threeDState.toolbarUpright &&
+      threeDState.controlsUpright,
+    JSON.stringify({ ...threeDState, matrix: threeDState.matrix.slice(0, 48) }),
+  )
+  await shot(page, '06-3d-mode')
+
+  // Ortho toggle in 3D view (switches 3D perspective -> 3D orthographic -> perspective),
+  // Front & Side elevations (orthographic CAD views), RMB orbit drag, and return to Plan.
+  const readMatrix = () =>
+    page.evaluate(() => {
+      const tilted = document.querySelector('.patch-network [data-world="tilted"]')
+      return tilted
+        ? getComputedStyle(tilted).getPropertyValue('--world-matrix').trim()
+        : ''
+    })
+  const threeDMatrix = await readMatrix()
+  const btnOrtho = worldBar.getByRole('button', { name: 'Parallel projection' })
+  await btnOrtho.click()
+  await settle(page, 300)
+  const orthoPressed = (await btnOrtho.getAttribute('aria-pressed')) === 'true'
+  const orthoMatrix = await readMatrix()
+  await btnOrtho.click()
+  await settle(page, 250)
+
+  const btnFront = worldBar.getByRole('button', { name: 'Front view' })
+  await btnFront.click()
+  await settle(page, 300)
+  const frontMatrix = await readMatrix()
+
+  const btnSide = worldBar.getByRole('button', { name: 'Side view' })
+  await btnSide.click()
+  await settle(page, 300)
+  const sideMatrix = await readMatrix()
+
+  await btn3d.click()
+  await settle(page, 300)
+  const beforeOrbit = await readMatrix()
+  await page.mouse.move(1160, 260)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(1020, 200, { steps: 10 })
+  await page.mouse.up({ button: 'right' })
+  await settle(page, 350)
+  const afterOrbit = await readMatrix()
+
+  const btnPlan = worldBar.getByRole('button', { name: 'Plan view' })
+  await btnPlan.click()
+  await settle(page, 400)
+  const tiltedAfterPlan = await page
+    .locator('.patch-network [data-world="tilted"]')
+    .count()
+  check(
+    'Front, Side, Ortho, RMB orbit drag, and return to Plan all work cleanly',
+    frontMatrix.startsWith('matrix3d(') &&
+      sideMatrix.startsWith('matrix3d(') &&
+      frontMatrix !== sideMatrix &&
+      orthoPressed &&
+      orthoMatrix !== threeDMatrix &&
+      afterOrbit.startsWith('matrix3d(') &&
+      afterOrbit !== beforeOrbit &&
+      (await btnPlan.getAttribute('aria-pressed')) === 'true' &&
+      tiltedAfterPlan === 0,
+    `front!=side:${frontMatrix !== sideMatrix} ortho:${orthoPressed} orthoChanged:${orthoMatrix !== threeDMatrix} orbited:${afterOrbit !== beforeOrbit} tiltedAfterPlan:${tiltedAfterPlan}`,
+  )
+
   // 11. Reload page at desktop 1440x900 and verify full persistence (3 photos + roles,
   // Qwen Image 3, Compare, rendered output) before resizing down to mobile 390px for captures.
   await page.goto(canvasUrl, { waitUntil: 'domcontentloaded' })

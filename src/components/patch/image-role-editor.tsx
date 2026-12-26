@@ -457,7 +457,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'combined'}
               data-checked={mode === 'combined' ? '' : undefined}
-              className="min-h-8 flex-1 px-3.5 text-[11px]"
+              className="min-h-8 min-w-0 flex-1 truncate px-2 text-[11px]"
               onClick={() => setMode('combined')}
             >
               Combine together
@@ -466,7 +466,7 @@ export function ImageRoleEditor({
               role="radio"
               aria-checked={mode === 'batch'}
               data-checked={mode === 'batch' ? '' : undefined}
-              className="min-h-8 flex-1 px-3.5 text-[11px]"
+              className="min-h-8 min-w-0 flex-1 truncate px-2 text-[11px]"
               onClick={() => setMode('batch')}
             >
               Edit independently

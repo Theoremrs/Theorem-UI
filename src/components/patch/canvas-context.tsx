@@ -123,7 +123,12 @@ export function CanvasContextHeader({
   if (!patch || !patchId) return null
 
   const title = patch.title ?? ''
-  const busy = Object.keys(runningMap).length > 0
+  const isSilentPure = (id: string) =>
+    patch.nodes.find((n) => n.id === id)?.op === 'compare'
+  const visibleRunningIds = Object.keys(runningMap).filter(
+    (id) => !isSilentPure(id) && patch.nodes.some((n) => n.id === id),
+  )
+  const busy = visibleRunningIds.length > 0
   const targets = runTargets(patch, specFor)
   const runnable = targets.length > 0
 
@@ -137,16 +142,21 @@ export function CanvasContextHeader({
     )
   }
 
-  const markOfNode = (nodeId: string): Mark =>
-    nodeLook({
+  const markOfNode = (nodeId: string): Mark => {
+    const silent = isSilentPure(nodeId)
+    const mark = nodeLook({
       nodeId,
       patch,
       status: statusMap?.[nodeId],
       lastRun: lastRunMap[nodeId],
       pendingProgram: pendingPrograms[nodeId],
-      running: nodeId in runningMap,
+      running: !silent && nodeId in runningMap,
       titleOf,
     }).mark
+    if (silent && (mark === 'stale' || mark === 'empty' || mark === 'running'))
+      return 'done'
+    return mark
+  }
 
   const workingMarks = patch.nodes
     .filter((node) => !node.disabled && doesWork(specFor(node.op), patch, node.id))
@@ -159,9 +169,7 @@ export function CanvasContextHeader({
 
   // Active running or pending-approval block when nothing is selected.
   const activeRunNodeId =
-    Object.keys(runningMap).find((id) =>
-      patch.nodes.some((n) => n.id === id),
-    ) ??
+    visibleRunningIds[0] ??
     Object.keys(pendingPrograms).find(
       (id) =>
         statusMap?.[id]?.freshness !== 'current' &&
@@ -196,7 +204,7 @@ export function CanvasContextHeader({
       data-slot="canvas-context-header"
       aria-label={`Canvas: ${title || 'Untitled canvas'}`}
       className={cn(
-        'mx-3 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
+        'mx-1.5 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
         className,
       )}
     >
@@ -359,7 +367,7 @@ export function CanvasContextHeader({
           size="xs"
           variant="outline"
           disabled={!tools}
-          className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+          className="min-h-8 gap-1 px-2.5 text-[11px]"
           onClick={() => tools?.openNodeList()}
         >
           <Plus aria-hidden="true" className="size-3" />
@@ -370,7 +378,7 @@ export function CanvasContextHeader({
             type="button"
             size="xs"
             variant="default"
-            className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+            className="min-h-8 gap-1 px-2.5 text-[11px]"
             onClick={stopAll}
           >
             <Square aria-hidden="true" className="size-3" />
@@ -387,7 +395,7 @@ export function CanvasContextHeader({
                 ? 'Run every block on this canvas that is out of date.'
                 : 'Add a block that does work before running.'
             }
-            className="min-h-8 gap-1.5 px-3.5 text-[11px]"
+            className="min-h-8 gap-1 px-2.5 text-[11px]"
             onClick={() => void runAll()}
           >
             <Play aria-hidden="true" className="size-3" />

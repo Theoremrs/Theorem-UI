@@ -1292,11 +1292,12 @@ function Canvas({
           onBeforeDelete={async () => false}
           onSelectionChange={onSelectionChange}
           onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
-            // Double-click empty canvas opens the capability creation palette at that point.
+            // Double-click empty canvas (including tilted 3D ground past .react-flow__pane)
+            // opens the capability creation palette at that point.
+            const target = event.target as HTMLElement
             if (
-              (event.target as HTMLElement).classList.contains(
-                'react-flow__pane',
-              )
+              target.classList.contains('react-flow__pane') ||
+              target.classList.contains('react-flow')
             )
               openPaletteAt(event.clientX, event.clientY)
           }}

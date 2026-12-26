@@ -711,7 +711,10 @@ function StepFace({
         <div className="td-text">
           <StateMark
             mark={
-              isCompare && (look.mark === 'stale' || look.mark === 'empty')
+              isCompare &&
+              (look.mark === 'stale' ||
+                look.mark === 'empty' ||
+                look.mark === 'running')
                 ? 'done'
                 : look.mark
             }
@@ -723,7 +726,10 @@ function StepFace({
             node={node}
             title={title}
             mark={
-              isCompare && (look.mark === 'stale' || look.mark === 'empty')
+              isCompare &&
+              (look.mark === 'stale' ||
+                look.mark === 'empty' ||
+                look.mark === 'running')
                 ? 'done'
                 : look.mark
             }

@@ -30,9 +30,13 @@ export function WorldViewControls({
     ['side', 'Side', 'Side view', side],
   ]
   return (
-    // Opposite the bottom-left zoom controls, completely clear of SelectionToolbar,
-    // the top-right shell button, and narrow mobile widths (< 640px).
-    <Panel position="bottom-right" className="max-sm:!hidden">
+    // Sits cleanly right below the top-right 36x36 shell layout button, with zero overlap
+    // against SelectionToolbar (top-left), top-right shell icon, or bottom chat composer.
+    <Panel
+      position="top-right"
+      className="max-sm:!hidden"
+      style={{ marginTop: 48 }}
+    >
       <div
         role="toolbar"
         aria-label="View"
