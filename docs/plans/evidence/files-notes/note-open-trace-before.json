@@ -1,0 +1,2217 @@
+{
+  "visits": [
+    {
+      "n": 1,
+      "shown": 16029,
+      "related": 21891,
+      "rows": [
+        {
+          "at": 241,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 13844,
+          "s": 200
+        },
+        {
+          "at": 241,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 13848,
+          "s": 200
+        },
+        {
+          "at": 14400,
+          "m": "GET",
+          "p": "/api/chat/v1/dictation/status",
+          "q": "",
+          "end": 14416,
+          "s": 404
+        },
+        {
+          "at": 14636,
+          "m": "GET",
+          "p": "/api/artifacts/v1/libraries/theorem-artifacts",
+          "q": "",
+          "end": 14686,
+          "s": 200
+        },
+        {
+          "at": 14636,
+          "m": "GET",
+          "p": "/api/artifacts/v1/capabilities",
+          "q": "",
+          "end": 14686,
+          "s": 200
+        },
+        {
+          "at": 14649,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 14690,
+          "s": 403
+        },
+        {
+          "at": 14649,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query DataModel($includeObserved: Boolean!) {\\n  dataModel(includeObserved: $inc",
+          "end": 21783,
+          "s": 200
+        },
+        {
+          "at": 14653,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n          query Views($limit: Int) {\\n            dataViews(limit: $limit)\\n  ",
+          "end": 14729,
+          "s": 200
+        },
+        {
+          "at": 14653,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query LifeContext { lifeContext }\",\"variables\":{}}",
+          "end": 15014,
+          "s": 200
+        },
+        {
+          "at": 14654,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/context",
+          "q": "",
+          "end": 14690,
+          "s": 200
+        },
+        {
+          "at": 14654,
+          "m": "GET",
+          "p": "/api/chat/v1/models",
+          "q": "",
+          "end": 15860,
+          "s": 200
+        },
+        {
+          "at": 14654,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 14690,
+          "s": 200
+        },
+        {
+          "at": 14654,
+          "m": "GET",
+          "p": "/api/chat/v1/bootstrap",
+          "q": "",
+          "end": 14703,
+          "s": 200
+        },
+        {
+          "at": 14655,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 14806,
+          "s": 200
+        },
+        {
+          "at": 14655,
+          "m": "GET",
+          "p": "/api/chat/v1/preferences",
+          "q": "",
+          "end": 14801,
+          "s": 200
+        },
+        {
+          "at": 14658,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 15014,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 15208,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=true&origin=agent_enco",
+          "end": 15292,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/documents/v2/collections",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15031,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/notes",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15025,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/environment/v1/tools",
+          "q": "",
+          "end": 15507,
+          "s": 200
+        },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "/api/connections/v1/tools",
+          "q": "",
+          "end": 15132,
+          "s": 200
+        },
+        { "at": 14659, "m": "GET", "p": "/api/chat/v1/skills", "q": "" },
+        {
+          "at": 14659,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 15301,
+          "s": 200
+        },
+        {
+          "at": 14703,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/threads",
+          "q": "?includeArchived=true&limit=50",
+          "end": 15255,
+          "s": 200
+        },
+        {
+          "at": 14806,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56865&waitMs=25000",
+          "end": 15859,
+          "s": 200,
+          "refresh": "advanced"
+        },
+        {
+          "at": 14995,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=60&includeAgentEncoded=false",
+          "end": 15676,
+          "s": 200
+        },
+        {
+          "at": 14995,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15544,
+          "s": 200
+        },
+        {
+          "at": 14995,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15676,
+          "s": 200
+        },
+        {
+          "at": 15312,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 15859,
+          "s": 200
+        },
+        {
+          "at": 15666,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6d401be87d769714c469132272723e223b8a56d9844808d99e4bdef6e4b8be55",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15859,
+          "s": 200
+        },
+        {
+          "at": 15666,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A2718b171abb5143c748a426754333d1100f616a1f48759cdcf55cbaf07b2c4d6",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15859,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Afc4dbbe49fb45cd89b138fa712130245085400dca02fabc5366e53169c6b35c7",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15860,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Acd65547885c5b26f501dbacbc4d4f8ffb0288135bceba0a71b7df588d2875c87",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15860,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A38da071fcf9637040aa4271b87caac396f344dbaf8d78e23677e83b136d10755",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A966ddcd75d33d0492d91b97264296a2ef796c22d9879175ec08c2341bc0a2192",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A67bc3bb59aa66805ab17ae973276bf9b27bd4096c378a1a18e6136b5de35746b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2a45099dd0956f4ed3b039b998e94af25fc81eb26eed5941da9094fadd9f292",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15667,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A20b2ce78a2ef7584ce935d8215d5e0efd57f20af89bf1b26bd5b5df62ecfce30",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15818,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/filings",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15819,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15819,
+          "m": "GET",
+          "p": "F/properties/catalog",
+          "q": "?schema=theorem-files%2F1",
+          "end": 15861,
+          "s": 200
+        },
+        {
+          "at": 15819,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aaa5a6b88ccea440a5609785f26ac5f83263e0f8db0a4fd146ebc05cceb3b65ed",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15902,
+          "s": 200
+        },
+        {
+          "at": 15819,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=20",
+          "end": 16012,
+          "s": 200
+        },
+        {
+          "at": 15820,
+          "m": "GET",
+          "p": "F/backlinks",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 15902,
+          "s": 200
+        },
+        {
+          "at": 15820,
+          "m": "GET",
+          "p": "F/resolve",
+          "q": "?schema=theorem-files%2F1&target=Trace%20target%20npmy4qjpec&fromDocumentId=note",
+          "end": 15905,
+          "s": 200
+        },
+        {
+          "at": 15847,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15907,
+          "s": 200
+        },
+        {
+          "at": 15848,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/revisions",
+          "q": "?schema=theorem-document%2F2",
+          "end": 15905,
+          "s": 200
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 16104,
+          "s": 200
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=true&origin=agent_enco",
+          "end": 16172,
+          "s": 200
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 16105,
+          "s": 200
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 16107,
+          "s": 200
+        },
+        {
+          "at": 15865,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 16563,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 16659,
+          "s": 200
+        },
+        {
+          "at": 21817,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n      query Neighborhood($ids: [String!]!, $depth: Int, $limit: Int) {\\n      ",
+          "end": 21844,
+          "s": 200
+        },
+        {
+          "at": 21817,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 22090,
+          "s": 200
+        },
+        {
+          "at": 21817,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 22090,
+          "s": 200
+        },
+        {
+          "at": 21817,
+          "m": "GET",
+          "p": "F/links",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 21828,
+          "s": 200
+        },
+        {
+          "at": 21829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3cb33ad8b7d66af629d4db7d7d2dfd83ec92ccaef3c708e53c1007b80de5e2ec",
+          "q": "?schema=theorem-document%2F2",
+          "end": 21841,
+          "s": 200
+        },
+        {
+          "at": 26702,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 26706,
+          "s": 403
+        },
+        {
+          "at": 27142,
+          "m": "GET",
+          "p": "F/properties/catalog",
+          "q": "?schema=theorem-files%2F1",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A61f7d17c6d0db91a008f62b73b1c65eff0a8738b2da1bb52c2aa26ad9687378a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A98df44e349762485d78e109edb106512cdb1d49769d5ee4ef3cb35818b40af7d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6dc9e5e2c1bdd357035657e16f3531deea81a037f37bd83d66a71d6b90cf22af",
+          "q": "?schema=theorem-document%2F2",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2332ee07f101a8a1d26929b70a75c9031797cff014283eb1c47bfb4b37eb115",
+          "q": "?schema=theorem-document%2F2",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab52619b3534d4eb27d3221c9f398426f480afb5100eacc342632f10256f9fc7b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 27164,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=60&includeAgentEncoded=false",
+          "end": 27490,
+          "s": 200
+        },
+        {
+          "at": 27143,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28136,
+          "s": 200
+        },
+        {
+          "at": 27144,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28136,
+          "s": 200
+        },
+        {
+          "at": 27144,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28111,
+          "s": 200
+        },
+        {
+          "at": 27144,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28111,
+          "s": 200
+        },
+        {
+          "at": 27145,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28614,
+          "s": 200
+        },
+        {
+          "at": 27145,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28695,
+          "s": 200
+        },
+        {
+          "at": 27145,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28595,
+          "s": 200
+        },
+        {
+          "at": 27145,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 28799,
+          "s": 200
+        },
+        {
+          "at": 27162,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A574d498f36dfae2288a9ca6a43ffc5336ee28ecf372636e6b3be4b127ebef108",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28695,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Affa2ed9776fba53a4dd8ba28636898af6a231ebec4be77d9f2fb3fc28ebc0d5a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28745,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1381de76530990d2824d8f1bc0bb6ccfae7370e8956bc16ac27d594aed91c0b8",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28745,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A008a819c95b15efbddd8bf5a7ea6825ebe4940e07b5d238fb573c5f8069ac05c",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28745,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Af236ff3286f92de00c863fa69da621562ce41228c3d658ef795b8ddb34bd17e4",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28804,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A627e2b896bd9d7af038c46d17e1a8e0777d98eb3692564452a649a45d6c0bf43",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28804,
+          "s": 200
+        },
+        {
+          "at": 27163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab29154d2b0e21baee0266ca9bc04d1b8efc1d0bfbbd98e2f2736befd1847d819",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28804,
+          "s": 200
+        },
+        {
+          "at": 27164,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3591f1161feb12f0c3a5a7b3a5e8c27274e6cf00dd5510378fe72e63e24365d1",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28804,
+          "s": 200
+        },
+        {
+          "at": 27164,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1173e2da2f3c6ec8dac5759b02f3cdd170c04930dfa05666b055f21306d61c3a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28804,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa52aaac95fba1ee8fef68d68b4ddbdf5fb5f7e79aa5a0ba8103caf531d7bf176",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ae437e2a1bc8af7a8c104c9fc5573c96fc05868c76cdf2daf0162685b3ee4ab9a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aef7db9aa1fa3e8415cf2c3d5ea5f26e6029615f94a03beb72c01ce70924e381a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A74163209c9ab544094f5074a43e9bbd7c0e6a8ee905ce169624e8ca86515ae70",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A69d55b66c9e88420f837573c85d17a68322223f8b158d5a5a6b23f4e73882cbd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa6e3a5962b493e26833a9eae2432a6fe66ee2fb07aff6f65412459d350b1813d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A46b402e3065a8e11bf7e1addab5472a12b4423cfa0ffaedb25c8325cfce1c563",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27187,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A0c958d5618d8443925fb05ea295e6c89764e1c498993a9866fcc037445be66fd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 28805,
+          "s": 200
+        },
+        {
+          "at": 27870,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 28948,
+          "s": 200
+        },
+        {
+          "at": 30015,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 30021,
+          "s": 200
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "shown": 2768,
+      "related": 5684,
+      "rows": [
+        {
+          "at": 211,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 238,
+          "s": 200
+        },
+        {
+          "at": 241,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 366,
+          "s": 200
+        },
+        {
+          "at": 726,
+          "m": "GET",
+          "p": "/api/chat/v1/dictation/status",
+          "q": "",
+          "end": 740,
+          "s": 404
+        },
+        {
+          "at": 945,
+          "m": "GET",
+          "p": "/api/artifacts/v1/libraries/theorem-artifacts",
+          "q": "",
+          "end": 969,
+          "s": 200
+        },
+        {
+          "at": 945,
+          "m": "GET",
+          "p": "/api/artifacts/v1/capabilities",
+          "q": "",
+          "end": 971,
+          "s": 200
+        },
+        {
+          "at": 947,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 975,
+          "s": 403
+        },
+        {
+          "at": 948,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query DataModel($includeObserved: Boolean!) {\\n  dataModel(includeObserved: $inc",
+          "end": 5225,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n          query Views($limit: Int) {\\n            dataViews(limit: $limit)\\n  ",
+          "end": 1014,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query LifeContext { lifeContext }\",\"variables\":{}}",
+          "end": 1358,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/context",
+          "q": "",
+          "end": 975,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "GET",
+          "p": "/api/chat/v1/models",
+          "q": "",
+          "end": 1028,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 1001,
+          "s": 200
+        },
+        {
+          "at": 948,
+          "m": "GET",
+          "p": "/api/chat/v1/bootstrap",
+          "q": "",
+          "end": 1030,
+          "s": 200
+        },
+        {
+          "at": 949,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 1357,
+          "s": 200
+        },
+        {
+          "at": 949,
+          "m": "GET",
+          "p": "/api/chat/v1/preferences",
+          "q": "",
+          "end": 1029,
+          "s": 200
+        },
+        {
+          "at": 949,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 1399,
+          "s": 200
+        },
+        {
+          "at": 949,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 2521,
+          "s": 200
+        },
+        {
+          "at": 949,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=true&origin=agent_enco",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 953,
+          "m": "GET",
+          "p": "/api/documents/v2/collections",
+          "q": "?schema=theorem-document%2F2",
+          "end": 1460,
+          "s": 200
+        },
+        {
+          "at": 953,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/notes",
+          "q": "?schema=theorem-document%2F2",
+          "end": 1358,
+          "s": 200
+        },
+        {
+          "at": 953,
+          "m": "GET",
+          "p": "/api/environment/v1/tools",
+          "q": "",
+          "end": 1953,
+          "s": 200
+        },
+        {
+          "at": 954,
+          "m": "GET",
+          "p": "/api/connections/v1/tools",
+          "q": "",
+          "end": 1451,
+          "s": 200
+        },
+        { "at": 955, "m": "GET", "p": "/api/chat/v1/skills", "q": "" },
+        {
+          "at": 1005,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 1971,
+          "s": 200
+        },
+        {
+          "at": 1016,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/threads",
+          "q": "?includeArchived=true&limit=50",
+          "end": 1939,
+          "s": 200
+        },
+        {
+          "at": 1351,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=60&includeAgentEncoded=false",
+          "end": 3129,
+          "s": 200
+        },
+        {
+          "at": 1354,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 2744,
+          "s": 200
+        },
+        {
+          "at": 1354,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2526,
+          "s": 200
+        },
+        {
+          "at": 1354,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2552,
+          "s": 200
+        },
+        {
+          "at": 1358,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 2526,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6d401be87d769714c469132272723e223b8a56d9844808d99e4bdef6e4b8be55",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2526,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A2718b171abb5143c748a426754333d1100f616a1f48759cdcf55cbaf07b2c4d6",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Afc4dbbe49fb45cd89b138fa712130245085400dca02fabc5366e53169c6b35c7",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Acd65547885c5b26f501dbacbc4d4f8ffb0288135bceba0a71b7df588d2875c87",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A38da071fcf9637040aa4271b87caac396f344dbaf8d78e23677e83b136d10755",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A966ddcd75d33d0492d91b97264296a2ef796c22d9879175ec08c2341bc0a2192",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A67bc3bb59aa66805ab17ae973276bf9b27bd4096c378a1a18e6136b5de35746b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2a45099dd0956f4ed3b039b998e94af25fc81eb26eed5941da9094fadd9f292",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A20b2ce78a2ef7584ce935d8215d5e0efd57f20af89bf1b26bd5b5df62ecfce30",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2527,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 2850,
+          "s": 200
+        },
+        {
+          "at": 2703,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/filings",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2745,
+          "s": 200
+        },
+        {
+          "at": 2704,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2853,
+          "s": 200
+        },
+        {
+          "at": 2704,
+          "m": "GET",
+          "p": "F/properties/catalog",
+          "q": "?schema=theorem-files%2F1",
+          "end": 3125,
+          "s": 200
+        },
+        {
+          "at": 2704,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=20",
+          "end": 3568,
+          "s": 200
+        },
+        {
+          "at": 2704,
+          "m": "GET",
+          "p": "F/backlinks",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 3158,
+          "s": 200
+        },
+        {
+          "at": 2704,
+          "m": "GET",
+          "p": "F/resolve",
+          "q": "?schema=theorem-files%2F1&target=Trace%20target%20npmy4qjpec&fromDocumentId=note",
+          "end": 3163,
+          "s": 200
+        },
+        {
+          "at": 2727,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3568,
+          "s": 200
+        },
+        {
+          "at": 2727,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/revisions",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3178,
+          "s": 200
+        },
+        {
+          "at": 2756,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 3938,
+          "s": 200
+        },
+        {
+          "at": 2756,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3702,
+          "s": 200
+        },
+        {
+          "at": 2756,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3797,
+          "s": 200
+        },
+        {
+          "at": 2756,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 3129,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aaa5a6b88ccea440a5609785f26ac5f83263e0f8db0a4fd146ebc05cceb3b65ed",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3587,
+          "s": 200
+        },
+        {
+          "at": 3447,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 3693,
+          "s": 200
+        },
+        {
+          "at": 5258,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n      query Neighborhood($ids: [String!]!, $depth: Int, $limit: Int) {\\n      ",
+          "end": 5305,
+          "s": 200
+        },
+        {
+          "at": 5258,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 5589,
+          "s": 200
+        },
+        {
+          "at": 5258,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 5544,
+          "s": 200
+        },
+        {
+          "at": 5258,
+          "m": "GET",
+          "p": "F/links",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 5299,
+          "s": 200
+        },
+        {
+          "at": 5299,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3cb33ad8b7d66af629d4db7d7d2dfd83ec92ccaef3c708e53c1007b80de5e2ec",
+          "q": "?schema=theorem-document%2F2",
+          "end": 5408,
+          "s": 200
+        },
+        {
+          "at": 10916,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A61f7d17c6d0db91a008f62b73b1c65eff0a8738b2da1bb52c2aa26ad9687378a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11004,
+          "s": 200
+        },
+        {
+          "at": 10916,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A98df44e349762485d78e109edb106512cdb1d49769d5ee4ef3cb35818b40af7d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11004,
+          "s": 200
+        },
+        {
+          "at": 10916,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6dc9e5e2c1bdd357035657e16f3531deea81a037f37bd83d66a71d6b90cf22af",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11004,
+          "s": 200
+        },
+        {
+          "at": 10916,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2332ee07f101a8a1d26929b70a75c9031797cff014283eb1c47bfb4b37eb115",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11004,
+          "s": 200
+        },
+        {
+          "at": 10916,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab52619b3534d4eb27d3221c9f398426f480afb5100eacc342632f10256f9fc7b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11004,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 11791,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 11688,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 11519,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 11882,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12670,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12203,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12549,
+          "s": 200
+        },
+        {
+          "at": 10917,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12587,
+          "s": 200
+        },
+        {
+          "at": 10995,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A574d498f36dfae2288a9ca6a43ffc5336ee28ecf372636e6b3be4b127ebef108",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12539,
+          "s": 200
+        },
+        {
+          "at": 10998,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Affa2ed9776fba53a4dd8ba28636898af6a231ebec4be77d9f2fb3fc28ebc0d5a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12650,
+          "s": 200
+        },
+        {
+          "at": 11001,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1381de76530990d2824d8f1bc0bb6ccfae7370e8956bc16ac27d594aed91c0b8",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12650,
+          "s": 200
+        },
+        {
+          "at": 11002,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A008a819c95b15efbddd8bf5a7ea6825ebe4940e07b5d238fb573c5f8069ac05c",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12650,
+          "s": 200
+        },
+        {
+          "at": 11003,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Af236ff3286f92de00c863fa69da621562ce41228c3d658ef795b8ddb34bd17e4",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12670,
+          "s": 200
+        },
+        {
+          "at": 11003,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A627e2b896bd9d7af038c46d17e1a8e0777d98eb3692564452a649a45d6c0bf43",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12670,
+          "s": 200
+        },
+        {
+          "at": 11003,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab29154d2b0e21baee0266ca9bc04d1b8efc1d0bfbbd98e2f2736befd1847d819",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12670,
+          "s": 200
+        },
+        {
+          "at": 11004,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3591f1161feb12f0c3a5a7b3a5e8c27274e6cf00dd5510378fe72e63e24365d1",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12718,
+          "s": 200
+        },
+        {
+          "at": 11004,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1173e2da2f3c6ec8dac5759b02f3cdd170c04930dfa05666b055f21306d61c3a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12718,
+          "s": 200
+        },
+        {
+          "at": 11006,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa52aaac95fba1ee8fef68d68b4ddbdf5fb5f7e79aa5a0ba8103caf531d7bf176",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12718,
+          "s": 200
+        },
+        {
+          "at": 11006,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ae437e2a1bc8af7a8c104c9fc5573c96fc05868c76cdf2daf0162685b3ee4ab9a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12718,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aef7db9aa1fa3e8415cf2c3d5ea5f26e6029615f94a03beb72c01ce70924e381a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12720,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A74163209c9ab544094f5074a43e9bbd7c0e6a8ee905ce169624e8ca86515ae70",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12720,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A69d55b66c9e88420f837573c85d17a68322223f8b158d5a5a6b23f4e73882cbd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12725,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa6e3a5962b493e26833a9eae2432a6fe66ee2fb07aff6f65412459d350b1813d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12720,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A46b402e3065a8e11bf7e1addab5472a12b4423cfa0ffaedb25c8325cfce1c563",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12856,
+          "s": 200
+        },
+        {
+          "at": 11007,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A0c958d5618d8443925fb05ea295e6c89764e1c498993a9866fcc037445be66fd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 12856,
+          "s": 200
+        },
+        {
+          "at": 11680,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 12856,
+          "s": 200
+        },
+        {
+          "at": 13017,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 13030,
+          "s": 403
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "shown": 3029,
+      "related": 6583,
+      "rows": [
+        {
+          "at": 244,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 295,
+          "s": 200
+        },
+        {
+          "at": 295,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 433,
+          "s": 200
+        },
+        {
+          "at": 788,
+          "m": "GET",
+          "p": "/api/chat/v1/dictation/status",
+          "q": "",
+          "end": 801,
+          "s": 404
+        },
+        {
+          "at": 1044,
+          "m": "GET",
+          "p": "/api/artifacts/v1/libraries/theorem-artifacts",
+          "q": "",
+          "end": 1059,
+          "s": 200
+        },
+        {
+          "at": 1045,
+          "m": "GET",
+          "p": "/api/artifacts/v1/capabilities",
+          "q": "",
+          "end": 1059,
+          "s": 200
+        },
+        {
+          "at": 1046,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 1061,
+          "s": 403
+        },
+        {
+          "at": 1047,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query DataModel($includeObserved: Boolean!) {\\n  dataModel(includeObserved: $inc",
+          "end": 6101,
+          "s": 200
+        },
+        {
+          "at": 1047,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n          query Views($limit: Int) {\\n            dataViews(limit: $limit)\\n  ",
+          "end": 1412,
+          "s": 200
+        },
+        {
+          "at": 1047,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"query LifeContext { lifeContext }\",\"variables\":{}}",
+          "end": 1411,
+          "s": 200
+        },
+        {
+          "at": 1047,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/context",
+          "q": "",
+          "end": 1097,
+          "s": 200
+        },
+        {
+          "at": 1048,
+          "m": "GET",
+          "p": "/api/chat/v1/models",
+          "q": "",
+          "end": 1413,
+          "s": 200
+        },
+        {
+          "at": 1048,
+          "m": "GET",
+          "p": "/api/chat/v1/projects",
+          "q": "?limit=100",
+          "end": 1172,
+          "s": 200
+        },
+        {
+          "at": 1048,
+          "m": "GET",
+          "p": "/api/chat/v1/bootstrap",
+          "q": "",
+          "end": 1412,
+          "s": 200
+        },
+        {
+          "at": 1054,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 1412,
+          "s": 200
+        },
+        {
+          "at": 1054,
+          "m": "GET",
+          "p": "/api/chat/v1/preferences",
+          "q": "",
+          "end": 1412,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/chat/v1/organization",
+          "q": "",
+          "end": 1412,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 2969,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=true&origin=agent_enco",
+          "end": 3047,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/documents/v2/collections",
+          "q": "?schema=theorem-document%2F2",
+          "end": 1779,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/notes",
+          "q": "?schema=theorem-document%2F2",
+          "end": 1612,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/environment/v1/tools",
+          "q": "",
+          "end": 2256,
+          "s": 200
+        },
+        {
+          "at": 1055,
+          "m": "GET",
+          "p": "/api/connections/v1/tools",
+          "q": "",
+          "end": 1766,
+          "s": 200
+        },
+        { "at": 1055, "m": "GET", "p": "/api/chat/v1/skills", "q": "" },
+        {
+          "at": 1086,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 2365,
+          "s": 200
+        },
+        {
+          "at": 1172,
+          "m": "GET",
+          "p": "/api/chat/v1/projects/chatproj_sha256%3A5787ec26b434a0dc36df989f6/threads",
+          "q": "?includeArchived=true&limit=50",
+          "end": 2071,
+          "s": 200
+        },
+        {
+          "at": 1389,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=60&includeAgentEncoded=false",
+          "end": 3083,
+          "s": 200
+        },
+        {
+          "at": 1389,
+          "m": "GET",
+          "p": "F/vault",
+          "q": "?schema=theorem-files%2F1",
+          "end": 3014,
+          "s": 200
+        },
+        {
+          "at": 1390,
+          "m": "GET",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2439,
+          "s": 200
+        },
+        {
+          "at": 1390,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 2477,
+          "s": 200
+        },
+        {
+          "at": 1418,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 2442,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6d401be87d769714c469132272723e223b8a56d9844808d99e4bdef6e4b8be55",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3030,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A2718b171abb5143c748a426754333d1100f616a1f48759cdcf55cbaf07b2c4d6",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3055,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Afc4dbbe49fb45cd89b138fa712130245085400dca02fabc5366e53169c6b35c7",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3072,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Acd65547885c5b26f501dbacbc4d4f8ffb0288135bceba0a71b7df588d2875c87",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3072,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A38da071fcf9637040aa4271b87caac396f344dbaf8d78e23677e83b136d10755",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3081,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A966ddcd75d33d0492d91b97264296a2ef796c22d9879175ec08c2341bc0a2192",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3081,
+          "s": 200
+        },
+        {
+          "at": 2443,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A67bc3bb59aa66805ab17ae973276bf9b27bd4096c378a1a18e6136b5de35746b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3095,
+          "s": 200
+        },
+        {
+          "at": 2445,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2a45099dd0956f4ed3b039b998e94af25fc81eb26eed5941da9094fadd9f292",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3095,
+          "s": 200
+        },
+        {
+          "at": 2446,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A20b2ce78a2ef7584ce935d8215d5e0efd57f20af89bf1b26bd5b5df62ecfce30",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3096,
+          "s": 200
+        },
+        {
+          "at": 2446,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 3277,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/filings",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3278,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3278,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "F/properties/catalog",
+          "q": "?schema=theorem-files%2F1",
+          "end": 3480,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=20",
+          "end": 4747,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "F/backlinks",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 3495,
+          "s": 200
+        },
+        {
+          "at": 2597,
+          "m": "GET",
+          "p": "F/resolve",
+          "q": "?schema=theorem-files%2F1&target=Trace%20target%20npmy4qjpec&fromDocumentId=note",
+          "end": 3509,
+          "s": 200
+        },
+        {
+          "at": 2609,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3628,
+          "s": 200
+        },
+        {
+          "at": 2609,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e/revisions",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3509,
+          "s": 200
+        },
+        {
+          "at": 3020,
+          "m": "GET",
+          "p": "/api/documents/v2/documents",
+          "q": "?schema=theorem-document%2F2&limit=50&includeAgentEncoded=false",
+          "end": 4747,
+          "s": 200
+        },
+        {
+          "at": 3027,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3811,
+          "s": 200
+        },
+        {
+          "at": 3028,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A9eea802baa3991663b5e09d12cc06ec5451fff14c663b10169a2c492245d8b7e",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3835,
+          "s": 200
+        },
+        {
+          "at": 3028,
+          "m": "GET",
+          "p": "F/events",
+          "q": "?schema=theorem-files%2F1&after=56866&waitMs=25000"
+        },
+        {
+          "at": 3086,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aaa5a6b88ccea440a5609785f26ac5f83263e0f8db0a4fd146ebc05cceb3b65ed",
+          "q": "?schema=theorem-document%2F2",
+          "end": 3522,
+          "s": 200
+        },
+        {
+          "at": 3348,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 3788,
+          "s": 200
+        },
+        {
+          "at": 6135,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"\\n      query Neighborhood($ids: [String!]!, $depth: Int, $limit: Int) {\\n      ",
+          "end": 6185,
+          "s": 200
+        },
+        {
+          "at": 6135,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 6542,
+          "s": 200
+        },
+        {
+          "at": 6135,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 6545,
+          "s": 200
+        },
+        {
+          "at": 6135,
+          "m": "GET",
+          "p": "F/links",
+          "q": "?schema=theorem-files%2F1&documentId=note%3A9eea802baa3991663b5e09d12cc06ec5451f",
+          "end": 6162,
+          "s": 200
+        },
+        {
+          "at": 6163,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3cb33ad8b7d66af629d4db7d7d2dfd83ec92ccaef3c708e53c1007b80de5e2ec",
+          "q": "?schema=theorem-document%2F2",
+          "end": 6306,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A61f7d17c6d0db91a008f62b73b1c65eff0a8738b2da1bb52c2aa26ad9687378a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11926,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A98df44e349762485d78e109edb106512cdb1d49769d5ee4ef3cb35818b40af7d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11926,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A6dc9e5e2c1bdd357035657e16f3531deea81a037f37bd83d66a71d6b90cf22af",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11926,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa2332ee07f101a8a1d26929b70a75c9031797cff014283eb1c47bfb4b37eb115",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11926,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab52619b3534d4eb27d3221c9f398426f480afb5100eacc342632f10256f9fc7b",
+          "q": "?schema=theorem-document%2F2",
+          "end": 11926,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12691,
+          "s": 200
+        },
+        {
+          "at": 11829,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12589,
+          "s": 200
+        },
+        {
+          "at": 11837,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12580,
+          "s": 200
+        },
+        {
+          "at": 11838,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 12796,
+          "s": 200
+        },
+        {
+          "at": 11838,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 13320,
+          "s": 200
+        },
+        {
+          "at": 11838,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 13177,
+          "s": 200
+        },
+        {
+          "at": 11838,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 13400,
+          "s": 200
+        },
+        {
+          "at": 11838,
+          "m": "POST",
+          "p": "/graphql",
+          "q": "{\"query\":\"mutation RecordVerb($objectTypeId: String!, $verb: String!, $input: JSON!) {\\n  ",
+          "end": 13482,
+          "s": 200
+        },
+        {
+          "at": 11924,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A574d498f36dfae2288a9ca6a43ffc5336ee28ecf372636e6b3be4b127ebef108",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13320,
+          "s": 200
+        },
+        {
+          "at": 11925,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Affa2ed9776fba53a4dd8ba28636898af6a231ebec4be77d9f2fb3fc28ebc0d5a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13466,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1381de76530990d2824d8f1bc0bb6ccfae7370e8956bc16ac27d594aed91c0b8",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13466,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A008a819c95b15efbddd8bf5a7ea6825ebe4940e07b5d238fb573c5f8069ac05c",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13466,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Af236ff3286f92de00c863fa69da621562ce41228c3d658ef795b8ddb34bd17e4",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13535,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A627e2b896bd9d7af038c46d17e1a8e0777d98eb3692564452a649a45d6c0bf43",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13535,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ab29154d2b0e21baee0266ca9bc04d1b8efc1d0bfbbd98e2f2736befd1847d819",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13535,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A3591f1161feb12f0c3a5a7b3a5e8c27274e6cf00dd5510378fe72e63e24365d1",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13535,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A1173e2da2f3c6ec8dac5759b02f3cdd170c04930dfa05666b055f21306d61c3a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13542,
+          "s": 200
+        },
+        {
+          "at": 11926,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa52aaac95fba1ee8fef68d68b4ddbdf5fb5f7e79aa5a0ba8103caf531d7bf176",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13542,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Ae437e2a1bc8af7a8c104c9fc5573c96fc05868c76cdf2daf0162685b3ee4ab9a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13542,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aef7db9aa1fa3e8415cf2c3d5ea5f26e6029615f94a03beb72c01ce70924e381a",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13542,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A74163209c9ab544094f5074a43e9bbd7c0e6a8ee905ce169624e8ca86515ae70",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13542,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A69d55b66c9e88420f837573c85d17a68322223f8b158d5a5a6b23f4e73882cbd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13546,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3Aa6e3a5962b493e26833a9eae2432a6fe66ee2fb07aff6f65412459d350b1813d",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13546,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A46b402e3065a8e11bf7e1addab5472a12b4423cfa0ffaedb25c8325cfce1c563",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13546,
+          "s": 200
+        },
+        {
+          "at": 11927,
+          "m": "GET",
+          "p": "/api/documents/v2/documents/note%3A0c958d5618d8443925fb05ea295e6c89764e1c498993a9866fcc037445be66fd",
+          "q": "?schema=theorem-document%2F2",
+          "end": 13661,
+          "s": 200
+        },
+        {
+          "at": 12611,
+          "m": "PUT",
+          "p": "/api/documents/v2/layouts/workspace",
+          "q": "",
+          "end": 13661,
+          "s": 200
+        },
+        {
+          "at": 13101,
+          "m": "GET",
+          "p": "/api/environment/v1/workspaces/chatproj_sha256-5787ec26b434a0dc36df989f6/terminals",
+          "q": "",
+          "end": 13561,
+          "s": 403
+        }
+      ]
+    }
+  ],
+  "saves": [
+    [200, 2639],
+    [200, 2388],
+    [200, 2004],
+    [200, 2336],
+    [200, 2909],
+    [200, 2385]
+  ]
+}

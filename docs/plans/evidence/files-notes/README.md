@@ -145,13 +145,27 @@ the whole listing, which did not change, took 1.2 to 1.7 s against 0.9 to 1.0 s.
 | Related concepts shown | 4.0 / 4.7 s | 4.6 / 5.6 s |
 | Saving one small note | 2313 / 2396 / 2273 ms | 4135 / 2572 / 2872 ms |
 
-The catalog no longer holds up the vault, but the note's related notes do not
-show sooner. Two causes are left. Something else held the vault for about 0.7 s
-in the second open: `GET /vault`, which reads almost nothing, waited up to 1.6 s
-in both runs. This probe does not record what, since it leaves out `/events` and
-writes. And the app asks for the note's links only 1.3 to 2.4 s after the note
-shows. The slower saves are not explained by this run: the machine was busier,
-and a save was not timed again on an idle one.
+The catalog no longer holds up the vault, but the note's related notes did not
+show sooner. `note-open-trace.mjs` records every request and says why: the note
+asked for its links only once the GraphQL `DataModel` request had answered,
+because its entry needs the class registry built from it. The app asked for that
+model with every undeclared shape in the graph (`includeObserved: true`), which
+only the Data Model page shows. Alone, five times each: 2371, then 472 to 488 ms
+with them, and 419 to 442 ms without; the server keeps the fuller answer only
+until the graph next changes. The app now asks without them, and asks for a
+note's links at once (`9416508a9`). Server `98a360affd` in both, one run each.
+
+| | Before | After |
+| --- | --- | --- |
+| Record | `note-open-trace-before.json` | `note-open-trace.json` |
+| Note shown | 2.8 / 3.0 s | 2.5 / 2.0 / 2.0 / 2.2 s |
+| Related concepts shown | 5.7 / 6.6 s | 3.3 / 2.2 / 2.9 / 2.7 s |
+| `DataModel` during the open | 4.3 / 5.1 s | 0.8 to 1.1 s |
+| Saving one small note, six times | 2.0 to 2.9 s | 5.3 s, then 1.6 to 1.7 s |
+
+One open in each run is left out of the table: the server answered nothing, chat
+requests included, for about 14 s (before, first open) and 9 s (after, fourth
+open), so related notes showed at 21.9 and 11.6 s. The cause is not known.
 
 ## What still reads every note
 
