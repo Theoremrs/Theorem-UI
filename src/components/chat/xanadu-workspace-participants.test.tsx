@@ -205,7 +205,7 @@ async function mountWorkspace(children: ReactNode = null) {
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
-  return render(<RouterProvider router={router} />)
+  return { ...(await render(<RouterProvider router={router} />)), client }
 }
 
 const posts = (suffix: string) =>
@@ -294,8 +294,16 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
                     status: answered ? 'complete' : 'requires_action',
                     ...(answered ? { approved: true } : {}),
                     options: [
-                      { optionId: 'opt-allow', kind: 'allow_once', name: 'Allow' },
-                      { optionId: 'opt-deny', kind: 'reject_once', name: 'Reject' },
+                      {
+                        optionId: 'opt-allow',
+                        kind: 'allow_once',
+                        name: 'Allow',
+                      },
+                      {
+                        optionId: 'opt-deny',
+                        kind: 'reject_once',
+                        name: 'Reject',
+                      },
                     ],
                   },
                 },
@@ -308,7 +316,10 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
     // Run commands live under /v1/theorem/agent/stream (the app's same-origin
     // proxy), which the story fake leaves to the page: answer them here.
     const fakeFetch = window.fetch
-    const answerCommands = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const answerCommands = async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const request = new Request(input, init)
       if (
         request.method === 'POST' &&
@@ -464,11 +475,21 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
     }
     const OTHER_NOTE = { ...PLACEMENT, placementId: 'place_2', ordinal: 1 }
     const reply = {
-      contribution: { messageId: 'm1', record: {}, receipt: {}, replayed: false },
+      contribution: {
+        messageId: 'm1',
+        record: {},
+        receipt: {},
+        replayed: false,
+      },
       audience: { kind: 'activity' },
       respondents: ['rev-1'],
       requests: [
-        { participantId: 'rev-1', membershipId: 'mem_rev', status: 202, body: {} },
+        {
+          participantId: 'rev-1',
+          membershipId: 'mem_rev',
+          status: 202,
+          body: {},
+        },
       ],
     }
     const mountAsk = async () => {
@@ -504,9 +525,7 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
             `[data-slot="xanadu-margin-item"][data-placement-id="${placementId}"]`,
           ),
         )
-        await click(
-          item.querySelector('[data-action="address-placement"]')!,
-        )
+        await click(item.querySelector('[data-action="address-placement"]')!)
       }
       const type = async (text: string) => {
         const input = await waitFor(() =>
@@ -571,7 +590,9 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
       expect((await t.chip('rev-1')).disabled).toBe(true)
       expect((await t.chip('codex-1')).disabled).toBe(false)
       await click(
-        t.container.querySelector('[data-slot="xanadu-placement-scope-clear"]')!,
+        t.container.querySelector(
+          '[data-slot="xanadu-placement-scope-clear"]',
+        )!,
       )
       await click(await t.chip('codex-1'))
       await t.type('Back in the thread')
@@ -582,7 +603,9 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
   })
   describe("the owner's private items say so", () => {
     const part = (data: Record<string, unknown>) => (
-      <XanaduContributionPart {...({ name: 'xanadu_contribution', data } as any)} />
+      <XanaduContributionPart
+        {...({ name: 'xanadu_contribution', data } as any)}
+      />
     )
 
     test('a private note names who can see it, from the roster; shared and unaudienced notes carry none', async () => {
@@ -826,6 +849,61 @@ describe('XanaduThreadWorkspaceView participants, invite and lanes', () => {
       await click(unmuteBtn)
       await waitFor(() => !chip().textContent.includes('(muted)'))
       expect(chip().getAttribute('aria-pressed')).toBe('false')
+      expect(
+        container.querySelector('[data-slot="xanadu-direct-request"]'),
+      ).toBeNull()
+    })
+
+    test('removing a selected participant clears it from recipients, so it does not come back selected if it joins again', async () => {
+      let currentState: 'active' | 'left' = 'active'
+      let revision = 3
+      restore = installFakeTheorem(
+        routes(
+          {
+            'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+              threadId: 'thread_a',
+              participants: [{ ...CODEX, state: currentState, revision }],
+              activeFamilyCounts: {},
+            }),
+            'PATCH /api/xanadu/v1/participants/:membershipId/state': async (
+              _p,
+              request,
+            ) => {
+              const body = (await request.json()) as { state: 'left' }
+              currentState = body.state
+              revision += 1
+              return { record: { ...CODEX, state: currentState, revision } }
+            },
+          },
+          [CODEX],
+          [],
+        ),
+      )
+
+      const { container, client } = await mountWorkspace()
+      const chip = () =>
+        container.querySelector<HTMLButtonElement>(
+          '[data-participant-id="codex-1"] button[aria-pressed]',
+        )
+      await waitFor(() => chip())
+      await click(chip()!)
+      expect(chip()!.getAttribute('aria-pressed')).toBe('true')
+
+      await click(container.querySelector('[aria-label="Inspect Codex"]')!)
+      const removeBtn = await waitFor(() =>
+        document.querySelector<HTMLButtonElement>(
+          '[data-slot="xanadu-participant-inspect"] button[data-action="leave"]',
+        ),
+      )
+      await click(removeBtn)
+      await waitFor(() => chip() === null)
+
+      // The same participant joins again: it must be chosen again by hand.
+      currentState = 'active'
+      revision += 1
+      await act(() => client.invalidateQueries({ queryKey: ['xanadu'] }))
+      await waitFor(() => chip())
+      expect(chip()!.getAttribute('aria-pressed')).toBe('false')
       expect(
         container.querySelector('[data-slot="xanadu-direct-request"]'),
       ).toBeNull()
