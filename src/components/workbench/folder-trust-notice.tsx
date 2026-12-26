@@ -44,6 +44,34 @@ const LISTED = new Map([
 ])
 const LISTED_OTHERWISE = 'Theorem asks about this folder too.'
 
+/** The reasons for which nothing in the opened folder starts until the listed one is trusted. */
+const NEEDED = new Set([
+  'main_repository',
+  'git_directory',
+  'submodule_parent',
+  'enclosing_repository',
+])
+
+const PERSON =
+  'The signed-in person has to decide this. Ask them to open this workspace and answer.'
+
+/** One page can hold several strips, so a refused start is said once, from one region of the page's own. */
+const ANNOUNCER = '[data-folder-trust-announcer]'
+const announced = new WeakMap<FolderTrust, number>()
+let strips = 0
+
+function announcer(): Element {
+  let region = document.querySelector(ANNOUNCER)
+  if (!region) {
+    region = document.createElement('p')
+    region.setAttribute('data-folder-trust-announcer', '')
+    region.setAttribute('role', 'status')
+    region.className = 'sr-only'
+    document.body.append(region)
+  }
+  return region
+}
+
 /** A path as it is, with the characters that could hide or reorder part of it written out. */
 export const visiblePath = (path: string) =>
   path.replace(
@@ -63,7 +91,7 @@ const isInside = (path: string, opened: string) => isAround(opened, path)
 function placeOf(path: string, opened: string): string {
   if (path === opened) return 'This folder'
   if (isAround(path, opened)) return 'The repository around this folder'
-  if (isInside(path, opened)) return 'A repository inside this folder'
+  if (isInside(path, opened)) return 'A folder inside this one'
   return 'Another folder'
 }
 
@@ -150,13 +178,25 @@ function Notice({
   const count = state.raised?.count ?? 0
   if (count !== seen) {
     setSeen(count)
-    if (state.raised) {
-      setChosen(true)
-      setSaid(
-        `Not started. Answer for ${visiblePath(state.raised.path)} to turn this on.`,
-      )
-    }
+    if (state.raised) setChosen(true)
   }
+
+  // The region is on the page before there is anything to put in it.
+  useEffect(() => {
+    announcer()
+    strips += 1
+    return () => {
+      strips -= 1
+      if (!strips) document.querySelector(ANNOUNCER)?.remove()
+    }
+  }, [])
+  const refusedPath = state.raised?.path
+  useEffect(() => {
+    if (refusedPath === undefined || (announced.get(trust) ?? 0) >= count)
+      return
+    announced.set(trust, count)
+    announcer().textContent = `Not started. Answer for ${visiblePath(refusedPath)} to turn this on.`
+  }, [trust, count, refusedPath])
 
   useEffect(() => {
     if (focus?.on === 'question') question.current?.focus()
@@ -213,14 +253,22 @@ function Notice({
   const unanswered = entries.some((entry) => entry.trust === 'unasked')
   const open = chosen ?? (surface === 'workspace' && unanswered)
   const saving = state.saving !== undefined
-  const around = aroundOf(state).filter((entry) => entry.trust !== 'trusted')
-  // Only the folder and what is around it hold everything back.
-  const blocked = state.folder.trust !== 'trusted' || around.length > 0
-  const alsoAround =
-    state.folder.trust !== 'trusted' && around.length > 0
-      ? around.length === 1
-        ? ' The repository around it needs an answer too.'
-        : ' The repositories around it need answers too.'
+  // The folder, what is around it and what it depends on hold everything back.
+  const needed = state.asked.filter(
+    (entry) =>
+      entry.trust !== 'trusted' &&
+      (isAround(entry.path, state.folder.path) ||
+        NEEDED.has(entry.reason ?? '')),
+  )
+  const blocked = state.folder.trust !== 'trusted' || needed.length > 0
+  const elsewhere = needed.some(
+    (entry) => !isAround(entry.path, state.folder.path),
+  )
+  const alsoNeeded =
+    state.folder.trust !== 'trusted' && needed.length > 0
+      ? needed.length === 1
+        ? ` ${elsewhere ? 'A repository it depends on' : 'The repository around it'} needs an answer too.`
+        : ` ${elsewhere ? 'Repositories it depends on' : 'The repositories around it'} need answers too.`
       : ''
   // A folder something would run in holds back only that. Any other may be one this folder depends on.
   const onlyThere = entries.every(
@@ -234,7 +282,7 @@ function Notice({
     entry.trust === 'restricted' && Boolean(state.unsaved?.includes(entry.path))
 
   // Nothing to say or change: everything is trusted and this caller decides nothing.
-  if (!held && !state.canDecide) return null
+  if (!held && !state.canDecide && !said) return null
 
   const close = () => {
     setChosen(false)
@@ -256,7 +304,12 @@ function Notice({
     const ready = now.status === 'ready' ? now : undefined
     if (!result.saved) {
       setProblem(result.problem)
-      setSaid(now.unsaved?.includes(path) ? UNSAVED : (result.problem ?? ''))
+      // The buttons go when this caller may not decide, so say who can.
+      const refused =
+        ready && !ready.canDecide ? `Nothing was saved. ${PERSON}` : ''
+      setSaid(
+        now.unsaved?.includes(path) ? UNSAVED : (result.problem ?? refused),
+      )
       setChosen(true)
       if (here) setFocus({ on: 'question' })
       return
@@ -289,12 +342,12 @@ function Notice({
       className={cn(strip, open && 'max-h-[70%] overflow-y-auto')}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span role="status" className="min-w-0 flex-1 basis-40">
+        <span className="min-w-0 flex-1 basis-40">
           <span id={`${id}-heading`} className={cn('font-medium', strong)}>
             {headingOf(state)}
           </span>{' '}
           {blocked
-            ? `${OFF[surface]}${alsoAround}`
+            ? `${OFF[surface]}${alsoNeeded}`
             : !held
               ? null
               : onlyThere
@@ -333,10 +386,10 @@ function Notice({
           className="mt-1.5 flex flex-col gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-focus"
         >
           <p>{WHY}</p>
-          {around.length > 0 && (
+          {needed.length > 0 && (
             <p>
-              Nothing starts until this folder and every repository around it
-              are trusted. Each has its own answer.
+              Nothing starts until this folder and every repository it depends
+              on, including any around it, are trusted. Each has its own answer.
             </p>
           )}
           <ul className="flex flex-col gap-2">
@@ -422,7 +475,7 @@ function Notice({
           <p>
             {state.canDecide
               ? 'An answer covers that path only, not the folders around or inside it.'
-              : 'The signed-in person has to decide this. Ask them to open this workspace and answer.'}
+              : PERSON}
           </p>
           {problem && <p className={strong}>{problem}</p>}
         </div>

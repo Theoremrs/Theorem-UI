@@ -419,7 +419,7 @@ describe('a refused start', () => {
         },
       }),
     ).toBe(
-      'This folder is restricted, so nothing from it was started. Answer the folder trust question to turn this on.',
+      'A folder this needs is not trusted yet, so nothing was started. Answer the folder trust question to turn this on.',
     )
   })
 })

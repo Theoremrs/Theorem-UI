@@ -158,12 +158,13 @@ describe('answering', () => {
     const { container } = await show(made)
     expect(paths(container)).toEqual([DEMO, AROUND, `${DEMO}/vendor/lib`])
     expect(words(container)).toContain(
-      'Nothing starts until this folder and every repository around it are trusted.',
+      'Nothing starts until this folder and every repository it depends on, including any around it, are trusted.',
     )
     expect(words(container)).toContain(
       'The repository around it needs an answer too.',
     )
-    expect(words(container)).toContain('A repository inside this folder')
+    expect(words(container)).toContain('A folder inside this one')
+    expect(words(container)).not.toContain('A repository inside')
     const row = (path: string) =>
       container.querySelector(`[data-folder-path="${path}"]`)!
     await click(buttonNamed(row(DEMO), 'Trust this folder')!)
@@ -313,12 +314,131 @@ describe('other hosts and failures', () => {
       .split(' ')
       .map((part) => document.getElementById(part)!.textContent)
     expect(described).toEqual([OTHER, said])
-    // Only something known to run there lets the rest of the folder read as unaffected.
+    // Only something known to run there lets the rest of the folder read as unaffected,
+    // and what the folder depends on holds all of it back.
+    const needed = [
+      'main_repository',
+      'git_directory',
+      'submodule_parent',
+      'enclosing_repository',
+    ].includes(reason ?? '')
     expect(words(container)).toContain(
-      reason === 'starts_here'
-        ? 'What would run from there stays off'
-        : 'Some things may stay off until it is trusted.',
+      needed
+        ? 'Language help, run, tests, debug and source control are off.'
+        : reason === 'starts_here'
+          ? 'What would run from there stays off'
+          : 'Some things may stay off until it is trusted.',
     )
+    expect(words(container).includes('Nothing starts until')).toBe(needed)
+  })
+
+  test('a linked worktree keeps the diagnostics warning until its repository is trusted', async () => {
+    const made = host({
+      trust: 'trusted',
+      asked: [{ path: OTHER, trust: 'unasked', reason: 'main_repository' }],
+    })
+    const { container } = await show(made, 'diagnostics')
+    expect(words(container)).toContain(
+      'an empty list does not mean there are no problems.',
+    )
+  })
+
+  test('an unanswered folder names what it depends on as waiting too', async () => {
+    const made = host({
+      asked: [{ path: OTHER, trust: 'unasked', reason: 'git_directory' }],
+    })
+    const { container } = await show(made)
+    expect(words(container)).toContain(
+      'A repository it depends on needs an answer too.',
+    )
+    expect(words(container)).not.toContain('The repository around it')
+  })
+
+  test.each([
+    ['unasked', 'Trust this folder'],
+    ['trusted', 'Restrict this folder'],
+  ] as const)(
+    'announces who can answer when a caller may not, on a %s folder',
+    async (trust, name) => {
+      const made = host({ trust })
+      const { container } = await show(made)
+      made.on((call) => {
+        if (call.method !== 'POST') return undefined
+        made.record.can_decide = false
+        return problem(403, 'folder_trust_needs_person')
+      })
+      if (trust === 'trusted')
+        await click(buttonNamed(container, 'Change trust')!)
+      await click(buttonNamed(container, name)!)
+      await waitFor(() => !buttonNamed(container, name))
+      expect(container.querySelector('p[role="status"]')!.textContent).toBe(
+        'Nothing was saved. The signed-in person has to decide this. Ask them to open this workspace and answer.',
+      )
+    },
+  )
+
+  test('several strips on one page announce a refused start once', async () => {
+    const made = host({ trust: 'trusted' })
+    const strips = (surfaces: TrustSurface[]) => (
+      <>
+        {surfaces.map((surface) => (
+          <FolderTrustNotice
+            key={surface}
+            trust={made.trust}
+            surface={surface}
+          />
+        ))}
+      </>
+    )
+    const first: TrustSurface[] = ['editor', 'terminal', 'diagnostics']
+    const { container, rerender } = await render(strips(first))
+    await waitFor(
+      () => container.querySelectorAll('[data-folder-trust]').length === 3,
+    )
+    const regions = () => [
+      ...document.querySelectorAll('[role="status"], [aria-live]'),
+    ]
+    const before = new Map(
+      regions().map((region) => [region, region.textContent]),
+    )
+    // Every write to the page's region is one more thing a screen reader says.
+    let writes = 0
+    const watcher = new MutationObserver((records) => {
+      writes += records.length
+    })
+    watcher.observe(document.querySelector('[data-folder-trust-announcer]')!, {
+      childList: true,
+    })
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(
+      () => container.querySelectorAll('[role="group"]').length === 3,
+    )
+    expect(
+      regions()
+        .filter((region) => region.textContent !== (before.get(region) ?? ''))
+        .map((region) => region.textContent),
+    ).toEqual([`Not started. Answer for ${AROUND} to turn this on.`])
+    // A panel opened afterwards does not say it again.
+    await rerender(strips([...first, 'review']))
+    await waitFor(
+      () => container.querySelectorAll('[role="group"]').length === 4,
+    )
+    await act(async () => {})
+    expect(writes).toBe(1)
+    watcher.disconnect()
+    // The page's region goes with the last strip.
+    await cleanup()
+    expect(document.querySelector('[data-folder-trust-announcer]')).toBeNull()
   })
 
   test('a host that trusts every folder shows nothing to change', async () => {
@@ -381,7 +501,7 @@ describe('other hosts and failures', () => {
     })
     await waitFor(() => container.querySelector('[role="group"]'))
     expect(paths(container)).toContain(AROUND)
-    expect(words(container)).toContain(`Not started. Answer for ${AROUND}`)
+    expect(words(document.body)).toContain(`Not started. Answer for ${AROUND}`)
     expect(document.activeElement?.getAttribute('role')).not.toBe('group')
   })
 
