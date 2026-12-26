@@ -226,6 +226,25 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
+/** How many programs the "Saved graphs" list holds: the same read the sidebar makes. */
+async function savedGraphCount(page) {
+  return page.evaluate(async () => {
+    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+    const answer = await fetch('/api/environment/v1/tools/programmable_graph/call', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-csrf-token': boot.csrfToken,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({ action: 'list' }),
+    })
+    const json = await answer.json()
+    const body = json?.result ?? json?.structuredContent ?? json
+    return Array.isArray(body?.programs) ? body.programs.length : -1
+  })
+}
+
 /** Call the native `patch` tool (which uses tagged `{ result: 'patch' | 'run', ... }` answers). */
 async function callPatchTool(page, args) {
   return page.evaluate(async (body) => {
@@ -1448,6 +1467,7 @@ try {
   //     its own (one photo -> Change an image -> Compare), so the 9-edit count above stays true.
   //     Needs the engine that files a NEW request for a rerun or a retry.
   const context = page.context()
+  const savedGraphsBefore = await savedGraphCount(page)
   const wireLog = []
   const watchPatchCalls = (watched) => {
     // What the engine says of a request it files: whether a grant already covers it.
@@ -1855,6 +1875,15 @@ try {
     'after Auto-approve a Rerun makes its picture with no approval press',
     !askedForApproval && provider.capturedRequests.length === callsAfterGrant + 1,
     `askedForApproval=${askedForApproval} calls=${callsAfterGrant}->${provider.capturedRequests.length} granted=${JSON.stringify(wireLog.filter((e) => e.type === 'granted'))}`,
+  )
+
+  // Every canvas run above saved a program to run it, but they are drafts of the canvas, not
+  // graphs a person made: the Saved graphs list must not have grown by one row per run.
+  const savedGraphsAfter = await savedGraphCount(page)
+  check(
+    'several canvas runs did not add rows to Saved graphs',
+    savedGraphsBefore >= 0 && savedGraphsAfter === savedGraphsBefore,
+    `saved graphs ${savedGraphsBefore} -> ${savedGraphsAfter}`,
   )
 
   // The grant outlives this step (24 h, 5 runs) and would answer the requests of every script that
