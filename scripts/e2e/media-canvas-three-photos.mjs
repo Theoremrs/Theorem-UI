@@ -1716,26 +1716,23 @@ try {
   await reopened.close()
 
   // 14g. A picture not made yet can be removed: the wire is disconnected, and it is never sent.
+  //      The block that will make it is added through the patch tool; the removal is the UI.
+  const beforeMaker = (await callPatchTool(page, { action: 'get', patch_id: smallPatchId }))?.view
+  const makerUi = beforeMaker?.patch?.nodes?.find((n) => n.id === smallEditId)?.ui ?? { x: 400, y: 0 }
+  await callPatchTool(page, {
+    action: 'edit',
+    patch_id: smallPatchId,
+    base_revision: beforeMaker.revision,
+    edits: [
+      { edit: 'add_node', node: { id: 'e2e-maker', op: 'generate.image', ui: { x: makerUi.x - 420, y: makerUi.y - 420 } } },
+      { edit: 'connect', wire: { id: 'e2e-wm', from: { node: 'e2e-maker' }, to: { node: smallEditId }, order: 9 } },
+    ],
+  })
   await page.goto(smallUrl, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-slot="patch-surface"] .react-flow__pane').waitFor({ timeout: 60_000 })
-  await zoomToWorking(page, page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`))
-  await settle(page, 1000)
-  await centerOn(page, page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`))
-  const makerSpot = await emptySpot(page)
-  await page.mouse.dblclick(makerSpot.x, makerSpot.y)
-  await palette().waitFor({ timeout: 10_000 })
-  await palette().locator('input').first().fill('Make an image')
-  await settle(page, 300)
-  await palette().locator('[role="option"]', { hasText: /^Make an image/i }).first().click()
-  await settle(page, 800)
-  const maker = page.locator('[data-slot="patch-node"]').filter({ hasText: 'Make an image' }).last()
-  const makerId = await maker.getAttribute('data-node-id')
   const editFlow = page.locator(`[data-slot="patch-node"][data-node-id="${smallEditId}"]`)
-  await dragWire(
-    page,
-    await centerOf(page.locator(`.react-flow__node[data-id="${makerId}"] .react-flow__handle.source`).first()),
-    await centerOf(editFlow),
-  )
+  await zoomToWorking(page, editFlow)
+  await centerOn(page, editFlow)
   await settle(page, 800)
   const callsBeforeRemove = provider.capturedRequests.length
   const pendingCard = editFlow.locator('[data-slot="image-role-item"][data-asset-key^="pending:"]')
