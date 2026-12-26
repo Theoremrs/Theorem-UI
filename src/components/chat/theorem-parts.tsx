@@ -1239,9 +1239,85 @@ const INPUT_REFUSALS: Record<string, string> = {
   report_captured: 'its answer was already final',
 }
 
+/** A GitHub address safe to link to; anything else stays text. */
+const GITHUB_ADDRESS = /^https:\/\/github\.com\/[\w.~/#?=&%-]+$/
+
+/** Who wrote words the person did not, as far as their origin says. */
+function outsideSource(origin: unknown) {
+  const { from, place } = object(origin)
+  const where = str(place) ?? ''
+  const github =
+    where === 'a GitHub comment' || where.startsWith('a GitHub comment on ')
+  // "a GitHub comment on <item> (<address>)", then anything else.
+  const [, item, address] = github
+    ? (/^a GitHub comment on ([^()]+?) \((?:([^()\s]*)\))?/.exec(where) ?? [])
+    : []
+  return {
+    from: str(from),
+    github,
+    item,
+    url: address && GITHUB_ADDRESS.test(address) ? address : undefined,
+  }
+}
+
 /**
- * What the person sent while the run worked, drawn where the run took it in;
- * dim with its state until it did.
+ * Words that reached the run from someone other than the person, such as a
+ * GitHub comment. The box names the writer and shows their words as plain
+ * text, so nothing in them can pass for the app or for the person.
+ */
+const OutsideInput: FC<{
+  origin: unknown
+  text: string
+  status: string | undefined
+  note: string | undefined
+}> = ({ origin, text, status, note }) => {
+  const { from, github, item, url } = outsideSource(origin)
+  return (
+    <div
+      data-slot="theorem-outside-input"
+      data-status={status}
+      className="my-2 overflow-hidden rounded-md border border-separator px-3 py-2 text-sm"
+    >
+      <p className="mb-1 break-words text-xs text-ink-muted">
+        {github ? 'GitHub comment' : 'Message from outside'}
+        {from && (
+          <>
+            {' from '}
+            <bdi className="font-medium text-ink">{from}</bdi>
+          </>
+        )}
+        {item && (
+          <>
+            {' on '}
+            {url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline underline-offset-2"
+              >
+                <bdi>{item}</bdi>
+              </a>
+            ) : (
+              <bdi>{item}</bdi>
+            )}
+          </>
+        )}
+      </p>
+      <p
+        dir="auto"
+        className={`overflow-hidden whitespace-pre-wrap break-words ${status === 'delivered' ? 'text-ink' : 'text-ink-muted'}`}
+      >
+        {text}
+      </p>
+      {note && <p className="mt-1 text-xs text-ink-faint">{note}</p>}
+    </div>
+  )
+}
+
+/**
+ * What was sent while the run worked, drawn where the run took it in; dim with
+ * its state until it did. Only a part without an origin is the person's own.
  */
 const UserInputPart: DataMessagePartComponent = ({ data }) => {
   const part = object(data)
@@ -1255,6 +1331,15 @@ const UserInputPart: DataMessagePartComponent = ({ data }) => {
       : status === 'not_delivered'
         ? `not delivered${reason && INPUT_REFUSALS[reason] ? `: ${INPUT_REFUSALS[reason]}` : ''}`
         : 'queued for its next step'
+  if (part.origin !== undefined && part.origin !== null)
+    return (
+      <OutsideInput
+        origin={part.origin}
+        text={text}
+        status={status}
+        note={note}
+      />
+    )
   return (
     <div
       data-slot="theorem-user-input"

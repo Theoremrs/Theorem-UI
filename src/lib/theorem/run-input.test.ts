@@ -43,6 +43,26 @@ test('busy text goes to the same native run and waits for its delivery receipt',
   expect(h.storage.size).toBe(0)
 })
 
+test('words from outside are never queued or sent again as the person\'s', async () => {
+  const h = harness()
+  const outside: InputReceipt = { inputId: 'input-outside', text: 'hubot commented', status: 'not_delivered', reason: 'run_ended' }
+  h.local.inputs = [outside]
+  h.durable.inputs = [outside]
+  h.queue.observe()
+  await settle()
+  h.queue.submit('Use the smaller design')
+  await settle()
+  h.local.inputs = [receipt('delivered'), outside]
+  h.local.isRunning = false
+  h.local.runId = undefined
+  h.durable.active = false
+  h.queue.observe()
+  await settle()
+  expect(h.queue.getSnapshot()).toEqual([])
+  expect(h.host.send).toHaveBeenCalledTimes(1)
+  expect(h.host.append).not.toHaveBeenCalled()
+})
+
 test('input entered before the first run event waits for durable thread and run identities', async () => {
   const h = harness()
   h.local.threadId = undefined
