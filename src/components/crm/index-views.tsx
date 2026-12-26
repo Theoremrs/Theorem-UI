@@ -1,5 +1,6 @@
 // SOURCING: the CRM's own table, record page and preview (./crm-table, ./record-page, ./record-preview), drawn as the Index's record views: a type's table is `default:records:<name>`, a record's page `default:record:<name>/<id>`, and a record opened beside a view is the Index's item. Twenty's empty workspace for the records home's first-run shape (what will be added, one button); the schema register's reading (components/records/queries) and what this sign-in may do (lifeContext); the app's Button
-import { Link } from '@tanstack/react-router'
+import { StartingChoices } from '@/components/sources/starting-choices'
+import { useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { ObjectType } from '@/components/records/contract'
 import { useDataModel } from '@/components/records/queries'
@@ -298,10 +299,11 @@ const FIRST_RUN_LABEL: Record<(typeof BUILT_IN)[number], [string, string]> = {
 function FirstRun({ scope }: { scope: CrmScope }) {
   const install = useInstallLifeContextTypes()
   const { openType } = useCrmNavigate()
+  const navigate = useNavigate()
   const others = scope.types
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-background px-6 py-10">
-      <div className="flex w-full max-w-md flex-col gap-4">
+      <div className="flex w-full max-w-2xl flex-col gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="font-heading text-[20px] leading-7 font-medium text-ink">
             Keep track of the people and promises in your life
@@ -328,6 +330,11 @@ function FirstRun({ scope }: { scope: CrmScope }) {
             </li>
           ))}
         </ul>
+        <StartingChoices
+          onSelect={(preset) =>
+            void navigate({ to: '/settings/import', search: { preset } })
+          }
+        />
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -338,12 +345,6 @@ function FirstRun({ scope }: { scope: CrmScope }) {
                 ? 'Adding'
                 : 'Add people, organizations, commitments…'}
             </Button>
-            <Link
-              to="/settings/import"
-              className="inline-flex h-8 items-center rounded-md border border-separator px-3 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              Bring coding or full history (Sources)
-            </Link>
           </div>
           {install.isError && (
             <p role="alert" className="text-xs leading-5 text-error-ink">

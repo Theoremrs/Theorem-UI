@@ -1,6 +1,7 @@
 // SOURCING: SPEC-THEOREM-MEMORY-AND-DISCOVERY-1.0 §1, §2, §3.5 and api-contract.md §2, §5 — pure domain logic for Sources setup, local-only transport guard, stage summaries, and lifecycle control outcomes
 import type {
   ProcessingMode,
+  SourceAdapterView,
   SourceControlCommand,
   SourceControlResponse,
   SourceGrants,
@@ -14,7 +15,6 @@ export interface StartingChoiceMeta {
   readonly title: string
   readonly permits: string
   readonly leavesOut: string
-  readonly defaultAdapter: string
   readonly defaultPurposes: readonly string[]
 }
 
@@ -26,7 +26,6 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
       'Selected coding tools, repositories, sessions, authored instructions, edits, and test results. Learn engineering practices and project context.',
     leavesOut:
       'General chat archives, personal connectors, and a general life profile. Mixed personal material is flagged for exclusion and unrelated personal inferences are withheld.',
-    defaultAdapter: 'cursor-desktop',
     defaultPurposes: ['coding_context', 'engineering_practices'],
   },
   {
@@ -36,7 +35,6 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
       'Selected coding and general chat archives, files, and available personal sources, showing each proposed account, device, time window, purpose, and destination.',
     leavesOut:
       'Unselected sources, inaccessible data, future connections, and background collection without consent.',
-    defaultAdapter: 'chat-archive',
     defaultPurposes: ['personal_memory', 'crm_proposals', 'coding_context'],
   },
   {
@@ -45,10 +43,41 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
     permits:
       'Normal use with your chosen memory settings. Sources remains available whenever you want to bring history in later.',
     leavesOut: 'Historical collection.',
-    defaultAdapter: 'manual',
     defaultPurposes: ['normal_use'],
   },
 ] as const
+
+/** The sources a starting choice may draw on, out of the ones this server offers. */
+export function adaptersForPreset(
+  preset: StartingPreset,
+  adapters: readonly SourceAdapterView[],
+): SourceAdapterView[] {
+  if (preset === 'start_fresh') return []
+  return preset === 'coding_history'
+    ? adapters.filter((adapter) => adapter.kind === 'coding')
+    : [...adapters]
+}
+
+/** Folders typed one after another, separated by commas or new lines. */
+export function parseRoots(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((root) => root.trim())
+    .filter(Boolean)
+}
+
+const LOCATION_WORDS: Readonly<Record<string, string>> = {
+  local: 'This computer',
+  paired_device: 'Paired device',
+  hosted: 'Hosted workspace',
+}
+
+export const describeLocation = (location: string): string =>
+  LOCATION_WORDS[location] ?? location
+
+export function parsePreset(value: unknown): StartingPreset | undefined {
+  return STARTING_CHOICES.find((choice) => choice.preset === value)?.preset
+}
 
 export const DEFAULT_GRANTS: SourceGrants = {
   partitions: ['default'],
@@ -278,9 +307,12 @@ export function describeControlOutcome(
   response: SourceControlResponse,
 ): string {
   const parts = [summarizeControlAction(command, response)]
-  if (response.survivingIndependentRecords?.length) {
+  const surviving = response.survivingIndependentRecords?.length
+  if (surviving) {
     parts.push(
-      `Independently supported records surviving: ${response.survivingIndependentRecords.join(', ')}.`,
+      surviving === 1
+        ? '1 record supported by another source remains.'
+        : `${surviving} records supported by another source remain.`,
     )
   }
   if (response.replicaStatus) {

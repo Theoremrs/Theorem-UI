@@ -1,6 +1,7 @@
 // SOURCING: zustand per-thread state (same pattern as composer-tools.tsx) for Incognito mode, active MemoryFork, and generativeModelsDisabled deterministic mode
 import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
 import { cachedCsrfToken, subscribeSessionOwner } from './client'
 import { closeIncognitoSession } from './memory'
 import type { ForkIsolationMode } from './memory'
@@ -41,7 +42,13 @@ const isExpired = (fork: ActiveMemoryFork, now = Date.now()) =>
 
 interface GenerativeModelsModeState {
   disabled: boolean
+  /** The analyses the server last said were waiting for a processor. */
+  pending: readonly string[]
+  /** What each account chose, so one person's switch is not the next one's. */
+  disabledFor: Readonly<Record<string, boolean>>
+  ownerKey?: string
   setDisabled: (disabled: boolean) => void
+  notePending: (pending: readonly string[]) => void
 }
 
 function omitKey<T>(
@@ -115,22 +122,42 @@ export function activeForkFor(
 
 /** Deterministic mode: CRM tables, edits, archive, and provenance stay usable without generative models. */
 export const useGenerativeModelsMode = create<GenerativeModelsModeState>()(
-  (set) => ({
-    disabled: false,
-    setDisabled: (disabled) => set({ disabled }),
-  }),
+  persist(
+    (set) => ({
+      disabled: false,
+      pending: [],
+      disabledFor: {},
+      setDisabled: (disabled) =>
+        set(({ ownerKey, disabledFor }) => ({
+          disabled,
+          ...(ownerKey
+            ? { disabledFor: { ...disabledFor, [ownerKey]: disabled } }
+            : {}),
+        })),
+      notePending: (pending) => set({ pending }),
+    }),
+    {
+      name: 'theorem.generative-models',
+      partialize: ({ disabled, disabledFor }) => ({ disabled, disabledFor }),
+    },
+  ),
 )
 
-/** Analyses that await a generative processor while deterministic CRM/provenance work stays usable. */
-export const PENDING_PROCESSOR_ANALYSES = [
-  'Open discovery synthesis',
-  'Automatic hypothesis extraction from newly imported text',
-  'Conversational summaries and draft generation',
-] as const
-
-export function pendingProcessorAnalyses(disabled: boolean): readonly string[] {
-  return disabled ? PENDING_PROCESSOR_ANALYSES : []
-}
+// The account arrives after the page does; until then the last choice stands.
+// Subscribed a tick later: the client imports this module through send recovery.
+queueMicrotask(() => subscribeSessionOwner((owner) => {
+  if (!owner) return
+  const ownerKey = `${owner.tenantId}:${owner.principalId}`
+  useGenerativeModelsMode.setState(({ ownerKey: earlier, disabled, disabledFor }) => {
+    const chosen = disabledFor[ownerKey] ?? (earlier === undefined && disabled)
+    return {
+      ownerKey,
+      disabled: chosen,
+      pending: [],
+      disabledFor: { ...disabledFor, [ownerKey]: chosen },
+    }
+  })
+}))
 
 /** Whether local durable draft or send-recovery storage must be suppressed for this thread. */
 export function shouldSuppressLocalPersistence(

@@ -23,8 +23,8 @@ const TRANSPORT_OPTIONS: ReadonlyArray<{
   },
   {
     mode: 'local_only',
-    label: 'Browser file selection (local only)',
-    detail: 'Explicitly select files in this browser with local-only processing.',
+    label: 'This computer (local only)',
+    detail: 'Read folders on the computer that runs Theorem.',
     Icon: HardDrive,
   },
   {
@@ -143,7 +143,7 @@ export function TransportDisclosure({
             <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
             {guard.reason === 'paired_device_required'
               ? 'No local device is paired yet.'
-              : 'Local processor unavailable. Theorem will not fall back to remote processing.'}
+              : 'This Theorem runs on a hosted server, so it cannot read files on your computer. Nothing is sent anywhere unless you choose to upload it.'}
           </p>
           <div className="flex flex-wrap gap-2">
             <Link
@@ -172,11 +172,12 @@ export function TransportDisclosure({
         </legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {PERMISSION_FLAGS.map((flag) => (
-            <label
+            <div
               key={flag.key}
               className="flex items-start gap-2 rounded-md border border-separator bg-background px-2.5 py-2 text-xs"
             >
               <Checkbox
+                aria-label={flag.label}
                 checked={grants[flag.key]}
                 onCheckedChange={(checked) =>
                   onGrantsChange({ ...grants, [flag.key]: checked === true })
@@ -186,7 +187,7 @@ export function TransportDisclosure({
                 <span className="font-medium text-ink">{flag.label}</span>
                 <span className="text-ink-muted">{flag.detail}</span>
               </span>
-            </label>
+            </div>
           ))}
         </div>
       </fieldset>

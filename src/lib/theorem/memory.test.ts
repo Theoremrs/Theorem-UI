@@ -36,7 +36,6 @@ import {
   createIncognitoAwareStorage,
   isIncognitoTurn,
   memoryTurnOptions,
-  pendingProcessorAnalyses,
   shouldSuppressLocalPersistence,
   useActiveMemoryFork,
   useGenerativeModelsMode,
@@ -391,9 +390,6 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
     memoryForkId: 'fork:noor',
     generativeModelsDisabled: true,
   })
-
-  expect(pendingProcessorAnalyses(true).length).toBeGreaterThan(0)
-  expect(pendingProcessorAnalyses(false)).toEqual([])
 
   window.sessionStorage.setItem('theorem.pending-send:thread-99', 'secret')
   window.sessionStorage.setItem('theorem.refused-send:thread-99', 'secret')

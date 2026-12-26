@@ -30,10 +30,7 @@ import type {
   BeliefUse,
   EpistemicBadge,
 } from '@/lib/theorem/memory'
-import {
-  pendingProcessorAnalyses,
-  useGenerativeModelsMode,
-} from '@/lib/theorem/memory-session'
+import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import { BeliefDecisionForm } from './belief-decision-form'
 import {
   EPISTEMIC_BADGE_META,
@@ -62,7 +59,7 @@ export function EpistemicStatusBadge({ badge }: { badge: EpistemicBadge }) {
   const meta = EPISTEMIC_BADGE_META[badge]
   const IconComp = BADGE_ICON[meta.icon]
   return (
-    <Badge variant={meta.variant} size="sm" title={meta.description}>
+    <Badge variant={meta.variant} size="sm">
       <IconComp aria-hidden className="size-3" />
       {meta.label}
     </Badge>
@@ -536,7 +533,7 @@ export function BeliefInspector({
   const [validOn, setValidOn] = useState(defaultValidOn)
   const [knownAt, setKnownAt] = useState(defaultKnownAt)
   const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
-  const pendingAnalyses = pendingProcessorAnalyses(modelsDisabled)
+  const pendingAnalyses = useGenerativeModelsMode((s) => s.pending)
   const cutoffActive = Boolean(validOn || knownAt)
 
   const beliefQuery = useQuery({
@@ -582,7 +579,7 @@ export function BeliefInspector({
           {describeCutoff(validOn, knownAt)}
         </p>
       )}
-      {pendingAnalyses.length > 0 && (
+      {modelsDisabled && pendingAnalyses.length > 0 && (
         <p className="text-xs text-ochre-ink">
           Awaiting processor (models disabled): {pendingAnalyses.join(' · ')}
         </p>

@@ -242,7 +242,7 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
     },
   })
   expect(outcome).toContain('Erasure scheduled')
-  expect(outcome).toContain('commitment:materials')
+  expect(outcome).toContain('1 record supported by another source remains')
   expect(outcome).toContain('1 backup pending expiry')
 
   const pluralOutcome = describeControlOutcome('pause', {
@@ -257,11 +257,19 @@ test('filter parsing, stage counts, and control outcomes format truthfully', () 
   expect(pluralOutcome).toContain('2 backups pending expiry')
 })
 
+/** What a server on the person's own machine lists. */
+const listedAdapters = (localProcessorAvailable: boolean) => ({
+  localProcessorAvailable,
+  adapters: [
+    { id: 'cursor-desktop', label: 'cursor-desktop', kind: 'coding', transport: 'live', available: localProcessorAvailable },
+    { id: 'chat-archive', label: 'chat-archive', kind: 'general', transport: 'file_only', available: true },
+  ],
+})
+
 async function mountSources(
   initialPath = '/settings/import?personId=person:avery',
   props: {
     filter?: { personId?: string; projectId?: string; accountRef?: string }
-    localProcessorAvailable?: boolean
   } = {},
 ) {
   const client = new QueryClient({
@@ -271,7 +279,6 @@ async function mountSources(
     component: () => (
       <SourcesSurface
         filter={props.filter ?? { personId: 'person:avery' }}
-        localProcessorAvailable={props.localProcessorAvailable ?? true}
       />
     ),
   })
@@ -320,6 +327,8 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
     const body = raw ? JSON.parse(raw) : undefined
     requests.push({ path: url.pathname, method, body })
 
+    if (url.pathname === '/api/memory/v1/sources/adapters')
+      return Response.json(listedAdapters(true))
     if (url.pathname === '/api/chat/v1/bootstrap') {
       return Response.json({
         schema: 'theorem.chat.bootstrap.v1',
@@ -456,7 +465,8 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
   await waitFor(() => container.textContent.includes('Bring my coding history'))
   expect(container.textContent).toContain('Bring my full history')
   expect(container.textContent).toContain('Start fresh')
-  expect(container.textContent).toContain('Filtered by person: person:avery')
+  expect(container.textContent).toContain('Showing one person’s sources')
+  expect(container.textContent).not.toContain('person:avery')
 
   // Active source row shows stage counts, errors, and gap info.
   await waitFor(() => container.textContent.includes('cursor-desktop'))
@@ -494,6 +504,8 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
       input instanceof Request ? input.url : String(input),
       'http://localhost:3000',
     )
+    if (url.pathname === '/api/memory/v1/sources/adapters')
+      return Response.json(listedAdapters(false))
     if (url.pathname === '/api/memory/v1/sources') {
       return Response.json({ sources: [] })
     }
@@ -502,10 +514,9 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
 
   const { container } = await mountSources('/settings/import', {
     filter: {},
-    localProcessorAvailable: false,
   })
   await waitFor(() =>
-    container.textContent.includes('Local processor unavailable'),
+    container.textContent.includes('cannot read files on your computer'),
   )
   expect(container.textContent).toContain('Pair a local device')
   expect(container.textContent).toContain('Wait for local processor')
@@ -533,6 +544,8 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
           : undefined
     const body = raw ? JSON.parse(raw) : undefined
     requests.push({ path: url.pathname, method, body })
+    if (url.pathname === '/api/memory/v1/sources/adapters')
+      return Response.json(listedAdapters(true))
     if (url.pathname === '/api/chat/v1/bootstrap') {
       return Response.json({
         schema: 'theorem.chat.bootstrap.v1',
@@ -616,7 +629,6 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
 
   const { container } = await mountSources('/settings/import', {
     filter: {},
-    localProcessorAvailable: true,
   })
   await waitFor(() => container.textContent.includes('Import a newer export'))
 

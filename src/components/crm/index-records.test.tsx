@@ -922,3 +922,33 @@ test('with nobody marked as you, the panel says how to do it', async () => {
     container.textContent.includes('in Settings, under Profile'),
   )
 })
+
+test('E-10: the first run offers the three starting choices and opens Sources on the one picked', async () => {
+  serve({ installed: false })
+  const { container, visited } = await view(homeAt())
+  const coding = await waitFor(() => buttonNamed(container, /Bring my coding history/))
+  expect(buttonNamed(container, /Bring my full history/)).toBeDefined()
+  expect(buttonNamed(container, /Start fresh/)).toBeDefined()
+  await click(coding)
+  await waitFor(() => visited.some((href) => href.startsWith('/settings/import')))
+  expect(visited.at(-1)).toContain('preset=coding_history')
+})
+
+test('E-15: only a person narrows Sources to itself, and the belief button is always visible', async () => {
+  const person = await view(pageAt('person', 'person:avery'))
+  const sources = () =>
+    person.container.querySelector<HTMLAnchorElement>('a[href^="/settings/import"]')
+  await waitFor(sources)
+  expect(sources()!.getAttribute('href')).toContain('personId')
+  const inspect = await waitFor(() =>
+    person.container.querySelector('[aria-label^="Inspect belief for"]'),
+  )
+  expect(inspect.className.split(' ')).not.toContain('opacity-0')
+  await cleanup()
+
+  const org = await view(pageAt('organization', 'org:kiln'))
+  const link = await waitFor(() =>
+    org.container.querySelector<HTMLAnchorElement>('a[href^="/settings/import"]'),
+  )
+  expect(link.getAttribute('href')).toBe('/settings/import')
+})

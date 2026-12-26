@@ -458,13 +458,12 @@ function PropertyRow({
               <button
                 type="button"
                 aria-label={`Inspect belief for ${field.label}`}
-                title="Inspect belief provenance & history"
                 onClick={(event) => {
                   event.stopPropagation()
                   onInspectField(field.key)
                 }}
                 className={cn(
-                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint opacity-0 group-hover/row:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
                   written && 'mt-1.5',
                 )}
               >

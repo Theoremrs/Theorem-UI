@@ -5,6 +5,11 @@ import {
   expect,
   test,
 } from 'bun:test'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremError } from '@theoremharness/sdk'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '../crm/memory-test-kit'
@@ -21,6 +26,8 @@ import {
 import { createSendRecovery } from '@/lib/theorem/send-recovery'
 import {
   ActiveForkPill,
+  ComposerIncognitoButton,
+  ComposerMemoryControls,
   INCOGNITO_BOUNDARY_DISCLOSURE,
   IncognitoConflictNotice,
   IncognitoToggle,
@@ -316,4 +323,29 @@ test('E-08: a fork discarded elsewhere leaves every thread that held it', () => 
   useActiveMemoryFork.getState().forget('fork:gone')
   expect(useActiveMemoryFork.getState().byThread['thread-1']).toBeUndefined()
   expect(useActiveMemoryFork.getState().nextNewThreadFork).toBeNull()
+})
+
+function Composer() {
+  const runtime = useExternalStoreRuntime({
+    messages: [] as ThreadMessageLike[],
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ComposerMemoryControls />
+      <ComposerIncognitoButton />
+    </AssistantRuntimeProvider>
+  )
+}
+
+test('E-15: the composer has one Incognito button, and the disclosure stays in view', async () => {
+  const { container } = await render(<Composer />)
+  const toggles = () =>
+    [...container.querySelectorAll('button')].filter((b) =>
+      b.textContent.includes('Incognito'),
+    )
+  await click(toggles()[0]!)
+  await waitFor(() => container.textContent.includes(INCOGNITO_BOUNDARY_DISCLOSURE))
+  expect(toggles()).toHaveLength(1)
 })

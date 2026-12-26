@@ -2,7 +2,8 @@
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, CircleAlert, EyeOff, Layers } from 'lucide-react'
-import { useState } from 'react'
+import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import { useEffect, useState } from 'react'
 import {
   Collapsible,
   CollapsiblePanel,
@@ -329,6 +330,14 @@ export function ContextManifestView({
 /** The `context_manifest` part: drawn only when it has something to say. */
 export const ContextManifestPart: DataMessagePartComponent = ({ data }) => {
   const manifest = decodeManifestPart(data)
+  const waiting = manifest?.pendingAnalyses.join('\n')
+  // The Sources page lists what the server last said is waiting for a processor.
+  useEffect(() => {
+    if (waiting === undefined) return
+    useGenerativeModelsMode
+      .getState()
+      .notePending(waiting ? waiting.split('\n') : [])
+  }, [waiting])
   return manifest && manifestSaysSomething(manifest) ? (
     <ContextManifestView manifest={manifest} />
   ) : null

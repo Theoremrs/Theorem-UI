@@ -7,7 +7,6 @@ import { describeError } from '@/lib/theorem/client'
 import {
   activeForkFor,
   endIncognito,
-  pendingProcessorAnalyses,
   useActiveMemoryFork,
   useGenerativeModelsMode,
   useIncognitoMode,
@@ -17,6 +16,22 @@ import { cn } from '@/lib/utils'
 /** Explicit boundary disclosure shown in Incognito mode before external actions (SPEC §9.2). */
 export const INCOGNITO_BOUNDARY_DISCLOSURE =
   'Incognito starts with empty personal context and writes no durable memory or local draft recovery. Explicitly saved files, external service requests, independent provider retention, or future third-party exports can outlive this session.'
+
+function IncognitoDisclosure() {
+  return (
+    <p
+      role="note"
+      data-incognito-disclosure=""
+      className="flex items-start gap-1.5 rounded-md border border-separator bg-raised px-2.5 py-1.5 text-[11px] leading-4 text-ink-muted"
+    >
+      <ShieldAlert
+        aria-hidden
+        className="mt-0.5 size-3.5 shrink-0 text-ochre-ink"
+      />
+      <span>{INCOGNITO_BOUNDARY_DISCLOSURE}</span>
+    </p>
+  )
+}
 
 export function IncognitoToggle({
   threadKey,
@@ -60,19 +75,7 @@ export function IncognitoToggle({
           Incognito is still on: {describeError(endError)}
         </p>
       )}
-      {active && !compact && (
-        <p
-          role="note"
-          data-incognito-disclosure=""
-          className="flex items-start gap-1.5 rounded-md border border-separator bg-raised px-2.5 py-1.5 text-[11px] leading-4 text-ink-muted"
-        >
-          <ShieldAlert
-            aria-hidden
-            className="mt-0.5 size-3.5 shrink-0 text-ochre-ink"
-          />
-          <span>{INCOGNITO_BOUNDARY_DISCLOSURE}</span>
-        </p>
-      )}
+      {active && !compact && <IncognitoDisclosure />}
     </div>
   )
 }
@@ -161,13 +164,8 @@ export function ActiveForkPill({ threadKey }: { threadKey: string }) {
 export function ModelsDisabledPill() {
   const disabled = useGenerativeModelsMode((s) => s.disabled)
   if (!disabled) return null
-  const pending = pendingProcessorAnalyses(true)
   return (
-    <Badge
-      variant="warning"
-      size="sm"
-      title={`Awaiting processor: ${pending.join(', ')}`}
-    >
+    <Badge variant="warning" size="sm">
       <Cpu aria-hidden className="size-3" />
       Models disabled
     </Badge>
@@ -187,7 +185,7 @@ export function ComposerMemoryControls() {
   return (
     <div className="flex flex-wrap items-start gap-2 px-1 pb-1">
       <IncognitoConflictNotice threadKey={threadKey} />
-      {incognito && <IncognitoToggle threadKey={threadKey} />}
+      {incognito && <IncognitoDisclosure />}
       <ActiveForkPill threadKey={threadKey} />
       <ModelsDisabledPill />
     </div>

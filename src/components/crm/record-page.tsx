@@ -135,10 +135,9 @@ function LoadedRecord({
   const [tab, setTab] = useState('timeline')
   const [beliefDrawerOpen, setBeliefDrawerOpen] = useState(false)
   const [inspectedField, setInspectedField] = useState<string | undefined>()
+  // Sources narrows by person or by Space, and a record that is neither shows them all.
   const sourcesSearch =
-    builtInName(type) === 'person'
-      ? { personId: record.id }
-      : { projectId: record.id }
+    builtInName(type) === 'person' ? { personId: record.id } : {}
   return (
     <section
       aria-label={type.label_singular}

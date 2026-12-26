@@ -14,7 +14,8 @@ export function StartingChoices({
   selected,
   onSelect,
 }: {
-  selected: StartingPreset
+  /** Absent where picking one leaves the page, so none is current. */
+  selected?: StartingPreset
   onSelect: (preset: StartingPreset) => void
 }) {
   return (

@@ -9,6 +9,7 @@ import type {
   SourcePreviewResponse,
   SourceSample,
 } from '@/lib/theorem/memory'
+import { describeLocation } from './model'
 
 function PreviewListCard({
   title,
@@ -99,6 +100,7 @@ function PreviewSamplesCard({ samples }: { samples: readonly SourceSample[] }) {
 
 export function SourcePreviewPanel({
   preview,
+  label,
   excludedItems,
   onToggleExclude,
   keepUpToDate,
@@ -110,6 +112,8 @@ export function SourcePreviewPanel({
   onCancel,
 }: {
   preview: SourcePreviewResponse
+  /** The adapter's name as the server lists it. */
+  label: string
   excludedItems: ReadonlySet<string>
   onToggleExclude: (itemRef: string) => void
   keepUpToDate: boolean
@@ -133,10 +137,10 @@ export function SourcePreviewPanel({
         <div className="flex items-center gap-2">
           <Layers aria-hidden className="size-4 text-ink-muted" />
           <h3 className="text-sm font-medium text-ink">
-            Preview: {preview.adapter}
+            Preview: {label}
           </h3>
           <Badge variant="outline" size="sm">
-            {preview.processingLocation}
+            {describeLocation(preview.processingLocation)}
           </Badge>
         </div>
         <span className="text-ink-muted">
@@ -145,9 +149,9 @@ export function SourcePreviewPanel({
       </div>
 
       <div className="flex flex-wrap gap-3 text-ink-muted tabular-nums">
-        {counts.map(([label, value]) => (
-          <span key={label}>
-            <strong className="font-medium text-ink">{value}</strong> {label}
+        {counts.map(([kind, value]) => (
+          <span key={kind}>
+            <strong className="font-medium text-ink">{value}</strong> {kind}
           </span>
         ))}
         {hasCoverage && (

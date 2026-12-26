@@ -1,0 +1,320 @@
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { act } from 'react'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
+import {
+  byLabel,
+  enter,
+  mountWithRouter,
+  problem,
+  stubTheorem,
+} from '../crm/memory-test-kit'
+import type { StubbedRequest } from '../crm/memory-test-kit'
+import { bootstrap } from '@/lib/theorem/client'
+import type { SourceConnectionView } from '@/lib/theorem/memory'
+import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import { SourcesSurface } from './sources-surface'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+const realFetch = window.fetch
+
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+afterEach(async () => {
+  await cleanup()
+  window.fetch = realFetch
+  useGenerativeModelsMode.setState({ disabled: false, pending: [], disabledFor: {} })
+})
+
+const HOSTED = 'This Theorem runs on a hosted server, so it cannot read files on your computer.'
+
+const adapters = (local: boolean) => ({
+  localProcessorAvailable: local,
+  adapters: [
+    {
+      id: 'claude-code',
+      label: 'Claude Code sessions',
+      kind: 'coding',
+      transport: 'live',
+      available: local,
+      ...(local ? {} : { unavailableReason: 'Not reachable from a hosted server' }),
+    },
+    {
+      id: 'chatgpt-export',
+      label: 'ChatGPT export',
+      kind: 'general',
+      transport: 'file_only',
+      available: true,
+    },
+  ],
+})
+
+const previewReply = {
+  previewId: 'pv:1',
+  expiresAt: '2999-01-01T00:00:00Z',
+  adapter: 'chatgpt-export',
+  preset: 'full_history',
+  capabilities: { liveSync: false, fileImportOnly: true, incrementalCursor: false },
+  approxCounts: { conversations: 4 },
+  dateCoverage: {},
+  overlaps: [],
+  mixedContentWarnings: [],
+  sensitiveWarnings: [],
+  storageLocation: 'Your hosted workspace',
+  processingLocation: 'hosted',
+  remoteProcessingDisclosed: true,
+  samples: [],
+  destinations: [],
+}
+
+const source = (over: Partial<SourceConnectionView> = {}): SourceConnectionView => ({
+  id: 'src:1',
+  adapter: 'chatgpt-export',
+  preset: 'full_history',
+  accountRef: 'avery@example.test',
+  status: 'active',
+  keepUpToDate: false,
+  grantRevision: 1,
+  policyEpoch: 1,
+  coveredIntervals: [],
+  gaps: [],
+  processingLocation: 'hosted',
+  counts: {
+    read: 4, filed: 4, searchable: 4, hypothesesPending: 0, applied: 0,
+    held: 0, duplicate: 0, excluded: 0, quarantined: 0, failed: 0,
+  },
+  actionableErrors: [],
+  ...over,
+})
+
+const pathIs = (seen: StubbedRequest[], end: string) =>
+  seen.filter((r) => r.url.pathname.endsWith(end))
+
+const mount = () =>
+  mountWithRouter(() => <SourcesSurface uploadProjectId="proj:1" />)
+
+const radio = (root: ParentNode, name: string) =>
+  root.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${name}"]`)
+
+const choose = async (root: ParentNode, label: string, file: File) => {
+  const input = byLabel(root, label)!
+  await act(async () => {
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+test('E-10: the choices are the adapters the server lists, and an unavailable one says why', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/sources/adapters') ? adapters(false)
+    : url.pathname.endsWith('/sources') ? { sources: [] } : undefined,
+  )
+  const { container } = await mount()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  expect(radio(container, 'Claude Code sessions')!.disabled).toBe(true)
+  expect(container.textContent).toContain('Not reachable from a hosted server')
+  expect(container.textContent).not.toContain('cursor-desktop')
+  // A hosted server says so plainly, offers the ways on and sends nothing.
+  expect(container.textContent).toContain(HOSTED)
+  expect(buttonNamed(container, 'Preview source')!.disabled).toBe(true)
+  expect(container.textContent).toContain('Pair a local device')
+  const before = pathIs(seen, '/sources/adapters').length
+  await click(buttonNamed(container, 'Wait for local processor')!)
+  await waitFor(() => pathIs(seen, '/sources/adapters').length === before + 1)
+  expect(pathIs(seen, '/preview')).toHaveLength(0)
+})
+
+test('E-10: a chat export is uploaded only after the storage permission, then previewed by its upload id', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/uploads')) return { record: { uploadId: 'up:1' } }
+    if (url.pathname.endsWith('/sources/preview')) return previewReply
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, /Bring my full history/))
+  await click(
+    [...container.querySelectorAll('[role="radio"]')].find((n) =>
+      n.textContent.includes('Bring my full history'),
+    )!,
+  )
+  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
+  await waitFor(() => radio(container, 'ChatGPT export'))
+  await click(radio(container, 'ChatGPT export')!)
+  // No file can be picked before server storage is allowed.
+  expect(byLabel(container, 'Chat export file')).toBeNull()
+  expect(container.textContent).toContain('Where bytes live')
+  await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await waitFor(() => byLabel(container, 'Chat export file'))
+  expect(buttonNamed(container, 'Preview source')!.disabled).toBe(true)
+  await choose(container, 'Chat export file', new File(['{}'], 'conversations.json'))
+  expect(pathIs(seen, '/uploads')).toHaveLength(0)
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => pathIs(seen, '/sources/preview').length === 1)
+  expect(pathIs(seen, '/uploads')[0]!.url.pathname).toBe(
+    '/api/chat/v1/projects/proj%3A1/uploads',
+  )
+  expect(pathIs(seen, '/sources/preview')[0]!.body).toMatchObject({
+    adapter: 'chatgpt-export',
+    preset: 'full_history',
+    processingMode: 'hosted_opt_in',
+    uploadIds: ['up:1'],
+  })
+})
+
+test('E-10: on the person\'s own machine the folders, account and time window go in the preview', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/sources/adapters') ? adapters(true)
+    : url.pathname.endsWith('/sources') ? { sources: [] }
+    : url.pathname.endsWith('/preview') ? { ...previewReply, adapter: 'claude-code', processingLocation: 'local' }
+    : undefined,
+  )
+  const { container } = await mount()
+  await waitFor(() => radio(container, 'Claude Code sessions'))
+  await enter(byLabel(container, 'Folders to read')!, '/work/a, /work/b')
+  await enter(byLabel(container, 'Account')!, 'avery@example.test')
+  await enter(byLabel(container, 'From date')!, '2026-01-01')
+  await enter(byLabel(container, 'To date')!, '2026-02-01')
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => pathIs(seen, '/preview').length === 1)
+  expect(pathIs(seen, '/preview')[0]!.body).toMatchObject({
+    adapter: 'claude-code',
+    roots: ['/work/a', '/work/b'],
+    accountRef: 'avery@example.test',
+    since: '2026-01-01',
+    until: '2026-02-01',
+  })
+})
+
+test('E-05: a failed adapter list shows the failure and offers nothing', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/sources/adapters')
+      ? problem(500, 'Adapter list unavailable')
+      : { sources: [] },
+  )
+  const { container } = await mount()
+  await waitFor(() => container.textContent.includes('Adapter list unavailable'))
+  expect(container.querySelector('input[type="radio"]')?.getAttribute('name')).not.toBe('source-adapter')
+})
+
+const connected = (rows: SourceConnectionView[]) =>
+  stubTheorem(({ url, method }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources') && method === 'GET') return { sources: rows }
+    if (url.pathname.endsWith('/control'))
+      return { connection: rows[0], erasureScheduled: true }
+    if (url.pathname.endsWith('/sync'))
+      return { runId: 'run:1', status: 'running', counts: rows[0]!.counts, receiptId: 'r' }
+    if (url.pathname.includes('/runs/')) return problem(500, 'Run log unavailable')
+    return undefined
+  })
+
+test('E-15: stopping use and removing data ask first, and stopped sources cannot sync', async () => {
+  const seen = connected([source()])
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, /ChatGPT export/))
+  await click(buttonNamed(container, /ChatGPT export/)!)
+  for (const [open, confirm, command] of [
+    ['Stop using', 'Yes, stop using it', 'stop_using'],
+    ['Remove imported data', 'Yes, remove it', 'remove_imported_data'],
+  ] as const) {
+    const before = pathIs(seen, '/control').length
+    await click(buttonNamed(container, open)!)
+    expect(pathIs(seen, '/control')).toHaveLength(before)
+    await click(buttonNamed(container, confirm)!)
+    await waitFor(() => pathIs(seen, '/control').length === before + 1)
+    expect(pathIs(seen, '/control').at(-1)!.body!.command).toBe(command)
+  }
+})
+
+test.each(['disconnected', 'stopped', 'erasing', 'paused'] as const)(
+  'E-15: a %s source cannot sync',
+  async (status) => {
+    connected([source({ status })])
+    const { container } = await mount()
+    await waitFor(() => buttonNamed(container, 'Sync'))
+    expect(buttonNamed(container, 'Sync')!.disabled).toBe(true)
+  },
+)
+
+test('E-05: a sync whose run log cannot be read says so', async () => {
+  connected([source()])
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, 'Sync'))
+  await click(buttonNamed(container, 'Sync')!)
+  await click(buttonNamed(container, /ChatGPT export/)!)
+  await waitFor(() => container.textContent.includes('Run log unavailable'))
+})
+
+test('E-10: "Import a newer export" asks for a file and previews that source again', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [source()] }
+    if (url.pathname.endsWith('/uploads')) return { record: { uploadId: 'up:2' } }
+    if (url.pathname.endsWith('/preview')) return previewReply
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, 'Import a newer export'))
+  await click(buttonNamed(container, 'Import a newer export')!)
+  await waitFor(() => container.querySelector('[aria-label="Allow server storage"]'))
+  await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await waitFor(() => byLabel(container, 'Chat export file'))
+  await choose(container, 'Chat export file', new File(['{}'], 'newer.json'))
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => pathIs(seen, '/preview').length === 1)
+  expect(pathIs(seen, '/preview')[0]!.body).toMatchObject({
+    adapter: 'chatgpt-export',
+    accountRef: 'avery@example.test',
+    uploadIds: ['up:2'],
+  })
+  expect(pathIs(seen, '/sync')).toHaveLength(0)
+})
+
+test('E-13: the models-off flag survives, belongs to an account, and the waiting analyses are the server\'s own', async () => {
+  let principal = 'p1'
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    return undefined
+  })
+  const stubbed = window.fetch
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).includes('/bootstrap')
+      ? Promise.resolve(
+          Response.json({
+            schema: 'theorem.chat.bootstrap.v1',
+            csrfToken: 'c',
+            tenantId: 't1',
+            principalId: principal,
+          }),
+        )
+      : stubbed(input, init)) as typeof fetch
+  await bootstrap(true)
+  const { container } = await mount()
+  const toggle = await waitFor(() =>
+    container.querySelector('[aria-label="Disable generative models"]'),
+  )
+  await click(toggle)
+  expect(window.localStorage.getItem('theorem.generative-models')).toContain('t1:p1')
+  // Nothing is listed until the server says what waits.
+  expect(container.textContent).not.toContain('Awaiting processor')
+  await act(async () => {
+    useGenerativeModelsMode.getState().notePending(['Summaries of new imports'])
+  })
+  expect(container.textContent).toContain('Awaiting processor: Summaries of new imports')
+
+  principal = 'p2'
+  await act(() => bootstrap(true))
+  expect(useGenerativeModelsMode.getState().disabled).toBe(false)
+  principal = 'p1'
+  await act(() => bootstrap(true))
+  expect(useGenerativeModelsMode.getState().disabled).toBe(true)
+})

@@ -15,7 +15,7 @@ import {
 } from '@/components/settings/settings-frame'
 import { useActiveProject } from '@/components/shell/projects'
 import { SourcesSurface } from '@/components/sources/sources-surface'
-import { parseSourcesFilter } from '@/components/sources/model'
+import { parsePreset, parseSourcesFilter } from '@/components/sources/model'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
@@ -24,8 +24,10 @@ import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
 import { isNotServed } from '@/lib/theorem/passthrough'
 
 export const Route = createFileRoute('/settings/import')({
-  validateSearch: (search: Record<string, unknown>) =>
-    parseSourcesFilter(search),
+  validateSearch: (search: Record<string, unknown>) => {
+    const preset = parsePreset(search.preset)
+    return { ...parseSourcesFilter(search), ...(preset ? { preset } : {}) }
+  },
   component: ImportSettings,
 })
 
@@ -33,7 +35,7 @@ export const Route = createFileRoute('/settings/import')({
 const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
-  const filter = Route.useSearch()
+  const { preset, ...filter } = Route.useSearch()
   const { project, isPending, error } = useActiveProject()
   return (
     <SettingsPage
@@ -44,7 +46,12 @@ function ImportSettings() {
           : 'Connect local or hosted sources, export/restore portable memory archives, or bring one-off imports into a project.'
       }
     >
-      <SourcesSurface filter={filter} />
+      <SourcesSurface
+        key={preset}
+        filter={filter}
+        initialPreset={preset}
+        uploadProjectId={project?.projectId}
+      />
       {project ? (
         <>
           <AddImport projectId={project.projectId} />

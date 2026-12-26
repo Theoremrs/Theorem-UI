@@ -228,6 +228,7 @@ test('manifest, proposal, and belief_change decoders parse extended Memory & Dis
 test('BeliefInspector renders 5 tabs, two-time controls, reconstructed badge, and models-disabled notice', async () => {
   const seenUrls: URL[] = []
   useGenerativeModelsMode.getState().setDisabled(true)
+  useGenerativeModelsMode.getState().notePending(['Open discovery synthesis'])
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(
       input instanceof Request ? input.url : String(input),

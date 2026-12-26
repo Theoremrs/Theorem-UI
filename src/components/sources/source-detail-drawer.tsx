@@ -1,5 +1,5 @@
-// SOURCING: SPEC §1 & §3.1 active source row and expandable detail panel with stage counts, gaps, actionable errors, Review assumptions link, Import a newer export, and lifecycle controls (Pause, Resume, Disconnect retain/remove, Stop using, Remove imported data)
-import { Link } from '@tanstack/react-router'
+// SOURCING: @tanstack/react-query onlineManager and refetchInterval; crm ReviewQueue and IssueBeliefInspector. SPEC §1 & §3.1 active source row and expandable detail panel with stage counts, gaps, actionable errors, Review assumptions link, Import a newer export, and lifecycle controls (Pause, Resume, Disconnect retain/remove, Stop using, Remove imported data)
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   ChevronDown,
@@ -12,9 +12,14 @@ import {
   Unplug,
   Upload,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
 import { Badge } from '@/components/coss/badge'
+import { IssueBeliefInspector } from '@/components/crm/belief-inspector'
+import { ReviewQueue } from '@/components/crm/review-queue'
 import { Button } from '@/components/ui/button'
+import { describeError } from '@/lib/theorem/client'
+import { observeSourceRun } from '@/lib/theorem/memory'
 import type {
   SourceActionableError,
   SourceConnectionView,
@@ -23,7 +28,11 @@ import type {
   SourceRunEvent,
   SourceStatus,
 } from '@/lib/theorem/memory'
-import { describeControlOutcome, formatStageCounts } from './model'
+import {
+  describeControlOutcome,
+  describeLocation,
+  formatStageCounts,
+} from './model'
 
 const STATUS_BADGE: Record<
   SourceStatus,
@@ -37,13 +46,15 @@ const STATUS_BADGE: Record<
   error: { label: 'Needs attention', variant: 'error' },
 }
 
-function SourceCoverageLine({
-  source,
-  offline,
-}: {
-  source: SourceConnectionView
-  offline?: boolean
-}) {
+const useOnline = () =>
+  useSyncExternalStore(
+    (changed) => onlineManager.subscribe(changed),
+    () => onlineManager.isOnline(),
+  )
+
+function SourceCoverageLine({ source }: { source: SourceConnectionView }) {
+  // An offline tab keeps the last answer it had; say that is what this is.
+  const offline = !useOnline()
   const latestInterval = source.coveredIntervals.at(-1)
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 ps-5 text-ink-muted tabular-nums">
@@ -99,39 +110,37 @@ function SourceErrorList({
   )
 }
 
+/** A source that is paused, cut off or being erased has nothing left to read. */
+const CAN_SYNC: ReadonlySet<SourceStatus> = new Set(['active', 'error'])
+
 function SourceRowActions({
   source,
   busy,
+  fileOnly,
+  reviewing,
   onSync,
   onImportNewerExport,
-  onReviewAssumptions,
+  onToggleReview,
 }: {
   source: SourceConnectionView
   busy: boolean
+  fileOnly: boolean
+  reviewing: boolean
   onSync: (source: SourceConnectionView) => void
-  onImportNewerExport?: (source: SourceConnectionView) => void
-  onReviewAssumptions?: (source: SourceConnectionView) => void
+  onImportNewerExport: (source: SourceConnectionView) => void
+  onToggleReview: () => void
 }) {
-  const isFileOnly = !source.keepUpToDate && source.adapter.includes('archive')
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {onReviewAssumptions ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => onReviewAssumptions(source)}
-        >
-          Review assumptions
-        </Button>
-      ) : (
-        <Link
-          to="/index"
-          className="rounded-md px-2 py-1 text-xs font-medium text-ink hover:bg-hover"
-        >
-          Review assumptions
-        </Link>
-      )}
-      {isFileOnly && onImportNewerExport && (
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-expanded={reviewing}
+        onClick={onToggleReview}
+      >
+        Review assumptions
+      </Button>
+      {fileOnly && (
         <Button
           size="xs"
           variant="outline"
@@ -145,7 +154,7 @@ function SourceRowActions({
       <Button
         size="xs"
         variant="outline"
-        disabled={busy || source.status === 'paused'}
+        disabled={busy || !CAN_SYNC.has(source.status)}
         onClick={() => onSync(source)}
       >
         <RefreshCw aria-hidden className="size-3" />
@@ -155,17 +164,87 @@ function SourceRowActions({
   )
 }
 
+const words = (code: string) => {
+  const spaced = code.replaceAll('_', ' ')
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+/** Where each record of a run went, with the explanation behind any one of them. */
+function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
+  const [explained, setExplained] = useState<string | null>(null)
+  return (
+    <div>
+      <p className="font-medium text-ink">Where recent records went</p>
+      <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
+        {events.slice(0, 5).map((event) => (
+          <li key={event.seq} className="flex flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                {words(event.stage)}: {words(event.disposition)}
+                {event.detail ? ` — ${event.detail}` : ''}
+              </span>
+              {event.itemRef && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    setExplained((open) =>
+                      open === event.itemRef ? null : event.itemRef!,
+                    )
+                  }
+                >
+                  Explain
+                </Button>
+              )}
+            </span>
+            {explained !== null && explained === event.itemRef && (
+              <IssueBeliefInspector issueKey={explained} />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Follows a run until its records have durable outcomes. */
+function useSourceRun(runId: string | undefined) {
+  const queryClient = useQueryClient()
+  const run = useQuery({
+    queryKey: ['theorem', 'memory', 'source-run', runId],
+    queryFn: () => observeSourceRun(runId!, 0),
+    enabled: runId !== undefined,
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data && !query.state.data.completed ? 2_000 : false,
+  })
+  const completed = run.data?.completed === true
+  useEffect(() => {
+    if (completed) {
+      void queryClient.invalidateQueries({
+        queryKey: ['theorem', 'memory', 'sources'],
+      })
+    }
+  }, [completed, queryClient])
+  return run
+}
+
 export function SourceConnectionRow({
   source,
+  label,
+  fileOnly,
+  runId,
   busy,
   onSync,
   onControl,
   onImportNewerExport,
-  onReviewAssumptions,
-  recentEvents,
-  offline,
 }: {
   source: SourceConnectionView
+  /** The adapter's name as the server lists it. */
+  label: string
+  /** Whether new material only arrives as another file. */
+  fileOnly: boolean
+  runId?: string
   busy: boolean
   onSync: (source: SourceConnectionView) => void
   onControl: (
@@ -173,23 +252,23 @@ export function SourceConnectionRow({
     command: SourceControlCommand,
     retainAllowedHistory?: boolean,
   ) => Promise<SourceControlResponse>
-  onImportNewerExport?: (source: SourceConnectionView) => void
-  onReviewAssumptions?: (source: SourceConnectionView) => void
-  recentEvents?: readonly SourceRunEvent[]
-  offline?: boolean
+  onImportNewerExport: (source: SourceConnectionView) => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [disconnectPrompt, setDisconnectPrompt] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [outcome, setOutcome] = useState<string | null>(null)
+  const run = useSourceRun(runId)
   const badge = STATUS_BADGE[source.status]
 
   const runControl = async (
     command: SourceControlCommand,
     retainAllowedHistory?: boolean,
   ) => {
-    const res = await onControl(source, command, retainAllowedHistory)
-    setDisconnectPrompt(false)
-    setOutcome(describeControlOutcome(command, res))
+    // A refusal is shown above the list by the mutation that made the request.
+    const res = await onControl(source, command, retainAllowedHistory).catch(
+      () => undefined,
+    )
+    if (res) setOutcome(describeControlOutcome(command, res))
   }
 
   return (
@@ -206,32 +285,39 @@ export function SourceConnectionRow({
           ) : (
             <ChevronRight aria-hidden className="size-3.5 text-ink-muted" />
           )}
-          <span className="font-medium text-ink">{source.adapter}</span>
+          <span className="font-medium text-ink">{label}</span>
           <span className="text-ink-muted">· {source.accountRef}</span>
           <Badge variant={badge.variant} size="sm">
             {badge.label}
           </Badge>
           <Badge variant="outline" size="sm">
-            {source.processingLocation}
+            {describeLocation(source.processingLocation)}
           </Badge>
         </button>
 
         <SourceRowActions
           source={source}
           busy={busy}
+          fileOnly={fileOnly}
+          reviewing={reviewing}
           onSync={onSync}
           onImportNewerExport={onImportNewerExport}
-          onReviewAssumptions={onReviewAssumptions}
+          onToggleReview={() => setReviewing((prev) => !prev)}
         />
       </div>
 
-      <SourceCoverageLine source={source} offline={offline} />
+      <SourceCoverageLine source={source} />
       <SourceErrorList
         errors={source.actionableErrors}
         busy={busy}
         onRetry={() => void runControl('retry')}
       />
 
+      {run.error && (
+        <p role="alert" className="ms-5 text-error-ink">
+          Could not read what the last run did: {describeError(run.error)}
+        </p>
+      )}
       {outcome && (
         <p
           role="status"
@@ -244,36 +330,79 @@ export function SourceConnectionRow({
       {expanded && (
         <SourceDetailBody
           source={source}
+          label={label}
           busy={busy}
-          disconnectPrompt={disconnectPrompt}
-          onToggleDisconnectPrompt={setDisconnectPrompt}
           onRunControl={runControl}
-          recentEvents={recentEvents}
+          events={run.data?.events}
         />
       )}
+      {reviewing && (
+        <div className="ms-5">
+          <ReviewQueue />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The commands that take something away, each asked once more before it is sent. */
+const CONFIRMATIONS = {
+  stop_using: {
+    question: 'Stop using everything from this source, including what was derived from it?',
+    yes: 'Yes, stop using it',
+  },
+  remove_imported_data: {
+    question: 'Remove the imported data and schedule it for erasure?',
+    yes: 'Yes, remove it',
+  },
+} as const
+
+type Pending = keyof typeof CONFIRMATIONS | 'disconnect' | null
+
+function ConfirmRegion({
+  label,
+  question,
+  children,
+}: {
+  label: string
+  question: string
+  children: ReactNode
+}) {
+  return (
+    <div
+      role="region"
+      aria-label={label}
+      className="flex flex-col gap-2 rounded-md border border-separator bg-raised p-2.5"
+    >
+      <p className="font-medium text-ink">{question}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
     </div>
   )
 }
 
 function SourceDetailBody({
   source,
+  label,
   busy,
-  disconnectPrompt,
-  onToggleDisconnectPrompt,
   onRunControl,
-  recentEvents,
+  events,
 }: {
   source: SourceConnectionView
+  label: string
   busy: boolean
-  disconnectPrompt: boolean
-  onToggleDisconnectPrompt: (open: boolean) => void
   onRunControl: (
     command: SourceControlCommand,
     retainAllowedHistory?: boolean,
   ) => Promise<void>
-  recentEvents?: readonly SourceRunEvent[]
+  events?: readonly SourceRunEvent[]
 }) {
+  const [pending, setPending] = useState<Pending>(null)
   const stages = formatStageCounts(source.counts)
+  const send = (command: SourceControlCommand, retain?: boolean) => {
+    setPending(null)
+    void onRunControl(command, retain)
+  }
+  const ask = (next: Pending) => setPending((now) => (now === next ? null : next))
   return (
     <div className="ms-5 flex flex-col gap-3 rounded-md border border-separator bg-background p-3">
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
@@ -303,57 +432,25 @@ function SourceDetailBody({
         </div>
       )}
 
-      {recentEvents && recentEvents.length > 0 && (
-        <div>
-          <p className="font-medium text-ink">Examples of recent changes</p>
-          <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
-            {recentEvents.slice(0, 5).map((ev) => (
-              <li key={ev.seq}>
-                [{ev.stage}] {ev.itemRef ?? 'item'} — {ev.disposition}
-                {ev.detail ? `: ${ev.detail}` : ''}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {events && events.length > 0 && <RunEvents events={events} />}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-2.5">
         {source.status === 'paused' ? (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void onRunControl('resume')}
-          >
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => send('resume')}>
             <Play aria-hidden className="size-3" />
             Resume
           </Button>
         ) : (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void onRunControl('pause')}
-          >
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => send('pause')}>
             <Pause aria-hidden className="size-3" />
             Pause
           </Button>
         )}
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => onToggleDisconnectPrompt(!disconnectPrompt)}
-        >
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => ask('disconnect')}>
           <Unplug aria-hidden className="size-3" />
           Disconnect
         </Button>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void onRunControl('stop_using')}
-        >
+        <Button size="xs" variant="outline" disabled={busy} onClick={() => ask('stop_using')}>
           <ShieldOff aria-hidden className="size-3" />
           Stop using
         </Button>
@@ -362,42 +459,35 @@ function SourceDetailBody({
           variant="ghost"
           className="text-error-ink hover:text-error-ink"
           disabled={busy}
-          onClick={() => void onRunControl('remove_imported_data')}
+          onClick={() => ask('remove_imported_data')}
         >
           <Trash2 aria-hidden className="size-3" />
           Remove imported data
         </Button>
       </div>
 
-      {disconnectPrompt && (
-        <div
-          role="region"
-          aria-label="Disconnect options"
-          className="flex flex-col gap-2 rounded-md border border-separator bg-raised p-2.5"
+      {pending === 'disconnect' && (
+        <ConfirmRegion
+          label="Disconnect options"
+          question={`Disconnect ${label}: what should happen to previously allowed history?`}
         >
-          <p className="font-medium text-ink">
-            Disconnect {source.adapter}: what should happen to previously
-            allowed history?
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void onRunControl('disconnect', true)}
-            >
-              Retain allowed history
-            </Button>
-            <Button
-              size="xs"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void onRunControl('disconnect', false)}
-            >
-              Remove its contributions
-            </Button>
-          </div>
-        </div>
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => send('disconnect', true)}>
+            Retain allowed history
+          </Button>
+          <Button size="xs" variant="destructive" disabled={busy} onClick={() => send('disconnect', false)}>
+            Remove its contributions
+          </Button>
+        </ConfirmRegion>
+      )}
+      {(pending === 'stop_using' || pending === 'remove_imported_data') && (
+        <ConfirmRegion label="Confirm" question={CONFIRMATIONS[pending].question}>
+          <Button size="xs" variant="destructive" disabled={busy} onClick={() => send(pending)}>
+            {CONFIRMATIONS[pending].yes}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => setPending(null)}>
+            Cancel
+          </Button>
+        </ConfirmRegion>
       )}
     </div>
   )
