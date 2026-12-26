@@ -1,6 +1,7 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
 import { ChevronLeft, FolderInput } from 'lucide-react'
 import { useState } from 'react'
+import type { CSSProperties } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
 import { Button } from '@/components/ui/button'
@@ -159,12 +160,15 @@ function LoadedRecord({
         />
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      {/* A narrow window has no room for two columns: one under the other. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
         {/* Properties: 300 px */}
         <div
           data-crm-region="property-column"
-          className="flex shrink-0 flex-col overflow-y-auto border-e border-separator"
-          style={{ width: PROPERTY_COLUMN }}
+          className="flex shrink-0 flex-col border-separator max-md:border-b md:w-(--property-column) md:overflow-y-auto md:border-e"
+          style={
+            { '--property-column': `${PROPERTY_COLUMN}px` } as CSSProperties
+          }
         >
           <div className="flex flex-col gap-1 px-4 pt-4 pb-3">
             <RecordHeading
@@ -217,7 +221,7 @@ function LoadedRecord({
         <Tabs
           value={tab}
           onValueChange={(next) => setTab(String(next))}
-          className="min-w-0 flex-1 gap-0"
+          className="min-w-0 gap-0 max-md:shrink-0 md:flex-1"
         >
           <div
             data-crm-region="view-bar"

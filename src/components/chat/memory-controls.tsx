@@ -33,13 +33,7 @@ function IncognitoDisclosure() {
   )
 }
 
-export function IncognitoToggle({
-  threadKey,
-  compact = false,
-}: {
-  threadKey: string
-  compact?: boolean
-}) {
+export function IncognitoToggle({ threadKey }: { threadKey: string }) {
   const active = useIncognitoMode((s) => s.byThread[threadKey] === true)
   const setIncognito = useIncognitoMode((s) => s.set)
   const [endError, setEndError] = useState<unknown>(null)
@@ -70,7 +64,7 @@ export function IncognitoToggle({
           Incognito is still on: {describeError(endError)}
         </p>
       )}
-      {active && !compact && <IncognitoDisclosure />}
+      {active && <IncognitoDisclosure />}
     </div>
   )
 }
@@ -192,7 +186,7 @@ export function ComposerIncognitoButton() {
   const threadKey = useAuiState(
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
-  return <IncognitoToggle threadKey={threadKey} compact />
+  return <IncognitoToggle threadKey={threadKey} />
 }
 
 /** Mounted inside ThreadHeader so active Incognito & Fork states stay visible at the top of the conversation. */
@@ -210,7 +204,6 @@ export function ThreadHeaderMemoryControls({
   }, [threadKey])
   return (
     <div className="flex items-center gap-1.5 ps-2">
-      <IncognitoToggle threadKey={threadKey} compact />
       <ActiveForkPill threadKey={threadKey} />
       <ModelsDisabledPill />
     </div>

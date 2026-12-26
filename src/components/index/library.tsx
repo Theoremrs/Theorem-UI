@@ -22,6 +22,7 @@ import {
   CrmTableView,
   RecordsHome as RecordsHome_,
 } from '@/components/crm/index-views'
+import { useMemoryNavigate } from '@/components/crm/navigation'
 import { WithoutView } from '@/components/crm/without'
 import { ReviewView } from '@/components/crm/review-view'
 import { SourcesView } from '@/components/sources/sources-view'
@@ -264,14 +265,24 @@ const SearchField = defineComponent({
       last.current = q
       host.record({ kind: 'search_run', detail: { q } })
     }, [recorded, host])
+    const memory = useMemoryNavigate()
+    const question = draft.trim()
     return (
-      <Input
-        type="search"
-        aria-label={props.placeholder}
-        placeholder={props.placeholder}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-      />
+      <div className="flex flex-col items-start gap-1.5">
+        <Input
+          type="search"
+          aria-label={props.placeholder}
+          placeholder={props.placeholder}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {/* The same field takes a question about the person themselves. */}
+        {host.scope.kind === 'home' && question && !host.preview && (
+          <Button size="xs" variant="ghost" onClick={() => memory.ask(question)}>
+            Ask about your history
+          </Button>
+        )}
+      </div>
     )
   },
 })
