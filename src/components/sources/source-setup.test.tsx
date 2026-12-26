@@ -318,3 +318,33 @@ test('E-13: the models-off flag survives, belongs to an account, and the waiting
   await act(() => bootstrap(true))
   expect(useGenerativeModelsMode.getState().disabled).toBe(true)
 })
+
+test('E-10: a run shows where each record went and explains one on request', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [source()] }
+    if (url.pathname.endsWith('/sync'))
+      return { runId: 'run:1', status: 'completed', counts: source().counts, receiptId: 'r' }
+    if (url.pathname.includes('/runs/'))
+      return {
+        runId: 'run:1',
+        nextCursor: 1,
+        completed: true,
+        events: [{ seq: 1, stage: 'filed', itemRef: 'item:7', disposition: 'held_for_review', detail: 'Looks personal', at: '2026-12-26T00:00:00Z' }],
+      }
+    if (url.pathname.includes('/explain/')) return problem(404, 'Nothing recorded about this item')
+    return undefined
+  })
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, 'Sync'))
+  await click(buttonNamed(container, 'Sync')!)
+  await click(buttonNamed(container, /ChatGPT export/)!)
+  await waitFor(() => container.textContent.includes('Held for review'))
+  expect(container.textContent).toContain('Looks personal')
+  expect(container.textContent).not.toContain('item:7')
+  await click(buttonNamed(container, 'Explain')!)
+  await waitFor(() => container.textContent.includes('Nothing recorded about this item'))
+  expect(pathIs(seen, '/explain/item%3A7')).toHaveLength(1)
+  await click(buttonNamed(container, 'Explain')!)
+  expect(container.textContent).not.toContain('Nothing recorded about this item')
+})

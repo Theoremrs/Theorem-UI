@@ -176,3 +176,37 @@ test('E-04: History asks for the same cutoff and shows what changed, not later e
   expect(container.textContent).toContain('Wednesday, Dec 2')
   expect(container.textContent).toContain('Friday, Dec 4')
 })
+
+test('Why and What used this read in words, open every justification, and link the draft', async () => {
+  const base = sampleAssessment()
+  const belief = sampleAssessment({
+    justifications: [
+      base.justifications[0]!,
+      {
+        id: 'just:2',
+        ruleId: 'forwarded_copy.v1',
+        status: 'missing_premise',
+        premises: [{ evidenceId: 'E3', originFamily: 'fam:e2', sourceRef: 'mail:nov28', speaker: 'Noor' }],
+      },
+    ],
+  })
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/beliefs'
+      ? { beliefs: [belief], activity: [], queryMeta: { branch: 'main', policyEpoch: 1 } }
+      : undefined,
+  )
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, 'Why'))
+  await click(buttonNamed(container, 'Why')!)
+  await waitFor(() => container.textContent.includes('Holds'))
+  expect(container.textContent).toContain('Contradicts: Earlier note E1')
+  expect(container.textContent).not.toContain('direct_statement')
+  expect(container.textContent).not.toContain('Missing a premise')
+  await click(buttonNamed(container, /Show all 2/)!)
+  expect(container.textContent).toContain('Missing a premise')
+
+  await click(buttonNamed(container, 'What used this')!)
+  await waitFor(() => container.textContent.includes('Unsent draft to Noor'))
+  expect(container.textContent).not.toContain('draft:noor-1')
+  expect(container.querySelector('a[href*="draft"]')).not.toBeNull()
+})

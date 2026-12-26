@@ -172,3 +172,30 @@ test('E-05: a batch that fails part way stops, says so and keeps the rest select
   process.off('unhandledRejection', onRejection)
   expect(unhandled).toHaveLength(0)
 })
+
+test('a discovery answer shows its interval, gaps, quotes, rivals, experiment and what depends on it', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/reviews'
+      ? { items: [] }
+      : url.pathname.endsWith('/discovery/query')
+        ? {
+            answer: 'You mostly review concisely.',
+            kind: 'dependency_audit',
+            coveredInterval: { start: '2026-11-01', end: '2026-12-01' },
+            missingContexts: ['pair sessions'],
+            citations: [{ evidenceId: 'E9', quote: 'Keep it short', occurredAt: '2026-11-18' }],
+            counterexamples: ['One long design session'],
+            rivalExplanations: ['Deadline pressure'],
+            suggestedExperiment: 'Ask for a long review once',
+            dependentIssues: [{ issueKey: 'issue:x', predicate: 'review_style', outcomeWithoutScope: 'lost_support' }],
+          }
+        : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await enter(byLabel(container, 'Discovery question')!, 'How do I review?')
+  await click(buttonNamed(container, 'Ask')!)
+  await waitFor(() => container.textContent.includes('You mostly review concisely.'))
+  for (const words of ['What depends on this', 'Covered: 2026-11-01', 'pair sessions', 'Keep it short', 'One long design session', 'Deadline pressure', 'Ask for a long review once', 'Lost support'])
+    expect(container.textContent).toContain(words)
+  expect(container.textContent).not.toContain('issue:x')
+})

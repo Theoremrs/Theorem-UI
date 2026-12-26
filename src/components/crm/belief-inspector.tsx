@@ -25,6 +25,7 @@ import {
 import type {
   BeliefActivityEntry,
   BeliefAssessmentView,
+  BeliefContradiction,
   BeliefHistoryParams,
   BeliefJustification,
   BeliefUse,
@@ -43,6 +44,7 @@ import {
 } from './belief-model'
 import type { EpistemicIconKind } from './belief-model'
 import { ForkCompare } from './fork-compare'
+import { DocumentLink } from './made-links'
 
 const BADGE_ICON: Record<EpistemicIconKind, typeof User> = {
   user: User,
@@ -148,6 +150,26 @@ function WhatIThinkPanel({
   )
 }
 
+const JUSTIFICATION_WORDS: Record<BeliefJustification['status'], string> = {
+  active: 'Holds',
+  undercut: 'Undercut',
+  missing_premise: 'Missing a premise',
+}
+
+const CONTRADICTION_WORDS: Record<BeliefContradiction['kind'], string> = {
+  contradicts: 'Contradicts',
+  undercuts: 'Undercuts',
+  tension: 'In tension',
+}
+
+const USE_WORDS: Record<BeliefUse['targetKind'], string> = {
+  draft: 'Draft',
+  response: 'Response',
+  task: 'Task',
+  procedure: 'Procedure',
+  tool: 'Tool',
+}
+
 function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
   const [expanded, setExpanded] = useState(false)
   const visibleJustifications: readonly BeliefJustification[] = expanded
@@ -161,15 +183,13 @@ function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
           key={just.id}
           className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-ink">Rule: {just.ruleId}</span>
-            <Badge
-              variant={just.status === 'active' ? 'success' : 'warning'}
-              size="sm"
-            >
-              {just.status}
-            </Badge>
-          </div>
+          <Badge
+            variant={just.status === 'active' ? 'success' : 'warning'}
+            size="sm"
+            className="self-start"
+          >
+            {JUSTIFICATION_WORDS[just.status]}
+          </Badge>
           <ul className="flex flex-col gap-1.5">
             {just.premises.map((p) => (
               <li
@@ -195,7 +215,7 @@ function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
           <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
             {assessment.contradictions.map((c) => (
               <li key={c.evidenceId}>
-                [{c.kind}] {c.summary}
+                {CONTRADICTION_WORDS[c.kind]}: {c.summary}
               </li>
             ))}
           </ul>
@@ -234,12 +254,21 @@ function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
           className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-ink">
-              {use.targetKind}: {use.targetId}
-            </span>
+            {use.targetKind === 'draft' ? (
+              <DocumentLink
+                documentId={use.targetId}
+                className="font-medium text-ink underline underline-offset-2"
+              >
+                Open draft
+              </DocumentLink>
+            ) : (
+              <span className="font-medium text-ink">
+                {USE_WORDS[use.targetKind]}
+              </span>
+            )}
             {use.stale && (
               <Badge variant="warning" size="sm">
-                Stale · used rev {use.revisionUsed}
+                Stale · used an earlier version
               </Badge>
             )}
           </div>

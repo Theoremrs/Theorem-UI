@@ -124,3 +124,23 @@ test('E-12: the change card in chat opens the belief by its issue even without a
   expect(seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/'))).toBe(true)
   expect(seen.some((r) => r.url.pathname === '/api/memory/v1/beliefs')).toBe(false)
 })
+
+test.each([
+  ['draft_grant_revoked', 'was withdrawn'],
+  ['draft_not_found', 'no longer exists'],
+  ['something_else', 'Refused for another reason'],
+])('a %s refusal to mark a draft sent says why', async (code, words) => {
+  stubTheorem(({ url }) =>
+    url.pathname === '/api/memory/v1/beliefs'
+      ? { beliefs: [], activity: [entry()], queryMeta: { branch: 'main', policyEpoch: 1 } }
+      : url.pathname.endsWith('/dispatch')
+        ? problem(422, 'Refused for another reason', code)
+        : undefined,
+  )
+  const { container } = await mountWithRouter(() => (
+    <BeliefActivityFeed recordId="commitment:materials" />
+  ))
+  await waitFor(() => buttonNamed(container, 'Mark as sent'))
+  await click(buttonNamed(container, 'Mark as sent')!)
+  await waitFor(() => container.textContent.includes(words))
+})
