@@ -67,6 +67,27 @@ export function codeOf(error: unknown): string | undefined {
   return typeof code === 'string' && code ? code : undefined
 }
 
+/** A folder the host will start nothing from until the person answers for it. */
+export interface Restriction {
+  path: string
+  trust: 'unasked' | 'restricted'
+}
+
+/** The folder a 409 `folder_restricted` names, or undefined when the problem body is anything else. */
+export function restrictionOf(
+  status: number | undefined,
+  body: unknown,
+): Restriction | undefined {
+  const problem = (body ?? {}) as { code?: unknown; detail?: unknown }
+  if (status !== 409 || problem.code !== 'folder_restricted') return undefined
+  const { path, trust } = (problem.detail ?? {}) as {
+    path?: unknown
+    trust?: unknown
+  }
+  if (typeof path !== 'string' || !path) return undefined
+  return { path, trust: trust === 'unasked' ? 'unasked' : 'restricted' }
+}
+
 /**
  * Turns a thrown request error into an outcome. A 4xx is the host's decision
  * and nothing was applied: refused. With no status (the connection dropped, the

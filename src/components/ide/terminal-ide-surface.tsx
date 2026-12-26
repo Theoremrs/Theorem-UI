@@ -41,6 +41,8 @@ import type {
   PanelHostEvent,
   PanelHostHandle,
 } from '@/components/workbench/panel-surface'
+import { FolderTrustNotice } from '@/components/workbench/folder-trust-notice'
+import { useFolderTrustRevision } from '@/components/workbench/use-folder-trust-revision'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 
 /** A file-backed reference added from Code review or editor to the composer. */
@@ -117,6 +119,8 @@ export function TerminalIdeSurface({
     modified?: boolean
   }>({})
   const [refreshSignal, setRefreshSignal] = useState(0)
+  // An answered trust question changes what source control will say, so Review reads again.
+  const trustRevision = useFolderTrustRevision(runtime?.folderTrust)
 
   const panelHostRef = useRef<PanelHostHandle | undefined>(undefined)
   const pendingFileRevealRef = useRef<
@@ -478,6 +482,8 @@ export function TerminalIdeSurface({
         }
       />
 
+      <FolderTrustNotice trust={runtime.folderTrust} surface="workspace" />
+
       <div
         className={
           showSplit
@@ -500,7 +506,7 @@ export function TerminalIdeSurface({
             runTarget={effectiveRunTarget}
             source={reviewSource}
             onSourceChange={setReviewSource}
-            refreshSignal={refreshSignal}
+            refreshSignal={refreshSignal + trustRevision}
             onEditFile={handleEditFile}
             onInspectHistorical={handleInspectHistorical}
             onAttachToDraft={handleAttachToDraft}

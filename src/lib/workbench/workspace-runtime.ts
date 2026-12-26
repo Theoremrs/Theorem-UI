@@ -37,6 +37,8 @@ import type { Scm } from './scm/scm'
 import { createSearch } from './search/search'
 import type { Search } from './search/search'
 import { TerminalSession } from './terminal'
+import { createFolderTrust } from './trust/folder-trust'
+import type { FolderTrust } from './trust/folder-trust'
 import type { TerminalHost } from './terminal'
 import type { TerminalBackend } from './wire'
 
@@ -80,6 +82,8 @@ export interface WorkspaceRuntime {
   readonly workspaceId: string
   readonly identity: Theorem.Bootstrap
   readonly environment: ReturnType<typeof connectEnvironment>
+  /** The folder-trust question for this workspace; a test's stand-in runtime may leave it out. */
+  readonly folderTrust?: FolderTrust
   readonly store: LocalStore
   readonly checkpoints: Checkpoints
   readonly layout: Layout
@@ -185,6 +189,7 @@ function createRuntimeEntry(
   const directory = checkpointDirectory(account)
   const environment = connectEnvironment(projectId)
   const workspaceId = environment.workspaceId
+  const folderTrust = createFolderTrust(environment)
   const store = createLocalStore({ directory, account })
   const checkpoints = createCheckpoints({ directory, account, store })
   const layoutStatusListeners = new Set<(status: LayoutStatus) => void>()
@@ -225,7 +230,14 @@ function createRuntimeEntry(
     onAccountChange: (listener) => watch.onChange(() => listener()),
   })
 
-  const refreshAccount = () => void watch.refresh()
+  const refreshAccount = () => {
+    void watch.refresh()
+    // Another tab or person may have answered since.
+    // Another tab may have answered, or bound a folder, meanwhile.
+    const { status } = folderTrust.snapshot()
+    if (status === 'ready' || status === 'none' || status === 'failed')
+      void folderTrust.refresh()
+  }
   if (typeof window !== 'undefined') {
     window.addEventListener('focus', refreshAccount)
   }
@@ -242,6 +254,7 @@ function createRuntimeEntry(
       workspaceId,
       identity,
       environment,
+      folderTrust,
       store,
       checkpoints,
       layout,
@@ -297,6 +310,7 @@ function createRuntimeEntry(
       search.dispose()
       documents.dispose()
       stopTerminal()
+      folderTrust.dispose()
       void checkpoints.dispose()
       environment.dispose()
       continuity.clear()

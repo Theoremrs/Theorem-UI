@@ -33,6 +33,8 @@ export interface DebugControllerDeps {
    * before this controller existed: a remounted panel passes the one it kept.
    */
   session?: string
+  /** Told of a failed request, so a refusal that names a folder can raise its question. */
+  onRefusal?: (error: unknown) => void
 }
 
 export interface DebugController {
@@ -120,6 +122,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
       )
       return accepted(answers, result)
     } catch (error) {
+      deps.onRefusal?.(error)
       return failure(answers, error, true)
     }
   }
@@ -156,6 +159,7 @@ export function createDebugController(deps: DebugControllerDeps): DebugControlle
         if (typeof result.session === 'string' && result.session) session = result.session
         return accepted(answers, result)
       } catch (error) {
+        deps.onRefusal?.(error)
         return failure(answers, error, true)
       }
     },

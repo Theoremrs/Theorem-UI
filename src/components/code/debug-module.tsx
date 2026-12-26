@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { ModuleViewProps } from '@/lib/modules/registry'
 import { bootstrap } from '@/lib/theorem/client'
+import { FolderTrustNotice } from '@/components/workbench/folder-trust-notice'
 import { createDebugController } from '@/lib/workbench/debug/debug'
 import type {
   DebugController,
@@ -904,6 +905,7 @@ function DebugModuleView({
     [runtime, instancePath],
   )
 
+  const folderTrust = runtime?.folderTrust
   const controller = useMemo(
     () =>
       environment
@@ -915,9 +917,10 @@ function DebugModuleView({
               return environment.has(operation)
             },
             session: kept.session,
+            onRefusal: (error) => folderTrust?.noteRefusal(error),
           })
         : undefined,
-    [environment, kept],
+    [environment, kept, folderTrust],
   )
 
   const workspaceRoot = useCallback(async () => {
@@ -1009,6 +1012,7 @@ function DebugModuleView({
       data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
+      <FolderTrustNotice trust={runtime.folderTrust} surface="debug" />
       <DebugPanel
         controller={controller}
         workspaceRoot={workspaceRoot}
