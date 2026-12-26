@@ -345,7 +345,8 @@ fn the_more_tools_page_renders_at_three_widths() {
 #[test]
 fn semantic_rects_are_the_drawn_rects_at_every_width() {
     for more in [false, true] {
-        for width in [96, 70, 69, 60, 28, 12, 5] {
+        // More tools needs 108 cells before its longest label leaves room for two columns.
+        for width in [108, 96, 70, 69, 60, 28, 12, 5] {
             let view = standalone(more, "");
             let area = Rect::new(3, 2, width, 14);
             let layout = Layout::compute(&view, area);
@@ -1308,6 +1309,31 @@ fn pin_and_back_are_registered_and_a_remap_moves_the_key_and_the_hint() {
     // The action by name does the same.
     assert!(action(&mut m, "picker.toggle-pin").is_empty());
     assert_eq!(m.pinned().len(), 3);
+}
+
+#[test]
+fn a_chord_bound_to_picker_back_goes_back() {
+    let mut m = model(caps(&[]));
+    let overrides = Overrides {
+        bind: vec![Shortcut {
+            chord: "Mod+Alt+J".into(),
+            context: KeyContext::Panel {
+                kind: PanelKind::new("picker"),
+            },
+            action: ActionId::new("picker.back"),
+        }],
+        ..Overrides::default()
+    };
+    m.set_keys(build_keys(m.registry(), &overrides));
+    open_more(&mut m);
+    let chord = KeyInput::new(Key::Char('j'), Mods::CTRL | Mods::ALT);
+    assert!(m.takes_chord(&chord));
+    assert!(key(&mut m, Key::Char('j'), Mods::CTRL | Mods::ALT).is_empty());
+    assert_eq!(
+        m.picker().page(),
+        theorem_workbench_core::picker::Page::Main
+    );
+    assert!(m.picker().is_open());
 }
 
 #[test]
