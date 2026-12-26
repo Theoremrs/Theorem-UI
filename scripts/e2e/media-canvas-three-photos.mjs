@@ -1447,6 +1447,7 @@ try {
   // 14. Runs that outlive the card, the tab and the settings that made them. A small canvas of
   //     its own (one photo -> Change an image -> Compare), so the 9-edit count above stays true.
   //     Needs the engine that files a NEW request for a rerun or a retry.
+  const context = page.context()
   const wireLog = []
   const watchPatchCalls = (watched) =>
     watched.on('request', (request) => {
