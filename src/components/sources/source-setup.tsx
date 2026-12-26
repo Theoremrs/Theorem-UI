@@ -1,10 +1,12 @@
 // SOURCING: SPEC §1 & §2 source setup over lib/theorem/memory (adapter list, preview, connect), lib/theorem/imports uploadFile (the existing chat upload client), coss Input and Checkbox
 import { useMutation } from '@tanstack/react-query'
+import { Code2, MessagesSquare, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
 import { useMachinePairing } from '@/lib/machine/machine'
 import { describeError } from '@/lib/theorem/client'
+import { cn } from '@/lib/utils'
 import { uploadFile } from '@/lib/theorem/imports'
 import { connectSource, previewSource } from '@/lib/theorem/memory'
 import type {
@@ -25,6 +27,7 @@ import {
   resolveTransportGuard,
   validateConnectGuard,
 } from './model'
+import { OnboardingCard, STEPS } from './onboarding-card'
 import { SourcePreviewPanel } from './source-preview-panel'
 import { TransportDisclosure } from './transport-disclosure'
 
@@ -59,24 +62,78 @@ function AdapterChoice({
     )
   }
   return (
-    <div role="group" aria-label="Source" className="flex flex-col gap-1 text-xs">
-      {adapters.map((adapter) => (
-        <div key={adapter.id} className="flex items-center gap-2">
-          <input
-            type="radio"
-            name="source-adapter"
-            aria-label={adapter.label}
-            disabled={!adapter.available}
-            checked={chosen === adapter.id}
-            onChange={() => onChoose(adapter.id)}
-          />
-          <span className="font-medium text-ink">{adapter.label}</span>
-          {!adapter.available && adapter.unavailableReason && (
-            <span className="text-ink-muted">{adapter.unavailableReason}</span>
-          )}
-        </div>
-      ))}
+    <div role="group" aria-label="Source" className="flex flex-col gap-1.5 text-xs">
+      <div className="flex flex-wrap gap-1.5">
+        {adapters.map((adapter) => {
+          const Mark = adapter.kind === 'coding' ? Code2 : MessagesSquare
+          return (
+            <label
+              key={adapter.id}
+              className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm border border-control px-2 text-ink has-checked:bg-selected has-disabled:cursor-default has-disabled:text-ink-muted has-focus-visible:outline-2 has-focus-visible:outline-focus"
+            >
+              <input
+                type="radio"
+                name="source-adapter"
+                aria-label={adapter.label}
+                className="sr-only"
+                disabled={!adapter.available}
+                checked={chosen === adapter.id}
+                onChange={() => onChoose(adapter.id)}
+              />
+              <Mark aria-hidden className="size-3.5" />
+              {adapter.label}
+            </label>
+          )
+        })}
+      </div>
+      {adapters
+        .filter((a) => !a.available && a.unavailableReason)
+        .map((a) => (
+          <p key={a.id} className="text-ink-muted">
+            {a.label}: {a.unavailableReason}
+          </p>
+        ))}
     </div>
+  )
+}
+
+/** The large dashed place a file is dropped, or chosen from. */
+function DropArea({
+  file,
+  onFile,
+}: {
+  file: File | undefined
+  onFile: (file: File | undefined) => void
+}) {
+  const [over, setOver] = useState(false)
+  return (
+    <label
+      onDragOver={(event) => {
+        event.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        event.preventDefault()
+        setOver(false)
+        onFile(event.dataTransfer.files[0])
+      }}
+      className={cn(
+        'col-span-full flex min-h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-control px-4 py-6 text-center text-[13px] text-ink-muted hover:bg-hover has-focus-visible:outline-2 has-focus-visible:outline-focus',
+        over && 'bg-selected',
+      )}
+    >
+      <Upload aria-hidden className="size-5" />
+      <span className="text-ink">
+        {file ? file.name : 'Drop an export file here, or choose one'}
+      </span>
+      <input
+        type="file"
+        className="sr-only"
+        aria-label="Chat export file"
+        onChange={(event) => onFile(event.target.files?.[0])}
+      />
+    </label>
   )
 }
 
@@ -124,11 +181,9 @@ function SelectionFields({
         onChange={(e) => onChange({ until: e.target.value })}
       />
       {showFile && (
-        <Input
-          size="sm"
-          type="file"
-          aria-label="Chat export file"
-          onChange={(e) => onChange({ file: e.target.files?.[0] })}
+        <DropArea
+          file={selection.file}
+          onFile={(file) => onChange({ file })}
         />
       )}
     </div>
@@ -559,20 +614,39 @@ export function SourceSetupFlow({
     onConnected,
   })
 
+  const later = [STEPS.check]
+  // What is stored and where it is read stays in view until the person connects.
+  const disclosure = (
+    <TransportDisclosure
+      mode={transport.mode}
+      onModeChange={transport.changeMode}
+      pairing={transport.pairing}
+      grants={transport.grants}
+      onGrantsChange={transport.setGrants}
+      guard={transport.guard}
+      onWaitForLocal={() => {
+        transport.wait()
+        onRecheck()
+      }}
+    />
+  )
+  if (requests.preview)
+    return (
+      <OnboardingCard
+        {...STEPS.check}
+        help="Nothing is stored until you connect."
+      >
+        {disclosure}
+        <PreviewedSource requests={requests} adapters={adapters} />
+      </OnboardingCard>
+    )
   return (
-    <>
-      <TransportDisclosure
-        mode={transport.mode}
-        onModeChange={transport.changeMode}
-        pairing={transport.pairing}
-        grants={transport.grants}
-        onGrantsChange={transport.setGrants}
-        guard={transport.guard}
-        onWaitForLocal={() => {
-          transport.wait()
-          onRecheck()
-        }}
-      />
+    <OnboardingCard
+      {...STEPS.add}
+      help="Choose where it is read, and from what."
+      later={later}
+    >
+      {disclosure}
       <AdapterChoice adapters={offered} chosen={adapter?.id} onChoose={choose} />
       <SelectionFields
         selection={selection}
@@ -588,6 +662,6 @@ export function SourceSetupFlow({
         onPreview={() => requests.previewMut.mutate()}
       />
       <PreviewedSource requests={requests} adapters={adapters} />
-    </>
+    </OnboardingCard>
   )
 }

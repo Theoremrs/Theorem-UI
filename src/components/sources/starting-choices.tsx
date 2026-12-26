@@ -1,4 +1,4 @@
-// SOURCING: SPEC §1 starting choices table — reusable in Settings -> Sources and CRM first-run onboarding
+// SOURCING: SPEC §1 starting choices table — the first card of the Sources onboarding and of the records' first run
 import { CheckCircle2, Code2, FolderInput, Sparkles } from 'lucide-react'
 import type { StartingPreset } from '@/lib/theorem/memory'
 import { cn } from '@/lib/utils'
@@ -22,7 +22,7 @@ export function StartingChoices({
     <div
       role="radiogroup"
       aria-label="Choose how to bring information in"
-      className="grid gap-2.5 sm:grid-cols-3"
+      className="flex flex-col gap-1"
     >
       {STARTING_CHOICES.map((choice) => {
         const IconMark = CHOICE_ICON[choice.preset]
@@ -35,10 +35,8 @@ export function StartingChoices({
             aria-checked={active}
             onClick={() => onSelect(choice.preset)}
             className={cn(
-              'flex flex-col gap-2 rounded-lg border p-3 text-start transition-colors outline-none focus-visible:outline-2 focus-visible:outline-focus',
-              active
-                ? 'border-focus bg-raised'
-                : 'border-separator bg-background hover:bg-hover',
+              'flex flex-col gap-1 rounded-md px-2 py-2 text-start transition-colors outline-none focus-visible:outline-2 focus-visible:outline-focus',
+              active ? 'bg-selected' : 'hover:bg-hover',
             )}
           >
             <div className="flex items-center justify-between gap-2">

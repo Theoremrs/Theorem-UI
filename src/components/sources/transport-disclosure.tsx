@@ -1,7 +1,7 @@
 // SOURCING: SPEC §2 / M14 transport disclosure and local-only no-silent-remote-fallback guard; reuses lib/machine/machine pairing status
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, Cloud, HardDrive, Laptop, ShieldCheck } from 'lucide-react'
-import { Badge } from '@/components/coss/badge'
+import { Tag } from '@/components/crm/twenty/tag'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Button } from '@/components/ui/button'
 import type { ProcessingMode, SourceGrants } from '@/lib/theorem/memory'
@@ -86,18 +86,18 @@ export function TransportDisclosure({
   onWaitForLocal: () => void
 }) {
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-separator bg-raised p-3.5">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-ink">
           <ShieldCheck aria-hidden className="size-3.5 text-ink-muted" />
           Storage & processing boundary
         </span>
-        <Badge variant={pairing ? 'success' : 'secondary'} size="sm">
+        <Tag tone={pairing ? 'teal' : 'neutral'}>
           {pairing ? `Paired: ${pairing.url}` : 'No paired device'}
-        </Badge>
+        </Tag>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="flex flex-col gap-1">
         {TRANSPORT_OPTIONS.map((option) => {
           const active = mode === option.mode
           return (
@@ -107,10 +107,8 @@ export function TransportDisclosure({
               aria-pressed={active}
               onClick={() => onModeChange(option.mode)}
               className={cn(
-                'flex flex-col gap-1 rounded-md border p-2.5 text-start text-xs outline-none focus-visible:outline-2 focus-visible:outline-focus',
-                active
-                  ? 'border-focus bg-background'
-                  : 'border-separator bg-background/60 hover:bg-hover',
+                'flex flex-col rounded-md px-2 py-1.5 text-start text-xs outline-none focus-visible:outline-2 focus-visible:outline-focus',
+                active ? 'bg-selected' : 'hover:bg-hover',
               )}
             >
               <span className="flex items-center gap-1.5 font-medium text-ink">
@@ -123,7 +121,7 @@ export function TransportDisclosure({
         })}
       </div>
 
-      <dl className="grid gap-1.5 rounded-md border border-separator bg-background px-3 py-2 text-xs">
+      <dl className="flex flex-col gap-1 border-t border-separator pt-2 text-xs">
         <div>
           <dt className="inline font-medium text-ink">Where bytes live: </dt>
           <dd className="inline text-ink-muted">{guard.storageDisclosure}</dd>
@@ -137,7 +135,7 @@ export function TransportDisclosure({
       {guard.blocked && guard.reason !== 'server_storage_permission_required' && (
         <div
           role="alert"
-          className="flex flex-col gap-2 rounded-md border border-separator bg-background px-3 py-2.5 text-xs"
+          className="flex flex-col gap-2 border-t border-separator pt-2 text-xs"
         >
           <p className="flex items-center gap-1.5 font-medium text-ochre-ink">
             <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
@@ -170,11 +168,11 @@ export function TransportDisclosure({
         <legend className="text-xs font-medium text-ink">
           Separate explicit permissions (all off unless you check them)
         </legend>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
           {PERMISSION_FLAGS.map((flag) => (
             <div
               key={flag.key}
-              className="flex items-start gap-2 rounded-md border border-separator bg-background px-2.5 py-2 text-xs"
+              className="flex items-start gap-2 text-xs"
             >
               <Checkbox
                 aria-label={flag.label}

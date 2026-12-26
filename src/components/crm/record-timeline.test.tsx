@@ -1,9 +1,13 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type { BeliefActivityEntry } from '@/lib/theorem/memory'
-import { BeliefActivityFeed } from './belief-activity-feed'
+import type { ObjectType } from '@/components/records/contract'
+import type { CrmRecord } from './api'
+import { createFixtureServer, fixtureFetch } from './fixture'
+import { RecordTimeline } from './record-timeline'
 import { BeliefChangeCard } from './belief-change-part'
 import {
+  MemoryIndex,
   mountWithRouter,
   problem,
   sampleAssessment,
@@ -21,6 +25,30 @@ afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
 })
+
+/** The record's changes come from the CRM fixture; memory routes stay stubbed. */
+function mountTimeline() {
+  const memory = window.fetch
+  const records = fixtureFetch(createFixtureServer())
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).includes('/graphql')
+      ? records(input, init)
+      : memory(input, init)) as typeof fetch
+  const type = {
+    object_type_id: 'commitment',
+    name_singular: 'Commitment',
+    label_singular: 'Commitment',
+    label_plural: 'Commitments',
+    node_label: 'Commitment',
+    fields: [],
+  } as unknown as ObjectType
+  const record = { id: 'commitment:materials', values: {} } as unknown as CrmRecord
+  return mountWithRouter(() => (
+    <MemoryIndex>
+      <RecordTimeline type={type} record={record} />
+    </MemoryIndex>
+  ))
+}
 
 const entry = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry => ({
   receiptId: 'rcpt:2',
@@ -50,28 +78,23 @@ const feed = (activity: BeliefActivityEntry[]) =>
 
 test('E-05: a failed feed shows the failure, not "no activity"', async () => {
   stubTheorem(() => problem(500, 'Activity store is down'))
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
+  const { container } = await mountTimeline()
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('Activity store is down')
   expect(container.textContent).not.toContain('No belief activity')
 })
 
-test('a server that predates the contract shows no feed at all', async () => {
+test('a server that predates the contract shows the record changes and nothing about beliefs', async () => {
   stubTheorem(() => problem(404, 'Not found'))
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
-  await new Promise((r) => setTimeout(r, 50))
-  expect(container.textContent).toBe('')
+  const { container } = await mountTimeline()
+  await waitFor(() => container.textContent.includes('You added this'))
+  expect(container.querySelector('[aria-label="Filter the timeline"]')).toBeNull()
+  expect(container.querySelector('[role="alert"]')).toBeNull()
 })
 
 test('E-12: a row shows the older and the new value and opens the belief by its issue', async () => {
   const seen = feed([entry()])
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
+  const { container } = await mountTimeline()
   await waitFor(() => container.textContent.includes('Avery moved the due date.'))
   expect(container.textContent).toContain('Wednesday, Dec 2 → Friday, Dec 4')
   await click(buttonNamed(container, 'Open belief')!)
@@ -83,9 +106,7 @@ test('E-12: a row shows the older and the new value and opens the belief by its 
 
 test('E-12: a stale draft opens and is marked as sent by the person, with no ids on screen', async () => {
   const seen = feed([entry()])
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
+  const { container } = await mountTimeline()
   await waitFor(() => buttonNamed(container, 'Mark as sent'))
   expect(container.textContent).not.toContain('draft:noor-1')
   expect(container.textContent).toContain('1 unsent draft needs review')
@@ -105,9 +126,7 @@ test('E-12: a draft built on an older value says why it was not marked as sent',
         ? problem(409, 'basis superseded', 'draft_basis_stale')
         : undefined,
   )
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
+  const { container } = await mountTimeline()
   await waitFor(() => buttonNamed(container, 'Mark as sent'))
   await click(buttonNamed(container, 'Mark as sent')!)
   await waitFor(() => container.textContent.includes('older value'))
@@ -117,9 +136,11 @@ test('E-12: a draft built on an older value says why it was not marked as sent',
 test('E-12: the change card in chat opens the belief by its issue even without a record reference', async () => {
   const seen = feed([])
   const { container } = await mountWithRouter(() => (
-    <BeliefChangeCard entry={entry({ staleDraftIds: [], predicate: 'not_a_field_key' })} />
+    <MemoryIndex>
+      <BeliefChangeCard entry={entry({ staleDraftIds: [], predicate: 'not_a_field_key' })} />
+    </MemoryIndex>
   ))
-  await click(buttonNamed(container, 'Inspect belief')!)
+  await click(buttonNamed(container, 'Open belief')!)
   await waitFor(() => container.textContent.includes('What I think'))
   expect(seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/'))).toBe(true)
   expect(seen.some((r) => r.url.pathname === '/api/memory/v1/beliefs')).toBe(false)
@@ -137,10 +158,25 @@ test.each([
         ? problem(422, 'Refused for another reason', code)
         : undefined,
   )
-  const { container } = await mountWithRouter(() => (
-    <BeliefActivityFeed recordId="commitment:materials" />
-  ))
+  const { container } = await mountTimeline()
   await waitFor(() => buttonNamed(container, 'Mark as sent'))
   await click(buttonNamed(container, 'Mark as sent')!)
   await waitFor(() => container.textContent.includes(words))
+})
+
+test('the Timeline filter narrows to one kind of belief activity, asks the server for it, and groups by belief', async () => {
+  const seen = feed([entry({ staleDraftIds: [] })])
+  const { container } = await mountTimeline()
+  await waitFor(() => container.textContent.includes('Avery moved the due date.'))
+  await click(buttonNamed(container, 'Corrected')!)
+  await waitFor(() =>
+    seen.some((r) => r.url.searchParams.get('activityFilter') === 'corrected'),
+  )
+  await click(buttonNamed(container, 'Group by belief')!)
+  await waitFor(() =>
+    seen.some((r) => r.url.searchParams.get('groupBy') === 'issue'),
+  )
+  await waitFor(() => container.querySelector('h3')?.textContent === 'Due')
+  await click(buttonNamed(container, 'Record changes')!)
+  await waitFor(() => !container.textContent.includes('Avery moved the due date.'))
 })

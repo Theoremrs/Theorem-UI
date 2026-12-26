@@ -1,30 +1,24 @@
 // SOURCING: Twenty's record page for the anatomy (a 300 px property column beside tabbed content); coss ui Tabs; the pieces shared with the preview (./record-fields); the change log Theorem keeps for every record (recordChanges) for the Timeline; the relation fields of the schema register for Related. Two tabs only: Theorem has no tasks, notes or files on a record to fill others with
-import { Link } from '@tanstack/react-router'
-import { ChevronLeft, FolderInput, History } from 'lucide-react'
+import { ChevronLeft, FolderInput } from 'lucide-react'
 import { useState } from 'react'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import type { ObjectType } from '@/components/records/contract'
 import { Button } from '@/components/ui/button'
 import { RecordAccessError, RecordMissingError } from './api'
-import type { CrmRecord, RecordChange } from './api'
-import { BeliefActivityFeed } from './belief-activity-feed'
-import { BeliefInspector } from './belief-inspector'
+import type { CrmRecord } from './api'
 import { RecordChip } from './cells'
 import { useCrmScope } from './context'
 import {
   accessFor,
-  actorName,
   builtInName,
-  changeLines,
   relatedGroups,
-  revisionStep,
 } from './model'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
-import { originText } from './proposal'
-import { useCrmNavigate } from './navigation'
-import { useCrmRecord, useCrmWrites, useRecordChanges } from './queries'
-import { ReviewQueue } from './review-queue'
+import { useCrmNavigate, useMemoryNavigate } from './navigation'
+import { useCrmRecord, useCrmWrites } from './queries'
+import { useFieldBeliefs } from './field-beliefs'
+import { RecordTimeline } from './record-timeline'
 import {
   AskTheoremButton,
   DeleteControl,
@@ -41,14 +35,6 @@ import { TypeIcon } from './type-icons'
 
 /** Spec width of the record page's property column. */
 export const PROPERTY_COLUMN = 300
-
-const WHEN = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-})
 
 /** One record in full: its properties, what changed, and what it is tied to. */
 export function RecordPage({
@@ -133,11 +119,8 @@ function LoadedRecord({
   const { openType, openRecord } = useCrmNavigate()
   const writes = useCrmWrites(type)
   const [tab, setTab] = useState('timeline')
-  const [beliefDrawerOpen, setBeliefDrawerOpen] = useState(false)
-  const [inspectedField, setInspectedField] = useState<string | undefined>()
-  // Sources narrows by person or by Space, and a record that is neither shows them all.
-  const sourcesSearch =
-    builtInName(type) === 'person' ? { personId: record.id } : {}
+  const { openBelief, openSources } = useMemoryNavigate()
+  const sources = useFieldBeliefs(record.id)
   return (
     <section
       aria-label={type.label_singular}
@@ -155,20 +138,17 @@ function LoadedRecord({
         <span className="flex-1" />
         <Button
           size="xs"
-          variant={beliefDrawerOpen ? 'default' : 'outline'}
-          onClick={() => setBeliefDrawerOpen((prev) => !prev)}
+          variant="ghost"
+          onClick={() =>
+            openSources(
+              // Sources narrows by person; any other record shows them all.
+              builtInName(type) === 'person' ? `person:${record.id}` : undefined,
+            )
+          }
         >
-          <History aria-hidden className="size-3.5" />
-          Beliefs &amp; review
-        </Button>
-        <Link
-          to="/settings/import"
-          search={sourcesSearch}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-separator px-2 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          <FolderInput aria-hidden className="size-3.5 text-ink-muted" />
+          <FolderInput aria-hidden />
           Sources
-        </Link>
+        </Button>
         <AskTheoremButton type={type} record={record} />
         <DeleteControl
           type={type}
@@ -211,11 +191,14 @@ function LoadedRecord({
               writable={writable}
               whole
               onOpenRelated={(target, id) => void openRecord(target, id)}
-              onInspectField={(fieldKey) => {
-                setInspectedField(fieldKey)
-                setBeliefDrawerOpen(true)
-              }}
+              sources={sources.byField}
+              onInspectField={openBelief}
             />
+            {sources.failed && (
+              <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+                Where these values came from could not be read.
+              </p>
+            )}
           </div>
           <DocumentsAbout type={type} recordId={record.id} />
           <OftenOpenedWith type={type} recordId={record.id} />
@@ -245,17 +228,8 @@ function LoadedRecord({
               <TabsTab value="related">Related</TabsTab>
             </TabsList>
           </div>
-          {beliefDrawerOpen && (
-            <div className="border-b border-separator bg-background p-4">
-              <div className="flex flex-col gap-4">
-                <BeliefInspector recordId={record.id} field={inspectedField} />
-                <ReviewQueue />
-              </div>
-            </div>
-          )}
           <TabsPanel value="timeline" className="min-h-0 overflow-y-auto">
-            <BeliefActivityFeed recordId={record.id} />
-            <Timeline type={type} record={record} />
+            <RecordTimeline type={type} record={record} />
           </TabsPanel>
           <TabsPanel value="related" className="min-h-0 overflow-y-auto">
             <Related type={type} record={record} />
@@ -263,102 +237,6 @@ function LoadedRecord({
         </Tabs>
       </div>
     </section>
-  )
-}
-
-// Timeline
-
-const VERB: Record<RecordChange['kind'], string> = {
-  created: 'added this',
-  updated: 'changed this',
-  deleted: 'deleted this',
-}
-
-function Timeline({ type, record }: { type: ObjectType; record: CrmRecord }) {
-  const { titleOf, life } = useCrmScope()
-  const changes = useRecordChanges(record.id)
-  if (changes.isPending)
-    return (
-      <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
-        Loading changes
-      </p>
-    )
-  if (changes.isError)
-    return (
-      <div
-        role="alert"
-        className="flex items-center gap-2 px-4 py-4 text-[13px] text-ink"
-      >
-        <span>
-          The changes could not be loaded. {crmErrorText(changes.error, type)}
-        </span>
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => void changes.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
-    )
-  const list = changes.data
-  if (!list.length)
-    return (
-      <p className="px-4 py-4 text-[13px] text-ink-muted">
-        No changes are recorded for this {type.label_singular.toLowerCase()}.
-      </p>
-    )
-  return (
-    <ol aria-label="Changes, newest first" className="flex flex-col px-4 py-3">
-      {list.map((change) => {
-        const lines =
-          change.kind === 'updated'
-            ? changeLines(change, type, titleOf, life?.actor)
-            : []
-        const step = revisionStep(change)
-        return (
-          <li
-            key={change.id}
-            className="relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden"
-          >
-            <div className="min-w-0 flex-1">
-              {lines.length ? (
-                lines.map((line) => (
-                  <p
-                    key={line.fieldKey}
-                    className="text-[13px] leading-5 text-ink"
-                  >
-                    {line.text}
-                  </p>
-                ))
-              ) : (
-                <p className="text-[13px] leading-5 text-ink">
-                  {actorName(change.actor, life?.actor)} {VERB[change.kind]}
-                </p>
-              )}
-              {change.origin && (
-                <p className="text-xs leading-5 text-ink-muted">
-                  {originText(change.origin)}{' '}
-                  <Link
-                    to="/c/$threadId"
-                    params={{ threadId: change.origin.threadId }}
-                    className="rounded-sm font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-                  >
-                    See the conversation
-                  </Link>
-                </p>
-              )}
-              <p className="text-xs leading-5 text-ink-muted tabular-nums">
-                <time dateTime={new Date(change.atMs).toISOString()}>
-                  {WHEN.format(change.atMs)}
-                </time>
-                {step && ` · ${step}`}
-              </p>
-            </div>
-          </li>
-        )
-      })}
-    </ol>
   )
 }
 

@@ -1,6 +1,6 @@
 // SOURCING: the pieces the record preview and the record page share — Twenty's record side panel for the anatomy (an editable title over label and value rows); the schema register's inline editors (components/records/fields); coss ui Switch; the app's Dialog and Button; the composer's reference store (components/chat/composer-references) and the shell's open conversation (components/shell/shell-state) for "Ask Theorem"; lucide-react marks
 import { useNavigate } from '@tanstack/react-router'
-import { History, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -17,6 +17,9 @@ import {
   isEmptyValue,
   recordTitle,
 } from '@/components/records/model'
+import type {
+  BeliefAssessmentView,
+} from '@/lib/theorem/memory'
 import { useShell } from '@/components/shell/shell-state'
 import { Button } from '@/components/ui/button'
 import {
@@ -53,6 +56,7 @@ import {
 import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
+import { BeliefMark } from './belief-mark'
 import { madeKind } from './made-links'
 import {
   RefusedDecisionLine,
@@ -351,6 +355,7 @@ function PropertyRow({
   writable,
   whole,
   onOpenRelated,
+  source,
   onInspectField,
 }: {
   type: ObjectType
@@ -360,7 +365,9 @@ function PropertyRow({
   writable: boolean
   whole: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
-  onInspectField?: (fieldKey: string) => void
+  /** The belief behind this field's value, when it has one. */
+  source?: BeliefAssessmentView
+  onInspectField?: (issueKey: string) => void
 }) {
   const edit = useFieldEdit(record.id, field.key)
   // What the record was when this row's editor opened; null while it is shut.
@@ -454,21 +461,13 @@ function PropertyRow({
               )}
             </span>
             <EditMark edit={edit} />
-            {onInspectField && (
-              <button
-                type="button"
-                aria-label={`Inspect belief for ${field.label}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onInspectField(field.key)
-                }}
-                className={cn(
-                  'flex size-5 shrink-0 items-center justify-center rounded-sm text-ink-faint hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
-                  written && 'mt-1.5',
-                )}
-              >
-                <History aria-hidden className="size-3" />
-              </button>
+            {source && onInspectField && (
+              <BeliefMark
+                label={field.label}
+                badge={source.epistemicBadge}
+                onOpen={() => onInspectField(source.issueKey)}
+                className={written ? 'mt-1.5' : undefined}
+              />
             )}
             {opens && (
               <button
@@ -513,6 +512,7 @@ export function PropertyList({
   writable,
   whole = false,
   onOpenRelated,
+  sources,
   onInspectField,
 }: {
   type: ObjectType
@@ -522,7 +522,9 @@ export function PropertyList({
   /** Show writing in full, on as many lines as it takes. */
   whole?: boolean
   onOpenRelated: (type: ObjectType, id: string) => void
-  onInspectField?: (fieldKey: string) => void
+  /** The belief behind each field's value, by field key. */
+  sources?: ReadonlyMap<string, BeliefAssessmentView>
+  onInspectField?: (issueKey: string) => void
 }) {
   const identifier = identifierField(type)
   const fields = shownFields(type).filter(
@@ -540,6 +542,7 @@ export function PropertyList({
           writable={writable}
           whole={whole}
           onOpenRelated={onOpenRelated}
+          source={sources?.get(field.key)}
           onInspectField={onInspectField}
         />
       ))}

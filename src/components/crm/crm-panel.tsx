@@ -1,9 +1,19 @@
 // SOURCING: Twenty's navigation drawer for the anatomy (one row per record type with its mark, plural label and count), drawn inside the Index panel (components/index/index-panel) with its rows' geometry and states; lucide-react marks
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { EyeOff, FolderInput, Plus, UserRound } from 'lucide-react'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import {
+  ClipboardCheck,
+  EyeOff,
+  FolderInput,
+  Plus,
+  UserRound,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useIndexNavigate } from '@/components/index/navigation'
-import { RECORDS_HOME_VIEW_ID } from '@/components/index/programs'
+import {
+  RECORDS_HOME_VIEW_ID,
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+} from '@/components/index/programs'
 import type { ObjectType } from '@/components/records/contract'
 import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
@@ -11,7 +21,8 @@ import type { LifeContext } from './api'
 import { YouBadge } from './cells'
 import { CrmNavigationBoundary, useCrmScope } from './context'
 import { accessFor, personType, typeByName } from './model'
-import { useCrmNavigate, useCrmPlace } from './navigation'
+import { useCrmNavigate, useCrmPlace, useMemoryNavigate } from './navigation'
+import { REVIEW_LIMIT, useReviews } from './review-view'
 import { useCrmRecord, useInstallLifeContextTypes } from './queries'
 import { TypeIcon } from './type-icons'
 
@@ -39,11 +50,45 @@ export function RecordsSection() {
     <CrmNavigationBoundary>
       <Me />
       <Types />
-      <Link to="/settings/import" className={ROW}>
-        <FolderInput aria-hidden strokeWidth={1.75} className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">Sources &amp; archive</span>
-      </Link>
+      <MemoryRows />
     </CrmNavigationBoundary>
+  )
+}
+
+/** What waits for an answer, and where Theorem reads from. */
+function MemoryRows() {
+  const view = useSearch({ strict: false }).view
+  const { openReview, openSources } = useMemoryNavigate()
+  const reviews = useReviews()
+  const waiting = reviews.data?.length ?? 0
+  return (
+    <>
+      <button
+        type="button"
+        className={ROW}
+        data-active={view === REVIEW_VIEW_ID || undefined}
+        aria-current={view === REVIEW_VIEW_ID ? 'page' : undefined}
+        onClick={() => void openReview()}
+      >
+        <ClipboardCheck aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-ochre-ink" />
+        <span className="min-w-0 flex-1 truncate">Review</span>
+        {waiting > 0 && (
+          <span className={COUNT} aria-label={`${waiting} to review`}>
+            {waiting >= REVIEW_LIMIT ? `${REVIEW_LIMIT}+` : waiting}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        className={ROW}
+        data-active={view?.startsWith(SOURCES_VIEW_ID) || undefined}
+        aria-current={view?.startsWith(SOURCES_VIEW_ID) ? 'page' : undefined}
+        onClick={() => void openSources()}
+      >
+        <FolderInput aria-hidden strokeWidth={1.75} className="size-4 shrink-0 text-teal-ink" />
+        <span className="min-w-0 flex-1 truncate">Sources</span>
+      </button>
+    </>
   )
 }
 

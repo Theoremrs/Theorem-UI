@@ -5,15 +5,7 @@ import {
   expect,
   test,
 } from 'bun:test'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from '@tanstack/react-router'
-import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import {
   DEFAULT_GRANTS,
@@ -25,7 +17,7 @@ import {
   resolveTransportGuard,
   validateConnectGuard,
 } from './model'
-import { SourcesSurface } from './sources-surface'
+import { MemoryIndex, mountWithRouter } from '../crm/memory-test-kit'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -266,50 +258,26 @@ const listedAdapters = (localProcessorAvailable: boolean) => ({
   ],
 })
 
-async function mountSources(
-  initialPath = '/settings/import?personId=person:avery',
-  props: {
-    filter?: { personId?: string; projectId?: string; accountRef?: string }
-  } = {},
-) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
-  const root = createRootRoute({
-    component: () => (
-      <SourcesSurface
-        filter={props.filter ?? { personId: 'person:avery' }}
-      />
+/** The Sources view in the Index, narrowed to a person unless told not to. */
+const mountSources = (request = 'person:person:avery') =>
+  mountWithRouter(() => (
+    <MemoryIndex view={`default:sources${request && `:${request}`}`} />
+  ))
+
+/** Opens an archive item of the view's options, and gives its dialog. */
+async function openArchive(root: ParentNode, item: string) {
+  await click(await waitFor(() => buttonNamed(root, 'Options')))
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((n) =>
+        n.textContent.includes(item),
+      ),
     ),
-  })
-  const importRoute = createRoute({
-    getParentRoute: () => root,
-    path: '/settings/import',
-    component: () => null,
-  })
-  const indexRoute = createRoute({
-    getParentRoute: () => root,
-    path: '/index',
-    component: () => null,
-  })
-  const connectionsRoute = createRoute({
-    getParentRoute: () => root,
-    path: '/settings/connections',
-    component: () => null,
-  })
-  const router = createRouter({
-    routeTree: root.addChildren([importRoute, indexRoute, connectionsRoute]),
-    history: createMemoryHistory({ initialEntries: [initialPath] }),
-  })
-  await router.load()
-  return render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
   )
+  return waitFor(() => document.querySelector<HTMLElement>('[role="dialog"]'))
 }
 
-test('SourcesSurface renders preview, keep-up-to-date off initially, active source controls, and archive restore preview', async () => {
+test('the Sources view renders preview, keep-up-to-date off initially, active source controls, and archive restore preview', async () => {
   const requests: Array<{ path: string; method: string; body?: unknown }> = []
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
@@ -462,16 +430,26 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
   }) as typeof fetch
 
   const { container } = await mountSources()
-  await waitFor(() => container.textContent.includes('Bring my coding history'))
-  expect(container.textContent).toContain('Bring my full history')
-  expect(container.textContent).toContain('Start fresh')
+  await waitFor(() => container.textContent.includes('local-mac'))
   expect(container.textContent).toContain('Showing one person’s sources')
   expect(container.textContent).not.toContain('person:avery')
 
   // Active source row shows stage counts, errors, and gap info.
   await waitFor(() => container.textContent.includes('cursor-desktop'))
   expect(container.textContent).toContain('1 session row failed mapping')
-  expect(container.textContent).toContain('Review assumptions')
+  await click(buttonNamed(container, 'cursor-desktop')!)
+  await waitFor(() => buttonNamed(container, 'Review assumptions'))
+  expect(container.textContent).toContain('device_offline')
+
+  // Adding starts at the second card; the choices are one step back.
+  await click(buttonNamed(container, 'Add source')!)
+  await waitFor(() => buttonNamed(container, 'Back to how to start'))
+  await click(buttonNamed(container, 'Back to how to start')!)
+  expect(container.textContent).toContain('Bring my coding history')
+  expect(container.textContent).toContain('Bring my full history')
+  expect(container.textContent).toContain('Start fresh')
+  await click(buttonNamed(container, 'Next')!)
+  await waitFor(() => buttonNamed(container, 'Preview source'))
 
   // Run preview and verify keep-up-to-date starts OFF and mixed-content exclusion is shown.
   const previewBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -498,7 +476,7 @@ test('SourcesSurface renders preview, keep-up-to-date off initially, active sour
   ).toContain('session:personal-tax')
 })
 
-test('SourcesSurface blocks local-only transfer when local processor is unavailable and offers recovery choices', async () => {
+test('the Sources view blocks local-only transfer when local processor is unavailable and offers recovery choices', async () => {
   window.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(
       input instanceof Request ? input.url : String(input),
@@ -512,9 +490,7 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
     return Response.json({})
   }) as typeof fetch
 
-  const { container } = await mountSources('/settings/import', {
-    filter: {},
-  })
+  const { container } = await mountSources('coding_history')
   await waitFor(() =>
     container.textContent.includes('cannot read files on your computer'),
   )
@@ -527,7 +503,7 @@ test('SourcesSurface blocks local-only transfer when local processor is unavaila
   expect(previewBtn.disabled).toBe(true)
 })
 
-test('SourcesSurface clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download', async () => {
+test('the Sources view clears stale preview on mode change, renders Import a newer export for file-only sources, and offers archive download', async () => {
   const requests: Array<{ path: string; method: string; body?: unknown }> = []
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
@@ -627,10 +603,10 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
     return Response.json({ runId: 'run:reimport', status: 'completed', counts: {}, receiptId: 'r1' })
   }) as typeof fetch
 
-  const { container } = await mountSources('/settings/import', {
-    filter: {},
-  })
+  const { container } = await mountSources('')
   await waitFor(() => container.textContent.includes('Import a newer export'))
+  await click(buttonNamed(container, 'Add source')!)
+  await waitFor(() => buttonNamed(container, 'Preview source'))
 
   // Preview source, then switch transport mode -> stale preview MUST clear.
   const previewBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -645,11 +621,10 @@ test('SourcesSurface clears stale preview on mode change, renders Import a newer
   await click(hostedBtn)
   await waitFor(() => !container.textContent.includes('Preview: cursor-desktop'))
 
-  // Export memory offers the archive as a file to download.
-  const exportBtn = [...container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('Export memory'),
-  )!
-  await click(exportBtn)
-  await waitFor(() => container.textContent.includes('Download archive'))
-  expect(container.textContent).not.toContain('Copy base64')
+  // Export lives in the view's options and offers the archive as a file.
+  await click(buttonNamed(container, 'Back to the list')!)
+  const dialog = await openArchive(container, 'Export an archive')
+  await click(buttonNamed(dialog, 'Export memory')!)
+  await waitFor(() => dialog.textContent.includes('Download archive'))
+  expect(dialog.textContent).not.toContain('Copy base64')
 })

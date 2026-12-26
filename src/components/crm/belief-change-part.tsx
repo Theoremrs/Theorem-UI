@@ -1,68 +1,51 @@
 // SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2, §6.1)
 import type { DataMessagePartComponent } from '@assistant-ui/react'
 import { History } from 'lucide-react'
-import { useState } from 'react'
-import { Badge } from '@/components/coss/badge'
 import { Button } from '@/components/ui/button'
 import {
   ACTIVITY_CATEGORY_LABELS,
   decodeBeliefChangePart,
 } from './belief-model'
-import { IssueBeliefInspector } from './belief-inspector'
 import { StaleDrafts } from './stale-drafts'
 import { RecordLink } from './context-manifest-part'
+import { useMemoryNavigate } from './navigation'
+import { predicateWords } from './belief-panel'
+import { Tag } from './twenty/tag'
+import type { TagTone } from './twenty/tag'
 import { parseEvidence } from './proposal'
 import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
 
-const CATEGORY_VARIANT: Record<
-  ActivityCategory,
-  'info' | 'warning' | 'success' | 'error' | 'secondary'
-> = {
-  learned: 'info',
-  challenged: 'warning',
-  corrected: 'success',
+const CATEGORY_TONE: Record<ActivityCategory, TagTone> = {
+  learned: 'teal',
+  challenged: 'ochre',
+  corrected: 'teal',
   no_longer_applies: 'error',
-  used: 'secondary',
+  used: 'neutral',
 }
 
-function BeliefChangeActions({
-  entry,
-  inspecting,
-  onToggleInspect,
-}: {
-  entry: BeliefActivityEntry
-  inspecting: boolean
-  onToggleInspect: () => void
-}) {
+function BeliefChangeActions({ entry }: { entry: BeliefActivityEntry }) {
+  const { openBelief } = useMemoryNavigate()
   const parsedRef = entry.recordRef ? parseEvidence(entry.recordRef) : undefined
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <Button size="xs" variant="outline" onClick={onToggleInspect}>
-          {inspecting ? 'Hide belief inspector' : 'Inspect belief'}
-        </Button>
-        {parsedRef && (
-          <RecordLink
-            type={undefined}
-            typeName={parsedRef.objectType}
-            recordId={parsedRef.recordId}
-            className="text-xs"
-          >
-            {`Open ${parsedRef.objectType}`}
-          </RecordLink>
-        )}
-      </div>
-      {inspecting && (
-        <div className="pt-1">
-          <IssueBeliefInspector issueKey={entry.issueKey} />
-        </div>
+    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      <Button size="xs" variant="outline" onClick={() => openBelief(entry.issueKey)}>
+        Open belief
+      </Button>
+      {parsedRef && (
+        <RecordLink
+          type={undefined}
+          typeName={parsedRef.objectType}
+          recordId={parsedRef.recordId}
+          className="text-xs"
+        >
+          {`Open ${parsedRef.objectType}`}
+        </RecordLink>
       )}
-    </>
+    </div>
   )
 }
 
 export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
-  const [inspecting, setInspecting] = useState(false)
   return (
     <section
       aria-label={`Belief change: ${ACTIVITY_CATEGORY_LABELS[entry.category]}`}
@@ -71,10 +54,12 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <History aria-hidden className="size-3.5 text-ink-muted" />
-        <Badge variant={CATEGORY_VARIANT[entry.category]} size="sm">
+        <Tag tone={CATEGORY_TONE[entry.category]}>
           {ACTIVITY_CATEGORY_LABELS[entry.category]}
-        </Badge>
-        <span className="font-medium text-ink">{entry.predicate}</span>
+        </Tag>
+        <span className="font-medium text-ink">
+          {predicateWords(entry.predicate)}
+        </span>
         <span className="text-ink-muted tabular-nums">
           Recorded {entry.recordedAt}
         </span>
@@ -88,11 +73,7 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
         )}
       </div>
       <StaleDrafts draftIds={entry.staleDraftIds} />
-      <BeliefChangeActions
-        entry={entry}
-        inspecting={inspecting}
-        onToggleInspect={() => setInspecting((prev) => !prev)}
-      />
+      <BeliefChangeActions entry={entry} />
     </section>
   )
 }

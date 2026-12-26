@@ -5,7 +5,7 @@ import {
   expect,
   test,
 } from 'bun:test'
-import { cleanup, click, waitFor } from '../../../test/blocks/render'
+import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type {
   BeliefActivityEntry,
   MemoryForkCompareResponse,
@@ -24,12 +24,22 @@ import {
   formatStaleDraftAlert,
 } from './belief-model'
 import { BeliefInspector } from './belief-inspector'
-import { ReviewQueue } from './review-queue'
 import { ForkCompare } from './fork-compare'
 import { BeliefChangePart } from './belief-change-part'
 import { decodeManifestPart } from './manifest'
 import { decodeProposal } from './proposal'
-import { mountWithRouter, sampleAssessment } from './memory-test-kit'
+import {
+  MemoryIndex,
+  mountWithRouter,
+  sampleAssessment,
+} from './memory-test-kit'
+
+/** Opens the question beside the table, where every way to answer it is. */
+async function openAnswer(container: HTMLElement) {
+  await waitFor(() => buttonNamed(container, 'Other answer'))
+  await click(buttonNamed(container, 'Other answer')!)
+  await waitFor(() => buttonNamed(container, 'Scope & forget…'))
+}
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -358,10 +368,8 @@ test('ReviewQueue submits review action with separate personalization checkbox a
     return Response.json({})
   }) as typeof fetch
 
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
-  await waitFor(() =>
-    container.textContent.includes('Do you prefer C++ for new projects?'),
-  )
+  const { container } = await mountWithRouter(() => <MemoryIndex view="default:review" />)
+  await openAnswer(container)
   expect(container.textContent).toContain('I had to use it')
   expect(container.textContent).toContain('I dislike it')
   expect(container.textContent).toContain('It depends')
@@ -565,7 +573,7 @@ test('M03: BeliefInspector shows Unknown on empty two-time cutoff, HistoryPanel 
       } as React.ComponentProps<typeof BeliefChangePart>)}
     />
   ))
-  await waitFor(() => partView.container.textContent.includes('Inspect belief'))
+  await waitFor(() => partView.container.textContent.includes('Open belief'))
   expect(partView.container.textContent).toContain('Open Commitment')
 })
 
@@ -650,8 +658,8 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
     return Response.json({})
   }) as typeof fetch
 
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
-  await waitFor(() => container.textContent.includes('Do you prefer C++?'))
+  const { container } = await mountWithRouter(() => <MemoryIndex view="default:review" />)
+  await openAnswer(container)
 
   // Clicking Edit MUST open edit UI without submitting yet.
   const editBtn = [...container.querySelectorAll('button')].find(

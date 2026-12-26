@@ -1,4 +1,4 @@
-// SOURCING: SPEC §4, §6.1, §10 shared Belief Inspector (What I think, Why, History, What used this, Try without) with two-time inspection controls (validOn / knownAt) and epistemic badge + calibration-only display rules
+// SOURCING: SPEC §4, §6.1, §10 shared Belief Inspector (What I think, Why, History, What used this, Try without) with two-time inspection controls (validOn / knownAt) and epistemic badge + calibration-only display rules; drawn in the Index's side panel with Twenty's label and value rows (./side-panel) and the ported Twenty Tag
 import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -7,18 +7,17 @@ import {
   CircleDashed,
   Clock,
   EyeOff,
+  GitBranch,
   HelpCircle,
   User,
   XCircle,
 } from 'lucide-react'
 import { useState } from 'react'
-import { Badge } from '@/components/coss/badge'
 import { Input } from '@/components/coss/input'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/coss/tabs'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import {
-  explainTarget,
   getBeliefHistory,
   queryBeliefs,
 } from '@/lib/theorem/memory'
@@ -43,8 +42,11 @@ import {
   localInputToIso,
 } from './belief-model'
 import type { EpistemicIconKind } from './belief-model'
-import { ForkCompare } from './fork-compare'
 import { DocumentLink } from './made-links'
+import { useMemoryNavigate } from './navigation'
+import { FieldRows } from './side-panel'
+import { Tag } from './twenty/tag'
+import type { TagTone } from './twenty/tag'
 
 const BADGE_ICON: Record<EpistemicIconKind, typeof User> = {
   user: User,
@@ -57,14 +59,25 @@ const BADGE_ICON: Record<EpistemicIconKind, typeof User> = {
   clock: Clock,
 }
 
+const BADGE_TONE: Record<
+  (typeof EPISTEMIC_BADGE_META)[EpistemicBadge]['variant'],
+  TagTone
+> = {
+  info: 'teal',
+  success: 'teal',
+  secondary: 'neutral',
+  warning: 'ochre',
+  error: 'error',
+  outline: 'plain',
+}
+
 export function EpistemicStatusBadge({ badge }: { badge: EpistemicBadge }) {
   const meta = EPISTEMIC_BADGE_META[badge]
   const IconComp = BADGE_ICON[meta.icon]
   return (
-    <Badge variant={meta.variant} size="sm">
-      <IconComp aria-hidden className="size-3" />
+    <Tag tone={BADGE_TONE[meta.variant]} startIcon={<IconComp />}>
       {meta.label}
-    </Badge>
+    </Tag>
   )
 }
 
@@ -76,11 +89,11 @@ function ConfidenceSection({
   const conf = formatConfidenceDisplay(assessment)
   if (conf.calibrated) {
     return (
-      <div className="rounded-md border border-separator bg-background p-2.5 text-xs">
+      <div className="text-[13px]">
         <p className="font-medium text-ink tabular-nums">
           Calibrated estimate: {conf.percentLabel}
         </p>
-        <p className="text-ink-muted">
+        <p className="text-xs text-ink-muted">
           Predicts: {conf.predicts} · Coverage: {conf.sampleCoverage} samples ·
           Calibrated {conf.calibratedAt} ({conf.modelVersion})
         </p>
@@ -88,13 +101,13 @@ function ConfidenceSection({
     )
   }
   return (
-    <div className="rounded-md border border-separator bg-background p-2.5 text-xs">
+    <div className="text-[13px]">
       <p className="font-medium text-ink">
         Evidence strength: {conf.level} · {conf.independentSources} independent{' '}
         {conf.independentSources === 1 ? 'source' : 'sources'} ·{' '}
         {conf.counterexamples} counterexamples
       </p>
-      <p className="text-ink-muted">
+      <p className="text-xs text-ink-muted">
         {conf.summary} · Updated {conf.recency}
       </p>
     </div>
@@ -109,41 +122,32 @@ function WhatIThinkPanel({
   canDecide: boolean
 }) {
   const dates = extractBeliefDates(assessment.dates)
+  const rows = [
+    ...dates.rows,
+    ...(dates.reportedFormedAt
+      ? [{ label: 'Reported formed', value: dates.reportedFormedAt }]
+      : []),
+  ]
   return (
-    <div className="flex flex-col gap-2.5 text-xs">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-ink">
           {assessment.displayValue}
         </span>
         <EpistemicStatusBadge badge={assessment.epistemicBadge} />
-        {dates.reconstructed && (
-          <Badge variant="outline" size="sm">
-            Reconstructed
-          </Badge>
-        )}
-        {assessment.crmFieldRef?.stale && (
-          <Badge variant="warning" size="sm">
-            Stale field
-          </Badge>
-        )}
+        {dates.reconstructed && <Tag variant="outline">Reconstructed</Tag>}
+        {assessment.crmFieldRef?.stale && <Tag tone="ochre">Stale field</Tag>}
       </div>
 
       <ConfidenceSection assessment={assessment} />
 
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-md border border-separator bg-background p-2.5 tabular-nums">
-        {dates.rows.map((row) => (
-          <div key={row.label}>
-            <dt className="text-[11px] text-ink-muted">{row.label}</dt>
-            <dd className="font-medium text-ink">{row.value}</dd>
-          </div>
-        ))}
-        {dates.reportedFormedAt && (
-          <div>
-            <dt className="text-[11px] text-ink-muted">Reported formed</dt>
-            <dd className="font-medium text-ink">{dates.reportedFormedAt}</dd>
-          </div>
-        )}
-      </dl>
+      <FieldRows
+        rows={rows.map((row) => ({
+          label: row.label,
+          icon: row.label === 'Applies from' ? Calendar : Clock,
+          value: <span className="tabular-nums">{row.value}</span>,
+        }))}
+      />
 
       {canDecide && <BeliefDecisionForm assessment={assessment} />}
     </div>
@@ -181,15 +185,13 @@ function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
       {visibleJustifications.map((just) => (
         <div
           key={just.id}
-          className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5"
+          className="flex flex-col gap-1.5 border-b border-separator pb-2.5"
         >
-          <Badge
-            variant={just.status === 'active' ? 'success' : 'warning'}
-            size="sm"
-            className="self-start"
-          >
-            {JUSTIFICATION_WORDS[just.status]}
-          </Badge>
+          <span className="self-start">
+            <Tag tone={just.status === 'active' ? 'teal' : 'ochre'}>
+              {JUSTIFICATION_WORDS[just.status]}
+            </Tag>
+          </span>
           <ul className="flex flex-col gap-1.5">
             {just.premises.map((p) => (
               <li
@@ -208,7 +210,7 @@ function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
       ))}
 
       {assessment.contradictions.length > 0 && (
-        <div className="rounded-md border border-separator bg-background p-2.5">
+        <div>
           <p className="font-medium text-ochre-ink">
             Contradictions & undercutters
           </p>
@@ -251,7 +253,7 @@ function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
       {uses.map((use) => (
         <li
           key={use.useId}
-          className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
+          className="flex flex-col gap-1 border-b border-separator pb-2 last:border-b-0"
         >
           <div className="flex items-center justify-between gap-2">
             {use.targetKind === 'draft' ? (
@@ -267,9 +269,7 @@ function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
               </span>
             )}
             {use.stale && (
-              <Badge variant="warning" size="sm">
-                Stale · used an earlier version
-              </Badge>
+              <Tag tone="ochre">Stale · used an earlier version</Tag>
             )}
           </div>
           <p className="text-ink-muted">{use.summary}</p>
@@ -286,7 +286,7 @@ function ReceiptLine({ receipt }: { receipt: BeliefActivityEntry }) {
   const changed =
     receipt.priorValue !== undefined || receipt.nextValue !== undefined
   return (
-    <li className="flex flex-col gap-0.5 rounded-md border border-separator bg-background p-2.5">
+    <li className="flex flex-col gap-0.5 border-b border-separator pb-2 last:border-b-0">
       <span className="font-medium text-ink">{receipt.summary}</span>
       {changed && (
         <span className="text-ink-muted">
@@ -336,7 +336,7 @@ function HistoryPanel({
         {episodes.map((ep) => (
           <li
             key={ep.assessmentId}
-            className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
+            className="flex flex-col gap-1 border-b border-separator pb-2"
           >
             <div className="flex items-center gap-2">
               <span className="font-medium text-ink">{ep.displayValue}</span>
@@ -420,22 +420,30 @@ function TwoTimeControls({
 function InspectorTabs({
   assessment,
   cutoff,
-  activeThreadKey,
 }: {
   assessment: BeliefAssessmentView
   cutoff: BeliefHistoryParams
-  activeThreadKey?: string
 }) {
   const canDecide = !cutoff.validOn && !cutoff.knownAt
+  const { tryWithout } = useMemoryNavigate()
   return (
-    <Tabs defaultValue="think" className="gap-2.5">
-      <TabsList variant="underline">
-        <TabsTab value="think">What I think</TabsTab>
-        <TabsTab value="why">Why</TabsTab>
-        <TabsTab value="history">History</TabsTab>
-        <TabsTab value="used">What used this</TabsTab>
-        <TabsTab value="fork">Try without</TabsTab>
-      </TabsList>
+    <Tabs defaultValue="think" className="gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <TabsList variant="underline">
+          <TabsTab value="think">What I think</TabsTab>
+          <TabsTab value="why">Why</TabsTab>
+          <TabsTab value="history">History</TabsTab>
+          <TabsTab value="used">What used this</TabsTab>
+        </TabsList>
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => void tryWithout(assessment.issueKey)}
+        >
+          <GitBranch aria-hidden />
+          Try without
+        </Button>
+      </div>
       <TabsPanel value="think">
         <WhatIThinkPanel assessment={assessment} canDecide={canDecide} />
       </TabsPanel>
@@ -447,12 +455,6 @@ function InspectorTabs({
       </TabsPanel>
       <TabsPanel value="used">
         <UsesPanel uses={assessment.uses} />
-      </TabsPanel>
-      <TabsPanel value="fork">
-        <ForkCompare
-          defaultExcludeIssueKey={assessment.issueKey}
-          activeThreadKey={activeThreadKey}
-        />
       </TabsPanel>
     </Tabs>
   )
@@ -476,7 +478,7 @@ function resolveInspectorView(
   initial: BeliefAssessmentView | undefined,
 ): InspectorView {
   if (query.error) return { kind: 'failed', error: query.error }
-  const queried = query.data?.beliefs[0]
+  const queried = query.data?.beliefs?.[0]
   if (cutoffActive) {
     if (query.isPending) return { kind: 'loading' }
     return queried ? { kind: 'belief', assessment: queried } : { kind: 'unknown' }
@@ -490,7 +492,7 @@ function UnknownAtCutoff({ cutoff }: { cutoff: string }) {
   return (
     <div
       role="status"
-      className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5 text-xs"
+      className="flex flex-col gap-1.5 text-[13px]"
     >
       <div className="flex items-center gap-2">
         <EpistemicStatusBadge badge="unknown" />
@@ -506,11 +508,9 @@ function UnknownAtCutoff({ cutoff }: { cutoff: string }) {
 function InspectorBody({
   view,
   cutoff,
-  activeThreadKey,
 }: {
   view: InspectorView
   cutoff: BeliefHistoryParams
-  activeThreadKey?: string
 }) {
   switch (view.kind) {
     case 'failed':
@@ -527,11 +527,7 @@ function InspectorBody({
       )
     case 'belief':
       return (
-        <InspectorTabs
-          assessment={view.assessment}
-          cutoff={cutoff}
-          activeThreadKey={activeThreadKey}
-        />
+        <InspectorTabs assessment={view.assessment} cutoff={cutoff} />
       )
     default:
       return (
@@ -561,14 +557,12 @@ export function BeliefInspector({
   initialAssessment,
   defaultValidOn = '',
   defaultKnownAt = '',
-  activeThreadKey,
 }: {
   recordId?: string
   field?: string
   initialAssessment?: BeliefAssessmentView
   defaultValidOn?: string
   defaultKnownAt?: string
-  activeThreadKey?: string
 }) {
   const [validOn, setValidOn] = useState(defaultValidOn)
   const [knownAt, setKnownAt] = useState(defaultKnownAt)
@@ -604,7 +598,7 @@ export function BeliefInspector({
   return (
     <section
       aria-label="Belief inspector"
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-raised p-3.5"
+      className="flex flex-col gap-3 text-[13px]"
     >
       <TwoTimeControls
         validOn={validOn}
@@ -618,38 +612,7 @@ export function BeliefInspector({
         </p>
       )}
       <AwaitingProcessor />
-      <InspectorBody
-        view={view}
-        cutoff={cutoff}
-        activeThreadKey={activeThreadKey}
-      />
+      <InspectorBody view={view} cutoff={cutoff} />
     </section>
-  )
-}
-
-/** The inspector for one belief named by its issue, as an activity entry names it. */
-export function IssueBeliefInspector({ issueKey }: { issueKey: string }) {
-  const explained = useQuery({
-    queryKey: ['theorem', 'memory', 'explain', issueKey],
-    queryFn: () => explainTarget(issueKey),
-    retry: false,
-  })
-  if (explained.error) {
-    return (
-      <p role="alert" className="text-xs text-error-ink">
-        Could not load this belief: {describeError(explained.error)}
-      </p>
-    )
-  }
-  if (!explained.data) {
-    return <p className="text-xs text-ink-muted">Loading belief provenance…</p>
-  }
-  const ref = explained.data.crmFieldRef
-  return (
-    <BeliefInspector
-      recordId={ref?.recordId}
-      field={ref?.field}
-      initialAssessment={explained.data}
-    />
   )
 }

@@ -22,6 +22,9 @@ import {
   CrmTableView,
   RecordsHome as RecordsHome_,
 } from '@/components/crm/index-views'
+import { ForkCompare } from '@/components/crm/fork-compare'
+import { ReviewView } from '@/components/crm/review-view'
+import { SourcesView } from '@/components/sources/sources-view'
 import { SuggestedLinks as SuggestedLinks_ } from '@/components/crm/suggested-links'
 import { NamedTypeIcon } from '@/components/crm/type-icons'
 import { DataModelView } from '@/components/records/data-model'
@@ -898,6 +901,54 @@ const RecordsHome = defineComponent({
   },
 })
 
+const Review = defineComponent({
+  name: 'Review',
+  description:
+    "What Theorem believes and wants the person to confirm, correct or drop, one row per question. Takes no props.",
+  props: z.object({}),
+  component: function ReviewComponent() {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <ReviewView />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
+const Sources = defineComponent({
+  name: 'Sources',
+  description:
+    "The connected sources Theorem reads from, and adding one. request is empty, or a starting choice to add with.",
+  props: z.object({ request: z.string().optional() }),
+  component: function SourcesComponent({ props }) {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <SourcesView request={props.request} />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
+const Without = defineComponent({
+  name: 'Without',
+  description:
+    "What would still hold without one belief: an isolated comparison. issue is the belief's issue key.",
+  props: z.object({ issue: z.string() }),
+  component: function WithoutComponent({ props }) {
+    return (
+      <InHostPlace>
+        <div className={RECORD_FRAME}>
+          <ForkCompare defaultExcludeIssueKey={props.issue} />
+        </div>
+      </InHostPlace>
+    )
+  },
+})
+
 const SuggestedLinks = defineComponent({
   name: 'SuggestedLinks',
   description:
@@ -1021,6 +1072,9 @@ function buildLibrary(withWork: boolean) {
       RecordTable,
       RecordPage,
       RecordsHome,
+      Review,
+      Sources,
+      Without,
       SuggestedLinks,
       DataModel,
       ActionButton,
@@ -1049,6 +1103,9 @@ function buildLibrary(withWork: boolean) {
           'RecordTable',
           'RecordPage',
           'RecordsHome',
+          'Review',
+          'Sources',
+          'Without',
           'SuggestedLinks',
           'DataModel',
         ],
@@ -1109,7 +1166,7 @@ const PROMPT_RULES = [
   'Results: items and used_together bindings return {items, total}; collections returns {collections}; filing_history returns {receipts}; map returns {snapshot}.',
   'Keep views calm: one primary list or comparison, a search field when the material is long, at most one Callout.',
   'Never invent document ids; use the ids the request gives you.',
-  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome(), SuggestedLinks() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
+  'RecordTable("<object>"), RecordPage("<object>", "<record id>"), RecordsHome(), SuggestedLinks(), Review(), Sources() and DataModel() read Theorem\'s schema register themselves and take no Query; name objects by their name_singular.',
 ]
 
 const WORK_RULE =

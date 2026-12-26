@@ -9,7 +9,13 @@ import {
 import type { IndexSearch, TableSearch } from '@/components/index/navigation'
 import { observer } from '@/components/index/observe'
 import {
+  ASK_ITEM_PREFIX,
+  BELIEF_ITEM_PREFIX,
   RECORDS_PREFIX,
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+  SOURCE_ITEM_PREFIX,
+  withoutViewId,
   dataModelViewId,
   parseRecordPageViewId,
   recordPageViewId,
@@ -95,6 +101,44 @@ export function useCrmNavigate() {
       setTable: (patch: TableSearch) => navigate.setTable(patch),
     }
   }, [navigate, scope, viewId])
+}
+
+/**
+ * The Index's memory views and panels, opened from wherever the person is: a
+ * record field, a row, a card in chat.
+ */
+export function useMemoryNavigate() {
+  const place = useMaybeIndexPlace()
+  const url = useIndexNavigate()
+  const navigate = place?.navigate ?? url
+  return useMemo(
+    () => ({
+      openBelief: (issueKey: string) =>
+        navigate.openItem(`${BELIEF_ITEM_PREFIX}${issueKey}`),
+      openSource: (connectionId: string) =>
+        navigate.openItem(`${SOURCE_ITEM_PREFIX}${connectionId}`),
+      ask: (question: string) =>
+        navigate.openItem(`${ASK_ITEM_PREFIX}${question}`),
+      openReview: () =>
+        navigate.openView(REVIEW_VIEW_ID, HOME, { closeItem: true }),
+      openSources: (preset?: string) =>
+        navigate.openView(
+          preset ? `${SOURCES_VIEW_ID}:${preset}` : SOURCES_VIEW_ID,
+          HOME,
+          { closeItem: true },
+        ),
+      tryWithout: (issueKey: string) =>
+        navigate.openView(withoutViewId(issueKey), HOME, { closeItem: true }),
+      close: () => navigate.closeItem(),
+    }),
+    [navigate],
+  )
+}
+
+/** The id of the panel item with this prefix that is open beside the view. */
+export function useCrmPanelItem(prefix: string) {
+  const { item } = useSearchHere()
+  return item?.startsWith(prefix) ? item.slice(prefix.length) : undefined
 }
 
 /**

@@ -1,6 +1,5 @@
 // SOURCING: the CRM's own table, record page and preview (./crm-table, ./record-page, ./record-preview), drawn as the Index's record views: a type's table is `default:records:<name>`, a record's page `default:record:<name>/<id>`, and a record opened beside a view is the Index's item. Twenty's empty workspace for the records home's first-run shape (what will be added, one button); the schema register's reading (components/records/queries) and what this sign-in may do (lifeContext); the app's Button
 import { StartingChoices } from '@/components/sources/starting-choices'
-import { useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { ObjectType } from '@/components/records/contract'
 import { useDataModel } from '@/components/records/queries'
@@ -10,7 +9,7 @@ import { CrmBoundary, useCrmScope } from './context'
 import type { CrmScope } from './context'
 import { CrmTable } from './crm-table'
 import { BUILT_IN, accessFor, typeByName } from './model'
-import { useCrmNavigate } from './navigation'
+import { useCrmNavigate, useMemoryNavigate } from './navigation'
 import {
   useCrmRecord,
   useCrmWrites,
@@ -299,7 +298,7 @@ const FIRST_RUN_LABEL: Record<(typeof BUILT_IN)[number], [string, string]> = {
 function FirstRun({ scope }: { scope: CrmScope }) {
   const install = useInstallLifeContextTypes()
   const { openType } = useCrmNavigate()
-  const navigate = useNavigate()
+  const { openSources } = useMemoryNavigate()
   const others = scope.types
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-background px-6 py-10">
@@ -330,11 +329,7 @@ function FirstRun({ scope }: { scope: CrmScope }) {
             </li>
           ))}
         </ul>
-        <StartingChoices
-          onSelect={(preset) =>
-            void navigate({ to: '/settings/import', search: { preset } })
-          }
-        />
+        <StartingChoices onSelect={openSources} />
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button

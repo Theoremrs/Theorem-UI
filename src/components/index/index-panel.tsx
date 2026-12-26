@@ -30,6 +30,7 @@ import { useInboxUnread, useWorkViews } from '@/components/work/queries'
 import { parseWorkView, workViewId } from '@/components/work/route'
 import { useWorkAvailable } from '@/components/work/settings'
 import {
+  ASK_ITEM_PREFIX,
   ATLAS_VIEW_ID,
   DATA_MODEL_VIEW_ID,
   SUGGESTED_LINKS_VIEW_ID,
@@ -124,6 +125,9 @@ export function QuickSearch({ scope }: { scope: Scope }) {
       />
       {q && (
         <div className="flex flex-col pt-1">
+          <Row onClick={() => navigate.openItem(`${ASK_ITEM_PREFIX}${q}`)}>
+            Ask about your history
+          </Row>
           {items.map((item) => (
             <Row
               key={item.documentId}

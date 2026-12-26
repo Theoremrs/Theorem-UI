@@ -1,5 +1,5 @@
 // SOURCING: coss ui Tabs, Input, Badge, Empty; the settings frame (Twenty's import page: pick a source, then a list of past imports with their state); lib/theorem/imports (Theorem runs RustyRed's extraction and indexes the result into the project)
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -13,9 +13,8 @@ import {
   SettingsRow,
   SettingsSection,
 } from '@/components/settings/settings-frame'
+import { SOURCES_VIEW_ID } from '@/components/index/programs'
 import { useActiveProject } from '@/components/shell/projects'
-import { SourcesSurface } from '@/components/sources/sources-surface'
-import { parsePreset, parseSourcesFilter } from '@/components/sources/model'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
@@ -24,10 +23,6 @@ import type { ImportRecord, ImportStatus } from '@/lib/theorem/imports'
 import { isNotServed } from '@/lib/theorem/passthrough'
 
 export const Route = createFileRoute('/settings/import')({
-  validateSearch: (search: Record<string, unknown>) => {
-    const preset = parsePreset(search.preset)
-    return { ...parseSourcesFilter(search), ...(preset ? { preset } : {}) }
-  },
   component: ImportSettings,
 })
 
@@ -35,23 +30,31 @@ export const Route = createFileRoute('/settings/import')({
 const ACCEPT = '.pdf,.docx,.md,.markdown,.txt,.html,.htm,.csv,.json'
 
 function ImportSettings() {
-  const { preset, ...filter } = Route.useSearch()
   const { project, isPending, error } = useActiveProject()
   return (
     <SettingsPage
-      title="Sources & import"
+      title="Import context"
       description={
         project
-          ? `Connect local or hosted sources, export/restore portable memory archives, or bring one-off pages, files, notes, and chat exports into ${project.title}.`
-          : 'Connect local or hosted sources, export/restore portable memory archives, or bring one-off imports into a project.'
+          ? `Bring pages, files, notes and chat exports into ${project.title}. Theorem extracts and indexes them as your context, your chats recall the parts that matter without you attaching anything, and your own statements in them can update your UserModel.`
+          : 'Bring pages, files, notes and chat exports into a project, where your chats can recall them.'
       }
     >
-      <SourcesSurface
-        key={preset}
-        filter={filter}
-        initialPreset={preset}
-        uploadProjectId={project?.projectId}
-      />
+      <SettingsBox>
+        <SettingsRow
+          Mark={Icon.Link}
+          title="Sources"
+          description="Connect your history, and export or restore your memory."
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            render={<Link to="/index" search={{ view: SOURCES_VIEW_ID }} />}
+          >
+            Open in the Index
+          </Button>
+        </SettingsRow>
+      </SettingsBox>
       {project ? (
         <>
           <AddImport projectId={project.projectId} />
@@ -66,7 +69,7 @@ function ImportSettings() {
         !isPending && (
           <Empty className="rounded-lg border border-separator">
             <EmptyTitle>No project yet</EmptyTitle>
-            <EmptyDescription>One-off imports belong to a project. Create one from the sidebar first.</EmptyDescription>
+            <EmptyDescription>Imports belong to a project. Create one from the sidebar first.</EmptyDescription>
           </Empty>
         )
       )}

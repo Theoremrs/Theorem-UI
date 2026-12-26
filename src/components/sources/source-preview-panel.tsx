@@ -1,8 +1,8 @@
 // SOURCING: SPEC §1 & §3.1 source preview panel with counts, date coverage, overlaps, mixed-content exclusions, sensitive warnings, and keep-up-to-date switch (off initially)
 import { AlertTriangle, Calendar, FileWarning, Layers } from 'lucide-react'
-import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Switch } from '@/components/coss/switch'
+import { Tag } from '@/components/crm/twenty/tag'
 import { Button } from '@/components/ui/button'
 import type {
   MixedContentWarning,
@@ -22,7 +22,7 @@ function PreviewListCard({
 }) {
   if (!items.length) return null
   return (
-    <div className="rounded-md border border-separator bg-background px-3 py-2">
+    <div className="border-t border-separator pt-2">
       <p
         className={
           tone === 'warning'
@@ -53,7 +53,7 @@ function MixedContentCard({
 }) {
   if (!warnings.length) return null
   return (
-    <div className="rounded-md border border-separator bg-background px-3 py-2">
+    <div className="border-t border-separator pt-2">
       <p className="flex items-center gap-1.5 font-medium text-ink">
         <FileWarning aria-hidden className="size-3.5 text-ink-muted" />
         Mixed content — select items to exclude
@@ -80,16 +80,14 @@ function MixedContentCard({
 function PreviewSamplesCard({ samples }: { samples: readonly SourceSample[] }) {
   if (!samples.length) return null
   return (
-    <div className="rounded-md border border-separator bg-background px-3 py-2">
+    <div className="border-t border-separator pt-2">
       <p className="font-medium text-ink">Sample excerpts (not indexed)</p>
       <ul className="mt-1 flex flex-col gap-1">
         {samples.map((sample) => (
           <li key={sample.nativeId} className="text-ink-muted">
             {sample.summary}{' '}
             {sample.redacted && (
-              <Badge variant="secondary" size="sm">
-                Redacted
-              </Badge>
+              <Tag tone="neutral">Redacted</Tag>
             )}
           </li>
         ))}
@@ -131,7 +129,7 @@ export function SourcePreviewPanel({
   return (
     <section
       aria-label="Source preview"
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-raised p-4 text-xs"
+      className="flex flex-col gap-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -139,9 +137,9 @@ export function SourcePreviewPanel({
           <h3 className="text-sm font-medium text-ink">
             Preview: {label}
           </h3>
-          <Badge variant="outline" size="sm">
+          <Tag variant="outline">
             {describeLocation(preview.processingLocation)}
-          </Badge>
+          </Tag>
         </div>
         <span className="text-ink-muted">
           Storage: {preview.storageLocation}

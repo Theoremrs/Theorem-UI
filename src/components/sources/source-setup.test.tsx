@@ -7,6 +7,7 @@ import {
   waitFor,
 } from '../../../test/blocks/render'
 import {
+  MemoryIndex,
   byLabel,
   enter,
   mountWithRouter,
@@ -17,7 +18,6 @@ import type { StubbedRequest } from '../crm/memory-test-kit'
 import { bootstrap } from '@/lib/theorem/client'
 import type { SourceConnectionView } from '@/lib/theorem/memory'
 import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
-import { SourcesSurface } from './sources-surface'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -93,11 +93,30 @@ const source = (over: Partial<SourceConnectionView> = {}): SourceConnectionView 
   ...over,
 })
 
+/** The project an upload belongs to. */
+const PROJECTS = { items: [{ projectId: 'proj:1', title: 'Chats' }] }
+
 const pathIs = (seen: StubbedRequest[], end: string) =>
   seen.filter((r) => r.url.pathname.endsWith(end))
 
-const mount = () =>
-  mountWithRouter(() => <SourcesSurface uploadProjectId="proj:1" />)
+/** The Sources view in the Index, at the card `request` asks for. */
+const mount = (request = '') =>
+  mountWithRouter(() => (
+    <MemoryIndex view={`default:sources${request && `:${request}`}`} />
+  ))
+/** Adding, with the choice the first card starts on already made. */
+const mountAdding = () => mount('coding_history')
+
+/** Turns the generative models switch in the view's options. */
+async function toggleModels(root: ParentNode) {
+  await click(await waitFor(() => buttonNamed(root, 'Options')))
+  const item = await waitFor(() =>
+    [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((n) =>
+      n.textContent.includes('Generative models off'),
+    ),
+  )
+  await click(item)
+}
 
 const radio = (root: ParentNode, name: string) =>
   root.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${name}"]`)
@@ -115,7 +134,7 @@ test('E-10: the choices are the adapters the server lists, and an unavailable on
     url.pathname.endsWith('/sources/adapters') ? adapters(false)
     : url.pathname.endsWith('/sources') ? { sources: [] } : undefined,
   )
-  const { container } = await mount()
+  const { container } = await mountAdding()
   await waitFor(() => radio(container, 'Claude Code sessions'))
   expect(radio(container, 'Claude Code sessions')!.disabled).toBe(true)
   expect(container.textContent).toContain('Not reachable from a hosted server')
@@ -132,6 +151,7 @@ test('E-10: the choices are the adapters the server lists, and an unavailable on
 
 test('E-10: a chat export is uploaded only after the storage permission, then previewed by its upload id', async () => {
   const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/chat/v1/projects') return PROJECTS
     if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
     if (url.pathname.endsWith('/sources')) return { sources: [] }
     if (url.pathname.endsWith('/uploads')) return { record: { uploadId: 'up:1' } }
@@ -145,6 +165,8 @@ test('E-10: a chat export is uploaded only after the storage permission, then pr
       n.textContent.includes('Bring my full history'),
     )!,
   )
+  await click(buttonNamed(container, 'Next')!)
+  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
   await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
   await waitFor(() => radio(container, 'ChatGPT export'))
   await click(radio(container, 'ChatGPT export')!)
@@ -176,7 +198,7 @@ test('E-10: on the person\'s own machine the folders, account and time window go
     : url.pathname.endsWith('/preview') ? { ...previewReply, adapter: 'claude-code', processingLocation: 'local' }
     : undefined,
   )
-  const { container } = await mount()
+  const { container } = await mountAdding()
   await waitFor(() => radio(container, 'Claude Code sessions'))
   await enter(byLabel(container, 'Folders to read')!, '/work/a, /work/b')
   await enter(byLabel(container, 'Account')!, 'avery@example.test')
@@ -199,7 +221,7 @@ test('E-05: a failed adapter list shows the failure and offers nothing', async (
       ? problem(500, 'Adapter list unavailable')
       : { sources: [] },
   )
-  const { container } = await mount()
+  const { container } = await mountAdding()
   await waitFor(() => container.textContent.includes('Adapter list unavailable'))
   expect(container.querySelector('input[type="radio"]')?.getAttribute('name')).not.toBe('source-adapter')
 })
@@ -255,6 +277,7 @@ test('E-05: a sync whose run log cannot be read says so', async () => {
 
 test('E-10: "Import a newer export" asks for a file and previews that source again', async () => {
   const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/chat/v1/projects') return PROJECTS
     if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
     if (url.pathname.endsWith('/sources')) return { sources: [source()] }
     if (url.pathname.endsWith('/uploads')) return { record: { uploadId: 'up:2' } }
@@ -299,10 +322,7 @@ test('E-13: the models-off flag survives, belongs to an account, and the waiting
       : stubbed(input, init)) as typeof fetch
   await bootstrap(true)
   const { container } = await mount()
-  const toggle = await waitFor(() =>
-    container.querySelector('[aria-label="Disable generative models"]'),
-  )
-  await click(toggle)
+  await toggleModels(container)
   expect(window.localStorage.getItem('theorem.generative-models')).toContain('t1:p1')
   // Nothing is listed until the server says what waits.
   expect(container.textContent).not.toContain('Awaiting processor')
@@ -345,7 +365,7 @@ test('E-10: a run shows where each record went and explains one on request', asy
   await click(buttonNamed(container, 'Explain')!)
   await waitFor(() => container.textContent.includes('Nothing recorded about this item'))
   expect(pathIs(seen, '/explain/item%3A7')).toHaveLength(1)
-  await click(buttonNamed(container, 'Explain')!)
+  await click(container.querySelector('[aria-label="Close preview"]')!)
   expect(container.textContent).not.toContain('Nothing recorded about this item')
 })
 
@@ -365,4 +385,49 @@ test.each([
     command: 'disconnect',
     retainAllowedHistory: retain,
   })
+})
+
+test('the first run is one card at a time: choose, then add, and Start fresh reads nothing', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/sources/adapters') ? adapters(true)
+    : url.pathname.endsWith('/sources') ? { sources: [] } : undefined,
+  )
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, 'Next'))
+  expect(container.querySelector('[aria-label="Choose how to start"]')).not.toBeNull()
+  expect(radio(container, 'Claude Code sessions')).toBeNull()
+  await click(
+    [...container.querySelectorAll('[role="radio"]')].find((n) =>
+      n.textContent.includes('Start fresh'),
+    )!,
+  )
+  expect(container.textContent).toContain('Nothing will be imported.')
+  expect(buttonNamed(container, 'Next')).toBeUndefined()
+  expect(pathIs(seen, '/preview')).toHaveLength(0)
+})
+
+test('a file dropped on the drop area is the one previewed', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/chat/v1/projects') return PROJECTS
+    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
+    if (url.pathname.endsWith('/sources')) return { sources: [] }
+    if (url.pathname.endsWith('/uploads')) return { record: { uploadId: 'up:drop' } }
+    if (url.pathname.endsWith('/preview')) return previewReply
+    return undefined
+  })
+  const { container } = await mount('full_history')
+  await waitFor(() => buttonNamed(container, 'Switch to explicit hosted opt-in'))
+  await click(buttonNamed(container, 'Switch to explicit hosted opt-in')!)
+  await click(container.querySelector('[aria-label="Allow server storage"]')!)
+  await waitFor(() => byLabel(container, 'Chat export file'))
+  const area = byLabel(container, 'Chat export file')!.closest('label')!
+  const drop = new Event('drop', { bubbles: true, cancelable: true })
+  Object.defineProperty(drop, 'dataTransfer', {
+    value: { files: [new File(['{}'], 'dropped.json')] },
+  })
+  await act(async () => void area.dispatchEvent(drop))
+  expect(area.textContent).toContain('dropped.json')
+  await click(buttonNamed(container, 'Preview source')!)
+  await waitFor(() => pathIs(seen, '/preview').length === 1)
+  expect(pathIs(seen, '/preview')[0]!.body).toMatchObject({ uploadIds: ['up:drop'] })
 })

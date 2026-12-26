@@ -11,7 +11,10 @@ import {
   mountWithRouter,
   stubTheorem,
 } from '../crm/memory-test-kit'
-import { ArchivePanel } from './archive-panel'
+import {
+  ExportArchiveSection,
+  RestoreArchiveSection,
+} from './archive-panel'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -30,6 +33,13 @@ afterEach(async () => {
   URL.revokeObjectURL = realRevoke
   HTMLAnchorElement.prototype.click = realClick
 })
+
+const ArchiveSections = () => (
+  <>
+    <ExportArchiveSection />
+    <RestoreArchiveSection />
+  </>
+)
 
 const BYTES = new Uint8Array([1, 2, 3, 250, 251, 252])
 const BASE64 = btoa(String.fromCharCode(...BYTES))
@@ -61,7 +71,7 @@ test('E-11: export hands the person a file made from the archive bytes', async (
   HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
     saved.push({ href: this.href, download: this.download })
   }
-  const { container } = await mountWithRouter(() => <ArchivePanel />)
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
   await click(buttonNamed(container, 'Export memory')!)
   await waitFor(() => buttonNamed(container, 'Download archive'))
   expect(container.querySelector('a[href^="data:"]')).toBeNull()
@@ -91,7 +101,7 @@ test('E-11: restore picks a file, previews the remap and collisions, and restore
       return { restoredRevisions: 5, skippedNewerLocal: 2, preservedDeletions: 1, grantsRestored: 0 }
     return undefined
   })
-  const { container } = await mountWithRouter(() => <ArchivePanel />)
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
   expect(byLabel(container, 'Target owner ID')).toBeNull()
   const input = byLabel(container, 'Archive file')!
   expect(input.type).toBe('file')
@@ -131,7 +141,7 @@ test('an export leaves raw source payloads out unless the person includes them',
       ? { archiveBase64: BASE64, manifest }
       : undefined,
   )
-  const { container } = await mountWithRouter(() => <ArchivePanel />)
+  const { container } = await mountWithRouter(() => <ArchiveSections />)
   const exports = () => seen.filter((r) => r.url.pathname.endsWith('/archive/export'))
   await click(buttonNamed(container, 'Export memory')!)
   await waitFor(() => exports().length === 1)

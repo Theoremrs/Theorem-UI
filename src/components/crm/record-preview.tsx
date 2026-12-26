@@ -1,14 +1,14 @@
 // SOURCING: Twenty's record side panel for the anatomy (a 420 px panel beside the table: the record's mark and editable name, its properties as label and value rows, actions underneath); the pieces shared with the record page (./record-fields); the app's Button; lucide-react marks
-import { ArrowUpRight, History, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import type { ObjectType } from '@/components/records/contract'
 import { recordTitle } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
 import type { CrmRecord } from './api'
-import { BeliefInspector } from './belief-inspector'
+import { useFieldBeliefs } from './field-beliefs'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
-import { useCrmNavigate } from './navigation'
+import { useCrmNavigate, useMemoryNavigate } from './navigation'
 import type { CrmWrites } from './queries'
 import {
   AskTheoremButton,
@@ -48,7 +48,8 @@ export function RecordPreview({
   const { openRecord } = useCrmNavigate()
   const openRelated = onOpenRelated ?? openRecord
   const panel = useRef<HTMLElement>(null)
-  const [inspectField, setInspectField] = useState<string | null>(null)
+  const { openBelief } = useMemoryNavigate()
+  const sources = useFieldBeliefs(record.id)
   const title = recordTitle(type, record)
 
   // Escape closes the preview, unless an editor inside it took the key.
@@ -128,28 +129,13 @@ export function RecordPreview({
             writes={writes}
             writable={writable}
             onOpenRelated={(target, id) => void openRelated(target, id)}
-            onInspectField={(fieldKey) => setInspectField(fieldKey)}
+            sources={sources.byField}
+            onInspectField={openBelief}
           />
-        </div>
-
-        <div className="border-t border-separator px-4 py-3">
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              setInspectField((prev) => (prev === null ? '' : null))
-            }
-          >
-            <History aria-hidden className="size-3.5" />
-            {inspectField !== null ? 'Hide belief inspector' : 'Inspect beliefs'}
-          </Button>
-          {inspectField !== null && (
-            <div className="mt-2">
-              <BeliefInspector
-                recordId={record.id}
-                field={inspectField || undefined}
-              />
-            </div>
+          {sources.failed && (
+            <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+              Where these values came from could not be read.
+            </p>
           )}
         </div>
 

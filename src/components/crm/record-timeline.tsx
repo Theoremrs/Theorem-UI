@@ -1,0 +1,326 @@
+// SOURCING: the CRM's record Timeline over the change log Theorem keeps for every record (recordChanges), with SPEC §4.2 belief activity (Learned, Challenged, Corrected, No longer applies, Used; grouped by belief) in the same list and the same filter; @tanstack/react-query; the ported Twenty Tag; app Button
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Layers } from 'lucide-react'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import type { ObjectType } from '@/components/records/contract'
+import { Button } from '@/components/ui/button'
+import { describeError } from '@/lib/theorem/client'
+import { queryBeliefs } from '@/lib/theorem/memory'
+import type { ActivityCategory, BeliefActivityEntry } from '@/lib/theorem/memory'
+import { isNotServed } from '@/lib/theorem/passthrough'
+import type { CrmRecord, RecordChange } from './api'
+import {
+  ACTIVITY_CATEGORY_LABELS,
+  filterAndGroupActivity,
+  formatBeliefValue,
+} from './belief-model'
+import { predicateWords } from './belief-panel'
+import { useCrmScope } from './context'
+import { actorName, changeLines, revisionStep } from './model'
+import { useMemoryNavigate } from './navigation'
+import { originText } from './proposal'
+import { useRecordChanges } from './queries'
+import { crmErrorText } from './record-fields'
+import { StaleDrafts } from './stale-drafts'
+import { Tag } from './twenty/tag'
+
+const WHEN = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+const VERB: Record<RecordChange['kind'], string> = {
+  created: 'added this',
+  updated: 'changed this',
+  deleted: 'deleted this',
+}
+
+type Filter = 'all' | 'changes' | ActivityCategory
+
+const FILTERS: readonly Filter[] = [
+  'all',
+  'changes',
+  'learned',
+  'challenged',
+  'corrected',
+  'no_longer_applies',
+  'used',
+]
+
+const filterLabel = (filter: Filter) =>
+  filter === 'all'
+    ? 'All'
+    : filter === 'changes'
+      ? 'Record changes'
+      : ACTIVITY_CATEGORY_LABELS[filter]
+
+const ITEM =
+  "relative flex gap-3 pb-4 ps-4 before:absolute before:top-1.5 before:left-0 before:size-1.5 before:rounded-full before:bg-ink-faint after:absolute after:top-4 after:bottom-0 after:left-[2.5px] after:w-px after:bg-separator last:after:hidden"
+
+function ChangeItem({
+  change,
+  type,
+}: {
+  change: RecordChange
+  type: ObjectType
+}) {
+  const { titleOf, life } = useCrmScope()
+  const lines =
+    change.kind === 'updated'
+      ? changeLines(change, type, titleOf, life?.actor)
+      : []
+  const step = revisionStep(change)
+  return (
+    <li className={ITEM}>
+      <div className="min-w-0 flex-1">
+        {lines.length ? (
+          lines.map((line) => (
+            <p key={line.fieldKey} className="text-[13px] leading-5 text-ink">
+              {line.text}
+            </p>
+          ))
+        ) : (
+          <p className="text-[13px] leading-5 text-ink">
+            {actorName(change.actor, life?.actor)} {VERB[change.kind]}
+          </p>
+        )}
+        {change.origin && (
+          <p className="text-xs leading-5 text-ink-muted">
+            {originText(change.origin)}{' '}
+            <Link
+              to="/c/$threadId"
+              params={{ threadId: change.origin.threadId }}
+              className="rounded-sm font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              See the conversation
+            </Link>
+          </p>
+        )}
+        <p className="text-xs leading-5 text-ink-muted tabular-nums">
+          <time dateTime={new Date(change.atMs).toISOString()}>
+            {WHEN.format(change.atMs)}
+          </time>
+          {step && ` · ${step}`}
+        </p>
+      </div>
+    </li>
+  )
+}
+
+function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
+  const { openBelief } = useMemoryNavigate()
+  const changed =
+    entry.priorValue !== undefined || entry.nextValue !== undefined
+  return (
+    <li className={ITEM}>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <Tag variant="outline">
+            {ACTIVITY_CATEGORY_LABELS[entry.category]}
+          </Tag>
+          <span className="font-medium text-ink">
+            {predicateWords(entry.predicate)}
+          </span>
+          {entry.validFrom && (
+            <span className="text-xs text-ink-muted tabular-nums">
+              Applies from {entry.validFrom}
+            </span>
+          )}
+        </div>
+        <p className="text-[13px] leading-5 text-ink">{entry.summary}</p>
+        {changed && (
+          <p className="text-xs text-ink-muted">
+            {formatBeliefValue(entry.priorValue)} →{' '}
+            {formatBeliefValue(entry.nextValue)}
+          </p>
+        )}
+        <p className="text-xs leading-5 text-ink-muted tabular-nums">
+          {entry.occurredAt ? `Occurred ${entry.occurredAt} · ` : ''}
+          Recorded {entry.recordedAt}
+        </p>
+        <StaleDrafts draftIds={entry.staleDraftIds} />
+        <Button size="xs" variant="ghost" onClick={() => openBelief(entry.issueKey)}>
+          Open belief
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+function Failure({
+  children,
+  onRetry,
+}: {
+  children: ReactNode
+  onRetry: () => void
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex items-center gap-2 px-4 py-2 text-[13px] text-ink"
+    >
+      <span>{children}</span>
+      <Button size="xs" variant="outline" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  )
+}
+
+const time = (iso: string) => Date.parse(iso) || 0
+
+/** Changes and belief activity as one list, newest first. */
+function merged(
+  changes: readonly RecordChange[],
+  activity: readonly BeliefActivityEntry[],
+  type: ObjectType,
+) {
+  return [
+    ...changes.map((change) => ({
+      at: change.atMs,
+      node: <ChangeItem key={change.id} change={change} type={type} />,
+    })),
+    ...activity.map((entry) => ({
+      at: time(entry.recordedAt),
+      node: <ActivityItem key={entry.receiptId} entry={entry} />,
+    })),
+  ]
+    .sort((a, b) => b.at - a.at)
+    .map((item) => item.node)
+}
+
+export function RecordTimeline({
+  type,
+  record,
+}: {
+  type: ObjectType
+  record: CrmRecord
+}) {
+  const [filter, setFilter] = useState<Filter>('all')
+  const [byBelief, setByBelief] = useState(false)
+  const category = filter === 'all' || filter === 'changes' ? 'all' : filter
+  const groupBy = byBelief ? 'issue' : 'chronological'
+  const changes = useRecordChanges(record.id)
+  const beliefs = useQuery({
+    queryKey: ['theorem', 'memory', 'activity', record.id, category, groupBy],
+    queryFn: () =>
+      queryBeliefs({
+        recordId: record.id,
+        ...(category !== 'all' ? { activityFilter: category } : {}),
+        groupBy,
+      }),
+    enabled: filter !== 'changes',
+    retry: false,
+  })
+  // A server that predates the contract has no belief activity; that is not a failure.
+  const served = !isNotServed(beliefs.error)
+  const view = filterAndGroupActivity(
+    filter === 'changes' ? [] : (beliefs.data?.activity ?? []),
+    category,
+    groupBy,
+  )
+  const shownChanges =
+    filter === 'all' || filter === 'changes' ? (changes.data ?? []) : []
+  const loading = changes.isPending && !shownChanges.length
+  const empty =
+    !loading &&
+    !changes.isError &&
+    !(served && beliefs.error) &&
+    !shownChanges.length &&
+    !view.chronological.length
+
+  return (
+    <div className="flex flex-col">
+      {served && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-separator px-3 py-1.5">
+          <div
+            role="group"
+            aria-label="Filter the timeline"
+            className="flex flex-wrap gap-1"
+          >
+            {FILTERS.map((item) => (
+              <Button
+                key={item}
+                size="xs"
+                variant={filter === item ? 'secondary' : 'ghost'}
+                aria-pressed={filter === item}
+                onClick={() => setFilter(item)}
+              >
+                {filterLabel(item)}
+              </Button>
+            ))}
+          </div>
+          <span className="flex-1" />
+          <Button
+            size="xs"
+            variant={byBelief ? 'secondary' : 'ghost'}
+            aria-pressed={byBelief}
+            onClick={() => setByBelief((prev) => !prev)}
+          >
+            <Layers aria-hidden />
+            Group by belief
+          </Button>
+        </div>
+      )}
+      {loading && (
+        <p role="status" className="px-4 py-4 text-[13px] text-ink-muted">
+          Loading changes
+        </p>
+      )}
+      {changes.isError && (
+        <Failure onRetry={() => void changes.refetch()}>
+          The changes could not be loaded. {crmErrorText(changes.error, type)}
+        </Failure>
+      )}
+      {served && beliefs.error && (
+        <Failure onRetry={() => void beliefs.refetch()}>
+          Could not load belief activity: {describeError(beliefs.error)}
+        </Failure>
+      )}
+      {empty && (
+        <p className="px-4 py-4 text-[13px] text-ink-muted">
+          {filter === 'all' || filter === 'changes'
+            ? `No changes are recorded for this ${type.label_singular.toLowerCase()}.`
+            : 'No belief activity receipts for this filter yet.'}
+        </p>
+      )}
+      {byBelief ? (
+        <div className="flex flex-col gap-3 px-4 py-3">
+          {view.groups.map((group) => (
+            <section key={group.issueKey}>
+              <h3 className="pb-2 text-xs font-medium text-ink-muted">
+                {predicateWords(group.entries[0]?.predicate ?? 'belief')}
+              </h3>
+              <ol className="flex flex-col">
+                {group.entries.map((entry) => (
+                  <ActivityItem key={entry.receiptId} entry={entry} />
+                ))}
+              </ol>
+            </section>
+          ))}
+          {shownChanges.length > 0 && (
+            <section>
+              <h3 className="pb-2 text-xs font-medium text-ink-muted">
+                Record changes
+              </h3>
+              <ol className="flex flex-col">
+                {shownChanges.map((change) => (
+                  <ChangeItem key={change.id} change={change} type={type} />
+                ))}
+              </ol>
+            </section>
+          )}
+        </div>
+      ) : (
+        <ol aria-label="Changes, newest first" className="flex flex-col px-4 py-3">
+          {merged(shownChanges, view.chronological, type)}
+        </ol>
+      )}
+    </div>
+  )
+}

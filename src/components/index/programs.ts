@@ -46,6 +46,21 @@ export const RECORD_PAGE_PREFIX = 'default:record:'
 /** Theorem's guesses at how records relate, to confirm or reject. */
 export const SUGGESTED_LINKS_VIEW_ID = 'default:suggested-links'
 
+/** What waits for the person's answer, one row per question. */
+export const REVIEW_VIEW_ID = 'default:review'
+/** The connected sources; `default:sources:<preset>` starts adding one. */
+export const SOURCES_VIEW_ID = 'default:sources'
+/** A belief tried without: `default:without:<issueKey>`. */
+export const WITHOUT_VIEW_PREFIX = 'default:without:'
+export const withoutViewId = (issueKey: string) =>
+  `${WITHOUT_VIEW_PREFIX}${issueKey}`
+
+/** What the working pane can open besides a document or a record. */
+export const BELIEF_ITEM_PREFIX = 'belief:'
+export const SOURCE_ITEM_PREFIX = 'source:'
+/** A question about the person's own history, answered beside the view. */
+export const ASK_ITEM_PREFIX = 'ask:'
+
 export const recordsViewId = (nameSingular: string) =>
   `${RECORDS_PREFIX}${nameSingular}`
 export const recordPageViewId = (nameSingular: string, recordId: string) =>
@@ -63,7 +78,7 @@ export const dataModelViewId = (focus?: string) =>
 
 /** Programs that draw tables, diagrams or the work tracker's screens take the view's full width. */
 export const isWideProgram = (program: string) =>
-  /\b(RecordTable|RecordPage|RecordsHome|SuggestedLinks|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
+  /\b(RecordTable|RecordPage|RecordsHome|SuggestedLinks|Review|Sources|Without|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
     program,
   )
 /**
@@ -71,7 +86,7 @@ export const isWideProgram = (program: string) =>
  * is the whole view: it draws its own header and scrolls inside itself.
  */
 export const isFullBleedProgram = (program: string) =>
-  /^\s*root = (RecordTable|RecordPage|RecordsHome|SuggestedLinks)\([^\n]*\)\s*$/.test(
+  /^\s*root = (RecordTable|RecordPage|RecordsHome|SuggestedLinks|Review|Sources|Without)\([^\n]*\)\s*$/.test(
     program,
   )
 export const isDefaultView = (viewId: string) =>
@@ -215,6 +230,44 @@ export const suggestedLinksView = () =>
     }),
   )
 
+/** A built-in memory view: one component that draws its own header. */
+const memoryView = (
+  viewId: string,
+  title: string,
+  purpose: string,
+  program: string,
+) =>
+  defaultView(
+    viewId,
+    { kind: 'home' },
+    revision({ title, purpose, program, bindings: {} }),
+  )
+
+function resolveMemoryView(viewId: string): IndexView | undefined {
+  if (viewId === REVIEW_VIEW_ID)
+    return memoryView(
+      viewId,
+      'Review',
+      'What Theorem believes and wants the person to confirm, correct or drop.',
+      'root = Review()',
+    )
+  if (viewId === SOURCES_VIEW_ID || viewId.startsWith(`${SOURCES_VIEW_ID}:`))
+    return memoryView(
+      viewId,
+      'Sources',
+      'Where Theorem reads from, and what it read.',
+      `root = Sources(${JSON.stringify(viewId.slice(SOURCES_VIEW_ID.length + 1))})`,
+    )
+  if (viewId.startsWith(WITHOUT_VIEW_PREFIX))
+    return memoryView(
+      viewId,
+      'Try without',
+      'What would still hold without one belief, person, source or era.',
+      `root = Without(${JSON.stringify(viewId.slice(WITHOUT_VIEW_PREFIX.length))})`,
+    )
+  return undefined
+}
+
 /** The schema: what objects there are, how they relate, and what is not declared yet. */
 export const dataModelView = (focus?: string, labelPlural?: string) =>
   defaultView(
@@ -270,6 +323,8 @@ export function resolveDefaultView(
   objectLabel?: (nameSingular: string) => string | undefined,
   objectLabelSingular?: (nameSingular: string) => string | undefined,
 ): IndexView | undefined {
+  const memory = resolveMemoryView(viewId)
+  if (memory) return memory
   if (viewId === ATLAS_VIEW_ID) return atlasView()
   if (viewId === RECORDS_HOME_VIEW_ID) return recordsHomeView()
   if (viewId === SUGGESTED_LINKS_VIEW_ID) return suggestedLinksView()

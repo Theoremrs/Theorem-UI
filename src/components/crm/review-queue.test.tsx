@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
 import type { BeliefActivityEntry, ReviewQueueItem } from '@/lib/theorem/memory'
 import {
+  MemoryIndex,
   byLabel,
   enter,
   mountWithRouter,
@@ -10,7 +11,6 @@ import {
   stubTheorem,
 } from './memory-test-kit'
 import type { StubbedRequest } from './memory-test-kit'
-import { ReviewQueue } from './review-queue'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -54,6 +54,17 @@ const receipt = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry =
   ...over,
 })
 
+const mountReview = (path?: string) =>
+  mountWithRouter(() => <MemoryIndex view="default:review" />, path)
+const askAt = (question: string) => `/index?item=ask:${encodeURIComponent(question)}`
+const panel = (container: HTMLElement) => container.querySelector('aside')!
+/** Opens the question beside the table, where every way to answer it is. */
+async function openAnswer(container: HTMLElement) {
+  await waitFor(() => buttonNamed(container, 'Other answer'))
+  await click(buttonNamed(container, 'Other answer')!)
+  await waitFor(() => panel(container) && buttonNamed(panel(container), 'Scope & forget…'))
+}
+
 const decisions = (seen: StubbedRequest[]) =>
   seen.filter((r) => r.url.pathname.endsWith('/decide'))
 
@@ -63,7 +74,7 @@ test('E-05: a failed review list shows the failure, not a quiet day', async () =
       ? problem(500, 'Review service is down')
       : undefined,
   )
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview()
   await waitFor(() => container.querySelector('[role="alert"]'))
   expect(container.textContent).toContain('Review service is down')
   expect(container.textContent).not.toContain('Quiet day')
@@ -77,7 +88,7 @@ test('E-05: a refused decision is shown, and a decision carries the belief revis
         ? problem(409, 'stale')
         : undefined,
   )
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview()
   await waitFor(() => buttonNamed(container, 'Yes'))
   await click(buttonNamed(container, 'Yes')!)
   await waitFor(() => container.querySelector('[role="alert"]'))
@@ -102,7 +113,7 @@ test('E-06: Undo sends a revert of that receipt, never a skip or an edit, and cl
           }
     return undefined
   })
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview()
   await waitFor(() => buttonNamed(container, 'Yes'))
   await click(buttonNamed(container, 'Yes')!)
   await waitFor(() => buttonNamed(container, 'Undo'))
@@ -131,8 +142,8 @@ test('E-01: "Changed on" needs a date and is sent as a change on that day', asyn
         ? { receipt: receipt({ category: 'corrected' }), staleDraftIds: [] }
         : undefined,
   )
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
-  await waitFor(() => buttonNamed(container, 'Scope & forget…'))
+  const { container } = await mountReview()
+  await openAnswer(container)
   await click(buttonNamed(container, 'Scope & forget…')!)
   expect(buttonNamed(container, 'Changed on…')!.disabled).toBe(true)
   await enter(byLabel(container, 'Changed on date')!, '2026-12-04')
@@ -159,7 +170,7 @@ test('E-05: a batch that fails part way stops, says so and keeps the rest select
   const unhandled: unknown[] = []
   const onRejection = (e: unknown) => unhandled.push(e)
   process.on('unhandledRejection', onRejection)
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview()
   await waitFor(() => container.querySelector('[aria-label="Select Prefer A?"]'))
   await click(container.querySelector('[aria-label="Select Prefer A?"]')!)
   await click(container.querySelector('[aria-label="Select Prefer B?"]')!)
@@ -191,7 +202,8 @@ test('a discovery answer shows its interval, gaps, quotes, rivals, experiment an
           }
         : undefined,
   )
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview(askAt('How do I review?'))
+  await waitFor(() => byLabel(container, 'Discovery question'))
   await enter(byLabel(container, 'Discovery question')!, 'How do I review?')
   await click(buttonNamed(container, 'Ask')!)
   await waitFor(() => container.textContent.includes('You mostly review concisely.'))
@@ -209,21 +221,22 @@ test('nothing is used for suggestions or kept unless the person says so, and For
       return { answer: 'No.', kind: 'abstain', missingContexts: [], citations: [], counterexamples: [], rivalExplanations: [] }
     return undefined
   })
-  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  const { container } = await mountReview()
   await waitFor(() => buttonNamed(container, 'Yes'))
   const lastBody = () => decisions(seen).at(-1)!.body!
 
   await click(buttonNamed(container, 'Yes')!)
   await waitFor(() => decisions(seen).length === 1)
   expect(lastBody().allowPersonalization).toBe(false)
+  await openAnswer(container)
 
-  const words = [...container.querySelectorAll('label')].find((label) =>
+  const words = [...panel(container).querySelectorAll('label')].find((label) =>
     label.textContent.includes('Use my answer'),
   )!
   const allow = words.querySelector('[role="checkbox"]')!
   await click(words)
   await waitFor(() => allow.getAttribute('aria-checked') === 'true')
-  await click(buttonNamed(container, 'Yes')!)
+  await click(buttonNamed(panel(container), 'Yes')!)
   await waitFor(() => decisions(seen).length === 2)
   expect(lastBody().allowPersonalization).toBe(true)
 
@@ -242,9 +255,12 @@ test('nothing is used for suggestions or kept unless the person says so, and For
   await click(buttonNamed(container, 'Forget')!)
   await waitFor(() => container.textContent.includes('suppression marker'))
 
-  await enter(byLabel(container, 'Discovery question')!, 'Did I?')
-  await click(buttonNamed(container, 'Ask')!)
-  await waitFor(() => container.textContent.includes('Not enough evidence'))
+  // Asking is temporary unless the person says otherwise.
+  await cleanup()
+  const asked = await mountReview(askAt('Did I?'))
+  await waitFor(() => byLabel(asked.container, 'Discovery question'))
+  await click(buttonNamed(asked.container, 'Ask')!)
+  await waitFor(() => asked.container.textContent.includes('Not enough evidence'))
   expect(
     seen.find((r) => r.url.pathname.endsWith('/discovery/query'))!.body,
   ).toMatchObject({ temporaryExploration: true })

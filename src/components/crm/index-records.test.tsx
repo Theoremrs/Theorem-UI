@@ -902,8 +902,11 @@ test('the panel lists the types in order, with counts, the current one marked, a
     'Goals',
     'Constraints',
   ])
-  // The Index panel itself carries "Data model"; this section ends with the types.
-  expect(rows).toHaveLength(9)
+  // The section ends with what waits for an answer and where Theorem reads from.
+  expect(rows.slice(9).map((row) => row.replace(/\d+\+?$/, ''))).toEqual([
+    'Review',
+    'Sources',
+  ])
   await waitFor(() =>
     [...container.querySelectorAll('nav button')].some(
       (row) => row.textContent === 'People2',
@@ -930,25 +933,22 @@ test('E-10: the first run offers the three starting choices and opens Sources on
   expect(buttonNamed(container, /Bring my full history/)).toBeDefined()
   expect(buttonNamed(container, /Start fresh/)).toBeDefined()
   await click(coding)
-  await waitFor(() => visited.some((href) => href.startsWith('/settings/import')))
-  expect(visited.at(-1)).toContain('preset=coding_history')
+  await waitFor(() => visited.length > 0)
+  expect(decodeURIComponent(visited.at(-1)!)).toContain(
+    'view=default:sources:coding_history',
+  )
 })
 
-test('E-15: only a person narrows Sources to itself, and the belief button is always visible', async () => {
-  const person = await view(pageAt('person', 'person:avery'))
-  const sources = () =>
-    person.container.querySelector<HTMLAnchorElement>('a[href^="/settings/import"]')
-  await waitFor(sources)
-  expect(sources()!.getAttribute('href')).toContain('personId')
-  const inspect = await waitFor(() =>
-    person.container.querySelector('[aria-label^="Inspect belief for"]'),
-  )
-  expect(inspect.className.split(' ')).not.toContain('opacity-0')
-  await cleanup()
-
-  const org = await view(pageAt('organization', 'org:kiln'))
-  const link = await waitFor(() =>
-    org.container.querySelector<HTMLAnchorElement>('a[href^="/settings/import"]'),
-  )
-  expect(link.getAttribute('href')).toBe('/settings/import')
+test('E-15: only a person narrows Sources to itself', async () => {
+  for (const [name, id, view_] of [
+    ['person', 'person:avery', 'view=default:sources:person:person:avery'],
+    ['organization', 'org:kiln', 'view=default:sources'],
+  ] as const) {
+    const page = await view(pageAt(name, id))
+    await click(await waitFor(() => buttonNamed(page.container, 'Sources')))
+    await waitFor(() => page.visited.length > 0)
+    const went = decodeURIComponent(page.visited.at(-1)!)
+    expect(went).toEndWith(view_)
+    await cleanup()
+  }
 })

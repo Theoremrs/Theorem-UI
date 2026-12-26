@@ -1,9 +1,18 @@
-// SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification, comparison buckets, and keep/discard/apply workflow
+// SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification and keep/discard/apply workflow, drawn as an Index view: the CRM table frame (./table-frame) with one group per outcome; the ported Twenty Tag
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Check, GitBranch, ShieldCheck, Trash2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Box,
+  Check,
+  GitBranch,
+  Layers,
+  PencilLine,
+  ShieldCheck,
+  Tag as TagIcon,
+  Trash2,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Switch } from '@/components/coss/switch'
@@ -31,9 +40,13 @@ import type {
 } from '@/lib/theorem/memory'
 import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
 import { describeIsolationMode } from './belief-model'
+import { predicateWords } from './belief-panel'
 import { builtInName } from './model'
 import { crmKeys } from './queries'
 import { useCrmRecordSearch } from './record-search'
+import { ListTable, PageHeader } from './table-frame'
+import type { ListColumn } from './table-frame'
+import { Tag } from './twenty/tag'
 
 function ScopePreviewBox({
   fork,
@@ -47,11 +60,19 @@ function ScopePreviewBox({
   const iso = describeIsolationMode(fork.isolationMode, fork.untraceableReasons)
   const { scopePreview } = fork
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-3 text-xs">
+    <div className="flex flex-col gap-2 border-t border-separator pt-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={iso.variant} size="sm">
+        <Tag
+          tone={
+            iso.variant === 'success'
+              ? 'teal'
+              : iso.variant === 'error'
+                ? 'error'
+                : 'ochre'
+          }
+        >
           {iso.label}
-        </Badge>
+        </Tag>
         <span className="text-ink-muted">{iso.detail}</span>
       </div>
       {iso.reasons.length > 0 && (
@@ -95,65 +116,21 @@ function ScopePreviewBox({
 /** What a person can do with a row of the comparison. */
 type RowEdits = Readonly<Record<string, string>>
 
-function ComparisonBucket({
-  title,
-  items,
-  editable,
-  edits,
-  onToggleEdit,
-  onEditValue,
-}: {
-  title: string
-  items: readonly BeliefAssessmentView[]
-  /** Only rows that carry a change worth applying can be selected. */
-  editable: boolean
-  edits: RowEdits
-  onToggleEdit: (item: BeliefAssessmentView) => void
-  onEditValue: (issueKey: string, value: string) => void
-}) {
-  if (!items.length) return null
-  return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5">
-      <h4 className="text-xs font-medium text-ink">
-        {title} ({items.length})
-      </h4>
-      <ul className="flex flex-col gap-1.5 text-xs">
-        {items.map((item) => {
-          const selected = item.issueKey in edits
-          return (
-            <li key={item.issueKey} className="flex flex-col gap-1">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2 text-ink">
-                  {editable && (
-                    <Checkbox
-                      checked={selected}
-                      aria-label={`Change ${item.predicate}`}
-                      onCheckedChange={() => onToggleEdit(item)}
-                    />
-                  )}
-                  <span>
-                    <span className="font-medium">{item.predicate}:</span>{' '}
-                    {item.displayValue}
-                  </span>
-                </div>
-                <span className="shrink-0 text-ink-muted">{item.scope}</span>
-              </div>
-              {selected && (
-                <Input
-                  size="sm"
-                  aria-label={`New value for ${item.predicate}`}
-                  placeholder="New value"
-                  value={edits[item.issueKey]}
-                  onChange={(e) => onEditValue(item.issueKey, e.target.value)}
-                />
-              )}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
+interface OutcomeRow {
+  readonly item: BeliefAssessmentView
+  /** Only a row that carries a change worth applying can be selected. */
+  readonly editable: boolean
 }
+
+const OUTCOMES: ReadonlyArray<
+  [keyof MemoryForkCompareResponse, string, boolean]
+> = [
+  ['lostAllSupport', 'Lost all support', true],
+  ['retainedIndependentSupport', 'Retained independent support', false],
+  ['changedScopeOrStrength', 'Changed scope or strength', true],
+  ['newlyAppeared', 'Newly appeared', false],
+  ['unresolved', 'Unresolved', true],
+]
 
 function ComparisonResults({
   compare,
@@ -176,41 +153,81 @@ function ComparisonResults({
   onTryInChat: () => void
   busy: boolean
 }) {
-  const bucket = (
-    title: string,
-    items: readonly BeliefAssessmentView[],
-    editable: boolean,
-  ) => (
-    <ComparisonBucket
-      title={title}
-      items={items}
-      editable={editable}
-      edits={edits}
-      onToggleEdit={onToggleEdit}
-      onEditValue={onEditValue}
-    />
-  )
+  const groups = OUTCOMES.flatMap(([key, title, editable]) => {
+    const items = compare[key] as readonly BeliefAssessmentView[]
+    return items.length
+      ? [{ title, rows: items.map((item) => ({ item, editable })) }]
+      : []
+  })
+  const columns: ListColumn<OutcomeRow>[] = [
+    {
+      key: 'belief',
+      label: 'Belief',
+      icon: TagIcon,
+      width: 180,
+      sort: (row) => row.item.predicate,
+      cell: ({ item }) => (
+        <span className="font-medium">{predicateWords(item.predicate)}</span>
+      ),
+    },
+    {
+      key: 'value',
+      label: 'Value',
+      icon: Box,
+      width: 220,
+      sort: (row) => row.item.displayValue,
+      cell: ({ item }) => item.displayValue,
+    },
+    {
+      key: 'scope',
+      label: 'Scope',
+      icon: Layers,
+      width: 130,
+      sort: (row) => row.item.scope,
+      cell: ({ item }) => <Tag variant="outline">{item.scope}</Tag>,
+    },
+    {
+      key: 'change',
+      label: 'Change',
+      icon: PencilLine,
+      width: 260,
+      cell: ({ item, editable }) =>
+        editable && (
+          <span className="flex items-center gap-2">
+            <Checkbox
+              checked={item.issueKey in edits}
+              aria-label={`Change ${item.predicate}`}
+              onCheckedChange={() => onToggleEdit(item)}
+            />
+            {item.issueKey in edits && (
+              <Input
+                size="sm"
+                aria-label={`New value for ${item.predicate}`}
+                placeholder="New value"
+                value={edits[item.issueKey]}
+                onChange={(e) => onEditValue(item.issueKey, e.target.value)}
+              />
+            )}
+          </span>
+        ),
+    },
+  ]
   return (
-    <div className="flex flex-col gap-2.5 text-xs">
-      <p className="flex items-center gap-1.5 rounded-md border border-separator bg-background px-2.5 py-2 text-ink-muted">
-        <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-ochre-ink" />
-        {compare.disclaimer}
-      </p>
-      {bucket('Lost all support', compare.lostAllSupport, true)}
-      {bucket('Retained independent support', compare.retainedIndependentSupport, false)}
-      {bucket('Changed scope or strength', compare.changedScopeOrStrength, true)}
-      {bucket('Newly appeared', compare.newlyAppeared, false)}
-      {bucket('Unresolved', compare.unresolved, true)}
-      <p className="text-ink-muted tabular-nums">
-        Stable conclusions: {compare.stableCount} unchanged.
-      </p>
-      <div className="flex flex-wrap items-center gap-2 pt-1">
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs">
+        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-muted">
+          <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-ochre-ink" />
+          {compare.disclaimer}
+        </p>
+        <span className="text-ink-muted tabular-nums">
+          Stable conclusions: {compare.stableCount} unchanged.
+        </span>
         <Button size="xs" variant="outline" onClick={onTryInChat}>
-          <ShieldCheck aria-hidden className="size-3" />
+          <ShieldCheck aria-hidden />
           Use this fork in chat
         </Button>
         <Button size="xs" disabled={!canApply || busy} onClick={onApply}>
-          <Check aria-hidden className="size-3" />
+          <Check aria-hidden />
           Apply selected edits ({Object.keys(edits).length})
         </Button>
         <Button
@@ -220,11 +237,18 @@ function ComparisonResults({
           disabled={busy}
           onClick={onDiscard}
         >
-          <Trash2 aria-hidden className="size-3" />
+          <Trash2 aria-hidden />
           Discard fork
         </Button>
       </div>
-    </div>
+      <ListTable
+        label="beliefs"
+        groups={groups}
+        rowId={(row) => row.item.issueKey}
+        rowLabel={(row) => row.item.predicate}
+        columns={columns}
+      />
+    </>
   )
 }
 
@@ -791,14 +815,16 @@ function CreatedFork({
   ambiguous: readonly string[] | undefined
 } & Parameters<typeof ForkOutcomeView>[0]) {
   return (
-    <>
-      <ScopePreviewBox
-        fork={outcome.fork}
-        ambiguousSelected={new Set(ambiguous)}
-        onToggleAmbiguous={() => undefined}
-      />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
+        <ScopePreviewBox
+          fork={outcome.fork}
+          ambiguousSelected={new Set(ambiguous)}
+          onToggleAmbiguous={() => undefined}
+        />
+      </div>
       <ForkOutcomeView {...outcome} />
-    </>
+    </div>
   )
 }
 
@@ -833,13 +859,9 @@ export function ForkCompare({
   return (
     <section
       aria-label="Try without fork comparison"
-      className="flex flex-col gap-3 rounded-lg border border-separator bg-raised p-3.5 text-xs"
+      className="flex h-full min-w-0 flex-col bg-background text-xs"
     >
-      <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
-        <GitBranch aria-hidden className="size-4 text-ink-muted" />
-        Try without (isolated memory fork)
-      </div>
-
+      <PageHeader icon={<GitBranch aria-hidden />} title="Try without" />
       {fork ? (
         request && (
           <CreatedFork
@@ -851,28 +873,31 @@ export function ForkCompare({
           />
         )
       ) : (
-        <>
-          <ForkScopeForm
-            scope={scope}
-            busy={previewMut.isPending}
-            onChange={change}
-            onPreview={() => previewMut.mutate(scope)}
-          />
-          {previewed && (
-            <PreviewedScope
-              preview={previewed.preview}
-              ambiguous={previewed.scope.ambiguous}
-              creating={createMut.isPending}
-              busy={createMut.isPending || previewMut.isPending}
-              onToggleAmbiguous={toggleAmbiguous}
-              onCreate={() => createMut.mutate(previewed.scope)}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-xl flex-col gap-3 px-4 py-6">
+            <ForkScopeForm
+              scope={scope}
+              busy={previewMut.isPending}
+              onChange={change}
+              onPreview={() => previewMut.mutate(scope)}
             />
-          )}
-        </>
+            {previewed && (
+              <PreviewedScope
+                preview={previewed.preview}
+                ambiguous={previewed.scope.ambiguous}
+                creating={createMut.isPending}
+                busy={createMut.isPending || previewMut.isPending}
+                onToggleAmbiguous={toggleAmbiguous}
+                onCreate={() => createMut.mutate(previewed.scope)}
+              />
+            )}
+          </div>
+        </div>
       )}
-
-      <NoticeLine text={discardedNotice} />
-      <FailureLine error={previewMut.error ?? createMut.error} />
+      <div className="shrink-0 px-3 empty:hidden [&>*]:py-1.5">
+        <NoticeLine text={discardedNotice} />
+        <FailureLine error={previewMut.error ?? createMut.error} />
+      </div>
     </section>
   )
 }

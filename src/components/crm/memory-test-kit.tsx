@@ -6,10 +6,26 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  useSearch,
 } from '@tanstack/react-router'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import { render } from '../../../test/blocks/render'
+import {
+  IndexPlaceContext,
+  indexSearch,
+  useIndexNavigate,
+} from '@/components/index/navigation'
+import {
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+  WITHOUT_VIEW_PREFIX,
+} from '@/components/index/programs'
+import { SourcesView } from '@/components/sources/sources-view'
+import { CrmScopeProvider, useCrmScopeValue } from './context'
+import { ForkCompare } from './fork-compare'
+import { memoryPanel } from './memory-panel'
+import { ReviewView } from './review-view'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 
 export interface StubbedRequest {
@@ -70,7 +86,52 @@ export function stubTheorem(
 export const problem = (status: number, title: string, code?: string) =>
   Response.json({ title, ...(code ? { code } : {}) }, { status })
 
-export async function mountWithRouter(node: () => ReactNode) {
+/**
+ * The Index's memory views and panels as Index mode draws them, without
+ * OpenUI: the view the address names (else `view`) and the item open beside it.
+ */
+export function MemoryIndex({
+  view = '',
+  children,
+}: {
+  view?: string
+  /** Drawn in place of a memory view: a record's Timeline, a card in chat. */
+  children?: ReactNode
+}) {
+  const search = indexSearch(useSearch({ strict: false }))
+  const navigate = useIndexNavigate()
+  const scope = useCrmScopeValue()
+  const current = search.view ?? view
+  return (
+    <IndexPlaceContext.Provider
+      value={{ search: { ...search, scope: { kind: 'home' } }, navigate }}
+    >
+      <CrmScopeProvider value={scope}>
+        <main>
+          {children ? (
+            children
+          ) : current === REVIEW_VIEW_ID ? (
+            <ReviewView />
+          ) : current.startsWith(SOURCES_VIEW_ID) ? (
+            <SourcesView
+              request={current.slice(SOURCES_VIEW_ID.length + 1)}
+            />
+          ) : current.startsWith(WITHOUT_VIEW_PREFIX) ? (
+            <ForkCompare
+              defaultExcludeIssueKey={current.slice(WITHOUT_VIEW_PREFIX.length)}
+            />
+          ) : null}
+        </main>
+        {search.item && memoryPanel(search.item, navigate.closeItem)}
+      </CrmScopeProvider>
+    </IndexPlaceContext.Provider>
+  )
+}
+
+export async function mountWithRouter(
+  node: () => ReactNode,
+  initialPath = '/',
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -82,7 +143,7 @@ export async function mountWithRouter(node: () => ReactNode) {
   })
   const router = createRouter({
     routeTree: root.addChildren([indexRoute]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   })
   await router.load()
   return render(

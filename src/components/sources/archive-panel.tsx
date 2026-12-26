@@ -63,7 +63,7 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
   )
 }
 
-function ExportArchiveSection() {
+export function ExportArchiveSection() {
   const [includeRawPayloads, setIncludeRawPayloads] = useState(false)
   const [passphrase, setPassphrase] = useState('')
   const [exported, setExported] = useState<ArchiveExportResponse | null>(null)
@@ -212,7 +212,7 @@ function RestoreInputs({
   )
 }
 
-function RestoreArchiveSection() {
+export function RestoreArchiveSection() {
   const [passphrase, setPassphrase] = useState('')
   const [preview, setPreview] = useState<ArchivePreviewResponse | null>(null)
   const [confirmRemap, setConfirmRemap] = useState(false)
@@ -314,7 +314,7 @@ function ArchivePreviewSummary({
 }) {
   const accounts = Object.keys(preview.principalRemap).length
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-separator bg-background p-3">
+    <div className="flex flex-col gap-2 border-t border-separator pt-3">
       <Badge
         variant={preview.validIntegrity ? 'success' : 'error'}
         size="sm"
@@ -354,15 +354,6 @@ function ArchivePreviewSummary({
       >
         {restoring ? 'Restoring…' : 'Restore archive'}
       </Button>
-    </div>
-  )
-}
-
-export function ArchivePanel() {
-  return (
-    <div className="flex flex-col gap-4 rounded-lg border border-separator bg-raised p-4 text-xs">
-      <ExportArchiveSection />
-      <RestoreArchiveSection />
     </div>
   )
 }

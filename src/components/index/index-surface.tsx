@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { scopeKey } from './contract'
 import type { IndexView, ViewOrigin, ViewRevision } from './contract'
 import { CrmRecordInspector } from '@/components/crm/index-views'
+import { memoryPanel } from '@/components/crm/memory-panel'
 import {
   objectTypeByName,
   parseRecordItemId,
@@ -33,6 +34,9 @@ import {
   isFullBleedProgram,
   isWideProgram,
   RECORD_PAGE_PREFIX,
+  REVIEW_VIEW_ID,
+  SOURCES_VIEW_ID,
+  WITHOUT_VIEW_PREFIX,
   RECORDS_HOME_VIEW_ID,
   RECORDS_PREFIX,
   resolveDefaultView,
@@ -188,7 +192,10 @@ export function drawsOwnHeader(view: Pick<IndexView, 'origin' | 'viewId'>) {
     view.origin === 'default' &&
     (view.viewId === RECORDS_HOME_VIEW_ID ||
       view.viewId.startsWith(RECORDS_PREFIX) ||
-      view.viewId.startsWith(RECORD_PAGE_PREFIX))
+      view.viewId.startsWith(RECORD_PAGE_PREFIX) ||
+      view.viewId === REVIEW_VIEW_ID ||
+      view.viewId.startsWith(SOURCES_VIEW_ID) ||
+      view.viewId.startsWith(WITHOUT_VIEW_PREFIX))
   )
 }
 
@@ -494,6 +501,8 @@ export function InspectorColumn({ className }: { className?: string }) {
         className={className}
       />
     )
+  const memory = memoryPanel(item, navigate.closeItem, className)
+  if (memory) return memory
   const record = parseRecordItemId(item)
   if (record)
     return (
