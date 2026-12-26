@@ -27,7 +27,8 @@ import {
 import { DateRows, HistoryPanel, UsesPanel, WhyPanel } from './belief-sections'
 import { EpistemicStatusBadge } from './belief-status'
 import { RecordLink } from './context-manifest-part'
-import { ReviewAnswer, UndoBar } from './review-decisions'
+import { ReviewAnswer } from './review-decisions'
+import { UndoToasts } from './undo-toasts'
 import { useReviews } from './review-view'
 import { SidePanel } from './side-panel'
 import { DetailsRow } from './twenty/details-row'
@@ -275,7 +276,7 @@ export function BeliefPanel({
           />
         </div>
       )}
-      <UndoBar />
+      <UndoToasts />
       {now && (
         <>
           <Section title="Why">

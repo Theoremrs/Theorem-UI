@@ -1,30 +1,43 @@
-// SOURCING: the CRM table frame (./table-frame) after Twenty's record table: one row per question the server ranks by consequence, answered in the row or in the side panel; @tanstack/react-query over lib/theorem/memory; lucide-react marks
-import { useQuery } from '@tanstack/react-query'
+// SOURCING: the CRM table frame (./table-frame, TanStack Table V9) after Twenty's record table: one row per question the server ranks by consequence, answered in the row, together when several are marked, or in the side panel; coss Menu; the ported Twenty InlineBanner and SkeletonLine; Undo in a toast (./undo-toasts); @tanstack/react-query over lib/theorem/memory
+import { onlineManager, useQuery } from '@tanstack/react-query'
 import {
-  CircleDot,
+  Box,
+  ChevronDown,
   ClipboardCheck,
-  Clock,
+  CloudOff,
   MessageCircleQuestion,
   Network,
   Quote,
   Zap,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Button } from '@/components/ui/button'
 import { listReviews } from '@/lib/theorem/memory'
-import type { ReviewQueueItem } from '@/lib/theorem/memory'
+import type {
+  BeliefDecisionAction,
+  ReviewQueueItem,
+} from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { useCrmPanelItem, useMemoryNavigate } from './navigation'
 import {
   DecisionError,
   REVIEWS_KEY,
-  UndoBar,
   clearReceipts,
   useDecide,
 } from './review-decisions'
 import { ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
+import { InlineBanner } from './twenty/inline-banner'
+import { SkeletonLine } from './twenty/skeleton-line'
+import { UndoToasts } from './undo-toasts'
 
 /** The most questions read at once; the server ranks them. */
 export const REVIEW_LIMIT = 50
@@ -37,20 +50,41 @@ export function useReviews() {
   })
 }
 
+const ANSWERS: ReadonlyArray<[BeliefDecisionAction, string]> = [
+  ['had_to_use', 'I had to use it'],
+  ['dislike', 'I dislike it'],
+  ['it_depends', 'It depends'],
+  ['skip', 'Skip'],
+]
+
+const useOnline = () =>
+  useSyncExternalStore(
+    (changed) => onlineManager.subscribe(changed),
+    () => onlineManager.isOnline(),
+  )
+
 export function ReviewView() {
   const reviews = useReviews()
   const decide = useDecide()
+  const online = useOnline()
   const { openBelief } = useMemoryNavigate()
   const openId = useCrmPanelItem('belief:')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const items = reviews.data ?? []
+  // A question answered elsewhere is no longer among the marked.
+  const marked = items.filter((item) => selected.has(item.issueKey))
+
+  const answer = (item: ReviewQueueItem, action: BeliefDecisionAction) => {
+    clearReceipts()
+    decide.mutate({ item, action, allowPersonalization: false })
+  }
 
   const columns: ListColumn<ReviewQueueItem>[] = [
     {
       key: 'question',
       label: 'Question',
       icon: MessageCircleQuestion,
-      width: 300,
+      width: 220,
       text: (item) => item.prompt,
       sort: (item) => item.prompt,
       cell: (item) => (
@@ -64,53 +98,29 @@ export function ReviewView() {
       ),
     },
     {
-      key: 'status',
-      label: 'Status',
-      icon: CircleDot,
-      width: 140,
-      text: (item) => item.currentAssessment.epistemicBadge,
+      key: 'guess',
+      label: 'Current guess',
+      icon: Box,
+      width: 190,
+      text: (item) => item.currentAssessment.displayValue,
+      sort: (item) => item.currentAssessment.displayValue,
       cell: (item) => (
-        <EpistemicStatusBadge badge={item.currentAssessment.epistemicBadge} />
-      ),
-    },
-    {
-      key: 'answer',
-      label: 'Answer',
-      icon: ClipboardCheck,
-      width: 170,
-      cell: (item) => (
-        <span className="flex items-center gap-1">
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={decide.isPending}
-            onClick={() => {
-              clearReceipts()
-              decide.mutate({
-                item,
-                action: 'confirm',
-                allowPersonalization: false,
-              })
-            }}
-          >
-            Yes
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => openBelief(item.issueKey)}
-          >
-            Other answer
-          </Button>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate">
+            {item.currentAssessment.displayValue}
+          </span>
+          <EpistemicStatusBadge
+            badge={item.currentAssessment.epistemicBadge}
+          />
         </span>
       ),
     },
     {
-      key: 'evidence',
-      label: 'Evidence',
+      key: 'basis',
+      label: 'Based on',
       icon: Quote,
-      width: 220,
-      text: (item) => item.evidenceSummary,
+      width: 190,
+      text: (item) => `${item.evidenceSummary} ${item.whyNow}`,
       cell: (item) => (
         <span className="block truncate text-ink-muted">
           {item.evidenceSummary}
@@ -118,25 +128,66 @@ export function ReviewView() {
       ),
     },
     {
-      key: 'why',
-      label: 'Why now',
-      icon: Clock,
-      width: 180,
-      text: (item) => item.whyNow,
-      cell: (item) => (
-        <span className="block truncate text-ink-muted">{item.whyNow}</span>
-      ),
-    },
-    {
       key: 'affects',
       label: 'Affects',
       icon: Network,
-      width: 110,
+      width: 180,
       sort: (item) => item.affectedDecisionsCount,
       cell: (item) => (
-        <span className="text-ink-muted tabular-nums">
-          {item.affectedDecisionsCount}{' '}
-          {item.affectedDecisionsCount === 1 ? 'decision' : 'decisions'}
+        <span className="block truncate text-ink-muted">
+          <span className="tabular-nums">
+            {item.affectedDecisionsCount}{' '}
+            {item.affectedDecisionsCount === 1 ? 'decision' : 'decisions'}
+          </span>
+          {' · '}
+          {item.whyNow}
+        </span>
+      ),
+    },
+    {
+      key: 'answer',
+      label: 'Answer',
+      icon: ClipboardCheck,
+      width: 104,
+      pinned: true,
+      cell: (item) => (
+        <span className="flex items-center gap-1">
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={decide.isPending}
+            onClick={() => answer(item, 'confirm')}
+          >
+            Yes
+          </Button>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Other answers to ${item.prompt}`}
+                >
+                  <ChevronDown aria-hidden />
+                </Button>
+              }
+            />
+            <MenuPopup align="end">
+              {ANSWERS.map(([action, label]) => (
+                <MenuItem
+                  key={action}
+                  disabled={decide.isPending}
+                  onClick={() => answer(item, action)}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuItem onClick={() => openBelief(item.issueKey)}>
+                Edit, scope or forget…
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         </span>
       ),
     },
@@ -144,7 +195,7 @@ export function ReviewView() {
 
   const batch = async (action: 'confirm' | 'skip') => {
     clearReceipts()
-    for (const item of items.filter((i) => selected.has(i.issueKey))) {
+    for (const item of marked) {
       try {
         await decide.mutateAsync({ item, action, allowPersonalization: false })
       } catch {
@@ -164,18 +215,18 @@ export function ReviewView() {
       className="flex h-full min-w-0 flex-col bg-background"
     >
       <PageHeader icon={<ClipboardCheck aria-hidden />} title="Review">
-        {selected.size > 0 && (
+        {marked.length > 0 && (
           <>
             <Button
               size="sm"
               disabled={decide.isPending}
               onClick={() => void batch('confirm')}
             >
-              Confirm selected ({selected.size})
+              Confirm selected ({marked.length})
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               disabled={decide.isPending}
               onClick={() => void batch('skip')}
             >
@@ -185,20 +236,36 @@ export function ReviewView() {
           </>
         )}
       </PageHeader>
-      <UndoBar />
-      {decide.error && (
-        <div className="shrink-0 border-b border-separator px-3 py-1.5">
-          <DecisionError error={decide.error} />
-        </div>
-      )}
+      <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
+        {!online && (
+          <InlineBanner icon={<CloudOff />} tone="attention">
+            You are offline. Showing what was read last.
+          </InlineBanner>
+        )}
+        <DecisionError error={decide.error} />
+      </div>
       {reviews.isPending ? (
-        <p role="status" className="px-3 py-3 text-[13px] text-ink-muted">
-          Loading review queue…
-        </p>
+        <div className="px-3 py-3">
+          <SkeletonLine label="Loading review queue" />
+        </div>
       ) : reviews.error ? (
-        <p role="alert" className="px-3 py-3 text-[13px] text-error-ink">
-          Could not load the review queue: {describeDecisionError(reviews.error)}
-        </p>
+        <div className="px-3 py-3">
+          <InlineBanner
+            tone="error"
+            action={
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void reviews.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            Could not load the review queue:{' '}
+            {describeDecisionError(reviews.error)}
+          </InlineBanner>
+        </div>
       ) : (
         <ListTable
           label="questions"
@@ -217,6 +284,7 @@ export function ReviewView() {
           }
         />
       )}
+      <UndoToasts />
     </section>
   )
 }

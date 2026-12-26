@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
 import { describeDraftsAffected, fieldMark } from './belief-model'
 import { DecisionError, clearReceipts, useDecide } from './review-decisions'
+import { UndoToasts } from './undo-toasts'
 
 /** A saved correction waiting to be told whether the past was wrong. */
 interface Question {
@@ -89,9 +90,12 @@ export function CorrectionQuestion({
   const [drafts, setDrafts] = useState<string>()
   if (!question)
     return drafts ? (
-      <p role="status" className="px-2 pb-1 text-xs text-ink-muted">
-        {drafts}
-      </p>
+      <>
+        <p role="status" className="px-2 pb-1 text-xs text-ink-muted">
+          {drafts}
+        </p>
+        <UndoToasts />
+      </>
     ) : null
 
   const answer = (

@@ -215,10 +215,12 @@ test('each thing in the menu says what it will do first, then sends it against t
         ),
       ),
     )
+    // The Undo toast is a dialog too, so this one is found by what it says.
     const dialog = await waitFor(() =>
-      document.querySelector('[role="dialog"]'),
+      [...document.querySelectorAll('[role="dialog"]')].find((node) =>
+        node.textContent.includes(says),
+      ),
     )
-    expect(dialog.textContent).toContain(says)
     const before = decisions().length
     await click(buttonNamed(dialog, name)!)
     await waitFor(() => decisions().length === before + 1)
@@ -226,6 +228,6 @@ test('each thing in the menu says what it will do first, then sends it against t
       action,
       expectedRevision: 7,
     })
-    await waitFor(() => !document.querySelector('[role="dialog"]'))
+    await waitFor(() => !dialog.isConnected)
   }
 })

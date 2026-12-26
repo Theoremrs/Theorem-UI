@@ -85,6 +85,8 @@ export interface ListColumn<T> {
   text?: (row: T) => string
   /** The header shows the icon alone; the label stays for screen readers. */
   quiet?: boolean
+  /** Kept in view at the right edge: where a row is answered or acted on. */
+  pinned?: boolean
 }
 
 export interface ListFilter<T> {
@@ -101,7 +103,10 @@ const CELL = 'h-9 border-s border-separator px-2 py-1 align-middle text-ink'
 const HEAD =
   'h-8 border-s border-separator bg-raised px-2 text-start font-medium text-ink-muted'
 /** A click on something that does its own thing does not also open the row. */
-const OWN_CLICK = 'button, a, input, label, select, textarea, [role="menu"]'
+const OWN_CLICK =
+  'button, a, input, label, select, textarea, [role="checkbox"], [role="menu"]'
+/** A column held at the right edge while the others scroll under it. */
+const PINNED = 'sticky right-0'
 
 const columnHelper = createAppColumnHelper<never>()
 const NUMBER = new Intl.NumberFormat('en-US')
@@ -164,7 +169,7 @@ export function ListTable<T>({
         columnHelper.columns(
           columns.map((column) =>
             columnHelper.accessor(
-              (row) => (column.sort ?? column.text)?.(row as T) ?? '',
+              (row) => (column.sort ?? column.text)?.(row) ?? '',
               {
                 id: column.key,
                 header: column.label,
@@ -179,7 +184,7 @@ export function ListTable<T>({
     getRowId: (row) => rowId(row as T),
     globalFilterFn: (row, columnId, needle) => {
       const column = columns.find((item) => item.key === columnId)
-      const value = column?.text?.(row.original as T) ?? row.getValue(columnId)
+      const value = column?.text?.(row.original) ?? row.getValue(columnId)
       return String(value ?? '')
         .toLowerCase()
         .includes(String(needle))
@@ -187,10 +192,10 @@ export function ListTable<T>({
     initialState: { pagination: { pageIndex: 0, pageSize: Number.MAX_SAFE_INTEGER } },
     state: { globalFilter: text.trim().toLowerCase() },
   })
-  const hidden = table.state.columnVisibility ?? {}
+  const hidden = table.state.columnVisibility
   const shown = columns.filter((column) => hidden[column.key] !== false)
   const drawn = table.getRowModel().rows.map((row) => row.original as T)
-  const sort = table.state.sorting?.[0]
+  const sort = table.state.sorting[0]
   const sortValue = sort ? `${sort.id}:${sort.desc ? 'desc' : 'asc'}` : ''
   const sortable = columns.filter((column) => column.sort)
   const checks = Boolean(selected && onSelectedChange)
@@ -234,7 +239,11 @@ export function ListTable<T>({
         {shown.map((column, at) => (
           <td
             key={column.key}
-            className={cn(CELL, at === 0 && !checks && 'border-s-0')}
+            className={cn(
+              CELL,
+              at === 0 && !checks && 'border-s-0',
+              column.pinned && cn(PINNED, lit ? 'bg-selected' : 'bg-background'),
+            )}
           >
             {column.cell(row)}
           </td>
@@ -419,7 +428,11 @@ export function ListTable<T>({
                         : 'ascending'
                       : undefined
                   }
-                  className={cn(HEAD, at === 0 && !checks && 'border-s-0')}
+                  className={cn(
+                    HEAD,
+                    at === 0 && !checks && 'border-s-0',
+                    column.pinned && PINNED,
+                  )}
                 >
                   <span className="flex items-center gap-1.5">
                     <column.icon aria-hidden className="size-3.5 shrink-0" />

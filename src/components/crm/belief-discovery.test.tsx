@@ -36,8 +36,17 @@ import {
 
 /** Opens the question beside the table, where every way to answer it is. */
 async function openAnswer(container: HTMLElement) {
-  await waitFor(() => buttonNamed(container, 'Other answer'))
-  await click(buttonNamed(container, 'Other answer')!)
+  const more = await waitFor(() =>
+    container.querySelector('[aria-label^="Other answers"]'),
+  )
+  await click(more)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Edit, scope or forget…',
+      ),
+    ),
+  )
   await waitFor(() => buttonNamed(container, 'Scope & forget…'))
 }
 
@@ -576,8 +585,8 @@ test('M03 & M08: Review Edit opens editor first, Batch Undo submits revert, Disc
   await waitFor(() => decided.length === 1)
 
   // Undo withdraws that one receipt; it never writes a new statement.
-  await waitFor(() => container.textContent.includes('Undo'))
-  const undoBtn = [...container.querySelectorAll('button')].find(
+  await waitFor(() => document.body.textContent.includes('Undo'))
+  const undoBtn = [...document.body.querySelectorAll('button')].find(
     (b) => b.textContent?.trim() === 'Undo',
   )!
   await click(undoBtn)

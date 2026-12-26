@@ -57,12 +57,22 @@ const receipt = (over: Partial<BeliefActivityEntry> = {}): BeliefActivityEntry =
 const mountReview = (path?: string) =>
   mountWithRouter(() => <MemoryIndex view="default:review" />, path)
 const askAt = (question: string) => `/index?item=ask:${encodeURIComponent(question)}`
-const panel = (container: HTMLElement) => container.querySelector('aside')!
+const panel = (container: HTMLElement) =>
+  container.querySelector('aside') as HTMLElement
 /** Opens the question beside the table, where every way to answer it is. */
 async function openAnswer(container: HTMLElement) {
-  await waitFor(() => buttonNamed(container, 'Other answer'))
-  await click(buttonNamed(container, 'Other answer')!)
-  await waitFor(() => panel(container) && buttonNamed(panel(container), 'Scope & forget…'))
+  const more = await waitFor(() =>
+    container.querySelector('[aria-label^="Other answers"]'),
+  )
+  await click(more)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Edit, scope or forget…',
+      ),
+    ),
+  )
+  await waitFor(() => buttonNamed(container.querySelector('aside') ?? container, 'Scope & forget…'))
 }
 
 const decisions = (seen: StubbedRequest[]) =>
@@ -116,21 +126,21 @@ test('E-06: Undo sends a revert of that receipt, never a skip or an edit, and cl
   const { container } = await mountReview()
   await waitFor(() => buttonNamed(container, 'Yes'))
   await click(buttonNamed(container, 'Yes')!)
-  await waitFor(() => buttonNamed(container, 'Undo'))
+  await waitFor(() => buttonNamed(document.body, 'Undo'))
   expect(container.textContent).not.toContain('rcpt:1')
 
-  await click(buttonNamed(container, 'Undo')!)
-  await waitFor(() => container.querySelector('[role="alert"]'))
+  await click(buttonNamed(document.body, 'Undo')!)
+  await waitFor(() => document.body.textContent.includes('changed since you opened it'))
   expect(decisions(seen)[1]!.body).toMatchObject({
     action: 'revert',
     revertsReceiptId: 'rcpt:1',
     expectedRevision: 5,
   })
-  expect(buttonNamed(container, 'Undo')).toBeDefined()
+  expect(buttonNamed(document.body, 'Undo')).toBeDefined()
 
   undoFails = false
-  await click(buttonNamed(container, 'Undo')!)
-  await waitFor(() => !buttonNamed(container, 'Undo'))
+  await click(buttonNamed(document.body, 'Undo')!)
+  await waitFor(() => !buttonNamed(document.body, 'Undo'))
   expect(decisions(seen).map((r) => r.body!.action)).toEqual(['confirm', 'revert', 'revert'])
 })
 
@@ -264,4 +274,34 @@ test('nothing is used for suggestions or kept unless the person says so, and For
   expect(
     seen.find((r) => r.url.pathname.endsWith('/discovery/query'))!.body,
   ).toMatchObject({ temporaryExploration: true })
+})
+
+test('an answer picked in the row is sent, and the question leaves the table and the panel together', async () => {
+  let answered = false
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/reviews')
+      return { items: answered ? [] : [item('issue:a', 'Prefer A?')] }
+    if (url.pathname.endsWith('/decide')) {
+      answered = true
+      return { receipt: receipt({ issueKey: 'issue:a' }), staleDraftIds: [] }
+    }
+    return undefined
+  })
+  const { container } = await mountReview('/index?item=belief:issue%3Aa')
+  await waitFor(() => buttonNamed(container.querySelector('aside') ?? container, 'Skip'))
+  await click(
+    await waitFor(() =>
+      container.querySelector('[aria-label="Other answers to Prefer A?"]'),
+    ),
+  )
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find(
+        (node) => node.textContent === 'I dislike it',
+      ),
+    ),
+  )
+  await waitFor(() => container.textContent.includes('Quiet day'))
+  expect(decisions(seen)[0]!.body).toMatchObject({ action: 'dislike' })
+  expect(buttonNamed(panel(container), 'Skip')).toBeUndefined()
 })

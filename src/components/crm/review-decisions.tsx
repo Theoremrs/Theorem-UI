@@ -1,8 +1,7 @@
-// SOURCING: SPEC §6.1 & §6.2 answering a review question (confirm, edit, scope, forget, separate personalization) with a real Undo revert; zustand holds the receipts so a decision made in the row or the side panel is undone from either; @tanstack/react-query mutations over lib/theorem/memory
+// SOURCING: SPEC §6.1 & §6.2 answering a review question (confirm, edit, scope, forget, separate personalization) with a real Undo revert; the receipts are kept here so a decision made in the row, the field or the side panel is undone from one toast (./undo-toasts); @tanstack/react-query mutations over lib/theorem/memory
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { RotateCcw } from 'lucide-react'
+import type { QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { create } from 'zustand'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
@@ -12,6 +11,7 @@ import type {
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
 import { FORGET_EXPLANATION, describeDecisionError } from './belief-model'
+import { reviewToasts } from './undo-toasts'
 
 export const REVIEWS_KEY = ['theorem', 'memory', 'reviews'] as const
 
@@ -24,10 +24,55 @@ interface Receipt {
   readonly revision?: number
 }
 
-export const useReviewReceipts = create<{ receipts: Receipt[] }>(() => ({
-  receipts: [],
-}))
-export const clearReceipts = () => useReviewReceipts.setState({ receipts: [] })
+let receipts: readonly Receipt[] = []
+const TOAST = 'memory-undo'
+
+/** Forgets what could be undone, and takes the offer away. */
+export function clearReceipts() {
+  receipts = []
+  reviewToasts.close(TOAST)
+}
+
+const words = (held: readonly Receipt[]) =>
+  `Recorded ${held.length} ${held.length === 1 ? 'decision' : 'decisions'}: ${held
+    .map((r) => r.summary)
+    .join('; ')}`
+
+/** Offers to take back what was just answered. */
+function offerUndo(queryClient: QueryClient, failure?: unknown) {
+  reviewToasts.add({
+    id: TOAST,
+    title: words(receipts),
+    description: failure ? describeDecisionError(failure) : undefined,
+    type: failure ? 'error' : undefined,
+    timeout: 20_000,
+    actionProps: {
+      children: 'Undo',
+      onClick: () => void undo(queryClient),
+    },
+  })
+}
+
+/** Withdraws each decision by its receipt, newest first; what fails stays. */
+async function undo(queryClient: QueryClient) {
+  let failure: unknown
+  for (const receipt of [...receipts].reverse()) {
+    try {
+      await decideBelief(receipt.issueKey, {
+        action: 'revert',
+        revertsReceiptId: receipt.receiptId,
+        expectedRevision: receipt.revision,
+      })
+    } catch (error) {
+      failure = error
+      break
+    }
+    receipts = receipts.filter((r) => r.receiptId !== receipt.receiptId)
+  }
+  if (failure) offerUndo(queryClient, failure)
+  else clearReceipts()
+  await queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
+}
 
 interface DecideOptions {
   allowPersonalization: boolean
@@ -65,17 +110,16 @@ export function useDecide() {
         ...(action === 'edit' ? { effectiveMode: 'correction' } : {}),
       }),
     onSuccess: (res) => {
-      useReviewReceipts.setState(({ receipts }) => ({
-        receipts: [
-          ...receipts,
-          {
-            receiptId: res.receipt.receiptId,
-            issueKey: res.receipt.issueKey,
-            summary: res.receipt.summary,
-            revision: res.assessment?.revision,
-          },
-        ],
-      }))
+      receipts = [
+        ...receipts,
+        {
+          receiptId: res.receipt.receiptId,
+          issueKey: res.receipt.issueKey,
+          summary: res.receipt.summary,
+          revision: res.assessment?.revision,
+        },
+      ]
+      offerUndo(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] })
     },
   })
@@ -87,58 +131,6 @@ export function DecisionError({ error }: { error: unknown }) {
     <p role="alert" className="text-xs text-error-ink">
       {describeDecisionError(error)}
     </p>
-  )
-}
-
-/** What was just answered, and the way to take it back. */
-export function UndoBar() {
-  const queryClient = useQueryClient()
-  const receipts = useReviewReceipts((s) => s.receipts)
-  const undo = useMutation({
-    mutationFn: async (toUndo: readonly Receipt[]) => {
-      for (const receipt of [...toUndo].reverse()) {
-        await decideBelief(receipt.issueKey, {
-          action: 'revert',
-          revertsReceiptId: receipt.receiptId,
-          expectedRevision: receipt.revision,
-        })
-        useReviewReceipts.setState(({ receipts: held }) => ({
-          receipts: held.filter((r) => r.receiptId !== receipt.receiptId),
-        }))
-      }
-    },
-    onSettled: () =>
-      void queryClient.invalidateQueries({ queryKey: ['theorem', 'memory'] }),
-  })
-  if (!receipts.length && !undo.error) return null
-  return (
-    <div className="flex shrink-0 flex-col gap-1 border-b border-separator bg-raised px-3 py-1.5">
-      {receipts.length > 0 && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-2 text-xs text-ink"
-        >
-          <span className="min-w-0 flex-1">
-            Recorded {receipts.length}{' '}
-            {receipts.length === 1 ? 'decision' : 'decisions'}:{' '}
-            {receipts.map((r) => r.summary).join('; ')}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={undo.isPending}
-            onClick={() => undo.mutate(receipts)}
-          >
-            <RotateCcw aria-hidden />
-            {undo.isPending ? 'Undoing…' : 'Undo'}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={clearReceipts}>
-            Dismiss
-          </Button>
-        </div>
-      )}
-      <DecisionError error={undo.error} />
-    </div>
   )
 }
 
