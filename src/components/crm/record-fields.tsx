@@ -56,7 +56,12 @@ import {
 import { editorRead, useFieldEdit, useUnsavedEdits } from './queries'
 import type { CrmWrites, EditorRead, FieldEdit } from './queries'
 import { recordReference } from './reference'
-import { BeliefMark } from './belief-mark'
+import { fieldMark } from './belief-model'
+import {
+  CorrectionQuestion,
+  WhyValue,
+  askAboutCorrection,
+} from './field-belief'
 import { madeKind } from './made-links'
 import {
   RefusedDecisionLine,
@@ -383,12 +388,16 @@ function PropertyRow({
   const opens = canEdit && (style === 'inline' || style === 'popover')
   const commit = (next: unknown) => {
     setEditing(false)
-    void writes.saveFrom(
-      record,
-      field,
-      next,
-      opened ?? editorRead(record, field, edit),
-    )
+    const read = opened ?? editorRead(record, field, edit)
+    void writes.saveFrom(record, field, next, read).then((saved) => {
+      // Only a change that was saved, to a value something stands behind, is
+      // worth asking about.
+      if (saved && source && !isEmptyValue(next) && next !== read.shown)
+        askAboutCorrection(record.id, field.key, {
+          belief: source,
+          value: next,
+        })
+    })
   }
   // A relation Theorem has a guess for shows the guess instead of "Empty".
   const suggested = useFieldSuggestions(record.id, field)
@@ -406,7 +415,8 @@ function PropertyRow({
     (kind === 'long_text' ||
       (kind === 'text' && !displayHint(type, field.key)?.display))
   return (
-    <div role="listitem" className="group/row flex min-h-8 items-start gap-2">
+    <div role="listitem" className="group/row flex flex-col">
+    <div className="flex min-h-8 items-start gap-2">
       <div
         className="flex h-8 w-[108px] shrink-0 items-center gap-1.5 text-xs text-ink-muted"
         title={field.description}
@@ -414,6 +424,7 @@ function PropertyRow({
         <FieldTypeIcon kind={field.field_type.kind} />
         <span className="truncate">{field.label}</span>
       </div>
+      <div className="flex min-w-0 flex-1 flex-col">
       <div
         ref={setAnchor}
         className={cn(
@@ -461,12 +472,11 @@ function PropertyRow({
               )}
             </span>
             <EditMark edit={edit} />
-            {source && onInspectField && (
-              <BeliefMark
+            {source && onInspectField && !fieldMark(source) && (
+              <WhyValue
                 label={field.label}
-                badge={source.epistemicBadge}
+                belief={source}
                 onOpen={() => onInspectField(source.issueKey)}
-                className={written ? 'mt-1.5' : undefined}
               />
             )}
             {opens && (
@@ -489,6 +499,16 @@ function PropertyRow({
           </>
         )}
       </div>
+      {source && onInspectField && fieldMark(source) && (
+        <span className="px-1.5 pb-1">
+          <WhyValue
+            label={field.label}
+            belief={source}
+            onOpen={() => onInspectField(source.issueKey)}
+          />
+        </span>
+      )}
+      </div>
       {editing && style === 'popover' && (
         <CrmEditorPopover
           type={type}
@@ -500,6 +520,8 @@ function PropertyRow({
           onDiscard={() => setEditing(false)}
         />
       )}
+    </div>
+    <CorrectionQuestion recordId={record.id} fieldKey={field.key} />
     </div>
   )
 }

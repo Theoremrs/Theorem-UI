@@ -1,0 +1,231 @@
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  waitFor,
+} from '../../../test/blocks/render'
+import {
+  MemoryIndex,
+  byLabel,
+  enter,
+  mountWithRouter,
+  problem,
+  sampleAssessment,
+  stubTheorem,
+} from './memory-test-kit'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+const realFetch = window.fetch
+
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+afterEach(async () => {
+  await cleanup()
+  window.fetch = realFetch
+})
+
+const ISSUE = 'issue:commitment:materials:due'
+const RECEIPT = {
+  receiptId: 'rcpt:9',
+  issueKey: ISSUE,
+  holder: 'theorem',
+  subjectId: 'commitment:materials',
+  predicate: 'due',
+  category: 'corrected' as const,
+  summary: 'Due date changed.',
+  priorValue: 'Wednesday, Dec 2',
+  nextValue: 'Friday, Dec 4',
+  recordedAt: '2026-11-27T14:00:00Z',
+  staleDraftIds: [],
+  affectedCount: 0,
+}
+
+const meta = { branch: 'main', policyEpoch: 1 }
+const answered = (belief = sampleAssessment()) => ({
+  beliefs: [belief],
+  activity: [],
+  queryMeta: meta,
+})
+
+const open = () =>
+  mountWithRouter(
+    () => <MemoryIndex />,
+    `/index?item=belief:${encodeURIComponent(ISSUE)}`,
+  )
+
+const section = (root: ParentNode, name: string) =>
+  click(buttonNamed(root, name)!)
+
+test('it opens with the value, its state, one sentence of where it came from, and sections that open in place', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/') ? sampleAssessment() : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => container.textContent.includes('Friday, Dec 4'))
+  expect(container.textContent).toContain('You told me')
+  expect(container.textContent).toContain('From a chat on Nov 27, 2026')
+  expect(container.textContent).toContain('Reconstructed')
+  expect(container.querySelector('[role="tab"]')).toBeNull()
+  for (const name of ['Why', 'History', 'Used in'])
+    expect(buttonNamed(container, name)).toBeDefined()
+  expect(container.textContent).not.toContain('I promised Noor')
+  await section(container, 'Why')
+  await waitFor(() => container.textContent.includes('I promised Noor'))
+})
+
+test('Why and Used in read in words, open every justification, and link the draft', async () => {
+  const base = sampleAssessment()
+  const belief = sampleAssessment({
+    justifications: [
+      base.justifications[0]!,
+      {
+        id: 'just:2',
+        ruleId: 'forwarded_copy.v1',
+        status: 'missing_premise',
+        premises: [
+          {
+            evidenceId: 'E3',
+            originFamily: 'fam:e2',
+            sourceRef: 'mail:nov28',
+            speaker: 'Noor',
+          },
+        ],
+      },
+    ],
+  })
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/') ? belief : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'Why'))
+  await section(container, 'Why')
+  await waitFor(() => container.textContent.includes('Holds'))
+  expect(container.textContent).toContain('Contradicts: Earlier note E1')
+  expect(container.textContent).not.toContain('direct_statement')
+  expect(container.textContent).not.toContain('Missing a premise')
+  await click(buttonNamed(container, /Show all 2/)!)
+  expect(container.textContent).toContain('Missing a premise')
+
+  await section(container, 'Used in')
+  await waitFor(() => container.textContent.includes('Unsent draft to Noor'))
+  expect(container.textContent).not.toContain('draft:noor-1')
+  expect(container.querySelector('a[href*="draft"]')).not.toBeNull()
+})
+
+test('E-03 and E-04: "as of" a day asks for that day, says so, and History asks for the same', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/')) return sampleAssessment()
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return answered(sampleAssessment({ displayValue: 'Wednesday, Dec 2' }))
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: ISSUE, episodes: [], receipts: [RECEIPT] }
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'History'))
+  await section(container, 'History')
+  await enter(byLabel(container, 'As of')!, '2026-11-26')
+  await waitFor(() => container.textContent.includes('Back to now'))
+  await waitFor(() => container.querySelector('h2')?.textContent === 'Wednesday, Dec 2')
+  const knownAt = new Date('2026-11-26T23:59:59').toISOString()
+  const query = seen.find((r) => r.url.pathname === '/api/memory/v1/beliefs')!
+  expect(query.url.searchParams.get('knownAt')).toBe(knownAt)
+  expect(query.url.searchParams.get('validOn')).toBe('2026-11-26')
+  await waitFor(() =>
+    seen.some(
+      (r) =>
+        r.url.pathname.endsWith('/history') &&
+        r.url.searchParams.get('knownAt') === knownAt,
+    ),
+  )
+  // Nothing is decided about a day that is past.
+  expect(buttonNamed(container, 'Always wrong…')).toBeUndefined()
+  expect(container.querySelector('[aria-label="More"]')).toBeNull()
+  await click(buttonNamed(container, 'Back to now')!)
+  await waitFor(() => container.querySelector('h2')?.textContent === 'Friday, Dec 4')
+})
+
+test('E-03: a day with nothing known says so, and a failed day shows the failure, never today\'s value', async () => {
+  let fails = false
+  stubTheorem(({ url }) => {
+    if (url.pathname.includes('/explain/')) return sampleAssessment()
+    if (url.pathname === '/api/memory/v1/beliefs')
+      return fails
+        ? problem(503, 'Belief store unavailable')
+        : { beliefs: [], activity: [], queryMeta: meta }
+    if (url.pathname.endsWith('/history'))
+      return { issueKey: ISSUE, episodes: [], receipts: [] }
+    return undefined
+  })
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'History'))
+  await section(container, 'History')
+  await enter(byLabel(container, 'As of')!, '2026-11-01')
+  await waitFor(() => container.textContent.includes('no belief existed yet'))
+  expect(container.querySelector('h2')).toBeNull()
+
+  fails = true
+  await enter(byLabel(container, 'As of')!, '2026-11-02')
+  await waitFor(() => container.textContent.includes('Belief store unavailable'))
+  expect(container.querySelector('h2')).toBeNull()
+})
+
+test('a failed History says why', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment()
+      : url.pathname.endsWith('/history')
+        ? problem(503, 'History store unavailable')
+        : undefined,
+  )
+  const { container } = await open()
+  await waitFor(() => buttonNamed(container, 'History'))
+  await section(container, 'History')
+  await waitFor(() =>
+    container.textContent.includes('History store unavailable'),
+  )
+})
+
+test('each thing in the menu says what it will do first, then sends it against the revision read', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment()
+      : url.pathname.endsWith('/decide')
+        ? { receipt: RECEIPT, staleDraftIds: [] }
+        : undefined,
+  )
+  const decisions = () => seen.filter((r) => r.url.pathname.endsWith('/decide'))
+  const { container } = await open()
+  for (const [name, action, says] of [
+    ['Always wrong', 'always_wrong', 'never true'],
+    ['Only here', 'only_here', 'only in workshop'],
+    ['Stop using', 'stop_using', 'stop using it'],
+    ['Forget', 'forget', 'suppression marker'],
+  ] as const) {
+    await click(
+      await waitFor(() => container.querySelector('[aria-label="More"]')),
+    )
+    await click(
+      await waitFor(() =>
+        [...document.querySelectorAll('[role="menuitem"]')].find(
+          (item) => item.textContent === `${name}…`,
+        ),
+      ),
+    )
+    const dialog = await waitFor(() =>
+      document.querySelector('[role="dialog"]'),
+    )
+    expect(dialog.textContent).toContain(says)
+    const before = decisions().length
+    await click(buttonNamed(dialog, name)!)
+    await waitFor(() => decisions().length === before + 1)
+    expect(decisions().at(-1)!.body).toMatchObject({
+      action,
+      expectedRevision: 7,
+    })
+    await waitFor(() => !document.querySelector('[role="dialog"]'))
+  }
+})

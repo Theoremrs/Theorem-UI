@@ -98,7 +98,7 @@ test('E-12: a row shows the older and the new value and opens the belief by its 
   await waitFor(() => container.textContent.includes('Avery moved the due date.'))
   expect(container.textContent).toContain('Wednesday, Dec 2 → Friday, Dec 4')
   await click(buttonNamed(container, 'Open belief')!)
-  await waitFor(() => container.textContent.includes('What I think'))
+  await waitFor(() => buttonNamed(container, 'Used in'))
   expect(
     seen.some((r) => r.url.pathname === '/api/memory/v1/explain/issue%3Acommitment%3Amaterials%3Adue'),
   ).toBe(true)
@@ -141,7 +141,7 @@ test('E-12: the change card in chat opens the belief by its issue even without a
     </MemoryIndex>
   ))
   await click(buttonNamed(container, 'Open belief')!)
-  await waitFor(() => container.textContent.includes('What I think'))
+  await waitFor(() => buttonNamed(container, 'Used in'))
   expect(seen.some((r) => r.url.pathname.startsWith('/api/memory/v1/explain/'))).toBe(true)
   expect(seen.some((r) => r.url.pathname === '/api/memory/v1/beliefs')).toBe(false)
 })
@@ -164,19 +164,33 @@ test.each([
   await waitFor(() => container.textContent.includes(words))
 })
 
+/** Picks an item of the Timeline's own filter. */
+async function pick(container: ParentNode, name: string) {
+  // A choice leaves the menu open, to make another.
+  if (!document.querySelector('[role="menu"]'))
+    await click(container.querySelector('[aria-label="Filter the timeline"]')!)
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role^="menuitem"]')].find(
+        (item) => item.textContent === name,
+      ),
+    ),
+  )
+}
+
 test('the Timeline filter narrows to one kind of belief activity, asks the server for it, and groups by belief', async () => {
   const seen = feed([entry({ staleDraftIds: [] })])
   const { container } = await mountTimeline()
   await waitFor(() => container.textContent.includes('Avery moved the due date.'))
-  await click(buttonNamed(container, 'Corrected')!)
+  await pick(container, 'Corrected')
   await waitFor(() =>
     seen.some((r) => r.url.searchParams.get('activityFilter') === 'corrected'),
   )
-  await click(buttonNamed(container, 'Group by belief')!)
+  await pick(container, 'Group by belief')
   await waitFor(() =>
     seen.some((r) => r.url.searchParams.get('groupBy') === 'issue'),
   )
   await waitFor(() => container.querySelector('h3')?.textContent === 'Due')
-  await click(buttonNamed(container, 'Record changes')!)
+  await pick(container, 'Record changes')
   await waitFor(() => !container.textContent.includes('Avery moved the due date.'))
 })

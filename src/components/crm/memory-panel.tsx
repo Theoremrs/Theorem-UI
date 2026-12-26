@@ -9,6 +9,12 @@ import { SourcePanel } from '@/components/sources/source-panel'
 import { BeliefPanel } from './belief-panel'
 import { DiscoveryPanel } from './discovery-panel'
 
+/** Whether the id names a belief, a source or a question. */
+export const isMemoryItem = (item: string) =>
+  [BELIEF_ITEM_PREFIX, SOURCE_ITEM_PREFIX, ASK_ITEM_PREFIX].some((prefix) =>
+    item.startsWith(prefix),
+  )
+
 /** The panel for a belief, a source or a question; nothing for any other item. */
 export function memoryPanel(
   item: string,

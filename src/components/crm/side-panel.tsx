@@ -24,6 +24,14 @@ export function SidePanel({
   children: ReactNode
 }) {
   const panel = useRef<HTMLElement>(null)
+  // Closing gives the cursor back to the field or row the panel came from.
+  useEffect(() => {
+    const opener = document.activeElement
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected)
+        queueMicrotask(() => opener.focus())
+    }
+  }, [])
   // Escape closes the panel, unless an editor inside it took the key.
   useEffect(() => {
     const node = panel.current
@@ -63,33 +71,5 @@ export function SidePanel({
         {children}
       </div>
     </aside>
-  )
-}
-
-/** Twenty's record fields: a muted label with its icon, then the value. */
-export function FieldRows({
-  rows,
-}: {
-  rows: readonly {
-    label: string
-    icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
-    value: ReactNode
-  }[]
-}) {
-  return (
-    <dl className="flex flex-col">
-      {rows.map((row) => (
-        <div
-          key={row.label}
-          className="flex min-h-7 items-start gap-2 py-1 text-[13px]"
-        >
-          <dt className="flex w-32 shrink-0 items-center gap-1.5 text-ink-muted">
-            <row.icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">{row.label}</span>
-          </dt>
-          <dd className="min-w-0 flex-1 text-ink">{row.value}</dd>
-        </div>
-      ))}
-    </dl>
   )
 }

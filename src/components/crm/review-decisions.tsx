@@ -35,8 +35,11 @@ interface DecideOptions {
   effectiveFrom?: string
 }
 
+/** What is being answered, and the revision of it the person is looking at. */
+type Answered = Pick<ReviewQueueItem, 'issueKey' | 'currentAssessment'>
+
 export type Decision = DecideOptions & {
-  item: ReviewQueueItem
+  item: Answered
   action: BeliefDecisionAction
 }
 
@@ -57,6 +60,9 @@ export function useDecide() {
         effectiveFrom,
         expectedRevision: item.currentAssessment.revision,
         ...(action === 'changed_on' ? { effectiveMode: 'rescheduled' } : {}),
+        // An edit from the field says the past was wrong; a new value on a
+        // question is the same claim.
+        ...(action === 'edit' ? { effectiveMode: 'correction' } : {}),
       }),
     onSuccess: (res) => {
       useReviewReceipts.setState(({ receipts }) => ({

@@ -892,7 +892,12 @@ test('the panel lists the types in order, with counts, the current one marked, a
     (row) => row.textContent,
   )
   expect(rows[0]).toBe('Avery QuinnYou')
-  expect(rows.slice(1, 9).map((row) => row.replace(/\d+$/, ''))).toEqual([
+  // What waits for an answer and where Theorem reads from lead the records.
+  expect(rows.slice(1, 3).map((row) => row.replace(/\d+\+?$/, ''))).toEqual([
+    'Review',
+    'Sources',
+  ])
+  expect(rows.slice(3).map((row) => row.replace(/\d+$/, ''))).toEqual([
     'People',
     'Organizations',
     'Relationships',
@@ -901,11 +906,6 @@ test('the panel lists the types in order, with counts, the current one marked, a
     'Interactions',
     'Goals',
     'Constraints',
-  ])
-  // The section ends with what waits for an answer and where Theorem reads from.
-  expect(rows.slice(9).map((row) => row.replace(/\d+\+?$/, ''))).toEqual([
-    'Review',
-    'Sources',
   ])
   await waitFor(() =>
     [...container.querySelectorAll('nav button')].some(

@@ -1,10 +1,19 @@
 // SOURCING: the CRM's record Timeline over the change log Theorem keeps for every record (recordChanges), with SPEC §4.2 belief activity (Learned, Challenged, Corrected, No longer applies, Used; grouped by belief) in the same list and the same filter; @tanstack/react-query; the ported Twenty Tag; app Button
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Layers } from 'lucide-react'
+import { ListFilter } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ObjectType } from '@/components/records/contract'
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { queryBeliefs } from '@/lib/theorem/memory'
@@ -15,6 +24,7 @@ import {
   ACTIVITY_CATEGORY_LABELS,
   filterAndGroupActivity,
   formatBeliefValue,
+  formatDay,
 } from './belief-model'
 import { predicateWords } from './belief-panel'
 import { useCrmScope } from './context'
@@ -128,7 +138,7 @@ function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
           </span>
           {entry.validFrom && (
             <span className="text-xs text-ink-muted tabular-nums">
-              Applies from {entry.validFrom}
+              Applies from {formatDay(entry.validFrom)}
             </span>
           )}
         </div>
@@ -140,8 +150,10 @@ function ActivityItem({ entry }: { entry: BeliefActivityEntry }) {
           </p>
         )}
         <p className="text-xs leading-5 text-ink-muted tabular-nums">
-          {entry.occurredAt ? `Occurred ${entry.occurredAt} · ` : ''}
-          Recorded {entry.recordedAt}
+          {entry.occurredAt
+            ? `Occurred ${formatDay(entry.occurredAt)} · `
+            : ''}
+          Recorded {WHEN.format(time(entry.recordedAt))}
         </p>
         <StaleDrafts draftIds={entry.staleDraftIds} />
         <Button size="xs" variant="ghost" onClick={() => openBelief(entry.issueKey)}>
@@ -237,34 +249,38 @@ export function RecordTimeline({
   return (
     <div className="flex flex-col">
       {served && (
-        <div className="flex flex-wrap items-center gap-1 border-b border-separator px-3 py-1.5">
-          <div
-            role="group"
-            aria-label="Filter the timeline"
-            className="flex flex-wrap gap-1"
-          >
-            {FILTERS.map((item) => (
-              <Button
-                key={item}
-                size="xs"
-                variant={filter === item ? 'secondary' : 'ghost'}
-                aria-pressed={filter === item}
-                onClick={() => setFilter(item)}
+        <div className="flex items-center justify-end border-b border-separator px-3 py-1">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label="Filter the timeline"
+                >
+                  <ListFilter aria-hidden />
+                  {filter === 'all' ? 'Filter' : filterLabel(filter)}
+                  {byBelief ? ', by belief' : ''}
+                </Button>
+              }
+            />
+            <MenuPopup align="end">
+              <MenuRadioGroup
+                value={filter}
+                onValueChange={(next) => setFilter(next as Filter)}
               >
-                {filterLabel(item)}
-              </Button>
-            ))}
-          </div>
-          <span className="flex-1" />
-          <Button
-            size="xs"
-            variant={byBelief ? 'secondary' : 'ghost'}
-            aria-pressed={byBelief}
-            onClick={() => setByBelief((prev) => !prev)}
-          >
-            <Layers aria-hidden />
-            Group by belief
-          </Button>
+                {FILTERS.map((item) => (
+                  <MenuRadioItem key={item} value={item}>
+                    {filterLabel(item)}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuCheckboxItem checked={byBelief} onCheckedChange={setByBelief}>
+                Group by belief
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
         </div>
       )}
       {loading && (

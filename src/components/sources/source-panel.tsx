@@ -18,7 +18,8 @@ import {
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useMemoryNavigate } from '@/components/crm/navigation'
-import { FieldRows, SidePanel } from '@/components/crm/side-panel'
+import { SidePanel } from '@/components/crm/side-panel'
+import { DetailsRow } from '@/components/crm/twenty/details-row'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import type {
@@ -173,48 +174,38 @@ function SourceBody({
   return (
     <div className="flex flex-col gap-3 px-4 py-4 text-[13px]">
       <h2 className="text-base font-medium text-ink">{label}</h2>
-      <FieldRows
-        rows={[
-          { label: 'Account', icon: AtSign, value: source.accountRef },
-          {
-            label: 'Status',
-            icon: CircleDot,
-            value: <SourceStatusTag status={source.status} />,
-          },
-          {
-            label: 'Read on',
-            icon: Cpu,
-            value: describeLocation(source.processingLocation),
-          },
-          {
-            label: 'Last check',
-            icon: Calendar,
-            value: (
-              <span className="tabular-nums">
-                {source.lastSuccessAt ?? 'Not yet checked'}
-                {offline ? ' (offline — last known coverage)' : ''}
-              </span>
-            ),
-          },
-          ...(latest
-            ? [
-                {
-                  label: 'Covered',
-                  icon: Calendar,
-                  value: `${latest.start} – ${latest.end}`,
-                },
-              ]
-            : []),
-          ...(source.nextCheckAt
-            ? [{ label: 'Next check', icon: Calendar, value: source.nextCheckAt }]
-            : []),
-          ...formatStageCounts(source.counts).map((stage) => ({
-            label: stage.label,
-            icon: Database,
-            value: <span className="tabular-nums">{stage.value}</span>,
-          })),
-        ]}
-      />
+      <dl className="flex flex-col">
+        <DetailsRow label="Account" startIcon={<AtSign />}>
+          {source.accountRef}
+        </DetailsRow>
+        <DetailsRow label="Status" startIcon={<CircleDot />}>
+          <SourceStatusTag status={source.status} />
+        </DetailsRow>
+        <DetailsRow label="Read on" startIcon={<Cpu />}>
+          {describeLocation(source.processingLocation)}
+        </DetailsRow>
+        <DetailsRow label="Last check" startIcon={<Calendar />}>
+          <span className="tabular-nums">
+            {source.lastSuccessAt ?? 'Not yet checked'}
+            {offline ? ' (offline — last known coverage)' : ''}
+          </span>
+        </DetailsRow>
+        {latest && (
+          <DetailsRow label="Covered" startIcon={<Calendar />}>
+            {latest.start} – {latest.end}
+          </DetailsRow>
+        )}
+        {source.nextCheckAt && (
+          <DetailsRow label="Next check" startIcon={<Calendar />}>
+            {source.nextCheckAt}
+          </DetailsRow>
+        )}
+        {formatStageCounts(source.counts).map((stage) => (
+          <DetailsRow key={stage.key} label={stage.label} startIcon={<Database />}>
+            <span className="tabular-nums">{stage.value}</span>
+          </DetailsRow>
+        ))}
+      </dl>
 
       <SourceErrorList
         errors={source.actionableErrors}

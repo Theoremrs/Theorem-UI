@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { listReviews } from '@/lib/theorem/memory'
 import type { ReviewQueueItem } from '@/lib/theorem/memory'
 import { describeDecisionError } from './belief-model'
-import { EpistemicStatusBadge } from './belief-inspector'
+import { EpistemicStatusBadge } from './belief-status'
 import { useCrmPanelItem, useMemoryNavigate } from './navigation'
 import {
   DecisionError,

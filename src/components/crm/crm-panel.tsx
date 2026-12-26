@@ -50,7 +50,6 @@ export function RecordsSection() {
     <CrmNavigationBoundary>
       <Me />
       <Types />
-      <MemoryRows />
     </CrmNavigationBoundary>
   )
 }
@@ -173,6 +172,7 @@ function Types() {
     return (
       <>
         <Heading>Records</Heading>
+        <MemoryRows />
         <button
           type="button"
           className={ROW}
@@ -192,6 +192,7 @@ function Types() {
   return (
     <>
       <Heading>Records</Heading>
+      <MemoryRows />
       {types.map((type) => (
         <TypeRow
           key={type.object_type_id}

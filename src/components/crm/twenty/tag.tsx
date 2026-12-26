@@ -1,6 +1,6 @@
 // SOURCING: Twenty UI's Tag primitive (packages/twenty-ui/src/primitives/data-display/Tag, MIT), ported: its box (20 px high, 0 8 px padding, 4 px radius, 4 px gap), its soft, outline, ghost and solid variants, the start icon and truncation, re-expressed with Tailwind classes. Twenty's named tag colours become Theorem's tones, picked by the caller.
 //
-// Ported from twenty-ui at commit 26fa97ebc8a5773e842ba0d2f01e0b24bed6e7d0.
+// Ported from twenty-ui at commit f0215aa82385773aac1f1de9bf6d0565d2572192.
 // Copyright (c) 2023-present Twenty.com, PBC. MIT License; the full text is
 // in ./LICENSE-twenty.md.
 import type { ReactNode } from 'react'

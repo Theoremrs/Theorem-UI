@@ -385,3 +385,61 @@ export function describeCutoff(validOn: string, knownAt: string): string {
   if (knownAt) parts.push(`As known on ${new Date(knownAt).toLocaleString()}`)
   return parts.join(' · ')
 }
+
+const DAY = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+/** A server date or time in words; what cannot be read as one is kept as sent. */
+export function formatDay(value: string): string {
+  const at = Date.parse(value)
+  return Number.isNaN(at) ? value : DAY.format(at)
+}
+
+/**
+ * What is said beside a field whose value Theorem is not sure of. A value the
+ * person stated or confirmed, and nothing has overtaken, says nothing.
+ */
+export function fieldMark(assessment: BeliefAssessmentView): string | null {
+  const since = formatDay(assessment.dates.lastChangedAt)
+  if (assessment.crmFieldRef?.stale) return `Out of date since ${since}`
+  switch (assessment.epistemicBadge) {
+    case 'you_told_me':
+    case 'you_confirmed':
+      return null
+    case 'tentative':
+      return 'Inferred'
+    case 'no_longer_supported':
+      return `Out of date since ${since}`
+    default:
+      return EPISTEMIC_BADGE_META[assessment.epistemicBadge].label
+  }
+}
+
+const SOURCE_KINDS: Record<string, string> = {
+  chat: 'a chat',
+  note: 'your note',
+  mail: 'an email',
+  draft: 'a draft',
+  session: 'a coding session',
+}
+
+/** One sentence saying where the value came from. */
+export function sourceSentence(assessment: BeliefAssessmentView): string {
+  const premise = assessment.justifications[0]?.premises[0]
+  if (!premise) return assessment.strength.summary
+  const ref = premise.sourceRef
+  const known = SOURCE_KINDS[ref.split(':')[0]!]
+  // A reference a server already put in words is used as it is.
+  const named = known ?? (ref.includes(' ') ? ref : 'a source')
+  const on =
+    premise.occurredAt && !named.includes(' on ')
+      ? ` on ${formatDay(premise.occurredAt)}`
+      : ''
+  const by =
+    premise.speaker && known !== 'your note' ? `, said by ${premise.speaker}` : ''
+  return `From ${named}${on}${by}.`
+}

@@ -1,6 +1,6 @@
 // SOURCING: Twenty UI's Checkbox primitive (packages/twenty-ui/src/primitives/input/Checkbox, MIT), ported: the small size's 12 px box with a 1 px border and 4 px radius, the "hoverable" padding that widens the target round it (5 px, so 22 px in all), the filled box when checked or indeterminate, and the disabled look; over Base UI's Checkbox, as Twenty's is, with Theorem's focus colour standing in for Twenty's accent blue.
 //
-// Ported from twenty-ui at commit 26fa97ebc8a5773e842ba0d2f01e0b24bed6e7d0.
+// Ported from twenty-ui at commit f0215aa82385773aac1f1de9bf6d0565d2572192.
 // Copyright (c) 2023-present Twenty.com, PBC. MIT License; the full text is
 // in ./LICENSE-twenty.md.
 import { Checkbox as CheckboxPrimitive } from '@base-ui/react/checkbox'

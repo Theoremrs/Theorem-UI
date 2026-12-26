@@ -1,0 +1,254 @@
+// SOURCING: SPEC §4, §6.1, §10 the panel's Why, History and Used in: what a belief rests on, what it was, and what used it; @tanstack/react-query over lib/theorem/memory; the ported Twenty Tag and SkeletonLine
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { describeError } from '@/lib/theorem/client'
+import { getBeliefHistory } from '@/lib/theorem/memory'
+import type {
+  BeliefActivityEntry,
+  BeliefAssessmentView,
+  BeliefContradiction,
+  BeliefHistoryParams,
+  BeliefJustification,
+  BeliefUse,
+} from '@/lib/theorem/memory'
+import { extractBeliefDates, formatBeliefValue, formatDay } from './belief-model'
+import { EpistemicStatusBadge } from './belief-status'
+import { DocumentLink } from './made-links'
+import { DetailsRow } from './twenty/details-row'
+import { SkeletonLine } from './twenty/skeleton-line'
+import { Tag } from './twenty/tag'
+
+const JUSTIFICATION_WORDS: Record<BeliefJustification['status'], string> = {
+  active: 'Holds',
+  undercut: 'Undercut',
+  missing_premise: 'Missing a premise',
+}
+
+const CONTRADICTION_WORDS: Record<BeliefContradiction['kind'], string> = {
+  contradicts: 'Contradicts',
+  undercuts: 'Undercuts',
+  tension: 'In tension',
+}
+
+const USE_WORDS: Record<BeliefUse['targetKind'], string> = {
+  draft: 'Draft',
+  response: 'Response',
+  task: 'Task',
+  procedure: 'Procedure',
+  tool: 'Tool',
+}
+
+export function WhyPanel({ assessment }: { assessment: BeliefAssessmentView }) {
+  const [expanded, setExpanded] = useState(false)
+  const visibleJustifications: readonly BeliefJustification[] = expanded
+    ? assessment.justifications
+    : assessment.justifications.slice(0, 1)
+
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      {visibleJustifications.map((just) => (
+        <div
+          key={just.id}
+          className="flex flex-col gap-1.5 border-b border-separator pb-2.5"
+        >
+          <span className="self-start">
+            <Tag tone={just.status === 'active' ? 'teal' : 'ochre'}>
+              {JUSTIFICATION_WORDS[just.status]}
+            </Tag>
+          </span>
+          <ul className="flex flex-col gap-1.5">
+            {just.premises.map((p) => (
+              <li
+                key={p.evidenceId}
+                className="border-s-2 border-separator ps-2 text-ink-muted"
+              >
+                {p.quote && <p className="text-ink">“{p.quote}”</p>}
+                <p>
+                  {p.speaker} · {p.sourceRef}
+                  {p.occurredAt ? ` · ${formatDay(p.occurredAt)}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+
+      {assessment.contradictions.length > 0 && (
+        <div>
+          <p className="font-medium text-ochre-ink">
+            Contradictions & undercutters
+          </p>
+          <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
+            {assessment.contradictions.map((c) => (
+              <li key={c.evidenceId}>
+                {CONTRADICTION_WORDS[c.kind]}: {c.summary}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {assessment.justifications.length > 1 && (
+        <Button
+          size="xs"
+          variant="ghost"
+          className="self-start"
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {expanded
+            ? 'Show shortest sufficient explanation'
+            : `Show all ${assessment.justifications.length} justification paths`}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
+  if (!uses.length) {
+    return (
+      <p className="text-xs text-ink-muted">
+        No recorded drafts, responses, or actions have used this belief yet.
+      </p>
+    )
+  }
+  return (
+    <ul className="flex flex-col gap-2 text-xs">
+      {uses.map((use) => (
+        <li
+          key={use.useId}
+          className="flex flex-col gap-1 border-b border-separator pb-2 last:border-b-0"
+        >
+          <div className="flex items-center justify-between gap-2">
+            {use.targetKind === 'draft' ? (
+              <DocumentLink
+                documentId={use.targetId}
+                className="font-medium text-ink underline underline-offset-2"
+              >
+                Open draft
+              </DocumentLink>
+            ) : (
+              <span className="font-medium text-ink">
+                {USE_WORDS[use.targetKind]}
+              </span>
+            )}
+            {use.stale && (
+              <Tag tone="ochre">Stale · used an earlier version</Tag>
+            )}
+          </div>
+          <p className="text-ink-muted">{use.summary}</p>
+          <span className="text-[11px] text-ink-faint tabular-nums">
+            Used {formatDay(use.usedAt)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function ReceiptLine({ receipt }: { receipt: BeliefActivityEntry }) {
+  const changed =
+    receipt.priorValue !== undefined || receipt.nextValue !== undefined
+  return (
+    <li className="flex flex-col gap-0.5 border-b border-separator pb-2 last:border-b-0">
+      <span className="font-medium text-ink">{receipt.summary}</span>
+      {changed && (
+        <span className="text-ink-muted">
+          {formatBeliefValue(receipt.priorValue)} →{' '}
+          {formatBeliefValue(receipt.nextValue)}
+        </span>
+      )}
+      <span className="text-[11px] text-ink-faint tabular-nums">
+        {formatDay(receipt.recordedAt)}
+      </span>
+    </li>
+  )
+}
+
+export function HistoryPanel({
+  issueKey,
+  cutoff,
+}: {
+  issueKey: string
+  cutoff: BeliefHistoryParams
+}) {
+  const historyQuery = useQuery({
+    queryKey: ['theorem', 'memory', 'belief-history', issueKey, cutoff],
+    queryFn: () => getBeliefHistory(issueKey, cutoff),
+    retry: false,
+  })
+  if (historyQuery.isPending)
+    return <SkeletonLine label="Loading belief history" />
+  if (historyQuery.error) {
+    return (
+      <p role="alert" className="text-xs text-error-ink">
+        Could not load belief history: {describeError(historyQuery.error)}
+      </p>
+    )
+  }
+  const { episodes, receipts } = historyQuery.data
+  if (!episodes.length && !receipts.length) {
+    return (
+      <p className="text-xs text-ink-muted">
+        No prior belief episodes recorded.
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      <ol className="flex flex-col gap-2">
+        {episodes.map((ep) => (
+          <li
+            key={ep.assessmentId}
+            className="flex flex-col gap-1 border-b border-separator pb-2"
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-ink">{ep.displayValue}</span>
+              <EpistemicStatusBadge badge={ep.epistemicBadge} />
+            </div>
+            <p className="text-ink-muted tabular-nums">
+              Applies from{' '}
+              {ep.dates.validFrom ? formatDay(ep.dates.validFrom) : 'unknown'} ·
+              Last changed {formatDay(ep.dates.lastChangedAt)}
+            </p>
+          </li>
+        ))}
+      </ol>
+      {receipts.length > 0 && (
+        <ol className="flex flex-col gap-2">
+          {receipts.map((receipt) => (
+            <ReceiptLine key={receipt.receiptId} receipt={receipt} />
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+
+/** The dates a belief has been through, each under its own name. */
+export function DateRows({
+  assessment,
+}: {
+  assessment: BeliefAssessmentView
+}) {
+  const dates = extractBeliefDates(assessment.dates)
+  const rows = [
+    ...dates.rows,
+    ...(dates.reportedFormedAt
+      ? [{ label: 'Reported formed', value: dates.reportedFormedAt }]
+      : []),
+  ]
+  return (
+    <dl className="flex flex-col">
+      {rows.map((row) => (
+        <DetailsRow key={row.label} label={row.label}>
+          <span className="tabular-nums">
+            {row.value.split(' to ').map(formatDay).join(' to ')}
+          </span>
+        </DetailsRow>
+      ))}
+    </dl>
+  )
+}

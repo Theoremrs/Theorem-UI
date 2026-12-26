@@ -23,7 +23,6 @@ import {
   formatConfidenceDisplay,
   formatStaleDraftAlert,
 } from './belief-model'
-import { BeliefInspector } from './belief-inspector'
 import { ForkCompare } from './fork-compare'
 import { BeliefChangePart } from './belief-change-part'
 import { decodeManifestPart } from './manifest'
@@ -32,6 +31,7 @@ import {
   MemoryIndex,
   mountWithRouter,
   sampleAssessment,
+  stubTheorem,
 } from './memory-test-kit'
 
 /** Opens the question beside the table, where every way to answer it is. */
@@ -235,65 +235,18 @@ test('manifest, proposal, and belief_change decoders parse extended Memory & Dis
   expect(change?.staleDraftIds).toEqual(['draft:noor-1'])
 })
 
-test('BeliefInspector renders 5 tabs, two-time controls, reconstructed badge, and models-disabled notice', async () => {
-  const seenUrls: URL[] = []
+test('a belief panel says when its analysis is waiting on a processor', async () => {
   useGenerativeModelsMode.getState().setDisabled(true)
   useGenerativeModelsMode.getState().notePending(['Open discovery synthesis'])
-  window.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(
-      input instanceof Request ? input.url : String(input),
-      'http://localhost:3000',
-    )
-    seenUrls.push(url)
-    if (url.pathname === '/api/memory/v1/beliefs') {
-      return Response.json({
-        beliefs: [sampleAssessment()],
-        activity: [],
-        queryMeta: {
-          validOn: url.searchParams.get('validOn') ?? undefined,
-          knownAt: url.searchParams.get('knownAt') ?? undefined,
-          branch: 'main',
-          policyEpoch: 3,
-        },
-      })
-    }
-    if (url.pathname.endsWith('/history')) {
-      return Response.json({
-        issueKey: 'issue:commitment:materials:due',
-        episodes: [sampleAssessment()],
-        receipts: [],
-      })
-    }
-    return Response.json({})
-  }) as typeof fetch
-
-  const { container } = await mountWithRouter(() => (
-    <BeliefInspector
-      recordId="commitment:materials"
-      field="due"
-      initialAssessment={sampleAssessment()}
-    />
-  ))
-  await waitFor(() => container.textContent.includes('What I think'))
-  expect(container.textContent).toContain('Why')
-  expect(container.textContent).toContain('History')
-  expect(container.textContent).toContain('What used this')
-  expect(container.textContent).toContain('Try without')
-  expect(container.textContent).toContain('You told me')
-  expect(container.textContent).toContain('Reconstructed')
-  expect(container.textContent).toContain('First-ever accepted')
-  expect(container.textContent).toContain('Awaiting processor')
-  expect(container.textContent).not.toContain('%')
-
-  // Open What used this tab -> shows stale draft alert.
-  const usedTab = [...container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('What used this'),
-  )!
-  await click(usedTab)
-  await waitFor(() =>
-    container.textContent.includes('Unsent draft to Noor used Wednesday'),
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/') ? sampleAssessment() : undefined,
   )
-  expect(container.textContent).toContain('Stale')
+  const { container } = await mountWithRouter(
+    () => <MemoryIndex />,
+    '/index?item=belief:issue%3Acommitment%3Amaterials%3Adue',
+  )
+  await waitFor(() => container.textContent.includes('Awaiting processor'))
+  expect(container.textContent).not.toContain('%')
 })
 
 test('ReviewQueue submits review action with separate personalization checkbox and runs open Discovery query', async () => {
@@ -497,61 +450,8 @@ test('BeliefChangePart renders stale draft alert and dates', async () => {
   expect(container.textContent).toContain('2026-11-23')
 })
 
-test('M03: BeliefInspector shows Unknown on empty two-time cutoff, HistoryPanel shows errors, and BeliefChangePart inspects/links', async () => {
-  window.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(
-      input instanceof Request ? input.url : String(input),
-      'http://localhost:3000',
-    )
-    if (url.pathname === '/api/memory/v1/beliefs') {
-      // Cutoff Nov 24 returns empty beliefs -> must show Unknown, NOT fall back to initialAssessment!
-      if (url.searchParams.get('knownAt') === '2026-11-24T12:00:00Z') {
-        return Response.json({
-          beliefs: [],
-          activity: [],
-          queryMeta: { branch: 'main', policyEpoch: 1 },
-        })
-      }
-      return Response.json({
-        beliefs: [sampleAssessment()],
-        activity: [],
-        queryMeta: { branch: 'main', policyEpoch: 1 },
-      })
-    }
-    if (url.pathname.endsWith('/history')) {
-      return Response.json({ title: 'History store unavailable' }, { status: 503 })
-    }
-    return Response.json({})
-  }) as typeof fetch
-
-  const { container } = await mountWithRouter(() => (
-    <BeliefInspector
-      recordId="commitment:materials"
-      field="due"
-      initialAssessment={sampleAssessment()}
-      defaultKnownAt="2026-11-24T12:00:00Z"
-    />
-  ))
-  await waitFor(() => container.textContent.includes('Unknown'))
-  expect(container.textContent).not.toContain('Friday, Dec 4')
-
-  await cleanup()
-  const errView = await mountWithRouter(() => (
-    <BeliefInspector
-      recordId="commitment:materials"
-      field="due"
-      initialAssessment={sampleAssessment()}
-    />
-  ))
-  const histTab = [...errView.container.querySelectorAll('button')].find((b) =>
-    b.textContent?.includes('History'),
-  )!
-  await click(histTab)
-  await waitFor(() =>
-    errView.container.textContent.includes('History store unavailable'),
-  )
-
-  await cleanup()
+test('BeliefChangePart opens the belief and links the record', async () => {
+  window.fetch = (async () => Response.json({})) as unknown as typeof fetch
   const partView = await mountWithRouter(() => (
     <BeliefChangePart
       {...({
