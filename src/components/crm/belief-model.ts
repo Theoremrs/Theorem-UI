@@ -1,4 +1,6 @@
 // SOURCING: SPEC-THEOREM-MEMORY-AND-DISCOVERY-1.0 §4, §6, §9 & api-contract.md §1, §3, §4 — pure domain presentation models for epistemic badges, calibration-only percentages, seven distinct dates, activity feed filtering/grouping, forget truthfulness, and fork isolation
+import { TheoremError } from '@theoremharness/sdk'
+import { describeError } from '@/lib/theorem/client'
 import type {
   ActivityCategory,
   BeliefActivityEntry,
@@ -322,4 +324,49 @@ export function decodeBeliefChangePart(
     affectedCount:
       typeof raw.affectedCount === 'number' ? raw.affectedCount : 0,
   }
+}
+
+/** A belief value as a person reads it. */
+export function formatBeliefValue(value: unknown): string {
+  if (value === null || value === undefined) return 'nothing'
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/** The answer to a refused decision, in words a person would use. */
+export function describeDecisionError(error: unknown): string {
+  if (error instanceof TheoremError && error.statusCode === 409) {
+    return 'This changed since you opened it. Close it, open it again and try again.'
+  }
+  return describeError(error)
+}
+
+/** What a draft count means after a decision. */
+export function describeDraftsAffected(draftCount: number): string {
+  if (draftCount === 0) return 'Saved.'
+  return draftCount === 1
+    ? 'Saved. 1 unsent draft used the old value.'
+    : `Saved. ${draftCount} unsent drafts used the old value.`
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** An ISO timestamp as the value of a datetime-local input, in the person's time zone. */
+export function isoToLocalInput(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** The value of a datetime-local input as an ISO timestamp; empty when it is not a time. */
+export function localInputToIso(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
+}
+
+/** Names the time the inspector is showing, so a past answer is never mistaken for today's. */
+export function describeCutoff(validOn: string, knownAt: string): string {
+  const parts: string[] = []
+  if (validOn) parts.push(`Applying on ${validOn}`)
+  if (knownAt) parts.push(`As known on ${new Date(knownAt).toLocaleString()}`)
+  return parts.join(' · ')
 }

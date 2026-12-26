@@ -5,18 +5,9 @@ import {
   expect,
   test,
 } from 'bun:test'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from '@tanstack/react-router'
-import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { cleanup, click, waitFor } from '../../../test/blocks/render'
 import type {
   BeliefActivityEntry,
-  BeliefAssessmentView,
   MemoryForkCompareResponse,
   MemoryForkView,
   ReviewQueueItem,
@@ -38,6 +29,7 @@ import { ForkCompare } from './fork-compare'
 import { BeliefChangePart } from './belief-change-part'
 import { decodeManifestPart } from './manifest'
 import { decodeProposal } from './proposal'
+import { mountWithRouter, sampleAssessment } from './memory-test-kit'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -52,106 +44,6 @@ afterEach(async () => {
   useGenerativeModelsMode.setState({ disabled: false })
   useActiveMemoryFork.setState({ byThread: {}, defaultFork: null })
 })
-
-const sampleAssessment = (
-  over: Partial<BeliefAssessmentView> = {},
-): BeliefAssessmentView => ({
-  issueKey: 'issue:commitment:materials:due',
-  revision: 7,
-  assessmentId: 'assess:2',
-  claimId: 'claim:friday',
-  holder: 'theorem',
-  subjectId: 'commitment:materials',
-  predicate: 'due',
-  value: 'Friday, Dec 4',
-  displayValue: 'Friday, Dec 4',
-  scope: 'workshop',
-  branch: 'main',
-  epistemicBadge: 'you_told_me',
-  dates: {
-    occurredAt: '2026-11-27',
-    firstProposedAt: '2026-11-25',
-    acceptedAt: '2026-11-27',
-    firstEverAcceptedAt: '2026-11-26',
-    validFrom: '2026-11-23',
-    validTo: null,
-    lastChangedAt: '2026-11-27T14:00:00Z',
-    reconstructedAt: '2026-12-24T10:00:00Z',
-    usedAt: '2026-11-26T16:00:00Z',
-  },
-  calibration: null,
-  strength: {
-    level: 'strong',
-    independentSources: 2,
-    counterexamples: 0,
-    summary: 'Direct statement E2 supersedes note E1.',
-  },
-  crmFieldRef: {
-    recordId: 'commitment:materials',
-    objectType: 'Commitment',
-    field: 'due',
-    revision: 2,
-    stale: false,
-  },
-  justifications: [
-    {
-      id: 'just:e2',
-      ruleId: 'direct_statement.v1',
-      status: 'active',
-      premises: [
-        {
-          evidenceId: 'E2',
-          originFamily: 'fam:e2',
-          sourceRef: 'chat:nov27',
-          quote: 'I promised Noor the workshop materials list for Friday, Dec 4.',
-          speaker: 'Avery',
-          occurredAt: '2026-11-27',
-        },
-      ],
-    },
-  ],
-  contradictions: [
-    {
-      evidenceId: 'E1',
-      kind: 'contradicts',
-      summary: 'Earlier note E1 said Wednesday, Dec 2.',
-    },
-  ],
-  uses: [
-    {
-      useId: 'use:draft-1',
-      targetKind: 'draft',
-      targetId: 'draft:noor-1',
-      usedAt: '2026-11-26T16:00:00Z',
-      revisionUsed: 1,
-      stale: true,
-      summary: 'Unsent draft to Noor used Wednesday (revision 1).',
-    },
-  ],
-  ...over,
-})
-
-async function mountWithRouter(node: () => React.ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
-  const root = createRootRoute({ component: () => <>{node()}</> })
-  const indexRoute = createRoute({
-    getParentRoute: () => root,
-    path: '/index',
-    component: () => null,
-  })
-  const router = createRouter({
-    routeTree: root.addChildren([indexRoute]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  })
-  await router.load()
-  return render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
-}
 
 test('belief-model enforces epistemic badges, calibration-only percentages, date separation, and activity grouping', () => {
   expect(Object.keys(EPISTEMIC_BADGE_META)).toHaveLength(8)

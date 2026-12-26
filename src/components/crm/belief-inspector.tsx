@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { getBeliefHistory, queryBeliefs } from '@/lib/theorem/memory'
 import type {
+  BeliefActivityEntry,
   BeliefAssessmentView,
+  BeliefHistoryParams,
   BeliefJustification,
   BeliefUse,
   EpistemicBadge,
@@ -28,10 +30,15 @@ import {
   pendingProcessorAnalyses,
   useGenerativeModelsMode,
 } from '@/lib/theorem/memory-session'
+import { BeliefDecisionForm } from './belief-decision-form'
 import {
   EPISTEMIC_BADGE_META,
+  describeCutoff,
   extractBeliefDates,
+  formatBeliefValue,
   formatConfidenceDisplay,
+  isoToLocalInput,
+  localInputToIso,
 } from './belief-model'
 import type { EpistemicIconKind } from './belief-model'
 import { ForkCompare } from './fork-compare'
@@ -91,7 +98,13 @@ function ConfidenceSection({
   )
 }
 
-function WhatIThinkPanel({ assessment }: { assessment: BeliefAssessmentView }) {
+function WhatIThinkPanel({
+  assessment,
+  canDecide,
+}: {
+  assessment: BeliefAssessmentView
+  canDecide: boolean
+}) {
   const dates = extractBeliefDates(assessment.dates)
   return (
     <div className="flex flex-col gap-2.5 text-xs">
@@ -128,6 +141,8 @@ function WhatIThinkPanel({ assessment }: { assessment: BeliefAssessmentView }) {
           </div>
         )}
       </dl>
+
+      {canDecide && <BeliefDecisionForm assessment={assessment} />}
     </div>
   )
 }
@@ -237,10 +252,35 @@ function UsesPanel({ uses }: { uses: readonly BeliefUse[] }) {
   )
 }
 
-function HistoryPanel({ issueKey }: { issueKey: string }) {
+function ReceiptLine({ receipt }: { receipt: BeliefActivityEntry }) {
+  const changed =
+    receipt.priorValue !== undefined || receipt.nextValue !== undefined
+  return (
+    <li className="flex flex-col gap-0.5 rounded-md border border-separator bg-background p-2.5">
+      <span className="font-medium text-ink">{receipt.summary}</span>
+      {changed && (
+        <span className="text-ink-muted">
+          {formatBeliefValue(receipt.priorValue)} →{' '}
+          {formatBeliefValue(receipt.nextValue)}
+        </span>
+      )}
+      <span className="text-[11px] text-ink-faint tabular-nums">
+        {receipt.recordedAt}
+      </span>
+    </li>
+  )
+}
+
+function HistoryPanel({
+  issueKey,
+  cutoff,
+}: {
+  issueKey: string
+  cutoff: BeliefHistoryParams
+}) {
   const historyQuery = useQuery({
-    queryKey: ['theorem', 'memory', 'belief-history', issueKey],
-    queryFn: () => getBeliefHistory(issueKey),
+    queryKey: ['theorem', 'memory', 'belief-history', issueKey, cutoff],
+    queryFn: () => getBeliefHistory(issueKey, cutoff),
     retry: false,
   })
   if (historyQuery.isPending)
@@ -252,7 +292,8 @@ function HistoryPanel({ issueKey }: { issueKey: string }) {
       </p>
     )
   }
-  if (!historyQuery.data?.episodes.length) {
+  const { episodes, receipts } = historyQuery.data
+  if (!episodes.length && !receipts.length) {
     return (
       <p className="text-xs text-ink-muted">
         No prior belief episodes recorded.
@@ -260,23 +301,32 @@ function HistoryPanel({ issueKey }: { issueKey: string }) {
     )
   }
   return (
-    <ol className="flex flex-col gap-2 text-xs">
-      {historyQuery.data.episodes.map((ep) => (
-        <li
-          key={ep.assessmentId}
-          className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
-        >
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-ink">{ep.displayValue}</span>
-            <EpistemicStatusBadge badge={ep.epistemicBadge} />
-          </div>
-          <p className="text-ink-muted tabular-nums">
-            Applies from {ep.dates.validFrom ?? 'unknown'} · Last changed{' '}
-            {ep.dates.lastChangedAt}
-          </p>
-        </li>
-      ))}
-    </ol>
+    <div className="flex flex-col gap-2 text-xs">
+      <ol className="flex flex-col gap-2">
+        {episodes.map((ep) => (
+          <li
+            key={ep.assessmentId}
+            className="flex flex-col gap-1 rounded-md border border-separator bg-background p-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-ink">{ep.displayValue}</span>
+              <EpistemicStatusBadge badge={ep.epistemicBadge} />
+            </div>
+            <p className="text-ink-muted tabular-nums">
+              Applies from {ep.dates.validFrom ?? 'unknown'} · Last changed{' '}
+              {ep.dates.lastChangedAt}
+            </p>
+          </li>
+        ))}
+      </ol>
+      {receipts.length > 0 && (
+        <ol className="flex flex-col gap-2">
+          {receipts.map((receipt) => (
+            <ReceiptLine key={receipt.receiptId} receipt={receipt} />
+          ))}
+        </ol>
+      )}
+    </div>
   )
 }
 
@@ -300,7 +350,7 @@ function TwoTimeControls({
         </span>
         <Input
           size="sm"
-          placeholder="YYYY-MM-DD"
+          type="date"
           aria-label="Applies on"
           className="w-36"
           value={validOn}
@@ -314,11 +364,11 @@ function TwoTimeControls({
         </span>
         <Input
           size="sm"
-          placeholder="ISO timestamp"
+          type="datetime-local"
           aria-label="Known as of"
-          className="w-44"
-          value={knownAt}
-          onChange={(e) => onKnownAtChange(e.target.value)}
+          className="w-48"
+          value={isoToLocalInput(knownAt)}
+          onChange={(e) => onKnownAtChange(localInputToIso(e.target.value))}
         />
       </label>
       {(validOn || knownAt) && (
@@ -339,11 +389,14 @@ function TwoTimeControls({
 
 function InspectorTabs({
   assessment,
+  cutoff,
   activeThreadKey,
 }: {
   assessment: BeliefAssessmentView
+  cutoff: BeliefHistoryParams
   activeThreadKey?: string
 }) {
+  const canDecide = !cutoff.validOn && !cutoff.knownAt
   return (
     <Tabs defaultValue="think" className="gap-2.5">
       <TabsList variant="underline">
@@ -354,13 +407,13 @@ function InspectorTabs({
         <TabsTab value="fork">Try without</TabsTab>
       </TabsList>
       <TabsPanel value="think">
-        <WhatIThinkPanel assessment={assessment} />
+        <WhatIThinkPanel assessment={assessment} canDecide={canDecide} />
       </TabsPanel>
       <TabsPanel value="why">
         <WhyPanel assessment={assessment} />
       </TabsPanel>
       <TabsPanel value="history">
-        <HistoryPanel issueKey={assessment.issueKey} />
+        <HistoryPanel issueKey={assessment.issueKey} cutoff={cutoff} />
       </TabsPanel>
       <TabsPanel value="used">
         <UsesPanel uses={assessment.uses} />
@@ -375,62 +428,90 @@ function InspectorTabs({
   )
 }
 
-function InspectorBody({
-  assessment,
-  isPending,
-  cutoffActive,
-  validOn,
-  knownAt,
-  activeThreadKey,
-}: {
-  assessment: BeliefAssessmentView | undefined
-  isPending: boolean
-  cutoffActive: boolean
-  validOn: string
-  knownAt: string
-  activeThreadKey?: string
-}) {
-  if (!assessment && cutoffActive && !isPending) {
-    return (
-      <div
-        role="status"
-        className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5 text-xs"
-      >
-        <div className="flex items-center gap-2">
-          <EpistemicStatusBadge badge="unknown" />
-          <span className="font-medium text-ink">
-            Unknown at the selected time cutoff
-          </span>
-        </div>
-        <p className="text-ink-muted">
-          No eligible belief existed
-          {validOn ? ` applying on ${validOn}` : ''}
-          {knownAt ? ` known as of ${knownAt}` : ''}.
-        </p>
-      </div>
-    )
+/** What the inspector can honestly show: a cutoff answer is never replaced by today's belief. */
+type InspectorView =
+  | { kind: 'loading' }
+  | { kind: 'failed'; error: unknown }
+  | { kind: 'unknown' }
+  | { kind: 'none' }
+  | { kind: 'belief'; assessment: BeliefAssessmentView }
+
+function resolveInspectorView(
+  cutoffActive: boolean,
+  query: {
+    isPending: boolean
+    error: unknown
+    data: { beliefs: BeliefAssessmentView[] } | undefined
+  },
+  initial: BeliefAssessmentView | undefined,
+): InspectorView {
+  if (query.error) return { kind: 'failed', error: query.error }
+  const queried = query.data?.beliefs[0]
+  if (cutoffActive) {
+    if (query.isPending) return { kind: 'loading' }
+    return queried ? { kind: 'belief', assessment: queried } : { kind: 'unknown' }
   }
-  if (!assessment) {
-    return (
-      <p className="text-xs text-ink-muted">
-        {isPending
-          ? 'Loading belief provenance…'
-          : 'No belief assessment recorded for this selection.'}
-      </p>
-    )
-  }
+  const assessment = queried ?? initial
+  if (assessment) return { kind: 'belief', assessment }
+  return query.isPending ? { kind: 'loading' } : { kind: 'none' }
+}
+
+function UnknownAtCutoff({ cutoff }: { cutoff: string }) {
   return (
-    <InspectorTabs assessment={assessment} activeThreadKey={activeThreadKey} />
+    <div
+      role="status"
+      className="flex flex-col gap-1.5 rounded-md border border-separator bg-background p-2.5 text-xs"
+    >
+      <div className="flex items-center gap-2">
+        <EpistemicStatusBadge badge="unknown" />
+        <span className="font-medium text-ink">
+          Unknown at the selected time cutoff
+        </span>
+      </div>
+      <p className="text-ink-muted">No eligible belief existed. {cutoff}</p>
+    </div>
   )
 }
 
-function resolveInspectorAssessment(
-  cutoffActive: boolean,
-  isSuccess: boolean,
-  queried: BeliefAssessmentView | undefined,
-  initial: BeliefAssessmentView | undefined,
-): BeliefAssessmentView | undefined {
-  return cutoffActive && isSuccess ? queried : (queried ?? initial)
+function InspectorBody({
+  view,
+  cutoff,
+  activeThreadKey,
+}: {
+  view: InspectorView
+  cutoff: BeliefHistoryParams
+  activeThreadKey?: string
+}) {
+  switch (view.kind) {
+    case 'failed':
+      return (
+        <p role="alert" className="text-xs text-error-ink">
+          Could not load this belief: {describeError(view.error)}
+        </p>
+      )
+    case 'unknown':
+      return (
+        <UnknownAtCutoff
+          cutoff={describeCutoff(cutoff.validOn ?? '', cutoff.knownAt ?? '')}
+        />
+      )
+    case 'belief':
+      return (
+        <InspectorTabs
+          assessment={view.assessment}
+          cutoff={cutoff}
+          activeThreadKey={activeThreadKey}
+        />
+      )
+    default:
+      return (
+        <p className="text-xs text-ink-muted">
+          {view.kind === 'loading'
+            ? 'Loading belief provenance…'
+            : 'No belief assessment recorded for this selection.'}
+        </p>
+      )
+  }
 }
 
 export function BeliefInspector({
@@ -475,12 +556,11 @@ export function BeliefInspector({
     retry: false,
   })
 
-  const assessment = resolveInspectorAssessment(
-    cutoffActive,
-    beliefQuery.isSuccess,
-    beliefQuery.data?.beliefs[0],
-    initialAssessment,
-  )
+  const view = resolveInspectorView(cutoffActive, beliefQuery, initialAssessment)
+  const cutoff: BeliefHistoryParams = {
+    validOn: validOn || undefined,
+    knownAt: knownAt || undefined,
+  }
 
   return (
     <section
@@ -493,17 +573,19 @@ export function BeliefInspector({
         onValidOnChange={setValidOn}
         onKnownAtChange={setKnownAt}
       />
+      {cutoffActive && (
+        <p className="text-xs font-medium text-ink">
+          {describeCutoff(validOn, knownAt)}
+        </p>
+      )}
       {pendingAnalyses.length > 0 && (
         <p className="text-xs text-ochre-ink">
           Awaiting processor (models disabled): {pendingAnalyses.join(' · ')}
         </p>
       )}
       <InspectorBody
-        assessment={assessment}
-        isPending={beliefQuery.isPending}
-        cutoffActive={cutoffActive}
-        validOn={validOn}
-        knownAt={knownAt}
+        view={view}
+        cutoff={cutoff}
         activeThreadKey={activeThreadKey}
       />
     </section>
