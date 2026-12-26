@@ -169,6 +169,54 @@ async function renameNode(page, nodeLocator, newName) {
   await settle(page, 300)
 }
 
+/** Call the native `patch` tool (which uses tagged `{ result: 'patch' | 'run', ... }` answers). */
+async function callPatchTool(page, args) {
+  return page.evaluate(async (body) => {
+    const boot = await (await fetch('/api/chat/v1/bootstrap')).json()
+    const call = async (tool, payload) => {
+      const answer = await fetch(`/api/environment/v1/tools/${tool}/call`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': boot.csrfToken,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        body: JSON.stringify(payload),
+      })
+      const json = await answer.json()
+      return json?.result ?? json?.structuredContent ?? json
+    }
+    let result = await call('patch', body)
+    if (result?.spilled && result?.fetch_handle) {
+      let text = ''
+      for (let offset = 0; offset !== null && offset !== undefined; ) {
+        const part = await call('tool_result_fetch', {
+          fetch_handle: result.fetch_handle,
+          offset,
+        })
+        text += part.content ?? part.text ?? part.body ?? ''
+        offset = part.next_offset
+      }
+      result = JSON.parse(text)
+    }
+    return typeof result?.result === 'object' && result.result !== null
+      ? result.result
+      : result
+  }, args)
+}
+
+/** Poll `patch` `get` briefly until optimistic UI edits finish persisting on the server. */
+async function waitForPatch(page, patchId, predicate, timeoutMs = 8_000) {
+  const deadline = Date.now() + timeoutMs
+  let latest = null
+  while (Date.now() < deadline) {
+    latest = await callPatchTool(page, { action: 'get', patch_id: patchId })
+    if (predicate(latest)) return latest
+    await settle(page, 250)
+  }
+  return latest
+}
+
 /** Send a prompt in the real chat UI, wait for its `<ProgramRunCard>` and approve button. */
 async function askInChat(page, words) {
   const card = page.locator('[data-slot="program-run"]').last()
@@ -372,10 +420,11 @@ try {
   await settle(page, 800)
 
   // Assert exactly 2 wires in patch AND all 3 images exposed per-asset in ImageRoleEditor.
-  const patchAfterWire = await readTool(page, 'patch', {
-    action: 'get',
-    patch_id: patchId,
-  })
+  const patchAfterWire = await waitForPatch(
+    page,
+    patchId,
+    (res) => (res?.view?.patch?.wires?.length ?? 0) === 2,
+  )
   const wireCount = patchAfterWire?.view?.patch?.wires?.length ?? 0
   const roleEditor = editBlock.locator('[data-slot="image-role-editor"]')
   await roleEditor.waitFor({ timeout: 15_000 })
@@ -419,7 +468,10 @@ try {
         body: JSON.stringify(body),
       })
       const json = await res.json()
-      return json?.result?.result ?? json?.result ?? json
+      const inner = json?.result ?? json?.structuredContent ?? json
+      return typeof inner?.result === 'object' && inner.result !== null
+        ? inner.result
+        : inner
     }
     const nodes = pView.patch.nodes
     const in1 = nodes.find((n) => n.label === 'Main outdoor photo')
@@ -499,7 +551,7 @@ try {
   const promotedText = await roleEditor
     .locator('[data-slot="image-role-item"][data-role="source"]')
     .innerText()
-  const patchAfterPromote = await readTool(page, 'patch', {
+  const patchAfterPromote = await callPatchTool(page, {
     action: 'get',
     patch_id: patchId,
   })
@@ -537,7 +589,7 @@ try {
   const excludedSection = roleEditor.locator('[data-slot="excluded-images"]')
   const excludedVisible = await excludedSection.isVisible()
   const excludedText = excludedVisible ? await excludedSection.innerText() : ''
-  const patchAfterRemove = await readTool(page, 'patch', {
+  const patchAfterRemove = await callPatchTool(page, {
     action: 'get',
     patch_id: patchId,
   })
@@ -547,8 +599,8 @@ try {
     activeAfterRemove === 2 &&
       wiresAfterRemove === 2 &&
       excludedVisible &&
-      /Excluded \(1\)/.test(excludedText) &&
-      /Restore/.test(excludedText),
+      /Excluded \(1\)/i.test(excludedText) &&
+      /Restore/i.test(excludedText),
     `active=${activeAfterRemove} wires=${wiresAfterRemove} excluded=${JSON.stringify(excludedText.replace(/\s+/g, ' '))}`,
   )
 
@@ -711,7 +763,7 @@ try {
   const batchReqs = provider.capturedRequests.slice(beforeBatchCount)
   const batchSingleTags = batchReqs.map((r) => identifyRequestImages(r))
   const batchUniqueFirsts = new Set(batchSingleTags.map((t) => t[0]))
-  const patchAfterBatch = await readTool(page, 'patch', {
+  const patchAfterBatch = await callPatchTool(page, {
     action: 'get',
     patch_id: patchId,
   })
@@ -971,7 +1023,7 @@ try {
   )
 
   // Tilted 3D whole-block wire drop: wire editBlock output onto compareBlock while [data-world="tilted"] is active.
-  const before3dPatch = await readTool(page, 'patch', {
+  const before3dPatch = await callPatchTool(page, {
     action: 'get',
     patch_id: patchId,
   })
@@ -983,7 +1035,7 @@ try {
   const flowEdit3d = page.locator(`.react-flow__node[data-id="${editNodeId}"]`)
   await flowEdit3d.hover()
   const editSourceHandle3d = flowEdit3d
-    .locator('.react-flow__handle.source')
+    .locator('.react-flow__handle.source[data-handleid^="out:"]')
     .first()
   await dragWire(
     page,
@@ -991,10 +1043,15 @@ try {
     await centerOf(compareBlock),
   )
   await settle(page, 700)
-  const after3dPatch = await readTool(page, 'patch', {
-    action: 'get',
-    patch_id: patchId,
-  })
+  const after3dPatch = await waitForPatch(
+    page,
+    patchId,
+    (res) =>
+      (res?.view?.patch?.wires ?? []).filter(
+        (w) => w.to?.node === compareNodeId,
+      ).length ===
+      compareWiresBefore3d + 1,
+  )
   const compareWiresAfter3d = (after3dPatch?.view?.patch?.wires ?? []).filter(
     (w) => w.to?.node === compareNodeId,
   )
@@ -1103,7 +1160,7 @@ try {
   // 13. Chat -> "Open on canvas" through REAL <ProgramRunCard> UI clicks for both
   //     single 1+2 (`chat_program`) and batch 3 (`batch_edit_program`), asserting exact
   //     engine-saved program topology, reconstructed input URIs, and adopted output URIs.
-  const reloadedPatch = await readTool(page, 'patch', {
+  const reloadedPatch = await callPatchTool(page, {
     action: 'get',
     patch_id: patchId,
   })
@@ -1174,7 +1231,7 @@ try {
   await settle(page, 1000)
 
   const singlePatchView = (
-    await readTool(page, 'patch', { action: 'get', patch_id: singlePatchId })
+    await callPatchTool(page, { action: 'get', patch_id: singlePatchId })
   )?.view
   const singleGenNode = singlePatchView?.patch?.nodes?.find(
     (n) => n.id === 'gen',
@@ -1280,7 +1337,7 @@ try {
   await settle(page, 1000)
 
   const batchPatchView = (
-    await readTool(page, 'patch', { action: 'get', patch_id: batchPatchId })
+    await callPatchTool(page, { action: 'get', patch_id: batchPatchId })
   )?.view
   const batchGenNode = batchPatchView?.patch?.nodes?.find((n) => n.id === 'gen')
   const batchWiresToGen = (batchPatchView?.patch?.wires ?? [])

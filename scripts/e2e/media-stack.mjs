@@ -204,7 +204,9 @@ const imageEditCall = ({ source, refs, prompt, ratio, mode }) => ({
 
 /** One reply: a call of the tool for a person's request, one sentence after it. */
 function reply({ messages = [], tools = [] }) {
-  const last = messages.at(-1)
+  // Ignore trailing system context manifests injected after the latest user or tool turn.
+  const last =
+    [...messages].reverse().find((m) => m?.role !== 'system') ?? messages.at(-1)
   const text =
     typeof last?.content === 'string'
       ? last.content
