@@ -30,12 +30,9 @@ export function WorldViewControls({
     ['side', 'Side', 'Side view', side],
   ]
   return (
-    // Keep well clear of top-right shell icons at all desktop widths and hide on narrow mobile (< 640px).
-    <Panel
-      position="top-right"
-      style={{ marginRight: 72 }}
-      className="max-sm:!hidden"
-    >
+    // Opposite the bottom-left zoom controls, completely clear of SelectionToolbar,
+    // the top-right shell button, and narrow mobile widths (< 640px).
+    <Panel position="bottom-right" className="max-sm:!hidden">
       <div
         role="toolbar"
         aria-label="View"

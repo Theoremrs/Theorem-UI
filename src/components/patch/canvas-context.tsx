@@ -196,7 +196,7 @@ export function CanvasContextHeader({
       data-slot="canvas-context-header"
       aria-label={`Canvas: ${title || 'Untitled canvas'}`}
       className={cn(
-        'mx-1.5 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
+        'mx-3 flex shrink-0 flex-col gap-2 rounded-md border border-separator/70 bg-raised px-2.5 py-2',
         className,
       )}
     >
