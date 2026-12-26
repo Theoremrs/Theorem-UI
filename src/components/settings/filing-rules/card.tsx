@@ -10,7 +10,7 @@ import { SettingsBox } from '@/components/settings/settings-frame'
 import { ConfirmAction } from '@/components/settings/styles/confirm-action'
 import { Button } from '@/components/ui/button'
 import { RuleDocuments } from './documents'
-import { RuleEditor, changesTo } from './editor'
+import { RuleEditor, changesTo, withoutUnchanged } from './editor'
 import { AfterRefusal } from './sign-in'
 import { conditionText, filedText, folderName, proposerText } from './words'
 import type { Failure, RuleName } from './words'
@@ -27,7 +27,8 @@ export type RuleState = {
   /** The rule the draft was made against. */
   base?: FilingRule
   busy?: Action
-  notice?: string
+  /** What was done, said only while the rule is at the version it left. */
+  notice?: { text: string; version: number }
   failure?: Failure
 }
 
@@ -107,8 +108,10 @@ export function RuleCard({
             rule={editing}
             current={movedOn ? rule : undefined}
             draft={state.draft}
-            onDraft={(draft) => onDraft(draft, editing)}
-            onKeep={() => onDraft(state.draft!, rule)}
+            onDraft={(draft) =>
+              onDraft(withoutUnchanged(editing, draft), editing)
+            }
+            onKeep={() => onDraft(withoutUnchanged(rule, state.draft!), rule)}
             onDiscard={() => onDraft({}, rule)}
             collections={collections}
             collectionsFailed={collectionsFailed}
@@ -151,9 +154,11 @@ export function RuleCard({
             {!!rule.filedCount && (
               <RuleDocuments ruleId={rule.id} name={name.text} />
             )}
-            {gone && rule.state !== 'active' && (
-              <p id={missing} className="text-sm text-ink-muted">
-                Choose another folder with Edit before turning this on.
+            {gone && (
+              <p id={missing} className="text-sm">
+                {rule.state === 'active'
+                  ? 'It files nothing while its folder is gone. Choose another with Edit.'
+                  : 'Choose another folder with Edit before turning this on.'}
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +167,9 @@ export function RuleCard({
                   size="xs"
                   disabled={busy}
                   aria-label={`Pause: ${name.text}`}
-                  aria-describedby={conditions}
+                  aria-describedby={
+                    gone ? `${missing} ${conditions}` : conditions
+                  }
                   onClick={() => onAct('pause')}
                 >
                   Pause
@@ -219,8 +226,8 @@ export function RuleCard({
         {state.busy ? (
           <p className="text-sm text-ink-muted">{BUSY[state.busy]}</p>
         ) : (
-          state.notice && (
-            <p className="text-sm text-ink-muted">{state.notice}</p>
+          state.notice?.version === rule.version && (
+            <p className="text-sm text-ink-muted">{state.notice.text}</p>
           )
         )}
         {state.failure && (

@@ -48,10 +48,15 @@ function FiledDocument({
   const current = folder === undefined ? document.destination : folder?.id
   const elsewhere = collections?.filter((c) => c.collectionId !== current)
 
-  // The menu's button is disabled while moving, so focus is put on the answer.
+  // The menu's button is disabled while moving, so focus is put on the answer,
+  // unless the person has since gone to work outside this rule's card.
   const settled = correct.isSuccess || correct.isError
   useEffect(() => {
-    if (settled) outcome.current?.focus()
+    if (!settled) return
+    const at = window.document.activeElement
+    const card = outcome.current?.closest('article')
+    if (!at || at === window.document.body || card?.contains(at))
+      outcome.current?.focus()
   }, [settled])
 
   const move = (to: { collectionId: string; name: string }) => {

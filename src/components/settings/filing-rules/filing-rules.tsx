@@ -162,11 +162,15 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
   const rulesKey = [...filingRulesKey, owner]
   const [states, setStates] = useState<Record<string, RuleState>>({})
   // Said aloud as it changes; a card can move to another group and take focus with it.
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<{
+    text: string
+    /** The rule it is about, at the version it was said of. */
+    about?: { id: string; version: number }
+  }>({ text: '' })
   // A failure whose card is no longer on the page.
   const [orphaned, setOrphaned] = useState('')
   // A new object each time, so the same place can be asked for twice.
-  const [focus, setFocus] = useState<{ id: string }>()
+  const [focus, setFocus] = useState<{ id: string; ruleId: string }>()
   const patch = (ruleId: string, next: Partial<RuleState>) =>
     setStates((all) => ({ ...all, [ruleId]: { ...all[ruleId], ...next } }))
 
@@ -190,14 +194,22 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
       )
       setStates((all) => ({
         ...all,
-        [rule.id]: { notice: DONE[action] },
+        [rule.id]: saved
+          ? { notice: { text: DONE[action], version: saved.version } }
+          : {},
       }))
       const listed = (saved
         ? client.getQueryData<FilingRuleList>(rulesKey)
         : before
       )?.rules ?? [saved || rule]
-      setStatus(`${DONE[action]} ${ruleNames(listed).get(rule.id)?.text}.`)
-      setFocus({ id: saved ? cardId(rule.id) : 'filing-rules-status' })
+      setStatus({
+        text: `${DONE[action]} ${ruleNames(listed).get(rule.id)?.text}.`,
+        about: saved && { id: rule.id, version: saved.version },
+      })
+      setFocus({
+        id: saved ? cardId(rule.id) : 'filing-rules-status',
+        ruleId: rule.id,
+      })
     },
     onError: async (error, { rule, action }) => {
       let failure = failureOf(error)
@@ -231,29 +243,36 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
           }
         }
       }
-      setStatus('')
+      setStatus({ text: '' })
       const list = client.getQueryData<FilingRuleList>(rulesKey)
       if (list && !list.rules.some((old) => old.id === rule.id)) {
         setOrphaned(failure.text)
         setStates((all) => ({ ...all, [rule.id]: {} }))
-        setFocus({ id: 'filing-rules-failure' })
+        setFocus({ id: 'filing-rules-failure', ruleId: rule.id })
         return
       }
       patch(rule.id, { busy: undefined, failure })
-      setFocus({ id: failureId(rule.id) })
+      setFocus({ id: failureId(rule.id), ruleId: rule.id })
     },
   })
 
   const act = (rule: FilingRule, action: Action, edit?: FilingRuleEdit) => {
     patch(rule.id, { busy: action, notice: undefined, failure: undefined })
-    setStatus(BUSY[action])
+    setStatus({ text: BUSY[action] })
     setOrphaned('')
     change.mutate({ rule, action, edit })
   }
 
-  // The button that was pressed is gone or was disabled, so focus is put on the answer.
+  // The button that was pressed is gone or was disabled, so focus is put on the
+  // answer, unless the person has since gone to work somewhere else.
   useEffect(() => {
-    if (focus) document.getElementById(focus.id)?.focus()
+    if (!focus) return
+    const at = document.activeElement
+    const card = document
+      .getElementById(cardId(focus.ruleId))
+      ?.closest('article')
+    if (!at || at === document.body || card?.contains(at))
+      document.getElementById(focus.id)?.focus()
   }, [focus])
 
   const loaded = !!rules.data
@@ -300,6 +319,16 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
 
   const { rules: all, unreadable = [] } = rules.data
   const names = ruleNames(all)
+  const { about } = status
+  // What was said of a rule is not left standing once the rule has moved on.
+  const stale =
+    !!about &&
+    !all.some((r) => r.id === about.id && r.version === about.version)
+  // An editor goes with its card, so the reason is said.
+  const editedGone = Object.entries(states).some(
+    ([id, state]) =>
+      state.draft && !state.busy && !all.some((rule) => rule.id === id),
+  )
   return (
     <div className="flex flex-col gap-6">
       <p
@@ -308,8 +337,14 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
         tabIndex={-1}
         className="text-sm text-ink-muted empty:sr-only"
       >
-        {status}
+        {stale ? '' : status.text}
       </p>
+      {editedGone && (
+        <p role="alert" className="text-sm text-error-ink">
+          A rule you were editing is no longer there, so your changes to it
+          cannot be saved.
+        </p>
+      )}
       {orphaned && (
         <p
           id="filing-rules-failure"
@@ -374,7 +409,7 @@ function Rules({ owner, linked }: { owner: string; linked?: string }) {
                       base: undefined,
                       failure: undefined,
                     })
-                    setFocus({ id: cardId(rule.id) })
+                    setFocus({ id: cardId(rule.id), ruleId: rule.id })
                   }}
                   onAct={(action, edit) => act(rule, action, edit)}
                 />

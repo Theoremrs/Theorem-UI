@@ -23,9 +23,6 @@ const BLANK: Record<string, FilingRulePredicate> = {
   mailbox_id: { kind: 'mailbox_id', mailbox_id: '' },
 }
 
-const addressesOf = (addresses: string[]) =>
-  addresses.map((address) => address.trim()).filter(Boolean)
-
 /**
  * What the person changed from the rule as it is now, and nothing else: a field
  * they left alone keeps whatever the server holds, even after it was read again.
@@ -34,20 +31,31 @@ export function changesTo(rule: FilingRule, draft: FilingRuleEdit) {
   const edit: FilingRuleEdit = {}
   if (draft.destination !== undefined && draft.destination !== rule.destination)
     edit.destination = draft.destination
-  if (draft.predicates) {
-    const predicates = draft.predicates.map((predicate) =>
-      predicate.kind === 'sender_entity'
-        ? { ...predicate, addresses: addressesOf(predicate.addresses) }
-        : predicate,
-    )
-    if (JSON.stringify(predicates) !== JSON.stringify(rule.predicates))
-      edit.predicates = predicates
-  }
+  if (
+    draft.predicates &&
+    JSON.stringify(draft.predicates) !== JSON.stringify(rule.predicates)
+  )
+    edit.predicates = draft.predicates
   if (draft.urgent !== undefined && draft.urgent !== rule.urgent)
     edit.urgent = draft.urgent
   if (draft.reason !== undefined && draft.reason !== (rule.reason ?? ''))
     edit.reason = draft.reason
   return edit
+}
+
+/**
+ * The draft without the fields that say exactly what `rule` says. A field put
+ * back as it was is one the person left alone, so a later change made somewhere
+ * else is not written over. Exact, so that text being typed is kept as typed.
+ */
+export function withoutUnchanged(rule: FilingRule, draft: FilingRuleEdit) {
+  const kept = { ...draft }
+  if (kept.destination === rule.destination) delete kept.destination
+  if (JSON.stringify(kept.predicates) === JSON.stringify(rule.predicates))
+    delete kept.predicates
+  if (kept.urgent === rule.urgent) delete kept.urgent
+  if (kept.reason === (rule.reason ?? '')) delete kept.reason
+  return kept
 }
 
 const blank = (predicate: FilingRulePredicate) =>
@@ -219,21 +227,6 @@ export function RuleEditor({
                         </option>
                       ))}
                     </Pick>
-                  ) : predicate.kind === 'sender_entity' ? (
-                    <label className="flex flex-col gap-1">
-                      {name}: sender addresses, separated by commas
-                      <Input
-                        value={predicate.addresses.join(',')}
-                        onChange={(event) =>
-                          setPredicate(index, {
-                            ...predicate,
-                            addresses: event.target.value
-                              ? event.target.value.split(',')
-                              : [],
-                          })
-                        }
-                      />
-                    </label>
                   ) : predicate.kind in TEXT_CONDITIONS ? (
                     <label className="flex flex-col gap-1">
                       {name}:{' '}

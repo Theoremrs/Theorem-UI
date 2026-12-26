@@ -48,10 +48,10 @@ export const textOf = (predicate: FilingRulePredicate): string =>
 
 export function conditionText(predicate: FilingRulePredicate): string {
   switch (predicate.kind) {
+    // Matched on the saved contact alone, so the addresses stored beside it are
+    // not shown as what will match. The list of rules carries no contact name.
     case 'sender_entity':
-      return predicate.addresses.length
-        ? `The sender is ${predicate.addresses.join(' or ')}`
-        : 'The sender is one particular contact'
+      return 'The sender is a saved contact (name not shown)'
     case 'source':
       return SOURCES[predicate.source] ?? `It came from ${predicate.source}`
     case 'path_prefix':
