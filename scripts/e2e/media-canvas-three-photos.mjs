@@ -1574,7 +1574,8 @@ try {
   )
 
   // 14e. Inspector open during a run: one adoption, and the block downstream runs once.
-  await page.mouse.dblclick(900, 300)
+  // Empty canvas to the right of the result card (the block itself fills the middle).
+  await page.mouse.dblclick(1150, 620)
   await palette().waitFor({ timeout: 10_000 })
   await palette().locator('input').first().fill('compare')
   await settle(page, 300)
