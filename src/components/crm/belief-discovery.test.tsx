@@ -411,11 +411,7 @@ test('ForkCompare previews scope, isolation badge, comparison groups, and non-li
   const { container } = await mountWithRouter(() => (
     <ForkCompare defaultExcludePersonId="person:noor" />
   ))
-  await click(
-    [...container.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Preview',
-    )!,
-  )
+  // Opened on a person, it previews at once and waits: there is a doubtful match.
   await waitFor(() => container.textContent.includes('Noor K.'))
   await click(
     [...container.querySelectorAll('button')].find((b) =>

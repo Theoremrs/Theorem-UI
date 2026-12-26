@@ -9,6 +9,7 @@ import { useFieldBeliefs } from './field-beliefs'
 import { DocumentsAbout } from './documents-about'
 import { OftenOpenedWith } from './often-opened-with'
 import { useCrmNavigate, useMemoryNavigate } from './navigation'
+import { PersonMenu } from './try-without'
 import type { CrmWrites } from './queries'
 import {
   AskTheoremButton,
@@ -155,6 +156,7 @@ export function RecordPreview({
 
       <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-separator px-3">
         <AskTheoremButton type={type} record={record} />
+        <PersonMenu type={type} record={record} />
         <span className="flex-1" />
         <DeleteControl
           type={type}

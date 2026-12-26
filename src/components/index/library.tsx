@@ -22,7 +22,7 @@ import {
   CrmTableView,
   RecordsHome as RecordsHome_,
 } from '@/components/crm/index-views'
-import { ForkCompare } from '@/components/crm/fork-compare'
+import { WithoutView } from '@/components/crm/without'
 import { ReviewView } from '@/components/crm/review-view'
 import { SourcesView } from '@/components/sources/sources-view'
 import { SuggestedLinks as SuggestedLinks_ } from '@/components/crm/suggested-links'
@@ -936,13 +936,13 @@ const Sources = defineComponent({
 const Without = defineComponent({
   name: 'Without',
   description:
-    "What would still hold without one belief: an isolated comparison. issue is the belief's issue key.",
-  props: z.object({ issue: z.string() }),
+    'What would still hold without one thing: an isolated comparison. subject is "issue:<issueKey>", "person:<recordId>" or "source:<connectionId>".',
+  props: z.object({ subject: z.string() }),
   component: function WithoutComponent({ props }) {
     return (
       <InHostPlace>
         <div className={RECORD_FRAME}>
-          <ForkCompare defaultExcludeIssueKey={props.issue} />
+          <WithoutView subject={props.subject} />
         </div>
       </InHostPlace>
     )

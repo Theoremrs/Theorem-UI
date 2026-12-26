@@ -52,7 +52,7 @@ export function SourceMenu({
   /** What a change to the source did, in words. */
   onOutcome: (words: string) => void
 }) {
-  const { openSources, openReview } = useMemoryNavigate()
+  const { openSources, openReview, tryWithout } = useMemoryNavigate()
   const [asked, setAsked] = useState<Asked>()
   const busy = actions.sync.isPending || actions.control.isPending
   const send = async (command: SourceControlCommand, retain?: boolean) => {
@@ -90,6 +90,17 @@ export function SourceMenu({
             </MenuItem>
           )}
           <MenuItem onClick={openReview}>Review assumptions</MenuItem>
+          <MenuItem
+            onClick={() =>
+              void tryWithout({
+                kind: 'source',
+                id: source.id,
+                name: `${label} (${source.accountRef})`,
+              })
+            }
+          >
+            Try without this source…
+          </MenuItem>
           <MenuSeparator />
           {source.status === 'paused' ? (
             <MenuItem disabled={busy} onClick={() => void send('resume')}>

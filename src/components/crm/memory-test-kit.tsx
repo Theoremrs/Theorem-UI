@@ -23,7 +23,7 @@ import {
 } from '@/components/index/programs'
 import { SourcesView } from '@/components/sources/sources-view'
 import { CrmScopeProvider, useCrmScopeValue } from './context'
-import { ForkCompare } from './fork-compare'
+import { WithoutView } from './without'
 import { memoryPanel } from './memory-panel'
 import { ReviewView } from './review-view'
 import type { BeliefAssessmentView } from '@/lib/theorem/memory'
@@ -117,8 +117,8 @@ export function MemoryIndex({
               request={current.slice(SOURCES_VIEW_ID.length + 1)}
             />
           ) : current.startsWith(WITHOUT_VIEW_PREFIX) ? (
-            <ForkCompare
-              defaultExcludeIssueKey={current.slice(WITHOUT_VIEW_PREFIX.length)}
+            <WithoutView
+              subject={current.slice(WITHOUT_VIEW_PREFIX.length)}
             />
           ) : null}
         </main>

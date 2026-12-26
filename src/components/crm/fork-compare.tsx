@@ -1,18 +1,20 @@
 // SOURCING: SPEC §9.1 & api-contract.md §4 "Try without" MemoryFork creation, scope preview, isolation verification and keep/discard/apply workflow, drawn as an Index view: the CRM table frame (./table-frame) with one group per outcome; the ported Twenty Tag
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import {
   AlertTriangle,
   Box,
   Check,
   GitBranch,
   Layers,
+  LogOut,
   PencilLine,
   ShieldCheck,
   Tag as TagIcon,
-  Trash2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
 import { Switch } from '@/components/coss/switch'
@@ -54,8 +56,9 @@ function ScopePreviewBox({
   onToggleAmbiguous,
 }: {
   fork: MemoryForkPreview
-  ambiguousSelected: ReadonlySet<string>
-  onToggleAmbiguous: (id: string) => void
+  ambiguousSelected?: ReadonlySet<string>
+  /** Absent once the comparison is made: the matches are settled. */
+  onToggleAmbiguous?: (id: string) => void
 }) {
   const iso = describeIsolationMode(fork.isolationMode, fork.untraceableReasons)
   const { scopePreview } = fork
@@ -92,7 +95,7 @@ function ScopePreviewBox({
         <span>Coauthored items: {scopePreview.coauthoredItems}</span>
         <span>Indirect dependents: {scopePreview.indirectDependents}</span>
       </div>
-      {scopePreview.ambiguousMatches.length > 0 && (
+      {onToggleAmbiguous && scopePreview.ambiguousMatches.length > 0 && (
         <div className="flex flex-col gap-1 border-t border-separator pt-2">
           <span className="font-medium text-ink">
             These could also be the person you mean:
@@ -101,7 +104,7 @@ function ScopePreviewBox({
             <div key={match.id} className="flex items-center gap-2 text-ink">
               <Checkbox
                 aria-label={`Also leave out ${match.label}`}
-                checked={ambiguousSelected.has(match.id)}
+                checked={Boolean(ambiguousSelected?.has(match.id))}
                 onCheckedChange={() => onToggleAmbiguous(match.id)}
               />
               <span>{match.label}</span>
@@ -139,8 +142,6 @@ function ComparisonResults({
   onToggleEdit,
   onEditValue,
   onApply,
-  onDiscard,
-  onTryInChat,
   busy,
 }: {
   compare: MemoryForkCompareResponse
@@ -149,8 +150,6 @@ function ComparisonResults({
   onToggleEdit: (item: BeliefAssessmentView) => void
   onEditValue: (issueKey: string, value: string) => void
   onApply: () => void
-  onDiscard: () => void
-  onTryInChat: () => void
   busy: boolean
 }) {
   const groups = OUTCOMES.flatMap(([key, title, editable]) => {
@@ -222,24 +221,17 @@ function ComparisonResults({
         <span className="text-ink-muted tabular-nums">
           Stable conclusions: {compare.stableCount} unchanged.
         </span>
-        <Button size="xs" variant="outline" onClick={onTryInChat}>
-          <ShieldCheck aria-hidden />
-          Use this fork in chat
-        </Button>
-        <Button size="xs" disabled={!canApply || busy} onClick={onApply}>
-          <Check aria-hidden />
-          Apply selected edits ({Object.keys(edits).length})
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          className="text-error-ink hover:text-error-ink"
-          disabled={busy}
-          onClick={onDiscard}
-        >
-          <Trash2 aria-hidden />
-          Discard fork
-        </Button>
+        {Object.keys(edits).length > 0 && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canApply || busy}
+            onClick={onApply}
+          >
+            <Check aria-hidden />
+            Apply selected edits ({Object.keys(edits).length})
+          </Button>
+        )}
       </div>
       <ListTable
         label="beliefs"
@@ -260,6 +252,7 @@ interface ForkScope {
   source: string
   sourceName: string
   issueKey: string
+  issueName: string
   eraStart: string
   eraEnd: string
   ambiguous: readonly string[]
@@ -271,7 +264,8 @@ interface ForkScope {
 function buildForkRequest(scope: ForkScope): Omit<CreateMemoryForkRequest, 'operationId'> {
   const person = scope.person.trim()
   const source = scope.source.trim()
-  const excluded = scope.personName || scope.sourceName
+  const excluded =
+    scope.personName || scope.sourceName || scope.issueName
   const label = excluded ? `Without ${excluded}` : 'Memory fork'
   return {
     label,
@@ -585,7 +579,10 @@ function ForkOutcomeView({
   summary,
   activeThreadKey,
   onDiscarded,
+  children,
 }: {
+  /** What the isolation covers, under the bar. */
+  children?: ReactNode
   fork: MemoryForkView
   label: string
   summary: string
@@ -611,6 +608,7 @@ function ForkOutcomeView({
     },
   })
 
+  const navigate = useNavigate()
   const activateFork = () => {
     const active = buildActiveFork(fork, label, summary)
     const store = useActiveMemoryFork.getState()
@@ -620,6 +618,7 @@ function ForkOutcomeView({
     } else {
       store.setNextNewThreadFork(active)
       setStatusMessage(`"${label}" will be used for your next new conversation.`)
+      void navigate({ to: '/' })
     }
   }
 
@@ -638,6 +637,26 @@ function ForkOutcomeView({
 
   return (
     <>
+      <PageHeader icon={<GitBranch aria-hidden />} title={label}>
+        <Button
+          size="sm"
+          disabled={!compare}
+          onClick={activateFork}
+        >
+          <ShieldCheck aria-hidden />
+          Chat this way
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={discardMut.isPending}
+          onClick={() => discardMut.mutate()}
+        >
+          <LogOut aria-hidden />
+          Leave
+        </Button>
+      </PageHeader>
+      {children}
       {compare && (
         <ComparisonResults
           compare={compare}
@@ -648,8 +667,6 @@ function ForkOutcomeView({
             setEdits((prev) => ({ ...prev, [issueKey]: value }))
           }
           onApply={() => applyMut.mutate()}
-          onDiscard={() => discardMut.mutate()}
-          onTryInChat={activateFork}
           busy={applyMut.isPending || discardMut.isPending}
         />
       )}
@@ -675,14 +692,16 @@ function useForkScope(initial: {
   personId: string
   sourceId: string
   issueKey: string
+  name: string
 }) {
   const [scope, setScope] = useState<ForkScope>({
     person: initial.personId,
-    personName: initial.personId && 'this person',
+    personName: initial.personId && (initial.name || 'this person'),
     typed: '',
     source: initial.sourceId,
-    sourceName: initial.sourceId && 'this source',
+    sourceName: initial.sourceId && (initial.name || 'this source'),
     issueKey: initial.issueKey,
+    issueName: initial.issueKey && initial.name,
     eraStart: '',
     eraEnd: '',
     ambiguous: [],
@@ -755,7 +774,11 @@ function describeFork(
 ) {
   return {
     label: request.label ?? 'Isolated fork',
-    summary: scope.personName || scope.sourceName || 'Custom exclusion',
+    summary:
+      scope.personName ||
+      scope.sourceName ||
+      scope.issueName ||
+      'Custom exclusion',
   }
 }
 
@@ -808,22 +831,14 @@ function PreviewedScope({
   )
 }
 
-function CreatedFork({
-  ambiguous,
-  ...outcome
-}: {
-  ambiguous: readonly string[] | undefined
-} & Parameters<typeof ForkOutcomeView>[0]) {
+function CreatedFork(outcome: Parameters<typeof ForkOutcomeView>[0]) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
-        <ScopePreviewBox
-          fork={outcome.fork}
-          ambiguousSelected={new Set(ambiguous)}
-          onToggleAmbiguous={() => undefined}
-        />
-      </div>
-      <ForkOutcomeView {...outcome} />
+      <ForkOutcomeView {...outcome}>
+        <div className="shrink-0 px-3 py-2 [&>*]:border-t-0 [&>*]:pt-0">
+          <ScopePreviewBox fork={outcome.fork} />
+        </div>
+      </ForkOutcomeView>
     </div>
   )
 }
@@ -832,8 +847,11 @@ export function ForkCompare({
   defaultExcludePersonId = '',
   defaultExcludeSourceId = '',
   defaultExcludeIssueKey = '',
+  subjectName = '',
   activeThreadKey,
 }: {
+  /** What the person knows the left-out thing as. */
+  subjectName?: string
   defaultExcludePersonId?: string
   defaultExcludeSourceId?: string
   defaultExcludeIssueKey?: string
@@ -854,33 +872,77 @@ export function ForkCompare({
     personId: defaultExcludePersonId,
     sourceId: defaultExcludeSourceId,
     issueKey: defaultExcludeIssueKey,
+    name: subjectName,
   })
+  const hasSubject = Boolean(
+    defaultExcludePersonId || defaultExcludeSourceId || defaultExcludeIssueKey,
+  )
+  const [changing, setChanging] = useState(!hasSubject)
+  const router = useRouter()
+  // Leaving a comparison opened on something goes back to where that was.
+  const leave = (message: string) => {
+    discard(message)
+    if (hasSubject) router.history.back()
+  }
+  // Opened on a subject, the comparison is made at once when nothing about it
+  // needs the person's say: every match certain and isolation complete.
+  const started = useRef(false)
+  useEffect(() => {
+    if (!hasSubject || started.current) return
+    started.current = true
+    previewMut.mutate(scope, {
+      onSuccess: ({ preview }) => {
+        if (
+          preview.isolationMode === 'strict' &&
+          !preview.scopePreview.ambiguousMatches.length
+        )
+          createMut.mutate(scope)
+      },
+    })
+    // Once, for the subject the view was opened on; the view is keyed by it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSubject])
 
   return (
     <section
       aria-label="Try without fork comparison"
       className="flex h-full min-w-0 flex-col bg-background text-xs"
     >
-      <PageHeader icon={<GitBranch aria-hidden />} title="Try without" />
+      {!fork && (
+        <PageHeader
+          icon={<GitBranch aria-hidden />}
+          title={subjectName ? `Try without ${subjectName}` : 'Try without'}
+        />
+      )}
       {fork ? (
         request && (
           <CreatedFork
             fork={fork}
-            ambiguous={previewed?.scope.ambiguous}
             {...describeFork(request, scope)}
             activeThreadKey={activeThreadKey}
-            onDiscarded={discard}
+            onDiscarded={leave}
           />
         )
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-xl flex-col gap-3 px-4 py-6">
-            <ForkScopeForm
-              scope={scope}
-              busy={previewMut.isPending}
-              onChange={change}
-              onPreview={() => previewMut.mutate(scope)}
-            />
+            {changing ? (
+              <ForkScopeForm
+                scope={scope}
+                busy={previewMut.isPending}
+                onChange={change}
+                onPreview={() => previewMut.mutate(scope)}
+              />
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                className="self-start"
+                onClick={() => setChanging(true)}
+              >
+                Change what is left out
+              </Button>
+            )}
             {previewed && (
               <PreviewedScope
                 preview={previewed.preview}

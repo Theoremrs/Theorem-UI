@@ -65,7 +65,15 @@ export function BeliefMenu({
           }
         />
         <MenuPopup align="end">
-          <MenuItem onClick={() => void tryWithout(assessment.issueKey)}>
+          <MenuItem
+            onClick={() =>
+              void tryWithout({
+                kind: 'issue',
+                id: assessment.issueKey,
+                name: assessment.displayValue,
+              })
+            }
+          >
             Try without this…
           </MenuItem>
           <MenuSeparator />

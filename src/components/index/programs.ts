@@ -50,10 +50,10 @@ export const SUGGESTED_LINKS_VIEW_ID = 'default:suggested-links'
 export const REVIEW_VIEW_ID = 'default:review'
 /** The connected sources; `default:sources:<preset>` starts adding one. */
 export const SOURCES_VIEW_ID = 'default:sources'
-/** A belief tried without: `default:without:<issueKey>`. */
+/** Something tried without: `default:without:<issue|person|source>:<id>`. */
 export const WITHOUT_VIEW_PREFIX = 'default:without:'
-export const withoutViewId = (issueKey: string) =>
-  `${WITHOUT_VIEW_PREFIX}${issueKey}`
+export const withoutViewId = (subject: string) =>
+  `${WITHOUT_VIEW_PREFIX}${subject}`
 
 /** What the working pane can open besides a document or a record. */
 export const BELIEF_ITEM_PREFIX = 'belief:'
@@ -262,7 +262,7 @@ function resolveMemoryView(viewId: string): IndexView | undefined {
     return memoryView(
       viewId,
       'Try without',
-      'What would still hold without one belief, person, source or era.',
+      'What would still hold without one belief, person or source.',
       `root = Without(${JSON.stringify(viewId.slice(WITHOUT_VIEW_PREFIX.length))})`,
     )
   return undefined
