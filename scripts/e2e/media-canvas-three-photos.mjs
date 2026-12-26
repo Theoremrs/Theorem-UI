@@ -1550,7 +1550,12 @@ try {
     await page.keyboard.up('Control')
     await settle(page, 400)
   }
-  const zoomOutFar = () => wheelBy(30, 3)
+  // A block holding the cursor (a prompt just typed) stays at the working tier, by design:
+  // let go of it first, as a person clicking away would.
+  const zoomOutFar = async () => {
+    await page.evaluate(() => document.activeElement?.blur?.())
+    await wheelBy(30, 3)
+  }
   const zoomBack = () => wheelBy(-30, 3)
   await smallEdit.getByRole('button', { name: /^(Run|Update|Another)$/ }).first().click()
   await smallApproval.waitFor({ timeout: 30_000 })
