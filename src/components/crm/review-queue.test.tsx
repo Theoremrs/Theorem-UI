@@ -199,3 +199,53 @@ test('a discovery answer shows its interval, gaps, quotes, rivals, experiment an
     expect(container.textContent).toContain(words)
   expect(container.textContent).not.toContain('issue:x')
 })
+
+test('nothing is used for suggestions or kept unless the person says so, and Forget says what it cannot promise', async () => {
+  const seen = stubTheorem(({ url }) => {
+    if (url.pathname === '/api/memory/v1/reviews')
+      return { items: [item('issue:a', 'Prefer A?')] }
+    if (url.pathname.endsWith('/decide')) return { receipt: receipt(), staleDraftIds: [] }
+    if (url.pathname.endsWith('/discovery/query'))
+      return { answer: 'No.', kind: 'abstain', missingContexts: [], citations: [], counterexamples: [], rivalExplanations: [] }
+    return undefined
+  })
+  const { container } = await mountWithRouter(() => <ReviewQueue />)
+  await waitFor(() => buttonNamed(container, 'Yes'))
+  const lastBody = () => decisions(seen).at(-1)!.body!
+
+  await click(buttonNamed(container, 'Yes')!)
+  await waitFor(() => decisions(seen).length === 1)
+  expect(lastBody().allowPersonalization).toBe(false)
+
+  const words = [...container.querySelectorAll('label')].find((label) =>
+    label.textContent.includes('Use my answer'),
+  )!
+  const allow = words.querySelector('[role="checkbox"]')!
+  await click(words)
+  await waitFor(() => allow.getAttribute('aria-checked') === 'true')
+  await click(buttonNamed(container, 'Yes')!)
+  await waitFor(() => decisions(seen).length === 2)
+  expect(lastBody().allowPersonalization).toBe(true)
+
+  // A batch never opts anything into personalisation.
+  await click(container.querySelector('[aria-label="Select Prefer A?"]')!)
+  await click(buttonNamed(container, /Confirm selected/)!)
+  await waitFor(() => decisions(seen).length === 3)
+  expect(lastBody().allowPersonalization).toBe(false)
+
+  expect(container.textContent).not.toContain('suppression marker')
+  await click(buttonNamed(container, 'Scope & forget…')!)
+  await click(buttonNamed(container, 'Always wrong')!)
+  await waitFor(() => decisions(seen).length === 4)
+  expect(container.textContent).not.toContain('suppression marker')
+  await waitFor(() => !buttonNamed(container, 'Forget')!.disabled)
+  await click(buttonNamed(container, 'Forget')!)
+  await waitFor(() => container.textContent.includes('suppression marker'))
+
+  await enter(byLabel(container, 'Discovery question')!, 'Did I?')
+  await click(buttonNamed(container, 'Ask')!)
+  await waitFor(() => container.textContent.includes('Not enough evidence'))
+  expect(
+    seen.find((r) => r.url.pathname.endsWith('/discovery/query'))!.body,
+  ).toMatchObject({ temporaryExploration: true })
+})

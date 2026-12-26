@@ -269,3 +269,26 @@ test('E-08: a fork the server says has expired is forgotten in every chat', asyn
   await waitFor(() => container.textContent.includes('This fork has expired'))
   expect(useActiveMemoryFork.getState().byThread['thread-9']).toBeUndefined()
 })
+
+test('a fork is strict and excludes connected evidence unless the person changes it, and a changed row can be applied', async () => {
+  const changed = sampleAssessment({ issueKey: 'issue:c', predicate: 'pace', displayValue: 'Slow' })
+  const { container, seen } = await open(compare({ changedScopeOrStrength: [changed] }))
+  expect(named(seen, '/api/memory/v1/forks')[0]!.body).toMatchObject({
+    strict: true,
+    mode: 'exclude_connected_evidence',
+  })
+  expect(byLabel(container, 'Change pace')).not.toBeNull()
+
+  await cleanup()
+  const again = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/forks/preview') ? preview() : undefined,
+  )
+  const view = await mount()
+  const radio = [...view.container.querySelectorAll('label')]
+    .find((label) => label.textContent.includes('Remove mentions only'))!
+    .querySelector('input')!
+  await click(radio)
+  await click(buttonNamed(view.container, 'Preview')!)
+  await waitFor(() => named(again, '/api/memory/v1/forks/preview').length === 1)
+  expect(named(again, '/api/memory/v1/forks/preview')[0]!.body!.mode).toBe('remove_mentions')
+})

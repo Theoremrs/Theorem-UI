@@ -348,3 +348,21 @@ test('E-10: a run shows where each record went and explains one on request', asy
   await click(buttonNamed(container, 'Explain')!)
   expect(container.textContent).not.toContain('Nothing recorded about this item')
 })
+
+test.each([
+  ['Retain allowed history', true],
+  ['Remove its contributions', false],
+])('Disconnect with "%s" says so to the server', async (choice, retain) => {
+  const seen = connected([source()])
+  const { container } = await mount()
+  await waitFor(() => buttonNamed(container, /ChatGPT export/))
+  await click(buttonNamed(container, /ChatGPT export/)!)
+  await click(buttonNamed(container, 'Disconnect')!)
+  expect(pathIs(seen, '/control')).toHaveLength(0)
+  await click(buttonNamed(container, choice)!)
+  await waitFor(() => pathIs(seen, '/control').length === 1)
+  expect(pathIs(seen, '/control')[0]!.body).toMatchObject({
+    command: 'disconnect',
+    retainAllowedHistory: retain,
+  })
+})

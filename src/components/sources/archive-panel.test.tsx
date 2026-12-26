@@ -124,3 +124,25 @@ test('E-11: restore picks a file, previews the remap and collisions, and restore
   })
   expect(container.textContent).toContain('No sharing permissions were restored')
 })
+
+test('an export leaves raw source payloads out unless the person includes them', async () => {
+  const seen = stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/export')
+      ? { archiveBase64: BASE64, manifest }
+      : undefined,
+  )
+  const { container } = await mountWithRouter(() => <ArchivePanel />)
+  const exports = () => seen.filter((r) => r.url.pathname.endsWith('/archive/export'))
+  await click(buttonNamed(container, 'Export memory')!)
+  await waitFor(() => exports().length === 1)
+  expect(exports()[0]!.body!.includeRawPayloads).toBe(false)
+  const words = [...container.querySelectorAll('label')].find((label) =>
+    label.textContent.includes('Include raw source payloads'),
+  )!
+  const include = words.querySelector('[role="checkbox"]')!
+  await click(words)
+  await waitFor(() => include.getAttribute('aria-checked') === 'true')
+  await click(buttonNamed(container, 'Export memory')!)
+  await waitFor(() => exports().length === 2)
+  expect(exports()[1]!.body!.includeRawPayloads).toBe(true)
+})
