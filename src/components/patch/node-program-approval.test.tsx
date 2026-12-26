@@ -15,7 +15,8 @@ import {
 import { createLocalHost } from '@/lib/patch/local-host'
 import { createPatchStore, PatchStoreContext } from '@/lib/patch/store'
 import type { PatchStore } from '@/lib/patch/store'
-import type { Patch, PendingProgramRun } from '@/lib/patch/types'
+import type { Item, Patch, PendingProgramRun } from '@/lib/patch/types'
+import { CanvasActionsContext } from './canvas-actions'
 import { NodeProgramApproval } from './node-program-approval'
 import { ProgramRunFollowers } from './program-run-follower'
 
@@ -259,6 +260,85 @@ describe('MG-P0-03: NodeProgramApproval inline canvas execution', () => {
       expect(store.getState().pendingPrograms.gen?.runId).not.toBe('run-bad')
     },
   )
+
+  test('a refused batch that made some pictures says so and offers to keep them, beside Try again and Dismiss', async () => {
+    const asset = (n: number) => `asset:sha256:${String(n).repeat(64)}`
+    const output = (n: number) => ({
+      name: `out-${n}`,
+      nodeId: `edit-${n}`,
+      port: 'image',
+      kind: 'media_asset',
+      value: { assetId: asset(n), mediaType: 'image/png', width: 64, height: 48 },
+    })
+    fake = installMediaFake({
+      routes: {
+        'GET /api/environment/v1/runs/:runId/program-events/stream': () =>
+          settledStream([], { status: 'refused' }),
+      },
+      tools: {
+        load: () => ({
+          node_id: 'graph-node-1',
+          program: PROGRAM,
+          content_id: 'prog-content-1',
+          layout: null,
+        }),
+        run_result: () => ({
+          run_id: 'run-partial',
+          program_id: 'prog-content-1',
+          status: 'refused',
+          outputs: [output(1), output(2)],
+          effects: [],
+          settlement: { message: 'The third edit was refused.' },
+        }),
+      },
+    })
+    const kept: Array<{ node: string; items: ReadonlyArray<Item> }> = []
+    const effect = (n: number) => ({ ...AWAITING_PENDING.effects[0]!, nodeId: `edit-${n}` })
+    const pending: PendingProgramRun = {
+      ...AWAITING_PENDING,
+      state: 'started',
+      proposalId: null,
+      runId: 'run-partial',
+      effects: [effect(1), effect(2), effect(3)],
+    }
+    const host = createLocalHost({ delayMs: 0 })
+    host.seed(PATCH)
+    const store = createPatchStore({ send: host.send, pollMs: 0 })
+    stores.push(store)
+    await store.getState().load('p-inline')
+    store.getState().setPendingProgram('gen', pending)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { container } = await render(
+      <QueryClientProvider client={client}>
+        <PatchStoreContext.Provider value={store}>
+          <CanvasActionsContext.Provider
+            value={{
+              addAfter: () => {},
+              keep: (node, items) => kept.push({ node, items }),
+              putResultAway: () => {},
+              showResult: () => {},
+              select: () => {},
+              runAfter: () => {},
+            }}
+          >
+            <NodeProgramApproval patchNodeId="gen" pending={pending} />
+          </CanvasActionsContext.Provider>
+        </PatchStoreContext.Provider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => container.textContent.includes('2 of 3 pictures were made'))
+    expect(buttonNamed(container, 'Try again')).toBeDefined()
+    expect(buttonNamed(container, 'Dismiss')).toBeDefined()
+    await click(buttonNamed(container, 'Keep the 2 pictures')!)
+    expect(kept).toHaveLength(1)
+    expect(kept[0]!.node).toBe('gen')
+    expect(kept[0]!.items.map((item) => item.body)).toEqual([
+      { at: 'ref', uri: asset(1) },
+      { at: 'ref', uri: asset(2) },
+    ])
+    // Keeping them does not make the block done.
+    expect(store.getState().view?.status.gen?.freshness).not.toBe('current')
+  })
 
   test('renders inline RunSettlement when a run parks in effect_unknown', async () => {
     fake = installMediaFake({

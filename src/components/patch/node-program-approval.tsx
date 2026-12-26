@@ -27,6 +27,7 @@ import {
   RunSettlement,
 } from '@/components/program/run-settlement'
 import { Button } from '@/components/ui/button'
+import { pictureItemsOf } from '@/lib/patch/from-program-run'
 import { itemsOf } from '@/lib/patch/kinds'
 import { nodeName } from '@/lib/patch/look'
 import { usePatch, usePatchStore } from '@/lib/patch/store'
@@ -41,6 +42,7 @@ import {
 import { isFailedRun, isLiveRun } from '@/lib/program/media-contracts'
 import { followRunEvents } from '@/lib/program/run'
 import type { LiveRunEvent } from '@/lib/program/store'
+import { useCanvasActions } from './canvas-actions'
 import { useProgramRun } from './program-run-follower'
 import { startApprovedRun } from './start-program-run'
 import { describeError } from '@/lib/theorem/client'
@@ -283,6 +285,14 @@ export function NodeProgramApproval({
     store,
   ])
 
+  // A batch that ends refused part-way has made, and been paid for, the edits that worked.
+  const canvas = useCanvasActions()
+  const made = useMemo(
+    () => (failed ? pictureItemsOf(result.data?.outputs ?? []) : []),
+    [failed, result.data?.outputs],
+  )
+  const expected = Math.max(pending.effects.length, made.length)
+
   const dismiss = () => {
     store.getState().setPendingProgram(patchNodeId, undefined)
   }
@@ -494,7 +504,24 @@ export function NodeProgramApproval({
                   result.data?.settlement?.code ??
                   `The run ended ${status}.`}
               </p>
-              <div className="flex items-center gap-1.5">
+              {made.length > 0 && (
+                <p role="status" className="text-ink">
+                  {made.length} of {expected}{' '}
+                  {expected === 1 ? 'picture was' : 'pictures were'} made.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {made.length > 0 && canvas && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    className="min-h-7"
+                    onClick={() => canvas.keep(patchNodeId, made)}
+                  >
+                    Keep the {made.length}{' '}
+                    {made.length === 1 ? 'picture' : 'pictures'}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="xs"

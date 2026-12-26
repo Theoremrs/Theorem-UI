@@ -5,8 +5,10 @@
 // heterogeneous/chained multi-effect graphs, and per-node output adoptions.
 import { loadProgram } from '@/lib/program/api'
 import type { ProgramDefinition, ProgramNode } from '@/lib/program/contracts'
+import { mediaValue } from '@/lib/program/media-contracts'
 import type {
   EffectQuote,
+  ProgramOutput,
   ProgramRunPart,
   RunResult,
 } from '@/lib/program/media-contracts'
@@ -848,4 +850,24 @@ export async function materializeProgramRunOnCanvas(args: {
     if (notice) warnings.push(notice)
   }
   return { patchId, warnings, failed }
+}
+
+/**
+ * The pictures a run made, as items a canvas input can hold (proper asset refs). Used when a
+ * batch ends refused after some of its edits were made and paid for.
+ */
+export function pictureItemsOf(
+  outputs: ReadonlyArray<ProgramOutput>,
+): Array<Item> {
+  const items: Array<Item> = []
+  for (const output of outputs) {
+    const value = mediaValue(output.value)
+    if (!value || !(value.mediaType ?? 'image/png').startsWith('image/'))
+      continue
+    items.push({
+      ...assetItem(value.assetId, `Picture ${items.length + 1}`),
+      kind: value.mediaType ?? 'image/png',
+    })
+  }
+  return items
 }
