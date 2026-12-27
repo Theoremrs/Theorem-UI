@@ -8,6 +8,7 @@ import { cleanup, click, render } from '../../../../test/blocks/render'
 afterEach(cleanup)
 
 const HINT = 'Scroll to read all of it.'
+const OPTIONS_HINT = 'Scroll options to read all of them.'
 
 async function card(title: string, command?: string) {
   const { container } = await render(
@@ -49,7 +50,6 @@ test('the question, subtitle, command, and detail labels keep their lines and in
   const subtitle = container.querySelector(
     '[data-slot="approval-card-subtitle"]',
   )!
-  // Carriage returns are shown explicitly so CRLF cannot disguise itself as LF.
   const written = 'for f in files:⟨U+000D⟩\n    remove(f)\n\tdone'
   expect(question.textContent).toBe(written)
   expect(command.textContent).toBe(written)
@@ -60,38 +60,66 @@ test('the question, subtitle, command, and detail labels keep their lines and in
   }
 })
 
-test('a bounded scrolling body says when there is more, takes the keyboard, and keeps buttons outside it', async () => {
+test('a bounded scrolling body says when there is more, takes the keyboard, and keeps buttons and supplied option labels outside it', async () => {
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get: () => 500,
   })
   try {
-    const { body, container } = await card('program', 'arguments')
-    expect(body).not.toBeNull()
-    expect(body!.className).toContain('overflow-y-auto')
-    expect(body!.getAttribute('tabindex')).toBe('0')
-    expect(body!.getAttribute('role')).toBe('region')
-    const hintId = body!.getAttribute('aria-describedby')
+    const { container } = await render(
+      <ApprovalCard
+        state="request"
+        title="program"
+        subtitle="Run code"
+        command="arguments"
+        allowOnceLabel="Allow for every project"
+        onAllowOnce={() => {}}
+        onDeny={() => {}}
+      />,
+    )
+    const body = container.querySelector('[data-slot="approval-card-body"]')!
+    const options = container.querySelector(
+      '[data-slot="approval-card-option-labels"]',
+    )!
+    expect(body.className).toContain('overflow-y-auto')
+    expect(body.getAttribute('tabindex')).toBe('0')
+    expect(body.getAttribute('role')).toBe('region')
+    const hintId = body.getAttribute('aria-describedby')
     expect(hintId).toBeTruthy()
     expect(
       container.querySelector(`#${CSS.escape(hintId!)}`)?.textContent,
     ).toBe(HINT)
-    expect(container.textContent.split(HINT)).toHaveLength(2)
+    // Differing option labels sit OUTSIDE the scrolling body with their own scroll hint.
+    expect(body.contains(options)).toBe(false)
+    expect(options.textContent).toContain('Allow once:')
+    expect(options.textContent).toContain('Allow for every project')
+    expect(options.getAttribute('tabindex')).toBe('0')
+    expect(options.getAttribute('role')).toBe('region')
+    const optHintId = options.getAttribute('aria-describedby')
+    expect(optHintId).toBeTruthy()
+    expect(
+      container.querySelector(`#${CSS.escape(optHintId!)}`)?.textContent,
+    ).toBe(OPTIONS_HINT)
     const allowBtn = container.querySelector(
       '[data-slot="approval-card-allow-once"]',
     )!
-    expect(body!.contains(allowBtn)).toBe(false)
+    expect(body.contains(allowBtn)).toBe(false)
+    expect(options.contains(allowBtn)).toBe(false)
   } finally {
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
   }
 })
 
-test('a body that shows everything has no hint and does not take focus', async () => {
+test('a body that shows everything reserves its hint slot height without showing text or taking focus', async () => {
   const { body, container } = await card('Allow this tool to run?', '{}')
   expect(body).not.toBeNull()
   expect(body!.getAttribute('tabindex')).toBeNull()
   expect(body!.getAttribute('role')).toBeNull()
   expect(container.textContent).not.toContain(HINT)
+  const hintSlot = container.querySelector(
+    '[data-slot="approval-card-hint-slot"]',
+  )!
+  expect(hintSlot.className).toContain('min-h-4')
 })
 
 test.each([
@@ -116,23 +144,36 @@ test.each([
   expect(command!.textContent).toBe(`x${shown}`)
 })
 
-test('visible sequences keep their shape while redundant or fake sequences are shown', async () => {
+test('visible sequences keep their shape while redundant selectors and fake sequences are shown', async () => {
   const visible = 'Send ⚠️ to 👩🏽‍💻, 👨‍👩‍👧, 1️⃣ #️⃣ *️⃣, 🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿, می‌خواهم, क्\u200Dष'
   const { question } = await card(visible)
   expect(question.textContent).toBe(visible)
 
-  const redundant = await card('😀\uFE0F ⚠️\uFE0F 😀\u200D😀')
+  const redundant = await card('😀\uFE0F ⚠️\uFE0F a\u200Db')
   expect(redundant.question.textContent).toBe(
-    '😀⟨U+FE0F⟩ ⚠️⟨U+FE0F⟩ 😀⟨U+200D⟩😀',
+    '😀⟨U+FE0F⟩ ⚠️⟨U+FE0F⟩ a⟨U+200D⟩b',
   )
 })
 
-test('spelled-out tokens are marked apart from literal ⟨U+202E⟩ text', async () => {
+test('spelled-out tokens are marked apart from literal ⟨U+202E⟩ text, with runs coalesced and styled marks capped at 200', async () => {
   const { question } = await card('literal ⟨U+202E⟩ vs real \u202E!')
   expect(question.textContent).toBe('literal ⟨U+202E⟩ vs real ⟨U+202E⟩!')
   const tokens = question.querySelectorAll('[data-slot="unseen-char"]')
   expect(tokens).toHaveLength(1)
   expect(tokens[0]?.textContent).toBe('⟨U+202E⟩')
+
+  const repeated = await card('\u200B'.repeat(5000))
+  expect(repeated.question.textContent).toBe('⟨U+200B ×5000⟩')
+  expect(
+    repeated.question.querySelectorAll('[data-slot="unseen-char"]'),
+  ).toHaveLength(1)
+
+  const alternating = await card('\u0007\u0008'.repeat(250))
+  expect(
+    alternating.question.querySelectorAll('[data-slot="unseen-char"]'),
+  ).toHaveLength(200)
+  expect(alternating.question.textContent.split('⟨U+0007⟩')).toHaveLength(251)
+  expect(alternating.question.textContent.split('⟨U+0008⟩')).toHaveLength(251)
 })
 
 test('hidden characters in subtitle, description, details, statusLabel, and custom button labels are shown', async () => {
@@ -159,7 +200,6 @@ test('hidden characters in subtitle, description, details, statusLabel, and cust
   expect(container.textContent).toContain('No⟨U+200B⟩way')
   expect(container.textContent).not.toContain('\u202E')
 
-  // Fixed words remain on the buttons so a person can always tell yes from no.
   const allowOnceBtn = container.querySelector(
     '[data-slot="approval-card-allow-once"]',
   )!
@@ -184,7 +224,67 @@ test('hidden characters in subtitle, description, details, statusLabel, and cust
   expect(container.textContent).not.toContain('\u202E')
 })
 
-test('changing what is asked scrolls back to top, blurs Allow, blocks Allow for 500 ms, and keeps Deny immediate', async () => {
+test('Allow waits 500 ms on first appearance with no change message, while Deny works at once', async () => {
+  let allowed = 0
+  let denied = 0
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Read notes.txt"
+      subtitle="Run code"
+      command="cat notes.txt"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {
+        denied += 1
+      }}
+    />,
+  )
+  const allowBtn = container.querySelector(
+    '[data-slot="approval-card-allow-once"]',
+  ) as HTMLButtonElement
+  const denyBtn = container.querySelector(
+    '[data-slot="approval-card-deny"]',
+  ) as HTMLButtonElement
+  const notice = container.querySelector(
+    '[data-slot="approval-card-change-notice"]',
+  )!
+
+  expect(allowBtn.disabled).toBe(true)
+  expect(denyBtn.disabled).toBe(false)
+  expect(notice.textContent).toBe('')
+
+  await click(allowBtn)
+  expect(allowed).toBe(0)
+  await click(denyBtn)
+  expect(denied).toBe(1)
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
+  expect(allowBtn.disabled).toBe(false)
+
+  // Unrelated prop changes (className, callback identity) do not re-block Allow.
+  await rerender(
+    <ApprovalCard
+      state="request"
+      className="max-w-lg"
+      title="Read notes.txt"
+      subtitle="Run code"
+      command="cat notes.txt"
+      onAllowOnce={() => {
+        allowed += 1
+      }}
+      onDeny={() => {
+        denied += 1
+      }}
+    />,
+  )
+  expect(allowBtn.disabled).toBe(false)
+  await click(allowBtn)
+  expect(allowed).toBe(1)
+})
+
+test('changing what is asked scrolls back to top, blurs Allow, shows change notice, blocks Allow until 500 ms unchanged, and keeps Deny immediate', async () => {
   let allowed = 0
   let alwaysAllowed = 0
   let denied = 0
@@ -205,6 +305,8 @@ test('changing what is asked scrolls back to top, blurs Allow, blocks Allow for 
       }}
     />,
   )
+  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
+
   const body = container.querySelector('[data-slot="approval-card-body"]')!
   const allowBtn = container.querySelector(
     '[data-slot="approval-card-allow-once"]',
@@ -215,6 +317,9 @@ test('changing what is asked scrolls back to top, blurs Allow, blocks Allow for 
   const denyBtn = container.querySelector(
     '[data-slot="approval-card-deny"]',
   ) as HTMLButtonElement
+  const notice = container.querySelector(
+    '[data-slot="approval-card-change-notice"]',
+  )!
   body.scrollTop = 200
   allowBtn.focus()
   expect(document.activeElement).toBe(allowBtn)
@@ -242,6 +347,31 @@ test('changing what is asked scrolls back to top, blurs Allow, blocks Allow for 
   expect(allowBtn.disabled).toBe(true)
   expect(alwaysBtn.disabled).toBe(true)
   expect(denyBtn.disabled).toBe(false)
+  expect(notice.textContent).toBe('This request just changed.')
+
+  // Continuous changes keep Allow blocked with no upper cap.
+  for (let i = 0; i < 3; i += 1) {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    await rerender(
+      <ApprovalCard
+        state="request"
+        title={`Delete everything ${i}`}
+        subtitle="Run code"
+        command="rm -rf /"
+        onAllowOnce={() => {
+          allowed += 1
+        }}
+        onAlwaysAllow={() => {
+          alwaysAllowed += 1
+        }}
+        onDeny={() => {
+          denied += 1
+        }}
+      />,
+    )
+    expect(allowBtn.disabled).toBe(true)
+    expect(notice.textContent).toBe('This request just changed.')
+  }
 
   await click(allowBtn)
   await click(alwaysBtn)
@@ -254,15 +384,65 @@ test('changing what is asked scrolls back to top, blurs Allow, blocks Allow for 
   await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
   expect(allowBtn.disabled).toBe(false)
   expect(alwaysBtn.disabled).toBe(false)
+  expect(notice.textContent).toBe('')
   await click(allowBtn)
   await click(alwaysBtn)
   expect(allowed).toBe(1)
   expect(alwaysAllowed).toBe(1)
 })
 
-test('re-measures overflow when fonts finish loading', async () => {
+test('a change made while not in request state still blocks Allow for 500 ms on return to request', async () => {
+  const { container, rerender } = await render(
+    <ApprovalCard
+      state="request"
+      title="Step 1"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await act(() => new Promise((resolve) => setTimeout(resolve, 550)))
+  expect(
+    (
+      container.querySelector(
+        '[data-slot="approval-card-allow-once"]',
+      ) as HTMLButtonElement
+    ).disabled,
+  ).toBe(false)
+
+  // Changes while `running`, then returns to `request` (e.g. failed round-trip).
+  await rerender(
+    <ApprovalCard
+      state="running"
+      title="Step 2 (changed while running)"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  await rerender(
+    <ApprovalCard
+      state="request"
+      title="Step 2 (changed while running)"
+      subtitle="Run code"
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />,
+  )
+  const allowBtn = container.querySelector(
+    '[data-slot="approval-card-allow-once"]',
+  ) as HTMLButtonElement
+  expect(allowBtn.disabled).toBe(true)
+  expect(
+    container.querySelector('[data-slot="approval-card-change-notice"]')!
+      .textContent,
+  ).toBe('This request just changed.')
+})
+
+test('re-measures overflow when fonts finish loading or loadingdone fires', async () => {
   let height = 0
   let resolveFonts!: () => void
+  const listeners = new Set<() => void>()
   const origFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
   Object.defineProperty(document, 'fonts', {
     configurable: true,
@@ -270,6 +450,12 @@ test('re-measures overflow when fonts finish loading', async () => {
       ready: new Promise<void>((r) => {
         resolveFonts = r
       }),
+      addEventListener: (event: string, fn: () => void) => {
+        if (event === 'loadingdone') listeners.add(fn)
+      },
+      removeEventListener: (event: string, fn: () => void) => {
+        if (event === 'loadingdone') listeners.delete(fn)
+      },
     },
   })
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
@@ -284,6 +470,21 @@ test('re-measures overflow when fonts finish loading', async () => {
     height = 500
     resolveFonts()
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(container.textContent).toContain(HINT)
+    expect(body!.getAttribute('tabindex')).toBe('0')
+
+    // Now simulate a late font swap via `loadingdone` after `ready` already resolved.
+    height = 0
+    await act(async () => {
+      for (const fn of listeners) fn()
+    })
+    expect(container.textContent).not.toContain(HINT)
+    expect(body!.getAttribute('tabindex')).toBeNull()
+
+    height = 500
+    await act(async () => {
+      for (const fn of listeners) fn()
+    })
     expect(container.textContent).toContain(HINT)
     expect(body!.getAttribute('tabindex')).toBe('0')
   } finally {
@@ -340,4 +541,22 @@ test('a question of thousands of lines keeps every line without truncation', asy
   expect(question.textContent.startsWith('line_0\n')).toBe(true)
   expect(question.textContent.endsWith('\nline_2999')).toBe(true)
   expect(question.textContent.split('\n')).toHaveLength(3000)
+})
+
+test('very long alternating unseen runs chunk fallback text with content-visibility: auto without dropping characters', async () => {
+  const pairs = 2_000 // 4,000 unseen chars -> 200 styled marks + ~30,400 chars of plain fallback text
+  const { question } = await card(`Alt ${'\u200B\u200C'.repeat(pairs)} end`)
+  expect(question.querySelectorAll('[data-slot="unseen-char"]')).toHaveLength(
+    200,
+  )
+  const chunks = question.querySelectorAll<HTMLElement>(
+    '[data-slot="visible-text-chunk"]',
+  )
+  expect(chunks.length).toBeGreaterThan(1)
+  for (const chunk of chunks) {
+    expect(chunk.style.contentVisibility).toBe('auto')
+  }
+  expect(question.textContent).toBe(
+    `Alt ${'⟨U+200B⟩⟨U+200C⟩'.repeat(pairs)} end`,
+  )
 })

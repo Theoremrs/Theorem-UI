@@ -18,7 +18,7 @@ const receiptText: Record<Exclude<ApprovalState, 'request'>, string> = {
   denied: 'Denied',
 }
 
-const ALLOW_COOLDOWN_MS = 500
+const ALLOW_SETTLE_MS = 500
 
 const FIXED_LABELS = {
   deny: 'Deny',
@@ -26,12 +26,53 @@ const FIXED_LABELS = {
   allowOnce: 'Allow once',
 } as const
 
+// Very large plain-text runs (for example megabyte-scale alternating unseen
+// characters after the styled-mark cap) are split into lazily laid-out blocks
+// so layout does not stall shaping a single multi-megabyte inline run.
+const PLAIN_CHUNK_SIZE = 4_096
+
+function splitPlainChunks(text: string): string[] {
+  const chunks: string[] = []
+  let start = 0
+  while (start < text.length) {
+    let end = Math.min(start + PLAIN_CHUNK_SIZE, text.length)
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1)
+      if (code >= 0xd800 && code <= 0xdbff) {
+        end += 1
+      }
+    }
+    chunks.push(text.slice(start, end))
+    start = end
+  }
+  return chunks
+}
+
+function renderPlainPart(text: string, partIndex: number): ReactNode {
+  if (text.length <= PLAIN_CHUNK_SIZE) return text
+  return splitPlainChunks(text).map((chunk, chunkIndex) => (
+    <span
+      key={`${partIndex}-${chunkIndex}`}
+      data-slot="visible-text-chunk"
+      className="block"
+      style={{
+        contentVisibility: 'auto',
+        containIntrinsicSize: 'auto 24rem',
+      }}
+    >
+      {chunk}
+    </span>
+  ))
+}
+
 // Spelled-out codes wear a distinct inline frame so literal `⟨U+202E⟩` text
 // cannot pass for an escaped hidden character.
 function VisibleText({ text }: { text: string }) {
   const parts = useMemo(() => visibleTextSegments(text), [text])
   if (parts.length === 0) return null
-  if (parts.length === 1 && parts[0]?.kind === 'text') return parts[0].text
+  if (parts.length === 1 && parts[0]?.kind === 'text') {
+    return <>{renderPlainPart(parts[0].text, 0)}</>
+  }
   return (
     <>
       {parts.map((part, index) =>
@@ -39,12 +80,12 @@ function VisibleText({ text }: { text: string }) {
           <span
             key={index}
             data-slot="unseen-char"
-            className="mx-0.5 inline-block rounded-sm border border-current/35 bg-current/15 px-1 font-mono text-[0.85em] leading-snug align-baseline"
+            className="mx-0.5 inline-block rounded-sm border border-current/35 bg-current/15 px-1 align-baseline font-mono text-[0.85em] leading-snug"
           >
             {part.text}
           </span>
         ) : (
-          part.text
+          renderPlainPart(part.text, index)
         ),
       )}
     </>
@@ -89,23 +130,26 @@ function sameAsked(a: AskedSnapshot, b: AskedSnapshot): boolean {
 }
 
 /**
- * Whether the bounded approval body holds more than it shows. Observes both the
- * scroll box and its inner content wrapper so late font swaps or content growth
- * inside a clamped height still update the hint and keyboard tab stop.
+ * Whether a bounded box holds more than it shows. Observes both the scroll box
+ * and its inner content wrapper so late font swaps or content growth inside a
+ * clamped height still update the hint and keyboard tab stop.
  */
-function useBodyScrolls(changeCount: number) {
+function useOverflow<T extends HTMLElement = HTMLDivElement>(
+  revision: number,
+  active = true,
+) {
   const ref = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<T>(null)
   const [scrolls, setScrolls] = useState(false)
   const hintId = useId()
 
   useIsomorphicLayoutEffect(() => {
     const box = ref.current
-    if (!box) {
+    if (!active || !box) {
       setScrolls(false)
       return
     }
-    if (changeCount > 0) {
+    if (revision > 1) {
       box.scrollTop = 0
     }
     let cancelled = false
@@ -128,15 +172,16 @@ function useBodyScrolls(changeCount: number) {
       document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded)
       resized?.disconnect()
     }
-  }, [changeCount])
+  }, [revision, active])
 
+  const overflowing = active && scrolls
   return {
     ref,
     contentRef,
-    scrolls,
+    scrolls: overflowing,
     hintId,
-    tabIndex: scrolls ? 0 : undefined,
-    describedBy: scrolls ? hintId : undefined,
+    tabIndex: overflowing ? 0 : undefined,
+    describedBy: overflowing ? hintId : undefined,
   }
 }
 
@@ -198,6 +243,10 @@ export function ApprovalCard({
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
   const actionsRef = useRef<HTMLDivElement>(null)
 
+  // One rule for Allow: it works only after what is asked (text, command,
+  // details, and options — not other props) has been on screen unchanged for
+  // 500 ms. That covers first appearance, a remounted request in the same
+  // place, and changes made while not in `request` state. Deny works at once.
   const currentAsked: AskedSnapshot = {
     title,
     subtitle,
@@ -210,53 +259,26 @@ export function ApprovalCard({
   }
   const [asked, setAsked] = useState<{
     snapshot: AskedSnapshot
-    changeCount: number
-    cooldownChange: number
+    revision: number
+    changed: boolean
   }>(() => ({
     snapshot: currentAsked,
-    changeCount: 0,
-    cooldownChange: 0,
+    revision: 1,
+    changed: false,
   }))
   if (!sameAsked(asked.snapshot, currentAsked)) {
-    const nextChange = asked.changeCount + 1
     setAsked({
       snapshot: currentAsked,
-      changeCount: nextChange,
-      cooldownChange: state === 'request' ? nextChange : asked.cooldownChange,
+      revision: asked.revision + 1,
+      changed: true,
     })
   }
-  const [clearedCooldown, setClearedCooldown] = useState(0)
-  const allowBlocked =
-    state === 'request' &&
-    asked.cooldownChange > 0 &&
-    clearedCooldown < asked.cooldownChange
-
-  const body = useBodyScrolls(asked.changeCount)
-
-  // When what is asked changes while the card is waiting: blur a focused
-  // approval button and disarm Allow for 500 ms (Deny stays immediate).
-  useIsomorphicLayoutEffect(() => {
-    if (!allowBlocked) return
-    const active = document.activeElement
-    if (active instanceof HTMLElement && actionsRef.current?.contains(active)) {
-      if (active instanceof HTMLButtonElement && active.disabled) {
-        active.disabled = false
-        active.blur()
-        active.disabled = true
-      } else {
-        active.blur()
-      }
-    }
-    const target = asked.cooldownChange
-    const timer = setTimeout(() => {
-      setClearedCooldown(target)
-    }, ALLOW_COOLDOWN_MS)
-    return () => clearTimeout(timer)
-  }, [allowBlocked, asked.cooldownChange])
+  const [settledRevision, setSettledRevision] = useState(0)
+  const allowBlocked = state === 'request' && settledRevision < asked.revision
 
   // Buttons always carry our fixed words so a server-supplied label cannot
-  // dress up Allow as Deny. Any differing supplied name is shown in the body
-  // through the same visible-text rule.
+  // dress up Allow as Deny. Differing supplied names sit outside the scrolling
+  // text right above the buttons so they stay visible on screen.
   const suppliedOptions: Array<{ action: string; label: string }> = []
   if (onDeny && denyLabel.length > 0 && denyLabel !== FIXED_LABELS.deny) {
     suppliedOptions.push({ action: FIXED_LABELS.deny, label: denyLabel })
@@ -281,6 +303,39 @@ export function ApprovalCard({
       label: allowOnceLabel,
     })
   }
+
+  const showSuppliedOptions = state === 'request' && suppliedOptions.length > 0
+  const body = useOverflow(asked.revision, true)
+  const optionsBox = useOverflow<HTMLDListElement>(
+    asked.revision,
+    showSuppliedOptions,
+  )
+
+  // While Allow waits to settle: blur a focused approval button (on change)
+  // and settle only after 500 ms with what is asked unchanged.
+  useIsomorphicLayoutEffect(() => {
+    if (!allowBlocked) return
+    if (asked.changed) {
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        actionsRef.current?.contains(active)
+      ) {
+        if (active instanceof HTMLButtonElement && active.disabled) {
+          active.disabled = false
+          active.blur()
+          active.disabled = true
+        } else {
+          active.blur()
+        }
+      }
+    }
+    const target = asked.revision
+    const timer = setTimeout(() => {
+      setSettledRevision(target)
+    }, ALLOW_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [allowBlocked, asked.revision, asked.changed])
 
   const handleAllowOnce = () => {
     if (allowBlocked) return
@@ -318,7 +373,12 @@ export function ApprovalCard({
           role={body.scrolls ? 'region' : undefined}
           aria-labelledby={body.scrolls ? titleId : undefined}
           aria-describedby={body.describedBy}
-          className="max-h-[min(56dvh,28rem)] overflow-y-auto rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className={cn(
+            showSuppliedOptions
+              ? 'max-h-[min(40dvh,20rem)]'
+              : 'max-h-[min(56dvh,28rem)]',
+            'overflow-y-auto rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+          )}
         >
           <div
             ref={body.contentRef}
@@ -385,40 +445,66 @@ export function ApprovalCard({
                   ))}
                 </dl>
               ) : null}
-
-              {state === 'request' && suppliedOptions.length > 0 ? (
-                <dl
-                  data-slot="approval-card-option-labels"
-                  className={cn(
-                    field,
-                    'flex flex-col gap-1.5 rounded-xl px-3.5 py-2 text-xs',
-                  )}
-                >
-                  {suppliedOptions.map((option) => (
-                    <div
-                      key={option.action}
-                      className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-2"
-                    >
-                      <dt className="text-muted-foreground font-medium">
-                        {option.action}:
-                      </dt>
-                      <dd className={cn(written, 'text-foreground/80 min-w-0')}>
-                        <VisibleText text={option.label} />
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              ) : null}
             </AlertDescription>
           </div>
         </div>
 
         {/* Fixed 1-line slot keeps buttons from shifting if overflow flips after first paint. */}
-        <div className="text-ink-muted min-h-4 text-xs leading-4">
+        <div
+          data-slot="approval-card-hint-slot"
+          className="text-ink-muted min-h-4 text-xs leading-4"
+        >
           {body.scrolls ? (
             <p id={body.hintId}>Scroll to read all of it.</p>
           ) : null}
         </div>
+
+        {showSuppliedOptions ? (
+          <div className="flex min-w-0 flex-col gap-1">
+            <div
+              ref={optionsBox.ref}
+              data-slot="approval-card-option-labels"
+              tabIndex={optionsBox.tabIndex}
+              role={optionsBox.scrolls ? 'region' : undefined}
+              aria-label={optionsBox.scrolls ? 'Option labels' : undefined}
+              aria-describedby={optionsBox.describedBy}
+              className={cn(
+                field,
+                'max-h-[min(14dvh,7rem)] overflow-y-auto rounded-xl px-3.5 py-2 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+              )}
+            >
+              <dl
+                ref={optionsBox.contentRef}
+                data-slot="approval-card-option-labels-content"
+                className="flex min-w-0 flex-col gap-1.5"
+              >
+                {suppliedOptions.map((option) => (
+                  <div
+                    key={option.action}
+                    className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-2"
+                  >
+                    <dt className="text-muted-foreground font-medium">
+                      {option.action}:
+                    </dt>
+                    <dd className={cn(written, 'text-foreground/80 min-w-0')}>
+                      <VisibleText text={option.label} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <div
+              data-slot="approval-card-options-hint-slot"
+              className="text-ink-muted min-h-4 text-xs leading-4"
+            >
+              {optionsBox.scrolls ? (
+                <p id={optionsBox.hintId}>
+                  Scroll options to read all of them.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         <div
           ref={actionsRef}
@@ -506,6 +592,15 @@ export function ApprovalCard({
             </div>
           )}
         </div>
+
+        {/* Below the buttons so appearing or clearing never shifts them. */}
+        <p
+          role="status"
+          data-slot="approval-card-change-notice"
+          className="text-ink-muted text-right text-xs leading-4 empty:sr-only"
+        >
+          {allowBlocked && asked.changed ? 'This request just changed.' : null}
+        </p>
       </div>
     </Alert>
   )

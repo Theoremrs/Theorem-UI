@@ -1,5 +1,12 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'bun:test'
-import { visibleText, visibleTextSegments } from './visible-text'
+import {
+  MAX_STYLED_MARKS,
+  UNSEEN,
+  visibleText,
+  visibleTextSegments,
+} from './visible-text'
 
 test.each([
   // Ordinary text and kept whitespace
@@ -32,14 +39,17 @@ test.each([
 
   // Visible emoji sequences kept
   ['keycap sequences', '1️⃣ #️⃣ *️⃣', '1️⃣ #️⃣ *️⃣'],
+  ['bare digit with U+FE0F spelled out', '1\uFE0F', '1⟨U+FE0F⟩'],
   ['three standard subdivision flags', '🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿', '🏴󠁧󠁢󠁥󠁮󠁧󠁿 🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿'],
   ['ZWJ emoji sequences', '👩🏽‍💻 👨‍👩‍👧 🏳️‍🌈 🏃‍♀️‍➡️ 🇺🇸', '👩🏽‍💻 👨‍👩‍👧 🏳️‍🌈 🏃‍♀️‍➡️ 🇺🇸'],
   ['U+FE0F after text-default emoji', '⚠️ ❤️ ☀️ ©️', '⚠️ ❤️ ☀️ ©️'],
 
-  // Redundant / non-standard emoji selectors, joiners, and tag sequences spelled out
+  // Redundant selectors, tag smuggling, and joiners beside ordinary letters spelled out
   ['redundant U+FE0F after default emoji', '😀\uFE0F', '😀⟨U+FE0F⟩'],
   ['extra U+FE0F after warning sign', '⚠️\uFE0F', '⚠️⟨U+FE0F⟩'],
-  ['non-ligating ZWJ between emoji', '😀\u200D😀', '😀⟨U+200D⟩😀'],
+  ['U+FE0F after ordinary letter', 'a\uFE0F', 'a⟨U+FE0F⟩'],
+  ['ZWJ between emoji and letter', '😀\u200Da', '😀⟨U+200D⟩a'],
+  ['ZWJ between letter and emoji', 'a\u200D😀', 'a⟨U+200D⟩😀'],
   [
     'non-standard subdivision tag sequence',
     '🏴\u{E0061}\u{E0062}\u{E007F}',
@@ -53,9 +63,9 @@ test.each([
     'می‌خواهم فایل‌ها را بخوانم',
   ],
   [
-    'double ZWNJ in Persian is spelled out',
+    'double ZWNJ in Persian coalesces as one unseen run',
     'می\u200C\u200Cخواهم',
-    'می⟨U+200C⟩⟨U+200C⟩خواهم',
+    'می⟨U+200C ×2⟩خواهم',
   ],
   ['ZWNJ between Latin letters is spelled out', 'a\u200Cb', 'a⟨U+200C⟩b'],
   ['Hindi virama + ZWJ', 'क्\u200Dष और र्\u200Dय', 'क्\u200Dष और र्\u200Dय'],
@@ -81,4 +91,34 @@ test('visibleTextSegments keeps clean text with emoji as a single text segment',
   expect(visibleTextSegments('Send ⚠️ to 👩🏽‍💻')).toEqual([
     { kind: 'text', text: 'Send ⚠️ to 👩🏽‍💻' },
   ])
+})
+
+test('a run of the same unseen character coalesces into one mark', () => {
+  const huge = '\u200B'.repeat(349_525)
+  expect(visibleTextSegments(huge)).toEqual([
+    { kind: 'code', text: '⟨U+200B ×349525⟩' },
+  ])
+})
+
+test('caps styled marks at 200 per field while keeping all later codes as plain text', () => {
+  const alternating = '\u200B\u200C'.repeat(250) // 500 distinct alternating chars
+  const parts = visibleTextSegments(alternating)
+  const styled = parts.filter((part) => part.kind === 'code')
+  expect(styled).toHaveLength(MAX_STYLED_MARKS)
+  expect(parts.length).toBeLessThanOrEqual(MAX_STYLED_MARKS + 1)
+  const full = parts.map((part) => part.text).join('')
+  expect(full.split('⟨U+200B⟩')).toHaveLength(251)
+  expect(full.split('⟨U+200C⟩')).toHaveLength(251)
+})
+
+test('uses only the u regex flag and never reintroduces the v flag', () => {
+  expect(UNSEEN.flags).toBe('gu')
+  expect(UNSEEN.flags.includes('v')).toBe(false)
+  const sourcePath = fileURLToPath(
+    new URL('./visible-text.ts', import.meta.url),
+  )
+  const source = readFileSync(sourcePath, 'utf8')
+  expect(source).not.toMatch(/new\s+RegExp\([\s\S]*?['"][a-z]*v[a-z]*['"]\s*\)/)
+  expect(source).not.toMatch(/\/[^\n/]+\/[a-z]*v[a-z]*/)
+  expect(source).not.toContain('\\p{RGI_Emoji}')
 })
