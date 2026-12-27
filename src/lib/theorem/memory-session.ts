@@ -1,8 +1,7 @@
-// SOURCING: zustand per-thread state (same pattern as composer-tools.tsx) for Incognito mode, active MemoryFork, and generativeModelsDisabled deterministic mode
+// SOURCING: zustand per-thread state (same pattern as composer-tools.tsx) for Incognito mode and the active MemoryFork
 import type { AssistantRuntime } from '@assistant-ui/react'
 import { TheoremError } from '@theoremharness/sdk'
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
 import { cachedCsrfToken, subscribeSessionOwner } from './client'
 import { closeIncognitoSession } from './memory'
 import { dismissRunInput, useRunInputs } from './run-input-store'
@@ -43,17 +42,6 @@ interface ActiveForkState {
 
 const isExpired = (fork: ActiveMemoryFork, now = Date.now()) =>
   Date.parse(fork.expiresAt) <= now
-
-interface GenerativeModelsModeState {
-  disabled: boolean
-  /** The analyses the server last said were waiting for a processor. */
-  pending: readonly string[]
-  /** What each account chose, so one person's switch is not the next one's. */
-  disabledFor: Readonly<Record<string, boolean>>
-  ownerKey?: string
-  setDisabled: (disabled: boolean) => void
-  notePending: (pending: readonly string[]) => void
-}
 
 function omitKey<T>(
   map: Readonly<Record<string, T>>,
@@ -127,45 +115,6 @@ export function activeForkFor(
     (isLocalThreadKey(threadKey) ? state.nextNewThreadFork : null)
   return fork && !isExpired(fork) ? fork : null
 }
-
-/** Deterministic mode: CRM tables, edits, archive, and provenance stay usable without generative models. */
-export const useGenerativeModelsMode = create<GenerativeModelsModeState>()(
-  persist(
-    (set) => ({
-      disabled: false,
-      pending: [],
-      disabledFor: {},
-      setDisabled: (disabled) =>
-        set(({ ownerKey, disabledFor }) => ({
-          disabled,
-          ...(ownerKey
-            ? { disabledFor: { ...disabledFor, [ownerKey]: disabled } }
-            : {}),
-        })),
-      notePending: (pending) => set({ pending }),
-    }),
-    {
-      name: 'theorem.generative-models',
-      partialize: ({ disabled, disabledFor }) => ({ disabled, disabledFor }),
-    },
-  ),
-)
-
-// The account arrives after the page does; until then the last choice stands.
-// Subscribed a tick later: the client imports this module through send recovery.
-queueMicrotask(() => subscribeSessionOwner((owner) => {
-  if (!owner) return
-  const ownerKey = `${owner.tenantId}:${owner.principalId}`
-  useGenerativeModelsMode.setState(({ ownerKey: earlier, disabled, disabledFor }) => {
-    const chosen = disabledFor[ownerKey] ?? (earlier === undefined && disabled)
-    return {
-      ownerKey,
-      disabled: chosen,
-      pending: [],
-      disabledFor: { ...disabledFor, [ownerKey]: chosen },
-    }
-  })
-}))
 
 /** Whether local durable draft or send-recovery storage must be suppressed for this thread. */
 export function shouldSuppressLocalPersistence(
@@ -383,8 +332,7 @@ function dropExpiredFork(threadKey: string): void {
 }
 
 /**
- * Turn options contributed by Incognito, active MemoryFork, and
- * generativeModelsDisabled for `theoremTurnOptions` in `runtime.tsx`.
+ * Turn options contributed by Incognito and the active MemoryFork for `theoremTurnOptions` in `runtime.tsx`.
  */
 export function memoryTurnOptions(
   localId: string,
@@ -392,7 +340,6 @@ export function memoryTurnOptions(
 ): {
   incognito?: true
   memoryForkId?: string
-  generativeModelsDisabled?: true
 } {
   if (remoteId && remoteId !== localId) adoptLocalThread(localId, remoteId)
   const key = remoteId ?? localId
@@ -400,10 +347,8 @@ export function memoryTurnOptions(
   const incognito = useIncognitoMode.getState().byThread[key] === true
   if (incognito) markIncognitoSessionLive(key)
   const fork = activeForkFor(useActiveMemoryFork.getState(), key)
-  const disabled = useGenerativeModelsMode.getState().disabled
   return {
     ...(incognito ? { incognito: true as const } : {}),
     ...(fork ? { memoryForkId: fork.forkId } : {}),
-    ...(disabled ? { generativeModelsDisabled: true as const } : {}),
   }
 }

@@ -15,9 +15,7 @@ import {
   stubTheorem,
 } from '../crm/memory-test-kit'
 import type { StubbedRequest } from '../crm/memory-test-kit'
-import { bootstrap } from '@/lib/theorem/client'
 import type { SourceConnectionView } from '@/lib/theorem/memory'
-import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 
 const page = (
   window as unknown as { happyDOM: { setURL: (url: string) => void } }
@@ -29,7 +27,6 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useGenerativeModelsMode.setState({ disabled: false, pending: [], disabledFor: {} })
 })
 
 const HOSTED = 'This Theorem runs on a hosted server, so it cannot read files on your computer.'
@@ -141,17 +138,6 @@ const dialogButton = async (name: string) =>
       return dialog && buttonNamed(dialog, name)
     }),
   )
-
-/** Turns the generative models switch in the view's options. */
-async function toggleModels(root: ParentNode) {
-  await click(await waitFor(() => buttonNamed(root, 'Options')))
-  const item = await waitFor(() =>
-    [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((n) =>
-      n.textContent.includes('Generative models off'),
-    ),
-  )
-  await click(item)
-}
 
 const radio = (root: ParentNode, name: string) =>
   root.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${name}"]`)
@@ -344,45 +330,6 @@ test('E-10: "Import a newer export" asks for a file and previews that source aga
     uploadIds: ['up:2'],
   })
   expect(pathIs(seen, '/sync')).toHaveLength(0)
-})
-
-test('E-13: the models-off flag survives, belongs to an account, and the waiting analyses are the server\'s own', async () => {
-  let principal = 'p1'
-  stubTheorem(({ url }) => {
-    if (url.pathname.endsWith('/sources/adapters')) return adapters(false)
-    if (url.pathname.endsWith('/sources')) return { sources: [] }
-    return undefined
-  })
-  const stubbed = window.fetch
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-    String(input instanceof Request ? input.url : input).includes('/bootstrap')
-      ? Promise.resolve(
-          Response.json({
-            schema: 'theorem.chat.bootstrap.v1',
-            csrfToken: 'c',
-            tenantId: 't1',
-            principalId: principal,
-          }),
-        )
-      : stubbed(input, init)) as typeof fetch
-  await bootstrap(true)
-  const { container } = await mount()
-  await click(await waitFor(() => buttonNamed(container, 'Skip for now')))
-  await toggleModels(container)
-  expect(window.localStorage.getItem('theorem.generative-models')).toContain('t1:p1')
-  // Nothing is listed until the server says what waits.
-  expect(container.textContent).not.toContain('Awaiting processor')
-  await act(async () => {
-    useGenerativeModelsMode.getState().notePending(['Summaries of new imports'])
-  })
-  expect(container.textContent).toContain('Awaiting processor: Summaries of new imports')
-
-  principal = 'p2'
-  await act(() => bootstrap(true))
-  expect(useGenerativeModelsMode.getState().disabled).toBe(false)
-  principal = 'p1'
-  await act(() => bootstrap(true))
-  expect(useGenerativeModelsMode.getState().disabled).toBe(true)
 })
 
 test('E-10: a run shows where each record went and explains one on request', async () => {

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { MenuCheckboxItem, MenuItem } from '@/components/coss/menu'
+import { MenuItem } from '@/components/coss/menu'
 import { formatDay } from '@/components/crm/belief-model'
 import { useCrmPanelItem, useMemoryNavigate } from '@/components/crm/navigation'
 import { ListTable, PageHeader } from '@/components/crm/table-frame'
@@ -42,7 +42,6 @@ import type {
   SourceListFilter,
   StartingPreset,
 } from '@/lib/theorem/memory'
-import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import { isNotServed } from '@/lib/theorem/passthrough'
 import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
 import { formatStageCounts, parsePreset } from './model'
@@ -363,8 +362,6 @@ function SourceOptions({
   onArchive: (which: 'export' | 'restore') => void
   onRefresh: () => void
 }) {
-  const modelsOff = useGenerativeModelsMode((s) => s.disabled)
-  const setModelsOff = useGenerativeModelsMode((s) => s.setDisabled)
   return (
     <>
       <MenuItem onClick={() => onArchive('export')}>
@@ -379,13 +376,6 @@ function SourceOptions({
         <RefreshCw aria-hidden />
         Refresh
       </MenuItem>
-      <MenuCheckboxItem
-        variant="switch"
-        checked={modelsOff}
-        onCheckedChange={setModelsOff}
-      >
-        Generative models off
-      </MenuCheckboxItem>
     </>
   )
 }
@@ -403,8 +393,6 @@ function Notices({
 }) {
   const online = useOnline()
   const { openSources } = useMemoryNavigate()
-  const modelsOff = useGenerativeModelsMode((s) => s.disabled)
-  const pending = useGenerativeModelsMode((s) => s.pending)
   return (
     <div className="flex shrink-0 flex-col gap-1 px-3 py-1 empty:hidden">
       {!online && (
@@ -422,11 +410,6 @@ function Notices({
           }
         >
           Showing one person’s sources
-        </InlineBanner>
-      )}
-      {modelsOff && pending.length > 0 && (
-        <InlineBanner tone="attention">
-          Awaiting processor: {pending.join(' · ')}
         </InlineBanner>
       )}
       {outcome && <InlineBanner>{outcome}</InlineBanner>}

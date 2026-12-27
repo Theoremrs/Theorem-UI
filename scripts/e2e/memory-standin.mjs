@@ -541,6 +541,13 @@ function dispatch(draftId, acknowledgeStale) {
   return { status: 'marked_sent' }
 }
 
+const settings = () => ({
+  generativeModelsDisabled: state.modelsOff === true,
+  pendingAnalyses: state.modelsOff
+    ? [{ id: 'analysis:standin', label: 'Summaries of new imports', waitingSince: now() }]
+    : [],
+})
+
 /* ------------------------------------------------------------------ routes */
 
 const ROUTES = [
@@ -565,6 +572,11 @@ const ROUTES = [
   ['POST', /^\/archive\/export$/, ({ body }) => exportArchive(body)],
   ['POST', /^\/archive\/preview$/, ({ body }) => previewArchive(body)],
   ['POST', /^\/archive\/restore$/, ({ body }) => restoreArchive(body)],
+  ['GET', /^\/settings$/, () => settings()],
+  ['PUT', /^\/settings$/, ({ body }) => {
+    state.modelsOff = body.generativeModelsDisabled === true
+    return settings()
+  }],
   ['DELETE', /^\/incognito\/([^/]+)$/, ({ id }) => ({ purged: state.incognito.delete(id), postExitCatchupQueued: 0 })],
   ['POST', /^\/drafts\/([^/]+)\/dispatch$/, ({ id, body }) => dispatch(id, body?.acknowledgeStale === true)],
 ]

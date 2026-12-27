@@ -14,6 +14,7 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { SOURCES_VIEW_ID } from '@/components/index/programs'
+import { ModelsSetting } from '@/components/sources/models-setting'
 import { useActiveProject } from '@/components/shell/projects'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -54,6 +55,7 @@ function ImportSettings() {
             Open in the Index
           </Button>
         </SettingsRow>
+        <ModelsSetting />
       </SettingsBox>
       {project ? (
         <>

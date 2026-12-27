@@ -20,6 +20,8 @@ import type {
   ArchiveRestoreResponse,
 } from '@/lib/theorem/memory'
 
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
 /** Hands the person the archive as a file; a large archive never travels in a link. */
 function saveArchive(exported: ArchiveExportResponse) {
   const blob = new Blob([new Uint8Array(fromBase64(exported.archiveBase64))], {
@@ -28,7 +30,10 @@ function saveArchive(exported: ArchiveExportResponse) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `theorem-memory-${exported.manifest.formatVersion}.archive`
+  const { formatVersion, includeRawPayloads, encrypted } = exported.manifest
+  link.download = `theorem-${formatVersion}-${
+    includeRawPayloads ? 'originals' : 'references'
+  }-${encrypted ? 'encrypted' : 'unencrypted'}.archive`
   link.click()
   // Revoked at once, some browsers cancel the download it has just started.
   setTimeout(() => URL.revokeObjectURL(url), 1_000)
@@ -43,20 +48,26 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
           {exported.manifest.sha256.slice(0, 16)}…
         </code>
       </p>
-      <Button
-        size="xs"
-        variant="outline"
-        className="self-start"
-        onClick={() => saveArchive(exported)}
-      >
-        <Download aria-hidden className="size-3" />
-        Download archive
-      </Button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => saveArchive(exported)}
+        >
+          <Download aria-hidden className="size-3" />
+          Download archive
+        </Button>
+        <Badge variant={exported.manifest.encrypted ? 'success' : 'warning'} size="sm">
+          {exported.manifest.encrypted ? 'Encrypted' : 'Unencrypted'}
+        </Badge>
+        <Badge variant="secondary" size="sm">
+          {exported.manifest.includeRawPayloads ? 'Includes originals' : 'References only'}
+        </Badge>
+      </div>
       {exported.manifest.offlineUnreconstructableRefs.length > 0 && (
         <p className="text-ochre-ink">
-          References-only export:{' '}
-          {exported.manifest.offlineUnreconstructableRefs.length} items cannot
-          be reconstructed offline without raw payloads.
+          {counted(exported.manifest.offlineUnreconstructableRefs.length, 'item')}{' '}
+          cannot be rebuilt without the originals.
         </p>
       )}
     </div>
@@ -66,16 +77,15 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
 export function ExportArchiveSection() {
   const [includeRawPayloads, setIncludeRawPayloads] = useState(false)
   const [passphrase, setPassphrase] = useState('')
-  const [exported, setExported] = useState<ArchiveExportResponse | null>(null)
-
   const exportMut = useMutation({
     mutationFn: () =>
       exportMemoryArchive({
         includeRawPayloads,
         ...(passphrase ? { passphrase } : {}),
       }),
-    onSuccess: setExported,
   })
+  // A file made for other choices is not offered, even one still on its way.
+  const exported = exportMut.data
 
   return (
     <div className="flex flex-col gap-2">
@@ -92,7 +102,10 @@ export function ExportArchiveSection() {
         <label className="flex items-center gap-2 text-ink">
           <Checkbox
             checked={includeRawPayloads}
-            onCheckedChange={(v) => setIncludeRawPayloads(v === true)}
+            onCheckedChange={(v) => {
+              exportMut.reset()
+              setIncludeRawPayloads(v === true)
+            }}
           />
           Include raw source payloads
         </label>
@@ -103,7 +116,10 @@ export function ExportArchiveSection() {
           aria-label="Export encryption passphrase"
           className="w-56"
           value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
+          onChange={(e) => {
+            exportMut.reset()
+            setPassphrase(e.target.value)
+          }}
         />
         <Button
           size="sm"
@@ -159,10 +175,10 @@ function RestoredSummary({ restored }: { restored: ArchiveRestoreResponse | null
       role="status"
       className="rounded-md border border-separator bg-background p-2.5 text-ink"
     >
-      Restored {restored.restoredRevisions} revisions · skipped{' '}
-      {restored.skippedNewerLocal} newer local edits · kept{' '}
-      {restored.preservedDeletions} deletions. No sharing permissions were
-      restored.
+      Restored {counted(restored.restoredRevisions, 'revision')} · skipped{' '}
+      {counted(restored.skippedNewerLocal, 'newer local edit')} · kept{' '}
+      {counted(restored.preservedDeletions, 'deletion')}. No sharing permissions
+      were restored.
     </p>
   )
 }
@@ -262,7 +278,7 @@ export function RestoreArchiveSection() {
         onPreview={() => previewMut.mutate()}
       />
 
-      {preview && (
+      {preview && !restored && (
         <ArchivePreviewSummary
           preview={preview}
           confirmRemap={confirmRemap}
@@ -282,10 +298,13 @@ export function RestoreArchiveSection() {
   )
 }
 
-const COLLISION_WORDS: Record<ArchiveCollision['resolution'], string> = {
-  keep_newer_local: 'stay as they are now, because yours is newer',
-  keep_deletion: 'stay deleted',
-  import_history_only: 'are added to history only',
+const COLLISION_WORDS: Record<ArchiveCollision['resolution'], [one: string, many: string]> = {
+  keep_newer_local: [
+    'stays as it is now, because yours is newer',
+    'stay as they are now, because yours are newer',
+  ],
+  keep_deletion: ['stays deleted', 'stay deleted'],
+  import_history_only: ['goes into history only', 'go into history only'],
 }
 
 function collisionLines(collisions: readonly ArchiveCollision[]): string[] {
@@ -295,7 +314,7 @@ function collisionLines(collisions: readonly ArchiveCollision[]): string[] {
   }
   return [...counts].map(
     ([resolution, n]) =>
-      `${n} ${n === 1 ? 'item' : 'items'} ${COLLISION_WORDS[resolution]}`,
+      `${counted(n, 'item')} ${COLLISION_WORDS[resolution][n === 1 ? 0 : 1]}`,
   )
 }
 
@@ -312,7 +331,7 @@ function ArchivePreviewSummary({
   onRestore: () => void
   restoring: boolean
 }) {
-  const accounts = Object.keys(preview.principalRemap).length
+  const accounts = Object.keys(preview.principalRemap)
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-3">
       <Badge
@@ -322,11 +341,19 @@ function ArchivePreviewSummary({
       >
         {preview.validIntegrity ? 'Integrity verified' : 'Integrity failed'}
       </Badge>
-      {accounts > 0 && (
+      {accounts.length > 0 && (
         <p className="text-ink-muted">
-          {accounts === 1
-            ? '1 account in the archive becomes yours.'
-            : `${accounts} accounts in the archive become yours.`}
+          {accounts.length === 1
+            ? 'Account in the file that becomes yours:'
+            : 'Accounts in the file that become yours:'} <span className="text-ink">{accounts.join(', ')}</span>
+        </p>
+      )}
+      {Object.keys(preview.counts).length > 0 && (
+        <p className="text-ink-muted">
+          In the file:{' '}
+          {Object.entries(preview.counts)
+            .map(([kind, n]) => counted(n, kind.replaceAll('_', ' ').replace(/s$/, '')))
+            .join(', ')}
         </p>
       )}
       {preview.collisions.length > 0 && (

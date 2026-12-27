@@ -858,3 +858,31 @@ export const markDraftSent = (draftId: string, acknowledgeStale = false) =>
     `${MEMORY_API}/drafts/${encodeURIComponent(draftId)}/dispatch`,
     acknowledgeStale ? { acknowledgeStale: true } : {},
   )
+
+/* ------------------------------------------------------------- settings */
+
+export interface PendingAnalysis {
+  id: string
+  label: string
+  waitingSince: string
+}
+
+/** Held by the server, which applies it to every turn. */
+export interface MemorySettings {
+  generativeModelsDisabled: boolean
+  pendingAnalyses: PendingAnalysis[]
+}
+
+export const getMemorySettings = () =>
+  theoremJson<MemorySettings>(`${MEMORY_API}/settings`)
+
+export const putMemorySettings = (settings: {
+  generativeModelsDisabled: boolean
+}) =>
+  mutate((headers) =>
+    theoremJson<Partial<MemorySettings>>(`${MEMORY_API}/settings`, {
+      method: 'PUT',
+      headers,
+      body: settings,
+    }),
+  )

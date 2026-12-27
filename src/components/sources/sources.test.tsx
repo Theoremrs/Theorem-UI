@@ -6,7 +6,6 @@ import {
   test,
 } from 'bun:test'
 import { buttonNamed, cleanup, click, waitFor } from '../../../test/blocks/render'
-import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
 import {
   DEFAULT_GRANTS,
   STARTING_CHOICES,
@@ -30,7 +29,6 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useGenerativeModelsMode.setState({ disabled: false })
 })
 
 test('starting choices and transport guard enforce explicit permissions and prohibit silent remote fallback', () => {

@@ -10,6 +10,7 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
 import { problem, stubTheorem } from '../crm/memory-test-kit'
@@ -20,7 +21,6 @@ import {
   memoryTurnOptions,
   noteIncognitoConflict,
   useActiveMemoryFork,
-  useGenerativeModelsMode,
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
 import { createSendRecovery } from '@/lib/theorem/send-recovery'
@@ -50,7 +50,6 @@ afterEach(async () => {
   useIncognitoMode.setState({ byThread: {}, live: {}, conflicts: {} })
   useIncognitoMode.setState({ byThread: {} })
   useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
-  useGenerativeModelsMode.setState({ disabled: false })
 })
 
 /** A person clicks the switch's words. */
@@ -88,14 +87,19 @@ test('ActiveForkPill displays active fork and clears on dismiss, and ModelsDisab
     excludedSummary: '1 person excluded',
     expiresAt: FUTURE,
   })
-  useGenerativeModelsMode.getState().setDisabled(true)
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/settings')
+      ? { generativeModelsDisabled: true, pendingAnalyses: [] }
+      : undefined,
+  )
 
   const { container } = await render(
-    <>
+    <QueryClientProvider client={new QueryClient()}>
       <ActiveForkPill threadKey="t-fork" />
       <ModelsDisabledPill />
-    </>,
+    </QueryClientProvider>,
   )
+  await waitFor(() => container.textContent.includes('Models disabled'))
   expect(container.textContent).toContain('Without Noor')
   expect(container.textContent).toContain('strict')
   expect(container.textContent).toContain('Models disabled')

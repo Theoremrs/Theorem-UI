@@ -8,6 +8,7 @@ import {
 } from '../../../test/blocks/render'
 import {
   byLabel,
+  enter,
   mountWithRouter,
   stubTheorem,
 } from '../crm/memory-test-kit'
@@ -155,4 +156,72 @@ test('an export leaves raw source payloads out unless the person includes them',
   await click(buttonNamed(container, 'Export memory')!)
   await waitFor(() => exports().length === 2)
   expect(exports()[1]!.body!.includeRawPayloads).toBe(true)
+})
+
+test('A4: a changed choice takes the ready file away, and the file says what it holds', async () => {
+  stubTheorem(({ url, body }) =>
+    url.pathname.endsWith('/archive/export')
+      ? {
+          archiveBase64: BASE64,
+          manifest: {
+            ...manifest,
+            includeRawPayloads: body!.includeRawPayloads,
+            encrypted: Boolean(body!.passphrase),
+          },
+        }
+      : undefined,
+  )
+  const saved: string[] = []
+  URL.createObjectURL = () => 'blob:archive'
+  URL.revokeObjectURL = () => undefined
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    saved.push(this.download)
+  }
+  const { container } = await mountWithRouter(() => <ExportArchiveSection />)
+  const exportNow = async () => {
+    await click(buttonNamed(container, 'Export memory')!)
+    await waitFor(() => buttonNamed(container, 'Download archive'))
+  }
+  await exportNow()
+  expect(container.textContent).toContain('Unencrypted')
+  expect(container.textContent).toContain('References only')
+  await click(buttonNamed(container, 'Download archive')!)
+  expect(saved[0]).toBe('theorem-memory-archive.v1-references-unencrypted.archive')
+
+  await enter(byLabel(container, 'Export encryption passphrase')!, 'correct horse')
+  expect(buttonNamed(container, 'Download archive')).toBeUndefined()
+  await exportNow()
+  expect(container.textContent).toContain('Encrypted')
+  await click(
+    [...container.querySelectorAll('label')].find((label) =>
+      label.textContent.includes('Include raw'),
+    )!,
+  )
+  await waitFor(() => !buttonNamed(container, 'Download archive'))
+})
+
+test('A12: a restore shows which account and how much comes in, and is retired once done', async () => {
+  stubTheorem(({ url }) => {
+    if (url.pathname.endsWith('/archive/preview')) return staged
+    if (url.pathname.endsWith('/archive/restore'))
+      return { restoredRevisions: 1, skippedNewerLocal: 0, preservedDeletions: 1, grantsRestored: 0 }
+    return undefined
+  })
+  const { container } = await mountWithRouter(() => <RestoreArchiveSection />)
+  const input = byLabel(container, 'Archive file')!
+  await act(async () => {
+    Object.defineProperty(input, 'files', { value: [new File([BYTES], 'm.archive')], configurable: true })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await waitFor(() => !buttonNamed(container, 'Preview restore')!.disabled)
+  await click(buttonNamed(container, 'Preview restore')!)
+  await waitFor(() => container.textContent.includes('Integrity verified'))
+  expect(container.textContent).toContain('owner-old')
+  expect(container.textContent).toContain('3 claims')
+
+  await click(container.querySelector('[aria-label^="Confirm"]')!)
+  await click(buttonNamed(container, 'Restore archive')!)
+  await waitFor(() => container.textContent.includes('Restored 1 revision ·'))
+  expect(container.textContent).toContain('kept 1 deletion.')
+  expect(buttonNamed(container, 'Restore archive')).toBeUndefined()
 })

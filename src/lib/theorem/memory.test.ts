@@ -38,7 +38,6 @@ import {
   memoryTurnOptions,
   shouldSuppressLocalPersistence,
   useActiveMemoryFork,
-  useGenerativeModelsMode,
   useIncognitoMode,
 } from './memory-session'
 
@@ -96,7 +95,6 @@ afterEach(() => {
   window.fetch = realFetch
   useIncognitoMode.setState({ byThread: {} })
   useActiveMemoryFork.setState({ byThread: {} })
-  useGenerativeModelsMode.setState({ disabled: false })
 })
 
 test('sources preview, connect, list, sync, observe, control, and explain hit exact native contract routes', async () => {
@@ -384,11 +382,9 @@ test('memory-session tracks per-thread incognito, active fork, models-disabled, 
     excludedSummary: '1 person excluded',
     expiresAt: '2999-01-01T00:00:00Z',
   })
-  useGenerativeModelsMode.getState().setDisabled(true)
   expect(memoryTurnOptions('local-1', 'thread-99')).toEqual({
     incognito: true,
     memoryForkId: 'fork:noor',
-    generativeModelsDisabled: true,
   })
 
   window.sessionStorage.setItem('theorem.pending-send:thread-99', 'secret')

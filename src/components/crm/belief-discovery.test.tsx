@@ -12,7 +12,7 @@ import type {
   MemoryForkView,
   ReviewQueueItem,
 } from '@/lib/theorem/memory'
-import { useActiveMemoryFork, useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import { useActiveMemoryFork } from '@/lib/theorem/memory-session'
 import {
   EPISTEMIC_BADGE_META,
   FORGET_EXPLANATION,
@@ -60,7 +60,6 @@ afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
   await cleanup()
   window.fetch = realFetch
-  useGenerativeModelsMode.setState({ disabled: false })
   useActiveMemoryFork.setState({ byThread: {}, nextNewThreadFork: null })
 })
 
@@ -245,10 +244,17 @@ test('manifest, proposal, and belief_change decoders parse extended Memory & Dis
 })
 
 test('a belief panel says when its analysis is waiting on a processor', async () => {
-  useGenerativeModelsMode.getState().setDisabled(true)
-  useGenerativeModelsMode.getState().notePending(['Open discovery synthesis'])
   stubTheorem(({ url }) =>
-    url.pathname.includes('/explain/') ? sampleAssessment() : undefined,
+    url.pathname.includes('/explain/')
+      ? sampleAssessment()
+      : url.pathname.endsWith('/settings')
+        ? {
+            generativeModelsDisabled: true,
+            pendingAnalyses: [
+              { id: 'a1', label: 'Open discovery synthesis', waitingSince: '2026-12-20T00:00:00Z' },
+            ],
+          }
+        : undefined,
   )
   const { container } = await mountWithRouter(
     () => <MemoryIndex />,

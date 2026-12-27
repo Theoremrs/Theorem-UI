@@ -25,7 +25,7 @@ import type {
   BeliefAssessmentView,
   BeliefHistoryParams,
 } from '@/lib/theorem/memory'
-import { useGenerativeModelsMode } from '@/lib/theorem/memory-session'
+import { useMemorySettings } from '@/lib/theorem/memory-settings'
 import { BeliefMenu } from './belief-menu'
 import {
   describeCutoff,
@@ -151,12 +151,12 @@ function Value({ assessment }: { assessment: BeliefAssessmentView }) {
 }
 
 function AwaitingProcessor() {
-  const disabled = useGenerativeModelsMode((s) => s.disabled)
-  const pending = useGenerativeModelsMode((s) => s.pending)
-  if (!disabled || !pending.length) return null
+  const settings = useMemorySettings().data
+  const pending = settings?.pendingAnalyses ?? []
+  if (!settings?.generativeModelsDisabled || !pending.length) return null
   return (
     <p className="px-4 pb-2 text-xs text-ochre-ink">
-      Awaiting processor (models disabled): {pending.join(' · ')}
+      Awaiting processor (models disabled): {pending.map((analysis) => analysis.label).join(' · ')}
     </p>
   )
 }

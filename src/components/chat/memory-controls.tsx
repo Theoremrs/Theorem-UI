@@ -1,7 +1,8 @@
 // SOURCING: SPEC §9.1, §9.2, §10 Incognito toggle with external-action boundary disclosure, Active MemoryFork pill, and deterministic models-disabled indicator for Composer & ThreadHeader
 import { useAuiState } from '@assistant-ui/react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { Cpu, EyeOff, GitBranch, ShieldAlert, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Switch } from '@/components/coss/switch'
 import { describeError } from '@/lib/theorem/client'
@@ -9,9 +10,9 @@ import {
   activeForkFor,
   endIncognito,
   useActiveMemoryFork,
-  useGenerativeModelsMode,
   useIncognitoMode,
 } from '@/lib/theorem/memory-session'
+import { useMemorySettings } from '@/lib/theorem/memory-settings'
 
 /** What Incognito does and where it stops, in one line (SPEC §9.2). */
 export const INCOGNITO_BOUNDARY_DISCLOSURE =
@@ -150,8 +151,13 @@ export function ActiveForkPill({ threadKey }: { threadKey: string }) {
   )
 }
 
+/** Drawn only where there is a query client to read the setting with. */
 export function ModelsDisabledPill() {
-  const disabled = useGenerativeModelsMode((s) => s.disabled)
+  return useContext(QueryClientContext) ? <ModelsOff /> : null
+}
+
+function ModelsOff() {
+  const disabled = useMemorySettings().data?.generativeModelsDisabled
   if (!disabled) return null
   return (
     <Badge variant="warning" size="sm">
@@ -167,12 +173,8 @@ export function ComposerMemoryControls() {
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
   const incognito = useIncognitoMode((s) => s.byThread[threadKey] === true)
-  const conflict = useIncognitoMode((s) => s.conflicts[threadKey] === true)
-  const fork = useActiveMemoryFork((s) => activeForkFor(s, threadKey))
-  const modelsDisabled = useGenerativeModelsMode((s) => s.disabled)
-  if (!incognito && !conflict && !fork && !modelsDisabled) return null
   return (
-    <div className="flex flex-wrap items-start gap-2 px-1 pb-1">
+    <div className="flex flex-wrap items-start gap-2 px-1 pb-1 empty:hidden">
       <IncognitoConflictNotice threadKey={threadKey} />
       {incognito && <IncognitoDisclosure />}
       <ActiveForkPill threadKey={threadKey} />
