@@ -525,11 +525,14 @@ struct Sent {
     reason: Option<String>,
 }
 
-/// The drawer's snapshot names no approval: a change of what one asks starts its card over.
+/// The drawer keeps one card: another approval, or a change of what one asks, starts it over.
 const DRAWER_CARD: &str = "";
 
 #[derive(Deserialize)]
 struct Approval {
+    /// The run's id for it, so a second one that asks the same starts its card over.
+    #[serde(default)]
+    id: Option<String>,
     tool: String,
     summary: String,
     /// The call's arguments as they came; the card reads them through `approval::asked`,
@@ -1328,9 +1331,14 @@ impl Session {
     fn set_snapshot(&mut self, mut snapshot: Snapshot) {
         snapshot.spell_out();
         let words = |s: &Snapshot| {
-            s.approval
-                .as_ref()
-                .map(|a| (a.tool.clone(), a.summary.clone(), a.args.clone()))
+            s.approval.as_ref().map(|a| {
+                (
+                    a.id.clone(),
+                    a.tool.clone(),
+                    a.summary.clone(),
+                    a.args.clone(),
+                )
+            })
         };
         if words(&snapshot) != words(&self.snapshot) {
             self.approval_scroll = 0;
@@ -4436,6 +4444,16 @@ mod tests {
             plain(&mut fresh, 'y'),
             Some(Action::Approve(true))
         ));
+        // So does another approval that asks exactly the same.
+        for id in ["ap-1", "ap-2"] {
+            let mut same: serde_json::Value = serde_json::from_str(&state).unwrap();
+            same["approval"]["id"] = id.into();
+            fresh.sessions[0].set_state(&same.to_string()).unwrap();
+            let _ = shown(&mut fresh, 70, 24);
+            assert!(plain(&mut fresh, 'y').is_none(), "{id}");
+            approval::wait(approval::SETTLE_MS);
+            assert!(plain(&mut fresh, 'y').is_some(), "{id}");
+        }
         // A tab that went off screen has no card until it is drawn again.
         fresh
             .sessions

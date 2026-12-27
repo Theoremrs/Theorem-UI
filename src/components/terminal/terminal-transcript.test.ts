@@ -352,6 +352,7 @@ test('a waiting approval carries the arguments the drawer shows in its card', ()
     } as unknown as ThreadMessage,
   ]) as Drawn & { approval: Part }
   expect(drawn.approval).toEqual({
+    id: 'ap-1',
     tool: 'python.run',
     summary: 'Run a program',
     args: argsText,

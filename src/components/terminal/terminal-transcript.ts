@@ -138,7 +138,8 @@ export function snapshotOf(
   )
   const shown = new Set<string>()
   let approval: Approval | undefined
-  let pending: { tool: string; summary: string; args?: string } | undefined
+  let pending:
+    { id: string; tool: string; summary: string; args?: string } | undefined
   /** What the run says it is doing, from its latest progress part. */
   let activity: string | undefined
   const last = messages.at(-1)
@@ -248,6 +249,7 @@ export function snapshotOf(
           deny: kind('reject_once') ?? kind('reject_always'),
         }
         pending = {
+          id: asked.approvalId,
           tool: asked.toolName,
           summary: asked.summary,
           args: part.argsText,

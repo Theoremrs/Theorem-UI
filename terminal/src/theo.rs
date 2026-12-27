@@ -500,6 +500,7 @@ fn drawn(project: &str, owner: &Owner) -> Snapshot {
             _ => None,
         },
         approval: owner.approval.as_ref().map(|a| Approval {
+            id: None,
             tool: a.tool_name.clone(),
             summary: a.summary.clone(),
             // The panel draws its card from its own snapshot.
@@ -2274,6 +2275,20 @@ impl TheoPanel {
         true
     }
 
+    /// What a card is drawn for: the approval and all it shows, so one whose words or
+    /// arguments change is a card not yet read.
+    fn card_key(&self, approval: &OwnerApproval) -> String {
+        let args = self.owner.asked(approval).unwrap_or_default();
+        [
+            &approval.approval_id,
+            &approval.tool_name,
+            &approval.summary,
+            &args,
+        ]
+        .map(|s| format!("{s:?}"))
+        .concat()
+    }
+
     /// The waiting approval, pinned over the composer: an approval-coloured edge and
     /// heading on the conversation's own canvas, with no band behind it (owner, 2026-11-22).
     fn draw_approval(
@@ -2328,7 +2343,7 @@ impl TheoPanel {
         );
         drawn.more(buf, deny_at.right());
         self.approval_cells.set((area, allow_at, deny_at));
-        before.draw(&approval.approval_id);
+        before.draw(&self.card_key(approval));
         *self.approval_shown.borrow_mut() = before;
     }
 
@@ -2611,7 +2626,12 @@ impl TheoPanel {
         if self.answered.as_deref() == Some(approval.approval_id.as_str()) {
             return;
         }
-        if allow && !self.approval_shown.borrow().allows(&approval.approval_id) {
+        if allow
+            && !self
+                .approval_shown
+                .borrow()
+                .allows(&self.card_key(approval))
+        {
             // Not drawn, or drawn only just now: nothing is allowed unread.
             return;
         }
@@ -4471,7 +4491,7 @@ impl Panel for TheoPanel {
                 said.push(asked.to_owned());
             }
             dialog.state.description = (!said.is_empty()).then(|| said.join("\n"));
-            let unread = !self.approval_shown.borrow().is(&approval.approval_id);
+            let unread = !self.approval_shown.borrow().is(&self.card_key(approval));
             let mut allow = control(
                 "approval:allow",
                 "Allow",
@@ -8660,6 +8680,21 @@ mod tests {
             decided(&r.typed_effects("y")),
             Some(("ap-2".into(), ApprovalDecision::Allow))
         );
+        // Its own arguments arriving later start the wait over.
+        let mut later = second();
+        later["messages"] = json!([assistant(
+            "a1",
+            json!([{"type": "tool", "id": "call-1", "name": "shell",
+                    "args": "{\"command\":\"echo late\"}", "status": "running"}]),
+            "running"
+        )]);
+        let mut r = rig();
+        r.show(1, "t1", second());
+        r.read_card();
+        r.show(2, "t1", later);
+        assert_eq!(decided(&r.typed_effects("y")), None);
+        let _ = r.drawn();
+        assert_eq!(decided(&r.typed_effects("y")), None);
         // Deny waits for nothing.
         let mut r = rig();
         r.show(1, "t1", waiting());

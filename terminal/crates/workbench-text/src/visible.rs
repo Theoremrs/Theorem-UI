@@ -12,9 +12,9 @@
 /// A character a terminal or a reader would act on or hide, beyond the
 /// control characters: bidirectional overrides and isolates, zero-width and
 /// joiner marks, the soft hyphen, the BOM, the line and paragraph separators,
-/// the fillers that are drawn as nothing, the musical format controls and the
-/// tag characters. The standard library has no test for the Unicode format
-/// category, so the ranges are listed.
+/// the fillers that are drawn as nothing, the musical format controls, the tag
+/// characters and the supplementary variation selectors. The standard library
+/// has no test for the Unicode format category, so the ranges are listed.
 pub fn hidden(c: char) -> bool {
     matches!(
         c,
@@ -33,6 +33,7 @@ pub fn hidden(c: char) -> bool {
             | '\u{fff9}'..='\u{fffb}'
             | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
     )
 }
 
@@ -137,6 +138,8 @@ mod tests {
             '\u{e0000}',
             '\u{e0041}',
             '\u{e007f}',
+            '\u{e0100}',
+            '\u{e01ef}',
         ] {
             assert!(hidden(c), "{c:?}");
             assert_eq!(
