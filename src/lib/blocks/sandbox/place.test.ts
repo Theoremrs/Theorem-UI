@@ -506,11 +506,13 @@ test('uncommitted text restores with input only and commits once on blur', async
 
   // Trusted blur commits once and ends the restore hold.
   q2.dispatchEvent(new FocusEvent('blur'))
+  await Promise.resolve()
   expect(events).toEqual(['input:invoice 7', 'change:invoice 7'])
   expect(next.restoring()).toBe(false)
 
   // A second blur does not fire change again.
   q2.dispatchEvent(new FocusEvent('blur'))
+  await Promise.resolve()
   expect(events).toEqual(['input:invoice 7', 'change:invoice 7'])
 })
 
@@ -670,6 +672,7 @@ test('typing more and leaving fires change once; deleting back to restored value
   q2.value = 'invoice 7'
   q2.dispatchEvent(new Event('input', { bubbles: true }))
   q2.dispatchEvent(new FocusEvent('blur'))
+  await Promise.resolve()
   expect(count2).toBe(1)
 })
 
@@ -755,6 +758,7 @@ test('uncommitted mark survives two quick swaps and already-committed fields do 
   expect(changes).toEqual(['c'])
   field('#c').dispatchEvent(new FocusEvent('blur'))
   field('#u').dispatchEvent(new FocusEvent('blur'))
+  await Promise.resolve()
   expect(changes).toEqual(['c', 'u'])
 })
 
@@ -907,11 +911,35 @@ test('innerHTML-redrawing restore keeps pendingCommit, uncommitted, changed, sel
     // Blurring both live nodes commits both #a and #b exactly once.
     field('#a').dispatchEvent(new FocusEvent('blur'))
     field('#b').dispatchEvent(new FocusEvent('blur'))
+    await Promise.resolve()
     expect(changes).toEqual(['a:alpha', 'b:beta'])
   } finally {
     document.removeEventListener('input', onInput)
     document.removeEventListener('change', onChange)
   }
+})
+
+test('blur fired synchronously right before innerHTML detaches a focused node does not commit or end restoring()', async () => {
+  const v1 = revision('<input id="a">')
+  field('#a').value = 'invoice 7'
+  field('#a').dispatchEvent(new Event('input', { bubbles: true }))
+  const place = v1.read()
+
+  const v2 = revision('<input id="a">')
+  await v2.restore(place)
+  v2.focus()
+  const doomed = field('#a')
+  let changes = 0
+  doomed.addEventListener('change', () => changes++)
+  expect(v2.restoring()).toBe(true)
+
+  // Chromium fires a synchronous trusted blur while isConnected is still true, right before innerHTML unlinks the node.
+  doomed.dispatchEvent(new FocusEvent('blur'))
+  document.body.innerHTML = '<input id="a" value="invoice 7">'
+  expect(doomed.isConnected).toBe(false)
+  await Promise.resolve()
+  expect(changes).toBe(0)
+  expect(v2.restoring()).toBe(true)
 })
 
 test('read() recovers detached fields after innerHTML redraw on input, except ambiguous, overwritten or secret fields', () => {
