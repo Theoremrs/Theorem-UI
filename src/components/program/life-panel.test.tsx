@@ -1840,7 +1840,7 @@ test('untrusted titles and server errors escape control and bidi characters and 
   const gmailRow = container.querySelector<HTMLElement>('[aria-label="gmail"]')!
   await click(await waitFor(() => buttonNamed(gmailRow, 'Sync')))
   await says(container, 'Not synced: inbox\\u202Ebad\\u000Aline.')
-  await click(await waitFor(() => buttonNamed(row(container, 'a')!, 'Sync')))
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!)
   await says(container, 'Not synced: bad\\u202Etoken\\u001B[31m\\u000Anext.')
   expect(container.textContent).toContain(
     'Big\\u2066subject\\u2069\\u000D\\u000Aend',
@@ -2073,4 +2073,304 @@ test('MailRow hides a late auth_error once the account requires reconnect', asyn
   await answerLast(sync, { auth_error: 'late auth error' })
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(container.textContent).not.toContain('Not synced: late auth error.')
+})
+
+test('more_to_fetch reads as not finished, unknown status stays readable, and sync never starts on its own', async () => {
+  let syncCalls = 0
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [
+        mailAccount('long-box', 'more_to_fetch'),
+        mailAccount('custom-box', 'rate_limited'),
+      ],
+    }),
+    jmap_sync: () => {
+      syncCalls += 1
+      return { ingested: 1, more: false }
+    },
+  })
+  const longRow = await waitFor(() => row(container, 'long-box'))
+  expect(longRow.textContent).toContain('Not finished: there is more to fetch')
+  expect(longRow.textContent).not.toContain('Working')
+  expect(longRow.textContent).not.toContain('more_to_fetch')
+  expect(longRow.querySelector('[role="alert"]')).toBeNull()
+  expect(buttonNamed(longRow, 'Sync')).toBeDefined()
+
+  const customRow = row(container, 'custom-box')!
+  expect(customRow.textContent).toContain('Rate limited')
+  expect(customRow.textContent).not.toContain('rate_limited')
+
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(syncCalls).toBe(0)
+})
+
+test('Sync keeps calling while more is true, shows running saved count, and accumulates skipped notices', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: () => ({
+      connections: [mailAccount('a', 'more_to_fetch')],
+    }),
+    jmap_sync: sync.tool,
+  })
+  await syncAccount(container, sync)
+  expect(row(container, 'a')!.textContent).toContain('Syncing…')
+  expect(buttonNamed(row(container, 'a')!, 'Stop')).toBeDefined()
+
+  await answerLast(sync, {
+    ingested: 20,
+    updated: 5,
+    more: true,
+    skipped: 1,
+    item_errors: [tooLarge('First huge', 'id-1')],
+  })
+  await waitFor(() => sync.answers.length === 2)
+  expect(row(container, 'a')!.textContent).toContain(
+    'Syncing… 25 messages saved so far.',
+  )
+  expect(listed(container)).toEqual(['First huge'])
+
+  await answerLast(sync, {
+    ingested: 10,
+    updated: 0,
+    more: false,
+    skipped: 1,
+    item_errors: [tooLarge('Second huge', 'id-2')],
+  })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(sync.answers.length).toBe(2)
+  expect(buttonNamed(row(container, 'a')!, 'Stop')).toBeUndefined()
+  expect(row(container, 'a')!.textContent).toContain('35 messages saved.')
+  expect(row(container, 'a')!.textContent).not.toContain(
+    'There is more to fetch. Sync again.',
+  )
+  expect(listed(container)).toEqual(['First huge', 'Second huge'])
+})
+
+test('Stop ends a multi-call sync after the current call and leaves Sync again when more remains', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: sync.tool,
+  })
+  await syncAccount(container, sync)
+  await answerLast(sync, { ingested: 12, more: true })
+  await waitFor(() => sync.answers.length === 2)
+
+  await click(buttonNamed(row(container, 'a')!, 'Stop')!)
+  expect(row(container, 'a')!.textContent).toContain(
+    'Stopping after this batch… 12 messages saved so far.',
+  )
+  await answerLast(sync, { ingested: 8, more: true })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+
+  expect(sync.answers.length).toBe(2)
+  expect(row(container, 'a')!.textContent).toContain(
+    'Sync stopped. 20 messages saved.',
+  )
+  expect(row(container, 'a')!.textContent).toContain(
+    'There is more to fetch. Sync again.',
+  )
+})
+
+test('a multi-call sync stops on an error, a sign-in error, or an answer that saved nothing new', async () => {
+  // 1. Stops on error after first batch and keeps accumulated skipped notice.
+  const errSync = held()
+  const c1 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: errSync.tool,
+  })
+  await syncAccount(c1, errSync)
+  await answerLast(errSync, {
+    ingested: 15,
+    more: true,
+    item_errors: [tooLarge('Before error', 'e1')],
+  })
+  await waitFor(() => errSync.answers.length === 2)
+  await answerLast(errSync, refused(500, 'host unreachable')())
+  await says(c1, 'host unreachable')
+  expect(errSync.answers.length).toBe(2)
+  expect(listed(c1)).toEqual(['Before error'])
+  await cleanup()
+  fake?.restore()
+
+  // 2. Stops on sign-in error even if more: true is also set.
+  let authCalls = 0
+  const c2 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => {
+      authCalls += 1
+      return { ingested: 5, more: true, auth_error: 'token expired' }
+    },
+  })
+  await click(await waitFor(() => buttonNamed(row(c2, 'a')!, 'Sync')))
+  await says(c2, 'Not synced: token expired.')
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(authCalls).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 3. Stops when an answer saved nothing new and still says more: true.
+  let zeroCalls = 0
+  const c3 = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => {
+      zeroCalls += 1
+      return zeroCalls === 1
+        ? { ingested: 10, updated: 0, more: true }
+        : { ingested: 0, updated: 0, more: true }
+    },
+  })
+  await click(await waitFor(() => buttonNamed(row(c3, 'a')!, 'Sync')))
+  await says(c3, 'There is more to fetch. Sync again.')
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(zeroCalls).toBe(2)
+  expect(row(c3, 'a')!.textContent).toContain('10 messages saved.')
+})
+
+test('a multi-call sync stops after 50 calls and asks to sync again', async () => {
+  let calls = 0
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: () => {
+      calls += 1
+      return { ingested: 1, more: true }
+    },
+  })
+  await click(buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!)
+  await says(container, 'There is more to fetch. Sync again.')
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  expect(calls).toBe(50)
+  expect(row(container, 'a')!.textContent).toContain('50 messages saved.')
+})
+
+test('a multi-call sync stops on account switch, changed or removed connection, or panel closing', async () => {
+  // 1. Panel closing (unmount) stops after current call.
+  const closeSync = held()
+  const c1 = await open(
+    { jmap_connections: oneAccount, jmap_sync: closeSync.tool },
+    { Frame: Tab },
+  )
+  await syncAccount(c1, closeSync)
+  await click(buttonNamed(c1, 'Other tab')!)
+  await answerLast(closeSync, { ingested: 10, more: true })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(closeSync.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 2. Changed connection (mailboxes changed) stops before next call.
+  let mailboxes = ['inbox']
+  const changeSync = held()
+  function Refetch({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void client.invalidateQueries({ queryKey: ['life', 'jmap'] })
+            void client.invalidateQueries({
+              queryKey: ['session', 'bootstrap'],
+            })
+          }}
+        >
+          Refresh state
+        </button>
+        {children}
+      </>
+    )
+  }
+  const c2 = await open(
+    {
+      jmap_connections: () => ({
+        connections: [
+          { ...mailAccount('a', 'healthy'), mailbox_ids: mailboxes },
+        ],
+      }),
+      jmap_sync: changeSync.tool,
+    },
+    { Frame: Refetch },
+  )
+  await syncAccount(c2, changeSync)
+  mailboxes = ['inbox', 'archive']
+  await click(buttonNamed(c2, 'Refresh state')!)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  await answerLast(changeSync, { ingested: 10, more: true })
+  await waitFor(() => !buttonNamed(row(c2, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(changeSync.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 3. Removed connection stops before next call.
+  let presentAccounts = [mailAccount('a', 'healthy')]
+  const removeSync = held()
+  const c3 = await open(
+    {
+      jmap_connections: () => ({ connections: presentAccounts }),
+      jmap_sync: removeSync.tool,
+    },
+    { Frame: Refetch },
+  )
+  await syncAccount(c3, removeSync)
+  presentAccounts = []
+  await click(buttonNamed(c3, 'Refresh state')!)
+  await waitFor(() => !row(c3, 'a'))
+  await answerLast(removeSync, { ingested: 10, more: true })
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(removeSync.answers.length).toBe(1)
+  await cleanup()
+  fake?.restore()
+
+  // 4. Account (tenant) switch stops before next call.
+  let tenant = 'tenant-1'
+  const switchSync = held()
+  const c4 = await open(
+    { jmap_connections: oneAccount, jmap_sync: switchSync.tool },
+    {
+      Frame: Refetch,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: tenant,
+          csrfToken: 'csrf-fixture',
+          principalId: 'p',
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await syncAccount(c4, switchSync)
+  tenant = 'tenant-2'
+  window.dispatchEvent(new Event('pagehide'))
+  await click(buttonNamed(c4, 'Refresh state')!)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  await answerLast(switchSync, { ingested: 10, more: true })
+  await waitFor(() => !buttonNamed(row(c4, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(switchSync.answers.length).toBe(1)
+})
+
+test('only one sync runs at a time per account and older servers without saved counts behave as before', async () => {
+  const sync = held()
+  const container = await open({
+    jmap_connections: oneAccount,
+    jmap_sync: sync.tool,
+  })
+  const syncBtn = buttonNamed(await waitFor(() => row(container, 'a')), 'Sync')!
+  await click(syncBtn)
+  await click(syncBtn)
+  await waitFor(() => sync.answers.length === 1)
+  expect(sync.answers.length).toBe(1)
+
+  // Older server sends `{ more: true }` with no ingested/updated fields.
+  await answerLast(sync, { more: true })
+  await waitFor(() => !buttonNamed(row(container, 'a')!, 'Sync')!.disabled)
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(sync.answers.length).toBe(1)
+  expect(row(container, 'a')!.textContent).toContain(
+    'There is more to fetch. Sync again.',
+  )
+  expect(row(container, 'a')!.textContent).not.toContain('saved')
 })

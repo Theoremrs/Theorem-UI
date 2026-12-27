@@ -9,7 +9,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Alert, AlertDescription } from '@/components/coss/alert'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
@@ -41,8 +41,14 @@ const connectionName = (hostBase: string) => {
 const nonNegInt = (value: unknown): number =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
 
+const isNonNegWhole = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
+
 const nonEmptyText = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value : null
+
+/** Maximum consecutive mail sync calls for one press of Sync. */
+const MAX_MAIL_SYNC_CALLS = 50
 
 /** Clears what earlier calls answered. One still running keeps its outcome. */
 const clear = (...calls: Array<{ isPending: boolean; reset: () => void }>) => {
@@ -102,9 +108,19 @@ type JmapConnection = {
 const MAIL_STATUS: Record<string, string> = {
   connected: 'Connected, not synced yet',
   healthy: 'Working',
+  more_to_fetch: 'Not finished: there is more to fetch',
   auth_refused: 'The mail host refused the token',
   reconnect_required: 'Needs connecting again',
   disconnected: 'Disconnected',
+}
+
+/** Readable status text for known and unknown server status words. */
+function mailStatusLabel(status: string | null | undefined): string {
+  if (!status) return ''
+  const known = MAIL_STATUS[status]
+  if (known) return known
+  const readable = visibleText(status.replaceAll('_', ' ').trim())
+  return readable ? readable[0]!.toUpperCase() + readable.slice(1) : ''
 }
 
 /** The server syncs nothing without this yes, so it starts unticked. */
@@ -504,6 +520,10 @@ type SyncAnswer = {
   auth_error?: string | null
   more?: boolean
   cancelled?: number
+  /** Newly saved records from this sync call. */
+  ingested?: number
+  /** Existing records updated by this sync call. */
+  updated?: number
   /** Records the sync left out, whatever the reason. */
   skipped?: number
   /** Mail the host listed that could not be read, or was gone by then. */
@@ -513,6 +533,55 @@ type SyncAnswer = {
   /** The too-large items among `skipped`. An older server does not send this. */
   item_errors?: unknown
 }
+
+const answerHasSavedCount = (answer: SyncAnswer | null | undefined) =>
+  !!answer &&
+  typeof answer === 'object' &&
+  !Array.isArray(answer) &&
+  (isNonNegWhole(answer.ingested) || isNonNegWhole(answer.updated))
+
+const savedInAnswer = (answer: SyncAnswer | null | undefined) =>
+  !answer || typeof answer !== 'object' || Array.isArray(answer)
+    ? 0
+    : nonNegInt(answer.ingested) + nonNegInt(answer.updated)
+
+const savedMessagesText = (count: number) =>
+  count === 1 ? '1 message' : `${count} messages`
+
+type MailSyncProgress = {
+  running: boolean
+  stopping: boolean
+  saved: number
+  hasSavedCount: boolean
+  stoppedByUser: boolean
+}
+
+const IDLE_MAIL_SYNC: MailSyncProgress = {
+  running: false,
+  stopping: false,
+  saved: 0,
+  hasSavedCount: false,
+  stoppedByUser: false,
+}
+
+const connectionFingerprint = (account: JmapConnection) =>
+  JSON.stringify([
+    account.host_base,
+    account.mailbox_ids,
+    account.share_with_workspace === true,
+  ])
+
+const canKeepSyncingConnection = (
+  current: JmapConnection | undefined,
+  startFingerprint: string,
+  startStatus: string | null | undefined,
+) =>
+  !!current &&
+  connectionFingerprint(current) === startFingerprint &&
+  current.share_with_workspace === true &&
+  current.last_status !== 'disconnected' &&
+  current.last_status !== 'reconnect_required' &&
+  (startStatus === 'auth_refused' || current.last_status !== 'auth_refused')
 
 /** What syncs of one account could not save, kept until dismissed. */
 type Unsaved = {
@@ -584,8 +653,11 @@ function useUnsaved(key: Array<string>) {
   const generation = () => client.getQueryData<Unsaved>(key)?.generation ?? 0
   return {
     held,
+    generation,
     /** Runs a sync and adds what it could not save. */
-    async during<TAnswer extends SyncAnswer>(run: () => Promise<TAnswer>) {
+    async during<TAnswer extends SyncAnswer | null | undefined>(
+      run: () => Promise<TAnswer>,
+    ) {
       const started = generation()
       const answer = await run()
       change((current) =>
@@ -690,30 +762,49 @@ function UnsavedNote({
   )
 }
 
-/** What a finished sync has to say besides a refusal. */
+/** What a running or finished sync has to say besides a refusal. */
 function SyncNotes({
   answer,
   canSync,
+  progress,
 }: {
   answer: SyncAnswer | null | undefined
   canSync: boolean
+  progress?: MailSyncProgress
 }) {
   const cancelled = nonNegInt(answer?.cancelled)
   const hasAuthError = nonEmptyText(answer?.auth_error) !== null
+  const running = progress?.running === true
+  const statusLine = running
+    ? progress.stopping
+      ? progress.hasSavedCount
+        ? `Stopping after this batch… ${savedMessagesText(progress.saved)} saved so far.`
+        : 'Stopping after this batch…'
+      : progress.hasSavedCount
+        ? `Syncing… ${savedMessagesText(progress.saved)} saved so far.`
+        : 'Syncing…'
+    : progress?.stoppedByUser
+      ? progress.hasSavedCount && progress.saved > 0
+        ? `Sync stopped. ${savedMessagesText(progress.saved)} saved.`
+        : 'Sync stopped.'
+      : progress?.hasSavedCount && progress.saved > 0
+        ? `${savedMessagesText(progress.saved)} saved.`
+        : null
   return (
     <div
       role="status"
       aria-live="polite"
       className="flex w-full flex-col gap-1.5 empty:hidden"
     >
-      {cancelled > 0 && (
+      {statusLine && <p className="w-full">{statusLine}</p>}
+      {!running && cancelled > 0 && (
         <p className="w-full">
           {cancelled === 1
             ? '1 event was cancelled.'
             : `${cancelled} events were cancelled.`}
         </p>
       )}
-      {canSync && !hasAuthError && answer?.more === true && (
+      {!running && canSync && !hasAuthError && answer?.more === true && (
         <p className="w-full">There is more to fetch. Sync again.</p>
       )}
     </div>
@@ -941,7 +1032,7 @@ function InboxRow({
 
 type JmapMailbox = { id: string; name: string; role?: string | null }
 
-function JmapAccounts() {
+function JmapAccounts({ tenantId }: { tenantId: string | undefined }) {
   const client = useQueryClient()
   const accounts = useQuery({
     queryKey: lifeKey('jmap'),
@@ -1027,6 +1118,7 @@ function JmapAccounts() {
           <MailRow
             key={`${account.connection_id}:${saved[account.connection_id] ?? 0}`}
             account={account}
+            tenantId={tenantId}
             onAct={clearForm}
           />
         ))}
@@ -1137,20 +1229,132 @@ function JmapAccounts() {
 
 function MailRow({
   account,
+  tenantId,
   onAct,
 }: {
   account: JmapConnection
+  tenantId: string | undefined
   onAct: () => void
 }) {
   const id = account.connection_id
+  const client = useQueryClient()
   const syncKey = lifeKey('mail-sync')
   const disconnectKey = lifeKey('mail-disconnect')
   const unsaved = useUnsaved(unsavedKey('mail', id))
+  const mountedRef = useRef(true)
+  const runningRef = useRef(false)
+  const stopRequestedRef = useRef(false)
+  const abortedRef = useRef(false)
+  const latestTenantRef = useRef(tenantId)
+  const latestAccountRef = useRef(account)
+  const [progress, setProgress] = useState<MailSyncProgress>(IDLE_MAIL_SYNC)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    latestTenantRef.current = tenantId
+  }, [tenantId])
+
+  useEffect(() => {
+    latestAccountRef.current = account
+  }, [account])
+
   const sync = useLifeMutation(
-    () =>
-      unsaved.during(() =>
-        callTool<SyncAnswer>('jmap_sync', { connection_id: id }),
-      ),
+    async (): Promise<SyncAnswer | null | undefined> => {
+      const startedTenant = latestTenantRef.current
+      const startedAccount = latestAccountRef.current
+      const startFingerprint = connectionFingerprint(startedAccount)
+      const startStatus = startedAccount.last_status
+      const startedGen = unsaved.generation()
+      const userStopped = () => stopRequestedRef.current
+      const wasAborted = () => abortedRef.current
+      runningRef.current = true
+      stopRequestedRef.current = false
+      abortedRef.current = false
+      let totalSaved = 0
+      let hasSavedCount = false
+      let lastAnswer: SyncAnswer | null | undefined
+      if (mountedRef.current) {
+        setProgress({
+          running: true,
+          stopping: false,
+          saved: 0,
+          hasSavedCount: false,
+          stoppedByUser: false,
+        })
+      }
+      try {
+        for (let step = 0; step < MAX_MAIL_SYNC_CALLS; step++) {
+          const answer = await unsaved.during(() =>
+            callTool<SyncAnswer | null | undefined>('jmap_sync', {
+              connection_id: id,
+            }),
+          )
+          lastAnswer = answer
+          const callHasCount = answerHasSavedCount(answer)
+          const callSaved = savedInAnswer(answer)
+          if (callHasCount) {
+            hasSavedCount = true
+            totalSaved += callSaved
+          }
+          const hasAuthError = nonEmptyText(answer?.auth_error) !== null
+          const wantsMore = answer?.more === true && !hasAuthError
+          if (
+            !wantsMore ||
+            callSaved === 0 ||
+            step + 1 >= MAX_MAIL_SYNC_CALLS
+          ) {
+            break
+          }
+          const cachedConnections = client.getQueryData<{
+            connections: Array<JmapConnection>
+          }>(lifeKey('jmap'))?.connections
+          const currentConnection = cachedConnections
+            ? cachedConnections.find((row) => row.connection_id === id)
+            : latestAccountRef.current
+          if (
+            userStopped() ||
+            wasAborted() ||
+            !mountedRef.current ||
+            latestTenantRef.current !== startedTenant ||
+            unsaved.generation() !== startedGen ||
+            !canKeepSyncingConnection(
+              currentConnection,
+              startFingerprint,
+              startStatus,
+            )
+          ) {
+            break
+          }
+          setProgress({
+            running: true,
+            stopping: userStopped(),
+            saved: totalSaved,
+            hasSavedCount,
+            stoppedByUser: false,
+          })
+          void client.invalidateQueries({ queryKey: lifeKey('jmap') })
+          void client.invalidateQueries({ queryKey: lifeKey('gate') })
+        }
+        return lastAnswer
+      } finally {
+        runningRef.current = false
+        if (mountedRef.current) {
+          setProgress({
+            running: false,
+            stopping: false,
+            saved: totalSaved,
+            hasSavedCount,
+            stoppedByUser: userStopped(),
+          })
+        }
+      }
+    },
     [lifeKey('jmap'), lifeKey('gate')],
     undefined,
     syncKey,
@@ -1185,7 +1389,7 @@ function MailRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-ink">{id}</span>
         <span className="block truncate">
-          {MAIL_STATUS[account.last_status ?? ''] ?? account.last_status}
+          {mailStatusLabel(account.last_status)}
         </span>
       </span>
       {!why && (
@@ -1194,12 +1398,26 @@ function MailRow({
           variant="outline"
           disabled={syncing}
           onClick={() => {
+            if (runningRef.current || syncing) return
             onAct()
             clear(disconnect)
             sync.mutate(undefined)
           }}
         >
           Sync
+        </Button>
+      )}
+      {progress.running && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={progress.stopping}
+          onClick={() => {
+            stopRequestedRef.current = true
+            setProgress((current) => ({ ...current, stopping: true }))
+          }}
+        >
+          {progress.stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
       {!off && (
@@ -1209,6 +1427,8 @@ function MailRow({
           disabled={disconnecting}
           onClick={() => {
             onAct()
+            abortedRef.current = true
+            if (!progress.running) setProgress(IDLE_MAIL_SYNC)
             clear(sync)
             disconnect.mutate(undefined)
           }}
@@ -1226,7 +1446,7 @@ function MailRow({
       {/* Each apart: one that answers late must not cover the other. */}
       <ToolError error={sync.error} />
       <ToolError error={disconnect.error} />
-      <SyncNotes answer={sync.data} canSync={!why} />
+      <SyncNotes answer={sync.data} canSync={!why} progress={progress} />
       <UnsavedNote unsaved={unsaved} noun="message" app="your mail app" />
       {!why && authError && (
         <Alert variant="warning" className="w-full px-2.5 py-2">
@@ -1253,7 +1473,7 @@ export function LifePanel() {
       <Identity />
       <Outbound />
       <Inboxes />
-      <JmapAccounts />
+      <JmapAccounts tenantId={session.data?.tenantId} />
     </>
   )
 }
