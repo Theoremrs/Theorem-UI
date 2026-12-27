@@ -160,9 +160,12 @@ export function StaleDrafts({
   draftIds,
   about,
   record,
+  ordinal,
 }: {
   draftIds: readonly string[]
   about?: string
+  /** Shown where two events list drafts that would read the same. */
+  ordinal?: number
   record?: DraftRecord
 }) {
   const sent = useSentDrafts()
@@ -189,7 +192,7 @@ export function StaleDrafts({
               }
               label={
                 <>
-                  {`Open draft ${index + 1}`}
+                  {`Open draft ${index + 1}${ordinal ? ` · change ${ordinal}` : ''}`}
                   {about && <span className="sr-only">, {about}</span>}
                 </>
               }

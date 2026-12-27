@@ -314,6 +314,8 @@ export function decodeBeliefChangePart(
     holder: nonEmpty(raw.holder) ?? 'theorem',
     subjectId: nonEmpty(raw.subjectId) ?? '',
     predicate: nonEmpty(raw.predicate) ?? '',
+    predicateLabel: nonEmpty(raw.predicateLabel),
+    ...(raw.effectiveAssumed === true ? { effectiveAssumed: true } : {}),
     category: raw.category as ActivityCategory,
     summary: plainSummary(nonEmpty(raw.summary)!),
     priorValue: raw.priorValue,

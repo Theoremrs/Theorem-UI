@@ -29,7 +29,7 @@ import {
   describeMove,
   formatDay,
 } from './belief-model'
-import { openOnReceipt, predicateWords } from './belief-panel'
+import { openOnReceipt, predicateName } from './belief-panel'
 import { useCrmScope } from './context'
 import { actorName, changeLines } from './model'
 import { useMemoryNavigate } from './navigation'
@@ -144,7 +144,10 @@ function ActivityItem({
   entry,
   change,
   type,
+  ordinal,
 }: {
+  /** Set where another event reads the same: which of them this is. */
+  ordinal?: number
   entry: BeliefActivityEntry
   /** The record's edit this receipt is the other half of. */
   change?: RecordChange
@@ -153,6 +156,7 @@ function ActivityItem({
   const { openBelief } = useMemoryNavigate()
   const changed =
     entry.priorValue !== undefined || entry.nextValue !== undefined
+  const about = `${predicateName(entry)}, ${formatDay(entry.recordedAt)}${ordinal ? `, change ${ordinal}` : ''}`
   return (
     <li className={ITEM}>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
@@ -161,7 +165,7 @@ function ActivityItem({
             {ACTIVITY_CATEGORY_LABELS[entry.category]}
           </Tag>
           <span className="font-medium text-ink">
-            {predicateWords(entry.predicate)}
+            {predicateName(entry)}
           </span>
           {entry.validFrom && (
             <span className="text-xs text-ink-muted tabular-nums">
@@ -190,11 +194,14 @@ function ActivityItem({
           record={
             entry.recordRef ? parseEvidence(entry.recordRef) : undefined
           }
-          about={`${predicateWords(entry.predicate)}, ${formatDay(entry.recordedAt)}`}
+          about={about}
+          ordinal={ordinal}
         />
         <Button
           size="xs"
           variant="ghost"
+          data-focus-key={`receipt:${entry.receiptId}`}
+          aria-label={`Open belief: ${about}`}
           onClick={() => {
             openOnReceipt(entry.issueKey, entry.receiptId)
             openBelief(entry.issueKey)
@@ -228,6 +235,20 @@ function Failure({
 }
 
 const time = (iso: string) => Date.parse(iso) || 0
+
+/** The events that would read the same as another, numbered apart. */
+function ordinals(activity: readonly BeliefActivityEntry[]) {
+  const alike = new Map<string, BeliefActivityEntry[]>()
+  for (const entry of activity) {
+    const key = `${predicateName(entry)}|${formatDay(entry.recordedAt)}`
+    alike.set(key, [...(alike.get(key) ?? []), entry])
+  }
+  return new Map(
+    [...alike.values()]
+      .filter((entries) => entries.length > 1)
+      .flatMap((entries) => entries.map((entry, i) => [entry.receiptId, i + 1] as const)),
+  )
+}
 
 /**
  * The record edit each receipt is about, by the revision its record reference
@@ -263,6 +284,7 @@ function merged(
   type: ObjectType,
 ) {
   const { edits, alone } = joined(changes, activity)
+  const numbered = ordinals(activity)
   return [
     ...alone.map((change) => ({
       at: change.atMs,
@@ -275,6 +297,7 @@ function merged(
           key={entry.receiptId}
           entry={entry}
           change={edits.get(entry.receiptId)}
+          ordinal={numbered.get(entry.receiptId)}
           type={type}
         />
       ),
@@ -338,16 +361,15 @@ function ByBelief({
   changes: readonly RecordChange[]
   type: ObjectType
 }) {
-  const { edits, alone } = joined(
-    changes,
-    groups.flatMap((group) => group.entries),
-  )
+  const activity = groups.flatMap((group) => group.entries)
+  const { edits, alone } = joined(changes, activity)
+  const numbered = ordinals(activity)
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
       {groups.map((group) => (
         <section key={group.issueKey}>
           <h3 className="pb-2 text-xs font-medium text-ink-muted">
-            {predicateWords(group.entries[0]!.predicate)}
+            {predicateName(group.entries[0]!)}
           </h3>
           <ol className="flex flex-col">
             {group.entries.map((entry) => (
@@ -355,6 +377,7 @@ function ByBelief({
                 key={entry.receiptId}
                 entry={entry}
                 change={edits.get(entry.receiptId)}
+                ordinal={numbered.get(entry.receiptId)}
                 type={type}
               />
             ))}

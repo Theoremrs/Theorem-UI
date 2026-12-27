@@ -348,3 +348,20 @@ test('drafts listed under two events are told apart, and a field edit says it is
   expect(names[0]).toContain('Due')
   expect(container.textContent).toContain('Field edit')
 })
+
+test('two events on the same field and day are named apart, and each Open belief can be found again', async () => {
+  feed([
+    entry({ recordedAt: '2026-11-25T14:00:00Z' }),
+    entry({ receiptId: 'rcpt:3', recordedAt: '2026-11-25T14:00:00Z' }),
+  ])
+  const { container } = await mountTimeline()
+  await waitFor(() => container.querySelectorAll('[data-focus-key^="receipt:"]').length === 2)
+  const opens = [...container.querySelectorAll<HTMLElement>('[data-focus-key^="receipt:"]')]
+  expect(new Set(opens.map((b) => b.getAttribute('aria-label'))).size).toBe(2)
+  const drafts = [...container.querySelectorAll('[aria-label^="I already sent"]')].map((b) =>
+    b.getAttribute('aria-label'),
+  )
+  expect(new Set(drafts).size).toBe(drafts.length)
+  const links = [...container.querySelectorAll('a')].map((a) => a.textContent).filter((t) => t.startsWith('Open draft'))
+  expect(new Set(links).size).toBe(links.length)
+})

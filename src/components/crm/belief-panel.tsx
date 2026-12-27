@@ -52,6 +52,10 @@ export const predicateWords = (predicate: string) => {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+/** A belief's predicate by the server's name for it, else in words. */
+export const predicateName = (of: { predicate: string; predicateLabel?: string }) =>
+  of.predicateLabel || predicateWords(of.predicate)
+
 /** What a past day is read with: what was known by then, or all of it. */
 type Reading = 'then' | 'now'
 
@@ -511,7 +515,7 @@ export function BeliefPanel({
   const { day } = asked
   const belief = usePanelBelief(issueKey, asked)
   const { now, question, cutoff, error } = belief
-  const kind = now ? predicateWords(now.predicate) : 'Belief'
+  const kind = now ? predicateName(now) : 'Belief'
   // A past day is read only: nothing is answered or changed from it.
   const present = !day
   return (

@@ -337,6 +337,8 @@ export interface SourceRunEvent {
   itemRef?: string
   /** What `explain` takes for this item; an item reference is not explainable. */
   explainId?: string
+  /** The item's name, when the server has one. */
+  title?: string
   disposition: string
   detail?: string
   at: string
@@ -629,6 +631,8 @@ export interface BeliefAssessmentView {
   holder: string
   subjectId: string
   predicate: string
+  /** The server's name for the predicate, when it has one. */
+  predicateLabel?: string
   value: unknown
   displayValue: string
   scope: string
@@ -651,6 +655,10 @@ export interface BeliefActivityEntry {
   holder: string
   subjectId: string
   predicate: string
+  /** The server's name for the predicate, when it has one. */
+  predicateLabel?: string
+  /** The server took this for a change on a date without being told so. */
+  effectiveAssumed?: boolean
   category: ActivityCategory
   summary: string
   priorValue?: unknown
@@ -769,6 +777,8 @@ export interface DiscoveryCitation {
 export interface DiscoveryDependentIssue {
   issueKey: string
   predicate: string
+  /** The server's name for the predicate, when it has one. */
+  predicateLabel?: string
   outcomeWithoutScope: 'lost_support' | 'unchanged' | 'newly_unresolved'
 }
 

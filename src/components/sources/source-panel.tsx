@@ -145,6 +145,7 @@ function RunEvents({ events }: { events: readonly SourceRunEvent[] }) {
                 ? ''
                 : `: ${predicateWords(event.disposition)}`}
               {event.detail ? ` — ${event.detail}` : ''}
+              {event.title ? ` · ${event.title}` : ''}
             </span>
             {event.explainId && (
               <Button

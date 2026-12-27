@@ -12,7 +12,7 @@ import type {
 } from '@/lib/theorem/memory'
 import { EvidenceSourceLink } from './evidence-source'
 import { formatDay } from './belief-model'
-import { predicateWords } from './belief-panel'
+import { predicateName } from './belief-panel'
 import { useMemoryNavigate } from './navigation'
 import { NEW_EXPLORATION, useExplorations } from './exploration-store'
 import { SidePanel } from './side-panel'
@@ -60,7 +60,7 @@ function DependentIssuesList({
                 onClick={() => openBelief(dep.issueKey)}
                 className="rounded-sm font-medium text-ink underline-offset-2 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
               >
-                {predicateWords(dep.predicate)}
+                {predicateName(dep)}
               </button>
               <Tag tone={meta.tone}>{meta.label}</Tag>
             </li>

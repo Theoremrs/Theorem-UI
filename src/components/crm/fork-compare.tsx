@@ -61,7 +61,7 @@ import {
   describeScope,
   formatDay,
 } from './belief-model'
-import { predicateWords } from './belief-panel'
+import { predicateName } from './belief-panel'
 import { peek, release, useHeld } from './held-state'
 import { useMemoryNavigate, withoutOriginKey } from './navigation'
 import { builtInName } from './model'
@@ -218,9 +218,9 @@ function ComparisonResults({
       label: 'Belief',
       icon: TagIcon,
       width: 180,
-      sort: (row) => row.item.predicate,
+      sort: (row) => predicateName(row.item),
       cell: ({ item }) => (
-        <span className="font-medium">{predicateWords(item.predicate)}</span>
+        <span className="font-medium">{predicateName(item)}</span>
       ),
     },
     {
@@ -250,13 +250,13 @@ function ComparisonResults({
           <span className="flex items-center gap-2">
             <Checkbox
               checked={item.issueKey in edits}
-              aria-label={`Change ${item.predicate}`}
+              aria-label={`Change ${predicateName(item)}`}
               onCheckedChange={() => onToggleEdit(item)}
             />
             {item.issueKey in edits && (
               <Input
                 size="sm"
-                aria-label={`New value for ${item.predicate}`}
+                aria-label={`New value for ${predicateName(item)}`}
                 placeholder="New value"
                 value={edits[item.issueKey]}
                 onChange={(e) => onEditValue(item.issueKey, e.target.value)}
@@ -295,7 +295,7 @@ function ComparisonResults({
         label="beliefs"
         groups={groups}
         rowId={(row) => row.item.issueKey}
-        rowLabel={(row) => row.item.predicate}
+        rowLabel={(row) => predicateName(row.item)}
         columns={columns}
       />
     </>

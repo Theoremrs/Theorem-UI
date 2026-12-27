@@ -1,16 +1,21 @@
 // SOURCING: assistant-ui data part renderer for `theorem-belief_change` (theorem.belief_change.v1 from api-contract.md §1 and SPEC §4.2, §6.1)
 import type { DataMessagePartComponent } from '@assistant-ui/react'
+import { useMutation } from '@tanstack/react-query'
 import { History } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   formatDay,
   ACTIVITY_CATEGORY_LABELS,
   decodeBeliefChangePart,
+  formatBeliefValue,
 } from './belief-model'
+import { DecisionError, useDecide } from './review-decisions'
+import { useOnline } from './use-online'
+import { explainTarget } from '@/lib/theorem/memory'
 import { StaleDrafts } from './stale-drafts'
 import { RecordLink } from './context-manifest-part'
 import { useMemoryNavigate } from './navigation'
-import { predicateWords } from './belief-panel'
+import { predicateName } from './belief-panel'
 import { Tag } from './twenty/tag'
 import type { TagTone } from './twenty/tag'
 import { parseEvidence } from './proposal'
@@ -53,6 +58,43 @@ function BeliefChangeActions({ entry }: { entry: BeliefActivityEntry }) {
   )
 }
 
+/**
+ * The server read a new value as a change on a date, unasked. Saying it was
+ * always so corrects the past instead, against the belief as it is now.
+ */
+function AssumedChange({ entry }: { entry: BeliefActivityEntry }) {
+  const decide = useDecide()
+  const online = useOnline()
+  const correct = useMutation({
+    mutationFn: () => explainTarget(entry.issueKey),
+    onSuccess: (current) =>
+      decide.mutate({
+        item: { issueKey: entry.issueKey, currentAssessment: current },
+        action: 'edit',
+        newValue: entry.nextValue,
+        allowPersonalization: false,
+      }),
+  })
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p className="text-ink">
+        Counted as a change on {formatDay(entry.validFrom ?? entry.recordedAt)}
+      </p>
+      {entry.nextValue !== undefined && !decide.isSuccess && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!online || correct.isPending || decide.isPending}
+          onClick={() => correct.mutate()}
+        >
+          It was always {formatBeliefValue(entry.nextValue)}
+        </Button>
+      )}
+      <DecisionError error={correct.error ?? decide.error} />
+    </div>
+  )
+}
+
 export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
   return (
     <section
@@ -66,7 +108,7 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
           {ACTIVITY_CATEGORY_LABELS[entry.category]}
         </Tag>
         <span className="font-medium text-ink">
-          {predicateWords(entry.predicate)}
+          {predicateName(entry)}
         </span>
         <span className="text-ink-muted tabular-nums">
           Recorded {formatDay(entry.recordedAt)}
@@ -78,10 +120,11 @@ export function BeliefChangeCard({ entry }: { entry: BeliefActivityEntry }) {
         {entry.occurredAt && <span>Occurred {formatDay(entry.occurredAt)}</span>}
         {entry.affectedCount > 0 && <span>{entry.affectedCount} affected</span>}
       </div>
+      {entry.effectiveAssumed && <AssumedChange entry={entry} />}
       <StaleDrafts
         draftIds={entry.staleDraftIds}
         record={entry.recordRef ? parseEvidence(entry.recordRef) : undefined}
-        about={predicateWords(entry.predicate)}
+        about={predicateName(entry)}
       />
       <BeliefChangeActions entry={entry} />
     </section>

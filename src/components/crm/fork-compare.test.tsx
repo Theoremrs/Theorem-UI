@@ -222,15 +222,15 @@ test('E-09: only rows that can be edited can be applied, with the value the pers
   )
   // Rows that would merge nothing, or a guess, have no checkbox.
   expect(container.querySelectorAll('[aria-label^="Change "]')).toHaveLength(1)
-  expect(byLabel(container, 'Change city')).toBeNull()
-  expect(byLabel(container, 'Change hobby')).toBeNull()
+  expect(byLabel(container, 'Change City')).toBeNull()
+  expect(byLabel(container, 'Change Hobby')).toBeNull()
 
   expect(buttonNamed(container, /Apply selected edits/)).toBeUndefined()
-  await click(byLabel(container, 'Change mentor')!)
+  await click(byLabel(container, 'Change Mentor')!)
   const applyBtn = () => buttonNamed(container, /Apply selected edits/)!
   // The parent's current value is not an edit.
   expect(applyBtn().disabled).toBe(true)
-  await enter(byLabel(container, 'New value for mentor')!, 'Sam')
+  await enter(byLabel(container, 'New value for Mentor')!, 'Sam')
   await click(applyBtn())
   await waitFor(
     () => named(seen, '/api/memory/v1/forks/fork%3Anoor/apply').length === 1,
@@ -256,8 +256,8 @@ test('E-09: a successful apply reads the beliefs again', async () => {
     compare({ unresolved: [unresolved] }),
     { appliedCount: 1, conflicts: [], newGraphVersion: 5 },
   )
-  await click(byLabel(container, 'Change role')!)
-  await enter(byLabel(container, 'New value for role')!, 'Advisor')
+  await click(byLabel(container, 'Change Role')!)
+  await enter(byLabel(container, 'New value for Role')!, 'Advisor')
   await click(buttonNamed(container, /Apply selected edits/)!)
   await waitFor(() => container.textContent.includes('Applied 1 reviewed edit'))
   await waitFor(
@@ -403,7 +403,7 @@ test('a fork is strict and excludes connected evidence unless the person changes
     strict: true,
     mode: 'exclude_connected_evidence',
   })
-  expect(byLabel(container, 'Change pace')).not.toBeNull()
+  expect(byLabel(container, 'Change Pace')).not.toBeNull()
 
   await cleanup()
   releaseAll()
@@ -560,13 +560,13 @@ test('A7: a change of width keeps the comparison and what was typed into it', as
   })
   const seen = made({ unresolved: [role] })
   const first = await openWithout()
-  await click(byLabel(first.container, 'Change role')!)
-  await enter(byLabel(first.container, 'New value for role')!, 'Workshop lead')
+  await click(byLabel(first.container, 'Change Role')!)
+  await enter(byLabel(first.container, 'New value for Role')!, 'Workshop lead')
   await cleanup()
 
   const again = await openWithout()
-  await waitFor(() => byLabel(again.container, 'New value for role'))
-  expect(byLabel(again.container, 'New value for role')!.value).toBe(
+  await waitFor(() => byLabel(again.container, 'New value for Role'))
+  expect(byLabel(again.container, 'New value for Role')!.value).toBe(
     'Workshop lead',
   )
   expect(named(seen, '/api/memory/v1/forks/preview')).toHaveLength(1)
@@ -642,7 +642,7 @@ test('keeping a comparison with unapplied edits says they are not kept', async (
     displayValue: 'Lead',
   })
   const { container } = await open(compare({ unresolved: [unresolved] }))
-  await click(byLabel(container, 'Change role')!)
+  await click(byLabel(container, 'Change Role')!)
   await waitFor(() =>
     container.textContent.includes('Edits you have not applied are not kept.'),
   )
