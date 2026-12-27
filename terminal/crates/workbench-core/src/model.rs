@@ -379,20 +379,25 @@ pub enum HostEvent {
     SwitchConversation { project: String, thread: String },
 }
 
-/// How long person keyboard input is paused after a non-person message moves
-/// which pane or modal holds the keyboard. Each dropped key restarts the wait.
+/// How long person keyboard input is paused after a non-person action (or its
+/// completion) moves which pane or modal holds the keyboard, when the new pane
+/// is not waiting for a confirmation or approval. Each fresh dropped key
+/// restarts the wait.
 pub const KEY_HOLD_MS: f64 = 500.0;
 
 #[cfg(target_arch = "wasm32")]
-fn default_clock() -> f64 {
-    0.0
+fn default_clock() -> Option<fn() -> f64> {
+    None
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn default_clock() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+fn default_clock() -> Option<fn() -> f64> {
+    fn system_clock() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+    }
+    Some(system_clock)
 }
 
 pub struct Model {
@@ -410,6 +415,8 @@ pub struct Model {
     pub(crate) in_flight: InFlight,
     /// The panel that emitted each pending effect.
     pub(crate) origins: BTreeMap<EffectId, PanelInstanceId>,
+    /// The actor whose work emitted each pending effect.
+    pub(crate) origin_actors: BTreeMap<EffectId, crate::ids::Actor>,
     /// The panel that started each search whose pages are still arriving.
     pub(crate) searches: BTreeMap<String, PanelInstanceId>,
     pub(crate) retained: Retained,
@@ -506,11 +513,16 @@ pub struct Model {
     /// Every notice raised while an agent entry runs, for its answer.
     pub(crate) captured: Option<Vec<Notice>>,
     /// Millisecond clock shared with the host (same clock as the approval card).
-    pub(crate) clock: fn() -> f64,
-    /// When a non-person message last moved keyboard focus (or a held key
-    /// restarted the wait). While within [`KEY_HOLD_MS`], keyboard and text
-    /// input is dropped.
+    /// When `None` (for example on wasm32 before the host wires a clock), timed
+    /// holds do not run so keys can never stay paused forever.
+    pub(crate) clock: Option<fn() -> f64>,
+    /// When a non-person action (or its completion) last moved keyboard focus,
+    /// or a fresh dropped key restarted the wait.
     pub(crate) key_hold_since: Option<f64>,
+    /// Ignore IME composition updates and ends until the next `Composition::Start`,
+    /// set whenever a hold starts or sees a composition event so a half-finished
+    /// composition cannot commit or stick after focus moves.
+    pub(crate) ignore_composition: bool,
     pub(crate) dirty: bool,
 }
 
@@ -546,6 +558,7 @@ impl Model {
             ids: EffectIds::default(),
             in_flight: InFlight::new(IN_FLIGHT_LIMIT),
             origins: BTreeMap::new(),
+            origin_actors: BTreeMap::new(),
             searches: BTreeMap::new(),
             retained: Retained::default(),
             queues: SourceQueues::new(QueueLimits::default()),
@@ -592,8 +605,9 @@ impl Model {
             transient_ttl: 0,
             queue_notices: true,
             captured: None,
-            clock: default_clock,
+            clock: default_clock(),
             key_hold_since: None,
+            ignore_composition: false,
             dirty: true,
         };
         model.sync_shortcuts();
@@ -602,26 +616,51 @@ impl Model {
 
     /// Set the millisecond clock used for the post-move key-hold timer.
     pub fn set_clock(&mut self, clock: fn() -> f64) {
-        self.clock = clock;
+        self.clock = Some(clock);
     }
 
-    pub(crate) fn now_ms(&self) -> f64 {
-        (self.clock)()
+    /// Clear the millisecond clock (no timed hold without a clock).
+    pub fn clear_clock(&mut self) {
+        self.clock = None;
     }
 
-    /// True while person keyboard input is paused after a non-person message
-    /// changed which pane or modal receives keys.
+    /// True when the pane or modal that currently receives keyboard input is
+    /// waiting for the person to answer a confirmation or approval.
+    pub fn focused_awaits_confirmation(&self) -> bool {
+        if self.picker.holds_keys() {
+            return self.picker.is_confirming();
+        }
+        self.focus_owner().is_some_and(|id| {
+            self.panels
+                .get(&id)
+                .is_some_and(|e| e.available && e.panel.awaiting_confirmation())
+        })
+    }
+
+    /// True while person keyboard input is paused after a non-person action
+    /// (or its completion) changed which pane or modal receives keys. When the
+    /// focused pane or picker is waiting for a confirmation or approval, time
+    /// never ends the hold.
     pub fn keys_held(&self) -> bool {
         let Some(since) = self.key_hold_since else {
             return false;
         };
-        let elapsed = self.now_ms() - since;
+        if self.focused_awaits_confirmation() {
+            return true;
+        }
+        let Some(clock) = self.clock else {
+            return false;
+        };
+        let elapsed = clock() - since;
         elapsed >= 0.0 && elapsed < KEY_HOLD_MS
     }
 
     pub(crate) fn hold_keys(&mut self) {
-        self.key_hold_since = Some(self.now_ms());
-        self.dirty = true;
+        if self.clock.is_some() || self.focused_awaits_confirmation() {
+            self.key_hold_since = Some(self.clock.map_or(0.0, |c| c()));
+            self.ignore_composition = true;
+            self.dirty = true;
+        }
     }
 
     pub(crate) fn clear_key_hold(&mut self) {
@@ -1437,6 +1476,7 @@ impl Model {
         self.panels = panels;
         self.in_flight = InFlight::new(IN_FLIGHT_LIMIT);
         self.origins.clear();
+        self.origin_actors.clear();
         self.searches.clear();
         self.drag = None;
         self.capture = None;

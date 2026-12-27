@@ -1577,6 +1577,10 @@ impl Panel for ProcessPanel {
             _ => {}
         }
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.bound().is_some_and(|b| b.end == EndAsk::Asking)
+    }
 }
 
 /// The terminal name the Herdr core accepts: 1 to 32 characters of `a-z 0-9 - _ .`,

@@ -370,6 +370,8 @@ impl Model {
         let mode = Mode::Forbid(self.destroying.clone());
         let out = self.run_ctx(id, mode, |cx| old.panel.teardown(cx, false));
         self.origins.retain(|e, _| self.in_flight.is_pending(*e));
+        self.origin_actors
+            .retain(|e, _| self.in_flight.is_pending(*e));
         self.searches.retain(|_, panel| panel != id);
         self.panels.insert(
             id.clone(),

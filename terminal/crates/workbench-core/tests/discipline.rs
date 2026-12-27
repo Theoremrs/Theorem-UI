@@ -214,6 +214,10 @@ impl Panel for Probe {
             generation: self.generation.map(Generation),
         })
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 fn descriptor(

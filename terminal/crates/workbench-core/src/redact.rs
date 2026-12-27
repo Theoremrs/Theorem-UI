@@ -263,6 +263,7 @@ impl fmt::Debug for Msg {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Key(key) => f.debug_tuple("Key").field(&KeyShape(key)).finish(),
+            Self::KeyRepeat(key) => f.debug_tuple("KeyRepeat").field(&KeyShape(key)).finish(),
             Self::Pointer(p) => f.debug_tuple("Pointer").field(p).finish(),
             Self::Text(text) => f.debug_tuple("Text").field(&Size(text.len())).finish(),
             Self::Paste(text) => f.debug_tuple("Paste").field(&Size(text.len())).finish(),

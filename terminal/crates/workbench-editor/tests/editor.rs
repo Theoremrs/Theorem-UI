@@ -112,6 +112,9 @@ impl Panel for Recorder {
     fn serialize(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 /// The Default preset with Tools taking its share of the window. The preset opens Tools at

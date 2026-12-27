@@ -876,6 +876,10 @@ impl Panel for DiagnosticsPanel {
             generation: Some(Generation(self.identity.generation.0)),
         })
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) fn kind() -> PanelKind {

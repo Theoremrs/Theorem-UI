@@ -519,6 +519,7 @@ pub struct Ctx<'a> {
     pub(crate) ids: &'a mut EffectIds,
     pub(crate) in_flight: &'a mut InFlight,
     pub(crate) origins: &'a mut BTreeMap<EffectId, PanelInstanceId>,
+    pub(crate) origin_actors: &'a mut BTreeMap<EffectId, Actor>,
     pub(crate) queues: &'a mut SourceQueues,
     pub(crate) mode: Mode,
     pub(crate) workspace: &'a WorkspaceIdentity,
@@ -657,6 +658,7 @@ impl Ctx<'_> {
             return Err(EmitError::InFlightFull(full));
         }
         self.origins.insert(effect.id, self.panel.clone());
+        self.origin_actors.insert(effect.id, effect.actor.clone());
         let id = effect.id;
         self.effects.push(effect);
         Ok(id)
@@ -891,6 +893,11 @@ pub trait Panel {
     fn holds_escape(&self) -> bool {
         self.text_entry()
     }
+
+    /// Whether this panel currently holds a confirmation or approval waiting
+    /// for the person's answer. Implemented explicitly by every panel so a new
+    /// confirmation cannot default to false silently.
+    fn awaiting_confirmation(&self) -> bool;
 
     /// The view is closing. Emit what the view's own lifetime rule needs (a
     /// terminal detaches, a document keeps its draft). `destroy` is true only

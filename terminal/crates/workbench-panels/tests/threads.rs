@@ -70,6 +70,9 @@ impl Panel for Theo {
     fn serialize(&self) -> Value {
         json!({})
     }
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 struct Shell(String);
@@ -82,6 +85,9 @@ impl Panel for Shell {
     }
     fn serialize(&self) -> Value {
         json!({"session": self.0})
+    }
+    fn awaiting_confirmation(&self) -> bool {
+        false
     }
 }
 

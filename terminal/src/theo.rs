@@ -3645,7 +3645,13 @@ impl Panel for TheoPanel {
             // the person's own `@` insertion makes, at the draft's caret. The
             // keyboard stays where it is; the pane says what happened.
             PanelMsg::Reference(reference) => self.refer(reference),
-            PanelMsg::Focus(focused) => self.composer.borrow_mut().set_window_focused(focused),
+            PanelMsg::Focus(focused) => {
+                let mut composer = self.composer.borrow_mut();
+                composer.set_window_focused(focused);
+                if !focused {
+                    composer.cancel_composition();
+                }
+            }
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
                 if let Some(project) = self.cancelled_side_chats.remove(&c.effect) {
@@ -4819,6 +4825,15 @@ impl Panel for TheoPanel {
 
     fn takes_chord(&self, key: &KeyInput) -> bool {
         TheoPanel::takes_chord(self, key)
+    }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.bound()
+            && self
+                .owner
+                .approval
+                .as_ref()
+                .is_some_and(|a| self.answered.as_deref() != Some(a.approval_id.as_str()))
     }
 }
 

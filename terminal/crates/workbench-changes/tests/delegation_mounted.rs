@@ -63,6 +63,9 @@ impl Panel for Opener {
     fn serialize(&self) -> Value {
         Value::Null
     }
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 fn factories() -> PanelFactories {

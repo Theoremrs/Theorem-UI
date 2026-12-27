@@ -1,10 +1,10 @@
 // SOURCING: bun:test over chat-shell's collapsed-sidebar slot and its focus
 // hand-off in happy-dom. No backend is running.
 import { afterEach, expect, test } from 'bun:test'
-import { act, useRef, useState } from 'react'
+import { act, useLayoutEffect, useRef, useState } from 'react'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
-  ShellWorkbench,
+  ShellWorkbenchHost,
   SidebarSlot,
   SidebarVisible,
   isShellControlVisible,
@@ -178,9 +178,12 @@ test('an expanded sidebar keeps focus on its navigation', async () => {
   expect(document.activeElement).toBe(button)
 })
 
-test('ShellWorkbench leaves browser focus alone and announces politely on agent open, then focuses on a later person open', async () => {
+test('ShellWorkbenchHost keeps one empty polite live region before first mount, fills it after agent mount, and focuses on a later person open', async () => {
   const previous = useShell.getState()
   const seenFocus: Array<{ shown?: boolean; focusOnMount?: boolean }> = []
+  const observed: { statusAtFirstMount: string | null } = {
+    statusAtFirstMount: null,
+  }
 
   function FakeWorkbench({
     shown = true,
@@ -194,6 +197,13 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
   }) {
     const input = useRef<HTMLTextAreaElement>(null)
     seenFocus.push({ shown, focusOnMount })
+    useLayoutEffect(() => {
+      if (observed.statusAtFirstMount === null) {
+        observed.statusAtFirstMount =
+          document.querySelector('[role="status"][aria-live="polite"]')
+            ?.textContent ?? null
+      }
+    }, [])
     useWorkbenchPersonOpenFocus(input, true, shown, focusOnMount)
     return (
       <div data-terminal-type="">
@@ -204,15 +214,23 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
 
   function Harness() {
     const workbench = useShell((s) => s.workbench)
+    const placement = workbench === 'closed' ? undefined : workbench
+    const [workbenchMounted, setWorkbenchMounted] = useState(
+      placement !== undefined,
+    )
+    if (placement !== undefined && !workbenchMounted) {
+      setWorkbenchMounted(true)
+    }
     const [frame, setFrame] = useState<HTMLDivElement | null>(null)
     return (
       <div ref={setFrame}>
         <button type="button" aria-label="Chat action">
           Chat action
         </button>
-        <ShellWorkbench
+        <ShellWorkbenchHost
+          mounted={workbenchMounted}
           projectId="p1"
-          placement={workbench === 'closed' ? undefined : workbench}
+          placement={placement}
           frame={frame}
           WorkbenchView={FakeWorkbench}
         />
@@ -229,7 +247,20 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
     chatButton.focus()
     expect(document.activeElement).toBe(chatButton)
 
-    // 1. Agent opens the workbench: labelled region, polite status announcement,
+    // Before first open: workbench is not mounted, and one empty live region is already in the DOM.
+    expect(
+      container.querySelector(
+        `[role="region"][aria-label="${WORKBENCH_LABEL}"]`,
+      ),
+    ).toBeNull()
+    const statusBefore = container.querySelector(
+      '[role="status"][aria-live="polite"]',
+    )
+    if (!statusBefore) throw new Error('expected polite status live region')
+    expect(statusBefore.textContent).toBe('')
+
+    // 1. Agent opens the workbench for the first time (workbenchMounted: false -> true):
+    // the pre-existing live region stays empty during mount commit, fills after mount,
     // focusOnMount is false, and focus stays on the chat control.
     await act(async () => {
       useShell.getState().openWorkbenchForAgent('side')
@@ -238,8 +269,13 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
       `[role="region"][aria-label="${WORKBENCH_LABEL}"]`,
     )
     expect(region).not.toBeNull()
-    const status = container.querySelector('[role="status"][aria-live="polite"]')
-    expect(status?.textContent).toContain(`${WORKBENCH_LABEL} opened by agent`)
+    const statuses = container.querySelectorAll(
+      '[role="status"][aria-live="polite"]',
+    )
+    expect(statuses.length).toBe(1)
+    expect(statuses[0]).toBe(statusBefore)
+    expect(observed.statusAtFirstMount).toBe('')
+    expect(statusBefore.textContent).toBe(`${WORKBENCH_LABEL} opened by agent.`)
     expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: false })
     expect(document.activeElement).toBe(chatButton)
 
@@ -248,7 +284,7 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
     await act(async () => {
       useShell.getState().setWorkbench('closed')
     })
-    expect(status?.textContent.trim()).toBe('')
+    expect(statusBefore.textContent.trim()).toBe('')
     chatButton.focus()
     await act(async () => {
       useShell.getState().setWorkbench('side')
@@ -258,8 +294,9 @@ test('ShellWorkbench leaves browser focus alone and announces politely on agent 
     )!
     expect(seenFocus.at(-1)).toEqual({ shown: true, focusOnMount: true })
     expect(document.activeElement).toBe(wbInput)
-    expect(status?.textContent.trim()).toBe('')
+    expect(statusBefore.textContent.trim()).toBe('')
   } finally {
+    await cleanup()
     useShell.setState(previous, true)
   }
 })

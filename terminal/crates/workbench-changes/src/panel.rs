@@ -1399,4 +1399,8 @@ impl Panel for ChangesPanel {
     fn text_entry(&self) -> bool {
         self.prompt.is_some() || self.model.focus() == Focus::Message
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        self.model.confirm_pending().is_some()
+    }
 }

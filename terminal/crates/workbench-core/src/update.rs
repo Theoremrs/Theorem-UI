@@ -89,9 +89,15 @@ impl KeyTarget {
 /// Apply `msg` and return the effects the host must perform.
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     let tick = matches!(msg, Msg::Tick);
+    // Expire any timed hold whose quiet window has already run out before this
+    // message arrives, so a later question cannot revive a hold that already
+    // ended and a Tick redraws the cleared notice.
+    if model.key_hold_since.is_some() && !model.keys_held() {
+        model.clear_key_hold();
+    }
     let is_key_input = matches!(
         msg,
-        Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
+        Msg::Key(_) | Msg::KeyRepeat(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
     );
     let ends_hold = matches!(
         msg,
@@ -122,21 +128,57 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
     // nothing an agent or the host does can.
     let by_person = is_key_input || ends_hold || matches!(msg, Msg::Pointer(_));
 
-    if is_key_input {
-        if model.keys_held() {
+    match &msg {
+        Msg::Composition(event) => {
+            if model.keys_held() {
+                model.ignore_composition = true;
+                return vec![];
+            }
+            if matches!(event, crate::panel::Composition::Start) {
+                model.ignore_composition = false;
+            } else if model.ignore_composition {
+                return vec![];
+            }
+        }
+        Msg::Key(key) if model.keys_held() => {
+            if key.key() == Key::Esc && key.mods().is_empty() {
+                model.clear_key_hold();
+            } else {
+                model.hold_keys();
+            }
+            model.settle_for(false);
+            return vec![];
+        }
+        Msg::KeyRepeat(_) if model.keys_held() => {
+            model.settle_for(false);
+            return vec![];
+        }
+        Msg::Text(_) | Msg::Paste(_) if model.keys_held() => {
             model.hold_keys();
             model.settle_for(false);
             return vec![];
         }
-        model.clear_key_hold();
-    } else if ends_hold {
-        model.clear_key_hold();
+        _ if ends_hold => {
+            model.clear_key_hold();
+        }
+        _ => {}
     }
 
-    let before_target = (!by_person).then(|| KeyTarget::of(model));
+    let can_start_hold = match &msg {
+        Msg::Action { actor, .. }
+        | Msg::ActionOn { actor, .. }
+        | Msg::ActionWith { actor, .. } => !actor.is_human(),
+        Msg::Completion(completion) => model
+            .origin_actors
+            .get(&completion.effect)
+            .is_some_and(|actor| !actor.is_human()),
+        _ => false,
+    };
+
+    let before_target = can_start_hold.then(|| KeyTarget::of(model));
     let held = by_person.then(|| (model.dock.focused(), model.focus_owner()));
     let effects = match msg {
-        Msg::Key(key) => model.on_key(key),
+        Msg::Key(key) | Msg::KeyRepeat(key) => model.on_key(key),
         Msg::Pointer(p) => model.on_pointer(p),
         Msg::Text(text) => model.on_text(text, false),
         Msg::Paste(text) => model.on_text(text, true),
@@ -283,6 +325,7 @@ impl Model {
             ids: &mut self.ids,
             in_flight: &mut self.in_flight,
             origins: &mut self.origins,
+            origin_actors: &mut self.origin_actors,
             queues: &mut self.queues,
             mode,
             workspace: &self.workspace,
@@ -605,7 +648,9 @@ impl Model {
             });
         }
 
-        let desired = self.window_focused.then(|| self.focus_owner()).flatten();
+        let desired = (self.window_focused && !self.picker.holds_keys())
+            .then(|| self.focus_owner())
+            .flatten();
         if desired != self.announced_focus {
             if let Some(old) = self.announced_focus.take() {
                 self.call(&old, Mode::Silent, |p, cx| {
@@ -2287,6 +2332,8 @@ impl Model {
             }
         });
         self.origins.retain(|e, _| self.in_flight.is_pending(*e));
+        self.origin_actors
+            .retain(|e, _| self.in_flight.is_pending(*e));
         self.searches.retain(|_, panel| panel != id);
         if destroy {
             self.retained.forget(&resource);
@@ -3215,6 +3262,10 @@ impl Model {
             return effects;
         }
         let origin = self.origins.remove(&completion.effect);
+        let origin_actor = self
+            .origin_actors
+            .remove(&completion.effect)
+            .unwrap_or(Actor::Human);
         let verdict = match origin.as_ref().and_then(|id| self.panels.get(id)) {
             Some(entry) => self.in_flight.settle(&entry.binding(), &completion),
             None => {
@@ -3238,7 +3289,10 @@ impl Model {
                 if let Some(CompletionPayload::SearchStarted(started)) = &completion.payload {
                     self.searches.insert(started.id.clone(), id.clone());
                 }
-                self.send(&id, PanelMsg::Completion(completion))
+                let prev_acting = std::mem::replace(&mut self.acting, origin_actor);
+                let effects = self.send(&id, PanelMsg::Completion(completion));
+                self.acting = prev_acting;
+                effects
             }
             (Verdict::CacheOnly, Some(id)) => {
                 self.counters.cached += 1;
@@ -3348,6 +3402,7 @@ impl Model {
         }
         let waiting = self.in_flight.take_all();
         let origins = std::mem::take(&mut self.origins);
+        self.origin_actors.clear();
         for (effect, pending) in waiting {
             let Some(panel) = origins.get(&effect).cloned() else {
                 continue;

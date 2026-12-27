@@ -231,6 +231,10 @@ impl Panel for StudioPanel {
             generation: None,
         })
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

@@ -387,6 +387,10 @@ impl Panel for TestPanel {
             self.try_emit(cx, EffectBody::TerminalEnd);
         }
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 fn descriptor(

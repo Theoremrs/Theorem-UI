@@ -170,9 +170,7 @@ pub fn descriptors() -> Vec<ActionDescriptor> {
             "Close the prompt, decline the question, or leave the read view",
         ),
         local(id::DISMISS_NOTICES, "Dismiss the notices"),
-        // Switching between Review and Stage changes what Enter does in the
-        // Changes pane, so only the person switches views.
-        local(id::TOGGLE_VIEW, "Switch between the Review and Stage views").human_only(),
+        local(id::TOGGLE_VIEW, "Switch between the Review and Stage views"),
         local(
             id::TOGGLE_TREE,
             "Fold the Review's file tree to its heading line, or open it",

@@ -37,6 +37,7 @@ import {
   useWorkbenchPlacement,
   useWorkbenchShortcut,
 } from '@/components/workbench/use-workbench-placement'
+import { WORKBENCH_LABEL } from '@/components/workbench/label'
 import { WorkbenchDock } from '@/components/workbench/workbench-dock'
 import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
@@ -796,17 +797,85 @@ function DesktopShell(route: DockRoute) {
             />
           )}
         </div>
-        {workbenchMounted && (
-          <ShellWorkbench
-            projectId={route.projectId}
-            placement={activityOpen && !full ? undefined : requestedPlacement}
-            frame={frame}
-            activitySlot={activitySlot}
-          />
-        )}
+        <ShellWorkbenchHost
+          mounted={workbenchMounted}
+          projectId={route.projectId}
+          placement={activityOpen && !full ? undefined : requestedPlacement}
+          frame={frame}
+          activitySlot={activitySlot}
+        />
       </div>
       <NavigationDrawer open={drawerOpen} onOpenChange={setDrawerOpen} />
     </div>
+  )
+}
+
+/** Signals once the workbench's portalled surface has mounted. */
+function MountedSignal({ onMounted }: { onMounted?: () => void }) {
+  useEffect(() => {
+    onMounted?.()
+  }, [onMounted])
+  return null
+}
+
+/**
+ * Keeps one empty polite live region in the shell from initial render so a
+ * screen reader already tracks it before the workbench mounts on its first
+ * open, then fills the announcement after the workbench surface has mounted.
+ */
+export function ShellWorkbenchHost({
+  mounted,
+  projectId,
+  placement,
+  frame,
+  activitySlot = null,
+  WorkbenchView = Workbench,
+}: {
+  mounted: boolean
+  projectId: string
+  placement: ReturnType<typeof useWorkbenchPlacement>['requestedPlacement']
+  frame: HTMLElement | null
+  activitySlot?: { host: HTMLDivElement; shown: boolean } | null
+  WorkbenchView?: ComponentType<{
+    projectId: string
+    shown?: boolean
+    companion?: boolean
+    immersive?: boolean
+    focusOnMount?: boolean
+  }>
+}) {
+  const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
+  const [surfaceMounted, setSurfaceMounted] = useState(false)
+  const handleSurfaceMounted = useCallback(() => setSurfaceMounted(true), [])
+  const announcement =
+    mounted &&
+    surfaceMounted &&
+    placement !== undefined &&
+    !activitySlot &&
+    workbenchOpenedByAgent
+      ? `${WORKBENCH_LABEL} opened by agent.`
+      : ''
+  return (
+    <>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {announcement}
+      </div>
+      {mounted && (
+        <ShellWorkbench
+          projectId={projectId}
+          placement={placement}
+          frame={frame}
+          activitySlot={activitySlot}
+          WorkbenchView={WorkbenchView}
+          onSurfaceMounted={handleSurfaceMounted}
+        />
+      )}
+    </>
   )
 }
 
@@ -821,6 +890,7 @@ export function ShellWorkbench({
   frame,
   activitySlot = null,
   WorkbenchView = Workbench,
+  onSurfaceMounted,
 }: {
   projectId: string
   placement: ReturnType<typeof useWorkbenchPlacement>['requestedPlacement']
@@ -833,6 +903,7 @@ export function ShellWorkbench({
     immersive?: boolean
     focusOnMount?: boolean
   }>
+  onSurfaceMounted?: () => void
 }) {
   const workbenchOpenedByAgent = useShell((s) => s.workbenchOpenedByAgent)
   return (
@@ -844,6 +915,7 @@ export function ShellWorkbench({
     >
       {({ shown, companion, immersive }) => (
         <div className="flex h-full min-h-0 flex-col">
+          <MountedSignal onMounted={onSurfaceMounted} />
           {!activitySlot && <WorkspaceOriginHeader />}
           <div className="min-h-0 flex-1">
             <Suspense

@@ -460,7 +460,6 @@ export function WorkbenchDock({
   const width = useShell((s) => s.sideWidth)
   const share = useShell((s) => s.terminalHeight)
   const attachment = useShell((s) => s.workbenchAttachment)
-  const openedByAgent = useShell((s) => s.workbenchOpenedByAgent)
   const ground = useTerminalTheme((s) => s.roles.chrome.bg)
   const viewport = useViewportWidth()
   const dockPlacement = activityHost ? undefined : placement
@@ -507,16 +506,6 @@ export function WorkbenchDock({
           controls={regionId}
         />
       )}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {drawn !== undefined && openedByAgent
-          ? `${WORKBENCH_LABEL} opened by agent.`
-          : ''}
-      </div>
       <div
         id={regionId}
         ref={region}

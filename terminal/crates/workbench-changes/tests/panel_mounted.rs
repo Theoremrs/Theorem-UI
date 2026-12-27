@@ -77,6 +77,9 @@ impl Panel for Probe {
     fn text_entry(&self) -> bool {
         self.0.borrow().text_entry()
     }
+    fn awaiting_confirmation(&self) -> bool {
+        self.0.borrow().awaiting_confirmation()
+    }
 }
 
 thread_local! {
@@ -118,6 +121,9 @@ impl Panel for Doc {
     }
     fn serialize(&self) -> Value {
         serde_json::json!({ "path": self.0 })
+    }
+    fn awaiting_confirmation(&self) -> bool {
+        false
     }
 }
 
@@ -1183,7 +1189,6 @@ fn the_actions_are_in_the_catalog_with_a_reason_when_unavailable() {
                 | actions::SWITCH_BRANCH
                 | actions::CREATE_BRANCH
                 | actions::MERGE
-                | actions::TOGGLE_VIEW
         ) {
             assert!(with.iter().all(|e| e.action.as_str() != id), "{id}");
             continue;

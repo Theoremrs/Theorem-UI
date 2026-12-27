@@ -558,4 +558,8 @@ impl Panel for DelegationPanel {
     fn holds_escape(&self) -> bool {
         self.state.file.is_some()
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }

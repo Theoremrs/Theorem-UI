@@ -558,6 +558,10 @@ impl Panel for CabinetPanel {
             generation: None,
         })
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 /// Register the Artifacts panel. `link` is the mount's.

@@ -64,6 +64,10 @@ impl Panel for Doc {
             generation: None,
         })
     }
+
+    fn awaiting_confirmation(&self) -> bool {
+        false
+    }
 }
 
 pub struct Rig {

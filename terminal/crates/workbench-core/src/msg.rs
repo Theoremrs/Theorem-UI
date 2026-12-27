@@ -69,6 +69,9 @@ pub enum DockMsg {
 #[derive(Clone, PartialEq)]
 pub enum Msg {
     Key(KeyInput),
+    /// A held key repeating (`KeyboardEvent.repeat`). Dropped without extending
+    /// an active key hold; otherwise handled like [`Msg::Key`].
+    KeyRepeat(KeyInput),
     Pointer(Pointer),
     Text(String),
     Paste(String),
