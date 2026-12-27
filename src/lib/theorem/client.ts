@@ -296,6 +296,10 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export class SessionOwnerChangedError extends Error {}
+
+export class StaleRequestError extends Error {}
+
 export type MutationGuard = {
   owner: Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>
   isCurrent: () => boolean
@@ -310,12 +314,12 @@ export async function mutate<T>(
   const key = crypto.randomUUID()
   const checkCurrent = () => {
     if (guard && !guard.isCurrent())
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const checkSession = (session: Theorem.Bootstrap) => {
     checkCurrent()
     if ((guard || verifiedSession) && !isCurrentBootstrap(session))
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
   }
   const dispatch = async (session: Theorem.Bootstrap) => {
     checkSession(session)
@@ -323,7 +327,7 @@ export async function mutate<T>(
       !guard.owner.tenantId || !guard.owner.principalId ||
       session.tenantId !== guard.owner.tenantId ||
       session.principalId !== guard.owner.principalId
-    )) throw new Error('The canvas account changed before the request could finish.')
+    )) throw new SessionOwnerChangedError('The canvas account changed before the request could finish.')
     return run({ 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': key })
   }
   checkCurrent()
@@ -343,7 +347,7 @@ export async function mutate<T>(
     checkSession(latest)
     if (!guard || latest.tenantId !== guard.owner.tenantId ||
         latest.principalId !== guard.owner.principalId) {
-      throw new Error('The canvas request is no longer current.')
+      throw new StaleRequestError('The canvas request is no longer current.')
     }
   }
   return result
