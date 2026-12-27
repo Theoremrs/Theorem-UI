@@ -128,9 +128,8 @@ const place = keepPlace(document)
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
   // What the App writes in answer to a restored field was written when the
-  // person filled it in, by the revision this one replaces, unless the old
-  // revision never stored a delayed write before the swap.
-  holdRestoreWrites(rpc, place)
+  // person filled it in, by the revision this one replaces.
+  holdRestoreWrites(rpc, place.restoring)
   const cells = new CellContext(rpc, { show: () => {}, clear: () => {} })
   const databases = new Databases(rpc)
   serve<SandboxMethods, 'db.changed'>(rpc, 'db.changed', ({ id, outcome }) => {
@@ -750,7 +749,7 @@ const theorem = {
    * replaces the old one; a patch that fails leaves the old frame as it was.
    *
    * The host carries the person's place in the App's form fields by itself: the
-   * fields they changed (by `id`, else `name`, else position), the focused
+   * fields they changed (by `id`, else `name`, else unique label), the focused
    * field, caret and scroll. It never reads password, file or hidden inputs.
    * Everything else starts again: canvas and game state, a camera, a score, a
    * timeline, the open tab, anything in JavaScript variables. Register an

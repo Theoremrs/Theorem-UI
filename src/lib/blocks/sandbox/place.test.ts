@@ -445,22 +445,31 @@ test('restoring a tick does not set off the row around it', () => {
 })
 
 test('the App is answering a restore from its first field until a moment after', async () => {
-  const old = revision('<input id="q">')
-  type('#q', 'typed')
-  field('#q').dispatchEvent(new Event('change', { bubbles: true }))
-  const place = old.read()
-  document.body.innerHTML = '<input id="q">'
-  const next = keepPlace(document, () => false)
-  let during = false
-  field('#q').addEventListener('change', () => (during = next.restoring()))
-  expect(next.restoring()).toBe(false)
+  const realNow = Date.now
+  let clock = 10_000
+  Date.now = () => clock
+  try {
+    const old = revision('<input id="q">')
+    type('#q', 'typed')
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    // Past the 5 s recent-input window so the field is settled.
+    clock += 6000
+    const place = old.read()
+    document.body.innerHTML = '<input id="q">'
+    const next = keepPlace(document, () => false)
+    let during = false
+    field('#q').addEventListener('change', () => (during = next.restoring()))
+    expect(next.restoring()).toBe(false)
 
-  await next.restore(place)
+    await next.restore(place)
 
-  expect(during).toBe(true)
-  expect(next.restoring()).toBe(true)
-  next.release()
-  expect(next.restoring()).toBe(false)
+    expect(during).toBe(true)
+    expect(next.restoring()).toBe(true)
+    next.release()
+    expect(next.restoring()).toBe(false)
+  } finally {
+    Date.now = realNow
+  }
 })
 
 test('a restore that sets nothing holds nothing back', async () => {
@@ -484,7 +493,13 @@ test('the person acting ends the answer to a restore', async () => {
   expect(next.restoring()).toBe(false)
 })
 
-test('uncommitted text fires input only on restore and commits once on blur', async () => {
+const leave = (selector: string) => {
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+  field(selector).blur()
+}
+
+test('uncommitted text stays silent while unsaved during hold (or fires input only when settled) and commits once on blur', async () => {
+  // Unsaved (< 5 s): native value only during hold, then one input after hold, one change on blur.
   const old = revision('<input id="q">')
   type('#q', 'invoice 7')
   field('#q').focus()
@@ -496,7 +511,7 @@ test('uncommitted text fires input only on restore and commits once on blur', as
   let restoringAtCommit: boolean | undefined
   const next = revision('<input id="q">')
   field('#q').addEventListener('input', () =>
-    events.push(`input:${field('#q').value}`),
+    events.push(`input:${field('#q').value}:${next.restoring()}`),
   )
   field('#q').addEventListener('change', () => {
     restoringAtCommit = next.restoring()
@@ -507,16 +522,51 @@ test('uncommitted text fires input only on restore and commits once on blur', as
   next.focus()
 
   expect(field('#q').value).toBe('invoice 7')
-  expect(events).toEqual(['input:invoice 7'])
+  expect(events).toEqual([])
 
-  field('#q').blur()
+  leave('#q')
   field('#q').blur()
 
-  expect(events).toEqual(['input:invoice 7', 'change:invoice 7'])
+  expect(events).toEqual(['input:invoice 7:false', 'change:invoice 7'])
   expect(restoringAtCommit).toBe(false)
+
+  // Settled uncommitted (> 5 s, no change yet): fires input only on restore, then change once on blur.
+  const realNow = Date.now
+  let clock = 20_000
+  Date.now = () => clock
+  try {
+    const oldSettled = revision('<input id="q">')
+    type('#q', 'older draft')
+    field('#q').focus()
+    clock += 6000
+    const settledPlace = oldSettled.read()
+    expect(settledPlace.fields[0]?.uncommitted).toBe(true)
+    expect(settledPlace.fields[0]?.unsaved).toBeUndefined()
+
+    const settledEvents: Array<string> = []
+    const nextSettled = revision('<input id="q">')
+    field('#q').addEventListener('input', () =>
+      settledEvents.push(
+        `input:${field('#q').value}:${nextSettled.restoring()}`,
+      ),
+    )
+    field('#q').addEventListener('change', () =>
+      settledEvents.push(`change:${field('#q').value}`),
+    )
+    await nextSettled.restore(settledPlace)
+    nextSettled.focus()
+    expect(settledEvents).toEqual(['input:older draft:true'])
+    leave('#q')
+    expect(settledEvents).toEqual([
+      'input:older draft:true',
+      'change:older draft',
+    ])
+  } finally {
+    Date.now = realNow
+  }
 })
 
-test('pressing Enter in a single-line input commits uncommitted text once, never in textarea or IME', async () => {
+test('pressing Enter in a single-line input commits uncommitted text once, never in textarea, range, color, modified or IME', async () => {
   const old = revision('<input id="q">')
   type('#q', 'invoice 7')
   field('#q').focus()
@@ -530,12 +580,38 @@ test('pressing Enter in a single-line input commits uncommitted text once, never
   await next.restore(place)
   next.focus()
 
-  // IME composition Enter must not commit.
+  // IME composition Enter (compositionstart, isComposing, keyCode 229) must not commit.
   field('#q').dispatchEvent(new Event('compositionstart', { bubbles: true }))
   field('#q').dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   )
   field('#q').dispatchEvent(new Event('compositionend', { bubbles: true }))
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'Enter',
+      isComposing: true,
+      bubbles: true,
+    }),
+  )
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 229,
+      bubbles: true,
+    }),
+  )
+  expect(events).toEqual([])
+
+  // Modified Enter must not commit.
+  for (const mod of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const) {
+    field('#q').dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        [mod]: true,
+        bubbles: true,
+      }),
+    )
+  }
   expect(events).toEqual([])
 
   // Cancelled Enter must not commit.
@@ -558,27 +634,35 @@ test('pressing Enter in a single-line input commits uncommitted text once, never
   field('#q').dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   )
-  field('#q').blur()
+  leave('#q')
   expect(events).toEqual(['q:invoice 7'])
 
-  // Enter in a textarea inserts a newline rather than committing.
-  const oldArea = revision('<textarea id="note"></textarea>')
-  type('#note', 'line one')
-  field('#note').focus()
-  const areaPlace = oldArea.read()
-  const areaEvents: Array<string> = []
-  const nextArea = revision('<textarea id="note"></textarea>')
-  field('#note').addEventListener('change', () =>
-    areaEvents.push(`note:${field('#note').value}`),
-  )
-  await nextArea.restore(areaPlace)
-  nextArea.focus()
-  field('#note').dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-  )
-  expect(areaEvents).toEqual([])
-  field('#note').blur()
-  expect(areaEvents).toEqual(['note:line one'])
+  // Enter in textarea, range, and color does not commit; number and date do.
+  for (const [html, id, val, shouldCommit] of [
+    ['<textarea id="f"></textarea>', '#f', 'line one', false],
+    ['<input id="f" type="range" min="0" max="10">', '#f', '6', false],
+    ['<input id="f" type="color">', '#f', '#123456', false],
+    ['<input id="f" type="number">', '#f', '42', true],
+    ['<input id="f" type="date">', '#f', '2026-12-27', true],
+  ] as const) {
+    const oldOne = revision(html)
+    type(id, val)
+    field(id).focus()
+    const onePlace = oldOne.read()
+    const got: Array<string> = []
+    const nextOne = revision(html)
+    field(id).addEventListener('change', () => got.push(field(id).value))
+    await nextOne.restore(onePlace)
+    nextOne.focus()
+    field(id).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    )
+    expect(got).toEqual(shouldCommit ? [val] : [])
+    if (!shouldCommit) {
+      leave(id)
+      expect(got).toEqual([val])
+    }
+  }
 })
 
 test('typing more into an uncommitted field and leaving fires change once, not twice', async () => {
@@ -597,7 +681,7 @@ test('typing more into an uncommitted field and leaving fires change once, not t
   type('#q', 'invoice 78')
   // Browser fires native change before blur when the value differs from focus.
   field('#q').dispatchEvent(new Event('change', { bubbles: true }))
-  field('#q').blur()
+  leave('#q')
 
   expect(events).toEqual(['change:invoice 78'])
 })
@@ -619,31 +703,66 @@ test('typing more then deleting back to the restored value still commits on blur
   type('#q', 'invoice 78')
   type('#q', 'invoice 7')
   // Browser thinks value === value-at-focus so emits blur without native change.
-  field('#q').blur()
+  leave('#q')
 
   expect(events).toEqual(['change:invoice 7'])
 })
 
-test('an already-committed field restores with change and does not commit again on blur', async () => {
-  const old = revision('<input id="q">')
-  type('#q', 'done')
-  field('#q').dispatchEvent(new Event('change', { bubbles: true }))
-  const place = old.read()
-  expect(place.fields[0]?.uncommitted).toBeUndefined()
-
-  const events: Array<string> = []
-  const next = revision('<input id="q">')
-  field('#q').addEventListener('change', () =>
-    events.push(`change:${field('#q').value}`),
-  )
-  await next.restore(place)
+test('typing more then submitting a form fires change ahead of the submit handler', async () => {
+  const html = '<form id="f"><input id="q"></form>'
+  const old = revision(html)
+  type('#q', 'invoice 7')
   field('#q').focus()
-  field('#q').blur()
+  const place = old.read()
 
-  expect(events).toEqual(['change:done'])
+  const order: Array<string> = []
+  const next = revision(html)
+  field('#q').addEventListener('change', () =>
+    order.push(`change:${field('#q').value}`),
+  )
+  document.querySelector('#f')!.addEventListener('submit', (e) => {
+    e.preventDefault()
+    order.push(`submit:${field('#q').value}`)
+  })
+  await next.restore(place)
+  next.focus()
+
+  type('#q', 'invoice 78')
+  document
+    .querySelector('#f')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  expect(order).toEqual(['change:invoice 78', 'submit:invoice 78'])
 })
 
-test('unfocused uncommitted text is not committed prematurely and commits when acting elsewhere or returning', async () => {
+test('an already-committed settled field restores with change and does not commit again on blur', async () => {
+  const realNow = Date.now
+  let clock = 30_000
+  Date.now = () => clock
+  try {
+    const old = revision('<input id="q">')
+    type('#q', 'done')
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    clock += 6000
+    const place = old.read()
+    expect(place.fields[0]?.uncommitted).toBeUndefined()
+    expect(place.fields[0]?.unsaved).toBeUndefined()
+
+    const events: Array<string> = []
+    const next = revision('<input id="q">')
+    field('#q').addEventListener('change', () =>
+      events.push(`change:${field('#q').value}`),
+    )
+    await next.restore(place)
+    field('#q').focus()
+    leave('#q')
+
+    expect(events).toEqual(['change:done'])
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test('unfocused uncommitted text stays pending on window blur and navigation keys, and commits when acting elsewhere', async () => {
   const html =
     '<label for="q">Query</label><input id="q"><button id="other" type="button">Other</button>'
   const old = revision(html)
@@ -651,7 +770,7 @@ test('unfocused uncommitted text is not committed prematurely and commits when a
   field('#q').focus()
   const place = old.read()
 
-  // Case A: focus was not given to the frame (`focus(false)`), person clicks elsewhere.
+  // Case A: focus was not given to the frame (`focus(false)`).
   const eventsA: Array<string> = []
   const nextA = revision(html)
   field('#q').addEventListener('change', () =>
@@ -660,6 +779,28 @@ test('unfocused uncommitted text is not committed prematurely and commits when a
   await nextA.restore(place, undefined, undefined, true)
   nextA.focus(false)
   expect(document.activeElement).not.toBe(field('#q'))
+  expect(eventsA).toEqual([])
+
+  // Window blur and navigation/modifier keys (including Shift+Tab back toward #q) must not commit.
+  window.dispatchEvent(new Event('blur'))
+  for (const key of [
+    'Tab',
+    'Shift',
+    'Control',
+    'Alt',
+    'Meta',
+    'Escape',
+    'ArrowLeft',
+    'ArrowUp',
+  ]) {
+    field('#other').dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        shiftKey: key === 'Tab',
+        bubbles: true,
+      }),
+    )
+  }
   expect(eventsA).toEqual([])
 
   // Clicking the field's label enters the field rather than committing away.
@@ -673,7 +814,7 @@ test('unfocused uncommitted text is not committed prematurely and commits when a
   field('#other').dispatchEvent(new Event('pointerdown', { bubbles: true }))
   expect(eventsA).toEqual(['change:invoice 7'])
 
-  // Case B: a startup script steals focus inside the frame before the person acts.
+  // Case B: a startup script calls blur() (with or without relatedTarget) before the person acts.
   const eventsB: Array<string> = []
   const nextB = revision(html)
   field('#q').addEventListener('change', () =>
@@ -681,30 +822,105 @@ test('unfocused uncommitted text is not committed prematurely and commits when a
   )
   await nextB.restore(place)
   nextB.focus(true)
-  // Synthetic script-driven blur with relatedTarget inside the document.
+  field('#q').dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
   field('#other').focus()
   field('#q').dispatchEvent(
     new FocusEvent('blur', { relatedTarget: field('#other') }),
   )
-  expect(eventsB).toEqual([])
-
-  // Leaving the window after activation commits it once.
   window.dispatchEvent(new Event('blur'))
-  expect(eventsB).toEqual(['change:invoice 7'])
+  expect(eventsB).toEqual([])
 })
 
-test('the uncommitted and unsaved marks survive two quick swaps in a row', async () => {
+test('untrusted blur, window blur, and compositionstart are ignored and keep the restore hold intact', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  field('#q').focus()
+  const place = old.read()
+
+  const trusted = <T extends Event>(event: T) =>
+    Object.assign(event, { __trusted: true })
+  document.body.innerHTML = '<input id="q">'
+  const next = keepPlace(
+    document,
+    (event) => (event as { __trusted?: boolean }).__trusted === true,
+  )
+  const changes: Array<string> = []
+  field('#q').addEventListener('change', () => changes.push(field('#q').value))
+
+  await next.restore(place)
+  next.focus(true)
+  expect(next.restoring()).toBe(true)
+
+  // Before person acts: untrusted blur/window-blur/compositionstart do not drop hold or commit.
+  field('#q').dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
+  window.dispatchEvent(new Event('blur'))
+  field('#q').dispatchEvent(new Event('compositionstart', { bubbles: true }))
+  expect(changes).toEqual([])
+  expect(next.restoring()).toBe(true)
+
+  // After person clicks inside #q (`used` is now true): untrusted blur STILL does not commit,
+  // and an untrusted compositionstart does NOT block a subsequent trusted Enter from committing.
+  field('#q').dispatchEvent(
+    trusted(new Event('pointerdown', { bubbles: true })),
+  )
+  field('#q').dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
+  expect(changes).toEqual([])
+  field('#q').dispatchEvent(new Event('compositionstart', { bubbles: true }))
+  field('#q').dispatchEvent(
+    trusted(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  )
+  expect(changes).toEqual(['invoice 7'])
+})
+
+test('stuck IME composition resets on blur and hidden visibility so Enter still commits', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  field('#q').focus()
+  const place = old.read()
+
+  const events: Array<string> = []
+  const next = revision('<input id="q">')
+  field('#q').addEventListener('change', () => events.push(field('#q').value))
+  await next.restore(place)
+  next.focus(true)
+
+  // Interrupted composition on blur (before person acted, so blur itself does not commit).
+  field('#q').dispatchEvent(new Event('compositionstart', { bubbles: true }))
+  field('#q').dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
+  // Next composition interrupted by visibilitychange (hidden).
+  field('#q').dispatchEvent(new Event('compositionstart', { bubbles: true }))
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+  document.dispatchEvent(new Event('visibilitychange'))
+  Object.defineProperty(document, 'hidden', {
+    value: false,
+    configurable: true,
+  })
+
+  // Enter now commits cleanly.
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+  )
+  expect(events).toEqual(['invoice 7'])
+})
+
+test('the uncommitted and unsaved marks survive two quick swaps both before and after replay', async () => {
   const v1 = revision('<input id="q">')
   type('#q', 'invoice 7')
   field('#q').focus()
   const place1 = v1.read()
 
+  // Swap before replay: unsaved carries via toReplay.
   const v2 = revision('<input id="q">')
-  await v2.restore(place1)
-  v2.focus()
+  await v2.restore(place1, undefined, undefined, true)
+  v2.focus(true)
   const place2 = v2.read()
   expect(place2.fields[0]?.uncommitted).toBe(true)
   expect(place2.fields[0]?.unsaved).toBe(true)
+
+  // Swap after replay: replay refreshes lastInput so a quick swap still carries unsaved.
+  v2.release()
+  const place2AfterReplay = v2.read()
+  expect(place2AfterReplay.fields[0]?.unsaved).toBe(true)
 
   const events: Array<string> = []
   const v3 = revision('<input id="q">')
@@ -714,8 +930,72 @@ test('the uncommitted and unsaved marks survive two quick swaps in a row', async
   await v3.restore(place2)
   v3.focus()
   expect(events).toEqual([])
-  field('#q').blur()
+  leave('#q')
   expect(events).toEqual(['change:invoice 7'])
+})
+
+test('unsaved is set only when input landed within 5 seconds of reading', () => {
+  const realNow = Date.now
+  let clock = 10_000
+  Date.now = () => clock
+  try {
+    const old = revision('<input id="q">')
+    type('#q', 'invoice 7')
+    clock += 4999
+    expect(old.read().fields[0]?.unsaved).toBe(true)
+    clock += 1
+    expect(old.read().fields[0]?.unsaved).toBeUndefined()
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test('handoff sets pendingCommit on round 1 and clears stale marks on round 2 when v1 committed in between', async () => {
+  const old = revision('<input id="q">')
+  type('#q', 'invoice 7')
+  field('#q').focus()
+  const round1 = old.read()
+
+  // Round 1 only, with handoff already placing 'invoice 7': blur commits once.
+  const onlyRound1 = revision('<input id="q">')
+  onlyRound1.remember()
+  field('#q').value = 'invoice 7'
+  onlyRound1.adopted()
+  const round1Events: Array<string> = []
+  field('#q').addEventListener('change', () => round1Events.push('change'))
+  await onlyRound1.restore(round1, undefined, undefined, true)
+  onlyRound1.focus(true)
+  leave('#q')
+  expect(round1Events).toEqual(['change'])
+
+  // v1 commits before round 2 (and more than 5 s later).
+  const realNow = Date.now
+  Date.now = () => realNow() + 6000
+  let round2: ReturnType<typeof old.read>
+  try {
+    field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+    round2 = old.read()
+  } finally {
+    Date.now = realNow
+  }
+  expect(round2.fields[0]?.uncommitted).toBeUndefined()
+  expect(round2.fields[0]?.unsaved).toBeUndefined()
+
+  // v2's handoff already filled #q with 'invoice 7': round 2 clears stale pendingCommit and toReplay.
+  const next = revision('<input id="q">')
+  next.remember()
+  field('#q').value = 'invoice 7'
+  next.adopted()
+  const events: Array<string> = []
+  field('#q').addEventListener('input', () => events.push('input'))
+  field('#q').addEventListener('change', () => events.push('change'))
+
+  await next.restore(round1, undefined, undefined, true)
+  await next.restore(round2, undefined, undefined, true)
+  next.focus(true)
+  next.release()
+  leave('#q')
+  expect(events).toEqual([])
 })
 
 test('a late-rendered uncommitted field and a removed field behave cleanly', async () => {
@@ -728,19 +1008,21 @@ test('a late-rendered uncommitted field and a removed field behave cleanly', asy
   await gone.restore(place, undefined, 40)
   field('#ok').dispatchEvent(new Event('pointerdown', { bubbles: true }))
 
-  // Late-rendered field: fires input only, then commits once on blur.
+  // Late-rendered field: attach delegated change listener BEFORE restore() so
+  // any premature change during restore is caught.
   const events: Array<string> = []
   const late = revision('<p>loading</p>')
+  document.body.addEventListener('change', (e) => {
+    const target = e.target as HTMLInputElement
+    events.push(`change:${target.value}`)
+  })
   const restoring = late.restore(place)
   await render('<input id="q">')
   await restoring
-  field('#q').addEventListener('change', () =>
-    events.push(`change:${field('#q').value}`),
-  )
   expect(field('#q').value).toBe('late draft')
   expect(events).toEqual([])
   field('#q').focus()
-  field('#q').blur()
+  leave('#q')
   expect(events).toEqual(['change:late draft'])
 })
 
@@ -753,28 +1035,65 @@ test('contenteditable input does not throw or register as an uncommitted form fi
   expect(place.fields).toEqual([])
 })
 
-test('unsaved tracking allows delayed persistence writes only until saved or overridden by round 2', async () => {
+test('during the hold, deliberate App changes drop the mark, replaced elements are never touched, and typing or reading recovers a cleared value', async () => {
   const old = revision('<input id="q">')
   type('#q', 'invoice 7')
-  expect(old.read().fields[0]?.unsaved).toBe(true)
-  const unsavedPlace = old.read()
+  field('#q').focus()
+  const place = old.read()
 
-  // Once the old revision writes, unsaved clears.
-  old.notedWrite(false)
-  const savedPlace = old.read()
-  expect(savedPlace.fields[0]?.unsaved).toBeUndefined()
+  // 1. Deliberate App value (neither first '' nor carried 'invoice 7') is kept and drops the mark.
+  const next1 = revision('<input id="q">')
+  const events1: Array<string> = []
+  field('#q').addEventListener('input', () => events1.push(field('#q').value))
+  await next1.restore(place, undefined, undefined, true)
+  next1.focus(true)
+  field('#q').value = 'server-override'
+  next1.release()
+  expect(field('#q').value).toBe('server-override')
+  expect(events1).toEqual([])
+  expect(
+    next1.read().fields.find((f) => f.keys.includes('id:q'))?.unsaved,
+  ).toBeUndefined()
 
-  // Standby restore with unsaved=true allows its write after promotion,
-  // unless round 2 arrives saying the old revision saved it before promotion.
-  const next = revision('<input id="q">')
-  await next.restore(unsavedPlace, undefined, undefined, true)
-  expect(next.allowUnsaved({ key: 'last', value: 'invoice 7' })).toBe(true)
-  expect(next.whenActive()).toBeDefined()
+  // 2. Replaced DOM element (different element identity, same id) is never overwritten or replayed.
+  const next2 = revision('<input id="q">')
+  await next2.restore(place, undefined, undefined, true)
+  next2.focus(true)
+  const replacement = document.createElement('input')
+  replacement.id = 'q'
+  replacement.value = 'fresh-node'
+  const events2: Array<string> = []
+  replacement.addEventListener('input', () => events2.push(replacement.value))
+  field('#q').replaceWith(replacement)
+  next2.release()
+  expect(replacement.value).toBe('fresh-node')
+  expect(events2).toEqual([])
 
-  // Round 2 reports old revision saved it before swap: now held.
-  await next.restore(savedPlace, undefined, undefined, true)
-  expect(next.allowUnsaved({ key: 'last', value: 'invoice 7' })).toBe(false)
-  next.release()
+  // 3. Swap during the hold still carries the text and marks even if a re-render just cleared the DOM.
+  const next3 = revision('<input id="q">')
+  await next3.restore(place, undefined, undefined, true)
+  next3.focus(true)
+  field('#q').value = ''
+  const midHoldPlace = next3.read()
+  expect(midHoldPlace.fields[0]?.value).toBe('invoice 7')
+  expect(midHoldPlace.fields[0]?.unsaved).toBe(true)
+  expect(midHoldPlace.fields[0]?.uncommitted).toBe(true)
+  next3.release()
+
+  // 4. Typing during the hold after a re-render cleared DOM replays carried text before keydown bubbles, and a direct input skips replay so typed text wins.
+  const next4 = revision('<input id="q">')
+  const events4: Array<string> = []
+  field('#q').addEventListener('input', () => events4.push(field('#q').value))
+  await next4.restore(place, undefined, undefined, true)
+  next4.focus(true)
+  field('#q').value = ''
+  field('#q').dispatchEvent(
+    new KeyboardEvent('keydown', { key: '8', bubbles: true }),
+  )
+  expect(field('#q').value).toBe('invoice 7')
+  expect(events4).toEqual(['invoice 7'])
+  type('#q', 'invoice 78')
+  expect(events4).toEqual(['invoice 7', 'invoice 78'])
 })
 
 test('a debounced answer stays held when the clock jumps past the quiet window before its timer runs', async () => {
@@ -783,6 +1102,8 @@ test('a debounced answer stays held when the clock jumps past the quiet window b
   const old = revision('<input id="q">')
   type('#q', 'invoice 7')
   field('#q').dispatchEvent(new Event('change', { bubbles: true }))
+  // Past the 5 s recent-input window so the settled field fires `change` on restore.
+  now += 6_000
   const place = old.read()
   document.body.innerHTML = '<input id="q">'
   const next = keepPlace(document, () => false)

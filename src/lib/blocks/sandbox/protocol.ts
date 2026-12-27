@@ -525,16 +525,9 @@ export interface PlaceField {
   focused?: boolean
   /** What it is shown with; a field shown with other words is left alone. */
   text?: string
-  /**
-   * The person typed into this value field without committing it (`change`)
-   * yet. Restore fires `input` only and commits when the person does.
-   */
+  /** Typed into without committing (`change`); restore fires `input` only. */
   uncommitted?: boolean
-  /**
-   * The person edited this value field and the old revision sent no
-   * persistence write after that edit (for example, a debounced save whose
-   * timer died with the old frame).
-   */
+  /** Typed into within 5 s of reading; active frame replays `input` after hold. */
   unsaved?: boolean
   selection?: {
     start: number
@@ -678,19 +671,10 @@ export interface SandboxMethods {
    * once it is written or `within` ms have passed; nothing is written after.
    */
   'frame.restore_place': {
-    params: {
-      place: PlaceView
-      before?: PlaceView
-      within?: number
-      /** True while the replacement frame is still hidden in standby. */
-      standby?: boolean
-    }
+    params: { place: PlaceView; before?: PlaceView; within?: number; standby?: boolean }
     result: null
   }
-  /**
-   * Called once the replacement frame is active. When `focus` is not false,
-   * puts the keyboard where it was.
-   */
+  /** Marks the replacement active and focuses its field unless `focus` is false. */
   'frame.focus_place': { params: { focus?: boolean }; result: null }
   /** Export live simulation/procedural/camera state for standby replacement handoff. */
   'frame.export_state': {

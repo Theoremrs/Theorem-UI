@@ -62,7 +62,6 @@ const SHARDS = {
     'patchRepeated',
     'switchAndReload',
     'patchSaves',
-    'patchUncommitted',
     'patchDebouncedSwap',
   ],
   session: [
@@ -71,6 +70,7 @@ const SHARDS = {
     'patchLate',
     'patchStalled',
     'patchFails',
+    'patchUncommitted',
     'looks',
   ],
 }
@@ -896,7 +896,8 @@ scenarios.patchSaves = async () => {
       stored?.recent.writers.join() === 'v1',
       JSON.stringify(stored),
     )
-    await sleep(1000)
+    // Past the 5 s recent-input replay window so the settled field is not replayed.
+    await sleep(5200)
     // The third revision reads what the second one's restore left on the page.
     for (const [step, version] of [
       [2, 'v2'],
@@ -1075,6 +1076,7 @@ scenarios.patchUncommitted = async () => {
     'typeMore',
     'twoSwaps',
     'unfocused',
+    'shiftTab',
   ]) {
     const threadId = `uncommitted-${mode}`
     const { documentId, first } = await startCommit(threadId)
@@ -1087,7 +1089,9 @@ scenarios.patchUncommitted = async () => {
     if (mode !== 'control') {
       await save(
         documentId,
-        commitAppHtml('v2', { stealFocus: mode === 'unfocused' }),
+        commitAppHtml('v2', {
+          stealFocus: mode === 'unfocused' || mode === 'shiftTab',
+        }),
       )
       await emit(
         threadId,
@@ -1116,7 +1120,7 @@ scenarios.patchUncommitted = async () => {
       await sleep(1800)
     }
     const beforeCommit = await inspect(app, documentId)
-    if (mode === 'unfocused') {
+    if (mode === 'unfocused' || mode === 'shiftTab') {
       const active = await app.frame.evaluate(
         () => document.activeElement?.id ?? '',
       )
@@ -1134,6 +1138,40 @@ scenarios.patchUncommitted = async () => {
         beforeCommit.stored === '',
       JSON.stringify(beforeCommit),
     )
+    if (mode === 'blur') {
+      // Untrusted script blur must not prematurely commit.
+      await app.frame.evaluate(() => {
+        document
+          .getElementById('query')
+          ?.dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
+      })
+      await sleep(300)
+      const afterUntrusted = await inspect(app, documentId)
+      check(
+        `${threadId}: untrusted FocusEvent(blur) does not commit`,
+        afterUntrusted.events.length === 0 &&
+          afterUntrusted.status === 'Nothing to save' &&
+          afterUntrusted.stored === '',
+        JSON.stringify(afterUntrusted),
+      )
+    }
+    if (mode === 'shiftTab') {
+      // Shift+Tab back into #query must not commit it while navigating back.
+      await page.keyboard.press('Shift+Tab')
+      await sleep(300)
+      const activeAfterTab = await app.frame.evaluate(
+        () => document.activeElement?.id ?? '',
+      )
+      const afterShiftTab = await inspect(app, documentId)
+      check(
+        `${threadId}: Shift+Tab returns focus to #query without committing`,
+        activeAfterTab === 'query' &&
+          afterShiftTab.events.length === 0 &&
+          afterShiftTab.status === 'Nothing to save' &&
+          afterShiftTab.stored === '',
+        JSON.stringify({ activeAfterTab, afterShiftTab }),
+      )
+    }
     const expected = mode === 'typeMore' ? 'invoice 78' : 'invoice 7'
     const settled = async () =>
       (await stored(documentId)) === expected &&
@@ -1214,7 +1252,8 @@ scenarios.patchDebouncedSwap = async () => {
         'Saved invoice 7',
     JSON.stringify({ beforeSwap, afterV2 }),
   )
-  // A third revision after v2 saved it must not repeat the write.
+  // Past the 5 s recent-input window from v2's replay so v3 does not write again.
+  await sleep(4500)
   await patchTo(threadId, documentId, 3, debouncedInputAppHtml('v3'))
   await usable('v3')
   await end(threadId)
@@ -1224,6 +1263,75 @@ scenarios.patchDebouncedSwap = async () => {
     `${threadId}: a later swap after the delayed write does not write again`,
     afterV3.last === 'invoice 7' && (afterV3.writers ?? []).join() === 'v2',
     JSON.stringify(afterV3),
+  )
+
+  // An ordinary try/catch App on an already-saved field must not report a save
+  // error or wipe the field when a new revision swaps in.
+  const tryCatchHtml = (version) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TryCatch</title></head>
+<body><div id="root"></div>
+<script type="text/theorem-source" data-path="main.tsx">
+const host = (window as any).theorem
+const session = { version: '${version}', readyAt: 0, errors: [] as string[] }
+Object.assign(window, { __session: session })
+document.getElementById('root')!.innerHTML =
+  '<h1>TryCatch ${version}</h1><input id="query" aria-label="Query"><p id="status">Idle</p>'
+const input = document.getElementById('query') as HTMLInputElement
+const status = document.getElementById('status')!
+void host.state('recent').then((c: any) => {
+  let prev = ''
+  input.addEventListener('input', async () => {
+    const val = input.value
+    try {
+      await c.set('last', val)
+      prev = val
+      status.textContent = 'Saved ' + val
+    } catch (err: any) {
+      session.errors.push(String(err))
+      input.value = prev
+      status.textContent = 'Could not save'
+    }
+  })
+  session.readyAt = Date.now()
+})
+</script></body></html>`
+  const tcThread = 'debounced-trycatch'
+  const tcDoc = `doc-${tcThread}`
+  await openThread(tcThread)
+  await ask(tcThread, 'Make a try/catch lookup box')
+  await save(tcDoc, tryCatchHtml('v1'))
+  await emit(
+    tcThread,
+    toolCall(`call-${tcDoc}`, 'write_app'),
+    artifact(tcDoc, 1),
+    toolResult(`call-${tcDoc}`, 'write_app'),
+  )
+  await end(tcThread)
+  const tc1 = await usable('v1')
+  await tc1.frame.locator('#query').pressSequentially('invoice 7')
+  await until(
+    'try/catch v1 save',
+    async () => (await readSaved(tcDoc)).last === 'invoice 7',
+    10_000,
+  )
+  await sleep(5200)
+  await patchTo(tcThread, tcDoc, 2, tryCatchHtml('v2'))
+  const tc2 = await usable('v2')
+  await end(tcThread)
+  await sleep(2000)
+  const tcState = {
+    value: await tc2.frame.locator('#query').inputValue(),
+    status: await tc2.frame.locator('#status').textContent(),
+    errors: (await running()).session.errors,
+    saved: await readSaved(tcDoc),
+  }
+  check(
+    `${tcThread}: try/catch App keeps already-saved text with no save error`,
+    tcState.value === 'invoice 7' &&
+      tcState.status === 'Saved invoice 7' &&
+      tcState.errors.length === 0 &&
+      tcState.saved.last === 'invoice 7',
+    JSON.stringify(tcState),
   )
 }
 
@@ -1669,7 +1777,7 @@ const acceptInField = (threadId, documentId, handoff) => async (press) => {
 }
 
 /** What the new revision holds of the person's place, after `acceptInField`. */
-async function keptPlace(threadId) {
+async function keptPlace(threadId, { duringHold = false } = {}) {
   const { frame } = await usable('v2')
   const look = () =>
     frame.evaluate(() => {
@@ -1692,6 +1800,23 @@ async function keptPlace(threadId) {
     async () => (await look()).focused === 'note',
     10_000,
   ).catch(() => live())
+  if (!duringHold) {
+    // Unsaved fields show their carried text immediately and notify the App
+    // once the 1.5 s restore hold ends.
+    const immediate = await look()
+    check(
+      `${threadId}: carried text is visible immediately before the hold ends`,
+      immediate.note === 'dunes at dusk now' &&
+        immediate.focused === 'note' &&
+        immediate.selection.join() === '2,7',
+      JSON.stringify(immediate),
+    )
+    await until(
+      'the App to hear the carried text after the hold',
+      async () => (await look()).app[0] === 'dunes at dusk now',
+      5_000,
+    ).catch(() => live())
+  }
   const found = await look()
   check(
     `${threadId}: the focused field keeps its text, caret and the keyboard`,
@@ -1700,7 +1825,8 @@ async function keptPlace(threadId) {
   )
   check(
     `${threadId}: what was typed while the new revision was prepared is kept`,
-    found.note === 'dunes at dusk now' && found.app[0] === found.note,
+    found.note === 'dunes at dusk now' &&
+      (duringHold || found.app[0] === found.note),
     JSON.stringify([found.note, found.app[0]]),
   )
   check(
@@ -1716,8 +1842,8 @@ async function keptPlace(threadId) {
   const after = await look()
   check(
     `${threadId}: the next key goes where the caret was`,
-    after.note === 'duXt dusk now',
-    after.note,
+    after.note === 'duXt dusk now' && after.app[0] === 'duXt dusk now',
+    JSON.stringify([after.note, after.app[0]]),
   )
 }
 
@@ -1756,7 +1882,7 @@ scenarios.patchPlain = async () => {
     after.boot !== before.boot && after.clicks <= 1 && after.keys === 0,
     `${clicks} clicks before, ${after.clicks} after`,
   )
-  await keptPlace('patch-plain')
+  await keptPlace('patch-plain', { duringHold: true })
   await shot('patch-plain-2-new-revision')
 }
 
