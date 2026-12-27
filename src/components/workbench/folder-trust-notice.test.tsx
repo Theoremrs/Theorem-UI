@@ -202,6 +202,50 @@ describe('answering', () => {
     )
   })
 
+  test.each(['workspace', 'terminal'] as const)(
+    'on %s, 409 folder_changed with a real path switch keeps the message and open question, then a second switch clears it',
+    async (surface) => {
+      const made = host({ path: '/work/a', trust: 'unasked' })
+      const { container } = await show(made, surface)
+      if (surface !== 'workspace') {
+        await click(buttonNamed(container, 'Review trust')!)
+      }
+      made.on((call) => {
+        if (call.method !== 'POST') return undefined
+        made.record.path = '/work/b'
+        made.record.trust = 'unasked'
+        made.record.asked = []
+        return problem(409, 'folder_changed', { path: '/work/b' })
+      })
+
+      await click(buttonNamed(container, 'Trust this folder')!)
+      await waitFor(() => paths(container)[0] === '/work/b')
+      expect(container.querySelector('[role="group"]')).not.toBeNull()
+      expect(words(container)).toContain(PROBLEMS.changed)
+      expect(container.querySelector('p[role="status"]')!.textContent).toBe(
+        PROBLEMS.changed,
+      )
+
+      // A later second folder switch must clear the carried folder_changed message.
+      made.on(() => undefined)
+      made.record.path = '/work/c'
+      made.record.trust = 'unasked'
+      await act(async () => {
+        await made.trust.refresh()
+      })
+      expect(words(container)).not.toContain(PROBLEMS.changed)
+      expect(container.querySelector('p[role="status"]')!.textContent).toBe('')
+      if (surface === 'workspace') {
+        expect(paths(container)[0]).toBe('/work/c')
+      } else {
+        expect(container.querySelector('[role="group"]')).toBeNull()
+        await click(buttonNamed(container, 'Review trust')!)
+        expect(paths(container)[0]).toBe('/work/c')
+        expect(words(container)).not.toContain(PROBLEMS.changed)
+      }
+    },
+  )
+
   test('a folder that changed is read again and asked again', async () => {
     const made = host()
     const { container } = await show(made)

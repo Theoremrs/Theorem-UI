@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { PROBLEMS } from '@/lib/workbench/trust/folder-trust'
 import type {
   FolderEntry,
   FolderTrust,
@@ -219,7 +220,7 @@ function Notice({
   const id = useId()
   /** What the person chose to see; undefined leaves it to the surface. */
   const [chosen, setChosen] = useState<boolean>()
-  const [problem, setProblem] = useState<string>()
+  const [problem, setProblem] = useState<{ text: string; carry?: boolean }>()
   const [said, setSaid] = useState('')
   const [focus, setFocus] = useState<{ on: 'question' | 'toggle' }>()
   const root = useRef<HTMLDivElement>(null)
@@ -235,9 +236,13 @@ function Notice({
     if (state.folder.path !== shownFolder) {
       setShownFolder(state.folder.path)
       if (shownFolder !== undefined) {
-        setChosen(state.raised ? true : undefined)
-        setProblem(undefined)
-        setSaid('')
+        if (problem?.carry) {
+          setProblem({ text: problem.text })
+        } else {
+          setChosen(state.raised ? true : undefined)
+          setProblem(undefined)
+          setSaid('')
+        }
       }
     }
   } else if (state.status === 'none' || state.status === 'unsupported') {
@@ -438,6 +443,7 @@ function Notice({
 
   const close = () => {
     setChosen(false)
+    setProblem((current) => (current?.carry ? { text: current.text } : current))
     setFocus({ on: 'toggle' })
   }
 
@@ -455,7 +461,11 @@ function Notice({
     const now = trust.snapshot()
     const ready = now.status === 'ready' ? now : undefined
     if (!result.saved) {
-      setProblem(result.problem)
+      setProblem(
+        result.problem
+          ? { text: result.problem, carry: result.problem === PROBLEMS.changed }
+          : undefined,
+      )
       // The buttons go when this caller may not decide, so say who can.
       const refused =
         ready && !ready.canDecide ? `Nothing was saved. ${PERSON}` : ''
@@ -630,7 +640,7 @@ function Notice({
               ? 'An answer covers that path only, not the folders around or inside it.'
               : PERSON}
           </p>
-          {problem && <p className={strong}>{problem}</p>}
+          {problem && <p className={strong}>{problem.text}</p>}
         </div>
       )}
     </div>
