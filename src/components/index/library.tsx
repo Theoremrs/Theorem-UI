@@ -930,7 +930,7 @@ const RecordsHome = defineComponent({
 const Everything = defineComponent({
   name: 'Everything',
   description:
-    'Everything filed, newest first, as a table to search and open. Takes no props.',
+    'Every filed document and record, as one table to search and open. Takes no props.',
   props: z.object({}),
   component: function EverythingComponent() {
     const host = useHost()
