@@ -5557,6 +5557,11 @@ mod tests {
             fx.extend(c.update(Msg::Text("y".into())));
             fx
         };
+        let press_n = |c: &mut Core| -> Vec<Effect> {
+            let (_, mut fx) = c.key(KeyInput::new(Key::Char('n'), Mods::empty()));
+            fx.extend(c.update(Msg::Text("n".into())));
+            fx
+        };
 
         let make_approval_fixture = || {
             reset_clock();
@@ -5658,8 +5663,8 @@ mod tests {
             // A dropped key at +400 ms restarts the 500 ms hold.
             advance_clock(400.0);
             assert!(c.model.keys_held(), "{action}: still held at +400 ms");
-            let y_fx2 = press_y(&mut c);
-            assert!(y_fx2.is_empty(), "{action}: key at +400 ms dropped");
+            let n_fx2 = press_n(&mut c);
+            assert!(n_fx2.is_empty(), "{action}: key at +400 ms dropped");
             advance_clock(400.0);
             assert!(
                 c.model.keys_held(),
@@ -5671,7 +5676,9 @@ mod tests {
                 "{action}: key 400 ms after restart dropped"
             );
 
-            // After 500 ms with no key press, the hold and notice clear and y works.
+            // After 500 ms with no key press, the hold and notice clear and the
+            // person's approval answer works again (using deny here so it is
+            // independent of any separate allow-only card-read timer).
             advance_clock(500.0);
             c.update(Msg::Tick);
             assert!(
@@ -5685,12 +5692,12 @@ mod tests {
                 "{action}: pause notice clears after 500 ms"
             );
             if c.model.focus().panel.as_ref().map(|p| p.as_str()) == Some(theo.as_str()) {
-                let y_after = press_y(&mut c);
+                let n_after = press_n(&mut c);
                 assert!(
-                    y_after
+                    n_after
                         .iter()
                         .any(|e| matches!(e.body, EffectBody::ConversationApproval(_))),
-                    "{action}: person's y works after 500 ms quiet: {y_after:?}"
+                    "{action}: person's approval key works after 500 ms quiet: {n_after:?}"
                 );
             }
         }
