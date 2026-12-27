@@ -329,10 +329,10 @@ const WRAP_AFTER = 40
 
 /**
  * An approval summary without the server's own wrap points: a zero-width space
- * after exactly 40 characters with no space, and not before one. The card wraps
- * long words itself, so they would only read as characters hidden in the
- * request. Any other zero-width space stays, to be spelled out. For the summary
- * only; the server puts wrap points nowhere else.
+ * after exactly 40 characters with no space, and not before a space or line
+ * break. The card wraps long words itself, so they would only read as
+ * characters hidden in the request. Any other zero-width space stays, to be
+ * spelled out. For the summary only; the server puts wrap points nowhere else.
  */
 export function withoutWrapPoints(text: string): string {
   if (!text.includes('\u200B')) return text
@@ -345,7 +345,8 @@ export function withoutWrapPoints(text: string): string {
         character === '\u200B' &&
         word === WRAP_AFTER &&
         next !== undefined &&
-        next !== ' '
+        next !== ' ' &&
+        next !== '\n'
       ) {
         word = 0
         return false

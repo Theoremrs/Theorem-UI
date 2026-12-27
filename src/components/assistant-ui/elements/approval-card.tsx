@@ -25,6 +25,26 @@ const LONG_TITLE = 120
 /** Past this length, a screen reader hears that a request waits, not all of it. */
 const ANNOUNCED = 600
 
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : undefined
+
+function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
+  const firstLine = text.split('\n')[0] ?? ''
+  const units = graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(firstLine), (entry) => entry.segment)
+    : Array.from(firstLine)
+  const over = units.length > LONG_TITLE
+  const cut = over || text.includes('\n')
+  const shown = over
+    ? `${units.slice(0, LONG_TITLE).join('')}…`
+    : text.includes('\n')
+      ? `${firstLine}…`
+      : text
+  return { cut, shown }
+}
+
 const FIXED_LABELS = {
   deny: 'Deny',
   alwaysAllow: 'Always allow',
@@ -188,21 +208,13 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
-  const named =
-    title.length > LONG_TITLE || title.includes('\n')
-      ? { 'aria-label': 'Review this request' }
-      : { 'aria-labelledby': titleId }
-  const announcedBriefly =
-    state === 'request' &&
-    [
-      title,
-      description,
-      command,
-      allowOnceLabel,
-      alwaysAllowLabel,
-      denyLabel,
-      ...(details ?? []).flatMap((detail) => [detail.label, detail.value]),
-    ].reduce((length, text) => length + (text?.length ?? 0), 0) > ANNOUNCED
+  const longTitle = title.length > LONG_TITLE || title.includes('\n')
+  const named = longTitle
+    ? {
+        'aria-label':
+          state === 'request' ? 'Review this request' : 'Approval record',
+      }
+    : { 'aria-labelledby': titleId }
   const { receiptRef, focusHandlers } = useReceiptFocus<HTMLDivElement>(props)
 
   // Allow works once the current request has been drawn unchanged for 500 ms
@@ -265,6 +277,24 @@ export function ApprovalCard({
       option.label.length > 0 &&
       option.label !== option.action,
   )
+
+  const drawnAnswers = [
+    onDeny ? FIXED_LABELS.deny : undefined,
+    onAlwaysAllow ? FIXED_LABELS.alwaysAllow : undefined,
+    onAllowOnce ? FIXED_LABELS.allowOnce : undefined,
+    ...suppliedOptions.flatMap((option) => [option.action, option.label]),
+  ]
+  const announcedBriefly =
+    state === 'request' &&
+    [
+      title,
+      subtitle,
+      description,
+      command,
+      ...drawnAnswers,
+      ...(details ?? []).flatMap((detail) => [detail.label, detail.value]),
+    ].reduce((length, text) => length + (text?.length ?? 0), 0) > ANNOUNCED
+  const briefSubtitle = announcedBriefly ? briefSubtitleOf(subtitle) : undefined
 
   const showSuppliedOptions = state === 'request' && suppliedOptions.length > 0
   const body = useOverflow(asked.revision, true)
@@ -384,10 +414,11 @@ export function ApprovalCard({
       {/* The Alert places a direct <svg> or painted mark child; every mark passed here is one. */}
       {icon ?? <Icon.Key aria-hidden />}
       <div className="flex min-w-0 flex-col gap-2">
-        {announcedBriefly ? (
-          <p role="alert" className="sr-only">
+        {briefSubtitle ? (
+          <p key={asked.revision} role="alert" className="sr-only">
             A long request is waiting for your approval.{' '}
-            <VisibleText text={subtitle} />
+            <VisibleText text={briefSubtitle.shown} />
+            {briefSubtitle.cut ? ' The full text is in the card.' : null}
           </p>
         ) : null}
         <div
@@ -395,7 +426,7 @@ export function ApprovalCard({
           data-slot="approval-card-body"
           tabIndex={body.tabIndex}
           role={body.scrolls ? 'region' : undefined}
-          {...(body.scrolls ? named : undefined)}
+          aria-label={body.scrolls ? 'Request text' : undefined}
           aria-describedby={body.describedBy}
           className={cn(
             showSuppliedOptions

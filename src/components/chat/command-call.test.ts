@@ -322,4 +322,12 @@ describe('the copy', () => {
       'true',
     )
   })
+
+  test('trims trailing LF and CRLF even after a joiner', () => {
+    expect(
+      copiedText({ command: 'ls', stdout: 'a\u200D\r\n', stderr: 'b\u200D\n' }),
+    ).toBe('$ ls\na\u200D\nb\u200D')
+    expect(printedAnything({ stdout: 'a\u200D\r\n', stderr: '' })).toBe(true)
+    expect(printedAnything({ stdout: '\r\n', stderr: '\n' })).toBe(false)
+  })
 })

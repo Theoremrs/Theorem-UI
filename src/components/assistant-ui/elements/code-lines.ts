@@ -1,6 +1,23 @@
 // SOURCING: none: a unified diff read line by line for the code block's gutter (each row's new-file number, whether the diff added or removed it). jsdiff's parsePatch, which the terminal's transcript uses (terminal-code.ts), refuses a hunk whose line counts disagree with its header, and the diffs a model writes in a reply often miscount, so this reads the header's starting line and the markers alone.
 
-import { trimEnd } from 'lodash-es'
+/**
+ * Drop trailing line breaks in linear time without regex backtracking or
+ * grapheme-splitting quirks (such as a joiner right before LF or CRLF).
+ */
+export function trimTrailingLineEnds(
+  text: string,
+  includeCarriageReturn = false,
+): string {
+  let end = text.length
+  while (
+    end > 0 &&
+    (text.charCodeAt(end - 1) === 10 ||
+      (includeCarriageReturn && text.charCodeAt(end - 1) === 13))
+  ) {
+    end -= 1
+  }
+  return end === text.length ? text : text.slice(0, end)
+}
 
 /** How a diff touched a line: added, removed, or a hunk's `@@` header. Absent for an unchanged line. */
 export type LineChange = 'add' | 'remove' | 'hunk'
@@ -25,7 +42,7 @@ export interface CodeLines {
 /** Plain code: every line numbered from one. */
 export function plainLines(code: string): CodeLines {
   // Not `\n+$`, which takes quadratic time on many blank lines of code.
-  const text = trimEnd(code, '\n')
+  const text = trimTrailingLineEnds(code)
   return {
     text,
     lines: text.split('\n').map((_, index) => ({ number: index + 1 })),
@@ -78,7 +95,7 @@ function needsRawDiff(source: readonly string[]) {
  * retain the original diff, with patch-line numbers and the diff grammar.
  */
 export function diffLines(code: string): CodeLines {
-  const source = trimEnd(code, '\n').split('\n')
+  const source = trimTrailingLineEnds(code).split('\n')
   if (needsRawDiff(source)) {
     return {
       text: code,

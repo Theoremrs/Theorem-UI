@@ -274,6 +274,7 @@ test("only the server's own wrap points leave a summary", () => {
     `${word}`.slice(1) + `${zwsp}x`,
     `${word}x${zwsp}x`,
     `${word}${zwsp} x`,
+    `${word}${zwsp}\nnext`,
     `${word}${zwsp}`,
   ])
     expect(withoutWrapPoints(hidden)).toBe(hidden)

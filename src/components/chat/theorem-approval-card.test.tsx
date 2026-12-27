@@ -66,7 +66,11 @@ afterEach(async () => {
   window.location.href = originalUrl
 })
 
-function approvalMessages(approvalId: string, summary: string) {
+function approvalMessages(
+  approvalId: string,
+  summary: string,
+  extra: Record<string, unknown> = {},
+) {
   const stored: Theorem.Message[] = [
     {
       schema: 'theorem.chat.message.v1',
@@ -97,6 +101,7 @@ function approvalMessages(approvalId: string, summary: string) {
             summary,
             risk: 'medium',
             status: 'requires_action',
+            ...extra,
           },
         },
       ],
@@ -143,4 +148,52 @@ test('the wrap points the server writes into a summary are not shown as hidden c
   expect(container.querySelector('h5')!.textContent).toBe(
     `Run ${word}${word} r⟨U+200B⟩m`,
   )
+})
+
+test('an allowed approval that failed draws as failed with its reason instead of finished', async () => {
+  const { container, rerender } = await render(
+    <Harness
+      messages={approvalMessages('ap-fail', 'Run workspace script', {
+        status: 'failed',
+        approved: true,
+        reason: 'Workspace refused the command',
+      })}
+    />,
+  )
+  // A settled approval sits inside the activity Details sheet; open it to inspect the drawn card.
+  const detailsButton = await waitFor(() =>
+    Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent.includes('Details'),
+    ),
+  )
+  await click(detailsButton)
+  const card = await waitFor(() =>
+    document.body.querySelector('[data-slot="approval-card"]'),
+  )
+  expect(card.textContent).toContain('Run workspace script')
+  expect(card.textContent).toContain('Workspace refused the command')
+  expect(card.textContent).not.toContain('Finished')
+  expect(card.textContent).not.toContain('Approved, running')
+  expect(
+    card.querySelector('[data-slot="approval-card-allow-once"]'),
+  ).toBeNull()
+  expect(card.querySelector('[data-slot="approval-card-deny"]')).toBeNull()
+
+  // Without a server reason, the drawn card falls back to "The request failed".
+  await rerender(
+    <Harness
+      messages={approvalMessages('ap-fail-2', 'Run second script', {
+        status: 'failed',
+        approved: true,
+      })}
+    />,
+  )
+  await waitFor(() =>
+    document.body
+      .querySelector('[data-slot="approval-card"]')
+      ?.textContent.includes('The request failed'),
+  )
+  const secondCard = document.body.querySelector('[data-slot="approval-card"]')!
+  expect(secondCard.textContent).toContain('The request failed')
+  expect(secondCard.textContent).not.toContain('Finished')
 })
