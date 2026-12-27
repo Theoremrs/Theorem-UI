@@ -25,6 +25,14 @@ const ALLOW_SETTLE_MS = 500
 const LONG_TITLE = 120
 /** Past this length, a screen reader hears that a request waits, not all of it. */
 const ANNOUNCED = 600
+/** Past this many characters a text counts as long however little it draws. */
+const MEASURED = 4096
+
+/** The length a text draws at, measured only while it is short. */
+function drawnLength(text: string | undefined): number {
+  if (!text) return 0
+  return text.length > MEASURED ? text.length : visibleText(text).length
+}
 
 function briefSubtitleOf(text: string): { cut: boolean; shown: string } {
   const nl = text.indexOf('\n')
@@ -227,7 +235,7 @@ export function ApprovalCard({
 }) {
   const titleId = useId()
   const descriptionId = useId()
-  const titleDrawnLength = visibleText(title).length
+  const titleDrawnLength = drawnLength(title)
   const longTitle = titleDrawnLength > LONG_TITLE || title.includes('\n')
   const named = longTitle
     ? {
@@ -303,8 +311,6 @@ export function ApprovalCard({
       option.label !== option.action,
   )
 
-  const drawnLength = (text: string | undefined) =>
-    text ? visibleText(text).length : 0
   const fixedButtonsLength =
     (onDeny ? FIXED_LABELS.deny.length : 0) +
     (onAlwaysAllow ? FIXED_LABELS.alwaysAllow.length : 0) +

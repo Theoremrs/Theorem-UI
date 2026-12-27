@@ -1096,6 +1096,10 @@ test('a long or multi-line question gives the card a short name, a settled recor
   expect(nameOf((await card('\u200B'.repeat(200))).container)).toBe(
     '⟨U+200B ×200⟩',
   )
+  // Past 4,096 characters a title is long however little it draws.
+  const drawsLittle = await card('\u200B'.repeat(4097))
+  expect(nameOf(drawsLittle.container)).toBe('Review this request')
+  expect(drawsLittle.question.textContent).toBe('⟨U+200B ×4097⟩')
 
   // An answered/settled long card is named as a record, not "Review this request".
   for (const state of ['running', 'done', 'denied'] as const) {
@@ -1359,6 +1363,7 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
       containing: (index?: number) => segments.containing(index),
       [Symbol.iterator]() {
         const inner = segments[Symbol.iterator]()
+        const stop = inner.return?.bind(inner)
         return {
           [Symbol.iterator]() {
             return this
@@ -1367,10 +1372,10 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
             steps += 1
             return inner.next()
           },
-          return: inner.return ? () => inner.return!() : undefined,
+          return: stop && (() => stop()),
         }
       },
-    } as Intl.Segments
+    }
   }
   let lazySubtitleCard: HTMLElement
   try {
@@ -1392,4 +1397,43 @@ test('the 600-character limit counts subtitle and only drawn answers, cuts a lon
   expect(lazySubtitleCard.querySelector('p[role="alert"]')!.textContent).toBe(
     `A long request is waiting for your approval. ${'s'.repeat(120)}… The full text is in the card.`,
   )
+})
+
+test('a card drawn again with the same very long texts does not read them again', async () => {
+  const texts = {
+    title: 't'.repeat(5_000),
+    subtitle: 's'.repeat(5_000),
+    description: 'd'.repeat(5_000),
+    command: 'c'.repeat(5_000),
+    details: [{ label: 'File', value: 'v'.repeat(5_000) }],
+  }
+  const drawn = (state: 'request' | 'done', className: string) => (
+    <ApprovalCard
+      state={state}
+      {...texts}
+      className={className}
+      onAllowOnce={() => {}}
+      onDeny={() => {}}
+    />
+  )
+  const exec = RegExp.prototype.exec
+  let longReads = 0
+  RegExp.prototype.exec = function (text: string) {
+    if (text.length >= 5_000) longReads += 1
+    return exec.call(this, text)
+  }
+  try {
+    for (const state of ['request', 'done'] as const) {
+      const { container, rerender } = await render(drawn(state, 'first'))
+      expect(longReads).toBeGreaterThan(0)
+      longReads = 0
+      await rerender(drawn(state, 'second'))
+      expect(
+        container.querySelector('[data-slot="approval-card"].second'),
+      ).not.toBeNull()
+      expect(longReads).toBe(0)
+    }
+  } finally {
+    RegExp.prototype.exec = exec
+  }
 })
