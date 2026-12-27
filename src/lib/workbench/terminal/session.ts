@@ -23,6 +23,9 @@ import type {
 
 /** The host remembers the last 256 input ids per binding; so does this module. */
 const LEDGER_SIZE = 256
+/** What the host's own words for bytes it cannot account for mean to the person: typed or pasted, they were not sent again. */
+const INPUT_UNCERTAIN =
+  'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
 
 export type TerminalPhase =
   'idle' | 'opening' | 'attached' | 'detached' | 'exited' | 'lost'
@@ -309,6 +312,14 @@ export class TerminalSession {
   private readonly superseded = new Map<string, number | undefined>()
   private catchingUp: Promise<Outcome<Bound>> | undefined
   private catchUpAgain = false
+  /** How far live output reached that joined a read in flight, and under which epoch: that read may have been answered before it existed. It belongs to that request alone, so no later read inherits it and each extra read answers only output that arrived after the one before it began. */
+  private missed:
+    | {
+        request: Promise<Outcome<Bound>>
+        epoch: number | undefined
+        end: number
+      }
+    | undefined
   private linkWasDown = false
 
   constructor(private readonly host: TerminalHost) {}
@@ -619,14 +630,26 @@ export class TerminalSession {
     }
     const claim = this.claim()
     if ('outcome' in claim) return claim
-    return this.write(async (id) => {
+    const receipt = { uncertain: false }
+    const result = await this.write(async (id) => {
       const reply = (await this.host.paste({
         session: id,
         text,
         ...claim,
-      })) as { accepted?: boolean } | undefined
+      })) as
+        { accepted?: boolean; uncertain?: boolean; code?: string } | undefined
+      // The host says the same of a paste as of typed input: it may or may not have been written.
+      receipt.uncertain =
+        reply?.uncertain === true || reply?.code === 'terminal_input_uncertain'
       return { accepted: reply?.accepted !== false }
     })
+    if (receipt.uncertain && result.outcome === 'accepted') {
+      return this.answer<never>({
+        outcome: 'uncertain',
+        reason: INPUT_UNCERTAIN,
+      })
+    }
+    return result
   }
 
   /** Close this view. The program keeps running for its other attachments and for a later attach. */
@@ -845,8 +868,7 @@ export class TerminalSession {
       )
       const result = await pipelined
       if (receipt.uncertain && result.outcome === 'accepted') {
-        sent.blocked =
-          'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+        sent.blocked = INPUT_UNCERTAIN
         sent.body = { bytes: '' }
         return this.answer<never>({
           outcome: 'uncertain',
@@ -925,8 +947,7 @@ export class TerminalSession {
             }
           })
           if (receipt.uncertain && result.outcome === 'accepted') {
-            const blocked =
-              'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+            const blocked = INPUT_UNCERTAIN
             for (const entry of batch.entries) {
               entry.sent.blocked = blocked
               entry.sent.body = { bytes: '' }
@@ -1001,8 +1022,7 @@ export class TerminalSession {
       return result
     }
     if (receipt.uncertain && result.outcome === 'accepted') {
-      sent.blocked =
-        'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'
+      sent.blocked = INPUT_UNCERTAIN
       sent.body = { bytes: '' }
       return this.answer<never>({
         outcome: 'uncertain',
@@ -1093,11 +1113,44 @@ export class TerminalSession {
         result = await this.readFrom(0)
       }
       return result
-    })().finally(() => {
-      if (this.catchingUp === request) this.catchingUp = undefined
-    })
+    })()
+      .finally(() => {
+        if (this.catchingUp === request) this.catchingUp = undefined
+      })
+      .then((result) => {
+        if (result.outcome === 'accepted') this.readAgainIfBehind(request)
+        return result
+      })
     this.catchingUp = request
     return request
+  }
+
+  /** Remember live output that joined the read in flight, which that read's reply may predate. A read this output starts is newer than it, so with none in flight there is nothing to remember. */
+  private noteMissed(end: number): void {
+    const request = this.catchingUp
+    if (!request) return
+    const { bindingEpoch: epoch } = this.current
+    const known =
+      this.missed?.request === request && this.missed.epoch === epoch
+        ? this.missed.end
+        : end
+    this.missed = { request, epoch, end: Math.max(end, known) }
+  }
+
+  /**
+   * A read has settled. If the session is still short of output that joined it, read again in the
+   * background: the caller of `open()` or `attach()` is answered by its own reply, and a program that
+   * prints without pause must not keep it waiting. The mark is this request's own, so the extra read
+   * starts with none and a host that has gone quiet is read no more than once more. Only an
+   * attached session reads: lost, exited and detached ones do not.
+   */
+  private readAgainIfBehind(request: Promise<Outcome<Bound>>): void {
+    const { missed } = this
+    if (missed?.request !== request) return
+    const { phase, offset, bindingEpoch } = this.current
+    if (phase !== 'attached') return
+    if (missed.epoch !== bindingEpoch || offset >= missed.end) return
+    void this.catchUp()
   }
 
   private async readFrom(from: number): Promise<Outcome<Bound>> {
@@ -1244,17 +1297,19 @@ export class TerminalSession {
     }
   }
 
-  /** Bytes in order, each once: drop what is already applied, and catch up when there is a gap. */
+  /** Bytes in order, each once: drop what is already applied, and catch up when there is a gap. `live` is true for a live frame, which a read in flight may predate; the bytes of a reply are what that read returned. */
   private output(
     offset: number,
     bytes: Uint8Array,
     epoch: number | undefined,
+    live = false,
   ): void {
     const end = offset + bytes.length
     if (end <= this.current.offset) {
       return
     }
     if (offset > this.current.offset) {
+      if (live) this.noteMissed(end)
       void this.catchUp()
       return
     }
@@ -1412,7 +1467,8 @@ export class TerminalSession {
         {
           const bytes = frameBytes(event.data.data)
           // A frame that is not base64 is dropped, not guessed at; the gap it leaves is caught up by an attach.
-          if (bytes) this.output(event.data.offset, bytes, state.bindingEpoch)
+          if (bytes)
+            this.output(event.data.offset, bytes, state.bindingEpoch, true)
         }
         return
       case 'terminal.resized':

@@ -61,6 +61,7 @@ import { Route as DesktopBlocksAppTokenRouteImport } from './routes/desktop/bloc
 import { Route as DesktopWorkspaceIndexRouteImport } from './routes/desktop/workspace/index'
 import { Route as SShareIdEntryIdRouteImport } from './routes/s.$shareId.$entryId'
 import { Route as SettingsObserveIndexRouteImport } from './routes/settings/observe/index'
+import { Route as SettingsObserveReleasesRouteImport } from './routes/settings/observe/releases'
 import { Route as SiteSlugSplatRouteImport } from './routes/site.$slug.$'
 import { Route as ApiAgentRunsV1SplatRouteImport } from './routes/api/agent-runs/v1/$'
 import { Route as ApiAppsV1SplatRouteImport } from './routes/api/apps/v1/$'
@@ -77,6 +78,7 @@ import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$
 import { Route as ApiPagesV1SplatRouteImport } from './routes/api/pages/v1/$'
 import { Route as ApiProjectFilesV1SplatRouteImport } from './routes/api/project-files/v1/$'
 import { Route as ApiPublishV1SplatRouteImport } from './routes/api/publish/v1/$'
+import { Route as ApiReleasesV1StatusRouteImport } from './routes/api/releases/v1/status'
 import { Route as ApiSceneV1SplatRouteImport } from './routes/api/scene/v1/$'
 import { Route as ApiSpacesV1SplatRouteImport } from './routes/api/spaces/v1/$'
 import { Route as ApiTrackerV1SplatRouteImport } from './routes/api/tracker/v1/$'
@@ -371,6 +373,11 @@ const SettingsObserveIndexRoute = SettingsObserveIndexRouteImport.update({
   path: '/observe/',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsObserveReleasesRoute = SettingsObserveReleasesRouteImport.update({
+  id: '/observe/releases',
+  path: '/observe/releases',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SiteSlugSplatRoute = SiteSlugSplatRouteImport.update({
   id: '/site/$slug/$',
   path: '/site/$slug/$',
@@ -449,6 +456,11 @@ const ApiProjectFilesV1SplatRoute = ApiProjectFilesV1SplatRouteImport.update({
 const ApiPublishV1SplatRoute = ApiPublishV1SplatRouteImport.update({
   id: '/api/publish/v1/$',
   path: '/api/publish/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiReleasesV1StatusRoute = ApiReleasesV1StatusRouteImport.update({
+  id: '/api/releases/v1/status',
+  path: '/api/releases/v1/status',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSceneV1SplatRoute = ApiSceneV1SplatRouteImport.update({
@@ -688,6 +700,7 @@ export interface FileRoutesByFullPath {
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
@@ -707,6 +720,7 @@ export interface FileRoutesByFullPath {
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
+  '/api/releases/v1/status': typeof ApiReleasesV1StatusRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
@@ -788,6 +802,7 @@ export interface FileRoutesByTo {
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks': typeof DesktopBlocksIndexRoute
   '/desktop/workspace': typeof DesktopWorkspaceIndexRoute
@@ -807,6 +822,7 @@ export interface FileRoutesByTo {
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
+  '/api/releases/v1/status': typeof ApiReleasesV1StatusRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
@@ -891,6 +907,7 @@ export interface FileRoutesById {
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
   '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/settings/observe/releases': typeof SettingsObserveReleasesRoute
   '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
@@ -910,6 +927,7 @@ export interface FileRoutesById {
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
   '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
+  '/api/releases/v1/status': typeof ApiReleasesV1StatusRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/tracker/v1/$': typeof ApiTrackerV1SplatRoute
@@ -994,6 +1012,7 @@ export interface FileRouteTypes {
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
     | '/s/$shareId/$entryId'
+    | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
@@ -1013,6 +1032,7 @@ export interface FileRouteTypes {
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
     | '/api/publish/v1/$'
+    | '/api/releases/v1/status'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/tracker/v1/$'
@@ -1094,6 +1114,7 @@ export interface FileRouteTypes {
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
     | '/s/$shareId/$entryId'
+    | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/desktop/blocks'
     | '/desktop/workspace'
@@ -1113,6 +1134,7 @@ export interface FileRouteTypes {
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
     | '/api/publish/v1/$'
+    | '/api/releases/v1/status'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/tracker/v1/$'
@@ -1196,6 +1218,7 @@ export interface FileRouteTypes {
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
     | '/s/$shareId/$entryId'
+    | '/settings/observe/releases'
     | '/site/$slug/$'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
@@ -1215,6 +1238,7 @@ export interface FileRouteTypes {
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
     | '/api/publish/v1/$'
+    | '/api/releases/v1/status'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/tracker/v1/$'
@@ -1291,6 +1315,7 @@ export interface RootRouteChildren {
   ApiPagesV1SplatRoute: typeof ApiPagesV1SplatRoute
   ApiProjectFilesV1SplatRoute: typeof ApiProjectFilesV1SplatRoute
   ApiPublishV1SplatRoute: typeof ApiPublishV1SplatRoute
+  ApiReleasesV1StatusRoute: typeof ApiReleasesV1StatusRoute
   ApiSceneV1SplatRoute: typeof ApiSceneV1SplatRoute
   ApiSpacesV1SplatRoute: typeof ApiSpacesV1SplatRoute
   ApiTrackerV1SplatRoute: typeof ApiTrackerV1SplatRoute
@@ -1690,6 +1715,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsObserveIndexRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/observe/releases': {
+      id: '/settings/observe/releases'
+      path: '/observe/releases'
+      fullPath: '/settings/observe/releases'
+      preLoaderRoute: typeof SettingsObserveReleasesRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/site/$slug/$': {
       id: '/site/$slug/$'
       path: '/site/$slug/$'
@@ -1800,6 +1832,13 @@ declare module '@tanstack/react-router' {
       path: '/api/publish/v1/$'
       fullPath: '/api/publish/v1/$'
       preLoaderRoute: typeof ApiPublishV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/releases/v1/status': {
+      id: '/api/releases/v1/status'
+      path: '/api/releases/v1/status'
+      fullPath: '/api/releases/v1/status'
+      preLoaderRoute: typeof ApiReleasesV1StatusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/scene/v1/$': {
@@ -2097,6 +2136,7 @@ interface SettingsRouteChildren {
   SettingsStylesRoute: typeof SettingsStylesRoute
   SettingsWorkRoute: typeof SettingsWorkRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
+  SettingsObserveReleasesRoute: typeof SettingsObserveReleasesRoute
   SettingsObserveIndexRoute: typeof SettingsObserveIndexRoute
   SettingsObserveRunsRunIdRoute: typeof SettingsObserveRunsRunIdRoute
 }
@@ -2115,6 +2155,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsStylesRoute: SettingsStylesRoute,
   SettingsWorkRoute: SettingsWorkRoute,
   SettingsIndexRoute: SettingsIndexRoute,
+  SettingsObserveReleasesRoute: SettingsObserveReleasesRoute,
   SettingsObserveIndexRoute: SettingsObserveIndexRoute,
   SettingsObserveRunsRunIdRoute: SettingsObserveRunsRunIdRoute,
 }
@@ -2166,6 +2207,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPagesV1SplatRoute: ApiPagesV1SplatRoute,
   ApiProjectFilesV1SplatRoute: ApiProjectFilesV1SplatRoute,
   ApiPublishV1SplatRoute: ApiPublishV1SplatRoute,
+  ApiReleasesV1StatusRoute: ApiReleasesV1StatusRoute,
   ApiSceneV1SplatRoute: ApiSceneV1SplatRoute,
   ApiSpacesV1SplatRoute: ApiSpacesV1SplatRoute,
   ApiTrackerV1SplatRoute: ApiTrackerV1SplatRoute,
@@ -2212,12 +2254,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}
