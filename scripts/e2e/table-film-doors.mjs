@@ -59,13 +59,18 @@ const { url, token } = stack.engine
 // A second token of the same workspace that may only read.
 const READER = `${token}-reader`
 const GUEST = `${token}-guest`
-// A registered write asks who is acting, so a token of its own names an actor.
+const UNNAMED = `${token}-unnamed`
+const NEIGHBOUR = `${token}-neighbour`
 const scopes = 'tenant:media-standin|tenant:read|actor:film-doors'
 env.RUSTY_RED_API_TOKENS = [
   `${token}=${scopes}|tenant:write|graph:read|graph:write`,
   `${READER}=${scopes}|graph:read`,
   // May change its own things, but not the graph.
   `${GUEST}=${scopes}|tenant:write|graph:read`,
+  // Names nobody, so it acts as itself.
+  `${UNNAMED}=tenant:media-standin|tenant:read|tenant:write|graph:read|graph:write`,
+  // Another workspace on the same engine.
+  `${NEIGHBOUR}=tenant:film-neighbour|tenant:read|tenant:write|graph:read|graph:write|actor:film-doors`,
 ].join(',')
 stack.killServer()
 await stack.startServer()
@@ -309,13 +314,83 @@ await refusedAlike(
   4,
 )
 await refusedAlike(
-  'a token without graph:write cannot start a film',
-  { events: orders() },
-  'graph_write_scope_required',
-  'graph:write',
-  3,
-  GUEST,
+  'a part of the film that has no frame is refused',
+  { events: orders(), startS: 10, endS: 5 },
+  'table_film_request_invalid',
+  'No frame lies between',
+  1,
 )
+await refusedAlike(
+  'a run nobody has cannot be gone on with',
+  { action: 'resume', runId: 'program-run:sha256:0' },
+  'program_run_not_found',
+  'program-run:sha256:0',
+  4,
+)
+for (const [args, act] of [
+  [{ events: orders() }, 'Starting'],
+  [{ action: 'cancel', runId: made.mcp?.runId ?? 'none' }, 'Stopping'],
+  [{ action: 'resume', runId: made.mcp?.runId ?? 'none' }, 'Going on with'],
+])
+  await refusedAlike(
+    `a token without graph:write is refused: ${act.toLowerCase()} a film`,
+    args,
+    'graph_write_scope_required',
+    `${act} a film requires graph:write`,
+    3,
+    GUEST,
+  )
+const guestStop = await call(await connect(GUEST), 'programmable_graph_apply', {
+  action: 'cancel_run',
+  run_id: made.mcp?.runId ?? 'none',
+})
+check(
+  'MCP: nor may it stop one through the tool for any graph',
+  guestStop.error === 'graph_write_scope_required',
+  json(guestStop).slice(0, 200),
+)
+
+// A token that names nobody, on both: the same request under one key is one run.
+const twice = { events: orders(), direction: { width: 9 } }
+const unnamed = await connect(UNNAMED)
+const asItself = [
+  (await call(unnamed, 'table_film', twice)).error,
+  invoke(twice, UNNAMED).json().refusal?.code,
+]
+check(
+  'a token that names no actor is heard on both, and refused only for the request',
+  asItself.every((code) => code === 'scene_invalid'),
+  asItself.join(' '),
+)
+
+// Somebody else on the same engine, who has the run's id.
+if (made.mcp) {
+  const { runId } = made.mcp
+  const seen = async (client) => {
+    const film = await call(client, 'table_film', { action: 'status', runId })
+    const log = await call(client, 'programmable_graph', {
+      action: 'events_after_cursor',
+      run_id: runId,
+      after_sequence: 0,
+    })
+    const run = await call(client, 'harness_run', { run_id: runId })
+    // Our own answers are long, so they come as a handle to the rest.
+    return {
+      parts: [
+        film.status === 'finished',
+        Boolean(log.fetch_handle || log.result?.events?.length),
+        Boolean(run.fetch_handle || run.found),
+      ],
+      words: json([film, log, run]).includes('Oak table'),
+    }
+  }
+  const [own, theirs] = [await seen(mcp), await seen(await connect(NEIGHBOUR))]
+  check(
+    'another workspace reads nothing of a film, whichever tool it asks',
+    own.parts.every(Boolean) && !theirs.parts.some(Boolean) && !theirs.words,
+    `ours ${json(own)} theirs ${json(theirs)}`,
+  )
+}
 const reading = await call(await connect(READER), 'table_film', {
   action: 'status',
   runId: made.mcp?.runId ?? 'none',

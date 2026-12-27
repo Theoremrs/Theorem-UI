@@ -17,7 +17,7 @@
 // film, THEOREM_COMPUTE_HOME=<folder> keeps its frames, so a stopped one goes on from them,
 // and FILM_KEEP=1 keeps the engine's data.
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const OUT = resolve(process.env.FILM_OUT ?? 'film-out')
@@ -256,6 +256,30 @@ const inspectAt = (motion, tick) =>
     seekValue: tick,
   })
 
+/** What each history has to say on its boards: who waited, and the receipt each task took. */
+const SAYS = {
+  'writes-s': { waits: ['C waits: A reads S'], took: '01:81 02:82 03:83' },
+  'writes-t': { waits: [], took: '01:81 03:82 02:83' },
+}
+function told(scene) {
+  const words = scene.marks.filter((mark) => mark.text)
+  const took = words
+    .map((mark) => [
+      /^cell:receipts\/receipt:(\d+)\/rev:/.exec(mark.markId)?.[1],
+      mark.text,
+    ])
+    .filter(([task]) => task)
+    .sort(([, a], [, b]) => a - b)
+  return {
+    source: scene.source.kind,
+    card: words.find((mark) => mark.markId === 'source:kind')?.text,
+    waits: words
+      .map((mark) => mark.text)
+      .filter((text) => / waits: /.test(text)),
+    took: took.map((pair) => pair.join(':')).join(' '),
+  }
+}
+
 const films = {}
 
 async function film(name) {
@@ -316,6 +340,18 @@ async function film(name) {
       kept.some((source) => source.mediaType.includes(kind)),
     ) && kept.every((source) => source.assetId.endsWith(source.sha256)),
     kept.map((source) => source.label).join(', '),
+  )
+  const scene = kept.find((source) => source.label === 'Film scene')
+  const says = told(JSON.parse(readFileSync(join(OUT, scene.file), 'utf8')))
+  const expected = SAYS[name]
+  check(
+    `${name}: the boards say who waited, who took which receipt, and that it is a fixture`,
+    says.source === 'fixture' &&
+      says.card === 'fixture' &&
+      (!expected ||
+        (says.took === expected.took &&
+          JSON.stringify(says.waits) === JSON.stringify(expected.waits))),
+    JSON.stringify(says),
   )
   const slot = artifact.mediaSlots.film
   check(
