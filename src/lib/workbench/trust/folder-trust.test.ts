@@ -4,7 +4,7 @@ import { createDebugController } from '../debug/debug'
 import { HttpError, op } from '../environment/test-host'
 import { reason } from '../environment/workspace-recovery'
 import { createCallHierarchyPort } from '../language/call-hierarchy'
-import { createFolderTrust, PROBLEMS } from './folder-trust'
+import { PROBLEMS } from './folder-trust'
 import type { FolderTrustSnapshot } from './folder-trust'
 import { held, problem, trustHost } from './test-trust-host'
 import type { TrustRecord } from './test-trust-host'
@@ -167,6 +167,7 @@ describe('reading', () => {
       folder: { trust: 'restricted' },
       unsaved: [path],
     })
+    await until(made, (s) => s.revision > before)
     expect(made.trust.snapshot().revision).toBeGreaterThan(before)
     made.on(() => undefined)
     expect(await made.trust.answer(path, false)).toEqual({ saved: true })
@@ -182,7 +183,10 @@ describe('reading', () => {
         call.body ? 'folder_restriction_unsaved' : 'folder_trust_unavailable',
       ),
     )
+    const readsBefore = made.reads().length
     await made.trust.answer(made.record.path, false)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(made.reads().length).toBeGreaterThan(readsBefore)
     expect(made.trust.snapshot()).toMatchObject({
       status: 'ready',
       folder: { trust: 'restricted' },
@@ -295,8 +299,9 @@ describe('answering', () => {
     expect(post!.headers.get('Idempotency-Key')).toBeTruthy()
     expect(made.trust.snapshot()).toMatchObject({
       folder: { trust: 'trusted' },
-      revision: 1,
     })
+    await until(made, (s) => s.revision === 1)
+    expect(made.trust.snapshot().revision).toBe(1)
   })
 
   test('shows nothing as trusted until the host answers', async () => {
@@ -418,12 +423,9 @@ describe('answering', () => {
     expect(made.host.count('capabilities')).toBe(beforeCaps)
   })
 
-  test('commits state and releases saving immediately after POST, even when capabilities never reply', async () => {
+  test('commits state and resolves immediately after POST even when capabilities never reply, refreshing once they do', async () => {
     const made = host()
-    const trust = createFolderTrust(made.environment, {
-      capabilitiesTimeoutMs: 30,
-    })
-    await until({ ...made, trust }, (snapshot) => snapshot.status === 'ready')
+    await ready(made)
     let resolveCaps!: (value: unknown) => void
     made.host.on(
       'capabilities',
@@ -433,59 +435,67 @@ describe('answering', () => {
         }),
     )
 
-    const snapshots: FolderTrustSnapshot[] = []
-    trust.subscribe(() => snapshots.push(trust.snapshot()))
-
-    const answering = trust.answer(DEMO, true)
-    // Right after POST settles (before the 30ms capabilities timeout), state is committed and saving is cleared.
-    await until(
-      { ...made, trust },
-      (s) =>
-        s.status === 'ready' &&
-        s.folder.trust === 'trusted' &&
-        s.saving === undefined,
-    )
-    expect(trust.snapshot().revision).toBe(0)
-
-    // Still resolves promptly at the timeout and bumps revision.
-    expect(await answering).toEqual({ saved: true })
-    expect(trust.snapshot()).toMatchObject({
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    expect(made.trust.snapshot()).toMatchObject({
       status: 'ready',
       folder: { trust: 'trusted' },
-      revision: 1,
+      revision: 0,
     })
-    expect(trust.snapshot().saving).toBeUndefined()
-    resolveCaps({})
-    trust.dispose()
+    expect(made.trust.snapshot().saving).toBeUndefined()
+
+    resolveCaps({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e2',
+      cursor: '1',
+      granted_by: 'test-host',
+      operations: [op('workspace.files.list')],
+    })
+    await until(made, (s) => s.revision === 1)
+    expect(made.trust.snapshot().revision).toBe(1)
   })
 
-  test('publishes restricted-unsaved immediately and does not hang when capabilities never reply', async () => {
+  test('publishes restricted-unsaved immediately and resolves even when capabilities never reply', async () => {
     const made = host({ trust: 'trusted' })
-    const trust = createFolderTrust(made.environment, {
-      capabilitiesTimeoutMs: 30,
-    })
-    await until({ ...made, trust }, (snapshot) => snapshot.status === 'ready')
-    made.host.on('capabilities', () => new Promise(() => undefined))
+    await ready(made)
+    let resolveCaps!: (value: unknown) => void
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          resolveCaps = resolve
+        }),
+    )
     made.on((call) => {
       if (!call.body) return undefined
       made.record.trust = 'restricted'
       return problem(500, 'folder_restriction_unsaved')
     })
 
-    const answering = trust.answer(DEMO, false)
-    // Published immediately before capabilities times out (revision has not bumped yet).
-    await until(
-      { ...made, trust },
-      (s) =>
-        s.status === 'ready' &&
-        s.folder.trust === 'restricted' &&
-        Boolean(s.unsaved?.includes(DEMO)) &&
-        s.saving === undefined,
-    )
-    expect(trust.snapshot().revision).toBe(0)
-    expect(await answering).toEqual({ saved: false, problem: undefined })
-    expect(trust.snapshot().revision).toBe(1)
-    trust.dispose()
+    expect(await made.trust.answer(DEMO, false)).toEqual({
+      saved: false,
+      problem: undefined,
+    })
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'restricted' },
+      unsaved: [DEMO],
+      revision: 0,
+    })
+    expect(made.trust.snapshot().saving).toBeUndefined()
+
+    resolveCaps({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.3',
+      epoch: 'e2',
+      cursor: '1',
+      granted_by: 'test-host',
+      operations: [op('workspace.files.list')],
+    })
+    await until(made, (s) => s.revision === 1)
+    expect(made.trust.snapshot().revision).toBe(1)
   })
 
   test('keeps a refusal arriving during capabilities refresh, for another folder and for the same folder', async () => {
@@ -565,34 +575,234 @@ describe('answering', () => {
     })
   })
 
-  test('disposing during capabilities refresh cancels the wait and does not bump revision', async () => {
+  test('disposing during capabilities refresh does not bump revision or publish when capabilities later settle', async () => {
     const made = host()
-    const trust = createFolderTrust(made.environment, {
-      capabilitiesTimeoutMs: 5_000,
-    })
-    await until({ ...made, trust }, (s) => s.status === 'ready')
-    made.host.on('capabilities', () => new Promise(() => undefined))
-
-    let revisionsAfterDispose = 0
-    let disposed = false
-    trust.subscribe(() => {
-      if (disposed) revisionsAfterDispose += 1
-    })
-
-    const answering = trust.answer(DEMO, true)
-    await until(
-      { ...made, trust },
-      (s) => s.status === 'ready' && s.folder.trust === 'trusted',
+    await ready(made)
+    let resolveCaps!: (value: unknown) => void
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          resolveCaps = resolve
+        }),
     )
-    const revBefore = trust.snapshot().revision
+
+    let notifiesAfterDispose = 0
+    let disposed = false
+    made.trust.subscribe(() => {
+      if (disposed) notifiesAfterDispose += 1
+    })
+
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    const revBefore = made.trust.snapshot().revision
     disposed = true
-    trust.dispose()
-    // Resolves immediately rather than waiting 5s.
-    const start = Date.now()
-    await answering
-    expect(Date.now() - start).toBeLessThan(500)
-    expect(trust.snapshot().revision).toBe(revBefore)
-    expect(revisionsAfterDispose).toBe(0)
+    made.trust.dispose()
+
+    resolveCaps({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.4',
+      epoch: 'e2',
+      cursor: '1',
+      granted_by: 'test-host',
+      operations: [op('workspace.files.list')],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(made.trust.snapshot().revision).toBe(revBefore)
+    expect(notifiesAfterDispose).toBe(0)
+  })
+
+  test('overlapping answer during restrictedUnsaved does not clear saving or roll back state (R3-2a, R3-2b)', async () => {
+    // R3-2a: Answer #1 gets folder_restriction_unsaved; while its follow-up runs, Answer #2's POST is in flight.
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    const waitCaps1 = held()
+    const waitGet1 = held()
+    const waitPost2 = held()
+    let postNum = 0
+    made.host.on('capabilities', () => waitCaps1.response)
+    made.on((call) => {
+      if (call.method === 'POST') {
+        postNum += 1
+        if (postNum === 1) {
+          made.record.trust = 'restricted'
+          return problem(500, 'folder_restriction_unsaved')
+        }
+        return waitPost2.response
+      }
+      if (call.method === 'GET' && call.url.endsWith('/checkout/trust'))
+        return waitGet1.response
+      return undefined
+    })
+
+    const ans1 = made.trust.answer(DEMO, false)
+    await until(
+      made,
+      (s) =>
+        s.status === 'ready' &&
+        s.folder.trust === 'restricted' &&
+        s.saving === undefined,
+    )
+    // Start Answer #2 while Answer #1's background follow-up is still pending.
+    const ans2 = made.trust.answer(DEMO, true)
+    expect(made.trust.snapshot().saving).toBe(DEMO)
+
+    waitCaps1.release(
+      Response.json({
+        schema: 'theorem-workspace-capabilities/1',
+        workspace_id: 'w1',
+        version: '1.2.3',
+        epoch: 'e2',
+        cursor: '1',
+        granted_by: 'test-host',
+        operations: [op('workspace.files.list')],
+      }),
+    )
+    waitGet1.release(problem(503, 'folder_trust_unavailable'))
+    await ans1
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // Answer #2's saving MUST still be held and Answer #3 must be rejected.
+    expect(made.trust.snapshot().saving).toBe(DEMO)
+    expect(await made.trust.answer(DEMO, false)).toEqual({ saved: false })
+    expect(made.posts()).toHaveLength(2)
+
+    // R3-2b: Answer #2 fails into status === 'failed'; Answer #1's stale background refresh must not restore `told`.
+    made.on((call) =>
+      call.method === 'GET' && call.url.endsWith('/checkout/trust')
+        ? problem(503, 'folder_trust_unavailable')
+        : undefined,
+    )
+    waitPost2.release(problem(500, 'folder_trust_unavailable'))
+    await ans2
+    await until(made, (s) => s.status === 'failed')
+    expect(made.trust.snapshot().status).toBe('failed')
+  })
+
+  test('overlapping answer during malformed POST follow-up does not clear saving (R3-2c)', async () => {
+    const made = host()
+    await ready(made)
+    const waitGet1 = held()
+    const waitPost2 = held()
+    let postNum = 0
+    made.on((call) => {
+      if (call.method === 'POST') {
+        postNum += 1
+        if (postNum === 1) return Response.json({})
+        return waitPost2.response
+      }
+      if (call.method === 'GET' && call.url.endsWith('/checkout/trust'))
+        return waitGet1.response
+      return undefined
+    })
+
+    const ans1 = made.trust.answer(DEMO, true)
+    await until(made, (s) => s.saving === undefined)
+    const ans2 = made.trust.answer(DEMO, false)
+    expect(made.trust.snapshot().saving).toBe(DEMO)
+
+    waitGet1.release(
+      Response.json({
+        path: DEMO,
+        trust: 'unasked',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    await ans1
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(made.trust.snapshot().saving).toBe(DEMO)
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: false })
+    expect(made.posts()).toHaveLength(2)
+
+    waitPost2.release(
+      Response.json({
+        path: DEMO,
+        trust: 'restricted',
+        can_decide: true,
+        asked: [],
+      }),
+    )
+    expect(await ans2).toEqual({ saved: true })
+  })
+
+  test('answer resolves immediately when capabilities never reply, allows a second answer, and refreshes once at the end', async () => {
+    const made = host({ asked: [{ path: AROUND, trust: 'unasked' }] })
+    await ready(made)
+    const pendingCaps: ((value: unknown) => void)[] = []
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          pendingCaps.push(resolve)
+        }),
+    )
+
+    // First answer resolves immediately even though capabilities never reply.
+    expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    expect(made.trust.snapshot()).toMatchObject({
+      status: 'ready',
+      folder: { trust: 'trusted' },
+      revision: 0,
+    })
+    expect(made.trust.snapshot().saving).toBeUndefined()
+
+    // Second answer works immediately while first capabilities read is still pending.
+    expect(await made.trust.answer(AROUND, false)).toEqual({ saved: true })
+    expect(made.trust.snapshot()).toMatchObject({
+      asked: [{ path: AROUND, trust: 'restricted' }],
+      revision: 0,
+    })
+
+    // First capabilities read finishes: no premature revision bump because answer #2 superseded it.
+    pendingCaps[0]!({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.4',
+      epoch: 'e2',
+      cursor: '1',
+      granted_by: 'test-host',
+      operations: [op('workspace.files.list')],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(made.trust.snapshot().revision).toBe(0)
+    expect(pendingCaps).toHaveLength(2)
+
+    // Trailing capabilities read finishes: revision bumps ONCE.
+    pendingCaps[1]!({
+      schema: 'theorem-workspace-capabilities/1',
+      workspace_id: 'w1',
+      version: '1.2.5',
+      epoch: 'e3',
+      cursor: '2',
+      granted_by: 'test-host',
+      operations: [op('workspace.files.list')],
+    })
+    await until(made, (s) => s.revision === 1)
+    expect(made.trust.snapshot().revision).toBe(1)
+  })
+
+  test('restricting the currently raised folder with folder_restriction_unsaved clears raised (O3-1)', async () => {
+    const made = host({ trust: 'trusted' })
+    await ready(made)
+    made.on((call) => {
+      if (call.url !== '/api/start') return undefined
+      made.record.asked = [{ path: AROUND, trust: 'unasked' }]
+      return problem(409, 'folder_restricted', {
+        path: AROUND,
+        trust: 'unasked',
+      })
+    })
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(made, (s) => s.raised?.path === AROUND)
+
+    made.on((call) => {
+      if (!call.body) return undefined
+      made.record.asked = [{ path: AROUND, trust: 'restricted' }]
+      return problem(500, 'folder_restriction_unsaved')
+    })
+    await made.trust.answer(AROUND, false)
+    expect(made.trust.snapshot().raised).toBeUndefined()
+    expect(made.trust.snapshot().unsaved).toContain(AROUND)
   })
 
   test('refreshes capabilities before bumping revision so panels see updated readiness', async () => {
@@ -626,6 +836,7 @@ describe('answering', () => {
     })
     scmReady = true
     expect(await made.trust.answer(DEMO, true)).toEqual({ saved: true })
+    await until(made, (s) => s.revision > beforeRevision)
     stop()
     expect(availabilityAtBump).toBe('available')
   })
@@ -642,6 +853,7 @@ describe('answering', () => {
       status: 'ready',
       folder: { trust: 'trusted' },
     })
+    await until(made, (s) => s.revision > before)
     expect(made.trust.snapshot().revision).toBeGreaterThan(before)
   })
 
@@ -678,6 +890,7 @@ describe('answering', () => {
       return problem(500, 'folder_restriction_unsaved')
     })
     await made.trust.answer(DEMO, false)
+    await until(made, (s) => s.revision > beforeRevision)
     stop()
     expect(availabilityAtBump).toBe('unavailable')
   })
@@ -782,7 +995,7 @@ describe('a refused start', () => {
     expect(made.trust.snapshot().status).toBe('ready')
     expect(made.trust.snapshot().raised).toMatchObject({ path: AROUND })
 
-    // Dipping through failed to a different folder DOES clear raised.
+    // Dipping through failed to a different folder where AROUND is no longer listed clears raised.
     made.on((call) =>
       call.url.endsWith('/checkout/trust')
         ? problem(503, 'folder_trust_unavailable')
@@ -791,7 +1004,8 @@ describe('a refused start', () => {
     await made.trust.refresh()
     expect(made.trust.snapshot().status).toBe('failed')
     made.on(() => undefined)
-    made.record.path = '/home/ada/projects/other'
+    made.record.path = '/home/ada/other'
+    made.record.asked = []
     await made.trust.refresh()
     expect(made.trust.snapshot().status).toBe('ready')
     expect(made.trust.snapshot().raised).toBeUndefined()
@@ -822,6 +1036,61 @@ describe('a refused start', () => {
     })
   })
 
+  test('keeps a refusal arriving for a newly switched folder after failed or stale ready (R3-4d2, R3-4d3)', async () => {
+    // R3-4d2: ready(/work/a) -> failed -> refusal(/work/b) -> ready(/work/b)
+    const made = host({ path: '/work/a', trust: 'trusted' })
+    await ready(made)
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(503, 'folder_trust_unavailable')
+        : undefined,
+    )
+    await made.trust.refresh()
+    expect(made.trust.snapshot().status).toBe('failed')
+
+    made.record.path = '/work/b'
+    made.record.trust = 'unasked'
+    made.record.asked = []
+    made.on((call) =>
+      call.url === '/api/start'
+        ? problem(409, 'folder_restricted', {
+            path: '/work/b',
+            trust: 'unasked',
+          })
+        : undefined,
+    )
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(
+      made,
+      (s) => s.status === 'ready' && s.folder.path === '/work/b',
+    )
+    expect(made.trust.snapshot().raised).toMatchObject({
+      path: '/work/b',
+      trust: 'unasked',
+    })
+
+    // R3-4d3: stale ready(/work/b) -> refusal(/work/c) -> ready(/work/c)
+    made.record.path = '/work/c'
+    made.record.trust = 'unasked'
+    made.on((call) =>
+      call.url === '/api/start'
+        ? problem(409, 'folder_restricted', {
+            path: '/work/c',
+            trust: 'unasked',
+          })
+        : undefined,
+    )
+    await made.sdkFetch()('/api/start', { method: 'POST' })
+    await until(
+      made,
+      (s) => s.status === 'ready' && s.folder.path === '/work/c',
+    )
+    expect(made.trust.snapshot().raised).toMatchObject({
+      path: '/work/c',
+      trust: 'unasked',
+    })
+  })
+
   test('refresh clears a refusal when the opened folder changes or is unbound', async () => {
     const made = host({ trust: 'trusted' })
     await ready(made)
@@ -833,9 +1102,10 @@ describe('a refused start', () => {
     await made.sdkFetch()('/api/start', { method: 'POST' })
     await until(made, (s) => s.raised?.path === AROUND)
 
-    // Switch opened folder even if AROUND is still listed under the new folder.
-    made.record.path = '/home/ada/projects/other'
+    // Switch opened folder to one where AROUND is no longer listed.
+    made.record.path = '/home/ada/other'
     made.record.trust = 'unasked'
+    made.record.asked = []
     await made.trust.refresh()
     expect(made.trust.snapshot().raised).toBeUndefined()
 

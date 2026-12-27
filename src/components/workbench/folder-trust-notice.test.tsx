@@ -1349,6 +1349,156 @@ describe('other hosts and failures', () => {
     ).toBe('')
   })
 
+  test('overlapping answers while capabilities are slow never overwrite a second answer error or collapse the panel (R3-2d)', async () => {
+    const made = host({
+      trust: 'unasked',
+      asked: [{ path: AROUND, trust: 'unasked' }],
+    })
+    const pendingCaps: ((value: unknown) => void)[] = []
+    const { container } = await show(made, 'editor')
+    await click(buttonNamed(container, 'Review trust')!)
+
+    made.host.on(
+      'capabilities',
+      () =>
+        new Promise((resolve) => {
+          pendingCaps.push(resolve)
+        }),
+    )
+
+    // Answer #1: trust DEMO succeeds immediately even though capabilities stay pending.
+    const demoRow = container.querySelector(`[data-folder-path="${DEMO}"]`)!
+    await click(buttonNamed(demoRow, 'Trust this folder')!)
+    await waitFor(() =>
+      (container.querySelector('p[role="status"]')?.textContent ?? '').includes(
+        `Saved. ${DEMO} is trusted.`,
+      ),
+    )
+
+    // Answer #2: restricting DEMO (or trusting AROUND) fails with 500 storage error.
+    made.on((call) =>
+      call.method === 'POST'
+        ? problem(500, 'folder_trust_unavailable')
+        : undefined,
+    )
+    await click(buttonNamed(demoRow, 'Restrict this folder')!)
+    await waitFor(() => words(container).includes(PROBLEMS.storage))
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+
+    // Now Answer #1's slow capabilities read resolves: Answer #2's error and open panel must stay intact.
+    for (const resolve of pendingCaps) {
+      resolve({
+        schema: 'theorem-workspace-capabilities/1',
+        workspace_id: 'w1',
+        version: '1.2.4',
+        epoch: 'e2',
+        cursor: '1',
+        granted_by: 'test-host',
+        operations: [],
+      })
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15))
+    })
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+    expect(words(container)).toContain(PROBLEMS.storage)
+    expect(container.querySelector('p[role="status"]')!.textContent).toBe(
+      PROBLEMS.storage,
+    )
+  })
+
+  test('two-folder answers while capabilities never reply announce Saved at once and keep a second folder error (R3-2d)', async () => {
+    const made = host({
+      trust: 'unasked',
+      asked: [{ path: AROUND, trust: 'unasked' }],
+    })
+    const { container } = await show(made, 'workspace')
+    made.host.on('capabilities', () => new Promise(() => undefined))
+
+    // Answer #1: trust DEMO -> "Saved." announced immediately and buttons remain free.
+    const demoRow = container.querySelector(`[data-folder-path="${DEMO}"]`)!
+    await click(buttonNamed(demoRow, 'Trust this folder')!)
+    await waitFor(() =>
+      (container.querySelector('p[role="status"]')?.textContent ?? '').includes(
+        `Saved. ${DEMO} is trusted.`,
+      ),
+    )
+
+    // Answer #2 on AROUND works immediately and shows its error if it fails.
+    made.on((call) =>
+      call.method === 'POST'
+        ? problem(500, 'folder_trust_unavailable')
+        : undefined,
+    )
+    const aroundRow = container.querySelector(`[data-folder-path="${AROUND}"]`)!
+    await click(buttonNamed(aroundRow, 'Trust this folder')!)
+    await waitFor(() => words(container).includes(PROBLEMS.storage))
+    expect(container.querySelector('p[role="status"]')!.textContent).toBe(
+      PROBLEMS.storage,
+    )
+  })
+
+  test('keeps a panel refusal open and announced when a refusal arrives for a newly switched folder (R3-4d2, R3-4d3)', async () => {
+    // R3-4d2: ready(/work/a) -> failed -> refusal(/work/b) -> ready(/work/b) on terminal panel
+    const made = host({ path: '/work/a', trust: 'trusted' })
+    const { container } = await show(made, 'terminal')
+    made.on((call) =>
+      call.url.endsWith('/checkout/trust')
+        ? problem(503, 'folder_trust_unavailable')
+        : undefined,
+    )
+    await act(async () => {
+      await made.trust.refresh()
+    })
+    await waitFor(() =>
+      words(container).includes(
+        'could not check whether this folder is trusted.',
+      ),
+    )
+
+    made.record.path = '/work/b'
+    made.record.trust = 'unasked'
+    made.record.asked = []
+    made.on((call) =>
+      call.url === '/api/start'
+        ? problem(409, 'folder_restricted', {
+            path: '/work/b',
+            trust: 'unasked',
+          })
+        : undefined,
+    )
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(() => paths(container)[0] === '/work/b')
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+    expect(
+      document.querySelector('[data-folder-trust-announcer]')!.textContent,
+    ).toBe('Not started. Answer for /work/b to turn this on.')
+
+    // R3-4d3: stale ready(/work/b) -> refusal(/work/c) -> ready(/work/c)
+    await click(buttonNamed(container, 'Hide')!)
+    expect(container.querySelector('[role="group"]')).toBeNull()
+    made.record.path = '/work/c'
+    made.record.trust = 'unasked'
+    made.on((call) =>
+      call.url === '/api/start'
+        ? problem(409, 'folder_restricted', {
+            path: '/work/c',
+            trust: 'unasked',
+          })
+        : undefined,
+    )
+    await act(async () => {
+      await made.sdkFetch()('/api/start', { method: 'POST' })
+    })
+    await waitFor(() => paths(container)[0] === '/work/c')
+    expect(container.querySelector('[role="group"]')).not.toBeNull()
+    expect(
+      document.querySelector('[data-folder-trust-announcer]')!.textContent,
+    ).toBe('Not started. Answer for /work/c to turn this on.')
+  })
+
   test('another workspace never shows what the last one was answering', async () => {
     const first = host()
     const second = host({ path: '/home/ada/other' }, 'w2')

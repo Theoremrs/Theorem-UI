@@ -235,7 +235,7 @@ function Notice({
     if (state.folder.path !== shownFolder) {
       setShownFolder(state.folder.path)
       if (shownFolder !== undefined) {
-        setChosen(undefined)
+        setChosen(state.raised ? true : undefined)
         setProblem(undefined)
         setSaid('')
       }

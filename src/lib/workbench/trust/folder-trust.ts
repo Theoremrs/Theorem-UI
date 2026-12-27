@@ -125,20 +125,10 @@ export interface FolderTrust {
   dispose: () => void
 }
 
-export interface FolderTrustOptions {
-  /** Maximum time to wait for capabilities to refresh after an answer (defaults to 5 s). */
-  capabilitiesTimeoutMs?: number
-}
-
-export function createFolderTrust(
-  env: Source,
-  options?: FolderTrustOptions,
-): FolderTrust {
+export function createFolderTrust(env: Source): FolderTrust {
   const route = `/api/environment/v1/workspaces/${encodeURIComponent(env.workspaceId)}/checkout/trust`
-  const capabilitiesTimeoutMs = options?.capabilitiesTimeoutMs ?? 5_000
   const listeners = new Set<() => void>()
   let state: FolderTrustState = { status: 'loading' }
-  let lastFolderPath: string | undefined
   let saving: string | undefined
   let raised: FolderTrustSnapshot['raised']
   let raisedCount = 0
@@ -147,9 +137,10 @@ export function createFolderTrust(
   let current: FolderTrustSnapshot = { ...state, revision }
   /** A newer read or answer makes an older one's result stale. */
   let turn = 0
+  /** Coalesces panel refreshes so one bump happens after the latest answer's capabilities read ends. */
+  let pendingRefresh = 0
   let disposed = false
   const isDisposed = () => disposed
-  const disposeAbort = new AbortController()
 
   const snapshot = () => current
 
@@ -176,19 +167,20 @@ export function createFolderTrust(
     return body
   }
 
-  async function syncCapabilities(): Promise<void> {
+  function refreshPanels() {
     if (isDisposed()) return
-    try {
-      await env.refreshCapabilities?.({
-        timeoutMs: capabilitiesTimeoutMs,
-        signal: disposeAbort.signal,
-      })
-    } catch {
-      // A failed or timed-out capabilities read is only a missed refresh.
+    const mine = ++pendingRefresh
+    const done = () => {
+      if (isDisposed() || mine !== pendingRefresh) return
+      revision += 1
+      publish()
     }
+    const reading = env.refreshCapabilities?.()
+    if (reading) void reading.then(done, done)
+    else done()
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(options?: { keepOnError?: boolean }): Promise<void> {
     if (disposed) return
     const mine = ++turn
     let next: FolderTrustState
@@ -211,11 +203,9 @@ export function createFolderTrust(
     }
     // Disposal moves the turn on too, so a late answer is dropped either way.
     if (mine !== turn) return
+    if (options?.keepOnError && next.status === 'failed') return
     state = next
     if (next.status === 'ready') {
-      const folderChanged =
-        lastFolderPath !== undefined && lastFolderPath !== next.folder.path
-      lastFolderPath = next.folder.path
       // One the record no longer holds restricted has nothing left to save.
       const held = [next.folder, ...next.asked]
       unsaved = unsaved.filter((path) =>
@@ -225,75 +215,55 @@ export function createFolderTrust(
       )
       if (
         raised &&
-        (folderChanged ||
-          !held.some(
-            (entry) => entry.path === raised!.path && entry.trust !== 'trusted',
-          ))
+        !held.some(
+          (entry) => entry.path === raised!.path && entry.trust !== 'trusted',
+        )
       ) {
         raised = undefined
       }
     } else if (next.status === 'none' || next.status === 'unsupported') {
-      lastFolderPath = undefined
       raised = undefined
       unsaved = []
     }
     publish()
   }
 
-  /** The host restricted the folder and could not save that. It is restricted all the same. */
-  async function restrictedUnsaved(path: string) {
-    unsaved = [...unsaved.filter((other) => other !== path), path]
-    if (raised?.path === path) raised = undefined
-    if (state.status === 'ready') {
-      const marked = (entry: FolderEntry): FolderEntry =>
-        entry.path === path ? { ...entry, trust: 'restricted' } : entry
-      state = {
-        ...state,
-        folder: marked(state.folder),
-        asked: state.asked.map(marked),
-      }
-    }
-    // Publish "restricted, not saved" at once and unlock actions before any follow-up reads.
-    saving = undefined
-    publish()
-    await syncCapabilities()
-    if (isDisposed()) return
-    revision += 1
-    publish()
-    const told = state
-    await refresh()
-    // A read that fails takes nothing back from what the host has already said.
-    if (!isDisposed() && snapshot().status === 'failed') {
-      state = told
-      publish()
-    }
-  }
-
-  /** What a refused or lost answer means; the record is read again wherever it may have moved. */
-  async function refusal(
+  /** What a refused or lost answer means; any follow-up read runs in the background. */
+  function refusal(
     path: string,
     error: unknown,
-  ): Promise<string | undefined> {
+  ): { problem?: string; followUp: 'none' | 'refresh' | 'unsaved' } {
     const status = statusOf(error)
     const code = codeOf(error)
     if (status === 403 && code === 'folder_trust_needs_person') {
       if (state.status === 'ready') state = { ...state, canDecide: false }
-      return undefined
+      return { followUp: 'none' }
     }
     if (code === 'folder_restriction_unsaved') {
-      await restrictedUnsaved(path)
-      return undefined
+      unsaved = [...unsaved.filter((other) => other !== path), path]
+      if (raised?.path === path) raised = undefined
+      if (state.status === 'ready') {
+        const marked = (entry: FolderEntry): FolderEntry =>
+          entry.path === path ? { ...entry, trust: 'restricted' } : entry
+        state = {
+          ...state,
+          folder: marked(state.folder),
+          asked: state.asked.map(marked),
+        }
+      }
+      return { followUp: 'unsaved' }
     }
-    await refresh()
-    if (code === 'folder_changed') return PROBLEMS.changed
-    if (code === 'folder_unavailable') return PROBLEMS.unavailable
-    if (code === 'folder_trust_not_asked') return PROBLEMS.notAsked
-    if (code === 'workspace_not_open') return PROBLEMS.closed
-    if (code === 'folder_trust_unavailable') return PROBLEMS.storage
-    if (code === 'execution_context_refused') return PROBLEMS.terminal
-    if (status === undefined || status >= 500 || status === 408)
-      return PROBLEMS.uncertain
-    return reason(error)
+    let problem: string
+    if (code === 'folder_changed') problem = PROBLEMS.changed
+    else if (code === 'folder_unavailable') problem = PROBLEMS.unavailable
+    else if (code === 'folder_trust_not_asked') problem = PROBLEMS.notAsked
+    else if (code === 'workspace_not_open') problem = PROBLEMS.closed
+    else if (code === 'folder_trust_unavailable') problem = PROBLEMS.storage
+    else if (code === 'execution_context_refused') problem = PROBLEMS.terminal
+    else if (status === undefined || status >= 500 || status === 408)
+      problem = PROBLEMS.uncertain
+    else problem = reason(error)
+    return { problem, followUp: 'refresh' }
   }
 
   async function answer(path: string, trusted: boolean): Promise<AnswerResult> {
@@ -302,11 +272,12 @@ export function createFolderTrust(
     saving = path
     turn += 1
     publish()
-    let committed = false
+    let outcome: { ok: true; body: unknown } | { ok: false; error: unknown }
     try {
       const headers = env.headers(crypto.randomUUID())
-      const next = readyOf(
-        await call({
+      outcome = {
+        ok: true,
+        body: await call({
           method: 'POST',
           headers: {
             Accept: 'application/json',
@@ -316,39 +287,38 @@ export function createFolderTrust(
           },
           body: JSON.stringify({ path, trusted }),
         }),
-      )
-      if (isDisposed()) return { saved: false }
-      if (!next) {
-        saving = undefined
-        publish()
-        await refresh()
-        return { saved: false, problem: PROBLEMS.uncertain }
       }
-      // Commit everything the POST decided at once so a slow capabilities read
-      // never hides the saved answer or overwrites a refusal arriving afterwards.
-      turn += 1
-      if (raised?.path === path) raised = undefined
-      unsaved = unsaved.filter((other) => other !== path)
-      state = next
-      if (next.status === 'ready') lastFolderPath = next.folder.path
-      saving = undefined
-      committed = true
-      publish()
-      // Capabilities can change with folder trust; read them with a time limit before refreshing panels.
-      await syncCapabilities()
-      if (isDisposed()) return { saved: true }
-      revision += 1
-      publish()
-      return { saved: true }
     } catch (error) {
-      if (isDisposed()) return { saved: false }
-      return { saved: false, problem: await refusal(path, error) }
-    } finally {
-      if (!committed) {
-        saving = undefined
-        publish()
-      }
+      outcome = { ok: false, error }
     }
+    // Single release point: `saving` lives only across the POST; follow-ups run in the background.
+    saving = undefined
+    if (isDisposed()) return { saved: false }
+    if (!outcome.ok) {
+      const { problem, followUp } = refusal(path, outcome.error)
+      publish()
+      if (followUp === 'unsaved') {
+        refreshPanels()
+        void refresh({ keepOnError: true })
+      } else if (followUp === 'refresh') {
+        void refresh()
+      }
+      return { saved: false, problem }
+    }
+    const next = readyOf(outcome.body)
+    if (!next) {
+      publish()
+      void refresh()
+      return { saved: false, problem: PROBLEMS.uncertain }
+    }
+    // A read started while the answer was on its way is older than the answer.
+    turn += 1
+    if (raised?.path === path) raised = undefined
+    unsaved = unsaved.filter((other) => other !== path)
+    state = next
+    publish()
+    refreshPanels()
+    return { saved: true }
   }
 
   /** A start was refused: show its folder at once, then read the record, which says what can be answered. */
@@ -397,7 +367,7 @@ export function createFolderTrust(
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    refresh,
+    refresh: () => refresh(),
     answer,
     noteRefusal(error) {
       const restriction = restrictionOf(
@@ -409,7 +379,7 @@ export function createFolderTrust(
     dispose() {
       disposed = true
       turn += 1
-      disposeAbort.abort()
+      pendingRefresh += 1
       stop()
       listeners.clear()
     },
