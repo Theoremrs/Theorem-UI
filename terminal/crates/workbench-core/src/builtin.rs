@@ -181,8 +181,11 @@ pub fn registry() -> Registry {
             // the highlighted saved layout.
             ActionDescriptor::new("picker.layout.rename", "Rename layout", Open)
                 .key("Mod+Alt+R", KeyScope::Panel),
+            // Delete asks first; the person's next Enter answers it, so an agent
+            // cannot raise it either.
             ActionDescriptor::new("picker.layout.delete", "Delete layout", Open)
-                .key("Mod+Alt+D", KeyScope::Panel),
+                .key("Mod+Alt+D", KeyScope::Panel)
+                .human_only(),
             ActionDescriptor::new("picker.back", "Back", Open),
             ActionDescriptor::new("picker.toggle-pin", "Pin or unpin tool", Open)
                 .key("Mod+Alt+P", KeyScope::Panel),
@@ -230,8 +233,11 @@ pub fn registry() -> Registry {
                 .more(),
             ActionDescriptor::new("shell.start", "Start shell", Start)
                 .emits(EffectKind::TerminalOpen),
+            // Ending asks first; the person's next Enter answers it, so an agent
+            // cannot raise it either.
             ActionDescriptor::new("shell.end", "End process", Destroy)
-                .emits(EffectKind::TerminalEnd),
+                .emits(EffectKind::TerminalEnd)
+                .human_only(),
         ]),
         Spec {
             kind: "side-chat",
@@ -387,10 +393,12 @@ pub fn registry() -> Registry {
             ActionDescriptor::new("threads.unarchive", "Restore thread", Start)
                 .emits(EffectKind::ThreadsArchive)
                 .requires("threads.archive"),
-            // Delete asks first; the effect leaves on the person's yes.
+            // Delete asks first; the person's next Enter answers it, so an agent
+            // cannot raise it either.
             ActionDescriptor::new("threads.delete", "Delete thread", Destroy)
                 .emits(EffectKind::ThreadsDelete)
-                .requires("threads.delete"),
+                .requires("threads.delete")
+                .human_only(),
             ActionDescriptor::new("threads.copy-title", "Copy thread title", Start)
                 .emits(EffectKind::ClipboardWrite)
                 .requires("threads"),

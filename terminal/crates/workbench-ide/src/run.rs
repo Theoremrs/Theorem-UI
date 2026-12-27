@@ -1738,8 +1738,9 @@ pub(crate) fn kind() -> PanelKind {
     PanelKind::new(KIND)
 }
 
-/// The registry entries. Starting and polling are `Start`; stopping is a `Destroy` that asks,
-/// and its confirmation is human-only, so an agent can request a stop and never approve it.
+/// The registry entries. Starting and polling are `Start`; stopping asks first and both asking
+/// and confirming are human-only, so an agent cannot plant a question the person's next Enter
+/// would answer, nor approve it.
 pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
     let local =
         |id: &str, title: &str| ActionDescriptor::local(id, title).requires(READ_CAPABILITY);
@@ -1750,7 +1751,8 @@ pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
             .emits(EffectKind::RunStart),
         ActionDescriptor::new(actions::STOP, "Ask to stop the run", ActionIntent::Destroy)
             .requires(START_CAPABILITY)
-            .emits(EffectKind::RunStop),
+            .emits(EffectKind::RunStop)
+            .human_only(),
         ActionDescriptor::new(
             actions::STOP_CONFIRM,
             "Confirm the question the panel asked: stop the run",

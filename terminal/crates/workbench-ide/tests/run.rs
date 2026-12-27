@@ -298,6 +298,40 @@ fn closing_the_panel_does_not_stop_the_run() {
 }
 
 #[test]
+fn an_agent_cannot_raise_the_stop_run_question_and_the_person_can() {
+    let mut rig = rig();
+    running(&mut rig, "working\n");
+    assert!(rig.action("run.stop", agent()).is_empty());
+    assert!(matches!(
+        rig.m.take_notice(),
+        Some(theorem_workbench_core::Notice::Refused(
+            theorem_workbench_core::registry::Refusal::HumanOnly { .. }
+        ))
+    ));
+    assert!(
+        !status(&rig).starts_with("Stop the run?"),
+        "{}",
+        status(&rig)
+    );
+    // The person's next Enter does not stop the run.
+    let fx = rig.key(Key::Enter);
+    assert!(!names(&fx).contains(&"run stop"), "{fx:?}");
+
+    // In the same fixture, the person can ask to stop and confirm with Enter.
+    assert!(
+        rig.action("run.stop", theorem_workbench_core::ids::Actor::Human)
+            .is_empty()
+    );
+    assert!(
+        status(&rig).starts_with("Stop the run?"),
+        "{}",
+        status(&rig)
+    );
+    let sent = rig.key(Key::Enter);
+    assert_eq!(names(&sent), ["run stop"]);
+}
+
+#[test]
 fn the_stop_confirmation_is_registered_human_only_and_a_stop_names_what_it_sends() {
     use theorem_workbench_core::effect::EffectKind;
     use theorem_workbench_core::ids::ActionId;
@@ -305,7 +339,7 @@ fn the_stop_confirmation_is_registered_human_only_and_a_stop_names_what_it_sends
     theorem_workbench_ide::extend_registry(&mut registry).unwrap();
     let get = |id: &str| registry.action(&ActionId::new(id)).expect(id).1.clone();
     assert!(get("run.stop-confirm").human_only);
-    assert!(!get("run.stop").human_only);
+    assert!(get("run.stop").human_only);
     assert_eq!(get("run.stop").emits, [EffectKind::RunStop]);
     assert_eq!(
         get("run.start").emits,

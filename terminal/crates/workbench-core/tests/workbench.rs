@@ -4972,7 +4972,7 @@ fn rename_and_delete_act_on_the_highlighted_saved_layout_and_delete_asks_once() 
 }
 
 #[test]
-fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
+fn an_agent_cannot_raise_the_delete_layout_question_and_the_person_can() {
     let asked = || {
         let (mut m, _) = new_model();
         action(&mut m, "note.open");
@@ -4991,24 +4991,26 @@ fn an_agent_can_raise_the_delete_question_and_cannot_answer_it() {
         action(m, "workbench.layouts");
         layout_rows(m).contains(&"Prose".to_owned())
     };
-    let m = asked();
-    let rows: Vec<ActionId> = m
-        .picker()
-        .rows(m.registry(), m.capabilities(), m.pinned())
-        .into_iter()
-        .map(|r| r.action)
-        .collect();
-    // Naming any row, or asking again, answers nothing.
-    for answer in rows.into_iter().chain([delete()]) {
-        let mut m = asked();
-        agent(&mut m, delete());
-        assert!(m.picker().reason().unwrap().contains("Delete \"Prose\""));
-        agent(&mut m, answer.clone());
-        assert!(kept(&mut m), "{answer:?}");
-    }
-    // The person's Enter is what answers, so the fixture can delete.
+    // An agent is refused human_only and raises no confirmation question,
+    // so the person's next Enter does not delete the layout.
     let mut m = asked();
+    while m.take_notice().is_some() {}
+    let fx = agent(&mut m, delete());
+    assert!(fx.is_empty());
+    assert!(matches!(
+        m.take_notice(),
+        Some(Notice::Refused(Refusal::HumanOnly { .. }))
+    ));
+    assert_eq!(m.picker().reason(), None);
+    let fx = key(&mut m, Key::Enter, Mods::NONE);
+    assert!(fx.is_empty());
+    assert!(kept(&mut m));
+
+    // In the same fixture, the person can still raise the question and answer with Enter.
+    let at = layout_rows(&m).iter().position(|t| t == "Prose").unwrap();
+    select_row(&mut m, at);
     action(&mut m, "picker.layout.delete");
+    assert!(m.picker().reason().unwrap().contains("Delete \"Prose\""));
     key(&mut m, Key::Enter, Mods::NONE);
     assert!(!kept(&mut m));
 }

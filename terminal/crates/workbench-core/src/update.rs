@@ -1109,6 +1109,12 @@ impl Model {
             self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
             return vec![];
         }
+        // Deleting a saved layout raises a confirmation that the person's next
+        // Enter answers; handled before the registry, so refuse agents here too.
+        if !actor.is_human() && id.as_str() == crate::picker::LAYOUT_DELETE {
+            self.notify(Notice::Refused(Refusal::HumanOnly { action: id, actor }));
+            return vec![];
+        }
         // A delegation row of the conversation: the panel that shows it opens
         // the changes panel, for a person's Enter and an agent's action alike.
         // So do the conversation view's own actions on its blocks and activity level.

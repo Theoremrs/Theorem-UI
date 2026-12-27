@@ -4279,8 +4279,16 @@ mod tests {
             "approval.allow",
             "approval.deny",
             "changes.confirm",
+            "changes.discard",
+            "changes.restore",
+            "changes.takeOurs",
+            "changes.takeTheirs",
+            "picker.layout.delete",
+            "shell.end",
             "shell.end.confirm",
+            "run.stop",
             "run.stop-confirm",
+            "threads.delete",
         ] {
             let mut c = ide_core();
             let before = state(&c).0;
