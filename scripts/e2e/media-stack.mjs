@@ -380,6 +380,8 @@ export async function startStandIns() {
  * instead of the stand-ins: `live.env` goes to the engine and to no other process, and
  * `live.chat` is the catalog row (and `live.chatModel` its `provider/model`) it chats with.
  *
+ * Without `uiPort` there is only the engine, for a client that is not a page.
+ *
  * `env` adds to what the engine alone is given, such as where a local tool is. The object is
  * read at each start, so a script can take a tool away and start the engine again.
  */
@@ -503,29 +505,34 @@ export async function startStack({
     return server
   }
   let server = await startServer()
-  start(
-    'ui',
-    process.execPath,
-    [
-      'node_modules/vite/bin/vite.js',
-      'dev',
-      '--host',
-      '127.0.0.1',
-      '--port',
-      String(UI_PORT),
-      '--strictPort',
-    ],
-    {
-      PATH: process.env.PATH,
-      HOME: join(home, 'ui-home'),
-      TMPDIR: join(home, 'tmp'),
-      THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
-      THEOREM_API_TOKEN: token,
-    },
-  )
-  await answering(`${process.env.UI_ORIGIN}/`)
+  const engine = { url: `http://127.0.0.1:${SERVER_PORT}`, token }
+  if (UI_PORT) {
+    start(
+      'ui',
+      process.execPath,
+      [
+        'node_modules/vite/bin/vite.js',
+        'dev',
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(UI_PORT),
+        '--strictPort',
+      ],
+      {
+        PATH: process.env.PATH,
+        HOME: join(home, 'ui-home'),
+        TMPDIR: join(home, 'tmp'),
+        THEOREM_API_URL: `http://127.0.0.1:${SERVER_PORT}`,
+        THEOREM_API_TOKEN: token,
+      },
+    )
+    await answering(`${process.env.UI_ORIGIN}/`)
+  }
 
   return {
+    /** Where the engine answers a client of its own, and the token it knows. */
+    engine,
     /** Where the engine's and the UI's logs are kept. */
     home,
     /** Kills the engine where it stands, as a crash would; its data stays. */

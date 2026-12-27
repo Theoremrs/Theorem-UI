@@ -49,6 +49,7 @@ const {
   answerTo,
   check,
   finish,
+  fit,
   node,
   open,
   panel,
@@ -69,9 +70,26 @@ const save = (name, value) =>
     Buffer.isBuffer(value) ? value : JSON.stringify(value, null, 1),
   )
 
+/** The whole graph in view, then closer around one block until its settings show. */
+async function closeUp(id) {
+  await fit(page)
+  const block = node(page, id)
+  const tier = block.locator('[data-zoom-tier]').first()
+  for (let i = 0; i < 20; i++) {
+    const box = await block.boundingBox()
+    await page.mouse.move(box.x + box.width / 2, box.y + 8)
+    if ((await tier.getAttribute('data-zoom-tier')) !== 'far') break
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -60)
+    await page.keyboard.up('Control')
+    await page.waitForTimeout(250)
+  }
+  await showControls(page, id)
+}
+
 /** Chooses `value` in a setting on a block, as a person does. */
 async function choose(id, title, value) {
-  await showControls(page, id)
+  await closeUp(id)
   const control = node(page, id).getByRole('combobox', { name: title })
   await control.scrollIntoViewIfNeeded()
   if ((await control.innerText()).trim() === value) return
@@ -89,7 +107,7 @@ async function choose(id, title, value) {
 
 /** Types a number into a setting on a block. */
 async function type(id, title, value) {
-  await showControls(page, id)
+  await closeUp(id)
   const field = node(page, id).getByRole('textbox', { name: title })
   await field.fill(value)
   await field.press('Enter')
