@@ -447,7 +447,14 @@ export function keepPlace(
     (e) => {
       if (!byPerson(e)) return
       composing = false
-      if (!writing && !focusingNow && e.target) commit(e.target as Element)
+      const target = e.target as Element | null
+      if (writing || focusingNow || !target || !pendingCommit.has(target))
+        return
+      if (used) commit(target)
+      else
+        queueMicrotask(() => {
+          if (target.isConnected) commit(target)
+        })
     },
     true,
   )
