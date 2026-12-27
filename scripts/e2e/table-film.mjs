@@ -393,6 +393,15 @@ for (const name of names) {
 }
 await page.getByRole('tab', { name: 'Run' }).click()
 await panel(page).locator('video').first().waitFor({ timeout: 60_000 })
+check(
+  'after a crash the page knows the run is over',
+  await runButton(page)
+    .waitFor({ timeout: 20_000 })
+    .then(
+      () => true,
+      () => false,
+    ),
+)
 await shot(page, 'after-a-crash')
 
 // Stopped partway: the run says cancelled and nothing after the render starts.
@@ -444,6 +453,15 @@ if (tools.THEOREM_BLENDER) {
       JSON.stringify(record).includes('worker_missing') &&
       !outputOf(record, 'film'),
     `${record.status} ${JSON.stringify(record.settlement ?? {}).slice(0, 300)}`,
+  )
+  await panel(page)
+    .getByText(/Blender/)
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .catch(() => {})
+  check(
+    'and the page says it is Blender that is missing',
+    /Blender/.test(await panel(page).innerText()),
   )
   await shot(page, 'no-blender')
 }

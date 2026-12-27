@@ -80,6 +80,8 @@ export async function fetchSpill(
       {
         fetch_handle: handle,
         offset,
+        // Unasked, a page is 16 KB, and a film's receipt is a hundred of them.
+        max_bytes: 1 << 20,
       },
       guard,
     )
