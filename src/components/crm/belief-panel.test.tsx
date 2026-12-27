@@ -528,3 +528,17 @@ test('a draft use says which version of the draft was written from the belief', 
   await section(container, 'Used in')
   await waitFor(() => container.textContent.includes('draft version 4'))
 })
+
+test('a belief the server no longer has is said to be gone, without its key', async () => {
+  stubTheorem(() =>
+    problem(404, 'connection not found: user|identity:abc|record', 'not_found'),
+  )
+  const { container } = await mountWithRouter(
+    () => <MemoryIndex />,
+    `/index?item=belief:${encodeURIComponent(ISSUE)}`,
+  )
+  await waitFor(() =>
+    container.textContent.includes('That belief is no longer here.'),
+  )
+  expect(container.textContent).not.toContain('identity:abc')
+})

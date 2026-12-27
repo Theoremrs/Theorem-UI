@@ -18,7 +18,7 @@ import {
 } from '@/components/coss/collapsible'
 import { Input } from '@/components/coss/input'
 import { Button } from '@/components/ui/button'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, hasStatus } from '@/lib/theorem/client'
 import { explainTarget, queryBeliefs } from '@/lib/theorem/memory'
 import type {
   BeliefAssessmentView,
@@ -330,7 +330,10 @@ function PanelNotices({
             </Button>
           }
         >
-          Could not load this belief: {describeError(error)}
+          {/* A missing belief's detail is its key, which says nothing here. */}
+          {hasStatus(error, 404)
+            ? 'That belief is no longer here.'
+            : `Could not load this belief: ${describeError(error)}`}
         </InlineBanner>
       )}
     </div>
