@@ -82,7 +82,7 @@ async function chat() {
     </QueryClientProvider>,
   )
   const editor = () => container.querySelector<HTMLElement>('.ProseMirror[aria-label="Message input"]')
-  await waitFor(() => aui?.threadListItem().getState().remoteId === id && editor())
+  await waitFor(() => aui.threadListItem().getState().remoteId === id && editor())
   const composer = () => aui.thread().composer().getState()
   return {
     container,

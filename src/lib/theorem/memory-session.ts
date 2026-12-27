@@ -153,8 +153,8 @@ export function openSession(
   remoteId?: string,
 ): number | undefined {
   const { byThread, sessions } = useIncognitoMode.getState()
-  const key = sessionKeys(localId, remoteId).find((key) => byThread[key])
-  return key === undefined ? undefined : sessions[key]
+  const held = sessionKeys(localId, remoteId).find((key) => byThread[key])
+  return held === undefined ? undefined : sessions[held]
 }
 
 /** Whether a chat, by either id it goes under, is in a private session now. */
