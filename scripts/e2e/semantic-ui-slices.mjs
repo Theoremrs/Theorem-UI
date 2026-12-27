@@ -294,9 +294,10 @@ async function main() {
         const cardRows = Array.from(
           document.querySelectorAll('[data-row-card="true"]'),
         )
-        const hasThreeBands = cardRows.some(
+        // The marks beside a title over one line of facts.
+        const hasRowBands = cardRows.some(
           (row) =>
-            row.querySelector('[data-row-band="top"]') &&
+            row.querySelector('[data-row-band="start"]') &&
             row.querySelector('[data-row-band="middle"]') &&
             row.querySelector('[data-row-band="bottom"]'),
         )
@@ -339,7 +340,7 @@ async function main() {
           navBottomRightRadius: navStyle?.borderBottomRightRadius ?? null,
           monograms,
           composableCardCount: cardRows.length,
-          hasThreeBands,
+          hasRowBands,
           hasSettledShelf,
           firstMdChildTag,
           sourceCardCount,
@@ -386,7 +387,7 @@ async function main() {
       )
       assert(
         navMetrics.composableCardCount >= 2 &&
-          navMetrics.hasThreeBands &&
+          navMetrics.hasRowBands &&
           navMetrics.monograms.includes('TM') &&
           navMetrics.monograms.includes('PM') &&
           navMetrics.hasSettledShelf,
@@ -591,12 +592,10 @@ async function main() {
       })
       await page.waitForTimeout(120)
 
-      // Open "Sidebar thread rows" customization modal from workspace header menu and capture it
-      await page
-        .locator('button[aria-label="Workspace and sidebar options"]')
-        .click()
+      // Open "Sidebar thread rows" customization modal from the customize menu and capture it
+      await page.getByRole('button', { name: 'Customize sidebar' }).click()
       await page.waitForTimeout(120)
-      await page.getByRole('menuitem', { name: /Sidebar thread rows/i }).click()
+      await page.getByRole('button', { name: /Arrange thread rows/ }).click()
       await page.waitForSelector('[data-slot="sidebar-row-layout-dialog"]', {
         timeout: 5_000,
       })

@@ -64,12 +64,14 @@ export function Freshness({
   readAtMs,
   reading,
   paused,
+  everySeconds = 5,
   onRead,
 }: {
   readAtMs: number | undefined
   reading: boolean
   /** Reads have stopped: the turn ended, so its trace will not change. */
   paused?: boolean
+  everySeconds?: number
   onRead: () => void
 }) {
   return (
@@ -77,7 +79,7 @@ export function Freshness({
       <span className="text-xs text-ink-muted tabular-nums" aria-live="off">
         {readAtMs === undefined
           ? 'Not read yet'
-          : `Read ${clock(readAtMs)}${paused ? '' : ', again every 5 s'}`}
+          : `Read ${clock(readAtMs)}${paused ? '' : `, again every ${everySeconds} s`}`}
       </span>
       <Button
         variant="outline"
