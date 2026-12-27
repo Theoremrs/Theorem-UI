@@ -5,8 +5,10 @@
 import { TheoremError } from '@theoremharness/sdk'
 import { fromBase64 } from '@/lib/blocks/state'
 import { bootstrap, describeError, theorem } from '@/lib/theorem/client'
-import type { Theorem } from '@/lib/theorem/client'
+import { ownerOf } from '@/lib/theorem/session-owner'
 import { theoremJson } from '@/lib/theorem/passthrough'
+
+export { ownerOf } from '@/lib/theorem/session-owner'
 
 export const PERSONAL_SCHEMA = 'theorem-personal-context/1'
 const FILES_SCHEMA = 'theorem-files/1'
@@ -24,30 +26,6 @@ export const personalKeys = (owner: string) => ({
   revision: (documentId: string, position: number) =>
     ['personal-context', owner, 'revision', documentId, position] as const,
 })
-
-/** A `personKey` as the engine writes one: `sha256:` and 64 lowercase hex. */
-const PERSON_KEY = /^sha256:[0-9a-f]{64}$/
-
-/**
- * Who a session belongs to, as one comparable string. `principalId` names the
- * credential, so a token refresh changes it; `personKey` names the person and is
- * used when the engine sends it. A `personKey` of any other shape counts as not
- * sent: a constant or an empty value could be the same for two people. The two
- * kinds are tagged, so one can never equal the other.
- */
-export function ownerOf({
-  tenantId = '',
-  principalId = '',
-  personKey,
-}: Partial<Pick<Theorem.Bootstrap, 'tenantId' | 'principalId'>> & {
-  personKey?: unknown
-}) {
-  return JSON.stringify(
-    typeof personKey === 'string' && PERSON_KEY.test(personKey)
-      ? [tenantId, 'person', personKey]
-      : [tenantId, 'principal', principalId],
-  )
-}
 
 /** A write that never left this browser. */
 export class NotSent extends Error {}

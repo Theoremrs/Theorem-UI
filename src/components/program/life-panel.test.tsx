@@ -6,7 +6,7 @@ import {
   QueryClientProvider,
   useQueryClient,
 } from '@tanstack/react-query'
-import { act, Fragment, useState } from 'react'
+import { act, Fragment, useEffect, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import { installMediaFake, problem } from '../../../test/media-theorem'
 import type { ToolHandlers } from '../../../test/media-theorem'
@@ -1320,6 +1320,7 @@ test.each([
     await says(container, 'Before')
     await click(await waitFor(() => buttonNamed(container, 'Sync')))
     await waitFor(() => sync.answers.length === 2)
+    await waitFor(() => buttonNamed(container, 'Sync')!.disabled)
     await click(buttonNamed(container, 'Revoke')!)
     await waitFor(() => !buttonNamed(container, 'Revoke')!.disabled)
     await answerLast(sync, {
@@ -1687,7 +1688,7 @@ test('switching inbox accounts while mounted clears the previous account status,
         <button
           type="button"
           onClick={() => {
-            void client.invalidateQueries({ queryKey: ['life', 'connectors'] })
+            void client.invalidateQueries({ queryKey: ['life'] })
           }}
         >
           Refresh connectors
@@ -1907,6 +1908,9 @@ test('untrusted sender, subject, and account names are isolated in bdi while joi
   ].find((desc) => desc.textContent.includes('Not synced: bad token'))
   expect(mailAuthAlert?.className).toContain('whitespace-pre-line')
   expect(mailAuthAlert?.className).toContain('break-words')
+  expect(mailAuthAlert?.querySelector('bdi')?.textContent).toBe(
+    'bad token\nsecond line',
+  )
 
   await click(buttonNamed(container, 'Disconnect')!)
   await says(container, 'Could not save.\nCheck permissions.')
@@ -1922,6 +1926,7 @@ test('untrusted sender, subject, and account names are isolated in bdi while joi
   expect(bdiTexts).toContain('Big 🏳️‍🌈 subject')
   expect(bdiTexts).toContain('a@example.com')
   expect(bdiTexts).toContain('mail-acct')
+  expect(bdiTexts).toContain('inbox line 1\ninbox line 2')
 
   const descriptions = [
     ...container.querySelectorAll('[data-slot="alert-description"]'),
@@ -2205,7 +2210,7 @@ test('MailRow hides a late auth_error once the account requires reconnect', asyn
         <button
           type="button"
           onClick={() => {
-            void client.invalidateQueries({ queryKey: ['life', 'jmap'] })
+            void client.invalidateQueries({ queryKey: ['life'] })
           }}
         >
           Refresh accounts
@@ -2228,4 +2233,241 @@ test('MailRow hides a late auth_error once the account requires reconnect', asyn
   await answerLast(sync, { auth_error: 'late auth error' })
   await act(() => new Promise((done) => setTimeout(done, 20)))
   expect(container.textContent).not.toContain('Not synced: late auth error.')
+})
+
+test('JMAP bearer_token never enters MutationCache or QueryCache for Find mailboxes or Connect', async () => {
+  const secret = 'jmap-top-secret-token-999'
+  const discover = held()
+  const connect = held()
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const assertNoSecret = () => {
+    const queryDump = JSON.stringify(
+      captured
+        .client!.getQueryCache()
+        .getAll()
+        .map((q) => ({ key: q.queryKey, data: q.state.data })),
+    )
+    const mutationDump = JSON.stringify(
+      captured
+        .client!.getMutationCache()
+        .getAll()
+        .map((m) => ({
+          key: m.options.mutationKey,
+          vars: m.state.variables,
+          data: m.state.data,
+        })),
+    )
+    expect(queryDump).not.toContain(secret)
+    expect(mutationDump).not.toContain(secret)
+  }
+
+  const container = await open(
+    {
+      jmap_mailboxes_discover: discover.tool,
+      jmap_connect: connect.tool,
+    },
+    { Frame: CaptureClient },
+  )
+  const form = await mailForm(container)
+  await type(container, 'JMAP host', 'https://mail.example')
+  await type(container, 'API token', secret)
+
+  // Find mailboxes: while running, on failure, and on success.
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => discover.answers.length === 1)
+  assertNoSecret()
+  await act(async () => discover.answers[0]!(refused(401, 'bad token')()))
+  await says(container, 'bad token')
+  assertNoSecret()
+
+  await click(buttonNamed(form, 'Find mailboxes')!)
+  await waitFor(() => discover.answers.length === 2)
+  assertNoSecret()
+  await act(async () => discover.answers[1]!(inbox()))
+  await says(container, 'Inbox')
+  assertNoSecret()
+
+  // Connect: while running, on failure (keeping error visible), and on success.
+  await tick(shareChoice(form)!)
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 1)
+  assertNoSecret()
+  await act(async () => connect.answers[0]!(refused(422, 'connect failed')()))
+  await says(container, 'connect failed')
+  assertNoSecret()
+
+  await click(buttonNamed(form, 'Connect')!)
+  await waitFor(() => connect.answers.length === 2)
+  assertNoSecret()
+  await act(async () => connect.answers[1]!({ connection: {} }))
+  await waitFor(
+    () =>
+      container.querySelector<HTMLInputElement>('[aria-label="API token"]')!
+        .value === '',
+  )
+  assertNoSecret()
+})
+
+test('account switch clears Life caches and blocks late writes, while same-person re-login keeps unsaved notices', async () => {
+  const ALICE_KEY = `sha256:${'a'.repeat(64)}`
+  const BOB_KEY = `sha256:${'b'.repeat(64)}`
+  let session = {
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-shared',
+    csrfToken: 'csrf-alice-1',
+    principalId: 'alice-cred-1',
+    personKey: ALICE_KEY,
+    projects: { items: [] },
+  }
+  const lateSync = held()
+  let syncCount = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: () => ({
+        connections: [mailAccount('api-fastmail-com', 'healthy')],
+      }),
+      jmap_sync: () => {
+        syncCount += 1
+        if (syncCount === 1) {
+          return {
+            skipped: 1,
+            item_errors: [tooLarge('Alice private subject', 'a-1')],
+          }
+        }
+        return lateSync.tool()
+      },
+    },
+    {
+      Frame: CaptureClient,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => session,
+      },
+    },
+  )
+
+  await click(
+    buttonNamed(
+      await waitFor(() => row(container, 'api-fastmail-com')),
+      'Sync',
+    )!,
+  )
+  await says(container, 'Alice private subject')
+
+  // Same person signs in again with a rotated principalId and the same personKey:
+  // unsaved list must stay intact.
+  session = {
+    ...session,
+    csrfToken: 'csrf-alice-2',
+    principalId: 'alice-cred-2',
+  }
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(row(container, 'api-fastmail-com')!.textContent).toContain(
+    'Alice private subject',
+  )
+
+  // Start a second sync for Alice that will answer late after Bob signs in.
+  await click(buttonNamed(row(container, 'api-fastmail-com')!, 'Sync')!)
+  await waitFor(() => lateSync.answers.length === 1)
+
+  // Switch to Bob in another tab and return focus here.
+  session = {
+    schema: 'theorem.chat.bootstrap.v1',
+    tenantId: 't-shared',
+    csrfToken: 'csrf-bob-1',
+    principalId: 'bob-cred-1',
+    personKey: BOB_KEY,
+    projects: { items: [] },
+  }
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await says(container, 'The signed-in account changed.')
+  await waitFor(() => row(container, 'api-fastmail-com'))
+  expect(container.textContent).not.toContain('Alice private subject')
+
+  // Alice's cache entries must have been removed.
+  const aliceKeysBeforeLate = captured
+    .client!.getQueryCache()
+    .getAll()
+    .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
+  expect(aliceKeysBeforeLate.length).toBe(0)
+
+  // Resolve Alice's late sync: must NOT leak to Bob or recreate Alice's cache.
+  await answerLast(lateSync, {
+    skipped: 1,
+    item_errors: [tooLarge('Alice late secret', 'a-2')],
+  })
+  await act(() => new Promise((done) => setTimeout(done, 30)))
+  expect(container.textContent).not.toContain('Alice late secret')
+  const aliceKeysAfterLate = captured
+    .client!.getQueryCache()
+    .getAll()
+    .filter((q) => JSON.stringify(q.queryKey).includes(ALICE_KEY))
+  expect(aliceKeysAfterLate.length).toBe(0)
+})
+
+test('Life panel mutations guard against an account switch and never show canvas wording', async () => {
+  let principal = 'alice'
+  let disconnectAttempts = 0
+  const captured: { client?: QueryClient } = {}
+  function CaptureClient({ children }: { children: ReactNode }) {
+    const client = useQueryClient()
+    useEffect(() => {
+      captured.client = client
+    }, [client])
+    return <>{children}</>
+  }
+  const container = await open(
+    {
+      jmap_connections: oneAccount,
+      jmap_disconnect: () => {
+        disconnectAttempts += 1
+        principal = 'bob'
+        return problem(403, 'csrf_invalid', 'stale csrf')
+      },
+    },
+    {
+      Frame: CaptureClient,
+      routes: {
+        'GET /api/chat/v1/bootstrap': () => ({
+          schema: 'theorem.chat.bootstrap.v1',
+          tenantId: 't-1',
+          csrfToken: `csrf-${principal}`,
+          principalId: principal,
+          projects: { items: [] },
+        }),
+      },
+    },
+  )
+  await click(
+    buttonNamed(await waitFor(() => row(container, 'a')), 'Disconnect')!,
+  )
+  await says(container, 'The signed-in account changed.')
+  expect(container.textContent).not.toMatch(/canvas/i)
+  expect(disconnectAttempts).toBe(1)
+  const errors = captured
+    .client!.getMutationCache()
+    .getAll()
+    .map((m) => (m.state.error instanceof Error ? m.state.error.message : ''))
+    .filter(Boolean)
+  expect(errors).toContain('The signed-in account changed.')
+  for (const msg of errors) expect(msg).not.toMatch(/canvas/i)
 })
