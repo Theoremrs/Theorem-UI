@@ -1,6 +1,5 @@
 // SOURCING: the panel's menu (interaction model: Always wrong, Only here, Stop using, Forget, Try without), coss Menu and the app's Dialog; each says what it will do before it does it, then decides through ./review-decisions
 import { MoreHorizontal } from 'lucide-react'
-import { useState } from 'react'
 import { Input } from '@/components/coss/input'
 import {
   Menu,
@@ -24,6 +23,7 @@ import type {
 } from '@/lib/theorem/memory'
 import {
   describeScope, FORGET_EXPLANATION } from './belief-model'
+import { useHeld } from './held-state'
 import { useMemoryNavigate } from './navigation'
 import {
   DecisionError,
@@ -71,6 +71,13 @@ const ACTIONS: ReadonlyArray<{
     will: (value) => `Theorem will erase “${value}”. ${FORGET_EXPLANATION}`,
   },
 ]
+
+/** The change being confirmed, and what has been typed for it. */
+interface Asked {
+  action: BeliefDecisionAction
+  day: string
+  next: string
+}
 
 /** One confirmation for whichever change was chosen. */
 function ConfirmChange({
@@ -159,9 +166,12 @@ export function BeliefMenu({
   assessment: BeliefAssessmentView
 }) {
   const { tryWithout } = useMemoryNavigate()
-  const [asking, setAsking] = useState<(typeof ACTIONS)[number]>()
-  const [day, setDay] = useState('')
-  const [next, setNext] = useState('')
+  // Held, so a change of width keeps the question open with what was typed.
+  const [asked, setAsked] = useHeld<Asked | undefined>(
+    `belief-menu:${assessment.issueKey}`,
+    undefined,
+  )
+  const asking = ACTIONS.find((item) => item.action === asked?.action)
   // A record's value changes in its field, which then asks about the change.
   const actions = ACTIONS.filter((item) => !(item.needsDay && assessment.crmFieldRef))
   return (
@@ -190,11 +200,7 @@ export function BeliefMenu({
           {actions.map((item) => (
             <MenuItem
               key={item.action}
-              onClick={() => {
-                setDay('')
-                setNext('')
-                setAsking(item)
-              }}
+              onClick={() => setAsked({ action: item.action, day: '', next: '' })}
             >
               {item.label}…
             </MenuItem>
@@ -203,17 +209,17 @@ export function BeliefMenu({
       </Menu>
       <Dialog
         open={Boolean(asking)}
-        onOpenChange={(next) => !next && setAsking(undefined)}
+        onOpenChange={(open) => !open && setAsked(undefined)}
       >
         {asking && (
           <ConfirmChange
             assessment={assessment}
             asking={asking}
-            day={day}
-            onDay={setDay}
-            next={next}
-            onNext={setNext}
-            onDone={() => setAsking(undefined)}
+            day={asked!.day}
+            onDay={(day) => setAsked({ ...asked!, day })}
+            next={asked!.next}
+            onNext={(next) => setAsked({ ...asked!, next })}
+            onDone={() => setAsked(undefined)}
           />
         )}
       </Dialog>

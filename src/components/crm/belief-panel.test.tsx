@@ -696,3 +696,27 @@ test('a belief used in many chats reads only the chats on screen, and says when 
   await click(buttonNamed(container, 'Show 10 more')!)
   await waitFor(() => reads().length === 20)
 })
+
+test('a Changed on being filled in survives the panel being drawn again', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.includes('/explain/')
+      ? sampleAssessment({ crmFieldRef: null })
+      : url.pathname.endsWith('/reviews')
+        ? { items: [] }
+        : undefined,
+  )
+  const first = await open()
+  await click(await waitFor(() => byLabel(first.container, 'More') as HTMLElement))
+  await click(
+    await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent === 'Changed on…'),
+    ),
+  )
+  await enter(await waitFor(() => byLabel(document.body, 'New value') as HTMLInputElement), 'Monday')
+  await cleanup()
+
+  await open()
+  await waitFor(() => (byLabel(document.body, 'New value') as HTMLInputElement | null)?.value === 'Monday')
+  await click(buttonNamed(document.body, 'Cancel')!)
+  await waitFor(() => !byLabel(document.body, 'New value'))
+})
