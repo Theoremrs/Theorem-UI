@@ -1,8 +1,16 @@
 // SOURCING: the CRM table's own frame (./crm-table: 44 px page header, 40 px view bar, 32 px header row, 34 px rows, 32 px checkbox column, after Twenty's record table), shared so the record table and the Index's other lists (review, sources, try without) are drawn alike. TanStack Table v9 through the app's kit hook (components/data-table/table-hook) holds sorting, the search, hidden columns and marked rows; coss Menu for Filter, Sort and Options; the ported Twenty checkbox. None of Twenty's page code is copied.
-import { List, Search, X } from 'lucide-react'
+import { Ellipsis, List, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useLayoutEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import {
+  Children,
+  createContext,
+  use,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { ContextType, ReactNode } from 'react'
 import {
   Menu,
   MenuCheckboxItem,
@@ -15,14 +23,90 @@ import {
   MenuTrigger,
 } from '@/components/coss/menu'
 import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from '@/components/coss/popover'
+import {
   createAppColumnHelper,
   useAppTable,
 } from '@/components/data-table/table-hook'
+import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { Checkbox } from './twenty/checkbox'
 
 /** The icon and the title on the left, the view's actions on the right. */
+/**
+ * Given where the sheet has no room for two header rows: a view's title takes
+ * the sidebar button, and claims the row the shell would have drawn.
+ */
+export const CompactHeaderContext = createContext<{
+  onOpenSidebar: () => void
+  claim: () => () => void
+} | null>(null)
+
+function CompactPageHeader({
+  compact,
+  title,
+  children,
+}: {
+  compact: NonNullable<ContextType<typeof CompactHeaderContext>>
+  title: ReactNode
+  children: ReactNode
+}) {
+  const { claim } = compact
+  useLayoutEffect(() => claim(), [claim])
+  const actions = Children.toArray(children)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [name, setName] = useState('View')
+  useLayoutEffect(() => {
+    const text = heading.current?.textContent?.trim()
+    if (text && text !== name) setName(text)
+  })
+  return (
+    <header
+      data-crm-region="page-header"
+      className="flex min-h-12 shrink-0 items-center gap-1 border-b border-separator px-2"
+    >
+      <Button
+        size="icon"
+        variant="ghost"
+        className="size-8 shrink-0"
+        aria-label="Open sidebar"
+        onClick={compact.onOpenSidebar}
+      >
+        <Icon.Layout className="size-[18px]" />
+      </Button>
+      <h1
+        ref={heading}
+        className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-ink"
+      >
+        {title}
+      </h1>
+      {actions.length > 0 && (
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0"
+                aria-label={`${name} actions`}
+              />
+            }
+          >
+            <Ellipsis aria-hidden className="size-4" />
+          </PopoverTrigger>
+          <PopoverPopup align="end">
+            <div className="flex flex-col items-stretch gap-1">{actions}</div>
+          </PopoverPopup>
+        </Popover>
+      )}
+    </header>
+  )
+}
+
 export function PageHeader({
   icon,
   title,
@@ -34,6 +118,13 @@ export function PageHeader({
   level?: 'h1' | 'h2'
   children?: ReactNode
 }) {
+  const compact = use(CompactHeaderContext)
+  if (compact && Heading === 'h1')
+    return (
+      <CompactPageHeader compact={compact} title={title}>
+        {children}
+      </CompactPageHeader>
+    )
   return (
     <header
       data-crm-region="page-header"
@@ -94,6 +185,11 @@ export interface ListColumn<T> {
    * pinned ones do; every other goes on a second line under the first.
    */
   stays?: boolean
+  /**
+   * Under the first column, says its label on screen: beside the others, or on
+   * a line of its own.
+   */
+  narrow?: 'inline' | 'line'
 }
 
 export interface ListFilter<T> {
@@ -403,6 +499,28 @@ function Cell<T>({
 }
 
 /** The first cell of a narrow table: its own value, then everything folded in. */
+/** One folded column of a row, unless it has nothing for this one. */
+function FoldedValue<T>({ column, row }: { column: ListColumn<T>; row: T }) {
+  const value = column.cell(row)
+  if (value === null || value === undefined || value === false) return null
+  return (
+    <span
+      className={cn(
+        'min-w-0 max-w-full',
+        column.narrow === 'line' && 'basis-full',
+      )}
+    >
+      <span
+        data-folded-label=""
+        className={column.narrow ? undefined : 'sr-only'}
+      >
+        {column.label}:{' '}
+      </span>
+      {value}
+    </span>
+  )
+}
+
 function Folded<T>({
   main,
   folded,
@@ -418,10 +536,7 @@ function Folded<T>({
       {folded.length > 0 && (
         <span className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
           {folded.map((column) => (
-            <span key={column.key} className="min-w-0 max-w-full">
-              <span className="sr-only">{column.label}: </span>
-              {column.cell(row)}
-            </span>
+            <FoldedValue key={column.key} column={column} row={row} />
           ))}
         </span>
       )}

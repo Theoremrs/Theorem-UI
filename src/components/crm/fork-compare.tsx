@@ -237,7 +237,7 @@ function ComparisonResults({
       label: 'Change',
       icon: PencilLine,
       width: 260,
-      stays: true,
+      narrow: 'line',
       cell: ({ item, editable }) =>
         editable && (
           <span className="flex items-center gap-2">

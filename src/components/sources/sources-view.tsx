@@ -262,11 +262,11 @@ function RunState({ source }: { source: SourceConnectionView }) {
 function StateCell({ source }: { source: SourceConnectionView }) {
   const [problem] = source.actionableErrors
   return (
-    <span className="flex items-center gap-1.5">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 align-middle">
       <SourceStatusTag status={source.status} />
       <RunState source={source} />
       {problem && (
-        <span className="truncate text-xs text-error-ink">
+        <span className="basis-full text-xs break-words whitespace-normal text-error-ink">
           {problem.message}
         </span>
       )}
@@ -316,7 +316,7 @@ function useColumns(
       key: 'account',
       label: 'Account',
       icon: AtSign,
-      width: 170,
+      width: 150,
       sort: (s) => s.accountRef,
       cell: (s) => <Tag tone="neutral">{s.accountRef}</Tag>,
     },
@@ -324,8 +324,8 @@ function useColumns(
       key: 'state',
       label: 'State',
       icon: CircleDot,
-      width: 150,
-      stays: true,
+      width: 160,
+      narrow: 'line',
       sort: (s) => s.status,
       cell: (s) => <StateCell source={s} />,
     },
@@ -333,7 +333,8 @@ function useColumns(
       key: 'checked',
       label: 'Last checked',
       icon: Calendar,
-      width: 105,
+      narrow: 'inline',
+      width: 115,
       sort: (s) => s.lastSuccessAt ?? '',
       cell: (s) => <Day at={s.lastSuccessAt} none="Not yet checked" />,
     },
@@ -341,7 +342,8 @@ function useColumns(
       key: 'next',
       label: 'Next check',
       icon: Calendar,
-      width: 100,
+      narrow: 'inline',
+      width: 105,
       sort: (s) => s.nextCheckAt ?? '',
       cell: (s) => <Day at={s.nextCheckAt} none="None set" />,
     },
@@ -349,10 +351,10 @@ function useColumns(
       key: 'location',
       label: 'Read on',
       icon: Cpu,
-      width: 120,
+      width: 110,
       sort: (s) => s.processingLocation,
       cell: (s) => (
-        <span className="truncate text-ink-muted">
+        <span className="break-words whitespace-normal text-ink-muted">
           {describeLocation(s.processingLocation)}
         </span>
       ),
@@ -361,10 +363,11 @@ function useColumns(
       key: 'covers',
       label: 'Covers',
       icon: Calendar,
-      width: 180,
+      narrow: 'inline',
+      width: 150,
       sort: (s) => s.coveredIntervals.at(-1)?.end ?? '',
       cell: (s) => (
-        <span className="truncate text-ink-muted tabular-nums">
+        <span className="break-words whitespace-normal text-ink-muted tabular-nums">
           {covers(s)}
         </span>
       ),
@@ -373,7 +376,8 @@ function useColumns(
       key: 'filed',
       label: 'Filed',
       icon: Inbox,
-      width: 55,
+      narrow: 'inline',
+      width: 66,
       sort: (s) => s.counts.filed,
       cell: (s) => number(s.counts.filed),
     },
@@ -381,7 +385,8 @@ function useColumns(
       key: 'held',
       label: 'Held',
       icon: PauseCircle,
-      width: 55,
+      narrow: 'inline',
+      width: 66,
       sort: (s) => s.counts.held,
       cell: (s) => number(s.counts.held),
     },

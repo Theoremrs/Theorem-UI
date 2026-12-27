@@ -185,8 +185,14 @@ function FiledAndRecords({
           },
         }}
         actions={
-          <Button size="xs" variant="ghost" onClick={() => ask('')}>
-            Ask about your history
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label="Ask about your history"
+            onClick={() => ask('')}
+          >
+            <span className="md:hidden">Ask</span>
+            <span className="max-md:hidden">Ask about your history</span>
           </Button>
         }
         empty={

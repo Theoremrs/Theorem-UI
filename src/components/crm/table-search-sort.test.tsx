@@ -281,7 +281,7 @@ test('the address reads `then` strictly: a key with a comma or colon is skipped'
 
 test('a click on a header label opens the column menu, and Escape closes it', async () => {
   const { container } = await people()
-  const label = headerOf(container, 'Email').querySelector('.truncate')!
+  const label = headerOf(container, 'Phone').querySelector('.truncate')!
   await click(label)
   await waitFor(() => document.querySelector('[role="menu"]'))
   const items = [...document.querySelectorAll('[role^="menuitem"]')].map((i) =>
@@ -296,7 +296,7 @@ test('a click on a header label opens the column menu, and Escape closes it', as
     'Hide',
   ])
   // Nothing was sorted by the click.
-  expect(headerOf(container, 'Email').getAttribute('aria-sort')).toBe('none')
+  expect(headerOf(container, 'Phone').getAttribute('aria-sort')).toBe('none')
 })
 
 // Dragging a column
@@ -384,15 +384,9 @@ test('Alt and Space picks a column up, the arrows move it and Space drops it', a
     await press(document.body, 'ArrowRight')
     await press(document.body, 'Space')
     await settle()
-    expect(before.slice(0, 4)).toEqual([
+    expect(before.slice(0, 3)).toEqual(['Name', 'Email', 'Phone'])
+    expect(headers(container).filter(Boolean).slice(0, 3)).toEqual([
       'Name',
-      'Also called',
-      'Email',
-      'Phone',
-    ])
-    expect(headers(container).filter(Boolean).slice(0, 4)).toEqual([
-      'Name',
-      'Also called',
       'Phone',
       'Email',
     ])

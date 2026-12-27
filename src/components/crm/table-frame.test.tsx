@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Inbox } from 'lucide-react'
-import { cleanup, render } from '../../../test/blocks/render'
-import { ListTable } from './table-frame'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+import { CompactHeaderContext, ListTable, PageHeader } from './table-frame'
 import type { ListColumn } from './table-frame'
 
 interface Row {
@@ -48,4 +48,59 @@ test('a narrow pane keeps the main column, status and action, and the rest goes 
   const main = container.querySelector('tbody td')!
   expect(main.textContent).toContain('Codex')
   expect(main.textContent).toContain('Detail: Read last week')
+})
+
+test('what a folded column says is labelled on screen, and a long one takes its own line', async () => {
+  paneOf(400)
+  const { container } = await render(
+    <ListTable
+      label="sources"
+      rows={rows}
+      rowId={(r) => r.id}
+      rowLabel={(r) => r.name}
+      columns={[
+        columns[0]!,
+        { ...columns[1]!, narrow: 'inline' },
+        { ...columns[2]!, stays: false, narrow: 'line' },
+        { key: 'none', label: 'Change', icon: Inbox, width: 300, narrow: 'line', cell: () => false },
+      ]}
+    />,
+  )
+  const labels = [...container.querySelectorAll('tbody [data-folded-label]')]
+  expect(labels.map((l) => l.textContent)).toEqual(['Detail: ', 'State: '])
+  expect(labels.every((l) => !l.classList.contains('sr-only'))).toBe(true)
+  expect(labels[1]!.parentElement!.className).toContain('basis-full')
+  // A column with nothing for this row says nothing at all.
+  expect(container.querySelector('tbody td')!.textContent).not.toContain('Change')
+})
+
+test('on a phone the view title is the header row: sidebar button, title and one menu', async () => {
+  let claims = 0
+  let opened = 0
+  const view = await render(
+    <CompactHeaderContext
+      value={{
+        onOpenSidebar: () => opened++,
+        claim: () => {
+          claims++
+          return () => claims--
+        },
+      }}
+    >
+      <PageHeader icon={<Inbox />} title="People">
+        <button type="button">New record</button>
+      </PageHeader>
+    </CompactHeaderContext>,
+  )
+  expect(claims).toBe(1)
+  const header = view.container.querySelector('header')!
+  expect([...header.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
+    'Open sidebar',
+    'People actions',
+  ])
+  await click(header.querySelector('[aria-label="Open sidebar"]')!)
+  expect(opened).toBe(1)
+  await click(header.querySelector('[aria-label="People actions"]')!)
+  await waitFor(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'New record'))
+  await view.unmount?.()
 })

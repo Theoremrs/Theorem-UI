@@ -4303,6 +4303,22 @@
   padding-inline-end: 2.75rem;
 }
 
+/* A view's notices keep clear of them where nothing stands above. */
+[data-floating-controls] [data-slot='view-notices']:first-child {
+  padding-inline-end: 3.25rem;
+}
+
+/* A phone has no room to split the sheet, and the title row has its own menu. */
+@media (max-width: 767px) {
+  [data-floating-controls] [data-slot='canvas-panel-controls'] {
+    display: none;
+  }
+
+  [data-floating-controls] [data-crm-region='page-header'] {
+    padding-inline-end: 0.5rem;
+  }
+}
+
 /* A side panel has its own close control in that corner. */
 [data-floating-controls]:has(aside) [data-slot='canvas-panel-controls'] {
   display: none;

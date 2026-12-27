@@ -462,7 +462,14 @@ export function ViewColumn() {
     return (
       <div className="flex h-full min-h-0 flex-col">
         {builtInHeader && header}
-        <div className="shrink-0 px-3 empty:hidden [&>*]:mt-3 [&>*]:mb-0">
+        {/* On a phone a view that draws its own title keeps it on top. */}
+        <div
+          data-slot="view-notices"
+          className={cn(
+            'shrink-0 px-3 empty:hidden [&>*]:mt-3 [&>*]:mb-0',
+            !header && 'max-md:order-last max-md:[&>*]:mb-3',
+          )}
+        >
           {!builtInHeader && header}
           {notices}
           {newerNotice}
@@ -522,7 +529,12 @@ export function InspectorColumn({ className }: { className?: string }) {
         className={className}
       />
     )
-  const memory = memoryPanel(item, navigate.closeItem, navigate.openItem, className)
+  const memory = memoryPanel(
+    item,
+    navigate.closeItem,
+    navigate.openItem,
+    className,
+  )
   if (memory) return memory
   const record = parseRecordItemId(item)
   if (record)

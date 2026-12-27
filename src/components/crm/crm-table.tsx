@@ -195,6 +195,37 @@ function compare(a: unknown, b: unknown) {
 }
 
 /**
+ * The default column order: fields with a value among the records first loaded,
+ * then the empty ones. Settled on the first load, so an edit moves no column.
+ */
+function useValuedFirst(
+  key: string,
+  ids: readonly string[],
+  records: readonly { values: Record<string, unknown> }[] | undefined,
+) {
+  const [first, setFirst] = useState<{ key: string; valued: Set<string> }>()
+  if (records?.length && first?.key !== key)
+    setFirst({
+      key,
+      valued: new Set(
+        ids.filter((id) =>
+          records.some((record) => !isEmptyValue(record.values[id])),
+        ),
+      ),
+    })
+  const valued = first?.key === key ? first.valued : undefined
+  return useMemo(() => {
+    if (!valued) return [...ids]
+    const rank = (id: string, at: number) =>
+      at === 0 || valued.has(id) ? 0 : 1
+    return ids
+      .map((id, at) => ({ id, rank: rank(id, at) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map((entry) => entry.id)
+  }, [ids, valued])
+}
+
+/**
  * One type's records as a table. A record previewed from it is the Index's
  * open item, shown in the working pane beside the view.
  */
@@ -305,12 +336,7 @@ export function CrmTable({
           columnHelper.accessor(
             (record) => {
               const value = sortValue(record, field, titleOf)
-              const empty =
-                value === null ||
-                value === undefined ||
-                value === '' ||
-                (Array.isArray(value) && value.length === 0)
-              return empty ? undefined : value
+              return isEmptyValue(value) ? undefined : value
             },
             {
               id: field.key,
@@ -342,10 +368,11 @@ export function CrmTable({
     () => [SELECT, ...fields.map((field) => field.key)],
     [fields],
   )
+  const arrangementKey = `${viewKey ?? place?.search.view ?? 'table'}:${type.name_singular}`
   const [arrangement, setArrangement, resetArrangement] = useRecordViewState(
-    `${viewKey ?? place?.search.view ?? 'table'}:${type.name_singular}`,
+    arrangementKey,
     () => ({
-      columnOrder: fieldIds,
+      columnOrder: [],
       columnSizing: {},
       columnVisibility: {},
       aggregates: {},
@@ -364,11 +391,20 @@ export function CrmTable({
         ...old,
         [key]: typeof updater === 'function' ? updater(old[key]) : updater,
       }))
-  // A field added since the arrangement was saved joins at the end.
+  const valuedFirst = useValuedFirst(
+    arrangementKey,
+    fieldIds,
+    // A view that picks its fields has already said their order.
+    picked === undefined ? page.data?.records : undefined,
+  )
+  // What the person arranged stands; anything else, a field added since
+  // included, follows in the table's own order.
   const columnOrder = useMemo(() => {
-    const kept = arrangement.columnOrder.filter((id) => fieldIds.includes(id))
-    return [...kept, ...fieldIds.filter((id) => !kept.includes(id))]
-  }, [arrangement.columnOrder, fieldIds])
+    const kept = arrangement.columnOrder.filter((id) =>
+      valuedFirst.includes(id),
+    )
+    return [...kept, ...valuedFirst.filter((id) => !kept.includes(id))]
+  }, [arrangement.columnOrder, valuedFirst])
   const hiddenKeys = fields
     .filter(
       (field) =>

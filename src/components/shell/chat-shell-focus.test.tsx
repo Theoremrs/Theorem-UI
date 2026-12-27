@@ -4,6 +4,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { act, useState } from 'react'
 import { cleanup, render } from '../../../test/blocks/render'
 import {
+  choosesPlace,
   SidebarSlot,
   SidebarVisible,
   isShellControlVisible,
@@ -172,4 +173,25 @@ test('an expanded sidebar keeps focus on its navigation', async () => {
   )
   expect(target).toBeNull()
   expect(document.activeElement).toBe(button)
+})
+
+test('choosing where the person already is counts as a choice, so the drawer closes', async () => {
+  const { container } = await render(
+    <div>
+      <button type="button" aria-current="page">
+        <span id="current">Everything</span>
+      </button>
+      <a href="/settings">
+        <span id="link">Settings</span>
+      </a>
+      <button type="button" id="other">
+        More
+      </button>
+    </div>,
+  )
+  const chosen = (id: string) =>
+    choosesPlace(container.querySelector(`#${id}`)!)
+  expect(chosen('current')).toBe(true)
+  expect(chosen('link')).toBe(true)
+  expect(chosen('other')).toBe(false)
 })

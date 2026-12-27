@@ -182,7 +182,7 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
           <button
             type="button"
             onClick={() => acts.openBelief(item.issueKey)}
-            className="max-w-full truncate rounded-sm text-start font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            className="max-w-full rounded-sm text-start break-words whitespace-normal font-medium text-ink outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {item.prompt}
           </button>
@@ -199,6 +199,7 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
     },
     {
       key: 'guess',
+      narrow: 'line',
       label: 'Current guess',
       icon: Box,
       width: 190,
@@ -206,7 +207,7 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
       sort: (item) => item.currentAssessment.displayValue,
       cell: (item) => (
         <span className="flex items-center gap-1.5">
-          <span className="truncate">
+          <span className="min-w-0 break-words whitespace-normal">
             {item.currentAssessment.displayValue}
           </span>
           <EpistemicStatusBadge badge={item.currentAssessment.epistemicBadge} />
@@ -215,24 +216,26 @@ function reviewColumns(acts: Answering): ListColumn<ReviewQueueItem>[] {
     },
     {
       key: 'basis',
+      narrow: 'line',
       label: 'Based on',
       icon: Quote,
       width: 190,
       text: (item) => `${item.evidenceSummary} ${item.whyNow}`,
       cell: (item) => (
-        <span className="block truncate text-ink-muted">
+        <span className="block break-words whitespace-normal text-ink-muted">
           {item.evidenceSummary}
         </span>
       ),
     },
     {
       key: 'affects',
+      narrow: 'line',
       label: 'Affects',
       icon: Network,
       width: 180,
       sort: (item) => item.affectedDecisionsCount,
       cell: (item) => (
-        <span className="block truncate text-ink-muted">
+        <span className="block break-words whitespace-normal text-ink-muted">
           <span className="tabular-nums">
             {item.affectedDecisionsCount}{' '}
             {item.affectedDecisionsCount === 1 ? 'decision' : 'decisions'}

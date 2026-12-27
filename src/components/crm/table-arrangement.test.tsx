@@ -138,6 +138,21 @@ test('Hide in a column\'s menu hides it, and the "+" column shows it again', asy
   await waitFor(() => headers(container).includes('Email'))
 })
 
+test('columns that have values come before empty ones, until the person arranges them', async () => {
+  const { container } = await people()
+  const filled = headers(container)
+    .filter(Boolean)
+    .map((label) => {
+      const at = headers(container).indexOf(label)
+      return [...container.querySelectorAll(`[role="gridcell"][data-c="${at}"]`)].some(
+        (cell) => cell.textContent?.trim(),
+      )
+    })
+  const firstEmpty = filled.indexOf(false)
+  expect(firstEmpty).toBeGreaterThan(0)
+  expect(filled.slice(firstEmpty)).not.toContain(true)
+})
+
 test("the identifier column's menu offers only Search and Sort", async () => {
   const { container } = await people()
   await click(container.querySelector('[aria-label="Name column menu"]')!)
@@ -171,19 +186,19 @@ test("Search in a column menu opens the view bar's search", async () => {
 test('Move left and Move right reorder the columns, and the identifier stays first', async () => {
   const { container } = await people()
   const before = headers(container).filter(Boolean)
-  expect(before.slice(0, 3)).toEqual(['Name', 'Also called', 'Email'])
-  await fromColumnMenu(container, 'Email', 'Move left')
-  await waitFor(() => headers(container)[2] === 'Email')
+  expect(before.slice(0, 3)).toEqual(['Name', 'Email', 'Phone'])
+  await fromColumnMenu(container, 'Phone', 'Move left')
+  await waitFor(() => headers(container)[2] === 'Phone')
   expect(headers(container).filter(Boolean).slice(0, 3)).toEqual([
     'Name',
+    'Phone',
     'Email',
-    'Also called',
   ])
-  await fromColumnMenu(container, 'Email', 'Move right')
-  await waitFor(() => headers(container)[2] === 'Also called')
+  await fromColumnMenu(container, 'Phone', 'Move right')
+  await waitFor(() => headers(container)[2] === 'Email')
   // The first column that can move has no Move left.
   await click(
-    container.querySelector('[aria-label="Also called column menu"]')!,
+    container.querySelector('[aria-label="Email column menu"]')!,
   )
   await menuItem('Hide')
   expect(
@@ -205,7 +220,7 @@ test('the identifier stays pinned: its cell sticks beside the checkbox column', 
 test("the arrangement survives a remount, and is the view's own", async () => {
   const first = await people()
   await fromColumnMenu(first.container, 'Email', 'Hide')
-  await fromColumnMenu(first.container, 'Phone', 'Move left')
+  await fromColumnMenu(first.container, 'Organization', 'Move left')
   await waitFor(() => !headers(first.container).includes('Email'))
   await cleanup()
 
@@ -213,8 +228,8 @@ test("the arrangement survives a remount, and is the view's own", async () => {
   expect(headers(again.container)).not.toContain('Email')
   expect(headers(again.container).filter(Boolean).slice(0, 3)).toEqual([
     'Name',
+    'Organization',
     'Phone',
-    'Also called',
   ])
   expect(Object.keys(saved())).toEqual([
     'theorem.crm.view:default:records:person:Person',
@@ -311,8 +326,8 @@ test('a saved arrangement of the wrong shape is ignored, field by field', async 
   expect(headers(container)).toContain('Role')
   expect(headers(container).filter(Boolean).slice(0, 3)).toEqual([
     'Name',
-    'Also called',
     'Email',
+    'Organization',
   ])
 })
 
@@ -479,7 +494,7 @@ test('Export writes the marked rows as CSV, with the columns shown, in order', a
     expect(caught.downloads[0]!.name).toBe('People.csv')
     const rows = (await caught.downloads[0]!.blob.text()).trim().split('\n')
     const head = rows[0]!.split(',')
-    expect(head.slice(0, 2)).toEqual(['Name', 'Also called'])
+    expect(head.slice(0, 2)).toEqual(['Name', 'Email'])
     expect(head).not.toContain('Notes')
     expect(head.indexOf('Location')).toBe(head.indexOf('Role') - 1)
     // Only the marked row, related records by name.
