@@ -1,10 +1,11 @@
 // SOURCING: SPEC §3.5 & M13 one-file portable memory export and staged restore with explicit principal remapping & collision preview
 import { useMutation } from '@tanstack/react-query'
 import { Download, Lock, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Badge } from '@/components/coss/badge'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Input } from '@/components/coss/input'
+import { hold, peek, useHeld } from '@/components/crm/held-state'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { TheoremError } from '@theoremharness/sdk'
@@ -84,18 +85,45 @@ function ExportReadyCard({ exported }: { exported: ArchiveExportResponse }) {
   )
 }
 
+/** Everything the two halves hold, so a change of width loses none of it. */
+const HELD = {
+  raw: 'archive:export:raw',
+  passphrase: 'archive:export:passphrase',
+  ticket: 'archive:export:ticket',
+  made: 'archive:export:made',
+  file: 'archive:restore:file',
+  latestFile: 'archive:restore:latest',
+  restorePassphrase: 'archive:restore:passphrase',
+  generation: 'archive:restore:generation',
+  confirmed: 'archive:restore:confirmed',
+  preview: 'archive:restore:preview',
+  restored: 'archive:restore:restored',
+}
+
 export function ExportArchiveSection() {
-  const [includeRawPayloads, setIncludeRawPayloads] = useState(false)
-  const [passphrase, setPassphrase] = useState('')
+  const [includeRawPayloads, setIncludeRawPayloads] = useHeld(HELD.raw, false)
+  const [passphrase, setPassphrase] = useHeld(HELD.passphrase, '')
+  const [ticket, setTicket] = useHeld(HELD.ticket, 0)
+  const [made, setMade] = useHeld<ArchiveExportResponse | undefined>(
+    HELD.made,
+    undefined,
+  )
   const exportMut = useMutation({
-    mutationFn: () =>
-      exportMemoryArchive({
+    mutationFn: async (asked: number) => {
+      const answer = await exportMemoryArchive({
         includeRawPayloads,
         ...(passphrase ? { passphrase } : {}),
-      }),
+      })
+      // A file made for other choices is not offered, even one still on its way.
+      if ((peek<number>(HELD.ticket) ?? 0) === asked) hold(HELD.made, answer)
+    },
   })
-  // A file made for other choices is not offered, even one still on its way.
-  const exported = exportMut.data
+  const changed = () => {
+    exportMut.reset()
+    setTicket((n) => n + 1)
+    setMade(undefined)
+  }
+  const exported = made
 
   return (
     <div className="flex flex-col gap-2">
@@ -113,7 +141,7 @@ export function ExportArchiveSection() {
           <Checkbox
             checked={includeRawPayloads}
             onCheckedChange={(v) => {
-              exportMut.reset()
+              changed()
               setIncludeRawPayloads(v === true)
             }}
           />
@@ -127,7 +155,7 @@ export function ExportArchiveSection() {
           className="w-56"
           value={passphrase}
           onChange={(e) => {
-            exportMut.reset()
+            changed()
             setPassphrase(e.target.value)
           }}
         />
@@ -135,7 +163,7 @@ export function ExportArchiveSection() {
           size="sm"
           variant="outline"
           disabled={exportMut.isPending}
-          onClick={() => exportMut.mutate()}
+          onClick={() => exportMut.mutate(ticket)}
         >
           <Lock aria-hidden className="size-3.5" />
           {exportMut.isPending ? 'Exporting…' : 'Export memory'}
@@ -151,31 +179,42 @@ export function ExportArchiveSection() {
   )
 }
 
+interface ArchiveFile {
+  name: string
+  base64: string
+}
+
 /** The chosen archive file, read as the base64 the restore routes take. */
 function useArchiveFile(onChange: () => void) {
-  const [archiveBase64, setArchiveBase64] = useState('')
-  const [fileName, setFileName] = useState('')
+  const [file, setFile] = useHeld<ArchiveFile>(HELD.file, {
+    name: '',
+    base64: '',
+  })
   const [readError, setReadError] = useState<unknown>(null)
-  const latest = useRef(0)
 
-  const chooseFile = async (file: File | undefined) => {
-    latest.current += 1
-    const mine = latest.current
+  const chooseFile = async (chosen: File | undefined) => {
+    const mine = (peek<number>(HELD.latestFile) ?? 0) + 1
+    hold(HELD.latestFile, mine)
     setReadError(null)
-    setArchiveBase64('')
-    setFileName(file?.name ?? '')
+    setFile({ name: chosen?.name ?? '', base64: '' })
     onChange()
-    if (!file) return
+    if (!chosen) return
     try {
-      const read = toBase64(new Uint8Array(await file.arrayBuffer()))
+      const read = toBase64(new Uint8Array(await chosen.arrayBuffer()))
       // A file read slowly is not the one chosen since.
-      if (mine === latest.current) setArchiveBase64(read)
+      if (mine === peek<number>(HELD.latestFile))
+        setFile({ name: chosen.name, base64: read })
     } catch (err) {
-      if (mine === latest.current) setReadError(err)
+      if (mine === peek<number>(HELD.latestFile)) setReadError(err)
     }
   }
 
-  return { archiveBase64, fileName, readError, chooseFile }
+  return {
+    archiveBase64: file.base64,
+    fileName: file.name,
+    readError,
+    chooseFile,
+  }
 }
 
 /** The server's limit, when the archive was over it. */
@@ -189,24 +228,47 @@ function archiveProblem(error: unknown): string {
     : describeError(error)
 }
 
+/** An answer, and the file and passphrase it was asked about. */
+interface Answered<T> {
+  generation: number
+  answer: T
+}
+
+/** Keeps an answer unless the file or passphrase has changed since it was asked. */
+const keep = <T,>(key: string, generation: number, answer: T) => {
+  if ((peek<number>(HELD.generation) ?? 0) === generation)
+    hold(key, { generation, answer })
+}
+
 /** The check and the restore, and only the answers for this file and passphrase. */
 function useArchiveAnswers(generation: number) {
+  const [checked] = useHeld<Answered<ArchivePreviewResponse> | undefined>(
+    HELD.preview,
+    undefined,
+  )
+  const [done] = useHeld<Answered<ArchiveRestoreResponse> | undefined>(
+    HELD.restored,
+    undefined,
+  )
   const previewMut = useMutation({
-    mutationFn: (asked: {
+    mutationFn: async (asked: {
       generation: number
       archiveBase64: string
       passphrase?: string
     }) => {
-      const { generation: _mine, ...body } = asked
-      return previewMemoryArchive(body)
+      const { generation: mine, ...body } = asked
+      const answer = await previewMemoryArchive(body)
+      keep(HELD.preview, mine, answer)
     },
   })
   const restoreMut = useMutation({
-    mutationFn: (asked: { generation: number; stagingId: string }) =>
-      restoreMemoryArchive({
+    mutationFn: async (asked: { generation: number; stagingId: string }) => {
+      const answer = await restoreMemoryArchive({
         stagingId: asked.stagingId,
         confirmPrincipalRemap: true,
-      }),
+      })
+      keep(HELD.restored, asked.generation, answer)
+    },
   })
 
   const current = (asked: { generation: number } | undefined) =>
@@ -215,8 +277,8 @@ function useArchiveAnswers(generation: number) {
     previewMut,
     restoreMut,
     checking: previewMut.isPending && current(previewMut.variables),
-    preview: current(previewMut.variables) ? previewMut.data : undefined,
-    restored: current(restoreMut.variables) ? restoreMut.data : undefined,
+    preview: current(checked) ? checked?.answer : undefined,
+    restored: current(done) ? done?.answer : undefined,
     failed:
       (current(previewMut.variables) ? previewMut.error : null) ??
       (current(restoreMut.variables) ? restoreMut.error : null),
@@ -229,9 +291,9 @@ function useArchiveAnswers(generation: number) {
  * ones shows nowhere.
  */
 function useRestore() {
-  const [generation, setGeneration] = useState(0)
-  const [passphrase, setPassphrase] = useState('')
-  const [confirmed, setConfirmed] = useState('')
+  const [generation, setGeneration] = useHeld(HELD.generation, 0)
+  const [passphrase, setPassphrase] = useHeld(HELD.restorePassphrase, '')
+  const [confirmed, setConfirmed] = useHeld(HELD.confirmed, '')
   const startAgain = () => setGeneration((n) => n + 1)
   const file = useArchiveFile(startAgain)
 

@@ -225,7 +225,15 @@ function ArchiveDialog({
   onClose: () => void
 }) {
   return (
-    <Dialog open={Boolean(open)} onOpenChange={(next) => !next && onClose()}>
+    <Dialog
+      open={Boolean(open)}
+      onOpenChange={(next) => {
+        if (next) return
+        // What is closed is not brought back.
+        releaseUnder('archive:')
+        onClose()
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>

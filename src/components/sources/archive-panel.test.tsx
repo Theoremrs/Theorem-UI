@@ -12,6 +12,7 @@ import {
   mountWithRouter,
   stubTheorem,
 } from '../crm/memory-test-kit'
+import { releaseAll } from '@/components/crm/held-state'
 import { ExportArchiveSection, RestoreArchiveSection } from './archive-panel'
 
 const page = (
@@ -25,6 +26,7 @@ const realClick = HTMLAnchorElement.prototype.click
 beforeAll(() => page.setURL('http://localhost:3000/'))
 afterAll(() => page.setURL('about:blank'))
 afterEach(async () => {
+  releaseAll()
   await cleanup()
   window.fetch = realFetch
   URL.createObjectURL = realCreate
@@ -303,6 +305,30 @@ test('a second file can be previewed while the first is still being checked, and
   await settle()
   expect(container.textContent).toContain('9 claims')
   expect(container.textContent).not.toContain('3 claims')
+})
+
+test('a ready archive and a checked one survive the layout changing under them', async () => {
+  stubTheorem(({ url }) =>
+    url.pathname.endsWith('/archive/export')
+      ? { archiveBase64: BASE64, manifest }
+      : url.pathname.endsWith('/archive/preview')
+        ? staged
+        : undefined,
+  )
+  const wide = await mountWithRouter(() => <ArchiveSections />)
+  await click(buttonNamed(wide.container, 'Export memory')!)
+  await waitFor(() => buttonNamed(wide.container, 'Download archive'))
+  await choose(wide.container, new File([BYTES], 'memory.archive'))
+  await click(buttonNamed(wide.container, 'Preview restore')!)
+  await waitFor(() => wide.container.textContent.includes('Integrity verified'))
+  await click(wide.container.querySelector('[aria-label^="Confirm"]')!)
+  // A change of width draws the panel again from nothing.
+  await cleanup()
+  const narrow = await mountWithRouter(() => <ArchiveSections />)
+  expect(buttonNamed(narrow.container, 'Download archive')).toBeDefined()
+  expect(narrow.container.textContent).toContain('memory.archive')
+  expect(narrow.container.textContent).toContain('Integrity verified')
+  expect(buttonNamed(narrow.container, 'Restore archive')!.disabled).toBe(false)
 })
 
 test('changing the passphrase drops the preview and its confirmation', async () => {
