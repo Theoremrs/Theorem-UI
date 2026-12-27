@@ -21,8 +21,9 @@ import type {
   SourceConnectionView,
   SourceRunEvent,
 } from '@/lib/theorem/memory'
-import { describeLocation, formatStageCounts } from './model'
+import { describeBackups, describeLocation, formatStageCounts } from './model'
 import {
+  useErasure,
   useSourceActions,
   useSourceAdapters,
   useSourceRun,
@@ -31,6 +32,33 @@ import {
 import { SourceMenu } from './source-menu'
 import { SourceStatusTag } from './source-status'
 import { SurvivingRecords } from './surviving-records'
+
+const REMOVAL_WORDS = {
+  running: 'Removal is running.',
+  done: 'Removed.',
+  failed: 'Removal failed.',
+} as const
+
+/** How far a removal has got, as the server has it; nothing when none is known. */
+function Removal({ sourceId }: { sourceId: string }) {
+  const erasure = useErasure(sourceId)
+  if (!erasure) return null
+  const derived = erasure.derivativesCleared
+    ? 'Derived items cleared.'
+    : 'Derived items not yet cleared.'
+  return (
+    <div role="status" className="flex flex-col gap-0.5 text-ink">
+      <span>
+        {REMOVAL_WORDS[erasure.state]}
+        {erasure.attempts > 1 && ` ${erasure.attempts} attempts so far.`}
+      </span>
+      {erasure.error && <span className="text-error-ink">{erasure.error}</span>}
+      <span className="text-ink-muted">
+        {derived} {describeBackups(erasure.pendingBackups)}
+      </span>
+    </div>
+  )
+}
 
 interface Outcome {
   words: string
@@ -214,6 +242,7 @@ function SourceBody({
     <div className="flex flex-col gap-3 px-4 py-4 text-[13px]">
       <h2 className="text-base font-medium text-ink">{label}</h2>
       <SourceRows source={source} />
+      <Removal sourceId={source.id} />
       <SourceErrorList
         errors={source.actionableErrors}
         busy={sync.isPending || control.isPending}

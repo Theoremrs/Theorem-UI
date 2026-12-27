@@ -4,12 +4,14 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import {
   controlSource,
+  getSourceConnection,
   listSourceAdapters,
   listSources,
   observeSourceRun,
   syncSource,
 } from '@/lib/theorem/memory'
 import type {
+  PairedNode,
   SourceConnectionView,
   SourceControlCommand,
   SourceListFilter,
@@ -36,14 +38,13 @@ export const useSources = (filter: SourceListFilter = {}) =>
 export const useSourceAdapters = () =>
   useQuery({
     queryKey: ['theorem', 'memory', 'source-adapters'],
-    queryFn: listSourceAdapters,
+    queryFn: () => listSourceAdapters(),
     retry: false,
   })
 
 export function useSourceActions() {
   const queryClient = useQueryClient()
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
   const sync = useMutation({
     mutationFn: (source: SourceConnectionView) =>
       syncSource(source.id, { expectedGrantRevision: source.grantRevision }),
@@ -72,6 +73,35 @@ export function useSourceActions() {
   return { sync, control, refresh }
 }
 
+/** A source's removal, read when it is opened and again while it runs. */
+export function useErasure(sourceId: string) {
+  const queryClient = useQueryClient()
+  const read = useQuery({
+    // Under the sources' key, so a command that starts a removal reads it again.
+    queryKey: [...SOURCES_KEY, 'connection', sourceId],
+    queryFn: () => getSourceConnection(sourceId),
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.erasure?.state === 'running' ? 2_000 : false,
+  })
+  const state = read.data?.erasure?.state
+  useEffect(() => {
+    if (state === 'done')
+      void queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
+  }, [state, queryClient])
+  return read.data?.erasure
+}
+
+/** The adapters a paired computer's own node answers with, if it does. */
+export function usePairedAdapters(pairing: PairedNode | undefined) {
+  return useQuery({
+    queryKey: ['theorem', 'memory', 'paired-adapters', pairing?.url],
+    queryFn: () => listSourceAdapters(pairing),
+    enabled: Boolean(pairing),
+    retry: false,
+  }).data
+}
+
 /** Follows a source's last run until its records have durable outcomes. */
 export function useSourceRun(sourceId: string, lastRunId?: string) {
   const queryClient = useQueryClient()
@@ -87,8 +117,7 @@ export function useSourceRun(sourceId: string, lastRunId?: string) {
   })
   const completed = run.data?.completed === true
   useEffect(() => {
-    if (completed)
-      void queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
+    if (completed) void queryClient.invalidateQueries({ queryKey: SOURCES_KEY })
   }, [completed, queryClient])
   return run
 }

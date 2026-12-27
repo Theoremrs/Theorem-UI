@@ -296,6 +296,16 @@ function connect(body) {
   return { connection: source, initialRunId: startRun(source.id) }
 }
 
+/** A removal finishes on its fourth read, so a person can watch it move. */
+function connectionView(id) {
+  const source = sourceById(id)
+  const erasure = state.erasures?.get(id)
+  if (!erasure) return source
+  erasure.reads += 1
+  const done = erasure.reads >= 4
+  return { ...source, erasure: { state: done ? 'done' : 'running', attempts: 1, derivativesCleared: done } }
+}
+
 const sourceById = (id) => state.sources.find((item) => item.id === id) ?? refuse(404, 'not_found', 'No such source')
 
 // A run finishes on its third read, so a person can watch it move.
@@ -332,10 +342,12 @@ function control(id, { command, retainAllowedHistory }) {
   source.status = { pause: 'paused', resume: 'active', disconnect: 'disconnected', stop_using: 'stopped', remove_imported_data: 'erasing', retry: 'active' }[command] ?? source.status
   source.grantRevision += 1
   if (command === 'retry') source.actionableErrors = []
+  // Nobody has counted backups, so no count is sent.
+  if (removes) (state.erasures ??= new Map()).set(id, { reads: 0 })
   return {
     connection: source,
     ...(removes
-      ? { erasureScheduled: true, survivingIndependentRecords: ['record:one'], replicaStatus: { localCleared: true, derivativesCleared: false, pendingBackups: 1 } }
+      ? { erasureScheduled: true, survivingIndependentRecords: ['record:one'], replicaStatus: { localCleared: true, derivativesCleared: false } }
       : {}),
   }
 }
@@ -566,6 +578,7 @@ const ROUTES = [
   ['POST', /^\/sources\/preview$/, ({ body }) => preview(body)],
   ['POST', /^\/sources\/connect$/, ({ body }) => connect(body)],
   ['POST', /^\/sources\/([^/]+)\/sync$/, ({ id, body }) => sync(id, body)],
+  ['GET', /^\/sources\/connections\/([^/]+)$/, ({ id }) => connectionView(id)],
   ['POST', /^\/sources\/([^/]+)\/control$/, ({ id, body }) => control(id, body)],
   ['GET', /^\/runs\/([^/]+)\/events$/, ({ id }) => runEvents(id)],
   ['GET', /^\/explain\/([^/]+)$/, ({ id }) => beliefByIssue(id)],

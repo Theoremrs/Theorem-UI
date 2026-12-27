@@ -29,10 +29,12 @@ const CSRF_REFUSALS = new Set(['csrf_token_required', 'csrf_token_refused'])
  * trouble. Any other 403 is an answer: access was refused, and asking twice
  * would not make it granted.
  */
-const memoryMutate = <T,>(run: (headers: MutationHeaders) => Promise<T>) =>
+const memoryMutate = <T>(run: (headers: MutationHeaders) => Promise<T>) =>
   mutate(run, undefined, undefined, (error) => {
     const body = error instanceof TheoremError ? error.body : undefined
-    return CSRF_REFUSALS.has(String((body as { code?: unknown } | undefined)?.code))
+    return CSRF_REFUSALS.has(
+      String((body as { code?: unknown } | undefined)?.code),
+    )
   })
 
 /**
@@ -50,11 +52,11 @@ async function postIdempotent<TReq extends { operationId?: string }, TRes>(
   path: string,
   request: TReq,
 ): Promise<TRes> {
-  const digest = request.operationId ? undefined : `${path}\n${JSON.stringify(request)}`
+  const digest = request.operationId
+    ? undefined
+    : `${path}\n${JSON.stringify(request)}`
   const operationId =
-    request.operationId ??
-    pendingOperations.get(digest!) ??
-    crypto.randomUUID()
+    request.operationId ?? pendingOperations.get(digest!) ?? crypto.randomUUID()
   if (digest) pendingOperations.set(digest, operationId)
   const response = await memoryMutate((headers) =>
     theoremJson<TRes>(path, {
@@ -80,10 +82,9 @@ function postIdempotentRoute<TReq extends { operationId?: string }, TRes>(
   return (request) => postIdempotent<TReq, TRes>(path, request)
 }
 
-function getWithQueryRoute<
-  TParams extends object,
-  TRes,
->(path: string): (params?: TParams) => Promise<TRes> {
+function getWithQueryRoute<TParams extends object, TRes>(
+  path: string,
+): (params?: TParams) => Promise<TRes> {
   return (params) =>
     theoremJson<TRes>(
       withQuery(
@@ -98,7 +99,9 @@ function getByIdRoute<TRes>(
   suffix = '',
 ): (id: string) => Promise<TRes> {
   return (id) =>
-    theoremJson<TRes>(`${MEMORY_API}/${prefix}/${encodeURIComponent(id)}${suffix}`)
+    theoremJson<TRes>(
+      `${MEMORY_API}/${prefix}/${encodeURIComponent(id)}${suffix}`,
+    )
 }
 
 function postByIdIdempotentRoute<TReq extends { operationId?: string }, TRes>(
@@ -188,12 +191,7 @@ export interface SourceConnectRequest {
 }
 
 export type SourceStatus =
-  | 'active'
-  | 'paused'
-  | 'disconnected'
-  | 'stopped'
-  | 'erasing'
-  | 'error'
+  'active' | 'paused' | 'disconnected' | 'stopped' | 'erasing' | 'error'
 
 export interface SourceStageCounts {
   read: number
@@ -310,7 +308,17 @@ export interface SourceControlRequest {
 export interface SourceReplicaStatus {
   localCleared: boolean
   derivativesCleared: boolean
-  pendingBackups: number
+  /** Absent when nobody has counted. */
+  pendingBackups?: number
+}
+
+/** A removal as the server knows it, read from the source (contract, closing part). */
+export interface SourceErasure {
+  state: 'running' | 'done' | 'failed'
+  attempts: number
+  error?: string
+  derivativesCleared: boolean
+  pendingBackups?: number
 }
 
 export interface SourceControlResponse {
@@ -334,17 +342,71 @@ export interface SourceAdaptersResponse {
   adapters: SourceAdapterView[]
 }
 
-export const listSourceAdapters = () =>
-  theoremJson<SourceAdaptersResponse>(`${MEMORY_API}/sources/adapters`)
+/** A paired computer's own server, where it serves these routes. */
+export interface PairedNode {
+  url: string
+  token: string
+}
 
-export const previewSource = postJson<SourcePreviewRequest, SourcePreviewResponse>(
-  `${MEMORY_API}/sources/preview`,
+/** One call to a paired computer: its own token, never this server's session. */
+async function onNode<T>(
+  node: PairedNode,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(`${node.url}${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${node.token}`,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const answer: unknown = await response.json().catch(() => undefined)
+  if (!response.ok)
+    throw new TheoremError({ statusCode: response.status, body: answer })
+  return answer as T
+}
+
+const ADAPTERS = `${MEMORY_API}/sources/adapters`
+const PREVIEW = `${MEMORY_API}/sources/preview`
+const CONNECT = `${MEMORY_API}/sources/connect`
+
+export const listSourceAdapters = (node?: PairedNode) =>
+  node
+    ? onNode<SourceAdaptersResponse>(node, ADAPTERS)
+    : theoremJson<SourceAdaptersResponse>(ADAPTERS)
+
+const previewHere = postJson<SourcePreviewRequest, SourcePreviewResponse>(
+  PREVIEW,
 )
+export const previewSource = (
+  request: SourcePreviewRequest,
+  node?: PairedNode,
+) =>
+  node
+    ? onNode<SourcePreviewResponse>(node, PREVIEW, request)
+    : previewHere(request)
 
-export const connectSource = postIdempotentRoute<
+const connectHere = postIdempotentRoute<
   SourceConnectRequest,
   SourceConnectResponse
->(`${MEMORY_API}/sources/connect`)
+>(CONNECT)
+export const connectSource = (
+  request: SourceConnectRequest,
+  node?: PairedNode,
+) =>
+  node
+    ? onNode<SourceConnectResponse>(node, CONNECT, {
+        operationId: crypto.randomUUID(),
+        ...request,
+      })
+    : connectHere(request)
+
+export const getSourceConnection = getByIdRoute<{ erasure?: SourceErasure }>(
+  'sources/connections',
+)
 
 export const listSources = getWithQueryRoute<
   SourceListFilter,
@@ -387,11 +449,7 @@ export type EpistemicBadge =
   | 'incomplete'
 
 export type ActivityCategory =
-  | 'learned'
-  | 'challenged'
-  | 'corrected'
-  | 'no_longer_applies'
-  | 'used'
+  'learned' | 'challenged' | 'corrected' | 'no_longer_applies' | 'used'
 
 export interface BeliefDates {
   occurredAt?: string
@@ -639,12 +697,14 @@ export interface BeliefHistoryParams {
   knownAt?: string
 }
 
-export const getBeliefHistory = (issueKey: string, params?: BeliefHistoryParams) =>
+export const getBeliefHistory = (
+  issueKey: string,
+  params?: BeliefHistoryParams,
+) =>
   theoremJson<BeliefHistoryResponse>(
-    withQuery(
-      `${MEMORY_API}/beliefs/${encodeURIComponent(issueKey)}/history`,
-      { ...params },
-    ),
+    withQuery(`${MEMORY_API}/beliefs/${encodeURIComponent(issueKey)}/history`, {
+      ...params,
+    }),
   )
 
 export const decideBelief = postByIdIdempotentRoute<
@@ -859,7 +919,9 @@ export function closeIncognitoSession(
       headers: options.csrfToken ? { 'X-CSRF-Token': options.csrfToken } : {},
     })
   }
-  return memoryMutate((headers) => theoremJson(path, { method: 'DELETE', headers }))
+  return memoryMutate((headers) =>
+    theoremJson(path, { method: 'DELETE', headers }),
+  )
 }
 
 export interface DraftDispatchResponse {

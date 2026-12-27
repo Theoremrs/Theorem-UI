@@ -11,6 +11,8 @@ import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
 import { uploadFile } from '@/lib/theorem/imports'
 import { connectSource, previewSource } from '@/lib/theorem/memory'
+import type { PairedNode } from '@/lib/theorem/memory'
+import { usePairedAdapters } from './source-actions'
 import type {
   ProcessingMode,
   SourceAdapterView,
@@ -292,7 +294,10 @@ function useTransport(
   newerExport: NewerExport | undefined,
   localProcessorAvailable: boolean,
 ) {
-  const pairing = useMachinePairing()
+  const paired = useMachinePairing()
+  // Offered only once its own node has answered for the sources it can read.
+  const node = usePairedAdapters(paired)
+  const pairing = node ? paired : undefined
   const [mode, setMode] = useHeld<ProcessingMode>(
     `${key}:mode`,
     initialMode(newerExport, Boolean(pairing)),
@@ -305,11 +310,17 @@ function useTransport(
   const guard = resolveTransportGuard({
     mode,
     hasPairedDevice: Boolean(pairing),
-    localProcessorAvailable,
+    localProcessorAvailable:
+      node && mode === 'paired_device'
+        ? node.localProcessorAvailable
+        : localProcessorAvailable,
     grants,
   })
   return {
     pairing,
+    /** Where this setup's calls go: the paired computer's node, else this one. */
+    node: mode === 'paired_device' ? pairing : undefined,
+    adapters: mode === 'paired_device' ? node?.adapters : undefined,
     mode,
     changeMode: (next: ProcessingMode) => {
       setWaiting(false)
@@ -369,7 +380,10 @@ function useConnect({
   keepUpToDate,
   excluded,
   onConnected,
+  node,
 }: {
+  /** The paired computer the preview was read on, when it was. */
+  node: PairedNode | undefined
   preset: StartingPreset
   /** Null when there is nothing the boundary lets through. */
   preview: SourcePreviewResponse | null
@@ -386,13 +400,16 @@ function useConnect({
       const choice =
         STARTING_CHOICES.find((item) => item.preset === preset) ??
         STARTING_CHOICES[0]!
-      return connectSource({
-        previewId: preview.previewId,
-        grants: { ...grants, purposes: [...choice.defaultPurposes] },
-        keepUpToDate,
-        excludedItems: [...excluded],
-        retention: 'standard',
-      })
+      return connectSource(
+        {
+          previewId: preview.previewId,
+          grants: { ...grants, purposes: [...choice.defaultPurposes] },
+          keepUpToDate,
+          excludedItems: [...excluded],
+          retention: 'standard',
+        },
+        node,
+      )
     },
     onSuccess: onConnected,
   })
@@ -450,6 +467,7 @@ function usePreview({
             ? await uploadIdFor(selection.file!)
             : undefined,
         }),
+        transport.node,
       )
     },
     onSuccess: onPreviewed,
@@ -520,6 +538,7 @@ function useSetupRequests({
   })
 
   const connectMut = useConnect({
+    node: transport.node,
     preset,
     preview: connectGuard.blocked ? null : preview,
     grants: { ...grants, allowRemoteModel },
@@ -785,10 +804,10 @@ export function SourceSetupFlow({
   onConnected: (response: SourceConnectResponse) => void
   onSkip: () => void
 }) {
-  const offered = adaptersForPreset(preset, adapters)
   // What has been filled in is held, so a change of width loses none of it.
   const heldKey = `setup:${newerExport?.accountRef ?? 'new'}`
   const transport = useTransport(heldKey, newerExport, localProcessorAvailable)
+  const offered = adaptersForPreset(preset, transport.adapters ?? adapters)
   const { selection, change, adapter, choose } = useSelection(
     heldKey,
     newerExport,

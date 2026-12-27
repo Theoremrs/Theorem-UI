@@ -32,13 +32,15 @@ export const STARTING_CHOICES: readonly StartingChoiceMeta[] = [
     title: 'Bring my full history',
     permits:
       'Coding and chat archives, files and other sources you pick, each shown with its account, device, dates and where it goes.',
-    leavesOut: 'Anything you do not pick, and anything collected without asking.',
+    leavesOut:
+      'Anything you do not pick, and anything collected without asking.',
     defaultPurposes: ['personal_memory', 'crm_proposals', 'coding_context'],
   },
   {
     preset: 'start_fresh',
     title: 'Start fresh',
-    permits: 'Normal chat with your memory settings. Add history later from Sources.',
+    permits:
+      'Normal chat with your memory settings. Add history later from Sources.',
     leavesOut: 'Your past history.',
     defaultPurposes: ['normal_use'],
   },
@@ -87,9 +89,7 @@ export const DEFAULT_GRANTS: SourceGrants = {
 }
 
 export type TransportRecoveryOption =
-  | 'pair_device'
-  | 'wait_for_local'
-  | 'opt_in_hosted'
+  'pair_device' | 'wait_for_local' | 'opt_in_hosted'
 
 export interface TransportGuardInput {
   mode: ProcessingMode
@@ -117,18 +117,14 @@ const MODE_DISCLOSURE: Record<
   local_only: {
     storage:
       'On this computer. Nothing goes to a Theorem server unless you turn that on.',
-    analysis:
-      'This computer. No outside model is used.',
+    analysis: 'This computer. No outside model is used.',
   },
   paired_device: {
-    storage:
-      'On your paired local device.',
-    analysis:
-      'Your paired local device. It never falls back to the server.',
+    storage: 'On your paired local device.',
+    analysis: 'Your paired local device. It never falls back to the server.',
   },
   hosted_opt_in: {
-    storage:
-      'In your workspace on the server.',
+    storage: 'In your workspace on the server.',
     analysis:
       'Your workspace. An outside model is used only if you allow it below.',
   },
@@ -226,18 +222,19 @@ export interface StageCountDisplay {
   readonly value: number
 }
 
-const STAGE_LABELS: ReadonlyArray<readonly [keyof SourceStageCounts, string]> = [
-  ['read', 'Read'],
-  ['filed', 'Filed'],
-  ['searchable', 'Searchable'],
-  ['hypothesesPending', 'Hypotheses pending'],
-  ['applied', 'Applied'],
-  ['held', 'Held'],
-  ['duplicate', 'Duplicate'],
-  ['excluded', 'Excluded'],
-  ['quarantined', 'Quarantined'],
-  ['failed', 'Failed'],
-]
+const STAGE_LABELS: ReadonlyArray<readonly [keyof SourceStageCounts, string]> =
+  [
+    ['read', 'Read'],
+    ['filed', 'Filed'],
+    ['searchable', 'Searchable'],
+    ['hypothesesPending', 'Hypotheses pending'],
+    ['applied', 'Applied'],
+    ['held', 'Held'],
+    ['duplicate', 'Duplicate'],
+    ['excluded', 'Excluded'],
+    ['quarantined', 'Quarantined'],
+    ['failed', 'Failed'],
+  ]
 
 export function formatStageCounts(
   counts: SourceStageCounts,
@@ -273,15 +270,22 @@ function summarizeControlAction(
 function summarizeReplicaStatus(
   replica: NonNullable<SourceControlResponse['replicaStatus']>,
 ): string {
-  const local = replica.localCleared ? 'Cleared here.' : 'Still being cleared here.'
+  const local = replica.localCleared
+    ? 'Cleared here.'
+    : 'Still being cleared here.'
   const derived = replica.derivativesCleared
     ? 'Derived items cleared.'
     : 'Derived items still being cleared.'
-  const backups =
-    replica.pendingBackups === 1
-      ? '1 backup expires later.'
-      : `${replica.pendingBackups} backups expire later.`
-  return `${local} ${derived} ${backups}`
+  return `${local} ${derived} ${describeBackups(replica.pendingBackups)}`
+}
+
+/** A count nobody has taken is said to be unknown, never zero. */
+export function describeBackups(pending: number | undefined): string {
+  if (pending === undefined)
+    return 'How many backups still hold it is not known.'
+  return pending === 1
+    ? '1 backup expires later.'
+    : `${pending} backups expire later.`
 }
 
 export function describeControlOutcome(

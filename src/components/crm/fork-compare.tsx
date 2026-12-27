@@ -439,7 +439,7 @@ function SourcePicker({
   })
   const adapters = useQuery({
     queryKey: ['theorem', 'memory', 'source-adapters'],
-    queryFn: listSourceAdapters,
+    queryFn: () => listSourceAdapters(),
     retry: false,
   })
   const options = (sources.data ?? []).map((source) => ({
