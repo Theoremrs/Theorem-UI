@@ -13,15 +13,7 @@ const OPERATIONS: Operation[] = [
   'set_preference',
 ]
 
-const HOME = `$q = ""
-root = Stack([search, results, shelves])
-search = SearchField("Search the Index", $q)
-found = Query("items", {q: $q}, {items: [], total: 0})
-results = Section("Recent", [list])
-list = ItemList(found.items, "list", "none", "Nothing matches yet.")
-cols = Query("collections", {}, {collections: []})
-shelves = Section("Collections", [grid])
-grid = CollectionGrid(cols.collections)`
+const HOME = `root = Everything()`
 
 const COLLECTION = `$q = ""
 root = Stack([search, results])
@@ -78,7 +70,7 @@ export const dataModelViewId = (focus?: string) =>
 
 /** Programs that draw tables, diagrams or the work tracker's screens take the view's full width. */
 export const isWideProgram = (program: string) =>
-  /\b(RecordTable|RecordPage|RecordsHome|SuggestedLinks|Review|Sources|Without|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
+  /\b(RecordTable|RecordPage|RecordsHome|SuggestedLinks|Everything|Review|Sources|Without|DataModel|Work(View|List|Board|ViewBar|Inbox|Item|Projects|Project))\(/.test(
     program,
   )
 /**
@@ -86,7 +78,7 @@ export const isWideProgram = (program: string) =>
  * is the whole view: it draws its own header and scrolls inside itself.
  */
 export const isFullBleedProgram = (program: string) =>
-  /^\s*root = (RecordTable|RecordPage|RecordsHome|SuggestedLinks|Review|Sources|Without)\([^\n]*\)\s*$/.test(
+  /^\s*root = (RecordTable|RecordPage|RecordsHome|SuggestedLinks|Everything|Review|Sources|Without)\([^\n]*\)\s*$/.test(
     program,
   )
 export const isDefaultView = (viewId: string) =>
@@ -138,7 +130,6 @@ export function defaultViewFor(
         program: HOME,
         bindings: {
           items: { kind: 'items', query: { sort: 'updated' } },
-          collections: { kind: 'collections' },
         },
       }),
     )

@@ -201,6 +201,7 @@ function ComparisonResults({
       label: 'Change',
       icon: PencilLine,
       width: 260,
+      stays: true,
       cell: ({ item, editable }) =>
         editable && (
           <span className="flex items-center gap-2">
@@ -225,7 +226,7 @@ function ComparisonResults({
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1.5 text-xs">
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-muted">
+        <p className="flex min-w-60 flex-1 items-center gap-1.5 text-ink-muted">
           <AlertTriangle
             aria-hidden
             className="size-3.5 shrink-0 text-ochre-ink"

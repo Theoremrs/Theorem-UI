@@ -128,7 +128,9 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
   // The node canvas has no row above it: its ground runs to the sheet's top edge,
   // and the panel controls stand on it in the corner.
   const onNetworkGround = useOnNetworkGround()
-  const ownTop = inChat || mode === 'notes' || inSpaces
+  // An Index view names itself in its own header, so the tab would say it twice.
+  const inIndex = mode === 'index'
+  const ownTop = inChat || inIndex || mode === 'notes' || inSpaces
   const alone = useSyncExternalStore(
     subscribe(containerApi.onDidLayoutChange),
     () => api.group.panels.length === 1,
@@ -148,9 +150,12 @@ function ThreadPanel({ api, containerApi }: IDockviewPanelProps) {
     >
       {inChat && <ThreadHeader actions={actions} />}
       {inSpaces && !onNetworkGround && <SpacesHeader actions={actions} />}
-      <div className="relative min-h-0 flex-1">
+      <div
+        className="relative min-h-0 flex-1"
+        data-floating-controls={(inIndex && actions) ? '' : undefined}
+      >
         <ModeView docked actions={mode === 'notes' ? actions : undefined} />
-        {onNetworkGround && actions && (
+        {(onNetworkGround || inIndex) && actions && (
           <div
             data-slot="canvas-panel-controls"
             className="absolute end-[calc(var(--canvas-inset-end,0px)+0.5rem)] top-2.5 z-30 h-9"

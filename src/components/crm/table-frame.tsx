@@ -1,7 +1,7 @@
-// SOURCING: the CRM table's own frame (./crm-table: 44 px page header, 40 px view bar, 32 px header row, 36 px rows, 32 px checkbox column, after Twenty's record table), shared so the record table and the Index's other lists (review, sources, try without) are drawn alike. TanStack Table v9 through the app's kit hook (components/data-table/table-hook) holds sorting, the search, hidden columns and marked rows; coss Menu for Filter, Sort and Options; the ported Twenty checkbox. None of Twenty's page code is copied.
+// SOURCING: the CRM table's own frame (./crm-table: 44 px page header, 40 px view bar, 32 px header row, 34 px rows, 32 px checkbox column, after Twenty's record table), shared so the record table and the Index's other lists (review, sources, try without) are drawn alike. TanStack Table v9 through the app's kit hook (components/data-table/table-hook) holds sorting, the search, hidden columns and marked rows; coss Menu for Filter, Sort and Options; the ported Twenty checkbox. None of Twenty's page code is copied.
 import { List, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Menu,
@@ -37,12 +37,12 @@ export function PageHeader({
   return (
     <header
       data-crm-region="page-header"
-      className="flex h-11 shrink-0 items-center gap-2 border-b border-separator px-3"
+      className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-separator px-3 py-1"
     >
       <span className="flex shrink-0 text-ink-muted [&>svg]:size-4">
         {icon}
       </span>
-      <Heading className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+      <Heading className="min-w-32 flex-1 truncate text-sm font-medium text-ink">
         {title}
       </Heading>
       {children}
@@ -63,7 +63,7 @@ export function ViewBar({
   return (
     <div
       data-crm-region="view-bar"
-      className="flex min-h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-separator px-3 text-[13px]"
+      className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-separator px-3 py-1 text-[13px]"
     >
       <List aria-hidden className="size-3.5 shrink-0 text-ink-muted" />
       <span className="shrink-0 font-medium text-ink">{name}</span>
@@ -89,6 +89,11 @@ export interface ListColumn<T> {
   quiet?: boolean
   /** Kept in view at the right edge: where a row is answered or acted on. */
   pinned?: boolean
+  /**
+   * Keeps its own column where the table does not fit, as the first and the
+   * pinned ones do; every other goes on a second line under the first.
+   */
+  stays?: boolean
 }
 
 export interface ListFilter<T> {
@@ -101,7 +106,8 @@ export interface ListGroup<T> {
   rows: readonly T[]
 }
 
-const CELL = 'h-9 border-s border-separator px-2 py-1 align-middle text-ink'
+const CELL =
+  'h-[34px] border-s border-separator px-2 py-0.5 align-middle text-ink'
 const HEAD =
   'h-8 border-s border-separator bg-background px-2 text-start font-medium text-ink-muted'
 /** A click on something that does its own thing does not also open the row. */
@@ -353,7 +359,7 @@ function MarkOne({
   marking: Marking
 }) {
   return (
-    <td className="h-9 text-center align-middle">
+    <td className="h-[34px] text-center align-middle">
       <Checkbox
         aria-label={`Select ${label}`}
         checked={marking.selected.has(id)}
@@ -375,6 +381,8 @@ interface Drawing<T> {
   openId: string | undefined
   onOpen: ((row: T) => void) | undefined
   marking: Marking | undefined
+  /** Columns written under the first, where the table does not fit. */
+  folded: readonly ListColumn<T>[]
 }
 
 function Cell<T>({
@@ -394,6 +402,33 @@ function Cell<T>({
   return <td className={cn(className, pinned)}>{column.cell(row)}</td>
 }
 
+/** The first cell of a narrow table: its own value, then everything folded in. */
+function Folded<T>({
+  main,
+  folded,
+  row,
+}: {
+  main: ListColumn<T>
+  folded: readonly ListColumn<T>[]
+  row: T
+}) {
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-0.5 py-1">
+      {main.cell(row)}
+      {folded.length > 0 && (
+        <span className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted">
+          {folded.map((column) => (
+            <span key={column.key} className="min-w-0 max-w-full">
+              <span className="sr-only">{column.label}: </span>
+              {column.cell(row)}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
   const { columns, rowId, rowLabel, openId, onOpen, marking } = drawing
   const id = rowId(row)
@@ -411,15 +446,21 @@ function Row<T>({ row, drawing }: { row: T; drawing: Drawing<T> }) {
       )}
     >
       {marking && <MarkOne id={id} label={rowLabel(row)} marking={marking} />}
-      {columns.map((column, at) => (
-        <Cell
-          key={column.key}
-          column={column}
-          row={row}
-          lit={lit}
-          className={cn(CELL, edge(at, marking))}
-        />
-      ))}
+      {columns.map((column, at) =>
+        at === 0 && drawing.folded.length > 0 ? (
+          <td key={column.key} className={cn(CELL, edge(at, marking))}>
+            <Folded main={column} folded={drawing.folded} row={row} />
+          </td>
+        ) : (
+          <Cell
+            key={column.key}
+            column={column}
+            row={row}
+            lit={lit}
+            className={cn(CELL, edge(at, marking))}
+          />
+        ),
+      )}
     </tr>
   )
 }
@@ -463,6 +504,49 @@ function Bodies<T>({
   })
 }
 
+const widthOf = <T,>(
+  columns: readonly ListColumn<T>[],
+  marking: Marking | undefined,
+) => columns.reduce((sum, column) => sum + column.width, 0) + (marking ? 32 : 0)
+
+/** The widest a kept column is once the table has had to fold. */
+const NARROW_COLUMN = 110
+
+const narrowWidth = <T,>(column: ListColumn<T>, at: number) =>
+  at === 0 ? undefined : Math.min(column.width, NARROW_COLUMN)
+
+/** The width the table has to be drawn in; unknown until it is on screen. */
+function usePaneWidth() {
+  const [node, setNode] = useState<HTMLElement | null>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    if (!node) return
+    const read = () => setWidth(node.clientWidth)
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(read)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node])
+  return [setNode, width] as const
+}
+
+/** The columns drawn and those folded under the first, for the width there is. */
+function fold<T>(
+  columns: readonly ListColumn<T>[],
+  marking: Marking | undefined,
+  pane: number,
+) {
+  if (!pane || pane >= widthOf(columns, marking))
+    return { columns, folded: [] }
+  const keeps = (column: ListColumn<T>, at: number) =>
+    at === 0 || column.pinned || column.stays
+  return {
+    columns: columns.filter(keeps),
+    folded: columns.filter((column, at) => !keeps(column, at)),
+  }
+}
+
 function Grid<T>({
   label,
   rows,
@@ -477,18 +561,23 @@ function Grid<T>({
   drawing: Drawing<T>
 }) {
   const { columns, marking } = drawing
-  const width =
-    columns.reduce((sum, column) => sum + column.width, 0) + (marking ? 32 : 0)
+  const folded = drawing.folded.length > 0
   return (
     <table
       aria-label={label}
       className="w-full table-fixed border-collapse"
-      style={{ minWidth: width }}
+      style={{ minWidth: folded ? undefined : widthOf(columns, marking) }}
     >
       <colgroup>
         {marking && <col style={{ width: 32 }} />}
-        {columns.map((column) => (
-          <col key={column.key} style={{ width: column.width }} />
+        {columns.map((column, at) => (
+          <col
+            key={column.key}
+            // Folded, the first takes what the others leave.
+            style={{
+              width: folded ? narrowWidth(column, at) : column.width,
+            }}
+          />
         ))}
       </colgroup>
       <thead className="sticky top-0 z-10">
@@ -611,6 +700,7 @@ export function ListTable<T>({
   actions,
   options,
   empty,
+  search,
 }: {
   /** The plural the view is of: "sources". */
   label: string
@@ -631,22 +721,31 @@ export function ListTable<T>({
   options?: ReactNode
   /** Said under the view bar when there are no rows to draw. */
   empty?: ReactNode
+  /** Rows searched by their source: what is typed goes there, not to a filter here. */
+  search?: { text: string; onText: (next: string) => void }
 }) {
   const [filter, setFilter] = useState(0)
-  const [text, setText] = useState('')
+  const [typed, setTyped] = useState('')
+  const text = search?.text ?? typed
   const chosen = filters?.[filter]
   const { total, kept } = useKept(rows, groups, chosen?.keeps)
-  const table = useListModel(columns, rowId, kept, text)
+  const table = useListModel(columns, rowId, kept, search ? '' : typed)
   const hidden = table.state.columnVisibility
   const sort: Sorting = table.state.sorting[0]
   const drawn = table.getRowModel().rows.map((row) => row.original as T)
+  const [paneRef, pane] = usePaneWidth()
+  const marking = markingOf(selected, onSelectedChange)
   const drawing: Drawing<T> = {
-    columns: columns.filter((column) => hidden[column.key] !== false),
+    ...fold(
+      columns.filter((column) => hidden[column.key] !== false),
+      marking,
+      pane,
+    ),
     rowId,
     rowLabel,
     openId,
     onOpen,
-    marking: markingOf(selected, onSelectedChange),
+    marking,
   }
 
   return (
@@ -657,7 +756,7 @@ export function ListTable<T>({
       >
         <span className="min-w-2 flex-1" />
         {actions}
-        <SearchBox label={label} text={text} onText={setText} />
+        <SearchBox label={label} text={text} onText={search?.onText ?? setTyped} />
         {filters && (
           <FilterMenu
             labels={filters.map((item) => item.label)}
@@ -679,7 +778,7 @@ export function ListTable<T>({
         </OptionsMenu>
       </ViewBar>
 
-      <div className="min-h-0 flex-1 overflow-auto text-[13px]">
+      <div ref={paneRef} className="min-h-0 flex-1 overflow-auto text-[13px]">
         <Rows
           label={label}
           total={total}

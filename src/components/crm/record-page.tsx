@@ -27,7 +27,6 @@ import {
   PropertyList,
   ReadOnlyNote,
   RecordHeading,
-  RevisionLine,
   SelfControl,
   UnsavedEdits,
   crmErrorText,
@@ -129,7 +128,7 @@ function LoadedRecord({
     >
       <header
         data-crm-region="page-header"
-        className="flex h-11 shrink-0 items-center gap-2 border-b border-separator ps-2 pe-3"
+        className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-separator py-1 ps-2 pe-3"
       >
         <Button size="xs" variant="ghost" onClick={() => void openType(type)}>
           <ChevronLeft aria-hidden />
@@ -137,19 +136,17 @@ function LoadedRecord({
           {type.label_plural}
         </Button>
         <span className="flex-1" />
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() =>
-            openSources(
-              // Sources narrows by person; any other record shows them all.
-              builtInName(type) === 'person' ? `person:${record.id}` : undefined,
-            )
-          }
-        >
-          <FolderInput aria-hidden />
-          Sources
-        </Button>
+        {/* Sources narrows by person; for any other record it would only repeat the sidebar. */}
+        {builtInName(type) === 'person' && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => openSources(`person:${record.id}`)}
+          >
+            <FolderInput aria-hidden />
+            <span className="max-sm:sr-only">Their sources</span>
+          </Button>
+        )}
         <AskTheoremButton type={type} record={record} />
         <RecordMenu
           type={type}
@@ -178,7 +175,6 @@ function LoadedRecord({
               writable={writable}
               size="page"
             />
-            <RevisionLine record={record} />
             {!writable && <ReadOnlyNote type={type} />}
           </div>
           <UnsavedEdits

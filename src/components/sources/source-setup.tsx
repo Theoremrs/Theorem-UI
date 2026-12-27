@@ -604,6 +604,17 @@ function BringStep({
       help="Choose what Theorem may learn from."
       later={[STEPS.place, STEPS.read]}
       onSkip={onSkip}
+      actions={
+        preset !== 'start_fresh' && (
+          <Button
+            size="sm"
+            disabled={!offered.some((adapter) => adapter.available)}
+            onClick={onNext}
+          >
+            Next
+          </Button>
+        )
+      }
     >
       <StartingChoices selected={preset} onSelect={onPreset} />
       {preset === 'start_fresh' ? (
@@ -629,14 +640,6 @@ function BringStep({
               computer, or choose your full history and upload an export.
             </p>
           )}
-          <Button
-            size="sm"
-            className="self-center"
-            disabled={!offered.some((adapter) => adapter.available)}
-            onClick={onNext}
-          >
-            Next
-          </Button>
         </>
       )}
     </OnboardingCard>
@@ -662,6 +665,16 @@ function PlaceStep({
       help="Nothing has been read or sent yet."
       later={[STEPS.read]}
       onSkip={onSkip}
+      actions={
+        <>
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            Back
+          </Button>
+          <Button size="sm" disabled={transport.guard.blocked} onClick={onNext}>
+            Next
+          </Button>
+        </>
+      }
     >
       <TransportDisclosure
         mode={transport.mode}
@@ -685,14 +698,6 @@ function PlaceStep({
           Check “Allow server storage” above to opt into hosted ingestion.
         </p>
       )}
-      <div className="flex justify-center gap-2">
-        <Button size="sm" variant="ghost" onClick={onBack}>
-          Back
-        </Button>
-        <Button size="sm" disabled={transport.guard.blocked} onClick={onNext}>
-          Next
-        </Button>
-      </div>
     </OnboardingCard>
   )
 }
@@ -771,6 +776,23 @@ export function SourceSetupFlow({
       {...STEPS.read}
       help="Preview it first, and leave out what should not be read."
       onSkip={onSkip}
+      actions={
+        <>
+          {/* Changing where it is read means previewing again. */}
+          <Button size="sm" variant="ghost" onClick={() => setStep('place')}>
+            Back
+          </Button>
+          {!requests.preview && (
+            <Button
+              size="sm"
+              disabled={!requests.canPreview}
+              onClick={() => requests.previewMut.mutate()}
+            >
+              {requests.previewMut.isPending ? 'Previewing…' : 'Preview source'}
+            </Button>
+          )}
+        </>
+      }
     >
       {!requests.preview && (
         <SelectionFields
@@ -781,21 +803,6 @@ export function SourceSetupFlow({
         />
       )}
       <PreviewedSource requests={requests} adapters={adapters} />
-      <div className="flex justify-center gap-2">
-        {/* Changing where it is read means previewing again. */}
-        <Button size="sm" variant="ghost" onClick={() => setStep('place')}>
-          Back
-        </Button>
-        {!requests.preview && (
-          <Button
-            size="sm"
-            disabled={!requests.canPreview}
-            onClick={() => requests.previewMut.mutate()}
-          >
-            {requests.previewMut.isPending ? 'Previewing…' : 'Preview source'}
-          </Button>
-        )}
-      </div>
     </OnboardingCard>
   )
 }

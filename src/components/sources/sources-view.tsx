@@ -270,7 +270,7 @@ function useColumns(
       key: 'source',
       label: 'Source',
       icon: Plug,
-      width: 190,
+      width: 160,
       text: nameOf,
       sort: nameOf,
       cell: (source) => (
@@ -287,7 +287,7 @@ function useColumns(
       key: 'account',
       label: 'Account',
       icon: AtSign,
-      width: 160,
+      width: 170,
       sort: (s) => s.accountRef,
       cell: (s) => <Tag tone="neutral">{s.accountRef}</Tag>,
     },
@@ -295,7 +295,8 @@ function useColumns(
       key: 'state',
       label: 'State',
       icon: CircleDot,
-      width: 200,
+      width: 150,
+      stays: true,
       sort: (s) => s.status,
       cell: (s) => (
         <span className="flex items-center gap-1.5">
@@ -313,7 +314,7 @@ function useColumns(
       key: 'checked',
       label: 'Last checked',
       icon: Calendar,
-      width: 130,
+      width: 105,
       sort: (s) => s.lastSuccessAt ?? '',
       cell: (s) => (
         <span className="text-ink-muted tabular-nums">
@@ -325,7 +326,7 @@ function useColumns(
       key: 'next',
       label: 'Next check',
       icon: Calendar,
-      width: 130,
+      width: 100,
       sort: (s) => s.nextCheckAt ?? '',
       cell: (s) => (
         <span className="text-ink-muted tabular-nums">
@@ -337,7 +338,7 @@ function useColumns(
       key: 'location',
       label: 'Read on',
       icon: Cpu,
-      width: 150,
+      width: 120,
       sort: (s) => s.processingLocation,
       cell: (s) => (
         <span className="truncate text-ink-muted">
@@ -349,7 +350,7 @@ function useColumns(
       key: 'covers',
       label: 'Covers',
       icon: Calendar,
-      width: 210,
+      width: 180,
       sort: (s) => s.coveredIntervals.at(-1)?.end ?? '',
       cell: (s) => (
         <span className="truncate text-ink-muted tabular-nums">
@@ -361,7 +362,7 @@ function useColumns(
       key: 'filed',
       label: 'Filed',
       icon: Inbox,
-      width: 80,
+      width: 55,
       sort: (s) => s.counts.filed,
       cell: (s) => number(s.counts.filed),
     },
@@ -369,7 +370,7 @@ function useColumns(
       key: 'held',
       label: 'Held',
       icon: PauseCircle,
-      width: 80,
+      width: 55,
       sort: (s) => s.counts.held,
       cell: (s) => number(s.counts.held),
     },
@@ -377,7 +378,7 @@ function useColumns(
       key: 'actions',
       label: 'Actions',
       icon: Zap,
-      width: 48,
+      width: 44,
       quiet: true,
       pinned: true,
       cell: (source) => (

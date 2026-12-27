@@ -26,12 +26,12 @@ import type { CrmRecord, RecordChange } from './api'
 import {
   ACTIVITY_CATEGORY_LABELS,
   filterAndGroupActivity,
-  formatBeliefValue,
+  describeMove,
   formatDay,
 } from './belief-model'
 import { openOnReceipt, predicateWords } from './belief-panel'
 import { useCrmScope } from './context'
-import { actorName, changeLines, revisionStep } from './model'
+import { actorName, changeLines } from './model'
 import { useMemoryNavigate } from './navigation'
 import { originText, parseEvidence } from './proposal'
 import { useRecordChanges } from './queries'
@@ -124,7 +124,6 @@ function ChangeItem({
   change: RecordChange
   type: ObjectType
 }) {
-  const step = revisionStep(change)
   return (
     <li className={ITEM}>
       <div className="min-w-0 flex-1">
@@ -133,7 +132,6 @@ function ChangeItem({
           <time dateTime={new Date(change.atMs).toISOString()}>
             {WHEN.format(change.atMs)}
           </time>
-          {step && ` · ${step}`}
         </p>
       </div>
     </li>
@@ -177,8 +175,7 @@ function ActivityItem({
         )}
         {changed && (
           <p className="text-xs text-ink-muted">
-            {formatBeliefValue(entry.priorValue)} →{' '}
-            {formatBeliefValue(entry.nextValue)}
+            {describeMove(entry.priorValue, entry.nextValue)}
           </p>
         )}
         <p className="text-xs leading-5 text-ink-muted tabular-nums">

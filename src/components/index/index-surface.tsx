@@ -1,4 +1,5 @@
 // SOURCING: TooltipIconButton, ./view-renderer (OpenUI) for the open view, ./proposals, ./view-editor and ./inspector, @tanstack/react-query hooks in ./queries. On the desktop Index mode is a page (src/components/pages/mode-page.tsx) built from these columns as modules; the phone keeps them here, the inspector over the view.
+import { Shapes } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Icon } from '@/components/icons'
@@ -11,6 +12,7 @@ import { scopeKey } from './contract'
 import type { IndexView, ViewOrigin, ViewRevision } from './contract'
 import { CrmRecordInspector } from '@/components/crm/index-views'
 import { memoryPanel } from '@/components/crm/memory-panel'
+import { PageHeader } from '@/components/crm/table-frame'
 import {
   objectTypeByName,
   parseRecordItemId,
@@ -219,75 +221,101 @@ function ViewHeader({
   const builtIn = view.origin === 'default'
   const error = pin.error ?? archive.error
 
+  const title = isWorkView(view.viewId) ? (
+    <WorkScreenTitle viewId={view.viewId} fallback={revision.title} />
+  ) : (
+    revision.title
+  )
+  const editor = dialog === 'edit' && (
+    <ViewEditor
+      view={view}
+      revision={revision}
+      onClose={() => setDialog(undefined)}
+      onSaved={(saved) => {
+        setDialog(undefined)
+        onSaved(saved)
+      }}
+    />
+  )
+
+  // A built-in view is headed like every other Index view: its name, and the
+  // one way to make it a view of one's own.
+  if (builtIn)
+    return (
+      <>
+        <PageHeader icon={<Shapes aria-hidden />} title={title}>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="Customize"
+            onClick={() => setDialog('edit')}
+          >
+            <Icon.Edit className="size-4" />
+          </Button>
+        </PageHeader>
+        {editor}
+      </>
+    )
+
   return (
     <header className="flex flex-col gap-1 pb-5">
       <div className="flex items-center gap-2">
         <h1 className="min-w-0 flex-1 truncate font-heading text-[22px] font-medium">
-          {isWorkView(view.viewId) ? (
-            <WorkScreenTitle viewId={view.viewId} fallback={revision.title} />
-          ) : (
-            revision.title
-          )}
+          {title}
         </h1>
         <span className="flex shrink-0 items-center">
-          {!builtIn && (
-            <TooltipIconButton
-              tooltip={view.pinned ? 'Unpin' : 'Pin this view'}
-              aria-pressed={view.pinned}
-              className={cn('size-8 p-2', !view.pinned && 'text-ink-faint')}
-              disabled={pin.isPending}
-              onClick={() =>
-                pin.mutate({ viewId: view.viewId, pinned: !view.pinned })
-              }
-            >
-              <Icon.Pin className="size-4" />
-            </TooltipIconButton>
-          )}
-          {!builtIn && (
-            <TooltipIconButton
-              tooltip="History"
-              className="size-8 p-2"
-              onClick={() => setDialog('history')}
-            >
-              <Icon.History className="size-4" />
-            </TooltipIconButton>
-          )}
           <TooltipIconButton
-            tooltip={builtIn ? 'Customize' : 'Edit'}
+            tooltip={view.pinned ? 'Unpin' : 'Pin this view'}
+            aria-pressed={view.pinned}
+            className={cn('size-8 p-2', !view.pinned && 'text-ink-faint')}
+            disabled={pin.isPending}
+            onClick={() =>
+              pin.mutate({ viewId: view.viewId, pinned: !view.pinned })
+            }
+          >
+            <Icon.Pin className="size-4" />
+          </TooltipIconButton>
+          <TooltipIconButton
+            tooltip="History"
+            className="size-8 p-2"
+            onClick={() => setDialog('history')}
+          >
+            <Icon.History className="size-4" />
+          </TooltipIconButton>
+          <TooltipIconButton
+            tooltip="Edit"
             className="size-8 p-2"
             onClick={() => setDialog('edit')}
           >
             <Icon.Edit className="size-4" />
           </TooltipIconButton>
-          {!builtIn && (
-            <TooltipIconButton
-              tooltip={view.archived ? 'Unarchive' : 'Archive'}
-              className="size-8 p-2"
-              disabled={archive.isPending}
-              onClick={() =>
-                archive.mutate(
-                  { viewId: view.viewId, archived: !view.archived },
-                  {
-                    onSuccess: (next) => {
-                      if (!next.archived) return
-                      onArchived()
-                      if (view.scope.kind === 'collection')
-                        navigate.openCollection(view.scope.collectionId)
-                      else navigate.openHome()
-                    },
+          <TooltipIconButton
+            tooltip={view.archived ? 'Unarchive' : 'Archive'}
+            className="size-8 p-2"
+            disabled={archive.isPending}
+            onClick={() =>
+              archive.mutate(
+                { viewId: view.viewId, archived: !view.archived },
+                {
+                  onSuccess: (next) => {
+                    if (!next.archived) return
+                    onArchived()
+                    if (view.scope.kind === 'collection')
+                      navigate.openCollection(view.scope.collectionId)
+                    else navigate.openHome()
                   },
-                )
-              }
-            >
-              <Icon.Archive className="size-4" />
-            </TooltipIconButton>
-          )}
+                },
+              )
+            }
+          >
+            <Icon.Archive className="size-4" />
+          </TooltipIconButton>
         </span>
       </div>
       <p className="text-sm text-ink-muted">{revision.purpose}</p>
       <p className="text-xs text-ink-faint">
         {ORIGIN_TEXT[view.origin]}
-        {!builtIn && ` · revision ${revision.revision}`}
+        {` · revision ${revision.revision}`}
         {view.pinned && ' · pinned'}
         {view.archived && ' · archived'}
       </p>
@@ -296,17 +324,7 @@ function ViewHeader({
           {describeError(error)}
         </p>
       )}
-      {dialog === 'edit' && (
-        <ViewEditor
-          view={view}
-          revision={revision}
-          onClose={() => setDialog(undefined)}
-          onSaved={(saved) => {
-            setDialog(undefined)
-            onSaved(saved)
-          }}
-        />
-      )}
+      {editor}
       {dialog === 'history' && (
         <ViewHistory
           view={view}
@@ -403,6 +421,7 @@ export function ViewColumn() {
   // A built-in record view draws its own title. Every other view keeps the
   // header: a saved one for Edit, History, Pin and Archive, a built-in one
   // for Customize, the only way to make it a saved view of one's own.
+  const builtInHeader = open.view.origin === 'default'
   const header = !drawsOwnHeader(open.view) && (
     // Keyed so an editor's draft never carries over to another view.
     <ViewHeader
@@ -442,8 +461,9 @@ export function ViewColumn() {
   if (isFullBleedProgram(revision.program))
     return (
       <div className="flex h-full min-h-0 flex-col">
+        {builtInHeader && header}
         <div className="shrink-0 px-3 empty:hidden [&>*]:mt-3 [&>*]:mb-0">
-          {header}
+          {!builtInHeader && header}
           {notices}
           {newerNotice}
         </div>
@@ -460,13 +480,14 @@ export function ViewColumn() {
 
   return (
     <div className="h-full overflow-y-auto">
+      {builtInHeader && header}
       <div
         className={cn(
           'mx-auto flex w-full flex-col px-6 py-6',
           isWideProgram(revision.program) ? 'max-w-none' : 'max-w-4xl',
         )}
       >
-        {header}
+        {!builtInHeader && header}
         {notices}
         {newerNotice}
         <ViewRenderer definition={revision} host={host} actions={actions} />

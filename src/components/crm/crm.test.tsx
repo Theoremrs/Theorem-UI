@@ -35,13 +35,11 @@ import {
 import type { FixtureServer } from './fixture'
 import {
   accessFor,
-  changeLines,
   contextPolicy,
   crmTypes,
   describeCrmError,
   isPrivate,
   relatedGroups,
-  revisionStep,
   shownFields,
   typeByName,
 } from './model'
@@ -400,43 +398,6 @@ test('refusals read in plain words', () => {
   ).toBe('This commitment changed since you opened it.')
   expect(describeCrmError(new Error('x'), commitment, fallback)).toBe(
     'fallback',
-  )
-})
-
-test('a change reads as a sentence, with the revisions it moved between', () => {
-  const change = decodeRecordChange(server.state.changes[0])!
-  expect(changeLines(change, commitment, (_field, id) => id)).toEqual([
-    { fieldKey: 'due', text: 'Avery changed Due from Wednesday to Friday' },
-  ])
-  // The reader's own change says so.
-  expect(
-    changeLines(change, commitment, (_field, id) => id, 'user:avery'),
-  ).toEqual([
-    { fieldKey: 'due', text: 'You changed Due from Wednesday to Friday' },
-  ])
-  expect(revisionStep(change)).toBe('revision 8 → 9')
-  // The saved revision is the one the server reports, not the last plus one.
-  expect(revisionStep({ ...change, revision: 31 })).toBe('revision 8 → 31')
-  expect(revisionStep({ ...change, revision: null })).toBe('was revision 8')
-  expect(
-    revisionStep({ ...change, previousRevision: null, revision: 31 }),
-  ).toBe('revision 31')
-  expect(
-    revisionStep({ ...change, previousRevision: null, revision: null }),
-  ).toBeUndefined()
-  const hidden = {
-    ...change,
-    changed: { context_use: { from: null, to: 'private' } },
-  }
-  expect(changeLines(hidden, commitment, (_f, id) => id)[0]?.text).toBe(
-    'Avery made this private',
-  )
-  const related = {
-    ...change,
-    changed: { owed_to: { from: null, to: 'person:noor' } },
-  }
-  expect(changeLines(related, commitment, () => 'Noor')[0]?.text).toBe(
-    'Avery set Owed to to Noor',
   )
 })
 

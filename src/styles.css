@@ -4297,3 +4297,8 @@
   ) {
   letter-spacing: var(--sidebar-text-sm-tracking);
 }
+
+/* The dock's controls float over an Index view's header, which keeps clear of them. */
+[data-floating-controls] [data-crm-region='page-header'] {
+  padding-inline-end: 2.75rem;
+}

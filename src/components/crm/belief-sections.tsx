@@ -12,7 +12,7 @@ import type {
   BeliefJustification,
   BeliefUse,
 } from '@/lib/theorem/memory'
-import { extractBeliefDates, formatBeliefValue, formatDay } from './belief-model'
+import { describeMove, extractBeliefDates, formatDay } from './belief-model'
 import { EpistemicStatusBadge } from './belief-status'
 import { DocumentLink } from './made-links'
 import { DetailsRow } from './twenty/details-row'
@@ -166,8 +166,7 @@ function ReceiptLine({
       <span className="font-medium text-ink">{receipt.summary}</span>
       {changed && (
         <span className="text-ink-muted">
-          {formatBeliefValue(receipt.priorValue)} →{' '}
-          {formatBeliefValue(receipt.nextValue)}
+          {describeMove(receipt.priorValue, receipt.nextValue)}
         </span>
       )}
       <span className="text-[11px] text-ink-faint tabular-nums">

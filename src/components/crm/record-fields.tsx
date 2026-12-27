@@ -767,15 +767,6 @@ export function DeleteDialog({
 
 // Header pieces
 
-/** "Saved revision 7": the revision an edit made now would name. */
-export function RevisionLine({ record }: { record: CrmRecord }) {
-  return (
-    <p className="text-xs text-ink-muted tabular-nums">
-      Saved revision {record.version}
-    </p>
-  )
-}
-
 /** A record's mark and editable name, as the preview and the page head it. */
 export function RecordHeading({
   type,

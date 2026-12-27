@@ -167,16 +167,14 @@ function ModelsOff() {
   )
 }
 
-/** Mounted inside ComposerContext so Incognito boundary disclosure & active Fork pill stay visible before sending. */
+/** Mounted inside ComposerContext so a conflict and the active fork stay visible before sending. */
 export function ComposerMemoryControls() {
   const threadKey = useAuiState(
     (s) => s.threadListItem.remoteId ?? s.threadListItem.id,
   )
-  const incognito = useIncognitoMode((s) => s.byThread[threadKey] === true)
   return (
     <div className="flex flex-wrap items-start gap-2 px-1 pb-1 empty:hidden">
       <IncognitoConflictNotice threadKey={threadKey} />
-      {incognito && <IncognitoDisclosure />}
       <ActiveForkPill threadKey={threadKey} />
       <ModelsDisabledPill />
     </div>
@@ -191,7 +189,7 @@ export function ComposerIncognitoButton() {
   return <IncognitoToggle threadKey={threadKey} />
 }
 
-/** Mounted inside ThreadHeader so active Incognito & Fork states stay visible at the top of the conversation. */
+/** Mounted with the thread header: ends the Incognito session of a thread that is left. */
 export function ThreadHeaderMemoryControls({
   threadKey,
 }: {
@@ -204,10 +202,6 @@ export function ThreadHeaderMemoryControls({
     void endIncognito(left.current).catch(() => undefined)
     left.current = threadKey
   }, [threadKey])
-  return (
-    <div className="flex items-center gap-1.5 ps-2">
-      <ActiveForkPill threadKey={threadKey} />
-      <ModelsDisabledPill />
-    </div>
-  )
+  // What is active is said once, beside the send control.
+  return null
 }

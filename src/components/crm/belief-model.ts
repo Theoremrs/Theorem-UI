@@ -332,6 +332,12 @@ export function formatBeliefValue(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
+/** A change of value; one set for the first time is just the value. */
+export const describeMove = (from: unknown, to: unknown) =>
+  from === null || from === undefined
+    ? formatBeliefValue(to)
+    : `${formatBeliefValue(from)} → ${formatBeliefValue(to)}`
+
 /** The answer to a refused decision, in words a person would use. */
 export function describeDecisionError(error: unknown): string {
   const status = error instanceof TheoremError ? error.statusCode : undefined

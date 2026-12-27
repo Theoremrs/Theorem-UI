@@ -17,7 +17,6 @@ import {
   PropertyList,
   ReadOnlyNote,
   RecordHeading,
-  RevisionLine,
   SelfControl,
   UnsavedEdits,
 } from './record-fields'
@@ -118,7 +117,6 @@ export function RecordPreview({
             writable={writable}
             size="preview"
           />
-          <RevisionLine record={record} />
           {!writable && <ReadOnlyNote type={type} />}
         </div>
 

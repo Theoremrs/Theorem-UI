@@ -22,21 +22,24 @@ export function OnboardingCard({
   help,
   later = [],
   onSkip,
+  actions,
   children,
 }: Step & {
   help: string
   /** The steps still to come, nearest first. */
   later?: readonly Step[]
   onSkip?: () => void
+  /** What moves the step on, at the right of its header. */
+  actions?: ReactNode
   children: ReactNode
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col items-center px-4 py-8">
+    <div className="mx-auto flex w-full max-w-xl flex-col items-center px-3 py-3 sm:py-8">
       {[...later].reverse().map((step, at) => (
         <div
           key={step.title}
           aria-hidden
-          className="-mb-2 flex h-11 items-start justify-center gap-2 rounded-t-lg border border-b-0 border-separator bg-raised pt-2.5 text-xs text-ink-muted"
+          className="-mb-2 flex h-9 items-start justify-center gap-2 rounded-t-lg border border-b-0 border-separator bg-raised pt-1.5 text-xs text-ink-muted"
           style={{ width: `${92 - (later.length - 1 - at) * 8}%` }}
         >
           <step.icon className="size-3.5" />
@@ -45,14 +48,17 @@ export function OnboardingCard({
       ))}
       <section
         aria-label={title}
-        className="relative flex w-full flex-col rounded-lg border border-separator bg-background shadow-sm"
+        className="relative flex w-full flex-col rounded-xl border border-separator bg-background shadow-sm"
       >
-        <div className="flex flex-col items-center gap-1 border-b border-separator px-5 py-5 text-center">
-          <Icon aria-hidden className="size-5 text-ink-muted" />
-          <h2 className="text-base font-medium text-ink">{title}</h2>
-          <p className="text-[13px] text-ink-muted">{help}</p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-separator px-4 py-3">
+          <Icon aria-hidden className="size-4 shrink-0 text-ink-muted" />
+          <h2 className="min-w-32 flex-1 text-base font-medium text-ink">
+            {title}
+          </h2>
+          {actions}
+          <p className="w-full text-[13px] text-ink-muted">{help}</p>
         </div>
-        <div className="flex flex-col gap-3 p-5">{children}</div>
+        <div className="flex flex-col gap-2 p-3">{children}</div>
       </section>
       {onSkip && (
         <Button size="xs" variant="ghost" className="mt-2" onClick={onSkip}>

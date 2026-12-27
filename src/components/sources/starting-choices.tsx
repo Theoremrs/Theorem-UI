@@ -51,14 +51,19 @@ export function StartingChoices({
                 />
               )}
             </div>
-            <p className="text-xs leading-5 text-ink-muted">
-              <span className="font-medium text-ink">Permits: </span>
-              {choice.permits}
-            </p>
-            <p className="text-xs leading-5 text-ink-muted">
-              <span className="font-medium text-ink">Leaves out: </span>
-              {choice.leavesOut}
-            </p>
+            {/* Only the choice made says what it covers. */}
+            {active && (
+              <span className="flex flex-col text-xs leading-5 text-ink-muted">
+                <span>
+                  <span className="font-medium text-ink">Permits: </span>
+                  {choice.permits}
+                </span>
+                <span>
+                  <span className="font-medium text-ink">Leaves out: </span>
+                  {choice.leavesOut}
+                </span>
+              </span>
+            )}
           </button>
         )
       })}

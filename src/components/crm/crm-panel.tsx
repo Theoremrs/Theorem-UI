@@ -1,6 +1,7 @@
 // SOURCING: Twenty's navigation drawer for the anatomy (one row per record type with its mark, plural label and count), drawn inside the Index panel (components/index/index-panel) with its rows' geometry and states; lucide-react marks
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
+  ChevronRight,
   ClipboardCheck,
   EyeOff,
   FolderInput,
@@ -8,6 +9,9 @@ import {
   UserRound,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { cn } from '@/lib/utils'
 import { useIndexNavigate } from '@/components/index/navigation'
 import {
   RECORDS_HOME_VIEW_ID,
@@ -193,16 +197,13 @@ function Types() {
     <>
       <Heading>Records</Heading>
       <MemoryRows />
-      {types.map((type) => (
-        <TypeRow
-          key={type.object_type_id}
-          type={type}
-          active={current?.object_type_id === type.object_type_id}
-          count={countOf(type) ?? type.record_count}
-          denied={statusOf(type) === 'denied'}
-          onOpen={() => void openType(type)}
-        />
-      ))}
+      <TypeRows
+        types={types}
+        current={current}
+        countOf={(type) => countOf(type) ?? type.record_count}
+        statusOf={statusOf}
+        onOpen={(type) => void openType(type)}
+      />
       {life?.started &&
         (life.missing.length > 0 || life.outdated.length > 0) && (
           <AddMissing missing={life.missing} outdated={life.outdated} />
@@ -266,6 +267,63 @@ export function AddMissing({
           It could not be added. Try again.
         </p>
       )}
+    </>
+  )
+}
+
+/** Whether the empty types are shown, as the person last left it. */
+const useShowEmpty = create(
+  persist(() => ({ shown: false }), { name: 'theorem.records.more' }),
+)
+
+/** Types with records first; the empty ones wait behind More. */
+function TypeRows({
+  types,
+  current,
+  countOf,
+  statusOf,
+  onOpen,
+}: {
+  types: readonly ObjectType[]
+  current: ObjectType | undefined
+  countOf: (type: ObjectType) => number | undefined
+  statusOf: (type: ObjectType) => string | undefined
+  onOpen: (type: ObjectType) => void
+}) {
+  const shown = useShowEmpty((state) => state.shown)
+  const isCurrent = (type: ObjectType) =>
+    current?.object_type_id === type.object_type_id
+  const empty = (type: ObjectType) => countOf(type) === 0 && !isCurrent(type)
+  const row = (type: ObjectType) => (
+    <TypeRow
+      key={type.object_type_id}
+      type={type}
+      active={isCurrent(type)}
+      count={countOf(type)}
+      denied={statusOf(type) === 'denied'}
+      onOpen={() => onOpen(type)}
+    />
+  )
+  const behind = types.filter(empty)
+  return (
+    <>
+      {types.filter((type) => !empty(type)).map(row)}
+      {behind.length > 0 && (
+        <button
+          type="button"
+          className={ROW}
+          aria-expanded={shown}
+          onClick={() => useShowEmpty.setState({ shown: !shown })}
+        >
+          <ChevronRight
+            aria-hidden
+            className={cn('size-4 shrink-0', shown && 'rotate-90')}
+          />
+          <span className="min-w-0 flex-1 truncate">More</span>
+          <span className={COUNT}>{behind.length}</span>
+        </button>
+      )}
+      {shown && behind.map(row)}
     </>
   )
 }
